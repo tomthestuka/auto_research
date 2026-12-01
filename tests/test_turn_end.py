@@ -151,7 +151,7 @@ from auto_research.agents.react import (  # noqa: E402
     TURN_END_TOOL,
     execute_turn_end,
     turn_end_tool_def,
-    worker_report_problems,
+    analyst_report_problems,
 )
 
 
@@ -193,7 +193,7 @@ def test_an_unwritten_worker_report_is_a_named_rejection_not_a_compose():
     object.__setattr__(ws, "written_report", None)
     object.__setattr__(ws, "catalog", {})
 
-    problems = worker_report_problems(ws)
+    problems = analyst_report_problems(ws)
     assert problems
     assert "edit_report" in problems[0]
     assert "nothing is composed on your behalf" in problems[0]
@@ -207,7 +207,7 @@ def test_uncited_catalog_figures_are_surfaced_as_a_problem():
     object.__setattr__(ws, "written_report", report)
     object.__setattr__(ws, "catalog", {"self": [object(), object()]})
 
-    problems = worker_report_problems(ws)
+    problems = analyst_report_problems(ws)
     assert any("2 figure(s)" in p for p in problems)
 
 
@@ -224,7 +224,7 @@ def test_a_complete_worker_report_has_no_problems(tmp_path):
     object.__setattr__(ws, "written_report", report)
     object.__setattr__(ws, "catalog", {"self": [object()]})
 
-    assert worker_report_problems(ws) == []
+    assert analyst_report_problems(ws) == []
 
 
 # ── F5f: figures never follow tool_result blocks in the same message ─────────

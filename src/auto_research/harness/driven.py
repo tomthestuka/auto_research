@@ -66,6 +66,7 @@ from auto_research.harness.loop import (
     ReactBudgetExhausted,
     TurnRun,
     _note_ledger_error,
+    _user_part,
     continuation_for,
 )
 from auto_research.harness.runtime import (
@@ -411,15 +412,16 @@ class DrivenTurn(TurnRun):
         if not ctx._queue:
             raise RuntimeError("a resumed driven turn has no text to open on")
         item = ctx._queue[0]
-        await self.runtime.send(ModelMessage(role="user", content=item.text))
+        message = ModelMessage(role="user", content=item.text, figures=list(item.figures))
+        await self.runtime.send(message)
         ctx._queue.pop(0)  # only once sent: a send that raises hands the text back with the rest
         self._in_flight = True
         await self._record(
             item.kind, 3, item.summary or f"{label} was told: {item.text[:60]}",
-            {"message": item.text, **self.host.part("user")},
+            {"message": item.text, **_user_part(self.host, item)},
         )
         item.shown = True
-        self._users.append(ModelMessage(role="user", content=item.text))
+        self._users.append(message)
         error = self._delivered([item])
         if error is not None:
             raise error
@@ -856,17 +858,17 @@ class DrivenTurn(TurnRun):
         await self._drain(boundary=True)
         while ctx._queue and self._may_steer():
             item = ctx._queue[0]
-            token = await self.runtime.steer(item.text)
+            token = await self.runtime.steer(item.text, figures=tuple(item.figures))
             if token is None:
                 return  # no SDK turn took it: it stays queued, recorded nowhere as shown
             await self._record(
                 item.kind, 3, item.summary or f"{label} was told: {item.text[:60]}",
-                {"message": item.text, **self.host.part("user")},
+                {"message": item.text, **_user_part(self.host, item)},
             )
             ctx._queue.pop(0)
             item.shown = True
             self._steered[token] = [item, None]
-            self._users.append(ModelMessage(role="user", content=item.text))
+            self._users.append(ModelMessage(role="user", content=item.text, figures=list(item.figures)))
             error = self._delivered([item])
             if error is not None:
                 raise error

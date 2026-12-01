@@ -47,15 +47,18 @@ def test_the_mode_defaults_to_soft_reads_its_variable_and_refuses_an_unknown_val
 
 def test_the_instruction_precedes_the_roles_prompt_and_reaches_only_that_role(monkeypatch):
     from auto_research.agents import prompts
-    from auto_research.agents.roles import AnalystLeadAgent, ReviewerAgent
+    from auto_research.agents.roles import AnalystAgent, ReviewerAgent
 
     monkeypatch.delenv(live_red.RED_MODE_ENV, raising=False)
-    instruction = live_red.install_red_instruction(monkeypatch, "analyst_lead")
-    lead = AnalystLeadAgent(model=object())  # the prompt is the point; no model is called
-    # The lead's grant adds the coding pipeline's guidance after its own file (row K4).
-    assert lead.prompt == instruction + "\n\n" + prompts.load_prompt("analyst_lead", pipeline=True)
+    from tests.seats import no_call_lead
+
+    instruction = live_red.install_red_instruction(monkeypatch, "analyst")
+    lead = no_call_lead()  # the coordinating analyst; the prompt is the point, no model is called
+    # The coordinator's grant adds the coding pipeline's guidance after its own file (row K4).
+    assert lead.prompt == instruction + "\n\n" + prompts.load_prompt("analyst", pipeline=True)
+    assert AnalystAgent(model=object()).prompt.startswith(instruction)  # one analyst prompt (step 6a row S)
     assert ReviewerAgent(model=object()).prompt == prompts.load_prompt("reviewer")
-    assert instruction not in prompts.load_prompt("analyst_lead")
+    assert instruction not in prompts.load_prompt("analyst")
 
 
 def test_every_role_red_cell_gives_the_instruction_and_asserts_the_one_verdict():
@@ -91,13 +94,13 @@ def test_the_artifacts_land_beside_the_ledger(tmp_path, monkeypatch):
 def _turn(tmp_path, monkeypatch, script, *, red: bool = False, **opts):
     """One real worker turn through the drivers, its report workspace kept as its ``turn_end``
     validated it; returns ``(run, result, validate)`` with ``validate`` the worker's own check."""
-    from auto_research.agents.react import worker_report_problems
-    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.agents.react import analyst_report_problems
+    from auto_research.agents.roles import AnalystAgent
     from tests.invariants import drivers
 
     if red:
         live_red.install_red_instruction(monkeypatch, "analyst_worker")
-    validated = live_red.keep(monkeypatch, AnalystWorkerAgent, "_make_report_workspace")
+    validated = live_red.keep(monkeypatch, AnalystAgent, "_make_report_workspace")
 
     async def go():
         async with drivers.open_run(tmp_path, **opts) as run:
@@ -106,7 +109,7 @@ def _turn(tmp_path, monkeypatch, script, *, red: bool = False, **opts):
     run, result = asyncio.run(go())
 
     def validate(report):
-        return worker_report_problems(dataclasses.replace(validated[-1], written_report=report))
+        return analyst_report_problems(dataclasses.replace(validated[-1], written_report=report))
 
     return run, result, validate
 

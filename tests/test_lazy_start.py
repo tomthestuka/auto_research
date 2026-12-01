@@ -252,10 +252,10 @@ def _launch(reviewer_net, run_id, tmp_path, *, workers, human=None):
 
 
 def _idle_worker():
-    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.agents.roles import AnalystAgent
     from tests.seats import NoCallModel
 
-    return AnalystWorkerAgent(model=NoCallModel(), worker_index=0)
+    return AnalystAgent(model=NoCallModel())
 
 
 @pytest.mark.slow
@@ -282,11 +282,10 @@ def test_a_unit_nothing_reaches_starts_no_process_and_a_spawned_one_starts_at_it
 
     monkeypatch.setattr(MCPToolClient, "start", start_reads_the_ledger)
     reviewer_net.load([
-        ("spawn", {"definition": "analyst_worker", "name": child, "brief": f"Run the band summary on {product}."}),
+        ("spawn", {"definition": "analyst", "name": child, "brief": f"Run the band summary on {product}."}),
         ("wait_for_reply", {"timeout_s": 120}),
         lambda sent: ("write_report", {"content": report_content(
-            "reviewer", assign_to="human",
-            claim=f"The band ratio is {{{{{handles_in(sent.user_text(), source, 'r')[0]}#/ratio}}}}.")}),
+            "reviewer", claim=f"The band ratio is {{{{{handles_in(sent.user_text(), source, 'r')[0]}#/ratio}}}}.")}),
         ("turn_end", {"summary": "filed"}),
     ])
     child_net.load([
@@ -364,7 +363,7 @@ def test_a_shell_that_cannot_start_is_the_childs_recorded_failure_told_to_its_pa
         return ("write_report", {"content": _human_report(CLAIM)})
 
     reviewer_net.load([
-        ("spawn", {"definition": "analyst_worker", "name": child, "brief": f"Run the band summary on {product}."}),
+        ("spawn", {"definition": "analyst", "name": child, "brief": f"Run the band summary on {product}."}),
         ("wait_for_reply", {"timeout_s": 120}),
         write,
         ("turn_end", {"summary": "filed"}),

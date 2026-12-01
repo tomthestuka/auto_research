@@ -21,7 +21,7 @@ import asyncio
 import pytest
 
 from tests.test_react_ceiling import _hermetic_run, _ledger
-from tests.seats import no_call_lead
+from tests.seats import no_call_lead, stand_in, worker_topology
 
 
 class _Connector:
@@ -81,9 +81,9 @@ def _spy_teardown(monkeypatch, order):
 
 
 def _worker():
-    from auto_research.agents import AnalystWorkerAgent
+    from auto_research.agents import AnalystAgent
 
-    return AnalystWorkerAgent(model=_Model(), prompt="w")
+    return AnalystAgent(model=_Model(), prompt="w")
 
 
 def _assert_each_unit_ends_last(events: list[dict], units: set[str]) -> None:
@@ -105,22 +105,17 @@ def _run(tmp_path, order, worker=None, **options):
     class Never:
         last_receipts: dict = {}
 
-        async def review(self, request, **_):
+        async def route_turn(self, request, **_):
             raise RuntimeError("the reviewer was reached")
 
-        async def research(self, request, *, follow_up=None, key=None):
-            raise AssertionError("never routed to")
-
-        async def run(self, workers, lead, task, *, step=None, credits=None):
-            raise AssertionError("never routed to")
-
     worker = worker or _worker()
-    return asyncio.run(asyncio.wait_for(run_research(
-        ResearchRequest(question="q"), reviewer=Never(), io_agent=Never(), retrieval=None,
-        workers=[worker], lead=no_call_lead(), consensus=Never(), max_iterations=1, chatter=10,
-        monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[],
-        human_handler=_Connector(order), install_signal_handlers=True, **options,
-    ), timeout=60))
+    with pytest.MonkeyPatch.context() as patch:
+        stand_in(patch, reviewer=Never(), librarian_io=Never(), analyst_lead=no_call_lead(), analyst_worker_0=worker)
+        return asyncio.run(asyncio.wait_for(run_research(
+            ResearchRequest(question="q"), topology=worker_topology(1), retrieval=None, chatter=10,
+            monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[],
+            human_handler=_Connector(order), install_signal_handlers=True, **options,
+        ), timeout=60))
 
 
 def test_a_failed_graph_build_closes_every_resource_leaf_to_root(tmp_path, monkeypatch):
@@ -137,7 +132,7 @@ def test_a_failed_graph_build_closes_every_resource_leaf_to_root(tmp_path, monke
         raise RuntimeError("the graph did not build")
 
     monkeypatch.setattr(PersistentSandbox, "start", started)
-    monkeypatch.setattr("auto_research.graph.runtime.build_graph", broken_build)
+    monkeypatch.setattr("auto_research.graph.runtime.Router", broken_build)
     with pytest.raises(RuntimeError, match="did not build"):
         _run(tmp_path, order)
     assert order == ["mcp", "signals", "sandbox", "connector"]
@@ -237,7 +232,7 @@ def test_a_stop_during_the_setups_closes_keeps_the_setups_error(tmp_path, monkey
 
     monkeypatch.setattr(PersistentSandbox, "start", started)
     monkeypatch.setattr(PersistentSandbox, "shutdown", stopped_while_closing)
-    monkeypatch.setattr("auto_research.graph.runtime.build_graph", broken_build)
+    monkeypatch.setattr("auto_research.graph.runtime.Router", broken_build)
     with pytest.raises(RuntimeError, match="did not build"):
         _run(tmp_path, order, worker)
     assert order == ["mcp", "signals", "sandbox.closed", "sandbox", "connector"]
@@ -304,7 +299,7 @@ def test_a_close_that_raises_is_recorded_and_the_setups_error_stands(tmp_path, m
         raise RuntimeError("the graph did not build")
 
     monkeypatch.setattr(PersistentSandbox, "shutdown", sandbox_raises)
-    monkeypatch.setattr("auto_research.graph.runtime.build_graph", broken_build)
+    monkeypatch.setattr("auto_research.graph.runtime.Router", broken_build)
     with pytest.raises(RuntimeError, match="did not build"):
         _run(tmp_path, order)
     assert order == ["mcp", "signals", "sandbox", "connector"]
@@ -360,7 +355,7 @@ def test_a_ledger_that_cannot_record_the_setups_error_still_closes_everything(tm
 
     monkeypatch.setattr(RunMonitor, "record", record)
     monkeypatch.setattr(PersistentSandbox, "start", started)
-    monkeypatch.setattr("auto_research.graph.runtime.build_graph", broken_build)
+    monkeypatch.setattr("auto_research.graph.runtime.Router", broken_build)
     with pytest.raises(RuntimeError, match="did not build"):
         _run(tmp_path, order)
     assert order == ["mcp", "signals", "sandbox", "connector"]

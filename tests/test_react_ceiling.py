@@ -18,7 +18,7 @@ import pytest
 import auto_research.agents.roles as roles_mod
 import auto_research.models.retry as retry_mod
 from auto_research.agents.react import TURN_END_TOOL, ReadOnlyToolProvider
-from auto_research.agents.roles import AnalystLeadAgent, AnalystWorkerAgent, ReactBudgetExhausted
+from auto_research.agents.roles import AnalystAgent, AnalystAgent, ReactBudgetExhausted
 from auto_research.env import ProviderRetryPolicy
 from auto_research.models.types import ModelHandle, ModelResponse, RoleModelConfig, ToolCall
 from auto_research.monitor import RunMonitor
@@ -99,12 +99,12 @@ class _RefusedForever:
         ])
 
 
-def _worker(tmp_path, adapter, monitor, *, missing_figure: bool = True) -> AnalystWorkerAgent:
+def _worker(tmp_path, adapter, monitor, *, missing_figure: bool = True) -> AnalystAgent:
     missing = {
         "path": str(tmp_path / "gone.png"), "caption": "fit", "mime_type": "image/png",
         "produced_by": "tk_load", "created_at": datetime.now(UTC).isoformat(), "sha256": "a" * 64,
     }
-    worker = AnalystWorkerAgent(
+    worker = AnalystAgent(
         model=ModelHandle(
             role="analyst_worker",
             config=RoleModelConfig(name="fake", provider="anthropic", model="fake"),
@@ -141,19 +141,19 @@ def test_free_calls_to_the_absolute_ceiling_get_grace_then_fail_loudly(tmp_path)
     worker = _worker(tmp_path, adapter, monitor)
 
     with pytest.raises(ReactBudgetExhausted, match="absolute ceiling"):
-        asyncio.run(worker.analyze(AnalysisTask(question="q")))
+        asyncio.run(worker.run_brief("q", sender="analyst_lead"))
 
     # The draft existed: write_report was accepted, only turn_end was refused.
-    writes = [e for e in _events(monitor, "analyst_worker.analyze.tool_result")
+    writes = [e for e in _events(monitor, "analyst.brief.tool_result")
               if e.data.get("tool") in ("edit_report", "write_report")]
     assert writes and all(e.data["is_error"] is False for e in writes)
     # The ceiling, then exactly GRACE more model turns, then the failure.
     assert adapter.calls == CEILING + GRACE
     assert adapter.grace_seen_at == CEILING + 1
-    opened = [e for e in _events(monitor, "analyst_worker.analyze.grace_opened")
+    opened = [e for e in _events(monitor, "analyst.brief.grace_opened")
               if e.data.get("at") == "ceiling"]
     assert len(opened) == 1
-    (exhausted,) = _events(monitor, "analyst_worker.analyze.grace_exhausted")
+    (exhausted,) = _events(monitor, "analyst.brief.grace_exhausted")
     assert exhausted.level == 1 and exhausted.data["at"] == "ceiling"
     # The countdown rides the tool results, one per grace turn the model reads.
     assert [c.split(" ", 1)[0] for c in adapter.countdowns] == [
@@ -166,11 +166,11 @@ def test_a_role_that_files_inside_the_ceiling_grace_is_accepted(tmp_path):
     adapter = _RefusedForever(fix_in_grace=True)
     worker = _worker(tmp_path, adapter, monitor, missing_figure=False)
 
-    report = asyncio.run(worker.analyze(AnalysisTask(question="q")))
+    report = asyncio.run(worker.run_brief("q", sender="analyst_lead"))
 
     assert report.summary == "fit done" and report.status == "succeeded"
     assert CEILING < adapter.calls <= CEILING + GRACE
-    assert _events(monitor, "analyst_worker.analyze.filed")
+    assert _events(monitor, "analyst.brief.filed")
 
 
 class _WritesThenRefuses:
@@ -195,34 +195,12 @@ def test_an_unfiled_draft_is_never_the_workers_report(tmp_path):
     adapter = _WritesThenRefuses()
     worker = _worker(tmp_path, adapter, monitor, missing_figure=False)
 
-    report = asyncio.run(worker.analyze(AnalysisTask(question="q")))
-
-    assert report.status == "failed" and report.summary != "a full draft"
-    (event,) = _events(monitor, "analyst_worker.analyze.no_report")
+    # Unfiled, the turn fails loudly: nothing is composed from the draft (its spawner hands its parent
+    # the runtime's record of the failure, step 6a row S).
+    with pytest.raises(RuntimeError, match="ended without an accepted turn_end"):
+        asyncio.run(worker.run_brief("q", sender="analyst_lead"))
+    (event,) = _events(monitor, "analyst.brief.no_report")
     assert event.data["unfiled_draft"] is True
-
-
-def test_an_unfiled_draft_is_never_the_leads_decision(tmp_path):
-    monitor = _monitor(tmp_path)
-    lead = AnalystLeadAgent(
-        model=ModelHandle(
-            role="analyst_lead",
-            config=RoleModelConfig(name="fake", provider="anthropic", model="fake"),
-            provider=_WritesThenRefuses(lead=True),
-        ),
-        prompt="p",
-        monitor=monitor,
-    )
-    lead.report_dir = tmp_path / "lead"
-    lead.tools = ReadOnlyToolProvider(roots=[tmp_path])
-
-    outcome = asyncio.run(lead.run_cycle(AnalysisTask(question="q"), []))
-
-    # The draft was written (edit_report accepted) and still is not the decision.
-    (edit,) = [e for e in _events(monitor, "analyst_lead.run_cycle.tool_result")
-               if e.data.get("tool") in ("edit_report", "write_report")]
-    assert edit.data["is_error"] is False
-    assert outcome.report is None and outcome.filed is None
 
 
 class _SpendsThenRefused(_RefusedForever):
@@ -256,10 +234,10 @@ def test_budget_grace_then_the_ceiling_is_one_window_announced_once(tmp_path):
     worker = _worker(tmp_path, adapter, monitor)
 
     with pytest.raises(ReactBudgetExhausted, match="absolute ceiling"):
-        asyncio.run(worker.analyze(AnalysisTask(question="q")))
+        asyncio.run(worker.run_brief("q", sender="analyst_lead"))
 
     assert adapter.calls == CEILING + GRACE
-    opened = _events(monitor, "analyst_worker.analyze.grace_opened")
+    opened = _events(monitor, "analyst.brief.grace_opened")
     assert [e.data.get("at") for e in opened] == [None, "ceiling"]
     notices = [m for m in adapter.last_request if "run out of rounds" in _text(m)]
     assert len(notices) == 1
@@ -272,9 +250,9 @@ def test_no_grace_configured_still_fails_loudly_at_the_budget(tmp_path, monkeypa
     worker = _worker(tmp_path, adapter, monitor)
 
     with pytest.raises(ReactBudgetExhausted, match="no grace rounds"):
-        asyncio.run(worker.analyze(AnalysisTask(question="q")))
+        asyncio.run(worker.run_brief("q", sender="analyst_lead"))
     assert adapter.calls == CAP
-    (event,) = _events(monitor, "analyst_worker.analyze.grace_exhausted")
+    (event,) = _events(monitor, "analyst.brief.grace_exhausted")
     assert event.data["at"] == "budget" and event.level == 1
 
 
@@ -282,11 +260,11 @@ class _ResettingMonitor(RunMonitor):
     """Interleaves a background resume of the same seat: its loop start clears the shared
     `last_filed_form` while this turn is still recording its filing."""
 
-    seat: AnalystWorkerAgent | None = None
+    seat: AnalystAgent | None = None
 
     async def record(self, team, event, **kwargs):
         await super().record(team, event, **kwargs)
-        if event == "analyst_worker.analyze.filed" and self.seat is not None:
+        if event == "analyst.brief.filed" and self.seat is not None:
             self.seat.last_filed_form = None
 
 
@@ -298,7 +276,7 @@ def test_a_filed_report_survives_a_concurrent_turn_of_the_same_seat(tmp_path):
     # File at once: no grace needed for this one.
     adapter.grace_seen_at = 0
 
-    report = asyncio.run(worker.analyze(AnalysisTask(question="q")))
+    report = asyncio.run(worker.run_brief("q", sender="analyst_lead"))
 
     assert report.summary == "fit done" and report.status == "succeeded"
     assert worker.last_filed_form is None  # the interleaving really happened
@@ -374,7 +352,7 @@ def test_a_message_arriving_in_the_filing_batch_resumes_the_seat_once(tmp_path):
     worker, control, _ = _seated_pair(tmp_path, adapter, monitor, arrives=_peer_text)
 
     async def _main():
-        report = await worker.analyze(AnalysisTask(question="q"))
+        report = await worker.run_brief("q", sender="analyst_lead")
         assert control.resumed_by("analyst_worker_1") == []  # nobody waits on it
         await _drain_tasks()
         return report
@@ -385,7 +363,7 @@ def test_a_message_arriving_in_the_filing_batch_resumes_the_seat_once(tmp_path):
     (first_resume,) = adapter.later_requests
     assert sum("look at the hard band" in _text(m) for m in first_resume) == 1
     assert not control.has_inbox(worker.agent_key)
-    (filed,) = _events(monitor, "analyst_worker.analyze.filed")
+    (filed,) = _events(monitor, "analyst.brief.filed")
     assert filed.data["requeued_texts"] == 1
     assert len(_events(monitor, "channel.resume")) == 1
     notes = control.drain_inbox("analyst_worker_1")
@@ -403,7 +381,7 @@ def test_a_sender_still_in_its_turn_waits_for_the_woken_seat(tmp_path):
     worker, control, _ = _seated_pair(tmp_path, adapter, monitor, arrives=_live_peer_text)
 
     async def _main():
-        await worker.analyze(AnalysisTask(question="q"))
+        await worker.run_brief("q", sender="analyst_lead")
         assert control.resumed_by("analyst_worker_1") == [worker.agent_key]
         await _drain_tasks()
 
@@ -421,7 +399,7 @@ def test_a_human_steer_in_the_filing_batch_wakes_the_seat(tmp_path):
     worker, control, _ = _seated_pair(tmp_path, adapter, monitor, arrives=_steer)
 
     async def _main():
-        await worker.analyze(AnalysisTask(question="q"))
+        await worker.run_brief("q", sender="analyst_lead")
         await _drain_tasks()
 
     asyncio.run(_main())
@@ -442,7 +420,7 @@ def test_a_notice_in_the_filing_batch_waits_for_the_next_turn(tmp_path):
     worker, control, _ = _seated_pair(tmp_path, adapter, monitor, arrives=_notice)
 
     async def _main():
-        await worker.analyze(AnalysisTask(question="q"))
+        await worker.run_brief("q", sender="analyst_lead")
         await _drain_tasks()
 
     asyncio.run(_main())
@@ -456,7 +434,7 @@ def test_wake_does_nothing_while_the_seat_is_working(tmp_path):
     worker, control, router = _seated_pair(tmp_path, adapter, monitor, arrives=lambda c, k: None)
 
     async def _main():
-        await worker.analyze(AnalysisTask(question="q"))
+        await worker.run_brief("q", sender="analyst_lead")
         control.add_steer(worker.agent_key, "look at the hard band",
                           sender="analyst_worker_1", kind="message")
         control.set_live(worker.agent_key, True)
@@ -476,7 +454,7 @@ def test_two_texts_to_an_idle_seat_start_one_resume(tmp_path):
     worker, control, router = _seated_pair(tmp_path, adapter, monitor, arrives=lambda c, k: None)
 
     async def _main():
-        await worker.analyze(AnalysisTask(question="q"))
+        await worker.run_brief("q", sender="analyst_lead")
         first, _ = await router.send("analyst_worker_1", worker.agent_key, "first text")
         second, _ = await router.send("analyst_worker_1", worker.agent_key, "second text")
         assert "resumed" in first and "working now" in second
@@ -497,10 +475,10 @@ def test_the_next_fresh_turn_carries_the_woken_text_once(tmp_path):
     worker, control, _ = _seated_pair(tmp_path, adapter, monitor, arrives=_peer_text)
 
     async def _main():
-        await worker.analyze(AnalysisTask(question="q"))
+        await worker.run_brief("q", sender="analyst_lead")
         await _drain_tasks()
         worker.sandbox = _FakeSandbox(tool_fn=lambda m, f, a: {"exit_code": 0, "stdout": "ok"})
-        await worker.analyze(AnalysisTask(question="q2"))
+        await worker.run_brief("q2", sender="analyst_lead")
         await _drain_tasks()
 
     asyncio.run(_main())
@@ -557,8 +535,8 @@ def test_two_idle_seats_never_wait_on_each_other(tmp_path):
     b.sandbox = _FakeSandbox(tool_fn=_a_asks)
 
     async def _main():
-        await a.analyze(AnalysisTask(question="q"))
-        await b.analyze(AnalysisTask(question="q"))
+        await a.run_brief("q", sender="analyst_lead")
+        await b.run_brief("q", sender="analyst_lead")
         await _drain_tasks()
 
     asyncio.run(_main())
@@ -586,9 +564,9 @@ def test_a_woken_resume_waits_behind_the_seats_next_fresh_turn(tmp_path):
     worker, control, _ = _seated_pair(tmp_path, adapter, monitor, arrives=_peer_text)
 
     async def _main():
-        await worker.analyze(AnalysisTask(question="q"))
+        await worker.run_brief("q", sender="analyst_lead")
         worker.sandbox = _FakeSandbox(tool_fn=lambda m, f, a: {"exit_code": 0, "stdout": "ok"})
-        await worker.analyze(AnalysisTask(question="q2"))  # no yield in between
+        await worker.run_brief("q2", sender="analyst_lead")  # no yield in between
         await _drain_tasks()
 
     asyncio.run(_main())
@@ -630,7 +608,7 @@ def test_a_resumed_turn_that_exhausts_its_caps_fails_the_run(tmp_path):
     async def _main():
         run_task = asyncio.create_task(asyncio.sleep(60))  # stands for the run's task
         control.register_run_task(run_task)
-        await worker.analyze(AnalysisTask(question="q"))
+        await worker.run_brief("q", sender="analyst_lead")
         await router.send("analyst_worker_1", worker.agent_key, "one more fit")
         await _drain_tasks()
         return run_task
@@ -679,8 +657,8 @@ class _ExhaustedLibrarian:
 
     last_receipts: dict = {}
 
-    async def research(self, request, *, follow_up=None, key=None):
-        raise AssertionError("never routed to")
+    async def run_brief(self, brief, **_):
+        raise AssertionError("never briefed")
 
     def has_kept_turn(self):
         return True
@@ -689,19 +667,17 @@ class _ExhaustedLibrarian:
         raise ReactBudgetExhausted("librarian_io.resume: budget and grace spent")
 
 
-def _research(tmp_path, reviewer):
+def _research(tmp_path, monkeypatch, reviewer):
+    """``run_research`` on the default topology, the reviewer and the librarian stood in, the
+    coordinator on a model never called (step 6a row S)."""
     from auto_research import run_research
     from auto_research.schemas import ResearchRequest
+    from tests.seats import stand_in, worker_topology
 
-    class Consensus:
-        async def run(self, workers, lead, task, *, step=None, credits=None):
-            raise AssertionError("never routed to")
-
+    stand_in(monkeypatch, reviewer=reviewer, librarian_io=_ExhaustedLibrarian(), analyst_lead=no_call_lead())
     return asyncio.run(asyncio.wait_for(run_research(
-        ResearchRequest(question="q"), reviewer=reviewer, io_agent=_ExhaustedLibrarian(),
-        retrieval=None, workers=[], lead=no_call_lead(), consensus=Consensus(),
-        max_iterations=1, chatter=10, monitor_jsonl=tmp_path / "monitor.jsonl",
-        report_formats=[],
+        ResearchRequest(question="q"), topology=worker_topology(0, keep_models=True), retrieval=None,
+        chatter=10, monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[],
     ), timeout=20))
 
 
@@ -711,46 +687,32 @@ def _ledger(tmp_path):
     return [json.loads(line) for line in (tmp_path / "monitor.jsonl").read_text().splitlines()]
 
 
-def test_a_resumed_seats_exhaustion_ends_run_research(tmp_path, monkeypatch):
-    """Through `run_research`: a seat resumed mid-run exhausts its caps; the run ends with
-    `ReactBudgetExhausted`, recorded as `run.error`, instead of carrying on."""
+def test_a_resumed_childs_exhaustion_is_told_to_its_parent_and_the_run_goes_on(tmp_path, monkeypatch):
+    """Through `run_research` (two failure scopes, ruling 2026-11-23; step 6a row S): the librarian, a
+    child of the reviewer, is resumed mid-run and exhausts its caps; its exhaustion is its own recorded
+    failure, told to its parent, and the run goes on to its end. (A root's resumed exhaustion ends the
+    run: ``tests/invariants/test_one_exit.py``.)"""
     from auto_research.schemas import ReviewerReport
 
     _hermetic_run(tmp_path, monkeypatch)
+    told: list[str] = []
 
     class Reviewer:
-        async def review(self, request, **_):
+        async def route_turn(self, request, **_):
             await self.channel.send("reviewer", "librarian_io", "one more source, please")
-            await asyncio.sleep(30)  # the failure ends the run long before this
-            return ReviewerReport(rationale="r", assign_to="human", title="T", abstract="A")
+            for _ in range(200):
+                told[:] = [e.text for e in self.run_control.peek_inbox("reviewer")]
+                if told:
+                    break
+                await asyncio.sleep(0.01)
+            return ReviewerReport(rationale="r", title="T", abstract="A")
 
-    with pytest.raises(ReactBudgetExhausted, match="budget and grace spent"):
-        _research(tmp_path, Reviewer())
+    _research(tmp_path, monkeypatch, Reviewer())
 
-    events = _ledger(tmp_path)
-    names = [e["event"] for e in events]
-    assert "channel.resume.exhausted" in names
-    (error,) = [e for e in events if e["event"] == "run.error"]
-    assert "budget and grace spent" in error["data"]["error"]
-    # The interrupt's kill-and-repair ran, recorded as the run's failure, not as a stop.
-    assert "run.interrupted" not in names and names[-2:] == ["run.summary", "run.metrics"]
-
-
-def test_a_seat_exhausted_as_the_graph_ends_still_fails_the_run(tmp_path, monkeypatch):
-    """The resume fails while the graph is finishing: the run raises the failure after its last
-    node, never a stray cancel in its teardown."""
-    from auto_research.schemas import ReviewerReport
-
-    _hermetic_run(tmp_path, monkeypatch)
-
-    class Reviewer:
-        async def review(self, request, **_):
-            await self.channel.send("reviewer", "librarian_io", "one more source, please")
-            return ReviewerReport(rationale="r", assign_to="human", title="T", abstract="A")
-
-    with pytest.raises(ReactBudgetExhausted):
-        _research(tmp_path, Reviewer())
-    assert "run.error" in [e["event"] for e in _ledger(tmp_path)]
+    names = [e["event"] for e in _ledger(tmp_path)]
+    assert "channel.resume.error" in names and "channel.resume.exhausted" not in names
+    assert "run.error" not in names
+    assert any("librarian_io's resumed turn failed (ReactBudgetExhausted" in t for t in told), told
 
 
 def test_only_the_first_failure_ends_the_run_and_a_stop_that_came_first_wins():

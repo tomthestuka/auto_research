@@ -57,7 +57,7 @@ def make_toolkit(tmp_path, monkeypatch):
             # configuration renaming its toolkit names it there too.
             import yaml
 
-            worker = config / "units" / "analyst_worker.yaml"
+            worker = config / "units" / "analyst.yaml"
             definition = yaml.safe_load(worker.read_text(encoding="utf-8"))
             worker.write_text(yaml.safe_dump({**definition, "toolkits": [named]}), encoding="utf-8")
         monkeypatch.setenv(CONFIG_DIR_ENV, str(config))
@@ -871,7 +871,7 @@ def _worker_turn(root: Path, steps, run_id: str, tmp_path: Path, *, cite: bool =
     scripted model. Returns ``(report, store, source, ledger events)``."""
     import json
 
-    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.agents.roles import AnalystAgent
     from auto_research.graph.runtime import _reconcile_environments, stamp_run_environments
     from auto_research.monitor.events import RunMonitor
     from auto_research.schemas import AnalysisTask
@@ -882,7 +882,7 @@ def _worker_turn(root: Path, steps, run_id: str, tmp_path: Path, *, cite: bool =
     # The run's own stamping: the store's default fingerprint and the analysis environment's lock.
     stamp_run_environments(run_id, analysis=SandboxSettings.from_config().environment)
     events = [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines()]
-    worker = AnalystWorkerAgent(model=_ScriptedModel(steps, cite=cite), prompt="p")
+    worker = AnalystAgent(model=_ScriptedModel(steps, cite=cite), prompt="p")
     run = RunContext(run_id=run_id)
 
     async def go():
@@ -891,7 +891,7 @@ def _worker_turn(root: Path, steps, run_id: str, tmp_path: Path, *, cite: bool =
             product = worker.report_dir / "product.csv"
             product.write_text(_PRODUCT_CSV, encoding="utf-8")
             worker.model._product = str(product)
-            return await worker.analyze(AnalysisTask(question="Tabulate and plot the band ratios."))
+            return await worker.run_brief("Tabulate and plot the band ratios.", sender="analyst_lead")
         finally:
             for sandbox in run.sandboxes:
                 await sandbox.shutdown()

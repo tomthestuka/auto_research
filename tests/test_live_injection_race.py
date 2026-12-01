@@ -95,13 +95,13 @@ def _worker(folder):
     """The production worker surface: registry tools DEFERRED, harness tools resident."""
     from auto_research.agents.prompts import load_prompt
     from auto_research.agents.react import SandboxToolProvider
-    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.agents.roles import AnalystAgent
     from auto_research.env import toolkit_root as configured_toolkit_root
     from auto_research.models import load_registry
     from auto_research.sandbox.registry import ToolkitRegistry
 
-    handle = _RecordingHandle(load_registry().resolve("analyst_worker").handles[0])
-    worker = AnalystWorkerAgent(model=handle, prompt=load_prompt("analyst_worker"))
+    handle = _RecordingHandle(load_registry().resolve("analyst").handles[0])
+    worker = AnalystAgent(model=handle, prompt=load_prompt("analyst", execution=True))
     worker.agent_key = "analyst_worker_0"
     worker.report_dir = folder
     toolkit_root = configured_toolkit_root()

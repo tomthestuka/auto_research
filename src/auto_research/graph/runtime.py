@@ -546,13 +546,15 @@ async def wire_seat_files(
     mirrored on the ledger (``unit.seat``); each seat then runs from its file
     (``units.wiring.run_on_seat``). Raises ``units.seats.SeatError``; returns the seats by instance."""
     from auto_research.units.seats import SEAT_EVENT, read_seats, seats_dir, seed
+    from auto_research.units.unit import Unit
 
     if resume and seats_dir(run_id).is_dir():
         seats, how = read_seats(run_id, units), "read"
     else:
         seats, how = seed(run_id, _seat_definitions(topology, overseer)), "seeded"
     for name, seat in seats.items():
-        run_on_seat(units[name], seat)
+        if isinstance(units.get(name), Unit):  # a duck-typed fake standing in a seat runs no file
+            run_on_seat(units[name], seat)
         if monitor is not None:
             await monitor.record(
                 "run", SEAT_EVENT, level=3, actor=name,
@@ -745,9 +747,11 @@ def command_context(
     )
 
 
-def _seat_unit(cls: type, *, storage: Storage, monitor: Any, human_handler: HumanHandler | None) -> Any:
-    """A seat's unit of class ``cls``, as the run builds it (the librarian over the run's knowledge base,
-    an analyst holding the human channel)."""
+def _seat_unit(name: str, cls: type, *, storage: Storage, monitor: Any,
+               human_handler: HumanHandler | None) -> Any:
+    """Seat ``name``'s unit of class ``cls``, as the run builds it (the librarian over the run's knowledge
+    base, an analyst holding the human channel). The one place a seat's unit is made, so a test may stand
+    a seat in with a duck-typed fake (left out of the seat files and the spawn registry, as before)."""
     if cls is LibrarianIOAgent:
         return cls(storage=storage, monitor=monitor)
     if cls is AnalystAgent:
@@ -828,10 +832,11 @@ async def wire_seats(
     seats.topology = topology
     seats.retrieval = retrieval = retrieval or SqliteRetrievalBackend(storage)
     for spec in topology.seats:
-        unit = _seat_unit(UNIT_CLASSES[spec.definition], storage=storage, monitor=monitor,
+        unit = _seat_unit(spec.name, UNIT_CLASSES[spec.definition], storage=storage, monitor=monitor,
                           human_handler=human_handler)
         if spec.parent is not None:
-            unit.parent_instance = spec.parent  # its reports and failures go to its parent
+            with contextlib.suppress(AttributeError):  # a duck-typed fake may not take it
+                unit.parent_instance = spec.parent  # its reports and failures go to its parent
         seats.units[spec.name] = unit
     root = next(spec for spec in topology.seats if spec.parent is None)
     seats.root = seats.units[root.name]
@@ -1359,7 +1364,7 @@ async def run_research(
         sandbox_settings, env_error = await prepare_run_environments(run_id, orch, run_monitor)
         resolved_formats = report_formats_for(orch, report_formats)
 
-        # Run-wide control (HITL /steer, /stop). Threaded onto every role + the consensus strategy;
+        # Run-wide control (HITL /steer, /stop). Threaded onto every unit and the router;
         # the command channel writes to it. A steer is read cooperatively by the ReAct loops; a stop
         # cancels the task registered here, so it needs no cooperation from anything. Its inbox is
         # recorded on the run's ledger (step 5 R2c: the ledger is the run's checkpoint).

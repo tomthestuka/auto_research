@@ -372,8 +372,8 @@ class AuthoringDecision(MessageModel):
 
     No model fills this object any more. The lead files either ``author_chain`` (an ordered chain
     of :class:`ToolSpec`, at least one, enforced by the tool's own schema) or ``hold_authoring``
-    (a reason), and the handler builds this from whichever arrived. The consumer — the consensus
-    strategy — is unchanged.
+    (a reason), and the handler builds this from whichever arrived. Its consumer is the holder's
+    chain (``units.pipeline``).
 
     That indirection is the fix for a real failure. While this WAS a structured-output schema the
     model filled, ``tool_specs`` was optional in the JSON Schema it received, the rule making it
@@ -388,9 +388,9 @@ class AuthoringDecision(MessageModel):
     ``lib/`` source (read-only) and reads the analysis prescription for the gap(s) a worker
     raised. The lead — not the weaker Sonnet coder — owns the architectural call, so each
     ``ToolSpec`` it returns carries the finalised ``disposition``/``target_domain`` (extend an
-    existing package vs scaffold a new one) and any tightened checks. Consensus
-    (``DebateToConverge``), not the LLM, then issues the actual ``merge_flow.propose_and_pr``
-    calls (CLAUDE.md §9.9: code issues git, never the model).
+    existing package vs scaffold a new one) and any tightened checks. Code (``units.pipeline``),
+    not the LLM, then opens each link's coding session (CLAUDE.md §9.9: code issues git, never
+    the model).
 
     ``tool_specs`` is the **ordered dependency chain** (acquire → reduce → analyse → plot): the
     lead plans the whole chain the analysis needs up front, and the strategy authors the tools

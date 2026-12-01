@@ -123,7 +123,7 @@ def test_registry_rejects_empty_group(tmp_path):
 # ``ProviderName`` is legal in a role the moment the adapter exists, and a literal here would
 # fail a valid config instead of the invalid one it is meant to catch.
 _VALID_PROVIDERS = set(get_args(ProviderName))
-_VISION_ROLES = {"reviewer", "analyst_lead", "analyst_worker"}  # must see figures (§6/§7)
+_VISION_ROLES = {"reviewer", "analyst"}  # must see figures (§6/§7)
 
 
 def test_project_config_satisfies_role_contract():

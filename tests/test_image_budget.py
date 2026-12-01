@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 
 from auto_research.agents import history, images
 from auto_research.agents.react import ToolOutcome
-from auto_research.agents.roles import AnalystWorkerAgent
+from auto_research.agents.roles import AnalystAgent
 from auto_research.models.types import ModelMessage, ModelResponse, ToolCall, ToolResultMessage
 from auto_research.monitor import RunMonitor
 from auto_research.provenance.store import ReceiptStore
@@ -83,7 +83,7 @@ def _run(tmp_path, calls, per_call=3, peer=()):
     store = ReceiptStore.for_run(tmp_path / "run")
     monitor = RunMonitor(run_id="r1", jsonl_path=tmp_path / "monitor.jsonl", chatter=3)
     model = _Recorder(calls)
-    worker = AnalystWorkerAgent(model=model, prompt="w", monitor=monitor)
+    worker = AnalystAgent(model=model, prompt="w", monitor=monitor)
     worker.agent_key = "analyst_worker_0"
     worker.receipts = store
     tools = _Plotter(tmp_path, store, worker._figure_catalog["self"], per_call).provider()
@@ -220,7 +220,7 @@ def test_the_next_turns_opening_carries_those_figures(tmp_path):
     store = ReceiptStore.for_run(tmp_path / "run")
     monitor = RunMonitor(run_id="r1", jsonl_path=tmp_path / "monitor.jsonl", chatter=3)
     model = _Recorder(20)
-    worker = AnalystWorkerAgent(model=model, prompt="w", monitor=monitor)
+    worker = AnalystAgent(model=model, prompt="w", monitor=monitor)
     worker.agent_key = "analyst_worker_0"
     worker.receipts = store
     tools = _Plotter(tmp_path, store, worker._figure_catalog["self"]).provider()
@@ -234,11 +234,14 @@ def test_the_next_turns_opening_carries_those_figures(tmp_path):
     assert opening[1].figures and base["view"] == "compacted"
 
 
-# -- R7: a turn's task attaches each figure once per session, within the image budget ---------
+# -- R7: a child's delivered report attaches its figures once per session, within the image budget --
+# Step 6a row S: a child's placed figures travel with its delivery (``units.spawn``: the inbox entry's
+# figures); the seat's inbox hook (``guard.channel.Inbox``) attaches them as images on the message that
+# shows the report, each once per session within the image budget (``Unit.attach_figures``).
 
 
 def _peer_report(tmp_path, store, start, count):
-    """A peer's report citing ``count`` figures, each minted as the peer's figure receipt."""
+    """A child's report citing ``count`` figures, each minted as the child's figure receipt."""
     from auto_research.schemas import AnalystReport
 
     figures = []
@@ -253,26 +256,36 @@ def _peer_report(tmp_path, store, start, count):
                          figures=figures), figures
 
 
-def _task_message(sent):
-    """The turn's task: the last user message of the turn's first request."""
-    return [m for m in sent if isinstance(m, ModelMessage) and m.role == "user"][-1]
+def _deliver(seat, report, n=1):
+    """``report`` delivered to ``seat`` as the spawn registry delivers a child's (``units.spawn``):
+    kind ``report``, its placed figures with it."""
+    seat.run_control.add_steer(seat.agent_key, f"analyst_worker_1 (analyst) filed its report {n}.",
+                               sender="analyst_worker_1", kind="report", figures=tuple(report.figures),
+                               msg_id=f"report/analyst_worker_1/brief/{n}")
 
 
-def test_a_continued_worker_attaches_only_peer_figures_it_has_not_carried(tmp_path):
-    from auto_research.schemas import AnalysisTask
+def _report_message(sent, n=1):
+    """The user message showing delivery ``n`` in the turn's first request."""
+    return next(m for m in sent if isinstance(m, ModelMessage) and m.role == "user"
+                and f"filed its report {n}." in m.content)
+
+
+def test_a_continued_seat_attaches_only_child_figures_it_has_not_carried(tmp_path):
     from tests.test_session_history import _setup
 
     worker, model, store, monitor = _setup(tmp_path)
     report1, first = _peer_report(tmp_path, store, 0, 2)
-    asyncio.run(worker.analyze(AnalysisTask(question="one"), peer_reports=[report1]))
-    assert [f.sha256 for f in _task_message(model.sent[0]).figures] == [f.sha256 for f in first]
+    _deliver(worker, report1, 1)
+    asyncio.run(worker.run_brief("one", sender="analyst_lead"))
+    assert [f.sha256 for f in _report_message(model.sent[0], 1).figures] == [f.sha256 for f in first]
 
     report2, second = _peer_report(tmp_path, store, 2, 1)
     report2 = report2.model_copy(update={"figures": [*first, *second]})
     start = len(model.sent)
-    asyncio.run(worker.analyze(AnalysisTask(question="two"), peer_reports=[report2]))
-    task = _task_message(model.sent[start])
-    assert [f.sha256 for f in task.figures] == [second[0].sha256], "only the new peer figure"
+    _deliver(worker, report2, 2)
+    asyncio.run(worker.run_brief("two", sender="analyst_lead"))
+    shown = _report_message(model.sent[start], 2)
+    assert [f.sha256 for f in shown.figures] == [second[0].sha256], "only the new child figure"
     carried = [f.sha256 for m in model.sent[start] if isinstance(m, ModelMessage)
                for f in m.figures]
     assert carried.count(first[0].sha256) == 1, "an earlier figure rides the record once"
@@ -281,82 +294,75 @@ def test_a_continued_worker_attaches_only_peer_figures_it_has_not_carried(tmp_pa
 
     opening = next(m.content for m in model.sent[start] if context.is_compaction_message(m))
     assert all(handles[f.sha256] in opening for f in first), "the compaction record names them"
+    # The ledger rebuild attaches them where they were shown.
+    turn = list(history.turns_for(monitor.jsonl_path, worker.agent_key).values())[-1]
+    rebuilt = next(m for m in turn.messages if isinstance(m, ModelMessage) and "filed its report 2." in m.content)
+    assert [f.sha256 for f in rebuilt.figures] == [second[0].sha256]
 
 
-def test_a_task_figure_set_past_the_budget_keeps_the_newest_and_names_the_rest(tmp_path):
-    from auto_research.schemas import AnalysisTask
+def test_a_delivered_figure_set_past_the_budget_keeps_the_newest_and_names_the_rest(tmp_path):
     from tests.test_session_history import _setup
 
     worker, model, store, monitor = _setup(tmp_path)
     count = images.IMAGE_BUDGET_TOKENS // PER_IMAGE + 2           # 24 x 1800 = 43,200 > 40k
     report, figures = _peer_report(tmp_path, store, 0, count)
-    asyncio.run(worker.analyze(AnalysisTask(question="one"), peer_reports=[report]))
-    task = _task_message(model.sent[0])
+    _deliver(worker, report)
+    asyncio.run(worker.run_brief("one", sender="analyst_lead"))
+    shown = _report_message(model.sent[0])
     kept = images.IMAGE_LOW_WATER_TOKENS // PER_IMAGE                # 11 within 20k
-    assert [f.sha256 for f in task.figures] == [f.sha256 for f in figures[-kept:]]
+    assert [f.sha256 for f in shown.figures] == [f.sha256 for f in figures[-kept:]]
     handles = {r.sha256: r.handle for r in store.receipts(kind="figure")}
     for figure in figures[:-kept]:
-        assert handles[figure.sha256] in task.content, "a figure left out is named by handle"
-    assert handles[figures[-1].sha256] not in task.content.split("not_attached", 1)[-1]
+        assert handles[figure.sha256] in shown.content, "a figure left out is named by handle"
+    assert handles[figures[-1].sha256] not in shown.content.split("not attached;", 1)[-1]
 
 
 def test_a_fresh_session_attaches_the_whole_set_again(tmp_path):
-    """Without a ledger nothing was carried, so each turn attaches every peer figure."""
-    from auto_research.schemas import AnalysisTask
+    """Without a ledger nothing was carried, so each turn attaches every delivered figure."""
     from tests.test_session_history import _Model, _worker
 
     store = ReceiptStore.for_run(tmp_path / "runs" / "r1")
     model = _Model()
     worker = _worker(tmp_path, model, store, None)
     report, figures = _peer_report(tmp_path, store, 0, 2)
-    asyncio.run(worker.analyze(AnalysisTask(question="one"), peer_reports=[report]))
+    _deliver(worker, report, 1)
+    asyncio.run(worker.run_brief("one", sender="analyst_lead"))
     start = len(model.sent)
-    asyncio.run(worker.analyze(AnalysisTask(question="two"), peer_reports=[report]))
-    assert len(_task_message(model.sent[start]).figures) == 2
+    _deliver(worker, report, 2)
+    asyncio.run(worker.run_brief("two", sender="analyst_lead"))
+    assert len(_report_message(model.sent[start], 2).figures) == 2
 
 
-def test_the_leads_next_cycle_attaches_only_the_catalogs_new_figures(tmp_path):
-    """The lead's figure catalog accumulates across cycles; a continued cycle attaches only the
-    figures its session has not carried."""
-    from types import SimpleNamespace
+def test_a_second_delivery_in_one_turn_attaches_only_its_new_figures(tmp_path):
+    """Two children's reports shown in one turn: the second attaches only the figures the first did
+    not (each figure once per session)."""
+    from tests.test_session_history import _setup
 
-    from auto_research.agents.react import ReadOnlyToolProvider
-    from auto_research.agents.roles import AnalystLeadAgent
-    from auto_research.models.types import ModelResponse, ToolCall
-    from auto_research.schemas import AnalysisTask
+    worker, model, store, monitor = _setup(tmp_path)
+    report1, first = _peer_report(tmp_path, store, 0, 2)
+    report2, second = _peer_report(tmp_path, store, 2, 1)
+    _deliver(worker, report1, 1)
+    _deliver(worker, report2.model_copy(update={"figures": [first[0], *second]}), 2)
+    asyncio.run(worker.run_brief("one", sender="analyst_lead"))
+    assert len(_report_message(model.sent[0], 1).figures) == 2
+    assert [f.sha256 for f in _report_message(model.sent[0], 2).figures] == [second[0].sha256]
 
-    class _LeadModel:
-        def __init__(self):
-            self.config = SimpleNamespace(model="fake-lead")
-            self.sent: list[list] = []
-            self.n = 0
 
-        async def call(self, messages, **kwargs):
-            self.sent.append(list(messages))
-            self.n += 1
-            if self.n % 2 == 1:
-                return ModelResponse(tool_calls=[ToolCall(
-                    id=f"e{self.n}", name="write_report",
-                    arguments={"content": "# summary\nthe workers agree\n# status\nsucceeded\n"
-                                          "# rework\nfalse\n# rationale\nconsistent\n"
-                                          "# findings\n- they agree\n"})])
-            return ModelResponse(tool_calls=[ToolCall(id=f"t{self.n}", name="turn_end",
-                                                      arguments={})])
+def test_a_delivery_records_its_figures_and_a_resume_puts_them_back(tmp_path):
+    """The put of a delivery carries its figures on the ledger (``inbox.put``), so a resumed run's pending
+    inbox (``run_control.inbox_state``) shows the report with them."""
+    import json
+
+    from auto_research.run_control import INBOX_PUT, RunControl, inbox_state
 
     store = ReceiptStore.for_run(tmp_path / "runs" / "r1")
-    monitor = RunMonitor(run_id="r1", jsonl_path=tmp_path / "monitor.jsonl", chatter=3)
-    model = _LeadModel()
-    lead = AnalystLeadAgent(model=model, prompt="lead", monitor=monitor)
-    lead.agent_key = "analyst_lead"
-    lead.receipts = store
-    lead.report_dir = tmp_path / "runs" / "r1" / "analyst_lead"
-    lead.report_dir.mkdir(parents=True)
-    lead.tools = ReadOnlyToolProvider(roots=[tmp_path])
-    report1, first = _peer_report(tmp_path, store, 0, 2)
-    asyncio.run(lead.run_cycle(AnalysisTask(question="first"), [report1]))
-    assert len(_task_message(model.sent[0]).figures) == 2
-    report2, second = _peer_report(tmp_path, store, 2, 1)
-    start = len(model.sent)
-    asyncio.run(lead.run_cycle(AnalysisTask(question="second"), [report2]))
-    task = _task_message(model.sent[start])
-    assert [f.sha256 for f in task.figures] == [second[0].sha256]
+    report, figures = _peer_report(tmp_path, store, 0, 2)
+    monitor = RunMonitor(run_id="r1", jsonl_path=tmp_path / "monitor.jsonl", chatter=1)
+    control = RunControl(ledger=monitor)
+    seat = type("Seat", (), {"run_control": control, "agent_key": "analyst_lead"})()
+    _deliver(seat, report)
+    rows = [json.loads(line) for line in (tmp_path / "monitor.jsonl").read_text().splitlines()]
+    (put,) = [r for r in rows if r["event"] == INBOX_PUT]
+    assert [f["sha256"] for f in put["data"]["figures"]] == [f.sha256 for f in figures]
+    (pending,) = inbox_state(rows).pending["analyst_lead"]
+    assert [f.sha256 for f in pending.figures] == [f.sha256 for f in figures]

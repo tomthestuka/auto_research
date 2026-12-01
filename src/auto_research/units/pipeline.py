@@ -22,7 +22,7 @@ what the lead's cycle and its chain driver held until row K4, for any holder:
   open, whatever the holder's report class (``Unit.validate``).
 
 Every session lifecycle and every git operation stays in code (§9.9): the model asks for the next
-link, it never builds one. Nothing here imports the graph or the consensus (the unit is usable under
+link, it never builds one. Nothing here imports the graph (the unit is usable under
 any orchestrator, pinned by ``tests/test_unit.py``).
 """
 
@@ -2019,8 +2019,7 @@ class Chain:
 @dataclass
 class TurnChainOutcome:
     """What a chain did in a turn :meth:`Pipeline.open_turn` held (row K6): the links it closed, in
-    order, how many committed, and the toolkit's credits left (the lead's cycle keeps its own,
-    ``LeadCycleOutcome``)."""
+    order, how many committed, and the toolkit's credits left."""
 
     authored: list = field(default_factory=list)
     committed: int = 0

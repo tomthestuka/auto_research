@@ -13,7 +13,7 @@ What a unit needs and the pipeline does not own lives here too: its processes
 (:func:`bind_definition`, :func:`run_on_seat`), its read-only tools (:func:`readonly_tools_for`) and
 the quick channel (:func:`channel_router`, :func:`join_channel`, :func:`attach_channel`).
 
-Imports: nothing of ``auto_research.graph`` or ``auto_research.consensus`` (an import-boundary test
+Imports: nothing of ``auto_research.graph`` (an import-boundary test
 pins it); the heavier modules are imported where they are used.
 """
 

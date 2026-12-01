@@ -22,7 +22,7 @@ import pytest
 from dotenv import load_dotenv
 
 from auto_research.agents.react import ReadOnlyToolProvider
-from auto_research.agents.roles import AnalystLeadAgent
+from auto_research.agents.roles import AnalystAgent
 from auto_research.config_paths import load_orchestration_config
 from auto_research.models import ModelMessage, load_registry
 
@@ -65,7 +65,7 @@ def test_live_lead_reads_whole_xspec_help():
         pytest.skip(f"{target} not present on this host")
 
     total_lines = len(target.read_text(errors="replace").splitlines())
-    lead = AnalystLeadAgent(model=load_registry().resolve("analyst_lead").handles[0])
+    lead = AnalystAgent(model=load_registry().resolve("analyst_lead").handles[0])
     provider = _RecordingProvider(roots=[toolkit_root])
 
     system = (

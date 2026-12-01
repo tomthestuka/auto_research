@@ -84,7 +84,7 @@ def test_live_one_seat_two_turns_compaction_and_boundary_eviction(tmp_path, monk
     monkeypatch.setenv("AUTO_RESEARCH_CONFIG_DIR", str(_config_dir(tmp_path, 70_000)))
 
     from auto_research.agents import history, images
-    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.agents.roles import AnalystAgent
     from auto_research.hitl.router import SeatRouter
     from auto_research.models import resolve
     from auto_research.models.providers.anthropic import AnthropicProvider
@@ -109,7 +109,7 @@ def test_live_one_seat_two_turns_compaction_and_boundary_eviction(tmp_path, monk
     log = dev_log_path("compaction", "live_session_compaction", ".jsonl")
     monitor = RunMonitor(run_id="b9", jsonl_path=log, chatter=3)
     meter = install_cost_meter(run_id="b9", monitor=monitor)
-    handle = next(h for h in resolve("analyst_worker").handles if h.config.provider == "anthropic")
+    handle = next(h for h in resolve("analyst").handles if h.config.provider == "anthropic")
     sent: list[list] = []
     real_call = AnthropicProvider.call
 
@@ -119,7 +119,7 @@ def test_live_one_seat_two_turns_compaction_and_boundary_eviction(tmp_path, monk
 
     monkeypatch.setattr(AnthropicProvider, "call", observed)
 
-    worker = AnalystWorkerAgent(
+    worker = AnalystAgent(
         model=handle, sandbox=_FakeSandbox(tool_fn=plot),
         registry=_FakeRegistry(known={"tk_plot"}, mcp=set()), monitor=monitor,
     )
@@ -195,7 +195,7 @@ def test_live_session_compacts_mid_turn_and_continues_seeded(tmp_path):
     import dataclasses
     import os
 
-    from auto_research.agents.roles import AnalystWorkerAgent, LibrarianIOAgent, ReviewerAgent
+    from auto_research.agents.roles import AnalystAgent, LibrarianIOAgent, ReviewerAgent
     from auto_research.graph.runtime import command_context
     from auto_research.hitl.commands import dispatch_command
     from auto_research.monitor import RunMonitor
@@ -213,7 +213,7 @@ def test_live_session_compacts_mid_turn_and_continues_seeded(tmp_path):
     if harness not in SESSION_WINDOW:
         pytest.skip(f"set AUTO_RESEARCH_HARNESS to one of {sorted(SESSION_WINDOW)}")
     window = int(os.environ.get("AUTO_RESEARCH_SESSION_WINDOW") or SESSION_WINDOW[harness])
-    seat = dataclasses.replace(paired_seat("analyst_worker", harness), context_tokens=window)
+    seat = dataclasses.replace(paired_seat("analyst", harness), context_tokens=window)
     root = live_red.demo_toolkit(tmp_path)
     steered: list[str] = []
 
@@ -231,7 +231,7 @@ def test_live_session_compacts_mid_turn_and_continues_seeded(tmp_path):
     monitor = _SteerAtStart(chatter=3, jsonl_path=ledger)
     print(f"\n[session-compaction] {harness} window {window:,} ledger {ledger}")
     with harnessed("analyst_worker", seat):
-        worker = AnalystWorkerAgent(monitor=monitor)
+        worker = AnalystAgent(monitor=monitor)
         create_run_workspace(monitor.run_id, ["analyst_worker_0"])
         control = RunControl(ledger=monitor)
         ctx = command_context(control, reviewer=ReviewerAgent(monitor=monitor),
@@ -244,7 +244,7 @@ def test_live_session_compacts_mid_turn_and_continues_seeded(tmp_path):
             try:
                 await wire_unit(worker, "analyst_worker_0", run)
                 attach_channel((worker,), run_id=monitor.run_id, run_control=control, monitor=monitor)
-                return await worker.analyze(AnalysisTask(question=SESSION_TASK))
+                return await worker.run_brief(SESSION_TASK, sender="analyst_lead")
             finally:
                 await worker.driver.close()
                 for sandbox in run.sandboxes:

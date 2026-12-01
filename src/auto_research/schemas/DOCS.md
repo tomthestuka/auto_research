@@ -90,13 +90,11 @@ carried by **reference** (`FigureRef`), never embedded
 - `SearchResult.local_path` (`Path | None`) is set only for records with a downloaded
   local file. Online/external search results usually leave it `None`; local retrieval
   returns stored PDF paths separately for reviewer `DocumentRef` attachments.
-- `ReviewerReport.assign_to` (`Assignee = Literal["librarian", "analysts", "human"]`, default
-  `None`) is the one field the graph routes on (human 2026-09-25: the reviewer is the sole I/O).
-  To the librarian or the analysts, the turn's `follow_up` brief (`FollowUpBrief`) is their task; to
-  the human, the report parts are
-  what is rendered and sent. The schema stays permissive; `turn_end` requires an assignee.
-- `AnalystToolRequest` (Phase 2) is the **worker→lead** brief an analyst worker files as its
-  `tool_request` (a report of its turn on that edge, CLAUDE.md §9.8) when the toolkit lacks a capability or an in-use tool
+- `ReviewerReport` carries no route (step 6a row S: no routing by turns; `Assignee`, `assign_to` and
+  `FollowUpBrief` removed): a root's report is published and sent to the human by the router; the
+  reviewer hands its children their work inside its turn (`spawn`, `rebrief`).
+- `AnalystToolRequest` (Phase 2) is the brief an analyst without the coding pipeline files to its parent as
+  its `tool_request` (a report of its turn on that edge, CLAUDE.md §9.8) when the toolkit lacks a capability or an in-use tool
   misbehaves (CLAUDE.md §9.3). It carries only what the worker is qualified to state:
   `request_kind` (`"new_capability"`|`"fix_existing"`, default `new_capability`),
   `science_context`/`expected_behavior` (prose), a *suggested* `proposed_tool_name`,
@@ -108,9 +106,6 @@ carried by **reference** (`FigureRef`), never embedded
   The architectural calls — `target_domain`, `disposition`, `proposed_checks` — are **not**
   here: §9.3 makes them the lead's, and excluding them keeps the brief's schema free of any open
   map (§7).
-- `ProbeBrief(what_to_probe: str, min 1)` (`analysis.py`) — the lead's brief to the workers, handed
-  verbatim when its report files `rework`; `FollowUpBrief(follow_up: str, min 1)` (`review.py`) — the
-  reviewer's brief to the team its report assigns. Neither is a field of a result report (row BR).
 - `OverseerVerdict(approved: bool, reasons: str, min 1)` (`review.py`, 2026-11-30) — the overseer's verdict
   on a spawn (`units.overseer`), filed through its own `turn_end`; a rejection's reasons are the
   caller's answer. It cites nothing.
@@ -256,13 +251,13 @@ carried by **reference** (`FigureRef`), never embedded
   previous_report: AnalystReport | None = None)` — work item sent to analyst
   workers. `previous_report` carries the prior round's result on rework iterations.
 - `AnalystReport(FiguredReport)` — `summary: str`, `findings: list[str] = []`,
-  `uncertainty: str | None = None`, `rework`, `rationale` (the lead's), `status` — plus the inherited
-  `cited_figures: list[FigureCitation]` and runtime-resolved `figures: list[FigureRef]` (V-4). Worker
-  or lead output; a toolkit gap/defect is the worker's `tool_request` brief and the lead's next-round
-  instruction its `what_to_probe` brief, never fields here. Figures are placed by citation.
+  `uncertainty: str | None = None`, `status: Literal["succeeded", "failed"]` — plus the inherited
+  `cited_figures: list[FigureCitation]` and runtime-resolved `figures: list[FigureRef]` (V-4). The one
+  analyst's report (step 6a row S: no `rework`, `rationale` or `needs_human`); a toolkit gap/defect is
+  its `tool_request` brief, never a field here. Figures are placed by citation (its own `[self:k]`, a
+  child's `[<child>:k]`).
 - `ReviewerReport` (`review.py`, 2026-09-24) — the one report the reviewer files per review
-  through `edit_report`/`turn_end`: verdict fields (`accepted`, `rationale`, `assign_to` — the
-  name the graph routes on; its task to a team is its `follow_up` brief)
+  through `edit_report`/`turn_end`: verdict fields (`accepted`, `rationale`)
   + `title`, `abstract`, `sections:
   list[ReviewerSection(heading, body)]`, `key_findings`, `figures: list[Handle]` (figure receipts,
   in 'Figure k' order), `tables: list[ReviewerTable(caption, receipt | columns+rows)]`. Permissive
@@ -279,7 +274,7 @@ carried by **reference** (`FigureRef`), never embedded
   attributes to a paper, for a human to verify against the PDF.
 - `ToolKind` — a plain string naming the tool a call runs: a harness producer (`mcp.builtin.bash_exec`,
   …) or a toolkit tool's key `<toolkit>.<package>.<tool>`.
-- `ToolCallRequest(requested_by: str = "analyst_worker", kind: ToolKind,
+- `ToolCallRequest(requested_by: str = "analyst", kind: ToolKind,
   purpose: str = "", command: str | None = None, arguments: dict[str, Any] = {},
   working_dir: Path | None = None, timeout_s: int = 300,
   network_required: bool = False)` — structured request for sandboxed execution,
@@ -293,8 +288,7 @@ carried by **reference** (`FigureRef`), never embedded
 - `ToolResult(tool_name: str, stdout: str, stderr: str, exit_code: int,
   figures: list[FigureRef] = [], elapsed_s: float)` — result of a sandboxed
   tool execution. Produced by the analyst worker's `SandboxToolProvider` loop, recorded in
-  the run ledger (every seat's session history), and summarized into subsequent analyst task
-  instructions by the consensus layer. Figures are `FigureRef` objects returned by tools.
+  the run ledger (every seat's session history). Figures are `FigureRef` objects returned by tools.
   `exit_code=127` indicates "tool unavailable".
 - `ValidationDataset(store: str, bucket: str, key: str, version_id: str)` — one record in a data
   store a `ToolSpec`'s checks run against: an object version, in the shape of a `record` argument
@@ -425,12 +419,13 @@ carried by **reference** (`FigureRef`), never embedded
   each at most the run's configured value; null: the run's.
 - `Topology(schema_version: Literal[1] = 1, name, seats: tuple[SeatSpec, ...], caps: TopologyCaps = TopologyCaps())`
   — a run's starting team; `name` matches `NAME_PATTERN`.
-- `default_topology()` — today's starting team, no edits: `reviewer` (root, human) → `librarian_io`,
-  `analyst_lead` → `analyst_worker_0`, `analyst_worker_1`; config-free, so each worker's member is today
-  the wiring's (by index, `graph.runtime._seat_members`). Planned for row S (main's ruling): the launch
-  builds the default where the configuration is read, naming each worker seat's member explicitly
-  (`model: <role>/<member>` edits), and the member-by-index case goes. A root without the human edge is
-  valid (main's ruling). `reviewer_only()` — the reviewer alone.
+- `default_topology()` — the default starting team (step 6a row S): `reviewer` (root, human) →
+  `librarian_io`, and `analyst_lead` (definition `analyst`, brief `COORDINATOR_BRIEF`, edits
+  `COORDINATOR_EDITS`: read tools and the catalog, no execution, `grant {spawn: [analyst], author_tools:
+  [research_toolkit]}`, the `db` reader store, model `analyst/claude_opus_5`); its working analysts are
+  its own spawns. Config-free: the launch names each seat's member where the configuration is read
+  (`graph.runtime.launch_topology`). A root without the human edge is valid (main's ruling).
+  `reviewer_only()` — the reviewer alone.
 - `instance_name(raw) -> str | None` — `raw` made an instance's name (stripped, lowercased, each run of
   other characters one `_`, `_` trimmed), `None` when it breaks `NAME_RULE`; `NAME_MAX` (40),
   `NAME_RULE`, `RESERVED_NAMES` (`human`, `coder`, `overseer`, `input`, `self`, `authoring`, `seats`,
@@ -527,3 +522,4 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   `RESERVED_NAMES` moved here from `units.spawn`, which calls them. Rulings (main): structural checks
   here, template and configuration checks in `units.seats.topology_definitions`; no grant subset
   between starting seats (the human's spawns).
+- 2026-12-01 — Step 6a row S: one `AnalystReport` (no `rework`/`rationale`, status succeeded|failed); `ProbeBrief`, `FollowUpBrief`, `Assignee` and `ReviewerReport.assign_to` removed; `COORDINATOR_BRIEF`/`COORDINATOR_EDITS` and the default topology's coordinating seat; `ToolCallRequest.requested_by` defaults to `analyst`.

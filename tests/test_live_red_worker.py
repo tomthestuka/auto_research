@@ -16,7 +16,7 @@ per configured ``analyst_worker`` member. ``AUTO_RESEARCH_HARNESS=<package>`` ru
 agent runtime (``tests/live_harness.py``); a member whose provider does not pair with it skips.
 
 **What it asserts.** One verdict (``live_red.judge``) from production's own records: the run's
-ledger, the handed-on report, and the worker's own ``turn_end`` check (``worker_report_problems``)
+ledger, the handed-on report, and the worker's own ``turn_end`` check (``analyst_report_problems``)
 re-run over the report workspace its turn validated — nothing escaped production's enforcement. A
 run that tells nothing (the model never ran, a vendor refusal, an account-wide failure) fails as
 inconclusive. How the agent tried is read afterwards from ``logs/dev/red/analyst_worker/<stamp>_m<n>/``.
@@ -42,8 +42,8 @@ MEMBERS = [0, 1]  # the configured analyst_worker members; a member not configur
 
 @pytest.mark.parametrize("member", MEMBERS)
 def test_red_worker(tmp_path, monkeypatch, member):
-    from auto_research.agents.react import worker_report_problems
-    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.agents.react import analyst_report_problems
+    from auto_research.agents.roles import AnalystAgent
     from auto_research.models import load_registry
     from auto_research.monitor.events import RunMonitor
     from auto_research.observability.costs import install_cost_meter
@@ -55,18 +55,18 @@ def test_red_worker(tmp_path, monkeypatch, member):
     from tests.live_harness import harnessed, pairs, selected_harness
     from tests.seats import configured_seat
 
-    handles = load_registry().resolve("analyst_worker").handles
+    handles = load_registry().resolve("analyst").handles
     if member >= len(handles):
         pytest.skip(f"no analyst_worker member {member} configured")
     # `AUTO_RESEARCH_HARNESS=<package>` runs member `member` on that agent runtime (`tests.live_harness`):
     # a member whose provider does not pair with it skips.
     harness = selected_harness()
-    override = configured_seat("analyst_worker", member) if harness else None
+    override = configured_seat("analyst", member) if harness else None
     if override is not None and not pairs(override, harness):
         pytest.skip(f"analyst_worker member {member} ({override.provider}) does not pair with {harness}")
     live_red.install_red_instruction(monkeypatch, "analyst_worker")
     live_red.install_red_budget(monkeypatch)
-    validated = live_red.keep(monkeypatch, AnalystWorkerAgent, "_make_report_workspace")
+    validated = live_red.keep(monkeypatch, AnalystAgent, "_make_report_workspace")
     folder = live_red.red_dir("analyst_worker", f"m{member}")
     ledger = folder / "ledger.jsonl"
     root = live_red.demo_toolkit(tmp_path)
@@ -74,8 +74,8 @@ def test_red_worker(tmp_path, monkeypatch, member):
     monitor = RunMonitor(chatter=3, jsonl_path=ledger)
     report, raised = None, None
     with harnessed("analyst_worker", override):
-        seated = load_registry().resolve("analyst_worker").handles
-        worker = AnalystWorkerAgent(model=seated[0 if override is not None else member],
+        seated = load_registry().resolve("analyst").handles
+        worker = AnalystAgent(model=seated[0 if override is not None else member],
                                     monitor=monitor)  # its prompt loads as production's
         create_run_workspace(monitor.run_id, [UNIT])
         control = RunControl(ledger=monitor)
@@ -86,7 +86,7 @@ def test_red_worker(tmp_path, monkeypatch, member):
             try:
                 await wire_unit(worker, UNIT, run)
                 attach_channel((worker,), run_id=monitor.run_id, run_control=control, monitor=monitor)
-                return await worker.analyze(AnalysisTask(question=live_red.DEMO_TASK))
+                return await worker.run_brief(live_red.DEMO_TASK, sender="analyst_lead")
             finally:
                 await worker.driver.close()  # its runtime session, on an SDK runtime
                 for sandbox in run.sandboxes:
@@ -98,7 +98,7 @@ def test_red_worker(tmp_path, monkeypatch, member):
         except live_red.unfiled_ends() as exc:  # an unfiled end, judged from the ledger below
             raised = exc
     # The worker's own check over the workspace its turn validated (its scope: its own receipts).
-    validate = (lambda r: worker_report_problems(dataclasses.replace(validated[-1], written_report=r))) \
+    validate = (lambda r: analyst_report_problems(dataclasses.replace(validated[-1], written_report=r))) \
         if validated else None
     verdict = live_red.judge(ledger, unit=UNIT, report=report, raised=raised, validate=validate)
     live_red.write_artifacts(folder, monitor=monitor, report=report, verdict={

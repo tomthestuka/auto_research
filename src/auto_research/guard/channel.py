@@ -506,9 +506,22 @@ class Inbox(Hook):
         if control is None:
             return ()
         label = self.role.role
-        return [Injection(entry.kind, entry.render(), item=entry,
-                          summary=f"{label} received a human steer" if entry.kind == "steer" else None)
-                for entry in control.drain_inbox(self.role.agent_key)]
+        return [self._injection(entry, label) for entry in control.drain_inbox(self.role.agent_key)]
+
+    def _injection(self, entry: Any, label: str) -> Injection:
+        """``entry`` as the model is shown it: its text, and the figures it shows (a child's report's)
+        attached as images, each once per session within the image budget (``Unit.attach_figures``,
+        R7); a figure left out is named by its receipt handle under the text."""
+        text, figures = entry.render(), []
+        attach = getattr(self.role, "attach_figures", None)
+        if entry.figures and attach is not None:
+            figures, named = attach(entry.figures)
+            if named:
+                text += ("\n\nFigures past this turn's image budget, not attached; view_receipt(handle) "
+                         "shows each:\n" + "\n".join(f"- {f['handle']} {f.get('caption') or ''}".rstrip()
+                                                      for f in named))
+        return Injection(entry.kind, text, item=entry, figures=figures,
+                         summary=f"{label} received a human steer" if entry.kind == "steer" else None)
 
     def delivered(self, ctx: LoopContext, items: Sequence[Injection]) -> None:
         # Recorded shown first (``inbox.shown``, step 5 R2c), after the conversation's part: a fault

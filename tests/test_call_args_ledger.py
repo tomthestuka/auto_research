@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from auto_research.agents.react import SandboxToolProvider
-from auto_research.agents.roles import AnalystWorkerAgent
+from auto_research.agents.roles import AnalystAgent
 from auto_research.models import ModelResponse, ToolCall
 from auto_research.monitor.events import RunMonitor
 from auto_research.provenance import ReceiptStore
@@ -61,7 +61,7 @@ def _run(tmp_path, calls, sandbox=None, known=(TOOL, BASH), action="analyze", st
                                 receipt_source="analyst_worker_0",
                                 record_versions=lambda store, bucket, key: CURRENT[(store, bucket, key)],
                                 opener=opener_for(tmp_path))
-    worker = AnalystWorkerAgent(model=_ScriptedModel(calls), prompt="p",
+    worker = AnalystAgent(model=_ScriptedModel(calls), prompt="p",
                                 monitor=RunMonitor(chatter=10, jsonl_path=ledger))
     worker.agent_key = "analyst_worker_0"
     asyncio.run(worker._react(seed_messages=[], tools=tools, action=action, cap=10))

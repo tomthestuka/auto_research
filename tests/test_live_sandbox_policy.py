@@ -60,7 +60,7 @@ def _production_reach(index: int, run_id: str):
     from auto_research.units.definitions import definition_of
     from auto_research.units.reach import make_runtime_roots
 
-    key, definition = f"analyst_worker_{index}", definition_of("analyst_worker")
+    key, definition = f"analyst_worker_{index}", definition_of("analyst")
     make_runtime_roots(definition, run_id=run_id, instance=key)
     return resolve_reach(definition, run_id=run_id, instance=key), agent_dir(run_id, key)
 

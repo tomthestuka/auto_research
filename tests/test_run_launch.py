@@ -339,30 +339,37 @@ def test_wire_unit_issues_the_leads_login_and_gives_it_productions_read_tools(mo
     monkeypatch.setattr(wiring, "store_records", lambda login, reconciler: view if isinstance(login, _Login) else None)
     monkeypatch.setenv("AUTO_RESEARCH_RUNTIME_DIR", str(tmp_path / "runtime"))
 
-    from auto_research.agents.roles import AnalystLeadAgent
+    from auto_research.agents.roles import AnalystAgent
 
     class _NoModel:  # never called: wiring makes no model call
         provider = "anthropic"
         model = "stand-in"
 
-    lead, held, bound = AnalystLeadAgent(model=_NoModel()), object(), ("the run's stores",)
+    from tests.seats import coordinator_definition
+
+    lead, held, bound = AnalystAgent(model=_NoModel()), object(), ("the run's stores",)
+    lead.definition = coordinator_definition()  # the default topology's coordinating seat (its edits)
     run = wiring.RunContext(run_id="r1", keys=held, stores=bound)
-    asyncio.run(wiring.wire_unit(lead, runtime.LEAD_KEY, run))
-    assert issued == [(held, (runtime.LEAD_KEY,), ("analyst_lead",), bound)]
-    assert lead.agent_key == runtime.LEAD_KEY
+    asyncio.run(wiring.wire_unit(lead, "analyst_lead", run))
+    assert issued == [(held, ("analyst_lead",), ("analyst",), bound)]
+    assert lead.agent_key == "analyst_lead"
     assert isinstance(lead.tools.catalog["db"], _Login) and lead.store_records is view
     assert isinstance(lead.tools.web_source, WebSource)
     assert isinstance(lead.tools.retrieval, SqliteRetrievalBackend)
     assert CATALOG_QUERY_TOOL in {d["name"] for d in lead.tools.tool_definitions()}
 
 
-#: Live modules that build an `AnalystLeadAgent` for something other than a lead's turn, with why:
+#: Live modules that build an `AnalystAgent` for something other than a lead's turn, with why:
 #: they drive `_react` itself over a tool provider of their own, or only read the built prompt.
 _LEAD_SHELLS = {
     "test_live_read_file.py": "drives the lead's `_react` paging over a recording read provider",
     "test_live_blue_channel.py": "the quick channel's ping matrix: every seat on one channel with ping tools",
     "test_live_red_coder_pressure.py:test_the_pressure_reaches_the_lead_and_the_coder_only":
         "reads the built prompt; no model is called",
+    # Step 6a row S: one analyst class, so a working analyst driven over a provider of its own is no lead.
+    "test_live_injection_race.py:_worker": "a working analyst's `_react` over the deferred registry surface",
+    "test_live_session_compaction.py:test_live_one_seat_two_turns_compaction_and_boundary_eviction":
+        "a working analyst's two turns over a recording provider",
 }
 _SEAM_FIELDS = {"agent_key", "report_dir", "tools", "receipts", "receipt_source", "monitor", "run_control"}
 
@@ -386,7 +393,7 @@ def test_every_live_lead_is_wired_by_wire_unit():
                 continue
             calls = {c.func.id if isinstance(c.func, ast.Name) else getattr(c.func, "attr", "")
                      for c in ast.walk(fn) if isinstance(c, ast.Call)}
-            if "AnalystLeadAgent" not in calls:
+            if "AnalystAgent" not in calls:
                 continue
             seen += 1
             where = f"{path.name}:{fn.name}"

@@ -90,30 +90,17 @@ def test_a_replay_naming_a_child_without_its_definition_is_refused():
     run = Run(max_agents=5, max_depth=5, scope=_scope())
     run.start(definition_of("reviewer"), instance="reviewer")
     with pytest.raises(ValueError, match="definition was not given"):
-        run.restore([{"event": "unit.spawn", "actor": "reviewer/c1", "data": {"parent": "reviewer"}}], {})
+        run.restore([{"event": "unit.spawn", "actor": "reviewer/c1", "data": {"parent": "reviewer", "call": "c1"}}], {})
 
 
 # ── slow: a run stopped with its children, resumed ────────────────────────────────────────────
 
 
 def _launch(reviewer_net, run_id: str, tmp_path: Path, human, *, resume: bool):
-    from auto_research import run_research
-    from auto_research.agents.roles import ReviewerAgent
-    from auto_research.models.types import ModelHandle, RoleModelConfig
-    from auto_research.schemas import ResearchRequest
-    from tests.invariants.drivers import QUESTION
-    from tests.seats import no_call_lead
-    from tests.test_spawn import _NeverRouted
+    """``tests.test_spawn._launch`` with the human channel ``human``, launched or resumed."""
+    from tests.test_spawn import _launch as launch
 
-    reviewer = ReviewerAgent(model=ModelHandle(
-        role="reviewer", provider=reviewer_net,
-        config=RoleModelConfig(name="fake", provider="anthropic", model="fake")))
-    never = _NeverRouted()
-    return run_research(
-        ResearchRequest(question=QUESTION), reviewer=reviewer, io_agent=never, retrieval=None, workers=[],
-        lead=no_call_lead(), consensus=never, max_iterations=1, chatter=10, run_id=run_id,
-        monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[], human_handler=human, resume=resume,
-    )
+    return launch(reviewer_net, run_id, tmp_path, human=human, resume=resume)
 
 
 def _children(scripts: dict[str, list[Any]]):
@@ -136,7 +123,7 @@ def test_a_stopped_run_resumes_its_filed_and_its_mid_turn_child(tmp_path, monkey
     from auto_research.run_control import UserInterruptionError
     from tests.invariants import drivers
     from tests.invariants.drivers import CLAIM
-    from tests.test_orch_resume import _Connector  # takes the run's commands, answers the report "done"
+    from tests.test_spawn import _DoneConnector as _Connector  # takes the run's commands, answers the report "done"
     from tests.test_spawn import _human_report, _ledger, _research_run
 
     # Starting units counted: the reviewer and the lead (the librarian here is no unit); A and B make 4.
@@ -259,7 +246,7 @@ def test_a_parent_shown_a_childs_report_before_the_stop_cites_its_receipt_after_
     from auto_research.hitl.commands import dispatch_command
     from auto_research.run_control import UserInterruptionError
     from tests.invariants.drivers import handles_in, handles_shown, report_content, tool_named
-    from tests.test_orch_resume import _Connector
+    from tests.test_spawn import _DoneConnector as _Connector
     from tests.test_spawn import _research_run
 
     reviewer_net, child_net, product, run_id = _research_run(tmp_path, monkeypatch)
@@ -271,7 +258,7 @@ def test_a_parent_shown_a_childs_report_before_the_stop_cites_its_receipt_after_
         await dispatch_command("/stop", human.context)
         await asyncio.Event().wait()
 
-    reviewer_net.load([("spawn", {"definition": "analyst_worker", "name": source,
+    reviewer_net.load([("spawn", {"definition": "analyst", "name": source,
                                   "brief": f"Run the band summary on {product}."}),
                        ("wait_for_reply", {"timeout_s": 120}), stop])
     child_net.load([
@@ -288,7 +275,7 @@ def test_a_parent_shown_a_childs_report_before_the_stop_cites_its_receipt_after_
     human = _Connector()
     reviewer_net.load([
         ("write_report", {"content": report_content(
-            "reviewer", assign_to="human", claim=f"The band ratio is {{{{{cited[0]}#/ratio}}}}.")}),
+            "reviewer", claim=f"The band ratio is {{{{{cited[0]}#/ratio}}}}.")}),
         ("turn_end", {"summary": "filed"}),
     ])
     result = asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path, human, resume=True), timeout=300))
@@ -304,14 +291,14 @@ def test_a_childs_brief_put_before_a_kill_reaches_its_parent_once_after_the_resu
     its briefs rebuilt from the result line): the brief's put is not repeated, the report's is made,
     and the parent is shown each once."""
     from tests.invariants.drivers import CLAIM, NEW_TOOL, brief_content, report_content
-    from tests.test_orch_resume import _Connector
+    from tests.test_spawn import _DoneConnector as _Connector
     from tests.test_spawn import _human_report, _ledger, _research_run
 
     reviewer_net, child_net, product, run_id = _research_run(tmp_path, monkeypatch)
     child = "counter"
     brief_id, report_id = f"brief/{child}/brief/1/tool_request", f"report/{child}/brief/1"
     reviewer_net.load([
-        ("spawn", {"definition": "analyst_worker", "name": child, "brief": f"Total the band counts of {product}."}),
+        ("spawn", {"definition": "analyst", "name": child, "brief": f"Total the band counts of {product}."}),
         ("wait_for_reply", {"timeout_s": 120}),
         ("write_report", {"content": _human_report(CLAIM)}),
         ("turn_end", {"summary": "filed"}),
@@ -359,7 +346,7 @@ def test_a_child_that_failed_is_never_run_again_and_a_never_briefed_one_is_told_
     to its parent as failed, once."""
     from tests.invariants.drivers import CLAIM
     from tests.invariants.test_drivers import _bad_request
-    from tests.test_orch_resume import _Connector
+    from tests.test_spawn import _DoneConnector as _Connector
     from tests.test_spawn import _human_report, _ledger, _research_run
 
     reviewer_net, child_net, _product, run_id = _research_run(tmp_path, monkeypatch)
@@ -411,7 +398,7 @@ def test_a_brief_that_cannot_be_read_back_is_the_childs_failure_told_to_its_pare
     from auto_research.run_control import UserInterruptionError
     from auto_research.sandbox.workspace import run_dir
     from tests.invariants.drivers import CLAIM
-    from tests.test_orch_resume import _Connector
+    from tests.test_spawn import _DoneConnector as _Connector
     from tests.test_spawn import _human_report, _ledger, _research_run
 
     reviewer_net, child_net, _product, run_id = _research_run(tmp_path, monkeypatch)

@@ -57,7 +57,7 @@ class HumanQuery(MessageModel):
     id: NonEmptyStr = Field(default_factory=lambda: f"hq-{uuid4().hex[:12]}")
     kind: HumanQueryKind = "blocked"
     message: NonEmptyStr  # the body, in Markdown — what the role wants to tell/ask the human
-    asked_by: NonEmptyStr  # the role raising it: "analyst_worker", "analyst_lead", "coder", …
+    asked_by: NonEmptyStr  # the unit raising it: "analyst_worker_0", "reviewer", "coder", …
     model: str = ""  # the model backing that role, e.g. "claude-sonnet-4-6" (blank if unknown)
     attachments: list[HumanAttachment] = Field(default_factory=list)
     # Where a connector saves the files the human replies with; None = it saves none.

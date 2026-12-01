@@ -55,7 +55,7 @@ def test_live_telegram_round_trip():
     try:
         from auto_research.models import resolve
 
-        model = resolve("analyst_worker").handles[0].config.model
+        model = resolve("analyst").handles[0].config.model
     except Exception:  # noqa: BLE001 — the label is cosmetic; never block the send
         pass
 

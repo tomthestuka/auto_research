@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 
 from auto_research.agents import history
-from auto_research.agents.roles import AnalystLeadAgent, AnalystWorkerAgent
+from auto_research.agents.roles import AnalystAgent, AnalystAgent
 from auto_research.models import ModelMessage
 from auto_research.monitor import RunMonitor
 from auto_research.run_control import RunControl
@@ -78,9 +78,9 @@ def test_the_state_reaches_the_next_cycle_and_a_seat_in_a_new_process(tmp_path, 
         tmp_path, monkeypatch, [[CHAIN], ASK, WAIT, [SUBMIT], [SUBMIT], *FINISH],
     )
     pin = model.lead._pin_state()
-    assert "Your briefs of earlier cycles, as they ended:" in pin
+    assert "Your briefs of earlier turns, as they ended:" in pin
     assert f"brief spec2 (tool_1): committed {outcome.authored[1].commit_sha[:10]}" in pin
-    fresh = AnalystLeadAgent(model=model, prompt="lead", monitor=monitor)
+    fresh = AnalystAgent(model=model, prompt="lead", monitor=monitor)
     fresh.agent_key = "analyst_lead"
     assert fresh.human_exchange == [("to", QUESTION), ("from", RULING)]
     assert f"- the human, to you: {RULING}" in fresh._pin_state()
@@ -103,16 +103,19 @@ def test_a_compaction_after_the_chain_restates_it_in_the_record(tmp_path, monkey
     look = [("list_dir", {"path": str(tmp_path)})]
 
     def near_the_window(lead, model):
-        model.config = RoleModelConfig(name="m", provider="deepseek", model="deepseek-flash",
+        # A holder apart from its coding pipeline's vendors (row K6: the coder deepseek, the co-lead openai).
+        model.config = RoleModelConfig(name="m", provider="google", model="gemini-3.5-flash",
                                        context_tokens=100_000)
         real = model.call
 
         async def call(messages, **kwargs):  # the lead's own fork answers its structured call
             if kwargs.get("schema") is not None:
                 return ModelResponse(parsed=dict(SECTIONS))
+            # Near the window once the holder looks around after its link committed (the link's span
+            # is cut by then, so the conversation is short).
             model.prompt_tokens = 95_000 if any(
-                isinstance(m, ModelMessage) and m.role == "user" and "list_dir" in str(m.content)
-                for m in messages) or len(messages) > 12 else None
+                any(c.name == "list_dir" for c in getattr(m, "tool_calls", None) or ())
+                for m in messages) else None
             return await real(messages, **kwargs)
         model.call = call
 
@@ -155,19 +158,17 @@ def test_a_compacted_seed_restates_the_earlier_turns_exchange(tmp_path, monkeypa
     worker.run_control = control = RunControl()
     control.add_steer(worker.agent_key, "Report the 90% upper limits only.", sender="human",
                       kind="steer")
-    asyncio.run(worker.analyze(AnalysisTask(question="one")))
-    asyncio.run(worker.analyze(AnalysisTask(question="two")))
+    asyncio.run(worker.run_brief("one", sender="analyst_lead"))
+    asyncio.run(worker.run_brief("two", sender="analyst_lead"))
     (turn2,) = list(history.turns_for(monitor.jsonl_path, worker.agent_key).values())[-1:]
     opening = next(m.content for m in turn2.messages if context.is_compaction_message(m))
     assert 'human → you: "Report the 90% upper limits only."' in opening and NUDGE in opening
 
 
-def test_the_next_cycle_opens_with_the_exchange_and_the_earlier_chain(tmp_path, monkeypatch):
-    """Review of C4 (B5b): the lead's next cycle opens on its earlier turn's compaction record, which
+def test_the_next_turn_opens_with_the_exchange_and_the_earlier_chain(tmp_path, monkeypatch):
+    """Review of C4 (B5b): the holder's next turn opens on its earlier turn's compaction record, which
     restates word for word the human's ruling and the briefs as they ended."""
-    from auto_research.schemas import AnalysisTask, AnalystReport
-    from auto_research.schemas.toolspec import AnalystToolRequest
-    from tests.test_chain_advance import _coder_member, _wire
+    from tests.test_chain_advance import _wire
 
     control = RunControl()
     monitor = RunMonitor(run_id="r1", jsonl_path=tmp_path / "monitor.jsonl")
@@ -175,27 +176,16 @@ def test_the_next_cycle_opens_with_the_exchange_and_the_earlier_chain(tmp_path, 
         tmp_path, monkeypatch, [[CHAIN], ASK, WAIT, [SUBMIT], [SUBMIT], *FINISH, *FINISH],
         verdicts=[True, True], monitor=monitor, run_control=control, seat=True, human=_human,
     )
-    worker = AnalystReport(summary="w0")
-    # The worker's tool_request brief, handed to the lead on the debate's edge (CLAUDE.md §9.8).
-    requests = {"analyst_worker_0": AnalystToolRequest(
-        arguments=[{"name": "x", "kind": "parameter"}], returns=[{"key": "y"}],
-        science_context="c", expected_behavior="b", proposed_tool_name="t",
-        validation_data=[{"store": "db", "bucket": "data", "key": "k/s/a.dat", "version_id": "v1"}],
-    )}
+    lead.pipeline.worktree_base = tmp_path / "wt"
     for _ in range(2):
-        asyncio.run(lead.run_cycle(
-            AnalysisTask(question="q"), [worker], sources=["analyst_worker_0"], rounds_left=1,
-            tool_requests=requests,
-            toolkit_root=repo, worktree_base=tmp_path / "wt", direct_branch="ai",
-            coder=_coder_member("fake-model"),
-        ))
+        asyncio.run(lead.run_brief("Build the tools the analysts asked for.", sender="reviewer"))
     from auto_research.harness import context
 
     first_of_cycle_two = model.sent[-2]           # write_report, then turn_end
     opening = _texts(first_of_cycle_two)[1]
     assert opening.startswith(context.COMPACTION_HEAD)
     assert f'human → you: "{RULING}"' in opening
-    assert "Your briefs of earlier cycles, as they ended:" in opening
+    assert "Your briefs of earlier turns, as they ended:" in opening
     assert opening.rstrip().split("\n")[-1].startswith(context.RESUME_LINE)
 
 
@@ -238,7 +228,7 @@ def test_a_text_put_back_unshown_is_kept_once_when_it_is_shown(tmp_path):
             return ModelResponse(tool_calls=[ToolCall(id=f"{n}{len(self.script)}", name=n,
                                                       arguments=a) for n, a in batch])
 
-    worker = AnalystWorkerAgent(model=Model(), prompt="w")
+    worker = AnalystAgent(model=Model(), prompt="w")
     worker.agent_key, worker.run_control = KEY, control
     for _ in range(2):
         asyncio.run(worker._react_loop(
@@ -258,11 +248,11 @@ def test_a_new_process_restores_the_steers_and_the_earlier_chain(tmp_path, monke
     )
     original = model.lead.human_exchange
     assert ("from", "Keep every link's figures as PNG.") in original
-    fresh = AnalystLeadAgent(model=model, prompt="lead", monitor=monitor)
+    fresh = AnalystAgent(model=model, prompt="lead", monitor=monitor)
     fresh.agent_key = "analyst_lead"
     assert fresh.human_exchange == original, "the ledger holds the same exchange, steers included"
     pin = fresh._pin_state()
-    assert "Your briefs of earlier cycles, as they ended:" in pin
+    assert "Your briefs of earlier turns, as they ended:" in pin
     assert f"brief spec1 (tool_0): committed {outcome.authored[0].commit_sha[:10]}" in pin
 
 
@@ -270,22 +260,21 @@ def test_a_close_that_raises_still_releases_the_chain_driver(tmp_path, monkeypat
     """Review of C4: the pin never restates a dead driver's chain."""
     import pytest
 
-    from auto_research.agents.roles import _ChainDriver
+    from auto_research.units.pipeline import Chain
 
-    real = _ChainDriver.close
+    real = Chain.close
 
     async def close(self):
         await real(self)
         raise RuntimeError("the close failed")
 
-    monkeypatch.setattr(_ChainDriver, "close", close)
+    monkeypatch.setattr(Chain, "close", close)
     holder = {}
     with pytest.raises(RuntimeError, match="the close failed"):
         _lead_cycle(tmp_path, monkeypatch, [[CHAIN], [SUBMIT], [SUBMIT], *FINISH],
                     setup=lambda lead, m: holder.setdefault("lead", lead))
     lead = holder["lead"]
-    assert lead._chain_driver is None and "Your coding chain this turn" not in (lead._pin_state() or "")
-    assert lead.tools.cycle is None and lead.tools.report_workspace is None, "the provider is restored"
+    assert lead.pipeline.chain is None and "Your coding chain this turn" not in (lead._pin_state() or "")
 
 
 def test_a_link_the_run_ended_reads_as_ended_with_the_run(monkeypatch):
@@ -303,15 +292,18 @@ def test_a_link_the_run_ended_reads_as_ended_with_the_run(monkeypatch):
     assert "its coding session ended with the run; it is restored at the resume" in line
 
 
-def test_a_cleanup_failure_never_replaces_the_cycles_own_failure(tmp_path, monkeypatch):
-    """Review of C4b: the lead's model call fails, then the driver's close raises too: the
-    model failure leaves run_cycle (the debate charges its credits), and the provider is restored."""
+def test_a_cleanup_failure_never_replaces_the_turns_own_failure(tmp_path, monkeypatch):
+    """Review of C4b: the holder's model call fails, then the chain's close raises too: the model
+    failure leaves the turn (§9.3.8), the close's fault is recorded, and the chain is released."""
+    import json
+
     import pytest
 
-    from auto_research.agents.roles import ModelCallFailed, _ChainDriver
+    from auto_research.agents.roles import ModelCallFailed
+    from auto_research.units.pipeline import Chain
     from tests.test_chain_advance import _wire
 
-    real = _ChainDriver.close
+    real = Chain.close
 
     async def close(self):
         await real(self)
@@ -320,29 +312,15 @@ def test_a_cleanup_failure_never_replaces_the_cycles_own_failure(tmp_path, monke
     def fails(model):
         raise RuntimeError("upstream overloaded")
 
-    monkeypatch.setattr(_ChainDriver, "close", close)
+    monkeypatch.setattr(Chain, "close", close)
     lead, model, built, queries, reviews, repo, store = _wire(
         tmp_path, monkeypatch, [[CHAIN], fails], verdicts=[], monitor=RunMonitor(
             run_id="r1", jsonl_path=tmp_path / "monitor.jsonl"))
-    from auto_research.schemas import AnalysisTask, AnalystReport
-    from auto_research.schemas.toolspec import AnalystToolRequest
-    from tests.test_chain_advance import _coder_member
-
-    worker = AnalystReport(summary="w0")
-    # The worker's tool_request brief, handed to the lead on the debate's edge (CLAUDE.md §9.8).
-    requests = {"analyst_worker_0": AnalystToolRequest(
-        arguments=[{"name": "x", "kind": "parameter"}], returns=[{"key": "y"}],
-        science_context="c", expected_behavior="b", proposed_tool_name="t",
-        validation_data=[{"store": "db", "bucket": "data", "key": "k/s/a.dat", "version_id": "v1"}],
-    )}
-    with pytest.raises(ModelCallFailed) as raised:
-        asyncio.run(lead.run_cycle(
-            AnalysisTask(question="q"), [worker], sources=["analyst_worker_0"], rounds_left=1,
-            tool_requests=requests,
-            toolkit_root=repo, worktree_base=tmp_path / "wt", direct_branch="ai",
-            coder=_coder_member("fake-model"),
-        ))
-    assert raised.value.cycle_outcome is not None
-    assert lead.tools.cycle is None and lead.tools.report_workspace is None, "the provider is restored"
-    assert lead._chain_driver is None
+    lead.pipeline.worktree_base = tmp_path / "wt"
+    with pytest.raises(ModelCallFailed):
+        asyncio.run(lead.run_brief("Build the tools the analysts asked for.", sender="reviewer"))
+    assert lead.pipeline.chain is None
+    rows = [json.loads(line) for line in (tmp_path / "monitor.jsonl").read_text().splitlines()]
+    (cleanup,) = [r["data"] for r in rows if r["event"] == "analyst.lead.cleanup_failed"]
+    assert "the close failed" in cleanup["error"] and "upstream overloaded" in cleanup["failure"]
 

@@ -6,8 +6,8 @@ import json
 import pytest
 
 from auto_research.agents import (
-    AnalystLeadAgent,
-    AnalystWorkerAgent,
+    AnalystAgent,
+    AnalystAgent,
     ReviewerAgent,
 )
 from auto_research.models import ModelResponse, ToolCall
@@ -92,20 +92,21 @@ def _reviewer(tmp_path, script):
     return agent, fake
 
 
+#: A complete report to the human (step 6a row S: the reviewer's one report, no assignee).
+_REPORT = "# rationale\nThe literature is adequate.\n# title\nT\n# abstract\nA.\n# sections\n## One\nb\n# key_findings\n- k\n"
+
+
 def test_reviewer_writes_and_files_one_report_in_its_loop(tmp_path):
-    from auto_research.agents.react import EDIT_REPORT_TOOL, TURN_END_TOOL, WRITE_REPORT_TOOL
+    from auto_research.agents.react import TURN_END_TOOL, WRITE_REPORT_TOOL
 
     agent, fake = _reviewer(tmp_path, [
-        (WRITE_REPORT_TOOL, {"content": "# assign_to\nanalysts\n# rationale\nThe literature is "
-                                        "adequate.\n"}),
-        (WRITE_REPORT_TOOL, {"report": "follow_up", "content": "# follow_up\nFit the data.\n"}),
-        (TURN_END_TOOL, {"summary": "dispatched"}),
+        (WRITE_REPORT_TOOL, {"content": _REPORT}),
+        (TURN_END_TOOL, {"summary": "filed"}),
     ])
-    report = asyncio.run(agent.review(ResearchRequest(question="Check this."),
-                                      budgets={"librarian": 1, "analysts": 1}))
-    assert agent.filed_briefs["follow_up"].value.follow_up == "Fit the data." and report.assign_to == "analysts"
+    report = asyncio.run(agent.route_turn(ResearchRequest(question="Check this.")))
+    assert report.title == "T" and agent.filed_briefs == {}
     assert fake.messages[0].content == "reviewer prompt"
-    assert _user_payload(fake)["arrived"] == "request"
+    assert "A new research request" in _user_payload(fake)["your_turn"]
     names = {t["name"] for t in fake.tools}
     assert {"write_report", "edit_report", "turn_end", "read_paper"} <= names
     assert "review_report" not in names  # B18: every reply shows what changed
@@ -114,42 +115,37 @@ def test_reviewer_writes_and_files_one_report_in_its_loop(tmp_path):
 
 
 def test_reviewer_turn_end_refuses_until_the_report_is_complete(tmp_path):
-    from auto_research.agents.react import EDIT_REPORT_TOOL, TURN_END_TOOL, WRITE_REPORT_TOOL
+    from auto_research.agents.react import TURN_END_TOOL, WRITE_REPORT_TOOL
 
     agent, fake = _reviewer(tmp_path, [
         (TURN_END_TOOL, {"summary": "nothing written"}),
-        (WRITE_REPORT_TOOL, {"content": "# assign_to\nanalysts\n# rationale\nAdequate.\n"}),
-        (TURN_END_TOOL, {"summary": "no dispatch"}),
-        (WRITE_REPORT_TOOL, {"report": "follow_up", "content": "# follow_up\nFit it.\n"}),
+        (WRITE_REPORT_TOOL, {"content": "# rationale\nAdequate.\n"}),
+        (TURN_END_TOOL, {"summary": "no parts"}),
+        (WRITE_REPORT_TOOL, {"content": _REPORT}),
         (TURN_END_TOOL, {"summary": "ok"}),
     ])
-    report = asyncio.run(agent.review(ResearchRequest(question="q"),
-                                      budgets={"librarian": 1, "analysts": 1}))
-    assert agent.filed_briefs["follow_up"].value.follow_up == "Fit it." and fake.turn == 5
-    assert report.assign_to == "analysts"
+    report = asyncio.run(agent.route_turn(ResearchRequest(question="q")))
+    assert report.abstract == "A." and fake.turn == 5
 
 
 def test_a_call_after_an_accepted_turn_end_in_the_same_batch_is_not_run(tmp_path):
     # Found 2026-09-25 by an adversarial review: an edit after turn_end in one batch replaced the
     # filed report with an unvalidated one. The shared loop answers it and runs nothing.
-    from auto_research.agents.react import EDIT_REPORT_TOOL, TURN_END_TOOL, WRITE_REPORT_TOOL
+    from auto_research.agents.react import TURN_END_TOOL, WRITE_REPORT_TOOL
 
     agent, fake = _reviewer(tmp_path, [[
-        (WRITE_REPORT_TOOL, {"content": "# assign_to\nanalysts\n# rationale\nAdequate.\n"}),
-        (WRITE_REPORT_TOOL, {"report": "follow_up", "content": "# follow_up\nFit it.\n"}),
+        (WRITE_REPORT_TOOL, {"content": _REPORT}),
         (TURN_END_TOOL, {"summary": "ok"}),
-        (WRITE_REPORT_TOOL, {"report": "follow_up", "content": "# follow_up\n12.345\n"}),
+        (WRITE_REPORT_TOOL, {"content": _REPORT.replace("A.", "12.345")}),
     ]])
-    report = asyncio.run(agent.review(ResearchRequest(question="q"),
-                                      budgets={"librarian": 0, "analysts": 1}))
-    assert report.assign_to == "analysts" and agent.filed_briefs["follow_up"].value.follow_up == "Fit it."
-    assert fake.turn == 1
+    report = asyncio.run(agent.route_turn(ResearchRequest(question="q")))
+    assert report.abstract == "A." and fake.turn == 1
 
 
 def test_a_reviewer_that_never_files_raises_rather_than_returning(tmp_path):
     agent, _ = _reviewer(tmp_path, [])
     with pytest.raises(Exception):
-        asyncio.run(agent.review(ResearchRequest(question="q")))
+        asyncio.run(agent.route_turn(ResearchRequest(question="q")))
 
 
 class _CountingModel:
@@ -172,9 +168,9 @@ def test_a_worker_without_its_backend_refuses_its_turn_before_any_model_call(par
     tool-less structured call it once fell back to composed a report outside turn_end (§9.3.1).
     Whatever the model would answer, it is never asked and no report stands in for a filed one."""
     model = _CountingModel(parsed)
-    agent = AnalystWorkerAgent(model=model, prompt="p")
-    with pytest.raises(RuntimeError, match="needs its execution backend"):
-        asyncio.run(agent.analyze(AnalysisTask(question="Reproduce a spectral result.")))
+    agent = AnalystAgent(model=model, prompt="p")
+    with pytest.raises(RuntimeError, match="needs a sandbox and a toolkit registry"):
+        asyncio.run(agent.run_brief("Reproduce a spectral result.", sender="analyst_lead"))
     assert model.calls == 0 and agent._last_report is None
 
 
@@ -199,54 +195,3 @@ def test_analyst_worker_agent_exposes_toolkit_as_available_context_only(tmp_path
     assert system and not any(pkg in system[0] for pkg in (PKG_NAME, OTHER_PKG, "xspec_utils"))
 
 
-def test_analyst_lead_agent_adjudicates_reports(tmp_path):
-    """The lead's cycle: it writes its report with edit_report and ends its turn — no compose.
-
-    The synthesis used to be a structured compose over one payload, then a form filed inside the
-    loop. It is now the report itself (A3): the lead writes it and calls `turn_end`, which the
-    harness validates. What this checks is unchanged in intent — the worker reports reach it, and
-    the report it wrote is what comes back.
-    """
-    from auto_research.agents.react import (
-        EDIT_REPORT_TOOL,
-        WRITE_REPORT_TOOL,
-        TURN_END_TOOL,
-        ReadOnlyToolProvider,
-    )
-
-    class FormsModel:
-        """Writes a report, then files it."""
-
-        def __init__(self):
-            self.messages = []
-            self.turn = 0
-
-        async def call(self, messages, *, schema=None, tools=None, tool_choice="auto",
-                       images=(), documents=(), cache_prefix=False):
-            self.messages = list(messages)
-            self.turn += 1
-            script = [
-                (WRITE_REPORT_TOOL, {"content": (
-                    "# summary\nFinal synthesis.\n# status\nsucceeded\n# findings\n- Workers agree.\n"
-                )}),
-                (TURN_END_TOOL, {"summary": "done"}),
-            ]
-            if self.turn > len(script):
-                return ModelResponse(content="done")
-            name, arguments = script[self.turn - 1]
-            return ModelResponse(
-                tool_calls=[ToolCall(id=f"c{self.turn}", name=name, arguments=arguments)]
-            )
-
-    fake = FormsModel()
-    agent = AnalystLeadAgent(model=fake, prompt="lead prompt")
-    agent.report_dir = tmp_path
-    agent.tools = ReadOnlyToolProvider(roots=[tmp_path], include_text_search=False)
-    report = AnalystReport(summary="Worker result.")
-
-    outcome = asyncio.run(agent.run_cycle(AnalysisTask(question="Synthesize."), [report]))
-
-    assert outcome.filed == TURN_END_TOOL
-    assert outcome.report.findings == ["Workers agree."]
-    payload = _user_payload(fake)
-    assert payload["worker_reports"][0]["summary"] == "Worker result."

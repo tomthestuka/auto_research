@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from auto_research.agents.react import SandboxToolProvider
-from auto_research.agents.roles import AnalystWorkerAgent
+from auto_research.agents.roles import AnalystAgent
 from auto_research.models import ModelResponse, ToolCall
 from auto_research.monitor.events import RunMonitor
 from auto_research.provenance import ReceiptStore
@@ -74,7 +74,7 @@ def _provider(tmp_path, store, *, source="analyst_worker_0"):
 def _run(tmp_path, calls, store):
     ledger = tmp_path / "monitor.jsonl"
     tools = _provider(tmp_path, store)
-    worker = AnalystWorkerAgent(model=_ScriptedModel(calls), prompt="p",
+    worker = AnalystAgent(model=_ScriptedModel(calls), prompt="p",
                                 monitor=RunMonitor(chatter=10, jsonl_path=ledger))
     worker.agent_key = "analyst_worker_0"
     asyncio.run(worker._react(seed_messages=[], tools=tools, action="analyze", cap=10))
@@ -316,9 +316,9 @@ def test_a_reference_keeps_the_key_order_the_tool_returned(tmp_path):
 
 
 def test_the_brief_check_reads_cited_handles_and_refuses_one_not_in_the_run(tmp_path):
-    """The reviewer's follow_up brief (CLAUDE.md §9.8) is checked by the briefs' validator its turn_end
-    runs (``turn_brief_problems``): a handle it names is a receipt of this run; prose shaped like a
-    handle is no claim."""
+    """A brief (an analyst's tool_request, CLAUDE.md §9.8) is checked by the briefs' validator its
+    turn_end runs (``turn_brief_problems``): a handle it names is a receipt of this run; prose shaped like
+    a handle is no claim."""
     from types import SimpleNamespace
 
     from auto_research.agents.react import turn_brief_problems
@@ -328,14 +328,18 @@ def test_the_brief_check_reads_cited_handles_and_refuses_one_not_in_the_run(tmp_
     store.mint(source="analyst_worker_1", kind="result", produced_by=EXTRACT, toolkit_commit=RECORDED_COMMIT, data=json.dumps({"bins": BINS}))
     in_run = lambda h: store.get(h) is not None  # the runtime's predicate (Unit._viewable_by_message)
 
+    from auto_research.schemas import AnalystToolRequest
+
     def problems(text):
-        return turn_brief_problems(SimpleNamespace(briefs=filed("follow_up", text, locked=False),
+        request = AnalystToolRequest(science_context=text, expected_behavior="b", proposed_tool_name="t",
+                                     arguments=[], returns=[{"key": "y"}])
+        return turn_brief_problems(SimpleNamespace(briefs=filed("tool_request", request, locked=False),
                                                    receipts=None, viewable=in_run))
 
     assert problems("Fit powerlaw:p1 with gauss:r2 using {{analyst_worker_1:r1}}.") == []
     assert problems("Fit using {{analyst_worker_1:r7}}.") == [
-        "brief follow_up: follow_up, line 1:13: names analyst_worker_1:r7, which is not a receipt of this run. Copy "
-        "each handle exactly as a tool result or report shows it."]
+        "brief tool_request: science_context, line 1:13: names analyst_worker_1:r7, which is not a receipt of this "
+        "run. Copy each handle exactly as a tool result or report shows it."]
 
 
 def test_the_page_check_refuses_a_reproduce_block_of_the_wrong_shape(tmp_path):

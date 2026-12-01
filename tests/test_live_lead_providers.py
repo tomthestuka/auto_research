@@ -280,13 +280,13 @@ async def _lead_on(provider_name: str, model: str, parameters: dict, run_id: str
     wired as `run_research` wires it (`wire_unit`: identity, folder, receipts, read-only tools with
     its catalog login issued into the run's ``keys``, web source and retrieval)."""
     from auto_research.agents.prompts import load_prompt
-    from auto_research.agents.roles import AnalystLeadAgent
+    from auto_research.agents.roles import AnalystAgent
     from auto_research.sandbox.workspace import create_run_workspace
     from auto_research.units.wiring import wire_unit
     from tests.live_store import unit_context
 
-    lead = AnalystLeadAgent(
-        model=_handle(provider_name, model, parameters), prompt=load_prompt("analyst_lead", pipeline=True)
+    lead = AnalystAgent(
+        model=_handle(provider_name, model, parameters), prompt=load_prompt("analyst", pipeline=True)
     )
     create_run_workspace(run_id, ["analyst_lead"])
     await wire_unit(lead, "analyst_lead", unit_context(run_id, monitor, control, keys))

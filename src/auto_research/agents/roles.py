@@ -123,8 +123,8 @@ def _run_ending(run_control: Any) -> bool:
 def _one_turn_at_a_time(method):
     """Run a seat's turns one at a time, then wake it for texts its turn put back (D5).
 
-    Wraps every entry point that runs a turn of a graph seat — its fresh turn (``analyze``,
-    ``run_cycle``, ``research``, ``review``), ``resume`` and the lead's ``drive_authoring``. A
+    Wraps every entry point that runs a turn of a seat — its fresh turn (``run_brief``, the
+    reviewer's ``route_turn``), ``resume`` and a holder's ``drive_authoring``. A
     resume woken for texts that arrived as the seat filed would otherwise run beside the caller's
     cleanup and the seat's next fresh turn, which share its tools, sandbox and report state. The
     wake is scheduled when the turn returns normally (a turn that raised wakes nothing); the resume
@@ -377,7 +377,7 @@ class AgentRole:
                 summary=summary,
                 # The indexed agent_key when there is one, so a line names the SAME identity the
                 # steer channel addresses (`analyst_worker_0`, not the shared role
-                # `analyst_worker`). Two workers were previously indistinguishable in the log, so
+                # `analyst`). Two workers were previously indistinguishable in the log, so
                 # neither a reader nor a human deciding where to send a steer could tell them
                 # apart. Falls back to the role for roles that carry no key.
                 actor=getattr(self, "agent_key", None) or self.role,
@@ -576,7 +576,8 @@ class ReviewerAgent(Unit):
             )
         store = self.receipts
         request_handle = _request_receipt(store, request)
-        lookup = self.citable(ScopedLookup(store, own_source=self.source, admitted=[request_handle, *files]))
+        self._turn_admitted = [request_handle, *files]  # kept before the loop: read by a check after it
+        lookup = self.citable(ScopedLookup(store, own_source=self.source, admitted=self._turn_admitted))
         self._reviews = getattr(self, "_reviews", 0) + 1
         workspace = self._review_workspace(lookup, f"review{self._reviews}.jsonl")
         history, history_base = await self._history_seed()
@@ -609,6 +610,13 @@ class ReviewerAgent(Unit):
             data={"report": filed.model_dump(mode="json"), "path": str(workspace.report_path)},
         )
         return filed
+
+    @property
+    def admitted_receipts(self) -> list[str]:
+        """What the reviewer's latest route turn may cite beyond its own receipts: the request's receipt,
+        the human's files, and what its children's reports cite (``Unit.citable``); kept when the turn's
+        model call fails, so a check outside the turn reads the scope it had."""
+        return [*getattr(self, "_turn_admitted", ()), *self._received]
 
     def receive_child_report(self, child: str, report: Any) -> list[str]:
         """The figures ``child``'s delivered report placed, each as the reviewer places it: its receipt
@@ -979,6 +987,10 @@ class LibrarianIOAgent(Unit):
                 )
 
 
+#: The media trigger of a segment boundary (R3), moved into the harness (B5); the old name stays.
+from auto_research.harness.context import media_trigger as _media_trigger  # noqa: E402
+
+
 class AnalystAgent(Unit):
     """An analyst: does what its brief asks and files one ``AnalystReport`` through ``turn_end``.
 
@@ -1034,29 +1046,6 @@ class AnalystAgent(Unit):
         self._figure_catalog: dict[str, list[FigureRef]] = {"self": []}
         self._round = 0
         self._last_report: AnalystReport | None = None
-
-    # -- the coding chain's record, restated after every cut (C4b) ---------------------------------
-
-    def _load_exchange(self) -> None:
-        """The exchange, and the chain lines of earlier turns, from the run's ledger once (C4b)."""
-        super()._load_exchange()
-        if "_earlier_chain" in self.__dict__:
-            return
-        from auto_research.agents.history import chain_states
-
-        key, monitor = getattr(self, "agent_key", None), getattr(self, "monitor", None)
-        self._earlier_chain: list[str] = (
-            chain_states(monitor, key, run_id=getattr(monitor, "run_id", None))
-            if key and monitor is not None else []
-        )
-
-    def _pin_state(self) -> str | None:
-        """The exchange with the human, then the chain as the runtime holds it (``compaction.chain_block``)."""
-        from auto_research.agents.compaction import chain_block
-
-        self._load_exchange()
-        parts = [part for part in [super()._pin_state(), chain_block(self)] if part]
-        return "\n\n".join(parts) or None
 
     # -- the report --------------------------------------------------------------------------------
 

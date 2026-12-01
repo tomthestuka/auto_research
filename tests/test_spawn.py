@@ -92,10 +92,10 @@ def test_an_interrupted_spawn_is_answered_with_what_was_done():
     from auto_research.guard.server import OpenCall, interrupted_outcome
 
     call = OpenCall(instance="reviewer", turn="reviewer#1", action="review", tool="spawn", call_id="c1_0",
-                    arguments={"definition": "analyst_worker", "name": "band_worker", "brief": "b"}, started=True,
+                    arguments={"definition": "analyst", "name": "band_worker", "brief": "b"}, started=True,
                     sequence=9, iteration=1, stopped_at="2026-11-23 10:00:00 UTC")
     opened = [{"event": "unit.spawn", "actor": "band_worker", "sequence": 10,
-               "data": {"instance": "band_worker", "definition": "analyst_worker", "parent": "reviewer",
+               "data": {"instance": "band_worker", "definition": "analyst", "parent": "reviewer",
                         "call": "c1_0"}}]
     assert interrupted_outcome(call, opened).text == (
         "spawn was interrupted when the run stopped at 2026-11-23 10:00:00 UTC; child band_worker is "
@@ -111,15 +111,27 @@ def test_an_interrupted_spawn_is_answered_with_what_was_done():
 
 
 class _NeverRouted:
-    """The librarian and the debate: wired, never reached by these runs."""
+    """The starting librarian: wired, never briefed by these runs."""
 
     last_receipts: dict = {}
 
-    async def research(self, request, *, follow_up=None, key=None):
-        raise AssertionError("never routed to")
+    async def run_brief(self, brief, **_):
+        raise AssertionError("never briefed")
 
-    async def run(self, workers, lead, task, *, step=None, credits=None):
-        raise AssertionError("never routed to")
+
+class _DoneConnector:
+    """The human channel: takes the run's commands (as Telegram does) and answers the report "done"."""
+
+    def __init__(self) -> None:
+        self.context = None
+
+    async def __call__(self, query):
+        from auto_research.schemas.hitl import HumanResponse
+
+        return HumanResponse(query_id=query.id, answer="done")
+
+    def attach_commands(self, context) -> None:
+        self.context = context
 
 
 class _Connector:
@@ -167,9 +179,9 @@ def _research_run(tmp_path: Path, monkeypatch, *, config: dict | None = None):
                                       **{**drivers._DEFAULT_CONFIG, **(config or {})})
     roles_yaml = {role: {"members": [{"name": "anthropic_stand_in", "provider": "anthropic", "model": "fake"}]}
                   for role in sorted(registry.REQUIRED_ROLES)}
-    for role in ("analyst_worker", "librarian_io", "analyst_lead", "reviewer"):
+    for role in ("analyst", "librarian_io", "reviewer"):
         roles_yaml[role] = {"members": [{"name": "openai_stand_in", "provider": "openai", "model": "fake"}]}
-    # The lead's template grants the coding pipeline, checked by vendor at launch (row K6: coder
+    # The coordinating seat holds the coding pipeline, checked by vendor at launch (row K6: coder
     # anthropic, co-lead a third vendor, never called here).
     roles_yaml["analyst_colead"] = {"members": [{"name": "google_stand_in", "provider": "google", "model": "fake"}]}
     # The overseer's role on a vendor of its own: called only in an overseen run (tests/test_overseer.py,
@@ -200,23 +212,28 @@ def _research_run(tmp_path: Path, monkeypatch, *, config: dict | None = None):
     return reviewer_net, child_net, product, run_id
 
 
-def _launch(reviewer_net, run_id, tmp_path, *, human=None):
+async def _launch(reviewer_net, run_id, tmp_path, *, human=None, **options):
+    """``run_research`` on the default topology's three seats (step 6a row S): the reviewer, the root,
+    on ``reviewer_net``; the librarian never briefed; the coordinator on a model never called. Each seat
+    names its template's model, so a unit stood in keeps its own (``tests.seats.stand_in``)."""
     from auto_research import run_research
     from auto_research.agents.roles import ReviewerAgent
     from auto_research.models.types import ModelHandle, RoleModelConfig
     from auto_research.schemas import ResearchRequest
     from tests.invariants.drivers import QUESTION
-    from tests.seats import no_call_lead
+    from tests.seats import no_call_lead, stand_in, worker_topology
 
     reviewer = ReviewerAgent(model=ModelHandle(
         role="reviewer", provider=reviewer_net,
         config=RoleModelConfig(name="fake", provider="anthropic", model="fake")))
-    never = _NeverRouted()
-    return run_research(
-        ResearchRequest(question=QUESTION), reviewer=reviewer, io_agent=never, retrieval=None, workers=[],
-        lead=no_call_lead(), consensus=never, max_iterations=1, chatter=10, run_id=run_id,
-        monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[], human_handler=human,
-    )
+    with pytest.MonkeyPatch.context() as patch:
+        stand_in(patch, reviewer=reviewer, librarian_io=_NeverRouted(), analyst_lead=no_call_lead())
+        return await run_research(
+            None if options.get("resume") else ResearchRequest(question=QUESTION),
+            topology=None if options.get("resume") else worker_topology(0, keep_models=True), retrieval=None,
+            chatter=10, run_id=run_id, monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[],
+            human_handler=human, **options,
+        )
 
 
 def _ledger(tmp_path) -> list[dict]:
@@ -227,7 +244,7 @@ def _ledger(tmp_path) -> list[dict]:
 def _human_report(claim: str) -> str:
     from tests.invariants.drivers import report_content
 
-    return report_content("reviewer", assign_to="human", claim=claim)
+    return report_content("reviewer", claim=claim)
 
 
 @pytest.mark.slow
@@ -250,16 +267,15 @@ def test_a_parent_spawns_a_child_and_cites_the_receipts_its_report_cites(tmp_pat
     refusals: list[str] = []
     reviewer_net.load([
         # A brief is judged at the call (class ``brief``): a written ⟦ ⟧ and a handle of no receipt are refused.
-        ("spawn", {"definition": "analyst_worker", "name": "band_worker", "brief": brief + " ⟦x⟧"}),
-        ("spawn", {"definition": "analyst_worker", "name": "band_worker", "brief": brief + " See {{nobody:r9}}."}),
-        ("spawn", {"definition": "analyst_worker", "name": "Old Worker", "brief": brief}),
-        ("spawn", {"definition": "analyst_worker", "name": "rev", "brief": brief}),
+        ("spawn", {"definition": "analyst", "name": "band_worker", "brief": brief + " ⟦x⟧"}),
+        ("spawn", {"definition": "analyst", "name": "band_worker", "brief": brief + " See {{nobody:r9}}."}),
+        ("spawn", {"definition": "analyst", "name": "Old Worker", "brief": brief}),
+        ("spawn", {"definition": "analyst", "name": "rev", "brief": brief}),
         lambda sent: refusals.append(sent.results_text()) or (
-            "spawn", {"definition": "analyst_worker", "name": "band_worker", "brief": brief}),
+            "spawn", {"definition": "analyst", "name": "band_worker", "brief": brief}),
         ("wait_for_reply", {"timeout_s": 120}),
         lambda sent: ("write_report", {"content": report_content(
-            "reviewer", assign_to="human",
-            claim=f"The band ratio is {{{{{handles_in(sent.user_text(), source, 'r')[0]}#/ratio}}}}.")}),
+            "reviewer", claim=f"The band ratio is {{{{{handles_in(sent.user_text(), source, 'r')[0]}#/ratio}}}}.")}),
         ("turn_end", {"summary": "filed"}),
     ])
     child_net.load([
@@ -282,7 +298,7 @@ def test_a_parent_spawns_a_child_and_cites_the_receipts_its_report_cites(tmp_pat
     assert "⟦" not in shown[0], "the child took only the brief that passed"
     rows = _ledger(tmp_path)
     spawned = [r for r in rows if r["event"] == "unit.spawn" and r["actor"] == child]
-    assert spawned and spawned[0]["data"] == {"instance": child, "definition": "analyst_worker",
+    assert spawned and spawned[0]["data"] == {"instance": child, "definition": "analyst",
                                               "parent": "reviewer", "call": "c5_0",
                                               "model": "analyst_worker/openai_stand_in"}
     assert [r["data"]["rule"] for r in rows if r["event"] == "spawn.refused"] == ["brief", "brief", "name", "name"]
@@ -390,7 +406,7 @@ def test_a_spawned_workers_tool_request_brief_reaches_its_parents_inbox(tmp_path
         return ("write_report", {"content": _human_report(CLAIM)})
 
     reviewer_net.load([
-        ("spawn", {"definition": "analyst_worker", "name": child, "brief": f"Total the band counts of {product}."}),
+        ("spawn", {"definition": "analyst", "name": child, "brief": f"Total the band counts of {product}."}),
         ("wait_for_reply", {"timeout_s": 120}),
         write,
         ("turn_end", {"summary": "filed"}),
@@ -467,7 +483,7 @@ def test_a_spawn_beyond_the_runs_scope_is_refused_and_named(tmp_path, monkeypatc
     from auto_research.config_paths import config_dir
 
     reviewer_net, child_net, product, run_id = _research_run(tmp_path, monkeypatch)
-    path = config_dir() / "units" / "analyst_worker.yaml"
+    path = config_dir() / "units" / "analyst.yaml"
     template = yaml.safe_load(path.read_text(encoding="utf-8"))
     template["reach"]["environments"] = ["ar-elsewhere"]
     path.write_text(yaml.safe_dump(template, sort_keys=False), encoding="utf-8")
@@ -478,7 +494,7 @@ def test_a_spawn_beyond_the_runs_scope_is_refused_and_named(tmp_path, monkeypatc
         return ("write_report", {"content": _human_report("The child was refused.")})
 
     reviewer_net.load([
-        ("spawn", {"definition": "analyst_worker", "name": "tabulator", "brief": "Tabulate the band ratios."}),
+        ("spawn", {"definition": "analyst", "name": "tabulator", "brief": "Tabulate the band ratios."}),
         refused,
         ("turn_end", {"summary": "filed"}),
     ])

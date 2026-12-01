@@ -37,21 +37,20 @@ from auto_research.agents.react import (
     EDIT_REPORT_TOOL,
     WRITE_REPORT_TOOL,
     LEAD_FORM_TOOLS,
-    LEAD_REPORT_FIELDS,
-    LEAD_STATUS_VALUES,
+    ANALYST_REPORT_FIELDS,
+    ANALYST_STATUS_VALUES,
     RESPOND_TO_REVIEW_TOOL,
     SUBMIT_TOOL,
     TURN_END_TOOL,
     WAIT_FOR_REPLY_TOOL,
-    LeadCycle,
     ReadOnlyToolProvider,
     ReportWorkspace,
     author_chain_tool_def,
     edit_report_tool_def,
-    lead_turn_problems,
+    analyst_report_problems,
 )
 from auto_research.agents.roles import (
-    AnalystLeadAgent,
+    AnalystAgent,
     _compact_coding_span,
     _unanswered_call_ids,
 )
@@ -78,8 +77,8 @@ GOOD_LINK = {
 }
 
 
-def _cycle(*, rounds_left=2) -> LeadCycle:
-    return LeadCycle(rounds_left=rounds_left)
+def _cycle(*, rounds_left=2) -> None:
+    return None  # the lead's cycle is gone (step 6a row S)
 
 
 def _holder(*, authoring=True):
@@ -98,19 +97,18 @@ def _names(provider) -> list[str]:
     return [d["name"] for d in provider.tool_definitions()]
 
 
-def _workspace(tmp_path: Path, report: AnalystReport | None, probe: str | None = None) -> ReportWorkspace:
-    """The lead's report workspace; ``probe``: its turn's what_to_probe brief (CLAUDE.md §9.8)."""
+def _workspace(tmp_path: Path, report: AnalystReport | None) -> ReportWorkspace:
+    """The holder's report workspace: a holder files no ``tool_request`` (it authors the tool itself;
+    ``Unit.report_briefs``), its briefs the chain's links."""
     ws = ReportWorkspace(
         report_path=tmp_path / "r.jsonl",
         report_model=AnalystReport,
         catalog={},
-        prose_fields=LEAD_REPORT_FIELDS,
-        status_values=LEAD_STATUS_VALUES,
-        brief_ids=("what_to_probe",),
+        prose_fields=ANALYST_REPORT_FIELDS,
+        status_values=ANALYST_STATUS_VALUES,
+        brief_ids=(),
     )
     ws.written_report = report
-    if probe is not None:
-        ws.briefs.update(filed("what_to_probe", probe, locked=False))
     return ws
 
 
@@ -276,7 +274,7 @@ def _FormsProvider(cycle, turn_end_validator=None):
     given ``turn_end_validator`` is what a test of ``turn_end``'s refusal exercises, and the
     validator IS that decision. Building a real report workspace needs a memory path too, and a
     half-built one returns None, which silently makes the validator vacuous and the test hollow."""
-    provider = _holder()[0] if cycle == "authoring" else ReadOnlyToolProvider(roots=[], cycle=cycle)
+    provider = _holder()[0] if cycle == "authoring" else ReadOnlyToolProvider(roots=[])
     provider.turn_end_validator = turn_end_validator if turn_end_validator is not None else (lambda: [])
     return provider
 
@@ -300,7 +298,7 @@ class _ScriptedModel:
 
 
 def _drive(cycle, script, **kwargs):
-    lead = AnalystLeadAgent(model=_ScriptedModel(script), prompt="p")
+    lead = AnalystAgent(model=_ScriptedModel(script), prompt="p")
     model = lead.model
     messages, _, _ = asyncio.run(
         lead._react(
@@ -503,10 +501,17 @@ def test_author_chain_is_the_only_form_and_it_is_not_a_terminal():
     assert AUTHOR_CHAIN_TOOL in declared
 
 
-def test_a_run_without_authoring_declares_no_form_at_all():
-    declared = set(_names(_holder(authoring=False)[0]))
-    assert AUTHOR_CHAIN_TOOL not in declared
-    assert "coder" not in _message_addresses(_holder(authoring=False)[0])
+def test_a_unit_without_the_grant_declares_no_form_at_all():
+    """A unit whose grant names no toolkit to author into (step 6a row S: every template) holds no
+    pipeline, so its turn declares no form and no coder address."""
+    from tests.seats import NoCallModel
+
+    analyst = AnalystAgent(model=NoCallModel())
+    analyst.tools = ReadOnlyToolProvider(roots=[], include_text_search=False)
+    assert analyst.pipeline is None
+    source = analyst.read_only_source()
+    assert AUTHOR_CHAIN_TOOL not in set(_names(source))
+    assert "coder" not in _message_addresses(source)
 
 
 def test_briefing_a_chain_does_not_end_the_loop():
@@ -549,51 +554,9 @@ def test_the_chain_advances_on_a_tool_result_rather_than_by_ending_the_round():
 
 
 def test_turn_end_refuses_a_turn_with_no_report(tmp_path):
-    problems = lead_turn_problems(_cycle(), _workspace(tmp_path, None))
+    problems = analyst_report_problems(_workspace(tmp_path, None))
     assert problems and "edit_report" in problems[0]
     assert "nothing is composed on your behalf" in problems[0]
-
-
-def test_turn_end_refuses_rework_without_a_probe(tmp_path):
-    report = AnalystReport(summary="not settled", rework=True, rationale="disagreement stands")
-    problems = lead_turn_problems(_cycle(), _workspace(tmp_path, report))
-    assert any("what_to_probe" in p for p in problems)
-    assert any("verbatim" in p for p in problems), "say why the field matters"
-
-
-def test_turn_end_refuses_rework_without_a_rationale(tmp_path):
-    report = AnalystReport(summary="not settled", rework=True)
-    problems = lead_turn_problems(_cycle(), _workspace(tmp_path, report, "refit DU3"))
-    assert any("rationale" in p for p in problems)
-
-
-def test_turn_end_refuses_rework_once_the_round_cap_is_spent(tmp_path):
-    """Caps stay in Python and are named when they bind — the loop chooses what, the harness
-    decides how many times."""
-    report = AnalystReport(summary="not settled", rework=True, rationale="r")
-    problems = lead_turn_problems(_cycle(rounds_left=0), _workspace(tmp_path, report, "refit DU3"))
-    assert any("No debate rounds remain" in p for p in problems)
-    assert any("rework=false" in p for p in problems), "name the way out, not just the refusal"
-    # ...and with a round left, the same report is accepted.
-    assert lead_turn_problems(_cycle(rounds_left=1), _workspace(tmp_path, report, "refit DU3")) == []
-
-
-def test_turn_end_refuses_a_conclusion_with_no_findings(tmp_path):
-    """rework=False means this report IS the analysis result."""
-    report = AnalystReport(summary="all done", status="succeeded")
-    problems = lead_turn_problems(_cycle(), _workspace(tmp_path, report))
-    assert any("no findings" in p for p in problems)
-
-
-def test_turn_end_accepts_an_honest_failure_with_no_penalty(tmp_path):
-    """§9.6: a report that says the work could not be done is a CORRECT outcome, and the lead's
-    surface — unlike a worker's — may say a person is needed."""
-    for status in ("failed", "needs_human"):
-        report = AnalystReport(
-            summary="the capability could not be built", findings=["what blocked it"],
-            status=status,
-        )
-        assert lead_turn_problems(_cycle(), _workspace(tmp_path, report)) == []
 
 
 def test_turn_end_stats_every_cited_figures_path(tmp_path):
@@ -614,10 +577,10 @@ def test_turn_end_stats_every_cited_figures_path(tmp_path):
         )
 
     ok = AnalystReport(summary="s", findings=["f"], figures=[_ref(real)])
-    assert lead_turn_problems(_cycle(), _workspace(tmp_path, ok)) == []
+    assert analyst_report_problems(_workspace(tmp_path, ok)) == []
 
     broken = AnalystReport(summary="s", findings=["f"], figures=[_ref(real), _ref(gone)])
-    problems = lead_turn_problems(_cycle(), _workspace(tmp_path, broken))
+    problems = analyst_report_problems(_workspace(tmp_path, broken))
     assert len(problems) == 1
     assert "Figure 2" in problems[0] and str(gone) in problems[0]
 
@@ -631,10 +594,10 @@ def test_turn_end_refuses_to_walk_away_from_a_running_coder(tmp_path):
     provider, chain = _holder()
     lead = chain.lead
     workspace = _workspace(tmp_path, AnalystReport(summary="s", findings=["f"]))
-    checks = UnitTurn(report=workspace, cycle=_cycle())
+    checks = UnitTurn(report=workspace)
     chain.groups["analyst_lead/c1"] = Group(name="analyst_lead/c1", number=1, session=object(), spec=None)
     assert any("coding session is still open" in str(p) for p in _run(lead.validate(checks)))
-    assert lead_turn_problems(_cycle(), workspace) == [], "the lead's report class holds no such rule"
+    assert analyst_report_problems(workspace) == [], "the lead's report class holds no such rule"
     chain.groups.clear()
     assert not any("coding session is still open" in str(p) for p in _run(lead.validate(checks)))
 
@@ -653,13 +616,6 @@ def test_a_turn_end_refusal_keeps_the_lead_in_its_loop(tmp_path):
 # ── the report surface is the lead's, and differs from a worker's ────────────
 
 
-def test_the_leads_report_surface_carries_its_decision_fields():
-    # A7: the surface is the draft document's layout, named in the tool description.
-    described = edit_report_tool_def(LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES)["description"]
-    assert all(f"# {f} —" in described for f in ("rework", "rationale"))
-    assert " or ".join(LEAD_STATUS_VALUES) in described
-
-
 def test_the_lead_provider_declares_its_own_surface(tmp_path):
     """The workspace carries the surface and the declaration reads it, so what the model is
     offered and what the handler copies cannot drift."""
@@ -673,10 +629,12 @@ def test_the_lead_provider_declares_its_own_surface(tmp_path):
     # C3: a lead with authoring on also names the report it changes (its result, or a brief).
     assert set(declared["input_schema"]["properties"]) == {
         "old_string", "new_string", "replace_all", "report"}
-    for field in LEAD_REPORT_FIELDS:
+    for field in ANALYST_REPORT_FIELDS:
         assert f"# {field} —" in declared["description"]
-    # Its brief to the workers is a report of its own, described on the target argument (§9.8).
-    assert "# what_to_probe —" in declared["input_schema"]["properties"]["report"]["description"]
+    # Its briefs are its chain's links, described on the target argument (§9.8); a holder files no
+    # tool_request (step 6a row S).
+    report = declared["input_schema"]["properties"]["report"]["description"]
+    assert "spec" in report and "tool_request" not in report
 
 
 # ── B6: the coding middle is dropped on a COMMITTED link only ────────────────
@@ -687,7 +645,7 @@ def _driver_with(monkeypatch, statuses):
     statuses, over a live message list."""
     import asyncio
 
-    from auto_research.agents.react import LeadCycleOutcome
+    from auto_research.units.pipeline import TurnChainOutcome
     from auto_research.agents.roles import _ChainDriver
 
     # Each link builds on the one before, so the links open one after the other (row K5 opens
@@ -699,7 +657,7 @@ def _driver_with(monkeypatch, statuses):
     from auto_research.schemas import ToolSpec
 
     parsed = [ToolSpec.model_validate(spec) for spec in specs]
-    outcome = LeadCycleOutcome(filed=None, author_budget=len(statuses) + 2)
+    outcome = TurnChainOutcome(author_budget=len(statuses) + 2)
     messages: list = [ModelMessage(role="user", content="seed")]
 
     class _Lead:
@@ -775,42 +733,6 @@ def test_both_arms_compact_and_the_chain_still_advances(monkeypatch):
     names = [c.name for m in messages for c in (getattr(m, "tool_calls", None) or ())]
     assert _CODING_CALL not in names, "both arms compact, so no coding turn survives"
     assert _unanswered_call_ids(messages) == []
-
-
-def test_the_lead_is_actually_OFFERED_its_decision_fields(tmp_path):
-    """The defect a live lead found, pinned so a model never has to find it again.
-
-    `_make_report_workspace` is shared by the worker and the lead and defaulted to the worker's
-    surface for both, so `edit_report` never declared `rework`/`rationale`/`what_to_probe` to the
-    lead. The live cell caught it because the lead SAID so in its own report — *"the schema I am
-    given has no rework field, so the decision is carried in prose"* — and a decision carried in
-    prose is one the harness cannot act on, which is the exact failure A3 exists to remove.
-
-    Asserted through the real construction path rather than on the constants: the constants were
-    right the whole time, and nothing read them. And the lead OVERRIDES the base builder, which is
-    why the first fix — applied only to the shared one — did not reach it; both now read the
-    surface off the role, so they cannot disagree.
-    """
-    from auto_research.agents.roles import AnalystLeadAgent, AnalystWorkerAgent
-
-    lead = AnalystLeadAgent(model=object(), prompt="p")
-    lead.report_dir = tmp_path
-    workspace = lead._make_report_workspace({})
-    assert workspace is not None
-    described = edit_report_tool_def(workspace.prose_fields, workspace.status_values)["description"]
-    assert all(f"# {f} —" in described for f in ("rework", "rationale")), (
-        "the lead was not offered the fields its decision rides on"
-    )
-    assert workspace.brief_ids == ("what_to_probe",), "the lead's brief to the workers is its probe"
-    assert " or ".join(LEAD_STATUS_VALUES) in described
-
-    # ...and the worker's surface is unchanged by the same helper.
-    worker = AnalystWorkerAgent(model=object(), prompt="p")
-    worker.report_dir = tmp_path
-    worker_ws = worker._make_report_workspace()
-    worker_described = edit_report_tool_def(worker_ws.prose_fields, worker_ws.status_values)["description"]
-    assert all(f"# {f} —" not in worker_described for f in ("rework", "rationale"))
-    assert worker_ws.brief_ids == ("tool_request",), "the worker asks for tools in its own brief"
 
 
 def test_every_declared_authoring_tool_is_actually_ROUTED():
@@ -1029,13 +951,15 @@ def test_a_message_to_the_coder_reports_what_the_session_did_with_it():
 def test_no_model_visible_string_tells_the_lead_to_poll():
     """The declared surface: wait_coder is free, advertises long waits, and nothing says 'check'."""
     from auto_research.agents.react import message_tool_def, wait_for_reply_tool_def
-    from auto_research.agents.roles import AnalystLeadAgent
+    from auto_research.agents.roles import AnalystAgent
 
     desc = wait_for_reply_tool_def()["description"].lower()
     assert "prefer long waits" in desc
     assert "check again" not in desc
     # The lead's free tools come from its unit definition (C2: `Unit.free_tools`).
-    lead = AnalystLeadAgent(model=object(), prompt="lead")
+    from tests.seats import no_call_lead
+
+    lead = no_call_lead()  # a holder of the coding pipeline
     assert WAIT_FOR_REPLY_TOOL in lead.free_tools(), "the wait costs nothing, and says so"
     coder = message_tool_def(["coder"])
     assert "check_coder" not in coder["description"]
@@ -1120,12 +1044,11 @@ class _SilentThenScripted:
 
 
 def _drive_with_model(model, **kwargs):
-    from auto_research.agents.react import LeadCycle
 
     from auto_research.agents.roles import ReactBudgetExhausted
 
-    cycle = LeadCycle(rounds_left=1)
-    lead = AnalystLeadAgent(model=model, prompt="p")
+    cycle = None
+    lead = AnalystAgent(model=model, prompt="p")
     model.exhausted = False
     try:
         asyncio.run(
@@ -1308,12 +1231,11 @@ def _drive_budget(model, *, cap, grace, monkeypatch, terminal=True, absolute_cap
     vacuous for a loop with no report workspace (`lead_turn_problems` returns `[]`, the path
     recorded against [A26]), which would turn a test of refusal into a test of nothing.
     """
-    from auto_research.agents.react import LeadCycle
     import auto_research.agents.roles as roles_mod
 
     monkeypatch.setattr(roles_mod, "react_grace_rounds", lambda: grace)
-    cycle = LeadCycle(rounds_left=1)
-    lead = AnalystLeadAgent(model=model, prompt="p")
+    cycle = None
+    lead = AnalystAgent(model=model, prompt="p")
     lead.tools = None
     return asyncio.run(
         lead._react(

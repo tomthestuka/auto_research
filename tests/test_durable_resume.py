@@ -115,18 +115,18 @@ def test_default_launcher_adds_resume_flag(rundir, monkeypatch):
     monkeypatch.setattr(d, "_proc_create_time", lambda pid: 123)
 
     d._default_launcher("q", "rid_r", rundir("rid_r"), chatter=5, report_formats=None,
-                        human_channel="none", max_iterations=2, resume=True)
-    # A resume runs on what its launch recorded: its argv names no request, cap or format.
+                        human_channel="none", topology="team.yaml", resume=True)
+    # A resume runs on what its launch recorded: its argv names no request, topology or format.
     assert "--resume" in captured["argv"] and "q" not in captured["argv"]
-    assert "--max-iterations" not in captured["argv"]
+    assert "--topology" not in captured["argv"]
 
     d._default_launcher("q", "rid_n", rundir("rid_n"), chatter=5, report_formats=None,
-                        human_channel="none", max_iterations=None, resume=False)
+                        human_channel="none", topology=None, resume=False)
     assert "--resume" not in captured["argv"] and "--overseer" not in captured["argv"]
     # An overseen launch names it; its resume runs as the launch recorded and names it not.
     d._default_launcher("q", "rid_o", rundir("rid_o"), chatter=5, report_formats=None,
-                        human_channel="none", max_iterations=None, resume=False, overseer=True)
+                        human_channel="none", resume=False, overseer=True)
     assert "--overseer" in captured["argv"]
     d._default_launcher("q", "rid_o", rundir("rid_o"), chatter=5, report_formats=None,
-                        human_channel="none", max_iterations=None, resume=True, overseer=True)
+                        human_channel="none", resume=True, overseer=True)
     assert "--overseer" not in captured["argv"]

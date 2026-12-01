@@ -32,7 +32,7 @@ providers by editing YAML alone
 
 ## Interfaces / Contracts
 - `config/models.yaml` must define the required roles (`REQUIRED_ROLES`): `reviewer`,
-  `analyst_lead`, `analyst_worker`, `librarian_io`, the authoring roles `coder` and
+  `analyst`, `librarian_io`, the authoring roles `coder` and
   `analyst_colead`, `status_monitor`, and `overseer` (opt-in per run; its template loads with every
   definition, so its role resolves in every configuration). Each role maps to `members`, a non-empty list of model
   configs. Compaction has no role: it is a fork on each seat's own model
@@ -591,7 +591,7 @@ turns on one distinction:
 - `ModelGroupHandle(role: str, handles: tuple[ModelHandle, ...])` — resolved
   model group. Method: `member(name: str) -> ModelHandle`.
 - `REQUIRED_ROLES` — required role names that must appear in config: `reviewer`,
-  `analyst_lead`, `analyst_worker`, `librarian_io`, `coder`, `analyst_colead`, `status_monitor`, `overseer`.
+  `analyst`, `librarian_io`, `coder`, `analyst_colead`, `status_monitor`, `overseer`.
 - The default `models.yaml` comes from `auto_research.config_paths.models_yaml()`, resolved per
   call (never a module-level default, which would be evaluated at import and miss an override set
   afterwards), so a process pointed at another configuration resolves its roles from that one.
@@ -698,3 +698,4 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   source (`observability.costs.token_rates_for`, litellm first), which for `gpt-5.6-terra` ($2 / $12) and
   `gpt-5.6-sol` ($4 / $20) differs from `models.yaml`'s `priceMTk` ($5 / $30); one of the two tables is stale,
   not decided here.
+- 2026-12-01 — Step 6a row S: one `analyst` model role replaces `analyst_lead` and `analyst_worker` in `REQUIRED_ROLES` (its members [claude_sonnet_5, gpt_5_6 terra, claude_opus_5]; the coordinating seat names `analyst/claude_opus_5`); `resolve`/`split_model` docstrings name it.

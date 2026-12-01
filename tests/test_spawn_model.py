@@ -26,10 +26,9 @@ import yaml
 _ROLES = {
     "reviewer": [{"name": "rev_claude", "provider": "anthropic", "model": "fake",
                   "priceMTk": {"input": 3.0, "output": 15.0}}],
-    "analyst_lead": [{"name": "lead_gpt", "provider": "openai", "model": "fake"}],
-    "analyst_worker": [{"name": "worker_gpt", "provider": "openai", "model": "fake"},
-                       {"name": "worker_sdk", "provider": "anthropic", "model": "fake",
-                        "harness": "claude-agent-sdk"}],
+    "analyst": [{"name": "worker_gpt", "provider": "openai", "model": "fake"},
+                {"name": "worker_sdk", "provider": "anthropic", "model": "fake", "harness": "claude-agent-sdk"},
+                {"name": "lead_gpt", "provider": "openai", "model": "fake"}],
     "librarian_io": [{"name": "lib_glm", "provider": "zai", "model": "glm-5.3"}],
     "coder": [{"name": "coder", "provider": "anthropic", "model": "fake", "harness": "claude-agent-sdk"}],
     "analyst_colead": [{"name": "colead", "provider": "google", "model": "fake"}],
@@ -74,12 +73,12 @@ def test_a_model_names_a_role_or_one_member_of_it(tmp_path, monkeypatch):
 
     _models(tmp_path, monkeypatch)
     registry = load_registry()
-    assert [h.config.name for h in registry.resolve("analyst_worker").handles] == ["worker_gpt", "worker_sdk"]
-    (handle,) = registry.resolve("analyst_worker/worker_sdk").handles
-    assert (handle.role, handle.config.name) == ("analyst_worker", "worker_sdk")
-    assert registry.problem("analyst_worker/rev_claude") == (
-        "unknown member 'rev_claude' of model role analyst_worker (its members: analyst_worker/worker_gpt, "
-        "analyst_worker/worker_sdk)")
+    assert [h.config.name for h in registry.resolve("analyst").handles] == ["worker_gpt", "worker_sdk", "lead_gpt"]
+    (handle,) = registry.resolve("analyst/worker_sdk").handles
+    assert (handle.role, handle.config.name) == ("analyst", "worker_sdk")
+    assert registry.problem("analyst/rev_claude") == (
+        "unknown member 'rev_claude' of model role analyst (its members: analyst/worker_gpt, "
+        "analyst/worker_sdk, analyst/lead_gpt)")
     twice = {**_ROLES, "reviewer": [*_ROLES["reviewer"], *_ROLES["reviewer"]]}
     _models(tmp_path, monkeypatch, twice)
     with pytest.raises(ValueError, match="member names repeat in the role: rev_claude"):
@@ -91,58 +90,58 @@ def test_the_spawn_tool_lists_each_choice_with_its_vendor_price_and_images(tmp_p
     from auto_research.units.spawn import SpawnRight
 
     _models(tmp_path, monkeypatch)
-    spawner, _rows = _spawner(tmp_path, monkeypatch, Grant(spawn=("analyst_worker", "librarian_io")))
-    (spawn,) = [d for d in SpawnRight(spawner, "reviewer", Grant(spawn=("analyst_worker", "librarian_io")))
+    spawner, _rows = _spawner(tmp_path, monkeypatch, Grant(spawn=("analyst", "librarian_io")))
+    (spawn,) = [d for d in SpawnRight(spawner, "reviewer", Grant(spawn=("analyst", "librarian_io")))
                 .tool_defs() if d["name"] == "spawn"]
     assert "strict" not in spawn
     model = spawn["input_schema"]["properties"]["model"]
     # Every member of the unit-facing roles (the team's definitions' roles), none of the pipeline's,
     # the monitor's or the run's own overseer's.
-    assert model["enum"] == ["reviewer/rev_claude", "analyst_lead/lead_gpt", "analyst_worker/worker_gpt",
-                             "analyst_worker/worker_sdk", "librarian_io/lib_glm"]
+    assert model["enum"] == ["reviewer/rev_claude", "analyst/worker_gpt", "analyst/worker_sdk",
+                             "analyst/lead_gpt", "librarian_io/lib_glm"]
     assert "required" in spawn["input_schema"] and "model" not in spawn["input_schema"]["required"]
     text = model["description"]
     assert text.startswith("The model the child runs on; leave it out for its definition's own "
-                           "(analyst_worker: analyst_worker/worker_gpt; librarian_io: librarian_io/lib_glm). "
+                           "(analyst: analyst/worker_gpt; librarian_io: librarian_io/lib_glm). "
                            "The choices:\n")
     assert ("- reviewer/rev_claude: anthropic fake on auto_research, $3 / $15 per million input / output tokens, takes images"
             in text.splitlines())
     # The price is the meter's (litellm first, config priceMTk fallback); a member neither prices is shown
     # as unknown, never as free; the image support is the capability table's.
-    assert "- analyst_lead/lead_gpt: openai fake on auto_research, price unknown, takes images" in text.splitlines()
+    assert "- analyst/lead_gpt: openai fake on auto_research, price unknown, takes images" in text.splitlines()
     assert any(line.startswith("- librarian_io/lib_glm: zai glm-5.3 on auto_research, ") and line.endswith(", text only, no images")
                for line in text.splitlines())
     # The runtime each member runs on, one word (main's ruling D4).
-    assert any(line.startswith("- analyst_worker/worker_sdk: anthropic fake on claude-agent-sdk, ")
+    assert any(line.startswith("- analyst/worker_sdk: anthropic fake on claude-agent-sdk, ")
                for line in text.splitlines())
     assert len(text.splitlines()) == 1 + len(model["enum"])
 
 
 @pytest.mark.parametrize(("case", "says"), [
     pytest.param("not-a-choice", "coder/coder is not a model you may choose; choose one the spawn tool lists "
-                 "(reviewer/rev_claude, analyst_lead/lead_gpt, analyst_worker/worker_gpt, analyst_worker/worker_sdk, "
+                 "(reviewer/rev_claude, analyst/worker_gpt, analyst/worker_sdk, analyst/lead_gpt, "
                  "librarian_io/lib_glm), or leave model out", id="not-a-choice"),
     # Each refusal names the choices passing every check for this child (review 6a M B1).
-    pytest.param("runtime", "analyst_worker/worker_sdk runs on claude-agent-sdk, and a child holding author_tools "
-                 "runs on auto_research; choose one of analyst_lead/lead_gpt, analyst_worker/worker_gpt, "
+    pytest.param("runtime", "analyst/worker_sdk runs on claude-agent-sdk, and a child holding author_tools "
+                 "runs on auto_research; choose one of analyst/worker_gpt, analyst/lead_gpt, "
                  "librarian_io/lib_glm, or leave author_tools out of its grant", id="pipeline-holder-on-an-sdk"),
     pytest.param("vendor", "reviewer/rev_claude is from anthropic, and a child holding author_tools needs a vendor "
-                 "apart from its coding pipeline's coder and co-lead; choose one of analyst_lead/lead_gpt, "
-                 "analyst_worker/worker_gpt, librarian_io/lib_glm, or leave author_tools out of its grant",
+                 "apart from its coding pipeline's coder and co-lead; choose one of analyst/worker_gpt, "
+                 "analyst/lead_gpt, librarian_io/lib_glm, or leave author_tools out of its grant",
                  id="vendor-clash-for-a-pipeline-holder"),
 ])
 def test_a_model_the_child_cannot_run_on_is_refused_saying_what_to_choose(case, says, tmp_path, monkeypatch):
     from auto_research.schemas.unit import Grant
 
     _models(tmp_path, monkeypatch)
-    spawner, rows = _spawner(tmp_path, monkeypatch, Grant(spawn=("analyst_worker",),
+    spawner, rows = _spawner(tmp_path, monkeypatch, Grant(spawn=("analyst",),
                                                           author_tools=("research_toolkit",)))
-    model = {"not-a-choice": "coder/coder", "runtime": "analyst_worker/worker_sdk",
+    model = {"not-a-choice": "coder/coder", "runtime": "analyst/worker_sdk",
              "vendor": "reviewer/rev_claude"}[case]
     grant = {"author_tools": ["research_toolkit"]} if case in ("runtime", "vendor") else None
     before = dict(spawner.run.instances)
     outcome = asyncio.run(asyncio.wait_for(spawner.spawn(
-        "reviewer", "analyst_worker", "kid", "Count the rows.", call="c1", grant=grant, model=model), timeout=30))
+        "reviewer", "analyst", "kid", "Count the rows.", call="c1", grant=grant, model=model), timeout=30))
     assert outcome.is_error and outcome.text == f"spawn was refused: model: {says}", outcome.text
     ((refused,),) = [[r["data"] for r in rows if r["event"] == "spawn.refused"]]
     assert (refused["rule"], refused["model"]) == ("model", model)
@@ -157,7 +156,7 @@ def test_a_child_named_no_model_runs_its_roles_first_member_whose_rules_alone_de
     from auto_research.schemas.unit import Grant
 
     _models(tmp_path, monkeypatch)
-    spawner, rows = _spawner(tmp_path, monkeypatch, Grant(spawn=("analyst_worker",),
+    spawner, rows = _spawner(tmp_path, monkeypatch, Grant(spawn=("analyst",),
                                                           author_tools=("research_toolkit",)))
     seen: list = []
 
@@ -180,16 +179,16 @@ def test_a_child_named_no_model_runs_its_roles_first_member_whose_rules_alone_de
     monkeypatch.setattr(spawner, "_refuse_brief", refuse)
     grant = {"author_tools": ["research_toolkit"]}
     outcome = asyncio.run(asyncio.wait_for(spawner.spawn(
-        "reviewer", "analyst_worker", "kid", "Count the rows.", call="c1", grant=grant), timeout=30))
-    assert outcome.text == "stop here" and seen == ["analyst_worker/worker_gpt"]
+        "reviewer", "analyst", "kid", "Count the rows.", call="c1", grant=grant), timeout=30))
+    assert outcome.text == "stop here" and seen == ["analyst/worker_gpt"]
     assert not [r for r in rows if r["event"] == "spawn.refused"]
 
-    roles = {**_ROLES, "analyst_worker": list(reversed(_ROLES["analyst_worker"]))}
+    roles = {**_ROLES, "analyst": [_ROLES["analyst"][1], _ROLES["analyst"][0]]}
     _models(tmp_path, monkeypatch, roles)
-    spawner, rows = _spawner(tmp_path, monkeypatch, Grant(spawn=("analyst_worker",),
+    spawner, rows = _spawner(tmp_path, monkeypatch, Grant(spawn=("analyst",),
                                                           author_tools=("research_toolkit",)))
     outcome = asyncio.run(asyncio.wait_for(spawner.spawn(
-        "reviewer", "analyst_worker", "kid", "Count the rows.", call="c1", grant=grant), timeout=30))
+        "reviewer", "analyst", "kid", "Count the rows.", call="c1", grant=grant), timeout=30))
     assert outcome.is_error and "worker_sdk" in outcome.text and "worker_gpt" not in outcome.text, outcome.text
 
 
@@ -203,44 +202,48 @@ def test_a_text_only_member_is_a_choice_like_any_other(tmp_path, monkeypatch):
     from auto_research.units.spawn import model_problem
 
     _models(tmp_path, monkeypatch)
-    spawner, _rows = _spawner(tmp_path, monkeypatch, Grant(spawn=("analyst_worker",)))
+    spawner, _rows = _spawner(tmp_path, monkeypatch, Grant(spawn=("analyst",)))
     choices = spawner.model_choices()
     (glm,) = [c for c in choices if c.name == "librarian_io/lib_glm"]
-    worker = definition_of("analyst_worker").model_copy(update={"grant": Grant(), "model": glm.name})
+    worker = definition_of("analyst").model_copy(update={"grant": Grant(), "model": glm.name})
     assert not glm.images and model_problem(worker, glm, choices) is None
 
 
 def test_a_starting_seats_edit_names_a_member(tmp_path, monkeypatch):
-    from auto_research.agents.roles import AnalystWorkerAgent, ReviewerAgent
+    from auto_research.agents.roles import AnalystAgent, ReviewerAgent
     from auto_research.units.definitions import definition_of
     from auto_research.units.seats import SeatError, seat_definitions
 
     roles = {**_ROLES, "reviewer": [*_ROLES["reviewer"], {"name": "rev_glm", "provider": "zai", "model": "glm-5.3"}]}
     _models(tmp_path, monkeypatch, roles)
-    templates = {"reviewer": definition_of("reviewer"), "analyst_worker_0": definition_of("analyst_worker")}
-    classes = {"reviewer": ReviewerAgent, "analyst_worker_0": AnalystWorkerAgent}
-    seats = seat_definitions(templates, {"analyst_worker_0": {"model": "analyst_worker/worker_gpt"},
+    templates = {"reviewer": definition_of("reviewer"), "analyst_worker_0": definition_of("analyst")}
+    classes = {"reviewer": ReviewerAgent, "analyst_worker_0": AnalystAgent}
+    seats = seat_definitions(templates, {"analyst_worker_0": {"model": "analyst/worker_gpt"},
                                          "reviewer": {"model": "reviewer/rev_glm"}}, classes=classes)
-    assert seats["analyst_worker_0"].model == "analyst_worker/worker_gpt"
+    assert seats["analyst_worker_0"].model == "analyst/worker_gpt"
     assert seats["reviewer"].model == "reviewer/rev_glm"  # a text-only member: the sanitiser's to handle
     with pytest.raises(SeatError, match="seat reviewer: model: unknown member 'nobody' of model role reviewer"):
         seat_definitions(templates, {"reviewer": {"model": "reviewer/nobody"}}, classes=classes)
 
 
-def test_each_starting_seat_runs_the_member_of_its_index(tmp_path, monkeypatch):
-    """A worker seat with no edit runs its role's member of its own index (``graph.runtime._seat_members``,
-    as ``default_workers`` builds it), the member whose vendor the seat checks read; an edit naming a
-    member runs that member."""
-    from auto_research.agents.roles import AnalystWorkerAgent
-    from auto_research.graph.runtime import _seat_members, _templates
+def test_each_starting_seat_names_the_member_it_runs(tmp_path, monkeypatch):
+    """Step 6a row S: the launch names on every seat the member it runs (``graph.runtime.launch_topology``),
+    its role's first unless its edit names one, and the seat checks read that member
+    (``graph.runtime._seat_members``)."""
+    from auto_research.graph.runtime import _seat_members, launch_topology
+    from auto_research.schemas.topology import SeatSpec, Topology
 
     _models(tmp_path, monkeypatch)
-    two = {"analyst_worker_0": AnalystWorkerAgent, "analyst_worker_1": AnalystWorkerAgent}
-    members = _seat_members(_templates(two), None, {})
-    assert {name: m.name for name, m in members.items()} == {"analyst_worker_0": "worker_gpt",
-                                                              "analyst_worker_1": "worker_sdk"}
-    edited = _seat_members(_templates(two), {"analyst_worker_1": {"model": "librarian_io/lib_glm"}}, {})
-    assert edited["analyst_worker_1"].name == "lib_glm"
+    topology = launch_topology(Topology(name="two", seats=(
+        SeatSpec(name="reviewer", definition="reviewer", human=True),
+        SeatSpec(name="analyst_worker_0", definition="analyst", parent="reviewer"),
+        SeatSpec(name="analyst_worker_1", definition="analyst", parent="reviewer",
+                 edits={"model": "librarian_io/lib_glm"}))))
+    assert {s.name: s.edits["model"] for s in topology.seats} == {
+        "reviewer": "reviewer/rev_claude", "analyst_worker_0": "analyst/worker_gpt",
+        "analyst_worker_1": "librarian_io/lib_glm"}
+    assert {name: m.name for name, m in _seat_members(topology).items()} == {
+        "reviewer": "rev_claude", "analyst_worker_0": "worker_gpt", "analyst_worker_1": "lib_glm"}
 
 
 # ── slow: production's run_research ───────────────────────────────────────────────────────────
@@ -250,7 +253,7 @@ CHILD = "band_counter"
 
 def _run_with_two_worker_members(tmp_path, monkeypatch):
     """The spawn tests' scripted run (``tests.test_spawn._research_run``) whose worker role holds a
-    second member, ``analyst_worker/terra`` (openai gpt-5.6-terra); the children's provider records the
+    second member, ``analyst/terra`` (openai gpt-5.6-terra); the children's provider records the
     model id each call is sent to."""
     from auto_research.config_paths import CONFIG_DIR_ENV
     from auto_research.models import registry
@@ -260,7 +263,7 @@ def _run_with_two_worker_members(tmp_path, monkeypatch):
     reviewer_net, child_net, product, run_id = _research_run(tmp_path, monkeypatch)
     models_yaml = Path(__import__("os").environ[CONFIG_DIR_ENV]) / "models.yaml"
     config = yaml.safe_load(models_yaml.read_text(encoding="utf-8"))
-    config["roles"]["analyst_worker"]["members"].append(
+    config["roles"]["analyst"]["members"].append(
         {"name": "terra", "provider": "openai", "model": "gpt-5.6-terra"})
     models_yaml.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
     seen = _record_models(child_net)
@@ -296,8 +299,8 @@ def test_the_chosen_member_runs_the_child_and_is_recorded(tmp_path, monkeypatch)
     shown: list[str] = []
     reviewer_net.load([
         lambda sent: shown.append(json.dumps(next(d for d in sent.definitions if d["name"] == "spawn"))) or (
-            "spawn", {"definition": "analyst_worker", "name": CHILD, "brief": "Say how many rows the product holds.",
-                      "model": "analyst_worker/terra"}),
+            "spawn", {"definition": "analyst", "name": CHILD, "brief": "Say how many rows the product holds.",
+                      "model": "analyst/terra"}),
         ("wait_for_reply", {"timeout_s": 120}),
         ("write_report", {"content": _human_report(CLAIM)}),
         ("turn_end", {"summary": "filed"}),
@@ -308,16 +311,16 @@ def test_the_chosen_member_runs_the_child_and_is_recorded(tmp_path, monkeypatch)
     asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path), timeout=300))
 
     assert not reviewer_net.errors and not child_net.errors and not reviewer_net.script and not child_net.script
-    assert "analyst_worker/terra: openai gpt-5.6-terra on auto_research" in shown[0]
+    assert "analyst/terra: openai gpt-5.6-terra on auto_research" in shown[0]
     # The child ran on the member its parent chose, not its role's first (model "fake").
     assert seen and set(seen) == {"gpt-5.6-terra"}
     rows = _ledger(tmp_path)
     (opened,) = [r["data"] for r in rows if r["event"] == "unit.spawn" and r["actor"] == CHILD]
-    assert opened["model"] == "analyst_worker/terra"
+    assert opened["model"] == "analyst/terra"
     seat = next(r["data"] for r in rows if r["event"] == "unit.seat" and r["actor"] == CHILD)
-    assert yaml.safe_load(Path(seat["path"]).read_text(encoding="utf-8"))["model"] == "analyst_worker/terra"
+    assert yaml.safe_load(Path(seat["path"]).read_text(encoding="utf-8"))["model"] == "analyst/terra"
     costs = [r["data"] for r in rows if r["event"] == "cost.call" and r["data"].get("model") == "gpt-5.6-terra"]
-    assert costs and {c["role"] for c in costs} == {"analyst_worker"} and {c["member"] for c in costs} == {"terra"}
+    assert costs and {c["role"] for c in costs} == {"analyst"} and {c["member"] for c in costs} == {"terra"}
 
 
 @pytest.mark.slow
@@ -327,7 +330,7 @@ def test_a_resumed_child_runs_on_the_member_its_parent_chose(tmp_path, monkeypat
     from auto_research.hitl.commands import dispatch_command
     from auto_research.run_control import UserInterruptionError
     from tests.invariants.drivers import CLAIM, report_content
-    from tests.test_orch_resume import _Connector
+    from tests.test_spawn import _DoneConnector as _Connector
     from tests.test_spawn import _human_report
     from tests.test_spawn_resume import _fresh_nets, _launch
 
@@ -339,8 +342,8 @@ def test_a_resumed_child_runs_on_the_member_its_parent_chose(tmp_path, monkeypat
         await asyncio.Event().wait()
 
     reviewer_net.load([
-        ("spawn", {"definition": "analyst_worker", "name": CHILD, "brief": "Say what the product holds.",
-                   "model": "analyst_worker/terra"}),
+        ("spawn", {"definition": "analyst", "name": CHILD, "brief": "Say what the product holds.",
+                   "model": "analyst/terra"}),
         ("wait_for_reply", {"timeout_s": 120}),
         stop_and_hold,
     ])

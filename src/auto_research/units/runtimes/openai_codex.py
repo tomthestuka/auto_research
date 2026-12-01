@@ -63,7 +63,7 @@ import re
 import shutil
 import subprocess
 import threading
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -612,17 +612,27 @@ class CodexRuntime:
         self._draft, self._recorded, self._index = _Draft(), [], {}
         self._pump = asyncio.ensure_future(self._run_pump(started.turn.id))
 
-    async def steer(self, text: str) -> str | None:
+    async def steer(self, text: str, *, figures: Sequence[Any] = ()) -> str | None:
         turn = self._turn
         if turn is None or self._ended:
             return None
         self._tokens += 1
         token = f"steer{self._tokens}"
+        sent: Any = text
+        if figures:
+            # A child's report's figures, as image items after the text (as send builds a turn's
+            # input, each through the sanitiser and the adapters' media checks).
+            from auto_research.guard.server import mcp_content
+
+            content = await mcp_content(ToolOutcome(text=text, figures=list(figures)),
+                                        _capability(self.member), _limits(self.member), _viewers(self.unit))
+            sent = [{"type": "text", "text": c.text} if c.type == "text"
+                    else {"type": "image", "url": f"data:{c.mimeType};base64,{c.data}"} for c in content]
         # Listed before it is sent: Codex may record it before the answer to the steer reaches us.
         entry = [token, text, False]  # token, text, answered
         self._steers.append(entry)
         try:
-            await asyncio.to_thread(self._client.turn_steer, self._thread, turn, text)
+            await asyncio.to_thread(self._client.turn_steer, self._thread, turn, sent)
         except Exception:  # noqa: BLE001 — "no active turn to steer": the turn ended first
             for pending in (self._steers, self._unanswered):
                 if entry in pending:

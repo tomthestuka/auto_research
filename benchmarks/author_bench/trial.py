@@ -1,6 +1,6 @@
 """One authoring trial: clone, wire the production roles, drive the brief, record the outcome.
 
-Nothing here reimplements the authoring flow. The trial calls ``AnalystLeadAgent.drive_authoring``
+Nothing here reimplements the authoring flow. The trial calls ``AnalystAgent.drive_authoring``
 exactly as ``consensus.strategy`` does, so what is measured is the lead-driven loop the runtime
 actually ships: the Opus lead steering a Sonnet coder through ``drive_coder``, submitting to the
 deterministic gate and the provider-decorrelated GPT co-lead, and committing only on gate-pass and
@@ -69,7 +69,7 @@ def build_pinned_lead(leg: Leg, monitor: Any | None) -> Any:
     roster rather than in machine-local config, so a batch is reproducible. Parameters are the
     per-provider pinned set, so a lead swap compares models and not configurations.
     """
-    from auto_research.agents import AnalystLeadAgent
+    from auto_research.agents import AnalystAgent
     from auto_research.models.providers import provider_for
     from auto_research.models.types import ModelHandle, RoleModelConfig
 
@@ -84,7 +84,7 @@ def build_pinned_lead(leg: Leg, monitor: Any | None) -> Any:
     handle = ModelHandle(
         role="analyst_lead", config=member, provider=provider_for(member.provider)
     )
-    return AnalystLeadAgent(model=handle, monitor=monitor)
+    return AnalystAgent(model=handle, monitor=monitor)
 
 
 def build_pinned_colead(leg: Leg, monitor: Any | None) -> Any:
@@ -304,7 +304,7 @@ def summarise_ledger(path: Path) -> dict:
 
 async def run_trial(index: int, cfg: TrialConfig) -> dict:
     """Author the fixed brief once, end to end, and return the trial's JSONL record."""
-    from auto_research.agents import AnalystLeadAgent
+    from auto_research.agents import AnalystAgent
     from auto_research.agents.react import ReadOnlyToolProvider
     from auto_research.hitl import HumanInputRequired
     from auto_research.monitor import RunMonitor
@@ -356,7 +356,7 @@ async def run_trial(index: int, cfg: TrialConfig) -> dict:
         if leg_for_lead is not None and leg_for_lead.lead_model:
             lead = build_pinned_lead(leg_for_lead, monitor)
         else:
-            lead = AnalystLeadAgent(monitor=monitor)
+            lead = AnalystAgent(monitor=monitor)
         # The lead's investigation surface, wired as runtime.py wires it: the toolkit it is
         # authoring into, the papers dir, and its own run directory. No human is reachable here,
         # which is the unattended production shape.

@@ -14,8 +14,8 @@ import json
 
 from auto_research.agents.react import (
     EDIT_REPORT_TOOL,
-    LEAD_REPORT_FIELDS,
-    LEAD_STATUS_VALUES,
+    ANALYST_REPORT_FIELDS,
+    ANALYST_STATUS_VALUES,
     TURN_END_TOOL,
     WRITE_REPORT_TOOL,
     ReportWorkspace,
@@ -26,9 +26,7 @@ from auto_research.agents.react import (
 )
 from auto_research.agents.report_edit import (
     ANALYST_BLOCKS,
-    FOLLOW_UP_BLOCKS,
     LIBRARIAN_BLOCKS,
-    PROBE_BLOCKS,
     REVIEWER_BLOCKS,
     TOOL_REQUEST_BLOCKS,
     TOOLSPEC_BLOCKS,
@@ -126,9 +124,6 @@ def test_a_worker_files_only_its_own_status_values(tmp_path):
     provider, ws = _worker(tmp_path)
     out = _write(provider, doc(status="needs_human"))
     assert out.is_error and "one of succeeded, failed" in out.text and ws.written_report is None
-    lead, lead_ws = _lead(tmp_path / "lead")
-    assert not _write(lead, "# summary\ns\n# status\nneeds_human\n").is_error
-    assert lead_ws.written_report.status == "needs_human"
 
 
 def test_the_reply_shows_the_draft_as_stored_so_the_next_edit_copies_it(tmp_path):
@@ -210,8 +205,7 @@ def test_the_tool_request_brief_round_trips(tmp_path):
 
 def test_render_then_parse_is_the_identity_for_every_role():
     analyst = {
-        "summary": "Line one.\n\nPara two.", "status": "succeeded", "rework": False,
-        "rationale": "r",
+        "summary": "Line one.\n\nPara two.", "status": "succeeded",
         "findings": ["a [x:r1]", "multi\nline\n- a dash inside\n\nafter a blank"],
         "cited_figures": [{"source": "analyst_worker_0", "index": 2}], "uncertainty": "u",
     }
@@ -228,7 +222,7 @@ def test_render_then_parse_is_the_identity_for_every_role():
                  "proposed_checks": [{"kind": "known-input", "description": "d: with a colon", "tolerance": 3.0},
                                      {"kind": "k", "description": "no tolerance", "tolerance": None}]}
     reviewer = {
-        "assign_to": "human", "accepted": True, "rationale": "r", "title": "T",
+        "accepted": True, "rationale": "r", "title": "T",
         "abstract": "A", "sections": [{"heading": "One", "body": "b1\n\n- bullet"}],
         "key_findings": ["k1", "k2"], "figures": ["analyst_worker_0:r3"],
         "tables": [{"caption": "C", "receipt": None, "columns": ["a", "b"], "rows": [["1", "2"]]},
@@ -238,8 +232,7 @@ def test_render_then_parse_is_the_identity_for_every_role():
                  "findings": [{"claim": "c\nmore", "support": ["lib:p1", "lib:w2"]}], "gaps": ["g"]}
     for values, blocks in ((analyst, ANALYST_BLOCKS), (reviewer, REVIEWER_BLOCKS),
                            (librarian, LIBRARIAN_BLOCKS), (tool_request, TOOL_REQUEST_BLOCKS),
-                           (tool_spec, TOOLSPEC_BLOCKS),
-                           ({"what_to_probe": "p"}, PROBE_BLOCKS), ({"follow_up": "f"}, FOLLOW_UP_BLOCKS)):
+                           (tool_spec, TOOLSPEC_BLOCKS)):
         document = render(values, blocks)
         parsed, problems = parse(document, blocks)
         assert problems == []
@@ -277,33 +270,22 @@ def test_a_claim_line_that_starts_with_support_stays_in_the_claim():
 # ── the lead, the reviewer and the librarian share it ────────────────────────
 
 
-def test_the_lead_edits_its_decision_in_place(tmp_path):
-    provider, ws = _lead(tmp_path)
-    _write(provider, "# summary\nAnother pass.\n# status\nfailed\n# rework\ntrue\n# rationale\nr\n")
-    out = _edit(provider, "# rework\ntrue\n", "# rework\nfalse\n")
-    assert not out.is_error
-    _edit(provider, "# findings\n", "# findings\n- settled\n")
-    report = ws.written_report
-    assert report.rework is False and report.rationale == "r" and report.findings == ["settled"]
-
-
 def test_the_reviewer_edits_sections_and_figures_through_its_own_loop(tmp_path):
-    """Built through the run path (ReviewerAgent.review wires the workspace, as roles.py does)."""
+    """Built through the run path (``ReviewerAgent.route_turn`` wires the workspace, as roles.py does)."""
     from auto_research.schemas import ResearchRequest
     from tests.test_agents import _reviewer
 
     agent, fake = _reviewer(tmp_path, [
         (WRITE_REPORT_TOOL, {"content": (
-            "# assign_to\nanalysts\n# rationale\nAdequate.\n"
-            "# title\nT\n# sections\n## One\nb1\n## Two\nb2\n"
+            "# rationale\nAdequate.\n# title\nT\n# abstract\nA.\n"
+            "# sections\n## One\nb1\n## Two\nb2\n# key_findings\n- k\n"
         )}),
         (EDIT_REPORT_TOOL, {"old_string": "## Two\nb2", "new_string": "## Second\nb2'"}),
-        (WRITE_REPORT_TOOL, {"report": "follow_up", "content": "# follow_up\nFit it.\n"}),
-        (TURN_END_TOOL, {"summary": "dispatched"}),
+        (TURN_END_TOOL, {"summary": "filed"}),
     ])
-    report = _run(agent.review(ResearchRequest(question="q"), budgets={"librarian": 1, "analysts": 1}))
+    report = _run(agent.route_turn(ResearchRequest(question="q")))
     assert [s.heading for s in report.sections] == ["One", "Second"]
-    assert report.title == "T" and agent.filed_briefs["follow_up"].value.follow_up == "Fit it."
+    assert report.title == "T"
     names = {t["name"] for t in fake.tools}
     assert {"write_report", "edit_report"} <= names
 
@@ -328,10 +310,9 @@ def test_the_librarian_edits_findings_and_gaps(tmp_path):
 
 
 def test_every_surface_offers_edit_and_write_with_its_layout():
-    spec = edit_report_tool_def(LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES)
+    spec = edit_report_tool_def(ANALYST_REPORT_FIELDS, ANALYST_STATUS_VALUES)
     assert set(spec["input_schema"]["properties"]) == {"old_string", "new_string", "replace_all"}
     assert spec["input_schema"]["required"] == ["old_string", "new_string"]
-    assert "# rework —" in spec["description"]
     schema = json.dumps(spec["input_schema"])
     assert "$ref" not in schema and "oneOf" not in schema
 
@@ -394,47 +375,12 @@ def test_a_tool_result_names_each_figure_with_its_citable_label(tmp_path):
     assert "review_report" not in names and {"write_report", "edit_report"} <= names
 
 
-def test_the_lead_task_labels_every_worker_figure_and_carries_the_reports(tmp_path):
-    from auto_research.agents.react import ReadOnlyToolProvider, TURN_END_TOOL as END
-    from auto_research.agents.roles import AnalystLeadAgent
-    from auto_research.models.types import ModelResponse, ToolCall
-    from auto_research.schemas import AnalysisTask
-    from tests.test_report_diagnostics import _fig
-
-    class _Lead:
-        def __init__(self):
-            self.sent = []
-
-        async def call(self, messages, **kwargs):
-            self.sent.append(list(messages))
-            if len(self.sent) == 1:
-                return ModelResponse(tool_calls=[ToolCall(id="w1", name=WRITE_REPORT_TOOL, arguments={
-                    "content": "# summary\ns\n# status\nsucceeded\n# rework\nfalse\n# findings\n- f\n"
-                               "# figures\n- [analyst_worker_1:1]\n"})])
-            return ModelResponse(tool_calls=[ToolCall(id="t1", name=END, arguments={"summary": "done"})])
-
-    model = _Lead()
-    lead = AnalystLeadAgent(model=model, prompt="p")
-    lead.report_dir = tmp_path
-    lead.tools = ReadOnlyToolProvider(roots=[tmp_path])
-    r0 = AnalystReport(summary="worker zero text", findings=["a"], status="succeeded",
-                       figures=[_fig(tmp_path, "a", "PCUBE")])
-    b = _fig(tmp_path, "b", "bench").model_copy(update={"sha256": "1" * 64})
-    r1 = AnalystReport(summary="worker one text", findings=["b"], status="succeeded", figures=[b])
-    outcome = _run(lead.run_cycle(AnalysisTask(question="q"), [r0, r1],
-                                  sources=["analyst_worker_0", "analyst_worker_1"]))
-    task_text = model.sent[0][-1].content
-    assert "[analyst_worker_0:1] PCUBE" in task_text and "[analyst_worker_1:1] bench" in task_text
-    assert "worker zero text" in task_text and "worker one text" in task_text  # reports, whole
-    assert outcome.report is not None and [f.caption for f in outcome.report.figures] == ["bench"]
-
-
 def test_a_worker_task_lists_earlier_figures_and_the_tool_result_labels_new_ones(tmp_path):
-    """Through AnalystWorkerAgent.analyze, as the run path wires the sink and the payload."""
+    """Through AnalystAgent.analyze, as the run path wires the sink and the payload."""
     import hashlib
     from datetime import UTC, datetime
 
-    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.agents.roles import AnalystAgent
     from tests.test_report_diagnostics import _fig
     from tests.test_sandbox import _FakeRegistry, _FakeSandbox, _script_model
 
@@ -452,7 +398,7 @@ def test_a_worker_task_lists_earlier_figures_and_the_tool_result_labels_new_ones
         return await inner(messages, **kwargs)
 
     model.call = recording
-    worker = AnalystWorkerAgent(
+    worker = AnalystAgent(
         model=model, sandbox=_FakeSandbox(tool_fn=lambda m, f, a: {"exit_code": 0, "stdout": "ok", "figures": [fig]}),
         registry=_FakeRegistry(known={"tk_load"}, mcp=set()),
     )
@@ -461,59 +407,10 @@ def test_a_worker_task_lists_earlier_figures_and_the_tool_result_labels_new_ones
     worker._figure_catalog["self"] = [earlier]
     from auto_research.schemas import AnalysisTask
 
-    _run(worker.analyze(AnalysisTask(question="q")))
+    _run(worker.run_brief("q", sender="analyst_lead"))
     task_text = sent[0][-1].content
     assert "your_figures" in task_text and "[self:1] earlier round plot" in task_text
     tool_result = str(sent[1])
     assert "[self:2] fit" in tool_result  # the new figure, labelled where it first appears
 
 
-def test_the_lead_names_receipts_labels_images_and_may_view_a_placed_figure(tmp_path):
-    from auto_research.agents.react import ReadOnlyToolProvider, TURN_END_TOOL as END
-    from auto_research.agents.roles import AnalystLeadAgent, _receipt_scope
-    from auto_research.models.types import ModelResponse, ToolCall
-    from auto_research.provenance import ReceiptStore
-    from auto_research.schemas import AnalysisTask, FigureRef
-
-    store = ReceiptStore(tmp_path / "receipts")
-    figs = []
-    for key, name in (("analyst_worker_0", "plot"), ("analyst_worker_1", "plot")):
-        png = tmp_path / f"{key}.png"
-        png.write_bytes(b"\x89PNG" + key.encode())
-        receipt = store.mint(source=key, kind="figure", produced_by="research_toolkit.t.plot",
-                             path=png, caption=name, mime_type="image/png")
-        figs.append((receipt, FigureRef(path=png, caption=name, mime_type="image/png",
-                                         produced_by="t.plot", created_at=receipt.created_at,
-                                         sha256=receipt.sha256)))
-    reports = [AnalystReport(summary=f"w{i}", findings=["x"], status="succeeded", figures=[f])
-               for i, (_, f) in enumerate(figs)]
-
-    class _Lead:
-        def __init__(self):
-            self.sent, self.images = [], []
-
-        async def call(self, messages, **kwargs):
-            self.sent.append(list(messages))
-            self.images.append(kwargs.get("images"))
-            if len(self.sent) == 1:
-                return ModelResponse(tool_calls=[ToolCall(id="w", name=WRITE_REPORT_TOOL, arguments={
-                    "content": "# summary\ns\n# status\nsucceeded\n# rework\nfalse\n# findings\n- f\n"})])
-            return ModelResponse(tool_calls=[ToolCall(id="t", name=END, arguments={"summary": "d"})])
-
-    model = _Lead()
-    lead = AnalystLeadAgent(model=model, prompt="p")
-    lead.report_dir = tmp_path / "lead"
-    lead.receipts = store
-    lead.tools = ReadOnlyToolProvider(roots=[tmp_path])
-    _run(lead.run_cycle(AnalysisTask(question="q"), reports, sources=["analyst_worker_0", "analyst_worker_1"]))
-    text = model.sent[0][-1].content
-    for (receipt, _), key in zip(figs, ("analyst_worker_0", "analyst_worker_1")):
-        assert f"[{key}:1] plot (receipt {receipt.handle})" in text
-    # two plots with one caption are told apart: each attached image is captioned by its label
-    captions = [f.caption for f in (model.sent[0][-1].figures or [])] or [
-        f.caption for f in (model.images[0] or [])
-    ]
-    assert {"[analyst_worker_0:1] plot", "[analyst_worker_1:1] plot"} <= set(captions)
-    # a placed figure's receipt is in the lead's view, so view_receipt can open it
-    scope = _receipt_scope(store, "analyst_lead", reports)
-    assert all(scope.visible(r.handle) for r, _ in figs)

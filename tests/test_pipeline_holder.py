@@ -23,6 +23,8 @@ reviewer seat granted the pipeline commits a small tool from the reviewer's turn
 
 from __future__ import annotations
 
+from tests.seats import coordinator_definition
+
 import asyncio
 import json
 import sys
@@ -111,11 +113,23 @@ def test_a_member_name_outside_its_role_is_refused_with_the_roles_members(tmp_pa
 def test_the_preflight_refuses_a_granting_template_no_pair_serves(tmp_path, monkeypatch):
     from auto_research.sandbox.review import check_author_reviewer_decorrelation
 
-    _models(tmp_path, monkeypatch)  # the lead template (anthropic) with a deepseek coder and an openai co-lead
-    check_author_reviewer_decorrelation()
-    _models(tmp_path, monkeypatch, holders={"analyst_lead": "deepseek"})  # the lead shares the coder's vendor
-    with pytest.raises(ValueError, match="analyst_lead's coding pipeline .*coder ≠ holder"):
+    # No shipped template grants authoring (step 6a row S: the coordinator's seat does, checked with the
+    # launch's seats); a template that does is checked against its role's first member.
+    _models(tmp_path, monkeypatch)
+    _grant_the_analyst_template(tmp_path)
+    check_author_reviewer_decorrelation()  # anthropic analyst, deepseek coder, openai co-lead
+    _models(tmp_path, monkeypatch, holders={"analyst": "deepseek"})  # the analyst shares the coder's vendor
+    _grant_the_analyst_template(tmp_path)
+    with pytest.raises(ValueError, match="analyst's coding pipeline .*coder ≠ holder"):
         check_author_reviewer_decorrelation()
+
+
+def _grant_the_analyst_template(tmp_path) -> None:
+    """The configuration's analyst template granted the coding pipeline on research_toolkit."""
+    template = tmp_path / "config" / "units" / "analyst.yaml"
+    data = yaml.safe_load(template.read_text(encoding="utf-8"))
+    data["grant"]["author_tools"] = ["research_toolkit"]
+    template.write_text(yaml.safe_dump(data), encoding="utf-8")
 
 
 def test_the_vendor_check_refuses_definitions_that_do_not_load(tmp_path, monkeypatch):
@@ -125,17 +139,17 @@ def test_the_vendor_check_refuses_definitions_that_do_not_load(tmp_path, monkeyp
     from auto_research.units.definitions import DefinitionError
 
     _models(tmp_path, monkeypatch)
-    template = tmp_path / "config" / "units" / "analyst_lead.yaml"
-    template.write_text(template.read_text(encoding="utf-8").replace("model: analyst_lead", "model: no_such_role"),
+    template = tmp_path / "config" / "units" / "analyst.yaml"
+    template.write_text(template.read_text(encoding="utf-8").replace("model: analyst ", "model: no_such_role "),
                         encoding="utf-8")
-    with pytest.raises(DefinitionError, match="analyst_lead.yaml: model: unknown name 'no_such_role'"):
+    with pytest.raises(DefinitionError, match="analyst.yaml: model: unknown name 'no_such_role'"):
         check_author_reviewer_decorrelation()
 
 
 # ── quick: the launch's seat checks ──────────────────────────────────────────────────────────────
 
 #: The definitions every shipped template may spawn.
-SPAWN = ["analyst_lead", "analyst_worker", "librarian_io", "reviewer"]
+SPAWN = ["analyst", "librarian_io", "reviewer"]
 
 
 def _authors(*toolkits) -> dict:
@@ -144,28 +158,36 @@ def _authors(*toolkits) -> dict:
 
 
 def _seats(edits, *, vendors=None, workers: int = 1):
-    from auto_research.agents.roles import AnalystLeadAgent, AnalystWorkerAgent, LibrarianIOAgent, ReviewerAgent
+    from auto_research.agents.roles import AnalystAgent, LibrarianIOAgent, ReviewerAgent
     from types import SimpleNamespace
 
-    from auto_research.graph.runtime import _seat_members, _templates
+    from auto_research.models import resolve
+    from auto_research.units.definitions import definition_of
     from auto_research.units.seats import seat_definitions
+    from tests.seats import coordinator_definition
 
-    classes = {"reviewer": ReviewerAgent, "librarian_io": LibrarianIOAgent, "analyst_lead": AnalystLeadAgent,
-               **{f"analyst_worker_{i}": AnalystWorkerAgent for i in range(workers)}}
-    templates = _templates(classes)
-    members = _seat_members(templates, edits, {})
+    classes = {"reviewer": ReviewerAgent, "librarian_io": LibrarianIOAgent, "analyst_lead": AnalystAgent,
+               **{f"analyst_worker_{i}": AnalystAgent for i in range(workers)}}
+    # Each seat's template as the default topology runs it (the coordinator its seat edits over ``analyst``).
+    templates = {name: coordinator_definition() if name == "analyst_lead" else
+                 definition_of("analyst" if name.startswith("analyst_") else name) for name in classes}
+    members = {name: resolve(((edits or {}).get(name) or {}).get("model", t.model)).handles[0].config
+               for name, t in templates.items()}
     # A seat given only a vendor: a stand-in member of that provider (no model id, so no media to judge).
     members.update({name: SimpleNamespace(provider=provider) for name, provider in (vendors or {}).items()})
     return seat_definitions(templates, edits, classes=classes, members=members)
 
 
-def test_the_templates_grant_authoring_to_the_lead_alone():
-    """CLAUDE.md §9.7 Grants: the lead's template authors into research_toolkit; every other template none."""
+def test_no_template_grants_authoring_and_the_coordinators_seat_does():
+    """CLAUDE.md §9.7 Grants, step 6a row S: no template authors; the default topology's coordinating seat
+    authors into research_toolkit (its seat edits)."""
+    from auto_research.schemas.topology import default_topology
     from auto_research.units.definitions import load_definitions
 
     authors = {name: d.grant.author_tools if d.grant is not None else None for name, d in load_definitions().items()}
-    assert authors == {"analyst_lead": ("research_toolkit",), "analyst_worker": (), "librarian_io": (),
-                       "reviewer": (), "overseer": None}
+    assert authors == {"analyst": (), "librarian_io": (), "reviewer": (), "overseer": None}
+    (lead,) = [s for s in default_topology().seats if s.name == "analyst_lead"]
+    assert lead.edits["grant"]["author_tools"] == ["research_toolkit"]
 
 
 def test_any_seat_whose_report_files_briefs_may_hold_the_grant(tmp_path, monkeypatch):
@@ -217,10 +239,11 @@ def test_a_seat_file_written_before_the_allow_list_is_refused_naming_the_change(
     from auto_research.config_paths import repo_config_dir
     from auto_research.units.seats import SeatError, read_seat
 
-    old = yaml.safe_load((repo_config_dir() / "units" / "analyst_lead.yaml").read_text(encoding="utf-8"))
-    old["coding_pipeline"] = old["grant"].pop("author_tools")[0]
+    old = yaml.safe_load((repo_config_dir() / "units" / "analyst.yaml").read_text(encoding="utf-8"))
+    old["coding_pipeline"] = "research_toolkit"
+    old["grant"].pop("author_tools")
     old["grant"]["children"] = old["grant"].pop("spawn")
-    path = tmp_path / "analyst_lead.yaml"
+    path = tmp_path / "analyst.yaml"
     path.write_text(yaml.safe_dump(old), encoding="utf-8")
     with pytest.raises(SeatError, match="written before a unit's grant became its allow-list .*start a new run"):
         read_seat(path)
@@ -243,27 +266,27 @@ def _spawner(parent_grant):
 
 
 @pytest.mark.parametrize(("grant", "says"), [
-    pytest.param({"spawn": ["analyst_worker", "reviewer"]}, "grant.spawn names reviewer, which reviewer's grant does not",
+    pytest.param({"spawn": ["analyst", "reviewer"]}, "grant.spawn names reviewer, which reviewer's grant does not",
                  id="spawn-beyond"),
     pytest.param({"author_tools": ["research_toolkit"]},
                  "grant.author_tools names research_toolkit, which reviewer's grant does not", id="author-beyond"),
     pytest.param({"spawn": ["Not A Name"]}, "grant.spawn.0: String should match pattern", id="invalid"),
-    pytest.param(["analyst_worker"], "give the child's grant as an object", id="not-an-object"),
+    pytest.param(["analyst"], "give the child's grant as an object", id="not-an-object"),
     pytest.param({"max_agents": 30}, "max_agents", id="cap-above"),
 ])
 def test_a_childs_grant_beyond_its_parents_is_refused_and_nothing_is_recorded(grant, says, tmp_path, monkeypatch):
     from auto_research.schemas.unit import Grant
 
     _models(tmp_path, monkeypatch)
-    spawner = _spawner(Grant(spawn=("analyst_lead", "analyst_worker"), max_agents=10))
+    spawner = _spawner(Grant(spawn=("analyst",), max_agents=10))
     before = dict(spawner.run.instances)
-    outcome = asyncio.run(spawner.spawn("reviewer", "analyst_lead", "judge", "do x", call="c1", grant=grant))
+    outcome = asyncio.run(spawner.spawn("reviewer", "analyst", "judge", "do x", call="c1", grant=grant))
     assert outcome.is_error and outcome.text.startswith("spawn was refused: ") and says in outcome.text
     assert spawner.run.instances == before and not spawner.children
 
 
 @pytest.mark.parametrize(("holders", "says"), [
-    pytest.param({"analyst_worker": "deepseek"}, "coder ≠ holder", id="no-passing-pair"),
+    pytest.param({"analyst": "deepseek"}, "coder ≠ holder", id="no-passing-pair"),
     pytest.param(None, "names the runtime 'claude-agent-sdk'", id="off-our-loop"),
 ])
 def test_a_child_grant_that_cannot_work_is_refused_at_the_spawn(holders, says, tmp_path, monkeypatch):
@@ -275,13 +298,13 @@ def test_a_child_grant_that_cannot_work_is_refused_at_the_spawn(holders, says, t
 
         config = Path(os.environ["AUTO_RESEARCH_CONFIG_DIR"]) / "models.yaml"
         data = yaml.safe_load(config.read_text(encoding="utf-8"))
-        data["roles"]["analyst_worker"]["members"][0]["harness"] = "claude-agent-sdk"
+        data["roles"]["analyst"]["members"][0]["harness"] = "claude-agent-sdk"
         config.write_text(yaml.safe_dump(data), encoding="utf-8")
         from tests.invariants import drivers
 
         drivers._clear_config_caches()
-    spawner = _spawner(Grant(spawn=("analyst_worker",), author_tools=("research_toolkit",)))
-    outcome = asyncio.run(spawner.spawn("reviewer", "analyst_worker", "worker", "do x", call="c1",
+    spawner = _spawner(Grant(spawn=("analyst",), author_tools=("research_toolkit",)))
+    outcome = asyncio.run(spawner.spawn("reviewer", "analyst", "worker", "do x", call="c1",
                                         grant={"author_tools": ["research_toolkit"]}))
     assert outcome.is_error and "spawn was refused: grant" in outcome.text and says in outcome.text
     assert list(spawner.run.instances) == ["reviewer"]
@@ -325,13 +348,12 @@ def test_a_holder_runs_on_our_loop_the_pipelines_own_rule(tmp_path, monkeypatch)
     from auto_research.units.definitions import definition_of
 
     _models(tmp_path, monkeypatch)
-    lead = definition_of("analyst_lead")
+    lead = coordinator_definition()
     assert pipeline_runtime_problem(lead) is None
-    assert pipeline_runtime_problem(definition_of("analyst_worker")) is None  # no grant: nothing to check
-    _models(tmp_path, monkeypatch, holders={"analyst_lead": "anthropic"})
+    assert pipeline_runtime_problem(definition_of("analyst")) is None  # no grant: nothing to check
     config = Path(__import__("os").environ["AUTO_RESEARCH_CONFIG_DIR"]) / "models.yaml"
     data = yaml.safe_load(config.read_text(encoding="utf-8"))
-    data["roles"]["analyst_lead"]["members"][0]["harness"] = "claude-agent-sdk"
+    data["roles"]["analyst"]["members"][0]["harness"] = "claude-agent-sdk"
     config.write_text(yaml.safe_dump(data), encoding="utf-8")
     from tests.invariants import drivers
 
@@ -444,24 +466,35 @@ def _pipeline_research(tmp_path: Path, monkeypatch, config: dict | None = None):
     return "holder-run", colead_net, child_net, coder, root
 
 
-def _launch_holder(reviewer_net, run_id, tmp_path, seats):
+async def _launch_holder(reviewer_net, run_id, tmp_path, seats):
+    """``run_research`` on the default topology's three seats with ``seats`` (instance -> edits): the
+    reviewer on ``reviewer_net`` (each seat names its template's model, so the unit stood in keeps its own),
+    the librarian never reached, the coordinator on a model never called."""
     from auto_research import run_research
     from auto_research.agents.roles import ReviewerAgent
     from auto_research.models.types import ModelHandle, RoleModelConfig
     from auto_research.schemas import ResearchRequest
+    from auto_research.schemas.topology import COORDINATOR_EDITS, SeatSpec, Topology
     from tests.invariants.drivers import QUESTION
-    from tests.seats import no_call_lead
+    from tests.seats import no_call_lead, stand_in
     from tests.test_spawn import _NeverRouted
 
     reviewer = ReviewerAgent(model=ModelHandle(
         role="reviewer", provider=reviewer_net,
         config=RoleModelConfig(name="fake", provider="deepseek", model="fake")))
-    never = _NeverRouted()
-    return run_research(
-        ResearchRequest(question=QUESTION), reviewer=reviewer, io_agent=never, retrieval=None, workers=[],
-        lead=no_call_lead(), consensus=never, max_iterations=1, chatter=10, run_id=run_id,
-        monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[], seats=seats,
-    )
+    topology = Topology(name="holder", seats=(
+        SeatSpec(name="reviewer", definition="reviewer", human=True,
+                 edits={"model": "reviewer", **seats.get("reviewer", {})}),
+        SeatSpec(name="librarian_io", definition="librarian_io", parent="reviewer", edits={"model": "librarian_io"}),
+        SeatSpec(name="analyst_lead", definition="analyst", parent="reviewer",
+                 edits={**COORDINATOR_EDITS, "model": "analyst", **seats.get("analyst_lead", {})}),
+    ))
+    with pytest.MonkeyPatch.context() as patch:
+        stand_in(patch, reviewer=reviewer, librarian_io=_NeverRouted(), analyst_lead=no_call_lead())
+        return await run_research(
+            ResearchRequest(question=QUESTION), topology=topology, retrieval=None, chatter=10, run_id=run_id,
+            monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[],
+        )
 
 
 def _rows(tmp_path) -> list[dict]:
@@ -486,8 +519,7 @@ def test_the_reviewer_seat_holding_the_grant_commits_a_small_tool_through_run_re
     colead_net.load(review_script(True))
     reviewer_net.load([
         brief_step(), submit_step(),
-        ("write_report", {"content": report_content("reviewer", assign_to="human",
-                                                    claim="A band-totals tool was added to the toolkit.")}),
+        ("write_report", {"content": report_content("reviewer", claim="A band-totals tool was added to the toolkit.")}),
         ("turn_end", {"summary": "filed"}),
     ])
     seats = {"analyst_lead": _authors(), "reviewer": _authors(TOOLKIT_NAME)}
@@ -527,22 +559,22 @@ def test_a_spawned_child_keeps_the_grant_its_parent_sets_and_authors_under_its_o
         ("turn_end", {"summary": "filed"}),
     ])
     reviewer_net.load([
-        ("spawn", {"definition": "analyst_worker", "name": "tool_adder", "brief": f"Add the tool {NEW_TOOL} to the toolkit.",
+        ("spawn", {"definition": "analyst", "name": "tool_adder", "brief": f"Add the tool {NEW_TOOL} to the toolkit.",
                    "grant": {"author_tools": [TOOLKIT_NAME]}}),
         ("wait_for_reply", {"timeout_s": 240}),
-        ("write_report", {"content": report_content("reviewer", assign_to="human",
-                                                    claim="A child added a band-totals tool.")}),
+        ("write_report", {"content": report_content("reviewer", claim="A child added a band-totals tool.")}),
         ("turn_end", {"summary": "filed"}),
     ])
     seats = {"analyst_lead": _authors(),
-             "reviewer": {"grant": {"spawn": ["analyst_worker"], "author_tools": [TOOLKIT_NAME]}}}
+             "reviewer": {"grant": {"spawn": ["analyst"], "author_tools": [TOOLKIT_NAME]}}}
 
     asyncio.run(asyncio.wait_for(_launch_holder(reviewer_net, run_id, tmp_path, seats), timeout=400))
 
     assert not reviewer_net.errors and not child_net.errors and not colead_net.errors and not coder.errors
     assert not child_net.script and not coder.script and not compactor.script
     rows = _rows(tmp_path)
-    child = next(r["actor"] for r in rows if r["event"] == "unit.spawn" and r["data"].get("parent") == "reviewer")
+    child = next(r["actor"] for r in rows if r["event"] == "unit.spawn" and r["data"].get("parent") == "reviewer"
+                 and r["data"].get("call"))  # the starting seats under the reviewer were opened with no call
     seat = next(r for r in rows if r["event"] == "unit.seat" and r["actor"] == child)
     held = yaml.safe_load(Path(seat["data"]["path"]).read_text(encoding="utf-8"))["grant"]
     assert held == {"spawn": [], "author_tools": [TOOLKIT_NAME], "max_agents": None, "max_depth": None}
@@ -628,20 +660,4 @@ def test_a_holder_asked_a_job_authors_in_the_answer_turn_and_a_text_does_not(tmp
     cuts = [r["data"] for r in rows if r["event"].endswith("analyst.tool.compacted")]
     assert cuts and all((c.get("history") or {}).get("turn") == turn for c in cuts), (turn, cuts)
 
-
-def test_a_seats_model_edit_decides_the_vendor_its_grant_is_checked_against(tmp_path, monkeypatch):
-    """Review A2: a seat whose edit names another model role runs that role's first member
-    (``units.wiring.run_on_seat``), whatever unit was passed in; a seat keeping its role runs the unit's
-    own model; an unbuilt worker seat ``i`` its role's ``i``-th member."""
-    from types import SimpleNamespace
-
-    from auto_research.agents.roles import AnalystLeadAgent, AnalystWorkerAgent
-    from auto_research.graph.runtime import _seat_vendors, _templates
-
-    _models(tmp_path, monkeypatch, holders={"analyst_worker": "google"})
-    templates = _templates({"analyst_lead": AnalystLeadAgent, "analyst_worker_0": AnalystWorkerAgent})
-    passed = {"analyst_lead": SimpleNamespace(model=SimpleNamespace(config=SimpleNamespace(provider="zai")))}
-    assert _seat_vendors(templates, None, passed)["analyst_lead"] == "zai"
-    edited = _seat_vendors(templates, {"analyst_lead": {"model": "analyst_worker"}}, passed)
-    assert edited == {"analyst_lead": "google", "analyst_worker_0": "google"}
 

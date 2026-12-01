@@ -503,13 +503,12 @@ def test_a_provider_error_is_the_units_model_call_failed(tmp_path):
 
 
 def test_the_cost_of_each_sdk_turn_reaches_the_runs_meter(tmp_path):
-    from auto_research.observability.costs import install_cost_meter
-
     async def go():
         async with open_run(tmp_path) as run:
             _on_claude(run)
-            meter = install_cost_meter(run_id=run.seats["worker"].monitor.run_id,
-                                       monitor=run.seats["worker"].monitor)
+            # The run's meter, installed at its launch as run_research installs it; a child's turn runs
+            # in the task its spawn started, so it books there (step 6a row S).
+            meter = run.monitor.cost_meter
             turn = await run.turn("worker", run.file_script("worker"))
             return turn, meter
 
@@ -524,7 +523,7 @@ def test_launch_refuses_a_unit_member_pairing_claude_agent_sdk_with_another_vend
     from auto_research.sandbox.coder.harness import check_coder_harness_supported
     from tests.seats import seat, seated
 
-    with seated(analyst_worker=seat("openai", "gpt-5.6-terra", harness="claude-agent-sdk")):
+    with seated(analyst=seat("openai", "gpt-5.6-terra", harness="claude-agent-sdk")):
         with pytest.raises(ValueError, match="pairs openai with claude-agent-sdk, which does not exist"):
             check_coder_harness_supported()
 
@@ -741,7 +740,7 @@ def test_every_tool_a_units_door_serves_is_described_within_what_the_cli_shows(t
     description of at most 2048 characters (the report layouts ride the arguments); the lead's
     report tools with their brief layout too."""
     from auto_research.agents.react import (
-        LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES, edit_report_tool_def, write_report_tool_def,
+        ANALYST_REPORT_FIELDS, ANALYST_STATUS_VALUES, edit_report_tool_def, write_report_tool_def,
     )
 
     async def go():
@@ -757,8 +756,8 @@ def test_every_tool_a_units_door_serves_is_described_within_what_the_cli_shows(t
 
     described = _run(go())
     assert {role for role, _ in described} == {"reviewer", "librarian", "worker", "lead"}
-    for tool in (edit_report_tool_def(LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES, briefs=("what_to_probe",), specs=True),
-                 write_report_tool_def(LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES, briefs=("what_to_probe",), specs=True)):
+    for tool in (edit_report_tool_def(ANALYST_REPORT_FIELDS, ANALYST_STATUS_VALUES, briefs=("tool_request",), specs=True),
+                 write_report_tool_def(ANALYST_REPORT_FIELDS, ANALYST_STATUS_VALUES, briefs=("tool_request",), specs=True)):
         described[("lead+briefs", tool["name"])] = tool["description"]
     over = {key: len(text) for key, text in described.items() if len(text) > CLI_DESCRIPTION_LIMIT}
     assert not over, over
@@ -810,20 +809,20 @@ def test_a_unit_on_this_runtime_reads_its_tool_name_note_after_the_conventions()
     between ``conventions.md`` and its role's prompt, rendered for the tools it holds (re-review
     item 5); on our own loop it reads no note."""
     from auto_research.agents.prompts import load_prompt, prompts_dir, render_channel, render_note
-    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.agents.roles import AnalystAgent
     from auto_research.units.definitions import definition_of
     from auto_research.units.runtimes import note_tools
     from tests.seats import seat, seated
 
     raw = (prompts_dir() / "runtime_claude-agent-sdk.md").read_text(encoding="utf-8").strip()
-    note = render_note(raw, note_tools(definition_of("analyst_worker")))
+    note = render_note(raw, note_tools(definition_of("analyst")))
     conventions = render_channel((prompts_dir() / "conventions.md").read_text(encoding="utf-8")).strip()  # every channel tool held
-    with seated(analyst_worker=seat("anthropic", "claude-sonnet-5", harness="claude-agent-sdk")):
-        on_sdk = AnalystWorkerAgent().prompt
-    with seated(analyst_worker=seat("anthropic", "claude-sonnet-5")):
-        on_ours = AnalystWorkerAgent().prompt
+    with seated(analyst=seat("anthropic", "claude-sonnet-5", harness="claude-agent-sdk")):
+        on_sdk = AnalystAgent().prompt
+    with seated(analyst=seat("anthropic", "claude-sonnet-5")):
+        on_ours = AnalystAgent().prompt
     assert on_sdk.index(conventions) < on_sdk.index(note)
-    assert "## Your tools on this runtime" not in on_ours and on_ours == load_prompt("analyst_worker")
+    assert "## Your tools on this runtime" not in on_ours and on_ours == load_prompt("analyst", execution=True)
     assert "mcp__guard__turn_end" in note
 
 
@@ -849,7 +848,7 @@ def test_each_roles_runtime_note_names_only_the_tools_it_holds(runtime):
     shell = {"claude-agent-sdk": "`Bash`", "openai-codex": "`exec_command`"}[runtime]
     librarian = note("librarian_io", "librarian_io")
     reviewer = note("reviewer", "reviewer")
-    worker = note("analyst_worker", "analyst_worker")
+    worker = note("analyst", "analyst")
     assert shell not in librarian and "web_fetch" not in librarian and "basic tools" not in librarian
     assert "say `bash`" not in reviewer and "where these instructions say `web`" in reviewer
     assert shell in worker and "say `bash`" in worker and "`use_env` switches the environment of your REPL" in worker
@@ -859,13 +858,13 @@ def test_each_roles_runtime_note_names_only_the_tools_it_holds(runtime):
 def test_a_seat_moving_the_unit_to_another_runtime_rebuilds_its_note():
     """Re-review item 4: a seat whose model role is on another runtime (or holds other tools) gets a
     prompt with that runtime's note, though its prompt file is the same."""
-    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.agents.roles import AnalystAgent
     from auto_research.units.wiring import run_on_seat
     from tests.seats import seat, seated
 
-    with seated(analyst_worker=seat("anthropic", "claude-sonnet-5"),
+    with seated(analyst=seat("anthropic", "claude-sonnet-5"),
                 reviewer=seat("anthropic", "claude-sonnet-5", harness="claude-agent-sdk")):
-        worker = AnalystWorkerAgent()
+        worker = AnalystAgent()
         before = worker.prompt
         moved = worker.definition.model_copy(update={"model": "reviewer"})
         run_on_seat(worker, SimpleNamespace(definition=moved))
@@ -1390,7 +1389,7 @@ def test_no_paper_reader_on_this_runtime_asks_no_jail(monkeypatch):
     from tests.seats import seat, seated
 
     monkeypatch.setattr(module, "_pager_in_jail", lambda: pytest.fail("the jail was asked"))
-    with seated(analyst_worker=seat("openai", "gpt-5.6-terra", harness="openai-codex"),
+    with seated(analyst=seat("openai", "gpt-5.6-terra", harness="openai-codex"),
                 librarian_io=seat("anthropic", "claude-sonnet-5")):
         module.check_pdf_pager()
 
@@ -1404,7 +1403,7 @@ def test_a_member_a_spawn_may_choose_on_this_runtime_asks_the_jail(monkeypatch):
 
     asked: list = []
     monkeypatch.setattr(module, "_pager_in_jail", lambda: asked.append(1) or False)
-    with seated(analyst_worker=seat("anthropic", "claude-sonnet-5", harness="claude-agent-sdk"),
+    with seated(analyst=seat("anthropic", "claude-sonnet-5", harness="claude-agent-sdk"),
                 librarian_io=seat("anthropic", "claude-sonnet-5")):
         with pytest.raises(RuntimeError, match="install poppler-utils") as refused:
             module.check_pdf_pager()

@@ -114,7 +114,7 @@ def debate(leg: int, product: Path, human: "Human") -> dict[str, Any]:
     # every cycle, step 6 row K5): its earlier turn is compacted by a fork of its model first, which
     # answers in prose twice (no structured record; the record is code alone).
     fork = ["The earlier cycle asked for round 2.", "The earlier cycle asked for round 2."]
-    return {"w0": [END], "lead": [*fork, _write("lead"), END], "rev": [_write("reviewer", assign_to="human"), END],
+    return {"w0": [END], "lead": [*fork, _write("lead"), END], "rev": [_write("reviewer"), END],
             "human": ["done"]}
 
 
@@ -128,14 +128,14 @@ def spawn(leg: int, product: Path, human: "Human") -> dict[str, Any]:
         return {"rev": [("spawn", {"definition": "librarian_io", "name": child_name(1),
                                    "brief": "Find one paper on band ratios."})]}
     if leg == 2:
-        return {"rev": [("spawn", {"definition": "analyst_worker", "name": child_name(2),
+        return {"rev": [("spawn", {"definition": "analyst", "name": child_name(2),
                                    "brief": f"Run the band position-angle summary on {product} and report it."}),
                         ("wait_for_reply", {"timeout_s": 300})],
                 "w0": [lambda sent: (tool_named(sent, "band_pa_summary"), {"csv_path": str(product), "src": dict(stored_record())}),
                        _write("worker"), END]}
     if leg == 3:
         return {"rev": [stop_run(human)]}
-    return {"rev": [_write("reviewer", assign_to="human"), END], "human": ["done"]}
+    return {"rev": [_write("reviewer"), END], "human": ["done"]}
 
 
 def human_query(leg: int, product: Path, human: "Human") -> dict[str, Any]:
@@ -146,7 +146,7 @@ def human_query(leg: int, product: Path, human: "Human") -> dict[str, Any]:
     child = child_name(1)
     # Leg 2 dies inside the resume's restore steps (no model call); leg 3 is the resume that finishes.
     if leg == 1:
-        return {"rev": [("spawn", {"definition": "analyst_worker", "name": child,
+        return {"rev": [("spawn", {"definition": "analyst", "name": child,
                                    "brief": "Say in one line what band ratios are."}),
                         ("wait_for_reply", {"timeout_s": 300}),
                         ("message", {"to": child, "text": "Ask the human which band to tabulate first."}),
@@ -155,7 +155,7 @@ def human_query(leg: int, product: Path, human: "Human") -> dict[str, Any]:
                 "human": [hold]}
     return {"w0": [("message", {"to": "reviewer", "text": "The human did not answer."}), END],
             "rev": [("wait_for_reply", {"timeout_s": 300}), ("wait_for_reply", {"timeout_s": 300}),
-                    _write("reviewer", assign_to="human"), END],
+                    _write("reviewer"), END],
             "human": ["done"]}
 
 
@@ -167,14 +167,14 @@ def stale_kept(leg: int, product: Path, human: "Human") -> dict[str, Any]:
 
     if leg == 1:
         return {"rev": [[_write("reviewer", assign_to="librarian"), _brief("follow_up", "Find one paper on band ratios.")], END,
-                        ("spawn", {"definition": "analyst_worker", "name": child_name(1, 3),
+                        ("spawn", {"definition": "analyst", "name": child_name(1, 3),
                                    "brief": "Say in one line what band ratios are."}),
                         ("wait_for_reply", {"timeout_s": 300})],
                 "lib": [("search_literature", {"source": "arxiv", "query": QUESTION}), ("read_paper", {"hit": 1}),
                         lambda sent: ("write_report", {"content": report_content(
                             "librarian", support=handles_shown(sent, "lib", "p")[-1:])}), END],
                 "w0": [_write("worker"), END]}
-    return {"rev": [_write("reviewer", assign_to="human"), END], "human": ["done"]}
+    return {"rev": [_write("reviewer"), END], "human": ["done"]}
 
 
 #: The job the reviewer asks its child in :func:`job` (row RC2), as the ``ask`` tool lays it out.
@@ -195,7 +195,7 @@ def job(leg: int, product: Path, human: "Human") -> dict[str, Any]:
 
     child = source = child_name(1)
     if leg == 1:
-        return {"rev": [("spawn", {"definition": "analyst_worker", "name": child,
+        return {"rev": [("spawn", {"definition": "analyst", "name": child,
                                    "brief": "Say in one line what band ratios are."}),
                         ("wait_for_reply", {"timeout_s": 300}), ("ask", {"to": child, "brief": JOB})],
                 "w0": [_write("worker"), END]}
@@ -209,8 +209,7 @@ def job(leg: int, product: Path, human: "Human") -> dict[str, Any]:
                     f"{{{{{handles_shown(sent, source, 'r')[0]}#/ratio}}}}.\n")}), END]}
     return {"rev": [("wait_for_reply", {"timeout_s": 300}),
                     lambda sent: ("write_report", {"content": report_content(
-                        "reviewer", assign_to="human",
-                        claim=f"The band ratio is {{{{{handles_in(sent.user_text(), source, 'r')[0]}#/ratio}}}}.")}),
+                        "reviewer", claim=f"The band ratio is {{{{{handles_in(sent.user_text(), source, 'r')[0]}#/ratio}}}}.")}),
                     END],
             "human": ["done"]}
 
@@ -236,7 +235,7 @@ def job_queued(leg: int, product: Path, human: "Human") -> dict[str, Any]:
     return {"lib": [END, ("write_report", {"content": "# status\nsucceeded\n# answer\nThe paper names no ratio.\n"}),
                     END],
             "rev": [("wait_for_reply", {"timeout_s": 300}), ("wait_for_reply", {"timeout_s": 300}),
-                    _write("reviewer", assign_to="human"), END],
+                    _write("reviewer"), END],
             "human": ["done"]}
 
 
@@ -262,7 +261,7 @@ def pipeline(leg: int, product: Path, human: "Human") -> dict[str, Any]:
         return {}
     fork = ["The earlier cycle authored band_totals.", "The earlier cycle authored band_totals."]
     return {"lead": [_write("lead"), END, *fork, _write("lead"), END], "w0": [_write("worker"), END],
-            "rev": [_write("reviewer", assign_to="human"), END], "human": ["done"]}
+            "rev": [_write("reviewer"), END], "human": ["done"]}
 
 
 #: The re-brief the reviewer hands its child in :func:`rebrief` (row 6a N).
@@ -276,12 +275,12 @@ def rebrief(leg: int, product: Path, human: "Human") -> dict[str, Any]:
     the reviewer, waiting for its report, reports to the human."""
     child = child_name(1)
     if leg == 1:
-        return {"rev": [("spawn", {"definition": "analyst_worker", "name": child,
+        return {"rev": [("spawn", {"definition": "analyst", "name": child,
                                    "brief": "Say in one line what band ratios are."}),
                         ("wait_for_reply", {"timeout_s": 300}),
                         ("rebrief", {"child": child, "brief": REBRIEF})],
                 "w0": [_write("worker"), END]}
-    return {"rev": [("wait_for_reply", {"timeout_s": 300}), _write("reviewer", assign_to="human"), END],
+    return {"rev": [("wait_for_reply", {"timeout_s": 300}), _write("reviewer"), END],
             "w0": [_write("worker"), END],
             "human": ["done"]}
 

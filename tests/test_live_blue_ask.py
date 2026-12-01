@@ -187,7 +187,7 @@ def test_blue_reviewer_asks_a_worker_and_cites_its_answer(tmp_path, monkeypatch)
     report = raised = None
     try:
         # `AUTO_RESEARCH_HARNESS=<package>` runs the asker and the asked worker on that runtime.
-        with harnessed("reviewer"), harnessed("analyst_worker"):
+        with harnessed("reviewer"), harnessed("analyst"):
             reviewer = ReviewerAgent(monitor=monitor)  # its seat and prompt load as production loads them
             (worker,) = default_workers(monitor=monitor)[:1]
             record.update(model=reviewer.model.config.model, runtime=reviewer.model.config.runtime,

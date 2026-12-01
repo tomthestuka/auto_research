@@ -141,12 +141,17 @@ ports the guard to other agent SDKs (the step-1 harness plan).
   answered at once with the job's id or the refusal as an error; `list_peers` adds the open jobs, and
   `wait_for_reply` counts the units answering them as outstanding; `ParentNotice` stays silent for a
   `job` turn (the registry tells the asker); an `ask` the run stopped during is answered from the ledger
-  (`_interrupted_ask`: the job its call sent, or none). `_parent_of(seat)` reads a spawned instance's parent pointer
-  (`Unit.parent_instance`) before the role map, for `ParentNotice` and `SeatRouter._resume`.
+  (`_interrupted_ask`: the job its call sent, or none). `_parent_of(seat)` is the unit's parent pointer
+  (`spawned_parent`: `Unit.parent_instance`, set for every unit under the root, a starting seat's included), else
+  the human (the root's), for `ParentNotice` and `SeatRouter._resume`; `ParentNotice` leaves a spawned unit's fresh
+  turn to its spawner (which delivers the failure once) and tells the parent of a resumed turn's fault.
   The channel reaches the seat and its coder only through `Seat` and `CoderLink`, built by
   `agents.roles.seat_channel` / `_coder_link`. `Inbox.delivered` records the texts shown
   (`RunControl.shown`, an `inbox.shown` line naming their ids and the turn) before noting them, so a
-  resumed run's pending inbox is put − shown (step 5 R2c, `run_control.inbox_state`). The boundary hooks `Inbox`, `CoderEvent` and
+  resumed run's pending inbox is put − shown (step 5 R2c, `run_control.inbox_state`). `Inbox.inject` attaches the
+  figures an entry shows (a child's delivered report's, `InboxEntry.figures`) as images on its message
+  (`Injection.figures`), each once per session within the image budget (`Unit.attach_figures`, R7); a figure past the
+  budget is named under the text by its receipt handle. The boundary hooks `Inbox`, `CoderEvent` and
   `ParentNotice` live here (re-exported by `agents.loop_hooks`, whose `role_hooks` places them).
   The module imports `auto_research.agents` only inside functions.
 - **Report text copies (B5c, user ruling 2026-11-20).** After every accepted `write_report` /
@@ -830,3 +835,4 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   call recorded after the call started (a child is its name, no `<segment>-<n>`). Fixed: `_interrupted_regrant` read
   the ledger rows' `seq`, which they never carry (`sequence`), so an interrupted regrant was always answered "not
   changed". `guard.jobs.NAMED` holds `brief` (a task brief's problems are listed under `brief · <job>:`).
+- 2026-12-01 — Step 6a row S: `_parent_of` is the unit's pointer else the human (no role map); a spawned unit's fresh-turn fault is its spawner's to deliver; `Inbox` attaches a delivered report's figures (main's ruling (b): R7 on the delivery path).

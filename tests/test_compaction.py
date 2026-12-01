@@ -14,7 +14,7 @@ import pytest
 
 from auto_research.agents import compaction, history
 from auto_research.agents.react import ToolOutcome
-from auto_research.agents.roles import AnalystWorkerAgent
+from auto_research.agents.roles import AnalystAgent
 from auto_research.env import CompactionConfig
 from auto_research.models.types import (
     ModelMessage,
@@ -171,7 +171,7 @@ def test_media_near_the_image_ceiling_compacts_on_any_provider(tmp_path, monkeyp
     _on(monkeypatch)
     monitor = RunMonitor(run_id="r1", jsonl_path=tmp_path / "m.jsonl", chatter=3)
     model = _Plotter(calls)
-    worker = AnalystWorkerAgent(model=model, prompt="w", monitor=monitor)
+    worker = AnalystAgent(model=model, prompt="w", monitor=monitor)
     worker.agent_key = KEY
     plots = _Plots(tmp_path)
     tools = ReadOnlyToolProvider(roots=[tmp_path], include_text_search=False,

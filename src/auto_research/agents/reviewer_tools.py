@@ -54,8 +54,8 @@ def _own_source(lookup: Any) -> str:
 
 
 def reviewer_claims(report: ReviewerReport) -> dict[str, str | list[str]]:
-    """The report's prose the grounding check reads: every field (its brief to the next team is a
-    report of its own, ``follow_up``, which grounds nothing: human ruling 2026-09-25)."""
+    """The report's prose the grounding check reads: every field (a brief it hands a child is a
+    report of its own, which grounds nothing: human ruling 2026-09-25)."""
     return report.prose_fields()
 
 

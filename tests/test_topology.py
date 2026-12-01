@@ -19,7 +19,7 @@ from auto_research.schemas.topology import (
 )
 
 
-def _seat(name, definition="analyst_worker", parent="root", **fields):
+def _seat(name, definition="analyst", parent="root", **fields):
     return {"name": name, "definition": definition, "parent": parent, **fields}
 
 
@@ -126,7 +126,7 @@ def test_a_topology_round_trips_through_yaml_and_json():
     topology = Topology(name="t", caps=TopologyCaps(max_agents=8), seats=(
         SeatSpec(name="reviewer", definition="reviewer", human=True, brief="Answer the question."),
         SeatSpec(name="lead", definition="analyst_lead", parent="reviewer",
-                 edits={"grant": {"spawn": ["analyst_worker"], "author_tools": []}}),
+                 edits={"grant": {"spawn": ["analyst"], "author_tools": []}}),
     ))
     text = yaml.safe_dump(topology.model_dump(mode="json"), sort_keys=False)
     assert Topology.model_validate(yaml.safe_load(text)) == topology
@@ -145,24 +145,28 @@ def test_the_json_schema_describes_seats_and_caps():
 
 # -- the default team ------------------------------------------------------------------------------
 
-def test_the_default_topology_is_todays_starting_team():
-    from auto_research.agents.roles import AnalystLeadAgent, AnalystWorkerAgent, LibrarianIOAgent, ReviewerAgent
-    from auto_research.graph.runtime import DEFAULT_WORKER_COUNT
+def test_the_default_topology_is_the_reviewer_its_librarian_and_a_coordinating_analyst():
+    """Step 6a row S: the default topology is the human's three spawns: the reviewer at the root holding
+    the human edge, the librarian and the coordinating analyst under it, the coordinator briefed to
+    coordinate and edited to hold the catalog and the coding pipeline (its working analysts are its own
+    spawns)."""
+    from auto_research.schemas.topology import COORDINATOR_BRIEF, COORDINATOR_EDITS
     from auto_research.units.definitions import definition_of
     from auto_research.units.seats import topology_definitions
+    from tests.seats import coordinator_definition
 
     topology = default_topology()
-    workers = [f"analyst_worker_{i}" for i in range(DEFAULT_WORKER_COUNT)]
-    assert [s.name for s in topology.seats] == ["reviewer", "librarian_io", "analyst_lead", *workers]
-    assert {s.name: s.parent for s in topology.seats} == {
-        "reviewer": None, "librarian_io": "reviewer", "analyst_lead": "reviewer",
-        **{w: "analyst_lead" for w in workers}}
+    assert [(s.name, s.definition, s.parent) for s in topology.seats] == [
+        ("reviewer", "reviewer", None), ("librarian_io", "librarian_io", "reviewer"),
+        ("analyst_lead", "analyst", "reviewer")]
     assert [s.name for s in topology.seats if s.human] == ["reviewer"]
-    assert all(s.edits == {} and s.brief is None for s in topology.seats)  # today's launch passes no edits
-    roles = {"reviewer": ReviewerAgent, "librarian_io": LibrarianIOAgent, "analyst_lead": AnalystLeadAgent,
-             **{w: AnalystWorkerAgent for w in workers}}
-    seats = topology_definitions(topology, classes=roles)
-    assert seats == {name: definition_of(cls.definition_name) for name, cls in roles.items()}
+    assert [(s.name, s.brief, s.edits) for s in topology.seats] == [
+        ("reviewer", None, {}), ("librarian_io", None, {}), ("analyst_lead", COORDINATOR_BRIEF, COORDINATOR_EDITS)]
+    seats = topology_definitions(topology)
+    lead = coordinator_definition()
+    assert seats == {"reviewer": definition_of("reviewer"), "librarian_io": definition_of("librarian_io"),
+                     "analyst_lead": lead.model_copy(update={"model": COORDINATOR_EDITS["model"]})}
+    assert lead.author_toolkit == "research_toolkit" and not lead.execution and "catalog" in lead.tool_sets
 
 
 def test_the_reviewer_only_topology_is_one_root_seat():
@@ -196,7 +200,9 @@ def _config(**changes):
 
 
 def test_an_unknown_definition_is_refused():
-    _seat_refused(_topology(_seat("w", definition="analyst")), "seat w: definition: name one of analyst_lead")
+    # The two analyst definitions are one since step 6a row S.
+    _seat_refused(_topology(_seat("w", definition="analyst_worker")),
+                  "seat w: definition: name one of analyst, librarian_io, reviewer")
 
 
 def test_the_runs_own_unit_is_no_seat():
@@ -233,7 +239,7 @@ def test_more_seats_than_the_agent_cap_are_refused():
 def test_a_receipt_source_two_seats_would_mint_under_is_refused():
     _seat_refused(_topology(_seat("rev")), "seat rev: source: root mints receipts under rev already")
     _seat_refused(_topology(_seat("w", edits={"source": "rev"})), "seat w: source: root mints receipts under rev already")
-    _seat_refused(_topology(_seat("lead", definition="analyst_lead"), _seat("w", edits={"source": "lead"})),
+    _seat_refused(_topology(_seat("lead", definition="analyst"), _seat("w", edits={"source": "lead"})),
                   "seat w: source: lead mints receipts under lead already")
     _seat_refused(_topology(_seat("a", definition="librarian_io"), _seat("b", definition="librarian_io")),
                   "seat b: source: a mints receipts under lib already")
@@ -246,7 +252,7 @@ def test_a_reserved_receipt_source_is_refused():
 
 
 def test_a_grant_cap_above_the_topologys_is_refused():
-    grant = {"spawn": ["analyst_worker"], "author_tools": [], "max_agents": 6}
+    grant = {"spawn": ["analyst"], "author_tools": [], "max_agents": 6}
     _seat_refused(_topology(_seat("w", edits={"grant": grant}), caps={"max_agents": 5}),
                   "seat w: max_agents: w's grant asks max_agents 6, above the 5 it may hold")
 
@@ -258,13 +264,16 @@ def test_a_reach_beyond_the_runs_scope_is_refused():
     assert outside not in run_scope().environments
     _seat_refused(_topology(_seat("w", edits={"reach": {"read": ["runs"], "write": ["own"], "stores": {},
                                                         "network": True, "environments": [outside]}})),
-                  "seat w: reach: w (analyst_worker): reach.environments")
+                  "seat w: reach: w (analyst): reach.environments")
 
 
 def test_a_starting_seats_grant_is_the_humans_not_its_parents():
     """Main's ruling (row T1): the human grants every starting seat, so a seat's grant may be wider than its
     parent's: here the root grants nothing and spawns nothing, its child spawns and authors."""
-    data = _topology(_seat("lead", definition="analyst_lead"))
+    from auto_research.schemas.topology import COORDINATOR_EDITS
+
+    data = _topology(_seat("lead", definition="analyst",
+                           edits={k: v for k, v in COORDINATOR_EDITS.items() if k != "model"}))
     data["seats"][0]["edits"] = {"grant": {"spawn": [], "author_tools": []}}
     seats = _checked(data)
     assert seats["root"].grant.spawn == ()

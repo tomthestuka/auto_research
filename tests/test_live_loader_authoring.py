@@ -37,7 +37,7 @@ import pytest
 import yaml
 
 from auto_research.units.wiring import attach_channel, wire_unit
-from auto_research.agents.roles import AnalystLeadAgent
+from auto_research.agents.roles import AnalystAgent
 from auto_research.monitor import RunMonitor
 from auto_research.run_control import RunControl
 from auto_research.observability.costs import install_cost_meter
@@ -186,7 +186,7 @@ def test_chain_planning_returns_ordered_chain(tmp_path, monkeypatch):
             ),
         )
 
-    lead = AnalystLeadAgent(monitor=monitor)
+    lead = AnalystAgent(monitor=monitor)
     request = AnalystToolRequest(
         request_kind="new_capability",
         science_context=_CHAIN_SCIENCE_CONTEXT,
@@ -250,7 +250,7 @@ def test_chain_planning_returns_ordered_chain(tmp_path, monkeypatch):
 
 
 # ── A8: chain authoring EXECUTION, through the lead's own cycle ──────────────────────────────
-# This drives the **production** seam: `AnalystLeadAgent.run_cycle`, the one loop a real analysis
+# This drives the **production** seam: `AnalystAgent.run_cycle`, the one loop a real analysis
 # runs, in which the lead reads the workers' reports, files `author_chain` itself, and `_author_chain`
 # drives each link. The earlier version of this test looped the links itself and called
 # `drive_authoring` per spec — a driver production no longer uses — so three behaviours could not be
@@ -518,7 +518,7 @@ def test_lead_cycle_authors_a_chain_end_to_end(tmp_path):
                                 {"worker_0": _worker_tool_request(record)})
 
     async def _cycle(config_dir: Path, reports: list[AnalystReport], keys, control, requests):
-        lead = AnalystLeadAgent(monitor=monitor)
+        lead = AnalystAgent(monitor=monitor)
         # run_research's unit wiring (`wire_unit`): identity, report folder, receipts and read-only
         # tools with its catalog login, web source and retrieval. A hand-wired lead once lacked its
         # report folder, so `edit_report` was never declared and §9.6's honest stop was unreachable

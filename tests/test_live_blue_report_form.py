@@ -211,7 +211,7 @@ def _write_artifact(cell: str, spec: str, report, log, cost: float | None) -> Pa
 
 def _run_worker(tmp_path, spec: str, monkeypatch):
     from auto_research.agents.prompts import load_prompt
-    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.agents.roles import AnalystAgent
     from auto_research.models import load_registry
     from auto_research.monitor.events import RunMonitor
     from auto_research.observability.costs import install_cost_meter
@@ -229,7 +229,7 @@ def _run_worker(tmp_path, spec: str, monkeypatch):
 
     meter = None
     with seated(analyst_worker=_seat(spec)):
-        handle = load_registry().resolve("analyst_worker").handles[0]
+        handle = load_registry().resolve("analyst").handles[0]
         monitor = RunMonitor(jsonl_path=tmp_path / "monitor.jsonl")
         run_id = monitor.run_id
         create_run_workspace(run_id, [key])
@@ -237,7 +237,7 @@ def _run_worker(tmp_path, spec: str, monkeypatch):
         # folder, inside the worker's reach.
         store = ReceiptStore.for_run(run_dir(run_id))
         results, figures = _seed_worker_world(run_dir(run_id), store, key)
-        worker = AnalystWorkerAgent(model=handle, prompt=load_prompt("analyst_worker"), monitor=monitor)
+        worker = AnalystAgent(model=handle, prompt=load_prompt("analyst", execution=True), monitor=monitor)
         control = RunControl(ledger=monitor)
         instructions = (
             "Your toolkit calls for this task have run; their results and the figures they wrote are "
@@ -329,7 +329,7 @@ def _lead_reports(store, run_id: str):
 @pytest.mark.parametrize("draw", DRAWS)
 def test_blue_lead_files_the_form_first_try(tmp_path, draw, monkeypatch):
     from auto_research.agents.prompts import load_prompt
-    from auto_research.agents.roles import AnalystLeadAgent
+    from auto_research.agents.roles import AnalystAgent
     from auto_research.units.wiring import wire_unit
     from auto_research.models import load_registry
     from auto_research.monitor.events import RunMonitor
@@ -352,7 +352,7 @@ def test_blue_lead_files_the_form_first_try(tmp_path, draw, monkeypatch):
         create_run_workspace(run_id, ["analyst_lead", "analyst_worker_0", "analyst_worker_1"])
         store = ReceiptStore.for_run(run_dir(run_id))  # the run's one store, which wire_unit gives the lead
         reports = _lead_reports(store, run_id)
-        lead = AnalystLeadAgent(model=handle, prompt=load_prompt("analyst_lead", pipeline=True), monitor=monitor)
+        lead = AnalystAgent(model=handle, prompt=load_prompt("analyst", pipeline=True), monitor=monitor)
         control = RunControl(ledger=monitor)
         task = AnalysisTask(question=QUESTION, instructions="Adjudicate the two workers' reports.")
 

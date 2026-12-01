@@ -428,7 +428,7 @@ def test_the_launch_step_starts_reconciles_and_issues_each_units_keys(make_store
     No secret reaches the ledger."""
     import yaml
 
-    from auto_research.agents import AnalystWorkerAgent
+    from auto_research.agents import AnalystAgent
     from auto_research.config_paths import orchestration_yaml
     from auto_research.graph import runtime
     from auto_research.monitor import RunMonitor
@@ -476,7 +476,7 @@ def test_the_launch_step_starts_reconciles_and_issues_each_units_keys(make_store
         from auto_research.units.wiring import RunContext, SandboxSettings, wire_unit
         from tests.seats import no_call_lead
 
-        worker = AnalystWorkerAgent(model=_Model(), prompt="w")
+        worker = AnalystAgent(model=_Model(), prompt="w")
         ini = tmp_path / "activate.sh"
         ini.write_text("export AR_TEST_ACTIVE=1\n")
         settings = SandboxSettings(environment=Environment(name="host", prefix=Path(sys.prefix), activate=ini))
@@ -588,7 +588,7 @@ def test_run_research_revokes_every_key_it_issued_however_it_ends(make_store, mo
         def broken_build(**_):
             raise RuntimeError("the graph did not build")
 
-        monkeypatch.setattr("auto_research.graph.runtime.build_graph", broken_build)
+        monkeypatch.setattr("auto_research.graph.runtime.Router", broken_build)
     with pytest.raises(RuntimeError, match="did not build" if failure == "setup" else "the reviewer was reached"):
         _run(tmp_path, order, worker)
     assert sorted(worker.sandbox._store_env) == sorted(keys.ENV_NAMES)

@@ -1276,7 +1276,7 @@ class Run:
         by_member = {member: self._model(role) for role, (_model_role, member) in SEAT_MEMBERS.items()}
         by_member.update({f"worker_{i}": self._model("worker", i) for i in range(self.worker_count)})
         if self.pipeline:
-            by_member["colead_openai"] = self.aux["colead"]
+            by_member["openai_stand_in"] = self.aux["colead"]
         network = _Network(by_member)
         stack.enter_context(mock.patch.object(registry, "provider_for", lambda vendor: network))
         if self.leg == SESSION_LEG:
@@ -1415,12 +1415,12 @@ class Run:
                         member("lead", vendor("lead"))],
         }
         if self.pipeline:
-            roles["coder"] = [member("coder", "anthropic", harness="claude-agent-sdk")]
-            roles["analyst_colead"] = [member(f"colead_{v}", v) for v in self.pipeline_colead]
+            roles["coder"] = [member("anthropic_stand_in", "anthropic", harness="claude-agent-sdk")]
+            roles["analyst_colead"] = [member(f"{v}_stand_in", v) for v in self.pipeline_colead]
         else:
-            coder = [member("coder", "zai", harness="openai-codex", base_url="https://api.z.ai/api/v1"),
-                     member("coder", "deepseek", harness="openai-codex", base_url="https://api.deepseek.com/")]
-            colead = [member("colead_google", "google"), member("colead_openai", "openai")]
+            coder = [member("zai_stand_in", "zai", harness="openai-codex", base_url="https://api.z.ai/api/v1"),
+                     member("deepseek_stand_in", "deepseek", harness="openai-codex", base_url="https://api.deepseek.com/")]
+            colead = [member("google_stand_in", "google"), member("openai_stand_in", "openai")]
             roles["coder"] = [next(m for m in coder if m["provider"] != self.provider)]
             roles["analyst_colead"] = [next(m for m in colead if m["provider"] != self.provider)]
         for role in sorted(registry.REQUIRED_ROLES - set(roles)):

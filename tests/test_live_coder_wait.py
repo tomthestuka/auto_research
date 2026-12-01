@@ -608,7 +608,7 @@ def _lead_request_reports(record: dict):
 def _pending_wait(monitor) -> tuple[str, datetime] | None:
     """The lead's `wait_coder` call that has no result yet, and when it was made."""
     calls = {}
-    for event in _events(monitor, prefix="analyst_lead.run_cycle.tool_"):
+    for event in _events(monitor, prefix="analyst.brief.tool_"):
         data = getattr(event, "data", {}) or {}
         if data.get("tool") != "wait_for_reply":
             continue
@@ -625,7 +625,7 @@ def _pending_wait(monitor) -> tuple[str, datetime] | None:
 def _lead_run(cell: str, on_parked):
     """A real lead cycle; ``on_parked(control, lead, observed)`` fires once the lead has been
     parked in wait_coder for PARKED_FOR_S with its coder working. Returns (observed, clone, base)."""
-    from auto_research.agents.roles import AnalystLeadAgent
+    from auto_research.agents.roles import AnalystAgent
     from auto_research.graph.runtime import _interrupt_cleanup
     from auto_research.units.wiring import wire_unit
     from auto_research.observability.costs import install_cost_meter
@@ -636,7 +636,7 @@ def _lead_run(cell: str, on_parked):
     clone, base = _clone()
     monitor = _monitor(cell)
     control = RunControl(ledger=monitor)
-    lead = AnalystLeadAgent(monitor=monitor)
+    lead = AnalystAgent(monitor=monitor)
     observed: dict = {"cell": cell, "base_ref": base, "lead_model": getattr(lead, "model", None)}
 
     class _NoMCP:
@@ -726,9 +726,9 @@ def _lead_pacing(ledger: list[dict]) -> dict:
         return {"authoring_window_s": 0}
     t0, t1 = _parse(starts[0]["created_at"]), _parse(ends[-1]["created_at"])
     in_window = [e for e in ledger if t0 <= _parse(e["created_at"]) <= t1]
-    turns = [e for e in in_window if e["event"] == "analyst_lead.run_cycle.tools"]
-    calls = [e for e in in_window if e["event"] == "analyst_lead.run_cycle.tool_call"]
-    results = [e for e in ledger if e["event"] == "analyst_lead.run_cycle.tool_result"]
+    turns = [e for e in in_window if e["event"] == "analyst.brief.tools"]
+    calls = [e for e in in_window if e["event"] == "analyst.brief.tool_call"]
+    results = [e for e in ledger if e["event"] == "analyst.brief.tool_result"]
     waits = [r for r in results if (r.get("data") or {}).get("tool") == "wait_for_reply"]
     session_waits = [e.get("data") or {} for e in ledger if e["event"] == "coder.wait"]
     coder_events = sum(e["event"] in ("coder.turn_end", "coder.ask_lead") for e in in_window)
@@ -798,13 +798,13 @@ def test_lead_waits_instead_of_polling_and_a_steer_wakes_it():
     call_id = obs["parked_call_id"]
     result = next(
         e for e in ledger
-        if e["event"] == "analyst_lead.run_cycle.tool_result"
+        if e["event"] == "analyst.brief.tool_result"
         and (e.get("data") or {}).get("tool_call_id") == call_id
     )
     latency = _seconds_after(_parse(result["created_at"]), _parse(obs["steer_sent_at"]))
     assert latency < WAKE_SLACK_S, f"the parked wait returned {latency:.1f}s after the steer"
     assert "a message for you has arrived" in result["data"]["text"].lower()
-    assert any(e["event"] == "analyst_lead.run_cycle.steer" for e in ledger), (
+    assert any(e["event"] == "analyst.brief.steer" for e in ledger), (
         "the wait woke but the steer never reached the lead's conversation"
     )
     shutil.rmtree(clone.parent, ignore_errors=True)

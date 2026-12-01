@@ -56,8 +56,8 @@ class ModelRegistry:
         return cls(config)
 
     def resolve(self, name: str) -> ModelGroupHandle:
-        """Resolve a model name to its group: a role (``analyst_worker``: its members, the first the one
-        a seat runs) or one member of it (``analyst_worker/gpt_5_6``: a group of that member alone). The
+        """Resolve a model name to its group: a role (``analyst``: its members, the first the one
+        a seat runs) or one member of it (``analyst/gpt_5_6``: a group of that member alone). The
         one resolution every reader of a seat's or a spawn's ``model`` goes through (row 6a M). Raises
         ``KeyError`` naming the unknown role or member."""
 
@@ -93,8 +93,8 @@ MEMBER_SEPARATOR = "/"
 
 
 def split_model(name: str) -> tuple[str, str | None]:
-    """``name`` as (role, member): ``analyst_worker`` -> (``analyst_worker``, ``None``);
-    ``analyst_worker/gpt_5_6`` -> (``analyst_worker``, ``gpt_5_6``)."""
+    """``name`` as (role, member): ``analyst`` -> (``analyst``, ``None``);
+    ``analyst/gpt_5_6`` -> (``analyst``, ``gpt_5_6``)."""
 
     role, separator, member = str(name).partition(MEMBER_SEPARATOR)
     return role, (member if separator else None)

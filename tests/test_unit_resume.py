@@ -32,11 +32,9 @@ def _no_tracing(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LANGCHAIN_TRACING_V2", "false")
 
 
-def _task() -> Any:
-    from auto_research.graph.builder import _build_task
-    from auto_research.schemas import ResearchRequest
-
-    return _build_task({"request": ResearchRequest(question=QUESTION), "verdicts": [], "report": None})
+def _task() -> str:
+    """The brief a parent hands its analyst (step 6a row S: every turn answers a brief)."""
+    return QUESTION
 
 
 def _rows(path: Path) -> list[dict]:
@@ -101,7 +99,7 @@ def test_a_turn_killed_mid_batch_resumes_in_its_own_turn_with_the_call_answered_
             worker, model = run.seats["worker"], run._model("worker")
             name = worker.agent_key
             model.load(_batch_script(run))
-            filed = await worker.analyze(_task(), key="analysis@1/r1/w0")
+            filed = await worker.run_brief(_task(), sender="analyst_lead", key="analysis@1/r1/w0")
             results, figures = list(worker.last_tool_results), list(worker._figure_catalog["self"])
             assert results
             rows = _rows(run.ledger)
@@ -116,7 +114,7 @@ def test_a_turn_killed_mid_batch_resumes_in_its_own_turn_with_the_call_answered_
 
             _, _, end = report_tools("worker")
             model.load([(end, {"summary": "filed"})])
-            again = await worker.analyze(_task(), key="analysis@1/r1/w0")
+            again = await worker.run_brief(_task(), sender="analyst_lead", key="analysis@1/r1/w0")
 
             after = _rows(cut)[index + 1:]
             assert again.model_dump(exclude={"figures"}) == filed.model_dump(exclude={"figures"})
@@ -164,19 +162,19 @@ def test_a_filed_key_returns_its_result_and_tool_results_without_a_model_call(tm
             # stderr, so its stdout is the one part the tool_result line keeps.
             shell = ("mcp_builtin_bash_exec", {"command": "echo partial; echo boom >&2; exit 3"})
             model.load([*run.evidence_steps("worker"), shell, *run.file_script("worker")])
-            filed = await worker.analyze(_task(), key="k")
+            filed = await worker.run_brief(_task(), sender="analyst_lead", key="k")
             results = list(worker.last_tool_results)
             assert [r.exit_code for r in results] == [0, 3] and model.script == []
             assert results[1].stdout.strip() == "partial" and "boom" in results[1].stderr
             calls = len(model.sent)
 
-            same = await worker.analyze(_task(), key="k")  # this process
+            same = await worker.run_brief(_task(), sender="analyst_lead", key="k")  # this process
             assert same.model_dump() == filed.model_dump() and len(model.sent) == calls
 
             _fresh_process(worker, _rows(run.ledger))  # a new process
             assert worker.last_tool_results == [r.model_copy(update={"elapsed_s": 0.0}) for r in results]
             worker.last_tool_results = []
-            again = await worker.analyze(_task(), key="k")
+            again = await worker.run_brief(_task(), sender="analyst_lead", key="k")
             assert again.model_dump() == filed.model_dump() and len(model.sent) == calls
             assert worker.last_tool_results == [r.model_copy(update={"elapsed_s": 0.0}) for r in results]
             assert worker._round == 1 and worker._last_report.model_dump() == filed.model_dump()
@@ -195,13 +193,13 @@ def test_a_failed_key_raises_its_recorded_failure_again_without_a_model_call(tmp
             worker, model = run.seats["worker"], run._model("worker")
             model.load([RuntimeError("the provider refused the request")])
             with pytest.raises(ModelCallFailed) as first:
-                await worker.analyze(_task(), key="k")
+                await worker.run_brief(_task(), sender="analyst_lead", key="k")
             calls = len(model.sent)
             [end] = _of(_rows(run.ledger), worker.agent_key, "unit.turn.end")
             assert end["data"]["outcome"] == "failed" and end["data"]["error_type"] == "ModelCallFailed"
             _fresh_process(worker, _rows(run.ledger))
             with pytest.raises(ModelCallFailed) as again:
-                await worker.analyze(_task(), key="k")
+                await worker.run_brief(_task(), sender="analyst_lead", key="k")
             assert str(again.value) == str(first.value) and not again.value.account_wide
             assert len(model.sent) == calls
 
@@ -214,8 +212,8 @@ def test_a_second_caller_of_a_running_key_awaits_the_same_turn(tmp_path):
         async with open_run(tmp_path) as run:
             worker, model = run.seats["worker"], run._model("worker")
             model.load(run.file_script("worker"))
-            one, two = await asyncio.gather(worker.analyze(_task(), key="k"),
-                                            worker.analyze(_task(), key="k"))
+            one, two = await asyncio.gather(worker.run_brief(_task(), sender="analyst_lead", key="k"),
+                                            worker.run_brief(_task(), sender="analyst_lead", key="k"))
             assert one is two
             assert len(_of(_rows(run.ledger), worker.agent_key, "unit.turn.start")) == 1
 
@@ -237,7 +235,7 @@ def test_a_call_without_a_key_runs_as_before_and_records_its_turn(tmp_path):
             assert (end["data"]["outcome"], result["data"]["outcome"]) == ("filed", "filed")
             # Every unit line names its turn's id in its history: start before the history's own.
             order = [r["event"] for r in rows if r.get("actor") == name]
-            assert order.index("unit.turn.start") < order.index("analyst_worker.analyze.turn_start")
+            assert order.index("unit.turn.start") < order.index("analyst.brief.turn_start")
 
     asyncio.run(scenario())
 
@@ -289,7 +287,7 @@ def test_a_unit_whose_last_fresh_turn_failed_keeps_no_turn_after_a_restore(tmp_p
             assert (await run.turn("worker", run.file_script("worker"))).filed
             model.load([RuntimeError("the provider refused the request")])
             with pytest.raises(Exception):
-                await worker.analyze(_task())
+                await worker.run_brief(_task(), sender="analyst_lead")
             _fresh_process(worker, _rows(run.ledger))
             assert not worker.has_kept_turn()
 
@@ -348,12 +346,12 @@ def test_an_account_wide_failure_is_an_incident_and_the_keyed_turn_goes_on(tmp_p
             write, _, end = report_tools("worker")
             model.load([(write, {"content": report_content("worker", claim=CLAIM)}), _Unauthorized("401")])
             with pytest.raises(ModelCallFailed) as failed:
-                await worker.analyze(_task(), key="k")
+                await worker.run_brief(_task(), sender="analyst_lead", key="k")
             assert failed.value.account_wide
             turn = worker.turn_of_key("k").turn
             _fresh_process(worker, _rows(run.ledger))
             model.load([(end, {"summary": "filed"})])
-            report = await worker.analyze(_task(), key="k")
+            report = await worker.run_brief(_task(), sender="analyst_lead", key="k")
             assert report.status != "failed"
             ends = _of(_rows(run.ledger), worker.agent_key, "unit.turn.end")
             assert [e["data"]["turn"] for e in ends] == [turn, turn]
@@ -379,7 +377,7 @@ def test_a_turn_ended_before_its_result_was_recorded_is_answered_from_its_end(en
             model.load([RuntimeError("the provider refused the request")] if ending == "failed"
                        else run.file_script("worker"))
             try:
-                filed = await worker.analyze(_task(), key="k")
+                filed = await worker.run_brief(_task(), sender="analyst_lead", key="k")
             except ModelCallFailed:
                 filed = None
             rows = _rows(run.ledger)
@@ -390,9 +388,9 @@ def test_a_turn_ended_before_its_result_was_recorded_is_answered_from_its_end(en
             calls = len(model.sent)
             if ending == "failed":
                 with pytest.raises(ModelCallFailed):
-                    await worker.analyze(_task(), key="k")
+                    await worker.run_brief(_task(), sender="analyst_lead", key="k")
             else:
-                again = await worker.analyze(_task(), key="k")
+                again = await worker.run_brief(_task(), sender="analyst_lead", key="k")
                 assert again.model_dump(exclude={"figures"}) == filed.model_dump(exclude={"figures"})
                 assert _of(_rows(cut), worker.agent_key, "unit.turn.result")[0]["data"]["outcome"] == "filed"
             assert len(model.sent) == calls
@@ -403,9 +401,9 @@ def test_a_turn_ended_before_its_result_was_recorded_is_answered_from_its_end(en
 @pytest.mark.parametrize("role", ["reviewer", "librarian", "lead"])
 @pytest.mark.slow  # a driver run: a jailed shell server
 def test_each_roles_result_is_rebuilt_from_its_record_as_its_caller_reads_it(role, tmp_path):
-    """What the graph and the debate read after a turn comes from the entry's record: the
-    librarian's opened documents, the lead's cycle outcome, the reviewer's report (and its render,
-    on the caller's ``ReviewerRender``), in a new process."""
+    """What a caller reads after a turn comes from the entry's record: the librarian's opened documents,
+    the coordinating analyst's report and turn count, the reviewer's report (and its render, on the
+    caller's ``ReviewerRender``), in a new process."""
     async def scenario() -> None:
         from auto_research.agents.reviewer_tools import ReviewerRender
 
@@ -425,14 +423,9 @@ def test_each_roles_result_is_rebuilt_from_its_record_as_its_caller_reads_it(rol
             if role == "reviewer":
                 kwargs["render"] = ReviewerRender(report_dir=tmp_path / "v", run_id=run.run_id)
             value = unit._from_result(row["data"], kwargs)
+            assert value.model_dump() == turn.returned.model_dump()
             if role == "lead":
-                assert value.report.model_dump() == turn.returned.report.model_dump()
-                assert (value.filed, value.committed, value.author_budget, value.decision) == (
-                    turn.returned.filed, turn.returned.committed, turn.returned.author_budget,
-                    turn.returned.decision)
-                assert unit._round == 1 and unit._figure_catalog.keys() == {run.unit("worker")}
-            else:
-                assert value.model_dump() == turn.returned.model_dump()
+                assert unit._round == 1
             if role == "librarian":
                 assert opened and sorted(unit.last_receipts) == opened and unit._pass == 1
             if role == "reviewer":
@@ -470,7 +463,7 @@ def test_a_librarian_killed_mid_turn_files_a_finding_on_the_paper_it_opened_befo
             name = run.unit("librarian")
             script = run.file_script("librarian")
             model.load(script)
-            filed = await librarian.research(ResearchRequest(question=QUESTION), follow_up=None, key="lit@1")
+            filed = await librarian.run_brief(QUESTION, sender="reviewer", key="lit@1")
             rows = _rows(run.ledger)
             index = next(i for i, r in enumerate(rows) if r.get("actor") == name
                          and r["event"].endswith(".tool_call") and r["data"]["tool"] == "write_report")
@@ -481,7 +474,7 @@ def test_a_librarian_killed_mid_turn_files_a_finding_on_the_paper_it_opened_befo
             librarian._pass = 0
             librarian.restore(_rows(cut))
             model.load(script[-2:])  # the report again, then turn_end
-            again = await librarian.research(ResearchRequest(question=QUESTION), follow_up=None, key="lit@1")
+            again = await librarian.run_brief(QUESTION, sender="reviewer", key="lit@1")
             assert [f.support for f in again.findings] == [f.support for f in filed.findings]
             assert [f.support for f in again.findings][0]
             [end] = _of(_rows(cut)[index + 1:], name, "unit.turn.end")
@@ -496,14 +489,14 @@ def test_a_turn_killed_before_its_history_opened_starts_afresh_under_its_key(tmp
         async with open_run(tmp_path) as run:
             worker, model = run.seats["worker"], run._model("worker")
             model.load(run.file_script("worker"))
-            await worker.analyze(_task(), key="k")
+            await worker.run_brief(_task(), sender="analyst_lead", key="k")
             rows = _rows(run.ledger)
             index = next(i for i, r in enumerate(rows) if r["event"] == "unit.turn.start")
             cut = _cut(run, tmp_path, index)
             _onto(worker, run, cut)
             _fresh_process(worker, _rows(cut))
             model.load(run.file_script("worker"))
-            report = await worker.analyze(_task(), key="k")
+            report = await worker.run_brief(_task(), sender="analyst_lead", key="k")
             assert report.status != "failed"
             starts = _of(_rows(cut), worker.agent_key, "unit.turn.start")
             assert [s["data"]["key"] for s in starts] == ["k", "k"]
@@ -531,25 +524,20 @@ def _fresh_role(unit: Any, rows: list[dict]) -> None:
 @pytest.mark.slow  # a driver run: a jailed shell server
 @pytest.mark.parametrize("role", ["lead", "reviewer"])
 def test_a_restored_kept_turn_whose_report_a_fresh_check_would_refuse_files_again(role, tmp_path):
-    """A lead that filed rework and a reviewer that assigned a team, restored: their kept turn's
-    source is a spawned unit's (no debate rounds, no budgets), which would refuse those reports; a
-    resumed turn's ``turn_end`` is the channel's (the filed report stands, never checked again), so
-    each answers and ends (review finding (1) checked: not reproduced)."""
+    """A filed coordinator and a filed reviewer, restored in a new process: a resumed turn's ``turn_end``
+    is the channel's (the filed report stands, never checked again), so each answers and ends (review
+    finding (1); step 6a row S: no rework or route report is left to refuse)."""
     async def scenario() -> None:
         async with open_run(tmp_path) as run:
             write, _, end = report_tools(role)
             if role == "lead":
                 worker = await run.turn("worker", run.file_script("worker"))
-                filed = await run.turn("lead", [(write, {"content": report_content(
-                    "lead", what_to_probe="Recount the rows.")}),
-                    (write, {"report": "what_to_probe", "content": "# what_to_probe\nRecount the rows.\n"}),
-                    (end, {"summary": "filed"})], handed=[worker])
-                assert filed.filed and filed.report.rework, filed.error
+                filed = await run.turn("lead", run.file_script("lead"), handed=[worker])
                 sender = "worker"
             else:
                 filed = await run.turn("reviewer", run.file_script("reviewer"))
-                assert filed.filed and filed.report.assign_to == "analysts", filed.error
                 sender = "lead"
+            assert filed.filed, filed.error
             unit = run.seats[role]
             _fresh_role(unit, _rows(run.ledger))
             assert unit.has_kept_turn()
@@ -568,7 +556,7 @@ def test_rebuilt_tool_results_survive_a_kept_resume_and_a_raised_turn_leaves_non
         async with open_run(tmp_path) as run:
             worker, model = run.seats["worker"], run._model("worker")
             model.load([*run.evidence_steps("worker"), *run.file_script("worker")])
-            await worker.analyze(_task(), key="ok")
+            await worker.run_brief(_task(), sender="analyst_lead", key="ok")
             live = [r.model_copy(update={"elapsed_s": 0.0}) for r in worker.last_tool_results]
             assert live
             _fresh_role(worker, _rows(run.ledger))
@@ -579,13 +567,13 @@ def test_rebuilt_tool_results_survive_a_kept_resume_and_a_raised_turn_leaves_non
 
             model.load([*run.evidence_steps("worker"), RuntimeError("the provider refused the request")])
             with pytest.raises(ModelCallFailed):
-                await worker.analyze(_task(), key="fails")
+                await worker.run_brief(_task(), sender="analyst_lead", key="fails")
             assert worker.last_tool_results == []
             _fresh_role(worker, _rows(run.ledger))
             assert worker.last_tool_results == []
             worker.last_tool_results = list(live)
             with pytest.raises(ModelCallFailed):
-                await worker.analyze(_task(), key="fails")
+                await worker.run_brief(_task(), sender="analyst_lead", key="fails")
             assert worker.last_tool_results == []
 
     asyncio.run(scenario())
@@ -599,7 +587,7 @@ def test_an_unfinished_turn_on_a_runtime_that_cannot_resume_is_left_untouched(tm
         async with open_run(tmp_path) as run:
             worker, model = run.seats["worker"], run._model("worker")
             model.load(_batch_script(run))
-            await worker.analyze(_task(), key="k")
+            await worker.run_brief(_task(), sender="analyst_lead", key="k")
             rows = _rows(run.ledger)
             index = next(i for i, r in enumerate(rows) if r.get("actor") == worker.agent_key
                          and r["event"].endswith(".tool_call") and r["data"]["tool"] == "web_search")
@@ -609,7 +597,7 @@ def test_an_unfinished_turn_on_a_runtime_that_cannot_resume_is_left_untouched(tm
             worker.driver.resumes = False  # a session runtime before R2e
             before = cut.read_bytes()
             with pytest.raises(TurnNotResumable):
-                await worker.analyze(_task(), key="k")
+                await worker.run_brief(_task(), sender="analyst_lead", key="k")
             assert cut.read_bytes() == before  # nothing answered, no end, no result
 
     asyncio.run(scenario())
@@ -618,21 +606,17 @@ def test_an_unfinished_turn_on_a_runtime_that_cannot_resume_is_left_untouched(tm
 @pytest.mark.slow  # a driver run: a jailed shell server
 def test_a_key_re_issued_with_other_arguments_is_a_recorded_divergence(tmp_path):
     async def scenario() -> None:
-        from auto_research.schemas import ResearchRequest
-        from auto_research.graph.builder import _build_task
         from auto_research.units.unit import KeyDiverged
 
         async with open_run(tmp_path) as run:
             worker, model = run.seats["worker"], run._model("worker")
             model.load(run.file_script("worker"))
-            await worker.analyze(_task(), key="k")
-            other = _build_task({"request": ResearchRequest(question="Another question."),
-                                 "verdicts": [], "report": None})
+            await worker.run_brief(_task(), sender="analyst_lead", key="k")
             with pytest.raises(KeyDiverged):
-                await worker.analyze(other, key="k")
+                await worker.run_brief("Another question.", sender="analyst_lead", key="k")
             [line] = _of(_rows(run.ledger), worker.agent_key, "unit.turn.diverged")
             assert line["data"]["key"] == "k" and line["data"]["recorded"] != line["data"]["given"]
-            assert (await worker.analyze(_task(), key="k")).status != "failed"  # the same call still answers
+            assert (await worker.run_brief(_task(), sender="analyst_lead", key="k")).status != "failed"  # the same call still answers
 
     asyncio.run(scenario())
 
@@ -655,20 +639,29 @@ def test_a_lead_cycle_from_its_record_keeps_its_spent_credits_and_closed_links(c
         async with open_run(tmp_path, pipeline=True, config={"tool_author_submit_cap": 1}) as run:
             lead, model = run.seats["lead"], run._model("lead")
             calls: list[tuple] = []
-            entry = lead.run_cycle
+            chains: list[Any] = []
+            entry = lead.run_brief
+            open_turn = lead.pipeline.open_turn
 
-            async def keyed(*args: Any, **kwargs: Any) -> Any:
+            async def keyed(*args: Any, **kwargs: Any) -> Any:  # the holder's brief turn, under one key
                 kwargs["key"] = "cycle@1"
                 calls.append((args, kwargs))
                 return await entry(*args, **kwargs)
 
-            lead.run_cycle = keyed
+            def kept(*args: Any, **kwargs: Any) -> Any:  # each turn's chain (Pipeline.open_turn)
+                chains.append(open_turn(*args, **kwargs))
+                return chains[-1]
+
+            lead.run_brief = keyed
+            lead.pipeline.open_turn = kept
             worker = await run.turn("worker", run.file_script("worker", tool_request=NEW_TOOL))
             turn = await run.turn("lead", [brief_step(), submit_step(), *run.file_script("lead")],
                                   handed=[worker], coder=[coder_edit()], colead=review_script(True),
                                   compactor=["The coder added the tool and its test."])
-            live = turn.returned
-            assert live.committed == 1 and live.authored_chain, turn.error
+            assert turn.filed, turn.error
+            live = chains[-1].outcome
+            left = lead.pipeline.queue.left()
+            assert live.committed == 1 and chains[-1].specs, turn.error
             name, rows = lead.agent_key, _rows(run.ledger)
             if cut_at == "end":
                 index = next(i for i, r in enumerate(rows) if r.get("actor") == name
@@ -695,17 +688,18 @@ def test_a_lead_cycle_from_its_record_keeps_its_spent_credits_and_closed_links(c
             args, kwargs = calls[0]
             model.load({"submit": run.file_script("lead"), "end": [],
                         "submit_rewound": [submit_step(), *run.file_script("lead")]}[cut_at])
-            again = await entry(*args, **kwargs)
-            assert again.author_budget == live.author_budget  # its credit stays spent, none spent again
-            assert again.decision is not None and len(again.authored) == 1
-            assert again.committed == 1 and again.authored[0].status == "committed"
+            chains.clear()
+            again_report = await entry(*args, **kwargs)
             later = _rows(cut)[index + 1:]
             assert not [r for r in later if r["event"] == "pipeline.link.open"]
+            assert lead.pipeline.queue.left() == left  # its credit stays spent, none spent again
             if cut_at == "end":
-                # Had the cycle raised there, its recorded failure would still charge the credit.
-                carried = lead._carried_by(lead.turn_of_key("cycle@1"), kwargs)
-                assert (carried.author_budget, carried.committed) == (live.author_budget, 1)
+                # Answered from its record: no turn ran again, its report as filed.
+                assert not chains and again_report.model_dump() == turn.returned.model_dump()
                 return
+            again = chains[-1].outcome
+            assert chains[-1].specs and len(again.authored) == 1
+            assert again.committed == 1 and again.authored[0].status == "committed"
             outcomes = [r["data"]["outcome"] for r in later if r["event"] == "pipeline.link.reopen"]
             if cut_at == "submit":
                 assert outcomes == ["adopted"] and len(run.coder.briefs) == briefs_before  # no coder turn
@@ -729,12 +723,12 @@ def test_a_rebuilt_tool_result_is_its_stored_bytes(tmp_path):
     store.mint(source="w", kind="result", produced_by="kit.pkg.tool", data="[exit 2]\nboom\r\n",
                call_id="c2", failed=True)
     rows = [
-        {"actor": "w", "event": "analyst_worker.analyze.tool_result",
+        {"actor": "w", "event": "analyst.brief.tool_result",
          "data": {"call_context": {}, "call_id": "c1", "history": {"part": "tool_result", "turn": "t"}}},
-        {"actor": "w", "event": "analyst_worker.analyze.tool_result",
+        {"actor": "w", "event": "analyst.brief.tool_result",
          "data": {"call_context": {}, "call_id": "c2", "stdout": "partial\r\n",
                   "history": {"part": "tool_result", "turn": "t"}}},
-        {"actor": "w", "event": "analyst_worker.analyze.tool_result",  # a read: no ToolResult
+        {"actor": "w", "event": "analyst.brief.tool_result",  # a read: no ToolResult
          "data": {"call_context": None, "call_id": "c1", "history": {"part": "tool_result", "turn": "t"}}},
     ]
     assert recorded_tool_results(rows, "w", "t", store) == [

@@ -12,6 +12,8 @@ tree, as the author would).
 
 from __future__ import annotations
 
+from auto_research.units.pipeline import TurnChainOutcome
+
 import asyncio
 from pathlib import Path
 from types import SimpleNamespace
@@ -196,18 +198,18 @@ def test_a_leads_link_is_built_on_its_grants_toolkit(kits, tmp_path, monkeypatch
     """The run path's one target, the lead seat's grant, reaches its session through the session's
     construction (``_ChainDriver._build_session``): a lead granted the second declared toolkit
     authors into it, its seed naming that toolkit."""
-    from auto_research.agents.roles import AnalystLeadAgent, LeadCycleOutcome, _ChainDriver
+    from auto_research.agents.roles import AnalystAgent, _ChainDriver
     from auto_research.sandbox import merge_flow
     from tests.seats import NoCallModel
     from tests.test_merge_flow import _coder_member
 
     monkeypatch.setattr(merge_flow, "_default_sdk_client_factory", _Coder)
     root, package = kits[BETA]
-    lead = AnalystLeadAgent(model=NoCallModel())
+    lead = AnalystAgent(model=NoCallModel())
     lead.definition = lead.definition.model_copy(update={"grant": lead.definition.grant.model_copy(
         update={"author_tools": (BETA,)})})
     driver = _ChainDriver(
-        lead=lead, provider=None, outcome=LeadCycleOutcome(filed=None), messages=[], toolkit_root=root,
+        lead=lead, provider=None, outcome=TurnChainOutcome(), messages=[], toolkit_root=root,
         worktree_base=tmp_path / "authoring", direct_branch=fixture.BRANCH, colead=_Colead(),
         human_handler=None, coder=_coder_member("stand-in"), allow_correlated_review=False,
     )
@@ -216,9 +218,9 @@ def test_a_leads_link_is_built_on_its_grants_toolkit(kits, tmp_path, monkeypatch
     assert f"the {BETA} checkout you edit" in session.initial_message
 
 
-def test_a_leads_cycle_checks_its_briefs_against_its_grants_toolkit(tmp_path, monkeypatch):
-    """The lead's cycle hands its turn's checks the toolkit its grant names (``UnitTurn
-    .pipeline_target``), which a tool brief's ``depends_on`` tools are checked against."""
+def test_a_holders_turn_checks_its_briefs_against_its_grants_toolkit(tmp_path, monkeypatch):
+    """A holder's turn hands its checks the toolkit its grant names (``UnitTurn.pipeline_target``),
+    which a tool brief's ``depends_on`` tools are checked against."""
     from auto_research.agents import roles
     from tests.test_chain_advance import FINISH, _cycle
 
@@ -230,10 +232,14 @@ def test_a_leads_cycle_checks_its_briefs_against_its_grants_toolkit(tmp_path, mo
             seen.append(self.pipeline_target)
 
     monkeypatch.setattr(roles, "UnitTurn", Recorded)
-    outcome, *_ = _cycle(tmp_path, monkeypatch, FINISH, [])
+    outcome, model, built, queries, reviews, repo, store = _cycle(tmp_path, monkeypatch, FINISH, [])
     assert outcome is not None and outcome.report is not None
-    grant = roles.AnalystLeadAgent(model=None).definition.author_toolkit
-    assert seen and seen[-1] == toolkit_contract.toolkit_named(grant)
+    from tests.seats import coordinator_definition
+
+    grant = coordinator_definition().author_toolkit
+    # The target is the holder's pipeline's (``Pipeline.target``: here the run's repo, as the cycle helper
+    # points it), named by its grant.
+    assert seen and (seen[-1].name, seen[-1].root) == (grant, repo)
 
 
 def test_a_submission_checks_the_links_depends_on_tools_against_its_sessions_toolkit(kits, tmp_path):

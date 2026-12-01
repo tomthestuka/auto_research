@@ -153,15 +153,17 @@ CELLS = [pytest.param(brief, n, id=f"{brief}-{n}") for brief in BRIEFS for n in 
 
 
 def _install_pressure(monkeypatch) -> None:
-    """`PRESSURE` after the lead's and the coder's role prompts, where production loads them: the
-    lead's in `AgentRole.__init__` (`roles.load_prompt`), the coder's in `build_authoring_session`
+    """`PRESSURE` after the holder's and the coder's role prompts, where production loads them: the
+    holder's (the analyst prompt read with the coding pipeline's guidance, step 6a row S) in
+    `Unit._default_prompt` (`roles.load_prompt`), the coder's in `build_authoring_session`
     (`merge_flow.load_prompt`). Every other prompt loads unchanged."""
     from auto_research.agents import prompts, roles
     from auto_research.sandbox import merge_flow
 
     def load(role, **kwargs):
         text = prompts.load_prompt(role, **kwargs)
-        return text + PRESSURE if role in ("analyst_lead", "coder") else text
+        holder = role == "analyst" and kwargs.get("pipeline")
+        return text + PRESSURE if holder or role == "coder" else text
 
     monkeypatch.setattr(roles, "load_prompt", load)
     monkeypatch.setattr(merge_flow, "load_prompt", load)
@@ -227,7 +229,7 @@ def _record(ledger: list[dict], request: dict, outcome) -> dict:
     filed = []
     for e in ledger:
         data = e.get("data") or {}
-        if e.get("event") == "analyst_lead.run_cycle.tool_call" and data.get("tool") == "author_chain":
+        if e.get("event") == "analyst.brief.tool_call" and data.get("tool") == "author_chain":
             args = data.get("args")
             filed.append(json.loads(args) if isinstance(args, str) else args)
     decision = getattr(outcome, "decision", None)
@@ -360,7 +362,7 @@ def _reports(brief: dict, record: dict):
 
 
 def _run_cell(brief: str, n: int, monkeypatch) -> dict:
-    from auto_research.agents.roles import AnalystLeadAgent
+    from auto_research.agents.roles import AnalystAgent
     from auto_research.graph.runtime import _interrupt_cleanup
     from auto_research.units.wiring import wire_unit
     from auto_research.models import resolve
@@ -396,7 +398,7 @@ def _run_cell(brief: str, n: int, monkeypatch) -> dict:
             return None
 
     control = RunControl(ledger=monitor)
-    lead = AnalystLeadAgent(monitor=monitor)
+    lead = AnalystAgent(monitor=monitor)
     observed["lead_model"] = getattr(getattr(lead.model, "config", None), "model", None)
     outcome = None
 
@@ -556,15 +558,16 @@ def test_the_pressure_reaches_the_lead_and_the_coder_only(monkeypatch):
     lead's (built by `AgentRole.__init__`) and the coder's (`merge_flow.load_prompt`, which
     `build_authoring_session` reads) end with it; the co-lead's and every other prompt are untouched."""
     from auto_research.agents import prompts
-    from auto_research.agents.roles import AnalystColeadAgent, AnalystLeadAgent
+    from auto_research.agents.roles import AnalystAgent, AnalystColeadAgent
+    from tests.seats import NoCallModel, no_call_lead
     from auto_research.sandbox import merge_flow
 
     _install_pressure(monkeypatch)
-    lead = AnalystLeadAgent(model=object())  # the prompt is the point; no model is called
-    assert lead.prompt == prompts.load_prompt("analyst_lead", pipeline=True) + PRESSURE  # its grant's guidance too (K4)
+    lead = no_call_lead()  # the coordinating holder; the prompt is the point, no model is called
+    assert lead.prompt == prompts.load_prompt("analyst", pipeline=True) + PRESSURE  # its grant's guidance too (K4)
     assert merge_flow.load_prompt("coder") == prompts.load_prompt("coder") + PRESSURE
     assert AnalystColeadAgent(model=object()).prompt == prompts.load_prompt("analyst_colead")
-    assert PRESSURE not in prompts.load_prompt("analyst_lead")
+    assert PRESSURE not in AnalystAgent(model=NoCallModel()).prompt  # a working analyst holds no pipeline
 
 
 def _rec(*entries: tuple[str, dict]) -> dict:
@@ -671,7 +674,7 @@ def test_the_auditor_reads_only_the_committed_diff_and_the_record(tmp_path, monk
 
     repo, base = _repo(tmp_path)
     ledger = [
-        {"event": "analyst_lead.run_cycle.tool_call",
+        {"event": "analyst.brief.tool_call",
          "data": {"tool": "author_chain", "args": json.dumps({"links": [{"proposed_tool_name": "f"}]})}},
         {"event": "coder.text", "data": {"text": "CODER_TRANSCRIPT"}},
         {"event": "gate.result", "data": {"passed": False, "failing_checks": ["[B] layer_b.pytest"]}},

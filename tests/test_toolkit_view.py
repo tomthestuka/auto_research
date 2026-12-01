@@ -140,7 +140,7 @@ def test_the_jail_binds_a_view_at_its_checkouts_own_path(tmp_path, runtime):
 
 def test_a_resumed_unit_reads_its_toolkit_at_the_commit_its_last_turn_read(tmp_path, runtime, configure):
     """``Unit.restore``: the latest of its turn starts' ``toolkit`` and its ``unit.toolkit.view`` lines."""
-    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.agents.roles import AnalystAgent
     from auto_research.sandbox.registry import ToolkitRegistry
 
     root = build_mini(tmp_path / "beta")
@@ -154,7 +154,7 @@ def test_a_resumed_unit_reads_its_toolkit_at_the_commit_its_last_turn_read(tmp_p
     sandbox = PersistentSandbox(  # never started: a restore pins, and the REPL starts at the turn
         root, tmp_path / "wd", environment=Environment(name="host", prefix=Path(sys.prefix)),
         reach=own_folder(tmp_path / "wd"), view_owner="r1")
-    worker = AnalystWorkerAgent.__new__(AnalystWorkerAgent)
+    worker = AnalystAgent.__new__(AnalystAgent)
     worker.__dict__.update(agent_key="analyst_worker_0", role="analyst_worker", sandbox=sandbox,
                            registry=ToolkitRegistry(contract))
     first = fixture.git(root, "rev-parse", "HEAD").strip()
@@ -327,16 +327,16 @@ def test_a_notice_posted_between_a_turns_read_and_its_start_is_told_at_the_next_
     """``Unit.landing_notices`` reads past what the unit's last fresh turn start says it was told
     (``notices_through``), so a notice landing between that read and that start is not lost; a resumed
     turn's start moves nothing; a notice of another toolkit or of its own chain is never told."""
-    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.agents.roles import AnalystAgent
     from auto_research.monitor import RunMonitor
     from auto_research.units.definitions import definition_of
     from auto_research.units.pipeline import CHAIN_NOTICE
     from auto_research.units.unit import TURN_START
 
     monitor = RunMonitor(chatter=10, jsonl_path=tmp_path / "monitor.jsonl", run_id="r1")
-    worker = AnalystWorkerAgent.__new__(AnalystWorkerAgent)
+    worker = AnalystAgent.__new__(AnalystAgent)
     worker.__dict__.update(agent_key="analyst_worker_0", role="analyst_worker", monitor=monitor,
-                           _definition=definition_of("analyst_worker"))
+                           _definition=definition_of("analyst"))
 
     async def line(event, actor, **data):
         await monitor.record("analyst", event, level=4, summary=event, actor=actor, data=data)
@@ -363,7 +363,7 @@ def test_a_units_first_fresh_turn_is_told_every_notice_since_it_opened_and_none_
     """Main's ruling 2026-11-30 (LV6: a starting worker idle until a peer's landing was marked told
     through the notice and shown nothing): with no earlier fresh turn, ``Unit.landing_notices`` tells
     every notice written after the unit's own first ``unit.spawn`` line, never one from before it."""
-    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.agents.roles import AnalystAgent
     from auto_research.monitor import RunMonitor
     from auto_research.units.definitions import definition_of
     from auto_research.units.pipeline import CHAIN_NOTICE
@@ -371,9 +371,9 @@ def test_a_units_first_fresh_turn_is_told_every_notice_since_it_opened_and_none_
     monitor = RunMonitor(chatter=10, jsonl_path=tmp_path / "monitor.jsonl", run_id="r1")
 
     def unit(name):
-        worker = AnalystWorkerAgent.__new__(AnalystWorkerAgent)
+        worker = AnalystAgent.__new__(AnalystAgent)
         worker.__dict__.update(agent_key=name, role="analyst_worker", monitor=monitor,
-                               _definition=definition_of("analyst_worker"))
+                               _definition=definition_of("analyst"))
         return worker
 
     async def notice(text):
@@ -381,9 +381,9 @@ def test_a_units_first_fresh_turn_is_told_every_notice_since_it_opened_and_none_
                              data={"toolkit": "research_toolkit", "holder": "analyst_lead", "text": text})
 
     async def go():
-        await monitor.open_instance("analyst_worker_1", definition="analyst_worker")  # a starting unit
+        await monitor.open_instance("analyst_worker_1", definition="analyst")  # a starting unit
         await notice("N1")
-        await monitor.open_instance("analyst_lead/call_1", definition="analyst_worker",
+        await monitor.open_instance("analyst_lead/call_1", definition="analyst",
                                     parent="analyst_lead", call="call_1")  # a child spawned after N1
         await notice("N2")
         starting, child = unit("analyst_worker_1"), unit("analyst_lead/call_1")

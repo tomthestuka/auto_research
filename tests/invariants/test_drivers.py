@@ -13,7 +13,7 @@ import pytest
 
 from tests.invariants import drivers as d
 from tests.invariants.drivers import (
-    CI_FAILED, CLAIM, NEW_TOOL, REVIEW_REJECTED, ROLES, STOP, TRUSTED_BRANCH, Reply, ScriptError, ScriptedHuman,
+    CI_FAILED, CLAIM, NEW_TOOL, QUESTION, REVIEW_REJECTED, ROLES, STOP, TRUSTED_BRANCH, Reply, ScriptError, ScriptedHuman,
     brief_content, brief_step, coder_edit, handles_in, handles_shown, open_run, report_content, report_tools, run_chain, run_turn,
     submit_step,
 )

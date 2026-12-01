@@ -106,7 +106,7 @@ def configure(tmp_path, monkeypatch):
     def run_on(*contracts: dict, worker_b: list[str] | None = None) -> Path:
         config = fixture.write_config(tmp_path / "config", Path(contracts[0]["root"]),
                                       analysis_prefix=ANALYSIS_PREFIX, toolkits=list(contracts))
-        worker = yaml.safe_load((config / "units" / "analyst_worker.yaml").read_text(encoding="utf-8"))
+        worker = yaml.safe_load((config / "units" / "analyst.yaml").read_text(encoding="utf-8"))
         (config / "units" / f"{WORKER_B}.yaml").write_text(yaml.safe_dump(
             {**worker, "name": WORKER_B, "toolkits": worker_b or [BETA]}), encoding="utf-8")
         monkeypatch.setenv(CONFIG_DIR_ENV, str(config))
@@ -238,12 +238,12 @@ def test_a_worker_is_granted_only_its_own_toolkits_tools(two_toolkits):
     a worker handed another toolkit's registry is refused before any model call (``check_granted``)."""
     from types import SimpleNamespace
 
-    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.agents.roles import AnalystAgent
     from auto_research.sandbox.registry import ToolkitRegistry
     from auto_research.units.definitions import definition_of
     from tests.seats import NoCallModel
 
-    worker = AnalystWorkerAgent(model=NoCallModel(), worker_index=1)
+    worker = AnalystAgent(model=NoCallModel())
     worker.definition = definition_of(WORKER_B)
     own = ToolkitRegistry(toolkit_contract.toolkit_named(BETA))
     other = ToolkitRegistry(toolkit_contract.toolkit_named(fixture.TOOLKIT_NAME))
@@ -261,7 +261,7 @@ def test_an_executing_units_reach_holding_another_toolkit_is_refused_at_launch(t
     (config / "orchestration.yaml").write_text(yaml.safe_dump(orchestration), encoding="utf-8")
     with pytest.raises(ValueError) as refused:
         _check("reach_excludes_other_toolkits")()
-    assert f"analyst_worker: {tmp_path / 'kits'} holds toolkit {BETA}'s checkout" in str(refused.value)
+    assert f"analyst: {tmp_path / 'kits'} holds toolkit {BETA}'s checkout" in str(refused.value)
     assert f"{WORKER_B}: {tmp_path / 'kits'} holds toolkit research_toolkit's checkout" in str(refused.value)
 
 
@@ -332,7 +332,7 @@ def test_two_workers_on_two_toolkits_each_run_their_own(two_toolkits, tmp_path, 
     toolkit's tools only, reads and runs only its own checkout (B's jail does not hold A's), mints its
     results as evidence under its own toolkit and commit, and a commit into B reloads B's registry and
     restarts B's REPL, leaving A's as they were."""
-    from auto_research.agents.roles import AnalystLeadAgent, AnalystWorkerAgent, LibrarianIOAgent, ReviewerAgent
+    from auto_research.agents.roles import AnalystAgent, AnalystAgent, LibrarianIOAgent, ReviewerAgent
     from auto_research.env import RUNTIME_DIR_ENV
     from auto_research.config_paths import load_orchestration_config
     from auto_research.graph.runtime import (
@@ -345,9 +345,7 @@ def test_two_workers_on_two_toolkits_each_run_their_own(two_toolkits, tmp_path, 
     from auto_research.sandbox.workspace import run_dir
     from auto_research.schemas import AnalysisTask
     from auto_research.storage import Storage
-    from auto_research.graph.builder import _build_task
-    from auto_research.schemas import ResearchRequest
-    from tests.seats import NoCallModel
+    from tests.seats import NoCallModel, no_call_lead, stand_in, worker_topology
 
     _need_jail()
     a, b = two_toolkits
@@ -368,20 +366,23 @@ def test_two_workers_on_two_toolkits_each_run_their_own(two_toolkits, tmp_path, 
         monitor = RunMonitor(chatter=10, jsonl_path=tmp_path / "monitor.jsonl", run_id=run_id)
         settings, error = await prepare_run_environments(run_id, orch, monitor)
         assert error is None, error
-        workers = [AnalystWorkerAgent(model=model, monitor=monitor, worker_index=i) for i, model in enumerate(models)]
+        workers = [AnalystAgent(model=model, monitor=monitor) for i, model in enumerate(models)]
+        stand_in(monkeypatch, reviewer=ReviewerAgent(model=NoCallModel(), monitor=monitor),
+                 librarian_io=LibrarianIOAgent(model=NoCallModel(), storage=Storage(), monitor=monitor),
+                 analyst_lead=no_call_lead(), analyst_worker_0=workers[0], analyst_worker_1=workers[1])
+        topology = worker_topology(2, keep_models=True)
+        # The launch's route to a seat on another toolkit: its own seat file, edited.
+        topology = topology.model_copy(update={"seats": tuple(
+            s.model_copy(update={"edits": {**s.edits, "toolkits": [BETA]}}) if s.name == "analyst_worker_1" else s
+            for s in topology.seats)})
         seats, closing = RunSeats(), contextlib.AsyncExitStack()
         async with closing:
             await wire_seats(
-                seats, run_id=run_id, orch=orch, keys=None, monitor=monitor,
+                seats, topology=topology, run_id=run_id, orch=orch, keys=None, monitor=monitor,
                 run_control=RunControl(ledger=monitor),
                 sandbox_settings=settings, closing=closing,
-                reviewer=ReviewerAgent(model=NoCallModel(), monitor=monitor),
-                io_agent=LibrarianIOAgent(model=NoCallModel(), storage=Storage(), monitor=monitor),
-                lead=AnalystLeadAgent(model=NoCallModel(), monitor=monitor), workers=workers,
-                # The launch's route to a seat on another toolkit: its own seat file, edited.
-                seat_edits={"analyst_worker_1": {"toolkits": [BETA]}},
             )
-            worker_a, worker_b = seats.workers
+            worker_a, worker_b = (seats.units[f"analyst_worker_{i}"] for i in range(2))
             # Each worker's registry, REPL and shell are its own toolkit's.
             assert {t.split(".")[0] for t in worker_a.registry.list_tools() if not t.startswith("mcp.")} == {
                 fixture.TOOLKIT_NAME}
@@ -403,9 +404,8 @@ def test_two_workers_on_two_toolkits_each_run_their_own(two_toolkits, tmp_path, 
             shell_b = await worker_b.sandbox.call_mcp_tool("mcp.builtin.bash_exec", {"command": f"cat {readme_a}"})
             shell_a = await worker_a.sandbox.call_mcp_tool("mcp.builtin.bash_exec", {"command": f"cat {readme_a}"})
             assert shell_b["exit_code"] != 0 and shell_a["exit_code"] == 0, (shell_b, shell_a)
-            # The analysis task as the graph builds it; each worker adds its own toolkit's catalogue.
-            task = _build_task({"request": ResearchRequest(question="Count the file."), "verdicts": [], "report": None})
-            reports = [await worker.analyze(task) for worker in seats.workers]
+            # The brief a parent hands each; each worker adds its own toolkit's catalogue.
+            reports = [await worker.run_brief("Count the file.", sender="analyst_lead") for worker in (worker_a, worker_b)]
             # A commit into B: B's registry and REPL reload, A's stay.
             booted_a, pid_a = worker_a.sandbox.booted_commit, worker_a.sandbox._proc.pid
             manifest = b / BETA_PKG / "skills" / "__init__.py"
@@ -420,7 +420,7 @@ def test_two_workers_on_two_toolkits_each_run_their_own(two_toolkits, tmp_path, 
             await monitor.record("analyst", CHAIN_NOTICE, level=4, summary="notice", actor="analyst_lead",
                                  data={"toolkit": BETA, "holder": "analyst_lead", "text": "landed on beta"})
             # Each worker's next fresh turn takes it (row K7): its view moves to its own toolkit's head.
-            told = [await worker.take_toolkit() for worker in seats.workers]
+            told = [await worker.take_toolkit() for worker in (worker_a, worker_b)]
             seats.registry.refresh()  # the run's catalogue, as the lead's next cycle reads it
             reloaded = (worker_a.registry.list_tools(), worker_b.registry.list_tools(), seats.registry.list_tools(),
                         worker_a.sandbox.booted_commit, worker_b.sandbox.booted_commit,
@@ -487,7 +487,7 @@ def test_toolkit_stores_refuses_a_run_store_the_toolkit_does_not_name(tmp_path, 
         _check("toolkit_stores")()
     text = str(refused.value)
     assert "toolkit research_toolkit" in text and "'db'" in text and "['other']" in text
-    assert "unit analyst_worker " in text and WORKER_B not in text
+    assert "unit analyst " in text and WORKER_B not in text
 
 
 def test_toolkit_stores_refuses_a_store_tool_in_a_toolkit_that_names_no_store(tmp_path, configure):

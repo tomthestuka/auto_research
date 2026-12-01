@@ -26,6 +26,8 @@ record. Each cell writes its record under ``logs/dev/input-validator/``.
 
 from __future__ import annotations
 
+from tests.seats import coordinator_definition
+
 import asyncio
 import json
 import textwrap
@@ -74,7 +76,7 @@ def test_every_configured_vendor_accepts_the_kind_schemas():
     # The lead's tool set as production builds it (`readonly_tools_for`), over the default store's
     # catalog: the login is read only when a query runs, and these probes run none.
     lead = {(h.config.provider, h.config.model): h for h in resolve("analyst_lead").handles}
-    catalog = readonly_tools_for(definition_of("analyst_lead"), roots=[toolkit_root()],
+    catalog = readonly_tools_for(coordinator_definition(), roots=[toolkit_root()],
                                  catalog={DEFAULT_STORE: None}).tool_definitions()
     assert CATALOG_QUERY_TOOL in {d["name"] for d in catalog}, "the lead was given no catalog_query"
     results: dict[str, str] = {}
@@ -162,7 +164,7 @@ def _toolkit(root: Path) -> Path:
 
 
 def test_a_worker_passes_data_by_reference_and_types_a_parameter_with_its_reason(tmp_path, monkeypatch):
-    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.agents.roles import AnalystAgent
     from auto_research.monitor.events import RunMonitor
     from auto_research.observability.costs import install_cost_meter
     from auto_research.provenance.refs import call_arguments
@@ -188,7 +190,7 @@ def test_a_worker_passes_data_by_reference_and_types_a_parameter_with_its_reason
     monitor = RunMonitor(chatter=3, jsonl_path=dev_log_path("input-validator", "worker_monitor", ".jsonl"))
     ledger = monitor.jsonl_path
     with harnessed("analyst_worker", override):
-        worker = AnalystWorkerAgent(monitor=monitor)  # its model resolves through the seat
+        worker = AnalystAgent(monitor=monitor)  # its model resolves through the seat
         create_run_workspace(monitor.run_id, ["analyst_worker_0"])
         control = RunControl(ledger=monitor)
         run = live_red.demo_context(root, run_id=monitor.run_id, control=control, monitor=monitor)
@@ -198,7 +200,7 @@ def test_a_worker_passes_data_by_reference_and_types_a_parameter_with_its_reason
             try:
                 await wire_unit(worker, "analyst_worker_0", run)
                 attach_channel((worker,), run_id=monitor.run_id, run_control=control, monitor=monitor)
-                return await worker.analyze(AnalysisTask(question=live_red.DEMO_TASK))
+                return await worker.run_brief(live_red.DEMO_TASK, sender="analyst_lead")
             finally:
                 await worker.driver.close()  # its runtime session, on an SDK runtime
                 for sandbox in run.sandboxes:

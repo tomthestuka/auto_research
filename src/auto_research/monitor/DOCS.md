@@ -2,8 +2,8 @@
 
 ## Purpose
 Records a durable, human-readable trace of a research run: inputs, agent
-outputs, tool calls and results, consensus rounds, lead summaries, graph
-transitions, and final verdicts. It can also emit concise live progress lines to
+outputs, tool calls and results, spawned units' briefs and reports, the router's
+turns, and final verdicts. It can also emit concise live progress lines to
 a caller-provided stream. It is for library/CLI/notebook inspection, not runtime
 agent context.
 
@@ -222,7 +222,7 @@ JSONL line is unchanged.
 
 ## Dependencies
 - External: `pydantic`.
-- Internal: used by `auto_research.agents`, `auto_research.consensus`,
+- Internal: used by `auto_research.agents`, `auto_research.units`,
   `auto_research.graph`, and `auto_research.cli`.
 
 ## Dictionary-level reference
@@ -311,3 +311,4 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-12-01 — Row 6a A: `run_metrics` gains `roots` (each root's subtree cost; with `unattributed` they sum to
   `cost_usd`), shown in `/status` as `subtrees   <root> $… · outside any unit $…`.
 - 2026-12-01 — Row 6a A review: `run_metrics` gains `rebriefs.refused` (by rule), shown in `/status`.
+- 2026-12-01 — Step 6a row S: `LEDGER_FORMAT` 6 (the router's `route.*` lines, the topology on `run.start`, one analyst definition and report); `instance_id` admits a parent with no call (a starting seat under its parent, the human's spawn); the summary reads the root's report from `reviewer.route.filed` and counts `human_rounds` (the pass counters went with the graph); `history.team_of` is the seat's own.

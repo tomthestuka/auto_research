@@ -140,7 +140,7 @@ def filing(role: str = "worker", prefix: str = "call") -> list[list[dict]]:
 def _gpt_worker_model() -> str:
     """The worker's OpenAI member's model in this repository's configuration."""
     roles = yaml.safe_load((REPO / "config" / "models.yaml").read_text())["roles"]
-    return next(m["model"] for m in roles["analyst_worker"]["members"] if m["provider"] == "openai")
+    return next(m["model"] for m in roles["analyst"]["members"] if m["provider"] == "openai")
 
 
 def on_codex(run: Any, url: str, role: str = "worker") -> Any:
@@ -268,7 +268,7 @@ def test_a_worker_files_on_codex_through_its_door(tmp_path):
     assert first["parallel_tool_calls"] is True
     # Codex 0.162+ sends the base instructions as the first developer message, not ``instructions``.
     developer = [json.dumps(i["content"]) for i in first["input"] if i.get("role") == "developer"]
-    prompt = (REPO / "prompts" / "analyst_worker.md").read_text().strip().splitlines()[0]
+    prompt = (REPO / "prompts" / "analyst.md").read_text().strip().splitlines()[0]
     assert json.dumps(prompt)[1:-1] in developer[0] and not any("You are Codex" in d for d in developer)
     assert "instructions" not in first
     # Ruling (b): the runtime's tool-name note sits in our prompt (``baseInstructions``).
@@ -619,7 +619,7 @@ def _mapped(notes: list[tuple[str, dict]], *, steer_after: int | None = None) ->
 
     class Unit:
         model = type("Handle", (), {"config": RoleModelConfig(name="m", provider="openai", model="m"),
-                                    "role": "analyst_worker"})()
+                                    "role": "analyst"})()
 
     async def go():
         runtime = CodexRuntime(Unit())
@@ -781,9 +781,9 @@ def _gated(client: Any) -> Any:
     from auto_research.units.runtimes.openai_codex import CodexRuntime, _Gate
 
     class Unit:
-        role, agent_key, monitor = "analyst_worker", "analyst_worker_0", None
+        role, agent_key, monitor = "analyst", "analyst_worker_0", None
         model = type("Handle", (), {"config": RoleModelConfig(name="m", provider="openai", model=_gpt_worker_model()),
-                                    "role": "analyst_worker"})()
+                                    "role": "analyst"})()
 
     runtime = CodexRuntime(Unit())
     runtime._client, runtime._thread, runtime._turn, runtime._serial = client, "th", "tu", 1
@@ -955,17 +955,17 @@ def test_a_unit_on_codex_reads_its_tool_name_note_after_the_conventions():
     """Ruling (b): a unit whose member names openai-codex reads ``prompts/runtime_openai-codex.md``
     between ``conventions.md`` and its role's prompt; the note names Codex's real tools."""
     from auto_research.agents.prompts import prompts_dir, render_channel, render_note
-    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.agents.roles import AnalystAgent
     from auto_research.units.definitions import definition_of
     from auto_research.units.runtimes import note_tools
     from tests.seats import seat, seated
 
     # Rendered for the tools the worker holds (re-review item 5).
     note = render_note((prompts_dir() / "runtime_openai-codex.md").read_text(encoding="utf-8").strip(),
-                       note_tools(definition_of("analyst_worker")))
+                       note_tools(definition_of("analyst")))
     conventions = render_channel((prompts_dir() / "conventions.md").read_text(encoding="utf-8")).strip()  # every channel tool held
-    with seated(analyst_worker=seat("openai", _gpt_worker_model(), harness="openai-codex")):
-        prompt = AnalystWorkerAgent().prompt
+    with seated(analyst=seat("openai", _gpt_worker_model(), harness="openai-codex")):
+        prompt = AnalystAgent().prompt
     assert prompt.index(conventions) < prompt.index(note)
     assert "`exec_command`" in note and "`guard`" in note and "apply_patch" not in note
 
@@ -979,7 +979,7 @@ def test_the_codex_gate_lists_the_librarians_own_web_fetch():
     from auto_research.units.runtimes import basic_tools
     from auto_research.units.runtimes.openai_codex import CodexRuntime, _Gate
 
-    for role in ("librarian_io", "analyst_worker"):
+    for role in ("librarian_io", "analyst"):
         definition = definition_of(role)
 
         class Unit:
@@ -1006,10 +1006,10 @@ def test_codexs_hosted_web_search_is_held_only_by_a_unit_with_web_and_network():
     from auto_research.units.definitions import definition_of
     from auto_research.units.runtimes.openai_codex import CodexRuntime, _config, _web_search
 
-    worker = definition_of("analyst_worker")
+    worker = definition_of("analyst")
     sealed = worker.model_copy(update={"reach": worker.reach.model_copy(update={"network": False})})
-    held = {"analyst_worker": True, "librarian_io": False, "sealed": False}
-    for name, definition in (("analyst_worker", worker), ("librarian_io", definition_of("librarian_io")),
+    held = {"analyst": True, "librarian_io": False, "sealed": False}
+    for name, definition in (("analyst", worker), ("librarian_io", definition_of("librarian_io")),
                              ("sealed", sealed)):
         assert _web_search(definition) is held[name], name
 

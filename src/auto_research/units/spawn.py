@@ -78,7 +78,7 @@ run's incident. A resumed run re-issues every open job by its key (:meth:`resume
 waits for its verdict; a rejection, or a review without a verdict, is the call's answer, and nothing is
 recorded as started. An ``ask`` and a ``regrant`` are never reviewed (user ruling 2026-11-30).
 
-Imports: nothing of ``auto_research.graph`` or ``auto_research.consensus``; the heavier modules where
+Imports: nothing of ``auto_research.graph``; the heavier modules where
 they are used.
 """
 
@@ -612,13 +612,17 @@ class Spawner:
         self._admit(unit, instance)
 
     def seat(self, instance: str, unit: Any, *, parent: str, brief: str | None = None,
-             resume: bool = False) -> Child:
+             resume: bool = False) -> Child | None:
         """Record ``unit``, a starting seat of the run under ``parent`` (step 6a row S), as ``parent``'s
         child: started in the run's table (:meth:`start`, its parent pointer recorded for the teardown
         order), its parent pointer set on the unit, idle until its parent's first ``rebrief``, which
         ``brief`` (the human's, written before the launch) opens. Its life task runs the briefs it is
         handed (:meth:`_seat_life`); on a ``resume`` it waits for :meth:`resume_children` first, its
         state read back by :meth:`restore`."""
+        from auto_research.units.unit import Unit
+
+        if not isinstance(unit, Unit):
+            return None  # a duck-typed fake standing in a seat (a test's): no child of the registry
         self.start(instance, unit, parent=parent)
         unit.parent_instance = parent
         child = Child(instance=instance, parent=parent, definition=unit.definition.name, source=unit.source,
@@ -1206,8 +1210,8 @@ class Spawner:
         turn ran on the brief, the run's doing); a turn that ran joins its parent's child turns
         (:attr:`Spawner.child_turns`, its restart intensity).
 
-        Each brief its filed turn hands on (``Unit.filed_briefs``: a ``tool_request``, a
-        ``what_to_probe``, a ``follow_up``; CLAUDE.md §9.8) goes to the parent first, the receiver of
+        Each brief its filed turn hands on (``Unit.filed_briefs``: a ``tool_request``; CLAUDE.md §9.8)
+        goes to the parent first, the receiver of
         every brief of a spawned unit: kind ``brief``, which wakes nobody (the report's put after it
         does, so both are shown together), id ``brief/<child>/<key>/<brief id>``, its document and
         version in the text, so a delivery re-issued on a resume puts each once
@@ -1259,8 +1263,11 @@ class Spawner:
                     (f"{child.instance} ({child.definition}) filed its {brief_id} brief with its report "
                      f"(version {brief.sha256[:12]}):\n{brief.document().rstrip()}"),
                     sender=child.instance, kind="brief", msg_id=f"brief/{child.instance}/{key}/{brief_id}")
+            # The figures its report placed travel with it: its parent is shown them as images
+            # (``guard.channel.Inbox``), their labels in the text.
             control.add_steer(child.parent, text, sender=child.instance, kind="report",
-                              handles=tuple(handles), msg_id=msg_id)
+                              handles=tuple(handles), msg_id=msg_id,
+                              figures=tuple(getattr(report, "figures", None) or ()) if report is not None else ())
         await self._record("spawn.report", level=3, actor=child.instance,
                            summary=(f"{child.instance} {'filed its report' if report is not None else 'failed'}"
                                     f" on {key} → {child.parent}"),

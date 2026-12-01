@@ -25,6 +25,9 @@ the run, and prints the final `ReviewVerdict`.
   the JSONL file.
 - `--format text|json`: print human text or a JSON object with verdict and
   monitor paths. Live progress uses stderr so JSON stdout stays machine-readable.
+- `--topology FILE`: the run's team (a YAML or JSON `schemas.topology.Topology`), passed as
+  `run_research(topology=…)`; default the default topology (the reviewer, the librarian and the
+  coordinating analyst). A resume runs the topology its launch recorded and names none.
 - `--run-id ID`, `--resume`: pin the run's id (its ledger and `result.json` beside it); resume that run
   from its ledger (the question optional: a resume runs on the one its launch recorded). The terminal
   marker `result.json`: `done`, `interrupted` (exit 130), `failed` (a crash, re-raised); a refused
@@ -70,3 +73,4 @@ the run, and prints the final `ReviewVerdict`.
   `metrics: {"error": ...}` and the marker is still written.
 - 2026-11-30 — `--overseer`: launch the run with the overseer (`run_research(overseer=True)`).
 - 2026-11-30 — `--overseer` help: the overseer reviews each spawn (an ask is not reviewed).
+- 2026-12-01 — Step 6a row S: `--topology FILE` (a YAML/JSON topology) replaces `--max-iterations`; a resume names neither.

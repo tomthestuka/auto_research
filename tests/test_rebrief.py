@@ -73,7 +73,7 @@ def test_a_child_whose_life_ended_takes_no_brief_and_a_name_the_run_folder_holds
     async def go():
         task = asyncio.create_task(ended())
         await task
-        spawner.children[CHILD] = Child(instance=CHILD, parent="reviewer", definition="analyst_worker",
+        spawner.children[CHILD] = Child(instance=CHILD, parent="reviewer", definition="analyst",
                                         source=CHILD, unit=SimpleNamespace(), status="failed", task=task, briefs=1)
         return await spawner.rebrief("reviewer", CHILD, SECOND, call="c2")
 
@@ -101,7 +101,7 @@ def test_a_rebrief_waits_for_the_report_continues_the_childs_history_and_stops_a
         return call
 
     reviewer_net.load([
-        ("spawn", {"definition": "analyst_worker", "name": CHILD, "brief": FIRST}),
+        ("spawn", {"definition": "analyst", "name": CHILD, "brief": FIRST}),
         # Unpaired: the child is still on its first brief.
         ("rebrief", {"child": CHILD, "brief": SECOND}),
         seen(("wait_for_reply", {"timeout_s": 120})),
@@ -168,11 +168,11 @@ def test_an_overseen_run_tells_the_overseer_of_a_rebrief_and_asks_nothing(tmp_pa
 
     reviewer_net, child_net, overseer_net, run_id = _overseen(tmp_path, monkeypatch)
     reviewer_net.load([
-        ("spawn", {"definition": "analyst_worker", "name": CHILD, "brief": FIRST}),
+        ("spawn", {"definition": "analyst", "name": CHILD, "brief": FIRST}),
         ("wait_for_reply", {"timeout_s": 120}),
         ("rebrief", {"child": CHILD, "brief": SECOND}),
         ("wait_for_reply", {"timeout_s": 120}),
-        ("spawn", {"definition": "analyst_worker", "name": "second_counter", "brief": "Count the rows again."}),
+        ("spawn", {"definition": "analyst", "name": "second_counter", "brief": "Count the rows again."}),
         ("wait_for_reply", {"timeout_s": 120}),
         ("write_report", {"content": _human_report(CLAIM)}),
         ("turn_end", {"summary": "filed"}),

@@ -152,7 +152,7 @@ def test_stop_mid_drive_cleans_the_tree(tmp_path, monkeypatch):
     toolkit when the toolkit is repaired* — read off the tree afterwards, which is where the next
     launch's preflight reads it too.
     """
-    from auto_research.agents.roles import AnalystLeadAgent
+    from auto_research.agents.roles import AnalystAgent
     from auto_research.env import toolkit_root as configured_toolkit_root
     from auto_research.graph.runtime import _interrupt_cleanup
     from auto_research.units.wiring import wire_unit
@@ -182,13 +182,13 @@ def test_stop_mid_drive_cleans_the_tree(tmp_path, monkeypatch):
     monitor = RunMonitor(chatter=10, jsonl_path=ledger)
     control = RunControl(ledger=monitor)
     # The lead is wired by the SEAM the run path itself calls, not by restating its wiring here.
-    # `AnalystLeadAgent` resolves its own model and loads its own prompt, exactly as production
+    # `AnalystAgent` resolves its own model and loads its own prompt, exactly as production
     # lets it; `wire_unit` gives it the identity, report folder, monitor, stop channel
     # and read-only tools `run_request` gives it. A drill that hand-rolled this would measure its
     # own scaffolding — the 2026-09-08 lesson, where a probe drove a worker with no sandbox and
     # its failure was unattributable (human ruling: always use the injectable seams of the real
     # pipeline, never a hand-rolled equivalent).
-    lead = AnalystLeadAgent(monitor=monitor)
+    lead = AnalystAgent(monitor=monitor)
 
     observed: dict = {"stop_after_s": STOP_AFTER_S}
 

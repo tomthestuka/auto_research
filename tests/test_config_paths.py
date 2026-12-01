@@ -178,7 +178,7 @@ def test_the_model_registry_reads_it(elsewhere):
         "roles:\n" + "\n".join(_member(r) for r in sorted(REQUIRED_ROLES)) + "\n",
         encoding="utf-8",
     )
-    assert registry.resolve("analyst_lead").handles[0].config.model == "m-analyst_lead"
+    assert registry.resolve("analyst").handles[0].config.model == "m-analyst"
 
 
 def test_the_cost_plotter_reads_it(elsewhere):

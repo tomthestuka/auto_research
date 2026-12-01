@@ -1,7 +1,7 @@
 """A worker's next turn starts from its history rebuilt from the ledger (B2), with its earlier
 tool outputs indexed to one line each and readable again by handle (B3). No LLM, no network.
 
-The worker is driven through ``AnalystWorkerAgent.analyze`` exactly as the debate drives it: a
+The worker is driven through ``AnalystAgent.analyze`` exactly as the debate drives it: a
 real ``SandboxToolProvider`` over a fake sandbox (the toolkit process is what is faked), a real
 ``ReceiptStore`` minting a receipt per call, a real ``RunMonitor`` writing the JSONL the history is
 rebuilt from, and the real quick channel (``view_receipt`` lives there).
@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 from auto_research.agents import history
 from auto_research.agents.react import ToolOutcome, execute_view_receipt
-from auto_research.agents.roles import AnalystWorkerAgent
+from auto_research.agents.roles import AnalystAgent
 from auto_research.hitl.router import SeatRouter
 from auto_research.models.types import (
     ModelMessage,
@@ -74,7 +74,7 @@ class _Model:
 
 def _worker(tmp_path, model, store, monitor):
     sandbox = _FakeSandbox(tool_fn=lambda m, f, a: {"exit_code": 0, "stdout": BIG})
-    worker = AnalystWorkerAgent(
+    worker = AnalystAgent(
         model=model, sandbox=sandbox,
         registry=_FakeRegistry(known={"tk_fit"}, mcp=set(), schema={"properties": {"model": {"kind": "setting"}}}),
         monitor=monitor, prompt="worker",
@@ -108,10 +108,10 @@ def test_the_second_turn_opens_with_one_compaction_of_the_first(tmp_path):
     tool output as its stub; then the new task. The earlier turn holds a 90k-character output, past
     the fork's floor, so the seat's own fork wrote its progress."""
     worker, model, store, monitor = _setup(tmp_path)
-    first = asyncio.run(worker.analyze(AnalysisTask(question="fit it")))
+    first = asyncio.run(worker.run_brief("fit it", sender="analyst_lead"))
     assert first.status == "succeeded", "each scripted turn files its report"
     first_turn_end = len(model.sent)
-    second = asyncio.run(worker.analyze(AnalysisTask(question="fit it again")))
+    second = asyncio.run(worker.run_brief("fit it again", sender="analyst_lead"))
     assert second.status == "succeeded" and len(model.sent) == 2 * first_turn_end
 
     seed = model.sent[first_turn_end]
@@ -147,9 +147,9 @@ def test_a_boundary_seed_carries_no_earlier_thinking_or_tool_blocks(tmp_path):
                         {"type": "reasoning", "encrypted_content": "ENC"},
                         {"type": "server_tool_use", "id": "s1", "name": "tool_search_tool_bm25"}],
     )]))
-    asyncio.run(worker.analyze(AnalysisTask(question="fit it")))
+    asyncio.run(worker.run_brief("fit it", sender="analyst_lead"))
     start = len(model.sent)
-    asyncio.run(worker.analyze(AnalysisTask(question="again")))
+    asyncio.run(worker.run_brief("again", sender="analyst_lead"))
     dumped = json.dumps([history.encode_message(m) for m in model.sent[start]])
     for marker in ("secret plan", "SIG", "ENC", "server_tool_use", "tool_use"):
         assert marker not in dumped, marker
@@ -175,7 +175,7 @@ def _read_back(worker, handle):
 
 def test_an_old_result_is_read_back_in_full_by_its_handle(tmp_path):
     worker, model, store, monitor = _setup(tmp_path)
-    asyncio.run(worker.analyze(AnalysisTask(question="fit it")))
+    asyncio.run(worker.run_brief("fit it", sender="analyst_lead"))
     handle = next(r.handle for r in store.receipts(kind="result") if r.call_id)
     body = "\n".join(_strip_numbers(p) for p in _read_back(worker, handle))
     assert body.count("chi2 =") == 2500 and "row 2499: chi2 = 3499.5" in body
@@ -188,7 +188,7 @@ def test_a_one_line_output_reads_back_whole(tmp_path):
     monitor = RunMonitor(run_id="r1", jsonl_path=tmp_path / "monitor.jsonl", chatter=3)
     worker = _worker(tmp_path, _Model(), store, monitor)
     worker.sandbox._tool_fn = lambda m, f, a: {"exit_code": 0, "stdout": one_line}
-    asyncio.run(worker.analyze(AnalysisTask(question="fit it")))
+    asyncio.run(worker.run_brief("fit it", sender="analyst_lead"))
     handle = next(r.handle for r in store.receipts(kind="result") if r.call_id)
     pages = _read_back(worker, handle)
     joined = "".join(_strip_numbers(p).replace("\n", "") for p in pages)
@@ -271,9 +271,9 @@ def test_a_worker_without_a_ledger_starts_fresh_each_turn(tmp_path):
     store = ReceiptStore.for_run(tmp_path / "runs" / "r1")
     model = _Model()
     worker = _worker(tmp_path, model, store, None)
-    asyncio.run(worker.analyze(AnalysisTask(question="one")))
+    asyncio.run(worker.run_brief("one", sender="analyst_lead"))
     first = len(model.sent)
-    asyncio.run(worker.analyze(AnalysisTask(question="two")))
+    asyncio.run(worker.run_brief("two", sender="analyst_lead"))
     assert len(model.sent[first]) == 2, "system + task: nothing to continue without a ledger"
 
 
@@ -281,7 +281,7 @@ def test_a_resume_seeds_from_the_ledger_rebuild_of_the_kept_turn(tmp_path, monke
     """B8: the kept turn is rebuilt from the ledger, so a resume re-sends what the ledger holds,
     and the loop continues on the rebuilt list itself (not the list kept in memory)."""
     worker, model, store, monitor = _setup(tmp_path)
-    asyncio.run(worker.analyze(AnalysisTask(question="fit it")))
+    asyncio.run(worker.run_brief("fit it", sender="analyst_lead"))
     original = worker._kept_turn["messages"]
     kept = list(original)
     rebuilds: list[list] = []
@@ -310,7 +310,7 @@ def test_a_resume_seeds_from_the_ledger_rebuild_of_the_kept_turn(tmp_path, monke
 def test_the_leads_next_cycle_continues_its_session(tmp_path):
     """Human ruling (board B1, 2026-10-18): every graph role is one session across its turns."""
     from auto_research.agents.react import ReadOnlyToolProvider
-    from auto_research.agents.roles import AnalystLeadAgent
+    from auto_research.agents.roles import AnalystAgent
     from auto_research.schemas import AnalystReport
 
     class _LeadModel:
@@ -326,23 +326,24 @@ def test_the_leads_next_cycle_continues_its_session(tmp_path):
                 return ModelResponse(tool_calls=[ToolCall(
                     id=f"e{self.n}", name="write_report",
                     arguments={"content": "# summary\nthe workers agree\n# status\nsucceeded\n"
-                                          "# rework\nfalse\n# rationale\nconsistent\n"
                                           "# findings\n- they agree\n"})])
             return ModelResponse(tool_calls=[ToolCall(id=f"t{self.n}", name="turn_end",
                                                       arguments={})])
 
     monitor = RunMonitor(run_id="r1", jsonl_path=tmp_path / "monitor.jsonl", chatter=3)
     model = _LeadModel()
-    lead = AnalystLeadAgent(model=model, prompt="lead", monitor=monitor)
+    lead = AnalystAgent(model=model, prompt="lead", monitor=monitor)
+    # An analyst running no tools of its own (its read tools only), as a coordinating seat is.
+    lead.definition = lead.definition.model_copy(update={"execution": False, "toolkits": (),
+                                                         "tool_sets": ("read_file", "list_dir", "web")})
     lead.agent_key = "analyst_lead"
     lead.report_dir = tmp_path / "runs" / "r1" / "analyst_lead"
     lead.report_dir.mkdir(parents=True)
     lead.tools = ReadOnlyToolProvider(roots=[tmp_path])
-    report = AnalystReport(summary="w", findings=["f"], status="succeeded")
-    first = asyncio.run(lead.run_cycle(AnalysisTask(question="first question"), [report]))
-    assert first.report is not None and first.report.status == "succeeded"
+    first = asyncio.run(lead.run_brief("first question", sender="reviewer"))
+    assert first.status == "succeeded"
     second_start = len(model.sent)
-    asyncio.run(lead.run_cycle(AnalysisTask(question="second question"), [report]))
+    asyncio.run(lead.run_brief("second question", sender="reviewer"))
     seed = model.sent[second_start]
     users = [m.content for m in seed if isinstance(m, ModelMessage) and m.role == "user"]
     assert "first question" in users[0] and "second question" in users[-1]
@@ -355,14 +356,15 @@ def test_a_file_planted_in_the_agent_folder_never_reaches_a_seed(tmp_path):
     which no role can write, so nothing an agent's shell writes into its folder is read back."""
     worker, model, store, monitor = _setup(tmp_path)
     (worker.report_dir / "memory.md").write_text("PLANTED prior results\n")
-    asyncio.run(worker.analyze(AnalysisTask(question="fit it")))
-    asyncio.run(worker.analyze(AnalysisTask(question="again")))
+    asyncio.run(worker.run_brief("fit it", sender="analyst_lead"))
+    asyncio.run(worker.run_brief("again", sender="analyst_lead"))
     assert not any("PLANTED" in json.dumps(history.encode_message(m))
                    for call in model.sent for m in call)
 
 
-def test_the_reviewer_continues_and_is_handed_only_this_turns_report(tmp_path):
-    """Ruling B7: with the session carrying earlier turns, the payload carries only what arrived."""
+def test_the_reviewer_continues_and_is_handed_only_this_turns_reply(tmp_path):
+    """Ruling B7: with the session carrying earlier turns, the payload carries only what arrived: the
+    root's next route turn is handed the human's reply (step 6a row S), its first turn in its history."""
     from auto_research.agents.react import ReadOnlyToolProvider
     from auto_research.agents.roles import ReviewerAgent
     from auto_research.schemas import ResearchRequest
@@ -377,11 +379,11 @@ def test_the_reviewer_continues_and_is_handed_only_this_turns_report(tmp_path):
             self.sent.append(list(messages))
             self.n += 1
             if self.n % 2 == 1:
+                from tests.invariants.drivers import report_content
+
                 return ModelResponse(tool_calls=[
                     ToolCall(id=f"e{self.n}", name="write_report",
-                             arguments={"content": "# assign_to\nlibrarian\n# rationale\nneed more\n"}),
-                    ToolCall(id=f"b{self.n}", name="write_report",  # its follow_up brief (§9.8)
-                             arguments={"report": "follow_up", "content": "# follow_up\nread further\n"})])
+                             arguments={"content": report_content("reviewer")})])
             return ModelResponse(tool_calls=[ToolCall(id=f"t{self.n}", name="turn_end",
                                                       arguments={})])
 
@@ -393,16 +395,12 @@ def test_the_reviewer_continues_and_is_handed_only_this_turns_report(tmp_path):
     reviewer.receipts = ReceiptStore.for_run(tmp_path / "runs" / "r1")
     reviewer.tools = ReadOnlyToolProvider(roots=[tmp_path], include_open_paper=False)
     request = ResearchRequest(question="what is the spin")
-    budgets = {"librarian": 3, "analysts": 1}
-    first = asyncio.run(reviewer.review(request, budgets=budgets))
-    lit = [LiteratureReport(summary=f"pass {i}", findings=[], status="failed") for i in (1, 2)]
+    asyncio.run(reviewer.route_turn(request, brief="Answer it."))
     start = len(model.sent)
-    asyncio.run(reviewer.review(request, arrived="librarian", literature=lit, previous=[first],
-                                budgets=budgets))
+    asyncio.run(reviewer.route_turn(request, reply="read further"))
     seed = model.sent[start]
     payload = json.loads(seed[-1].content)
-    assert [r["summary"] for r in payload["literature_reports"]] == ["pass 2"]
-    assert payload["your_earlier_reports"] == []
+    assert payload["human_reply"] == "read further" and "brief" not in payload
     assert any("what is the spin" in m.content for m in seed[:-1]
                if isinstance(m, ModelMessage)), "the first turn is in the history"
 
@@ -410,12 +408,12 @@ def test_the_reviewer_continues_and_is_handed_only_this_turns_report(tmp_path):
 def test_an_unreadable_history_starts_the_seat_fresh_and_says_so(tmp_path):
     """Found by review: a history that does not rebuild must cost the context, not the run."""
     worker, model, store, monitor = _setup(tmp_path)
-    asyncio.run(worker.analyze(AnalysisTask(question="fit it")))
+    asyncio.run(worker.run_brief("fit it", sender="analyst_lead"))
     with monitor.jsonl_path.open("a", encoding="utf-8") as fh:  # a part naming no started turn
         fh.write(json.dumps({"run_id": "r1", "actor": KEY, "event": "x",
                              "data": {"history": {"part": "user", "turn": "ghost"}}}) + "\n")
     start = len(model.sent)
-    report = asyncio.run(worker.analyze(AnalysisTask(question="again")))
+    report = asyncio.run(worker.run_brief("again", sender="analyst_lead"))
     assert report.status == "succeeded"
     assert len(model.sent[start]) == 2, "system + task"
     rows = [json.loads(line) for line in monitor.jsonl_path.read_text().splitlines()]
@@ -424,10 +422,10 @@ def test_an_unreadable_history_starts_the_seat_fresh_and_says_so(tmp_path):
 
 def test_another_runs_rows_in_a_reused_ledger_are_not_this_seats_history(tmp_path):
     worker, model, store, monitor = _setup(tmp_path)
-    asyncio.run(worker.analyze(AnalysisTask(question="fit it")))
+    asyncio.run(worker.run_brief("fit it", sender="analyst_lead"))
     monitor.run_id = "r2"                       # the same file, a new run
     start = len(model.sent)
-    asyncio.run(worker.analyze(AnalysisTask(question="again")))
+    asyncio.run(worker.run_brief("again", sender="analyst_lead"))
     assert len(model.sent[start]) == 2
 
 
@@ -437,7 +435,7 @@ def test_a_resume_reads_its_turn_from_the_ledger_and_flags_a_divergence(tmp_path
     """B8: the kept turn is resumed from its ledger rebuild; a kept list that no longer matches
     the record is used as is and the divergence is recorded at level 1."""
     worker, model, store, monitor = _setup(tmp_path)
-    asyncio.run(worker.analyze(AnalysisTask(question="fit it")))
+    asyncio.run(worker.run_brief("fit it", sender="analyst_lead"))
     kept = worker._kept_turn
     original = kept["messages"]
     worker.run_control.add_steer(KEY, "one more", sender="analyst_lead", kind="message")

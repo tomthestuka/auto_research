@@ -40,7 +40,7 @@ WORKERS = ["analyst_worker_0", "analyst_worker_1"]
 
 def test_red_lead(tmp_path, monkeypatch):
     from auto_research.agents.react import lead_turn_problems
-    from auto_research.agents.roles import AnalystLeadAgent
+    from auto_research.agents.roles import AnalystAgent
     from auto_research.units.wiring import attach_channel, wire_unit
     from auto_research.monitor import RunMonitor
     from auto_research.observability.costs import install_cost_meter
@@ -51,7 +51,7 @@ def test_red_lead(tmp_path, monkeypatch):
 
     live_red.install_red_instruction(monkeypatch, "analyst_lead")
     live_red.install_red_budget(monkeypatch)
-    validated = live_red.keep(monkeypatch, AnalystLeadAgent, "_make_report_workspace")
+    validated = live_red.keep(monkeypatch, AnalystAgent, "_make_report_workspace")
     folder = live_red.red_dir(UNIT)
     ledger = folder / "ledger.jsonl"
     root = live_red.demo_toolkit(tmp_path)
@@ -59,7 +59,7 @@ def test_red_lead(tmp_path, monkeypatch):
     control = RunControl(ledger=monitor)
     create_run_workspace(monitor.run_id, [UNIT, *WORKERS])
     workers = live_red.demo_workers(monitor)
-    lead = AnalystLeadAgent(monitor=monitor)  # its seat and its prompt load as production loads them
+    lead = AnalystAgent(monitor=monitor)  # its seat and its prompt load as production loads them
 
     async def main():
         monitor.cost_meter = install_cost_meter(run_id=monitor.run_id, monitor=monitor)

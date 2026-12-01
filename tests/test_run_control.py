@@ -246,8 +246,8 @@ def test_events_are_actored_by_the_steerable_agent_key():
     unkeyed = _bare_role(_FakeModel(), agent_key=None)
     unkeyed.monitor = monitor
 
-    asyncio.run(keyed._record("analyst_worker.analyze.step", level=7, summary="s"))
-    asyncio.run(unkeyed._record("analyst_worker.analyze.step", level=7, summary="s"))
+    asyncio.run(keyed._record("analyst.brief.step", level=7, summary="s"))
+    asyncio.run(unkeyed._record("analyst.brief.step", level=7, summary="s"))
 
     assert monitor.rows[0][1] == "analyst_worker_1"   # the key the steer channel accepts
     assert monitor.rows[1][1] == "analyst_worker"     # no key → the role, as before

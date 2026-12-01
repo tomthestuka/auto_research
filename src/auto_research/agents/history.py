@@ -269,9 +269,9 @@ def human_exchange(source: Any, actor: str, *, run_id: str | None = None,
 
 def chain_states(source: Any, actor: str, *, run_id: str | None = None,
                  until: int | None = None) -> list[str]:
-    """The lead's chain lines of its earlier cycles, as each cycle recorded them when it ended
+    """A holder's chain lines of its earlier turns, as each turn recorded them when it ended
     (``analyst.lead.chain_state``), oldest first (C4b); ``until`` bounds the rows read (a replay
-    point never sees a later cycle)."""
+    point never sees a later turn)."""
     path = getattr(source, "jsonl_path", None) if not isinstance(source, str | Path) else source
     if path is None or not Path(path).is_file():
         return []

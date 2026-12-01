@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from auto_research.agents.react import SandboxToolProvider
-from auto_research.agents.roles import AnalystWorkerAgent
+from auto_research.agents.roles import AnalystAgent
 from auto_research.models import ModelResponse, ToolCall
 from auto_research.monitor.events import RunMonitor
 from auto_research.provenance import ReceiptStore
@@ -73,7 +73,7 @@ def run(tmp_path, monkeypatch):
     tools = SandboxToolProvider(_FakeRegistry(known={MAKE, FIT}, mcp=set(), schema=SCHEMA), sandbox,
                                 cwd=tmp_path / "w0", receipts=store, receipt_source=ME, opener=opener_for(tmp_path),
                                 store_records=StoreRecordsStandIn())
-    worker = AnalystWorkerAgent(model=_Model([
+    worker = AnalystAgent(model=_Model([
         ToolCall(id="c1", name=MAKE, arguments={"cl": {"value": 1.0, "reason": "the make step's scale"},
                                                 "src": dict(RECORD)}),
         ToolCall(id="c2", name=FIT, arguments={"d": {"$ref": f"{ME}:r1#/bins"},

@@ -96,7 +96,7 @@ def test_summarise_ledger_of_a_missing_file_is_empty(tmp_path):
 
 
 class _FakeLead:
-    """Stands in for ``AnalystLeadAgent``: records what it was handed, returns a terminal."""
+    """Stands in for ``AnalystAgent``: records what it was handed, returns a terminal."""
 
     def __init__(self, result=None, raises=None, **_kwargs):
         self.tools = None
@@ -137,7 +137,7 @@ def _skip_without_toolkit() -> Path:
 def _install_fake_lead(monkeypatch, lead):
     import auto_research.agents as agents
 
-    monkeypatch.setattr(agents, "AnalystLeadAgent", lambda **kwargs: lead)
+    monkeypatch.setattr(agents, "AnalystAgent", lambda **kwargs: lead)
 
 
 def _config(tmp_path, root) -> trial.TrialConfig:
@@ -448,11 +448,11 @@ def test_the_trial_surface_differs_from_attended_production_only_by_the_human_ch
 
 def test_the_roles_use_the_shipped_prompts_unmodified(tmp_path):
     """A trial measures the shipped pipeline, so no prompt may be substituted for the benchmark."""
-    from auto_research.agents import AnalystLeadAgent
+    from auto_research.agents import AnalystAgent
     from auto_research.agents.prompts import load_prompt
 
     # The lead's grant adds the coding pipeline's guidance after its own file (row K4).
-    assert AnalystLeadAgent().prompt == load_prompt("analyst_lead", pipeline=True)
+    assert AnalystAgent().prompt == load_prompt("analyst_lead", pipeline=True)
     assert load_prompt("coder").strip()  # the coder's prompt is loaded by build_authoring_session
 
 

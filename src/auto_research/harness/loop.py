@@ -223,6 +223,14 @@ class Injection:
     #: Shown to the model already (set by ``harness.driven`` when the runtime took it): a source
     #: handed it back notes it once.
     shown: bool = False
+    #: The figures its user message carries (``FigureRef``: a child's report's, step 6a row S).
+    figures: list = field(default_factory=list)
+
+
+def _user_part(host: Any, item: Injection) -> dict[str, Any]:
+    """The ledger part of an injected user message, its figures with it when it carries any (the
+    turn's rebuild attaches them where it was shown)."""
+    return host.part("user", figures=list(item.figures)) if item.figures else host.part("user")
 
 
 @dataclass
@@ -1082,10 +1090,11 @@ class _Loop(TurnRun):
                         item = ctx._queue[0]
                         await self._record(
                             item.kind, 3, item.summary or f"{label} was told: {item.text[:60]}",
-                            {"message": item.text, **self.host.part("user")},
+                            {"message": item.text, **_user_part(self.host, item)},
                         )
                         ctx._queue.pop(0)
-                        ctx.messages.append(ModelMessage(role="user", content=item.text))
+                        ctx.messages.append(ModelMessage(role="user", content=item.text,
+                                                         figures=list(item.figures)))
                         shown.append(item)
                 except BaseException as exc:
                     error = self._delivered(shown)

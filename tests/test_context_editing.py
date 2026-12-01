@@ -239,7 +239,7 @@ class _FakeMonitor:
         self.events.append(SimpleNamespace(event=event, level=level, summary=summary, data=data))
 
 
-def _bare_role(role_name: str = "analyst_worker") -> AgentRole:
+def _bare_role(role_name: str = "analyst") -> AgentRole:
     inst = object.__new__(AgentRole)
     inst.role = role_name
     inst.monitor = _FakeMonitor()
@@ -253,7 +253,7 @@ def _record(role: AgentRole, response: ModelResponse) -> None:
     from auto_research.agents import compaction
     from auto_research.harness import context
 
-    asyncio.run(context.record_context_edits(compaction.context_host(role), response, "analyze"))
+    asyncio.run(context.record_context_edits(compaction.context_host(role), response, "brief"))
 
 
 def test_record_context_edits_emits_event_with_counts():
@@ -266,7 +266,7 @@ def test_record_context_edits_emits_event_with_counts():
     _record(role, resp)
     assert len(role.monitor.events) == 1
     evt = role.monitor.events[0]
-    assert evt.event == "analyst_worker.analyze.context_edit"
+    assert evt.event == "analyst.brief.context_edit"
     assert "2 tool result" in evt.summary and "1234" in evt.summary
 
 

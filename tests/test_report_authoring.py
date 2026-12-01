@@ -207,7 +207,7 @@ def test_round_report_path_names_role_and_round_but_never_the_model(tmp_path):
 # ── lead path: per-worker catalog + citation + cross-iteration accumulation ────
 
 from auto_research.agents.react import ReadOnlyToolProvider  # noqa: E402
-from auto_research.agents.roles import AnalystLeadAgent  # noqa: E402
+from auto_research.agents.roles import AnalystAgent  # noqa: E402
 from auto_research.models import ModelResponse, ToolCall  # noqa: E402
 from auto_research.schemas import AnalysisTask, AnalystReport as _AR  # noqa: E402
 
@@ -262,8 +262,13 @@ def _disk_fig(tmp_path, name: str, caption: str) -> FigureRef:
 
 
 def _lead(tmp_path):
+    """An analyst that runs no tools of its own (its read tools only), weighing its children's
+    reports: each child's placed figures folded into its slot of the catalog at delivery
+    (``AnalystAgent.receive_child_report``, step 6a row S)."""
     model = _LeadModel()
-    lead = AnalystLeadAgent(model=model, prompt="p")
+    lead = AnalystAgent(model=model, prompt="p")
+    lead.definition = lead.definition.model_copy(update={"execution": False, "toolkits": (),
+                                                         "tool_sets": ("read_file", "list_dir", "web")})
     lead.report_dir = tmp_path
     lead.tools = ReadOnlyToolProvider(roots=[tmp_path])
     return lead, model
@@ -273,18 +278,14 @@ def test_lead_adjudicate_cites_across_worker_sources(tmp_path):
     lead, model = _lead(tmp_path)
     r0 = _AR(summary="w0", figures=[_disk_fig(tmp_path, "a", "PCUBE")])
     r1 = _AR(summary="w1", figures=[_disk_fig(tmp_path, "b", "bench")])
+    assert lead.receive_child_report("analyst_worker_0", r0) == ["[analyst_worker_0:1] PCUBE"]
+    assert lead.receive_child_report("analyst_worker_1", r1) == ["[analyst_worker_1:1] bench"]
     model.arm([{"source": "analyst_worker_1", "index": 1}, {"source": "analyst_worker_0", "index": 1}])
-    outcome = _run(
-        lead.run_cycle(
-            AnalysisTask(question="x"), [r0, r1], sources=["analyst_worker_0", "analyst_worker_1"]
-        )
-    )
-    final = outcome.report
+    final = _run(lead.run_brief("x", sender="reviewer"))
     # citation order defines the report figure order (Figure 1 = the first cited = worker_1's bench)
     assert [f.caption for f in final.figures] == ["bench", "PCUBE"]
-    # the report tools and the form desk were cleared off the shared provider after the cycle
+    # the report tools were cleared off the shared provider after the turn
     assert lead.tools.report_workspace is None
-    assert lead.tools.cycle is None
 
 
 def test_lead_catalog_accumulates_across_iterations(tmp_path):
@@ -292,41 +293,14 @@ def test_lead_catalog_accumulates_across_iterations(tmp_path):
     though iteration-2's worker report does not carry it (append-only per-worker catalog)."""
     lead, model = _lead(tmp_path)
     # iteration 1 — worker_0 produced OLD; the lead cites it
+    lead.receive_child_report("analyst_worker_0", _AR(summary="w0", figures=[_disk_fig(tmp_path, "old", "OLD")]))
     model.arm([{"source": "analyst_worker_0", "index": 1}])
-    _run(lead.run_cycle(AnalysisTask(question="x"), [_AR(summary="w0", figures=[_disk_fig(tmp_path, "old", "OLD")])],
-                        sources=["analyst_worker_0"]))
+    _run(lead.run_brief("x", sender="reviewer"))
     # iteration 2 — worker_0's new report carries only NEW; OLD is gone from the report...
+    lead.receive_child_report("analyst_worker_0", _AR(summary="w0", figures=[_disk_fig(tmp_path, "new", "NEW")]))
     model.arm([{"source": "analyst_worker_0", "index": 1}, {"source": "analyst_worker_0", "index": 2}])
-    final = _run(lead.run_cycle(AnalysisTask(question="x"), [_AR(summary="w0", figures=[_disk_fig(tmp_path, "new", "NEW")])],
-                                sources=["analyst_worker_0"])).report
+    final = _run(lead.run_brief("x again", sender="reviewer"))
     # ...but the lead's catalog kept OLD (slot 1) and appended NEW (slot 2), so both are citable
     assert [f.caption for f in final.figures] == ["OLD", "NEW"]
 
 
-def test_lead_cycle_without_tools_reports_nothing_rather_than_composing_one(tmp_path):
-    """The compose safety net is gone, and its absence is the contract.
-
-    With no tool surface there is no form to file and nothing to investigate with, so the cycle
-    returns the failure rather than a report the runtime wrote. A runtime-synthesized report sits
-    closer to fabrication than the absence it papers over ([F6], the same ruling that dropped the
-    terminal-compose guard).
-    """
-
-    class _StructModel:
-        def __init__(self):
-            self.calls = 0
-
-        async def call(self, messages, *, schema=None, tools=None, tool_choice="auto",
-                       images=(), documents=(), cache_prefix=False):
-            self.calls += 1
-            return ModelResponse(parsed={"summary": "plain synthesis", "findings": []})
-
-    model = _StructModel()
-    lead = AnalystLeadAgent(model=model, prompt="p")  # no tools attached
-    outcome = _run(
-        lead.run_cycle(AnalysisTask(question="x"), [_AR(summary="w0", figures=[_fig("a", "PCUBE")])],
-                       sources=["analyst_worker_0"])
-    )
-    assert outcome.filed is None
-    assert outcome.report is None
-    assert model.calls == 0  # no model was asked to compose a stand-in

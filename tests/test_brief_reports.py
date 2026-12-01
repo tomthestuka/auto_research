@@ -135,7 +135,7 @@ def test_a_second_chain_appends_and_opens_its_own_links(tmp_path, monkeypatch):
     assert [spec.proposed_tool_name for spec, _ in built] == ["tool_0", "tool_1", "tool_2"]
     assert any("Coding session 3 of 3 is open on 'tool_2' (brief spec3)" in t
                for t in _results(model, 4))
-    assert [s.proposed_tool_name for s in outcome.decision.tool_specs] == ["tool_0", "tool_1", "tool_2"]
+    assert [b.value.proposed_tool_name for b in model.chains[-1].briefs.values()] == ["tool_0", "tool_1", "tool_2"]
     assert [r.status for r in outcome.authored] == ["committed"] * 3
     assert _git_out(repo, "log", "--format=%s", "-3").split("\n")[:3] == [
         "Add tool_2", "Add tool_1", "Add tool_0"]
@@ -247,22 +247,19 @@ def test_a_report_tool_names_a_target_report_only_with_briefs():
     """A surface with no brief keeps its schema; one whose report kind writes briefs (CLAUDE.md §9.8)
     or a lead with authoring on names the target report, with each brief's layout."""
     from auto_research.agents.react import (
-        LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES, edit_report_tool_def, write_report_tool_def,
+        ANALYST_REPORT_FIELDS, ANALYST_STATUS_VALUES, edit_report_tool_def, write_report_tool_def,
     )
 
     assert set(edit_report_tool_def()["input_schema"]["properties"]) == {
         "old_string", "new_string", "replace_all"}
     assert set(write_report_tool_def()["input_schema"]["properties"]) == {"content"}
-    lead = edit_report_tool_def(LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES, specs=True)
+    lead = edit_report_tool_def(ANALYST_REPORT_FIELDS, ANALYST_STATUS_VALUES, specs=True)
     assert "report" in lead["input_schema"]["properties"]
     assert "# proposed_tool_name —" in lead["input_schema"]["properties"]["report"]["description"]
-    probe = edit_report_tool_def(LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES, briefs=("what_to_probe",))
-    described = probe["input_schema"]["properties"]["report"]["description"]
-    assert "# what_to_probe —" in described and "# proposed_tool_name —" not in described
     worker = write_report_tool_def(briefs=("tool_request",))["input_schema"]["properties"]["report"]["description"]
     assert "# proposed_tool_name —" in worker and "# target_domain —" not in worker
-    assert edit_report_tool_def(LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES)["description"] == (
-        edit_report_tool_def(LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES, briefs=(), specs=False)["description"])
+    assert edit_report_tool_def(ANALYST_REPORT_FIELDS, ANALYST_STATUS_VALUES)["description"] == (
+        edit_report_tool_def(ANALYST_REPORT_FIELDS, ANALYST_STATUS_VALUES, briefs=(), specs=False)["description"])
 
 
 def test_every_units_turn_end_locks_its_report(tmp_path):
@@ -294,7 +291,7 @@ def test_a_brief_is_filed_as_its_document_reads_it_back(tmp_path):
     """Review of C3: a value the brief document would change is refused at filing, by field; a
     mission named with spaces survives, and an unrelated edit changes nothing else."""
     from auto_research.agents.react import (
-        AUTHOR_CHAIN_TOOL, LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES, LeadCycle, ReadOnlyToolProvider,
+        AUTHOR_CHAIN_TOOL, ANALYST_REPORT_FIELDS, ANALYST_STATUS_VALUES, ReadOnlyToolProvider,
         ReportWorkspace,
     )
     from auto_research.schemas import AnalystReport
@@ -305,7 +302,7 @@ def test_a_brief_is_filed_as_its_document_reads_it_back(tmp_path):
     provider = with_report_tools(holder)
     provider.report_workspace = ReportWorkspace(
         report_path=tmp_path / "r.jsonl", report_model=AnalystReport, catalog={},
-        prose_fields=LEAD_REPORT_FIELDS, status_values=LEAD_STATUS_VALUES, briefs=cycle.briefs,
+        prose_fields=ANALYST_REPORT_FIELDS, status_values=ANALYST_STATUS_VALUES, briefs=cycle.briefs,
     )
     bad = {**_link(0), "proposed_checks": [{"kind": "diff: vs xspec", "description": "d"}],
            "expected_behavior": "f(x)\n# load the spectrum\nthen fit"}
@@ -357,7 +354,7 @@ def test_a_failed_links_brief_says_its_link_ended_and_the_result_keeps_what_ran(
     reply = _results(model, 5)[0]
     assert ("brief spec2 is locked (its link has ended, so no session reads it) and stands as it "
             "is") in reply and "Brief a further change as a new link with author_chain." in reply
-    assert [s.proposed_tool_name for s in outcome.decision.tool_specs] == ["tool_0", "tool_1"]
+    assert [b.value.proposed_tool_name for b in model.chains[-1].briefs.values()] == ["tool_0", "tool_1"]
     assert [r.status for r in outcome.authored] == ["committed", "failed"]
 
 
@@ -416,8 +413,8 @@ def _withdrawing_worker(withdraw: bool):
 @pytest.mark.parametrize("withdraw", [False, True], ids=["filed", "drafted then withdrawn"])
 def test_a_withdrawn_tool_request_is_handed_to_no_one(tmp_path, withdraw):
     """An empty write withdraws an open brief: the worker's turn files without it, the withdrawal is on
-    the ledger (so a resume restores no brief), and the lead is handed no tool request for it
-    (authoring itself is offered on every cycle of a run with a pipeline, row K5)."""
+    the ledger (so a resume restores no brief), and its parent, the lead, is handed no tool request for it
+    (``units.spawn``'s delivery; authoring itself is offered on every turn of a holder, row K5)."""
     from tests.invariants.drivers import open_run
 
     async def go():
@@ -431,7 +428,7 @@ def test_a_withdrawn_tool_request_is_handed_to_no_one(tmp_path, withdraw):
     assert list(worker.briefs) == ([] if withdraw else ["tool_request"])
     assert "author_chain" in lead.sent[0].tools
     opening = " ".join(str(m.content) for m in lead.sent[0].messages)
-    assert ('"tool_requests"' in opening) is not withdraw
+    assert ("filed its tool_request brief with its report" in opening) is not withdraw
     saved = [e["data"] for e in worker.events if e["event"].endswith(".report.saved")
              and e["data"]["target"] == "tool_request"]
     assert [bool(d.get("withdrawn")) for d in saved].count(True) == int(withdraw)
@@ -440,28 +437,6 @@ def test_a_withdrawn_tool_request_is_handed_to_no_one(tmp_path, withdraw):
 
     (drafts,) = [d for (actor, _), d in report_drafts(run.ledger_events()).items() if actor == worker.unit]
     assert ("tool_request" in drafts.versions) is not withdraw
-
-
-def test_a_brief_whose_route_is_not_taken_is_handed_to_no_one(tmp_path):
-    """A probe goes on only with rework, a follow-up only with a team assigned (``BriefType.route``)."""
-    from tests.invariants.drivers import CLAIM, brief_content, open_run, report_content
-
-    async def go():
-        async with open_run(tmp_path) as run:
-            reviewer = await run.turn("reviewer", [
-                ("write_report", {"content": report_content("reviewer", assign_to="human")}),
-                ("write_report", {"report": "follow_up", "content": brief_content("follow_up", "Search again.")}),
-                ("turn_end", {"summary": "filed"})])
-            worker = await run.turn("worker", run.file_script("worker"))
-            lead = await run.turn("lead", [
-                ("write_report", {"content": report_content("lead", claim=CLAIM)}),
-                ("write_report", {"report": "what_to_probe", "content": brief_content("what_to_probe", "Refit.")}),
-                ("turn_end", {"summary": "filed"})], handed=[worker])
-            return reviewer, lead
-
-    reviewer, lead = asyncio.run(go())
-    assert reviewer.filed and reviewer.report.assign_to == "human" and reviewer.briefs == {}
-    assert lead.filed and not lead.report.rework and lead.briefs == {}
 
 
 def test_a_brief_names_any_receipt_of_the_run_and_nothing_else(tmp_path):
@@ -478,30 +453,14 @@ def test_a_brief_names_any_receipt_of_the_run_and_nothing_else(tmp_path):
                       env_default=False).handle
     scope = ScopedLookup(store, own_source="analyst_worker_0")
     assert not scope.visible(peer), "outside the worker's citing scope"
-    for brief_id, text in (("follow_up", "Re-run on {{%s}}."), ("what_to_probe", "Refit {{%s}}.")):
-        ok = SimpleNamespace(briefs=filed(brief_id, text % peer, locked=False), receipts=scope, viewable=None)
-        bad = SimpleNamespace(briefs=filed(brief_id, text % "analyst_worker_9:r9", locked=False),
-                              receipts=scope, viewable=None)
-        assert turn_brief_problems(ok) == []
-        assert ["not a receipt of this run" in p for p in turn_brief_problems(bad)] == [True]
+    from auto_research.schemas import AnalystToolRequest
 
+    def request(handle: str) -> AnalystToolRequest:
+        return AnalystToolRequest(science_context=f"Refit {{{{{handle}}}}}.", expected_behavior="b",
+                                  proposed_tool_name="t", arguments=[], returns=[{"key": "y"}])
 
-def test_the_reviewer_is_handed_its_earlier_dispatches(tmp_path):
-    """A fresh reviewer session is handed each earlier report with the follow-up it handed on."""
-    import json
-
-    from auto_research.agents.react import TURN_END_TOOL, WRITE_REPORT_TOOL
-    from auto_research.schemas import ResearchRequest, ReviewerReport
-    from tests.test_agents import _reviewer
-
-    agent, fake = _reviewer(tmp_path, [
-        (WRITE_REPORT_TOOL, {"content": "# assign_to\nanalysts\n# rationale\nAdequate.\n"}),
-        (WRITE_REPORT_TOOL, {"report": "follow_up", "content": "# follow_up\nFit it.\n"}),
-        (TURN_END_TOOL, {"summary": "dispatched"}),
-    ])
-    earlier = [ReviewerReport(rationale="Search first.", assign_to="librarian")]
-    asyncio.run(agent.review(ResearchRequest(question="q"), previous=earlier,
-                             previous_follow_ups=["Find the lag papers."], budgets={"librarian": 1, "analysts": 1}))
-    payload = json.loads(fake.messages[1].content)
-    assert payload["your_earlier_reports"] == [
-        {"assign_to": "librarian", "rationale": "Search first.", "follow_up": "Find the lag papers."}]
+    ok = SimpleNamespace(briefs=filed("tool_request", request(peer), locked=False), receipts=scope, viewable=None)
+    bad = SimpleNamespace(briefs=filed("tool_request", request("analyst_worker_9:r9"), locked=False),
+                          receipts=scope, viewable=None)
+    assert turn_brief_problems(ok) == []
+    assert ["not a receipt of this run" in p for p in turn_brief_problems(bad)] == [True]

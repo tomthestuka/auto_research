@@ -249,7 +249,7 @@ def test_a_starting_unit_past_its_restart_intensity_is_refused_the_human_told_on
     reviewer_net.load([_spawn("echo"), _seen(answers, ("write_report", {"content": _human_report(CLAIM)})),
                        ("turn_end", {"summary": "filed"})])
     result = asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path, human, resume=True), timeout=300))
-    assert result.verdict.assign_to == "human" and not reviewer_net.errors and not child_net.sent
+    assert result.verdict.title and not reviewer_net.errors and not child_net.sent
     assert "spawn was refused: restart_intensity: 3 of your last 5" in answers[-1]
     later = _refusals(_ledger(tmp_path))
     assert len(later) == 2 and later[1]["delivered"] == "earlier" and human.restart() == []
@@ -289,7 +289,7 @@ def test_a_nested_parents_window_slides_and_its_idle_parent_is_woken_by_an_alert
     # The reviewer keeps a child working (``sleeper`` holds its model call), so its wait_for_reply waits
     # for mid's message rather than finding nothing outstanding.
     scripts = {"sleeper": [hold],
-               mid: [_spawn(coord, "reviewer", grant={"spawn": ["analyst_worker"]}), *filed_review,
+               mid: [_spawn(coord, "reviewer", grant={"spawn": ["analyst"]}), *filed_review,
                      mid_resumed, mid_resumed],
                coord: [_spawn("w1"), wait, _spawn("w2"), wait, _spawn("w3"), wait, _spawn("w4"), wait,
                        _spawn("w5"), wait, _spawn("w6"), hold],
@@ -311,7 +311,7 @@ def test_a_nested_parents_window_slides_and_its_idle_parent_is_woken_by_an_alert
     result = asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path, _Human(), resume=False),
                                           timeout=240))
 
-    assert result.verdict.assign_to == "human" and not reviewer_net.errors and not child_net.errors
+    assert result.verdict.title and not reviewer_net.errors and not child_net.errors
     assert not any(v for k, v in scripts.items() if k != mid), scripts
     rows = _ledger(tmp_path)
     assert [r["data"]["instance"] for r in rows if r["event"] == "spawn.task"] == [
@@ -365,7 +365,7 @@ def test_a_run_incident_in_a_childs_turn_is_not_counted(tmp_path, monkeypatch):
     child_net.load([_children({"alpha": _filed(), "bravo": _filed()})] * 4)
     result = asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path, _Human(), resume=True),
                                           timeout=300))
-    assert result.verdict.assign_to == "human" and not reviewer_net.errors and not child_net.script
+    assert result.verdict.title and not reviewer_net.errors and not child_net.script
     rows = _ledger(tmp_path)
     assert not _refusals(rows)
     assert [(r["data"]["instance"], r["data"]["turn"]) for r in rows if r["event"] == "spawn.report"] == [
@@ -397,7 +397,7 @@ def test_a_brief_no_turn_ran_is_not_counted(tmp_path, monkeypatch):
     child_net.load([_children({"charlie": _filed()})] * 2)
     result = asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path, _Human(), resume=True),
                                           timeout=300))
-    assert result.verdict.assign_to == "human" and not reviewer_net.errors and not child_net.script
+    assert result.verdict.title and not reviewer_net.errors and not child_net.script
     later = _ledger(tmp_path)[len(kept):]
     assert [(r["data"]["instance"], r["data"]["turn"]) for r in later if r["event"] == "spawn.report"] == [
         ("bravo", "not_run"), ("charlie", "filed")]
@@ -424,7 +424,7 @@ def test_a_rebrief_past_the_restart_intensity_is_refused_on_its_own_line(tmp_pat
     child_net.load([_bad_request()])
     result = asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path, human, resume=False), timeout=300))
 
-    assert result.verdict.assign_to == "human" and not reviewer_net.errors and not child_net.script
+    assert result.verdict.title and not reviewer_net.errors and not child_net.script
     rows = _ledger(tmp_path)
     assert ("rebrief was refused: restart_intensity: 1 of your last 1 child turns ended without a report "
             "(alpha brief/1)") in answers[-1]
@@ -467,7 +467,7 @@ def test_a_message_resume_keeps_the_window_a_new_brief_starts_it_afresh_and_a_wi
 
     filed_review = [("write_report", {"content": _human_report(CLAIM)}), ("turn_end", {"summary": "filed"})]
     scripts = {mid: [_spawn("w0"), wait, _spawn("w1"), wait, _spawn("w2"),
-                     seen("first", ("regrant", {"child": "w0", "grant": {"spawn": ["analyst_worker"]}})),
+                     seen("first", ("regrant", {"child": "w0", "grant": {"spawn": ["analyst"]}})),
                      seen("widen", ("regrant", {"child": "w0", "grant": {}})),
                      seen("narrow", filed_review[0]), filed_review[1],
                      # Resumed by its parent's message: the same piece of work.
@@ -498,11 +498,11 @@ def test_a_message_resume_keeps_the_window_a_new_brief_starts_it_afresh_and_a_wi
         pending[0:1] = [s for s in [next(steps, None)] if s is not None]
         return item
 
-    reviewer_net.load([_spawn(mid, "reviewer", grant={"spawn": ["analyst_worker"]}), *[reviewer] * 40])
+    reviewer_net.load([_spawn(mid, "reviewer", grant={"spawn": ["analyst"]}), *[reviewer] * 40])
     result = asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path, _Human(), resume=False),
                                           timeout=300))
 
-    assert result.verdict.assign_to == "human" and not reviewer_net.errors and not child_net.errors
+    assert result.verdict.title and not reviewer_net.errors and not child_net.errors
     assert not any(scripts.values()), scripts
     rows = _ledger(tmp_path)
     assert answers["first"].startswith("spawn was refused: restart_intensity: 1 of your last 5"), answers

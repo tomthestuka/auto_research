@@ -33,7 +33,7 @@ def _seeded(tmp_path, monkeypatch):
     from auto_research.units.seats import add_seat
 
     monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
-    worker = definition_of("analyst_worker")
+    worker = definition_of("analyst")
     return worker, add_seat("rg", "kid", worker)
 
 
@@ -59,12 +59,12 @@ def test_only_a_parent_regrants_its_child_within_its_own_grant():
     run = Run(max_agents=20, max_depth=5, scope=RunScope(
         read=frozenset({"run", "papers", "toolkits", "runs", "software"}), write=frozenset({"own"}), network=True,
         environments=frozenset({"ar-analysis"})))
-    parent = definition_of("reviewer").model_copy(update={"grant": Grant(spawn=("analyst_worker",))})
+    parent = definition_of("reviewer").model_copy(update={"grant": Grant(spawn=("analyst",))})
     run.start(parent, instance="reviewer")
-    child = definition_of("analyst_worker").model_copy(update={"grant": Grant()})
+    child = definition_of("analyst").model_copy(update={"grant": Grant()})
     run.spawn("reviewer", child, call="c1", name="kid")
-    within = child.model_copy(update={"grant": Grant(spawn=("analyst_worker",))})
-    assert run.regrant("reviewer", "kid", within).definition.grant.spawn == ("analyst_worker",)
+    within = child.model_copy(update={"grant": Grant(spawn=("analyst",))})
+    assert run.regrant("reviewer", "kid", within).definition.grant.spawn == ("analyst",)
     before = run.instances["kid"]
     with pytest.raises(SpawnRefused, match="grant.spawn names reviewer, which reviewer's grant does not"):
         run.regrant("reviewer", "kid", child.model_copy(update={"grant": Grant(spawn=("reviewer",))}))
@@ -79,16 +79,16 @@ def test_the_tools_a_narrowed_grant_withdraws():
 
     full = Grant(spawn=("reviewer",), author_tools=("research_toolkit",))
     assert withdrawn_names(full, Grant()) == ["spawn", "regrant", "rebrief", "author_chain"]
-    assert withdrawn_names(full, Grant(spawn=("analyst_worker",))) == ["author_chain"]
+    assert withdrawn_names(full, Grant(spawn=("analyst",))) == ["author_chain"]
     assert withdrawn_names(Grant(), full) == []
 
 
 def test_the_regrant_tool_offers_a_grant_from_the_parents_own():
     from auto_research.agents.react import regrant_tool_def
 
-    definition = regrant_tool_def(["analyst_worker"], ("research_toolkit",))
+    definition = regrant_tool_def(["analyst"], ("research_toolkit",))
     grant = definition["input_schema"]["properties"]["grant"]["properties"]
-    assert grant["spawn"]["items"]["enum"] == ["analyst_worker"]
+    assert grant["spawn"]["items"]["enum"] == ["analyst"]
     assert grant["author_tools"]["items"]["enum"] == ["research_toolkit"]
     assert definition["input_schema"]["required"] == ["child", "grant"]
 
@@ -167,18 +167,17 @@ def test_a_grant_withdrawn_while_a_link_is_open_applies_at_the_childs_next_turn(
         return "wait_for_reply", {"timeout_s": 240}
 
     reviewer_net.load([
-        ("spawn", {"definition": "analyst_worker", "name": "kid", "brief": f"Add the tool {NEW_TOOL} to the toolkit.",
+        ("spawn", {"definition": "analyst", "name": "kid", "brief": f"Add the tool {NEW_TOOL} to the toolkit.",
                    "grant": {"author_tools": [TOOLKIT_NAME]}}),
         regrant_when_open, wait_after,
         lambda sent: ("ask", {"to": seen["child"], "brief": "# question\nIs the tool committed?\n# wanted\n"
                                                            "Yes or no, with where it is.\n"}),
         ("wait_for_reply", {"timeout_s": 240}),
-        ("write_report", {"content": report_content("reviewer", assign_to="human",
-                                                    claim="A child added a band-totals tool.")}),
+        ("write_report", {"content": report_content("reviewer", claim="A child added a band-totals tool.")}),
         ("turn_end", {"summary": "filed"}),
     ])
-    seats = {"analyst_lead": {"grant": {"spawn": ["analyst_worker"], "author_tools": []}},
-             "reviewer": {"grant": {"spawn": ["analyst_worker"], "author_tools": [TOOLKIT_NAME]}}}
+    seats = {"analyst_lead": {"grant": {"spawn": ["analyst"], "author_tools": []}},
+             "reviewer": {"grant": {"spawn": ["analyst"], "author_tools": [TOOLKIT_NAME]}}}
 
     asyncio.run(asyncio.wait_for(_launch_holder(reviewer_net, run_id, tmp_path, seats), timeout=400))
 
@@ -235,12 +234,12 @@ def test_a_widened_grant_is_declared_in_the_childs_next_turn_a_text_resumes(tmp_
         return "regrant", {"child": seen["child"], "grant": {"spawn": ["librarian_io"]}}
 
     reviewer_net.load([
-        ("spawn", {"definition": "analyst_worker", "name": "kid", "brief": "Say what the product holds."}),
+        ("spawn", {"definition": "analyst", "name": "kid", "brief": "Say what the product holds."}),
         ("wait_for_reply", {"timeout_s": 240}),
         regrant,
         lambda sent: ("message", {"to": seen["child"], "text": "You may now spawn a librarian."}),
         ("wait_for_reply", {"timeout_s": 240}),
-        ("write_report", {"content": report_content("reviewer", assign_to="human", claim="The child was regranted.")}),
+        ("write_report", {"content": report_content("reviewer", claim="The child was regranted.")}),
         ("turn_end", {"summary": "filed"}),
     ])
 
@@ -279,7 +278,7 @@ def test_a_narrowed_grant_stays_declared_in_a_kept_turn_and_is_refused_by_its_pa
         return "regrant", {"child": seen["child"], "grant": {}}
 
     reviewer_net.load([
-        ("spawn", {"definition": "analyst_worker", "name": "kid", "brief": "Say what the product holds.",
+        ("spawn", {"definition": "analyst", "name": "kid", "brief": "Say what the product holds.",
                    "grant": {"spawn": ["librarian_io"]}}),
         ("wait_for_reply", {"timeout_s": 240}),
         regrant,
@@ -287,7 +286,7 @@ def test_a_narrowed_grant_stays_declared_in_a_kept_turn_and_is_refused_by_its_pa
         lambda sent: ("regrant", {"child": seen["child"], "grant": {}}),
         lambda sent: ("message", {"to": seen["child"], "text": "Please find one paper."}),
         ("wait_for_reply", {"timeout_s": 240}),
-        ("write_report", {"content": report_content("reviewer", assign_to="human", claim="The child was told.")}),
+        ("write_report", {"content": report_content("reviewer", claim="The child was told.")}),
         ("turn_end", {"summary": "filed"}),
     ])
 
@@ -305,7 +304,7 @@ def test_a_narrowed_grant_stays_declared_in_a_kept_turn_and_is_refused_by_its_pa
 # ── quick: the refusals, through the spawn registry's own entry ──────────────────────────────────
 
 
-def _registry(tmp_path, monkeypatch, parent_grant, child_definition="analyst_worker", child_grant=None):
+def _registry(tmp_path, monkeypatch, parent_grant, child_definition="analyst", child_grant=None):
     """A spawn registry with ``reviewer`` (granted ``parent_grant``) and its child ``kid`` of
     ``child_definition`` (holding ``child_grant``, default none), its seat file written as a spawn writes
     it; the child unit stands in for the wired one (its seat and withdrawn tools are what a regrant reads)."""
@@ -346,8 +345,8 @@ def _registry(tmp_path, monkeypatch, parent_grant, child_definition="analyst_wor
 def test_a_regrant_is_refused_and_changes_nothing(case, says, tmp_path, monkeypatch):
     from auto_research.schemas.unit import Grant
 
-    parent_grant = Grant(spawn=("analyst_worker", "librarian_io"), author_tools=("research_toolkit",))
-    definition = "librarian_io" if case == "cannot-work" else "analyst_worker"
+    parent_grant = Grant(spawn=("analyst", "librarian_io"), author_tools=("research_toolkit",))
+    definition = "librarian_io" if case == "cannot-work" else "analyst"
     spawner, seat = _registry(tmp_path, monkeypatch, parent_grant, definition)
     parent, child, grant = "reviewer", "kid", {"spawn": ["librarian_io"]}
     if case == "not-a-child":
@@ -375,7 +374,7 @@ def test_an_accepted_regrant_waits_for_the_childs_turn_start(tmp_path, monkeypat
     turn start (``Unit._take_regrant``), never at the regrant."""
     from auto_research.schemas.unit import Grant
 
-    spawner, seat = _registry(tmp_path, monkeypatch, Grant(spawn=("analyst_worker", "librarian_io")),
+    spawner, seat = _registry(tmp_path, monkeypatch, Grant(spawn=("analyst", "librarian_io")),
                               child_grant=Grant(spawn=("librarian_io",)))
     from auto_research.sandbox.workspace import ledger_dir, run_dir
 
@@ -424,7 +423,7 @@ def test_a_regranted_child_resumes_with_its_latest_grant_and_its_withdrawn_tools
     from auto_research.hitl.commands import dispatch_command
     from auto_research.run_control import UserInterruptionError
     from tests.invariants.drivers import CLAIM, report_content
-    from tests.test_orch_resume import _Connector
+    from tests.test_spawn import _DoneConnector as _Connector
     from tests.test_spawn import _human_report, _ledger, _research_run
     from tests.test_spawn_resume import _fresh_nets, _launch
 
@@ -441,7 +440,7 @@ def test_a_regranted_child_resumes_with_its_latest_grant_and_its_withdrawn_tools
         return "regrant", {"child": seen["child"], "grant": {}}
 
     reviewer_net.load([
-        ("spawn", {"definition": "analyst_worker", "name": "kid", "brief": "Say what the product holds.",
+        ("spawn", {"definition": "analyst", "name": "kid", "brief": "Say what the product holds.",
                    "grant": {"spawn": ["librarian_io"]}}),
         ("wait_for_reply", {"timeout_s": 120}),
         regrant, stop_and_hold,

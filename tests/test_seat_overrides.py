@@ -34,20 +34,20 @@ from tests.seats import (
 
 
 def test_one_role_one_member():
-    parsed = parse_seats("analyst_lead=openai:gpt-5.6-terra")
-    assert list(parsed) == ["analyst_lead"]
-    (member,) = parsed["analyst_lead"]
+    parsed = parse_seats("librarian_io=openai:gpt-5.6-terra")
+    assert list(parsed) == ["librarian_io"]
+    (member,) = parsed["librarian_io"]
     assert (member.provider, member.model) == ("openai", "gpt-5.6-terra")
 
 
 def test_several_roles_and_a_two_member_group():
     parsed = parse_seats(
         "reviewer=dashscope:qwen3.8-max,"
-        "analyst_worker=anthropic:claude-sonnet-5|dashscope:qwen3.7-plus"
+        "analyst=anthropic:claude-sonnet-5|dashscope:qwen3.7-plus"
     )
-    assert set(parsed) == {"reviewer", "analyst_worker"}
-    assert [m.model for m in parsed["analyst_worker"]] == ["claude-sonnet-5", "qwen3.7-plus"]
-    assert [m.provider for m in parsed["analyst_worker"]] == ["anthropic", "dashscope"]
+    assert set(parsed) == {"reviewer", "analyst"}
+    assert [m.model for m in parsed["analyst"]] == ["claude-sonnet-5", "qwen3.7-plus"]
+    assert [m.provider for m in parsed["analyst"]] == ["anthropic", "dashscope"]
 
 
 def test_a_member_is_written_without_capability_flags():
@@ -58,9 +58,9 @@ def test_a_member_is_written_without_capability_flags():
 
 
 def test_whitespace_around_a_clause_is_ignored():
-    parsed = parse_seats(" analyst_lead = openai : gpt-5.6-terra , reviewer=anthropic:claude-fable-5 ")
-    assert set(parsed) == {"analyst_lead", "reviewer"}
-    assert parsed["analyst_lead"][0].model == "gpt-5.6-terra"
+    parsed = parse_seats(" librarian_io = openai : gpt-5.6-terra , reviewer=anthropic:claude-fable-5 ")
+    assert set(parsed) == {"librarian_io", "reviewer"}
+    assert parsed["librarian_io"][0].model == "gpt-5.6-terra"
 
 
 @pytest.mark.parametrize(
@@ -68,14 +68,14 @@ def test_whitespace_around_a_clause_is_ignored():
     [
         "",
         "   ",
-        "analyst_lead",
-        "analyst_lead=",
+        "librarian_io",
+        "librarian_io=",
         "=openai:gpt-5.6-terra",
-        "analyst_lead=openai",
-        "analyst_lead=:gpt-5.6-terra",
-        "analyst_lead=openai:",
-        "analyst_lead=openai:gpt-5.6-terra|",
-        "analyst_lead=openai:gpt-5.6-terra!notaflag",
+        "librarian_io=openai",
+        "librarian_io=:gpt-5.6-terra",
+        "librarian_io=openai:",
+        "librarian_io=openai:gpt-5.6-terra|",
+        "librarian_io=openai:gpt-5.6-terra!notaflag",
     ],
 )
 def test_a_malformed_spec_raises_rather_than_silently_seating_nobody(spec):
@@ -89,12 +89,12 @@ def test_a_malformed_spec_raises_rather_than_silently_seating_nobody(spec):
 
 def test_untouched_roles_survive_and_required_roles_stay_satisfied():
     source = yaml.safe_load((repo_config_dir() / "models.yaml").read_text(encoding="utf-8"))
-    built = models_config(parse_seats("analyst_lead=openai:gpt-5.6-terra"), source)
+    built = models_config(parse_seats("librarian_io=openai:gpt-5.6-terra"), source)
 
     assert set(built["roles"]) == set(source["roles"]), "an override changed which roles exist"
     assert REQUIRED_ROLES <= set(built["roles"])
-    assert built["roles"]["analyst_lead"]["members"][0]["model"] == "gpt-5.6-terra"
-    for role in set(source["roles"]) - {"analyst_lead"}:
+    assert built["roles"]["librarian_io"]["members"][0]["model"] == "gpt-5.6-terra"
+    for role in set(source["roles"]) - {"librarian_io"}:
         assert built["roles"][role] == source["roles"][role], f"{role} was not left alone"
 
 
@@ -120,11 +120,11 @@ def test_a_member_carries_the_campaigns_pinned_parameters(tmp_path):
     """A probe must send the batch's request, so effort is pinned rather than vendor-defaulted."""
     directory = write_config_dir(
         tmp_path / "cfg",
-        parse_seats("analyst_lead=openai:gpt-5.6-terra,reviewer=anthropic:claude-fable-5"),
+        parse_seats("librarian_io=openai:gpt-5.6-terra,reviewer=anthropic:claude-fable-5"),
     )
     written = yaml.safe_load((directory / "models.yaml").read_text(encoding="utf-8"))
 
-    lead = written["roles"]["analyst_lead"]["members"][0]
+    lead = written["roles"]["librarian_io"]["members"][0]
     assert lead["parameters"] == pinned_parameters("openai")
     assert lead["parameters"]["reasoning"]["effort"] == "high"
 
@@ -160,19 +160,19 @@ def test_coder_harness_fields_reach_the_member():
 
 
 def test_inside_the_block_a_reader_resolves_the_override_and_outside_it_does_not():
-    before = load_registry().resolve("analyst_lead").handles[0].config.model
+    before = load_registry().resolve("librarian_io").handles[0].config.model
 
-    with seated(analyst_lead=seat("openai", "gpt-5.6-terra")) as directory:
+    with seated(librarian_io=seat("openai", "gpt-5.6-terra")) as directory:
         assert config_dir() == directory
         assert models_yaml() == directory / "models.yaml"
-        handle = load_registry().resolve("analyst_lead").handles[0]
+        handle = load_registry().resolve("librarian_io").handles[0]
         assert handle.config.model == "gpt-5.6-terra"
         assert handle.config.provider == "openai"
         # The role layer is still in front of it: a resolved handle carries its role and provider
         # adapter, not just a model string.
-        assert handle.role == "analyst_lead"
+        assert handle.role == "librarian_io"
 
-    assert load_registry().resolve("analyst_lead").handles[0].config.model == before
+    assert load_registry().resolve("librarian_io").handles[0].config.model == before
 
 
 def test_the_previous_configuration_pointer_is_restored_either_way(tmp_path):
@@ -209,18 +209,18 @@ def test_a_configured_seat_reads_the_member_through_the_configuration_pointer():
     """Inside an override it returns the overriding member, settings and prices included."""
     second = seat("dashscope", "qwen3.7-plus", parameters={"reasoning": {"effort": "low"}},
                   priceMTk={"input": 0.4, "output": 1.2})
-    with seated(analyst_worker=[seat("anthropic", "claude-sonnet-5"), second]):
-        got = configured_seat("analyst_worker", 1)
+    with seated(analyst=[seat("anthropic", "claude-sonnet-5"), second]):
+        got = configured_seat("analyst", 1)
     assert (got.provider, got.model, got.parameters, got.priceMTk) == (
         "dashscope", "qwen3.7-plus", {"reasoning": {"effort": "low"}}, {"input": 0.4, "output": 1.2})
 
 
 def test_a_configured_seat_seats_another_role_as_the_registry_resolves_its_own():
     """The cells' path: the lead seated on the configured worker tier resolves to that member."""
-    worker = load_registry().resolve("analyst_worker").handles[0].config
-    with seated(analyst_lead=configured_seat("analyst_worker")):
-        lead = load_registry().resolve("analyst_lead").handles[0]
-    assert lead.role == "analyst_lead"
+    worker = load_registry().resolve("analyst").handles[0].config
+    with seated(librarian_io=configured_seat("analyst")):
+        lead = load_registry().resolve("librarian_io").handles[0]
+    assert lead.role == "librarian_io"
     assert (lead.config.provider, lead.config.model, lead.config.parameters) == (
         worker.provider, worker.model, worker.parameters)
     assert lead.config.priceMTk == worker.priceMTk
@@ -240,35 +240,35 @@ def test_a_configured_seat_of_an_unconfigured_role_raises():
 
 def test_a_configured_seat_carries_context_tokens_and_refuses_a_field_it_cannot_carry(tmp_path):
     source = yaml.safe_load(models_yaml().read_text(encoding="utf-8"))
-    source["roles"]["analyst_worker"]["members"][0]["context_tokens"] = 70000
+    source["roles"]["analyst"]["members"][0]["context_tokens"] = 70000
     write_config_dir(tmp_path / "ok", {})
     (tmp_path / "ok" / "models.yaml").write_text(yaml.safe_dump(source), encoding="utf-8")
     os.environ[CONFIG_DIR_ENV] = str(tmp_path / "ok")
     try:
-        got = configured_seat("analyst_worker")
+        got = configured_seat("analyst")
         assert got.context_tokens == 70000 and got.member()["context_tokens"] == 70000
-        with seated(analyst_lead=got):
-            assert load_registry().resolve("analyst_lead").handles[0].config.context_tokens == 70000
-        source["roles"]["analyst_worker"]["members"][0]["unheard_of"] = 1
+        with seated(librarian_io=got):
+            assert load_registry().resolve("librarian_io").handles[0].config.context_tokens == 70000
+        source["roles"]["analyst"]["members"][0]["unheard_of"] = 1
         (tmp_path / "ok" / "models.yaml").write_text(yaml.safe_dump(source), encoding="utf-8")
         with pytest.raises(ValueError, match="unheard_of"):
-            configured_seat("analyst_worker")
+            configured_seat("analyst")
     finally:
         os.environ.pop(CONFIG_DIR_ENV, None)
 
 
 def test_nested_overrides_compose_with_the_configuration_in_force():
     """An inner block replaces only the roles it names: a session's (or outer block's) seats stay."""
-    lead = load_registry().resolve("analyst_lead").handles[0].config.model
+    lead = load_registry().resolve("librarian_io").handles[0].config.model
     reviewer = load_registry().resolve("reviewer").handles[0].config.model
-    with seated(analyst_worker=seat("openai", "gpt-5.6-terra")):
-        with seated(reviewer=configured_seat("analyst_worker")):
+    with seated(analyst=seat("openai", "gpt-5.6-terra")):
+        with seated(reviewer=configured_seat("analyst")):
             registry = load_registry()
             assert registry.resolve("reviewer").handles[0].config.model == "gpt-5.6-terra"
-            assert registry.resolve("analyst_worker").handles[0].config.model == "gpt-5.6-terra"
-            assert registry.resolve("analyst_lead").handles[0].config.model == lead
+            assert registry.resolve("analyst").handles[0].config.model == "gpt-5.6-terra"
+            assert registry.resolve("librarian_io").handles[0].config.model == lead
         assert load_registry().resolve("reviewer").handles[0].config.model == reviewer
-        assert load_registry().resolve("analyst_worker").handles[0].config.model == "gpt-5.6-terra"
+        assert load_registry().resolve("analyst").handles[0].config.model == "gpt-5.6-terra"
 
 
 def test_an_environment_seat_is_parsed_strictly(monkeypatch):
@@ -284,8 +284,8 @@ def test_an_environment_seat_is_parsed_strictly(monkeypatch):
 
 
 def test_a_role_name_that_is_not_an_identifier_goes_through_the_mapping_form():
-    with seated({"analyst_lead": seat("openai", "gpt-5.6-terra")}):
-        assert load_registry().resolve("analyst_lead").handles[0].config.model == "gpt-5.6-terra"
+    with seated({"librarian_io": seat("openai", "gpt-5.6-terra")}):
+        assert load_registry().resolve("librarian_io").handles[0].config.model == "gpt-5.6-terra"
 
 
 def test_seated_refuses_an_empty_override():
@@ -295,9 +295,9 @@ def test_seated_refuses_an_empty_override():
 
 
 def test_a_two_member_group_resolves_as_two_handles():
-    workers = parse_seats("analyst_worker=anthropic:claude-sonnet-5|dashscope:qwen3.7-plus")
+    workers = parse_seats("analyst=anthropic:claude-sonnet-5|dashscope:qwen3.7-plus")
     with seated(workers):
-        handles = load_registry().resolve("analyst_worker").handles
+        handles = load_registry().resolve("analyst").handles
         assert [h.config.model for h in handles] == ["claude-sonnet-5", "qwen3.7-plus"]
         assert len({h.config.provider for h in handles}) == 2, "the pair must stay decorrelated"
 

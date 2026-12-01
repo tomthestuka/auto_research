@@ -1,7 +1,7 @@
 """A role's wiring has ONE definition, and a probe must use it rather than rebuild it.
 
 **The defect this exists to prevent, measured 2026-09-08.** The seat probe's worker cell built an
-`AnalystWorkerAgent` by hand and attached no sandbox and no registry. `analyze()` runs its inner
+`AnalystAgent` by hand and attached no sandbox and no registry. `analyze()` runs its inner
 ReAct tool loop only when both are present and otherwise falls back to a plain structured call, so
 that cell drove a worker that could not call a tool — and the failure it produced was
 *unattributable*: a model that will not drive a loop and a model that was never given one look
@@ -19,6 +19,8 @@ prove there is only one place that decides what correct is.
 """
 
 from __future__ import annotations
+
+from tests.seats import coordinator_definition
 
 import ast
 from pathlib import Path
@@ -61,7 +63,7 @@ def test_run_research_wires_its_seats_through_the_run_path_functions(tmp_path, m
     import asyncio
 
     from auto_research import run_research
-    from auto_research.agents import AnalystWorkerAgent
+    from auto_research.agents import AnalystAgent
     from auto_research.graph import runtime
     from auto_research.schemas import ResearchRequest
     from auto_research.units import wiring
@@ -87,18 +89,18 @@ def test_run_research_wires_its_seats_through_the_run_path_functions(tmp_path, m
     for name in FACTORIES:
         spy(wiring, name)
     wired: dict = {}
-    real_wire, real_build = runtime.wire_seats, runtime.build_graph
+    real_wire, real_router = runtime.wire_seats, runtime.Router
 
     async def wire(seats, **kwargs):
         wired["seats"] = await real_wire(seats, **kwargs)
         return wired["seats"]
 
-    def build(**kwargs):
-        wired["graph"] = kwargs
-        return real_build(**kwargs)
+    def router(**kwargs):
+        wired["router"] = kwargs
+        return real_router(**kwargs)
 
     monkeypatch.setattr(runtime, "wire_seats", wire)
-    monkeypatch.setattr(runtime, "build_graph", build)
+    monkeypatch.setattr(runtime, "Router", router)
 
     class _Model:
         provider, model = "openai", "stand-in"
@@ -106,35 +108,37 @@ def test_run_research_wires_its_seats_through_the_run_path_functions(tmp_path, m
     class Reviewer:
         last_receipts: dict = {}
 
-        async def review(self, request, **_):
+        async def route_turn(self, request, **_):
             wired["reviewed_by"] = self
             raise _Ended
 
     class Never:
         last_receipts: dict = {}
 
-        async def run(self, workers, lead, task, *, step=None, credits=None):
-            raise AssertionError("never routed to")
+        async def run_brief(self, brief, **_):
+            raise AssertionError("never briefed")
 
     async def no_start(self):  # the REPL is outside this test; its wiring is what is checked
         return None
 
     monkeypatch.setattr("auto_research.sandbox.persistent.PersistentSandbox.start", no_start)
+    from tests.seats import stand_in, worker_topology
+
+    stand_in(monkeypatch, reviewer=Reviewer(), librarian_io=Never(), analyst_lead=no_call_lead(),
+             analyst_worker_0=AnalystAgent(model=_Model(), prompt="w"))
     with pytest.raises(_Ended):
         asyncio.run(asyncio.wait_for(run_research(
-            ResearchRequest(question="q"), reviewer=Reviewer(), io_agent=Never(), lead=no_call_lead(),
-            workers=[AnalystWorkerAgent(model=_Model(), prompt="w")], consensus=Never(),
-            max_iterations=1, monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[],
+            ResearchRequest(question="q"), topology=worker_topology(1, keep_models=True),
+            monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[],
         ), timeout=60))
 
     assert {name: calls.get(name, 0) for name in RUN_PATH_CALLS} == dict.fromkeys(RUN_PATH_CALLS, 1)
     assert calls.get("wire_unit", 0) == 4  # the reviewer, the librarian, the lead, the worker
     assert calls.get("readonly_tools_for", 0) == 1  # the lead's (the reviewer is a fake)
     assert calls.get("_wire_execution", 0) == 1  # the worker's
-    seats, graph = wired["seats"], wired["graph"]
-    assert wired["reviewed_by"] is seats.reviewer is graph["reviewer"]
-    assert (graph["io_agent"], graph["lead"], list(graph["workers"]), graph["registry"]) == (
-        seats.io_agent, seats.lead, seats.workers, seats.registry)
+    seats, router = wired["seats"], wired["router"]
+    # The router runs the seats wire_seats filled: its root the topology's root.
+    assert wired["reviewed_by"] is seats.root is seats.units["reviewer"] is router["root"]
 
 
 def _tree(path: Path) -> ast.Module:
@@ -232,7 +236,7 @@ def test_the_lead_and_reviewer_loops_differ_the_way_production_says():
     login = {"db": Credentials(store="db", unit="analyst_lead", run="r", role_class="reader",
                                principal="ar_r_analyst_lead_0", access_key_id="k", secret_access_key="s",
                                pg_password="p")}
-    lead = readonly_tools_for(definition_of("analyst_lead"), roots=[REPO], catalog=login)
+    lead = readonly_tools_for(coordinator_definition(), roots=[REPO], catalog=login)
     reviewer = readonly_tools_for(definition_of("reviewer"), roots=[REPO], catalog=login)
     lead_tools = {definition["name"] for definition in lead.tool_definitions()}
     reviewer_tools = {definition["name"] for definition in reviewer.tool_definitions()}
@@ -428,7 +432,7 @@ def test_wire_unit_builds_one_shell_per_executing_unit_over_its_reach(tmp_path, 
     import sys
 
     from auto_research import toolkit_contract
-    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.agents.roles import AnalystAgent
     from auto_research.sandbox import jail
     from auto_research.sandbox.envs import Environment
     from auto_research.sandbox.mcp_client import MCPToolClient
@@ -450,8 +454,8 @@ def test_wire_unit_builds_one_shell_per_executing_unit_over_its_reach(tmp_path, 
     toolkit_contract.bind(orch)  # unbound after the test (tests/conftest.py)
     settings = SandboxSettings(environment=Environment(name="host", prefix=Path(sys.prefix), activate=ini),
                                probe="probe-command")
-    seats = [AnalystWorkerAgent(model=_NoModel(), prompt="p"), object(),
-             AnalystWorkerAgent(model=_NoModel(), prompt="p")]
+    seats = [AnalystAgent(model=_NoModel(), prompt="p"), object(),
+             AnalystAgent(model=_NoModel(), prompt="p")]
     stale = unit_tmp("r1", "analyst_worker_0") / "stale"
     stale.write_text("x")
     run = RunContext(run_id="r1", orch=orch, sandbox_settings=settings)
@@ -527,9 +531,9 @@ def test_run_research_keys_the_reviewer_only_through_its_seam():
 
 
 def test_a_reviewer_turn_keeps_the_scope_it_admitted(tmp_path, monkeypatch):
-    """`ReviewerAgent.review` derives what it admits once (`reviewer_admitted_receipts`) and keeps it
-    as `admitted_receipts`: the request's receipt, the literature's, what the analysis report cites,
-    its figures' receipts and the human's files. Kept even when the turn's model call fails, since the
+    """`ReviewerAgent.route_turn` derives what it admits once and keeps it as `admitted_receipts`: the
+    request's receipt, the human's files, and what its children's reports cite (admitted as each is
+    shown, ``Unit.admit_received``; step 6a row S). Kept even when the turn's model call fails, since the
     scope is set before the loop; a check outside the turn reads it and mints nothing."""
     import asyncio
 
@@ -550,28 +554,25 @@ def test_a_reviewer_turn_keeps_the_scope_it_admitted(tmp_path, monkeypatch):
     png.write_bytes(b"\x89PNG\r\n\x1a\nfigure")
     figure = store.mint(source="analyst_lead", kind="figure", produced_by="research_toolkit.t.plot", path=png,
                         caption="PD", mime_type="image/png")
-    report = AnalystReport(summary=f"The fit gives {{{{{result.handle}#/pd}}}}.",
-                           figures=[FigureRef(path=png, caption="PD", mime_type="image/png",
-                                              produced_by="t.plot", sha256=figure.sha256,
-                                              created_at="2026-11-09T00:00:00Z")])
     request = ResearchRequest(question="What is the polarization degree?")
+    reviewer.admit_received([result.handle, figure.handle])  # a child's delivered report cites them
 
     with pytest.raises(ModelCallFailed):
-        asyncio.run(reviewer.review(request, arrived="analysts", literature_receipts={"lib:p1": None},
-                                    report=report, human_files=["input:h9"]))
+        asyncio.run(reviewer.route_turn(request, files=("input:h9",)))
     (minted,) = [r for r in store.receipts(source="input") if r.produced_by == "research_request"]
-    assert reviewer.admitted_receipts == [minted.handle, "lib:p1", result.handle, figure.handle, "input:h9"]
+    assert reviewer.admitted_receipts == [minted.handle, "input:h9", result.handle, figure.handle]
 
 
-def test_reviewer_review_builds_its_scope_from_the_admitted_receipts():
-    """One definition: `ReviewerAgent.review` derives its scope with `reviewer_admitted_receipts`."""
+def test_reviewer_route_turn_builds_its_scope_once():
+    """One definition: `ReviewerAgent.route_turn` derives the request's receipt once and widens its scope
+    by its children's citations through the unit's one mechanism (`Unit.citable`)."""
     roles = REPO / "src" / "auto_research" / "agents" / "roles.py"
     tree = _tree(roles)
-    review = next(n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == "review"
-                  and any(isinstance(p, ast.ClassDef) and p.name == "ReviewerAgent" and n in p.body
-                          for p in ast.walk(tree)))
-    assert len(_calls_to(review, ("reviewer_admitted_receipts",))) == 1, "ReviewerAgent.review derives its scope inline"
-    assert len(_calls_to(review, ("_request_receipt",))) == 1  # the request's receipt is derived once
+    turn = next(n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == "route_turn"
+                and any(isinstance(p, ast.ClassDef) and p.name == "ReviewerAgent" and n in p.body
+                        for p in ast.walk(tree)))
+    assert len(_calls_to(turn, ("_request_receipt",))) == 1  # the request's receipt is derived once
+    assert len(_calls_to(turn, ("citable",))) == 1
 
 
 def _hand_built_admitted(tree: ast.AST) -> list[int]:

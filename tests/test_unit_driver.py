@@ -55,7 +55,7 @@ def test_a_seat_runs_on_its_members_runtime(tmp_path, monkeypatch):
     from auto_research.units import runtime as units_runtime
 
     async def go():
-        async with open_run(tmp_path) as run:
+        async with open_run(tmp_path, pipeline=True) as run:  # the lead holding the coding pipeline
             worker, lead = run.seats["worker"], run.seats["lead"]
             assert runtime_name(worker) == "auto_research" and isinstance(worker.driver, LoopDriver)
 
@@ -74,7 +74,7 @@ def test_a_seat_runs_on_its_members_runtime(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("role,match", [("reviewer", "no unit runtime serves"),
-                                        ("analyst_lead", "coding pipeline"),
+                                        ("analyst", "no unit runtime serves"),
                                         ("analyst_colead", "is no unit")])
 def test_launch_refuses_a_runtime_a_role_cannot_run_on(role, match, monkeypatch):
     from auto_research.sandbox.coder.harness import check_coder_harness_supported
@@ -243,7 +243,7 @@ class _Prompt(ScriptedRuntime):
         self.asked += 1
         return await super()._model(conversation, definitions)
 
-    async def steer(self, text: str) -> str | None:
+    async def steer(self, text: str, *, figures=()) -> str | None:
         await asyncio.sleep(0.01)  # a steer is a request to the runtime: the driver waits on it
         return await super().steer(text)
 
@@ -367,9 +367,10 @@ def test_stop_ends_a_session_turn_with_no_end_record(tmp_path):
     assert session.interrupts == 1 and session.closed
     kinds = [e["event"] if e["event"].startswith("unit.turn.") else e["event"].rsplit(".", 1)[-1]
              for e in events]
-    # The turn opened and was cut by the stop before its first request returned: nothing else, and
-    # no driver end either (a cancelled turn is unfinished, step 5 R2d).
-    assert kinds == ["unit.turn.start", "turn_start"], kinds
+    # The brief its parent handed it (``spawn.task``, step 6a row S), then the turn opened and was cut
+    # by the stop before its first request returned: nothing else, and no driver end either (a
+    # cancelled turn is unfinished, step 5 R2d).
+    assert kinds == ["task", "unit.turn.start", "turn_start"], kinds
 
 
 # ── the session's lifecycle (DR3 review) ───────────────────────────────────────────────────
@@ -458,7 +459,8 @@ def test_a_pointer_into_a_closed_session_is_delivered_in_full_to_the_next(tmp_pa
 def test_a_session_whose_start_fails_is_the_units_recorded_fault_with_its_parent_told(tmp_path):
     """DR3 re-review F1: the session starts inside the turn's fault routing, so a runtime that fails
     to start (its CLI died) is the worker's ``HarnessFault``, recorded (``harness_fault``,
-    ``no_report``) with the lead told, and the started session is closed."""
+    ``no_report``) with the lead told (by the spawn registry's delivery of its brief's outcome, once:
+    step 6a row S), and the started session is closed."""
     from auto_research.harness.loop import HarnessFault
     from tests.runtimes import ScriptedRuntime
 
@@ -478,9 +480,10 @@ def test_a_session_whose_start_fails_is_the_units_recorded_fault_with_its_parent
 
     failed, (started,), notices, left = asyncio.run(go())
     assert isinstance(failed.error, HarnessFault) and isinstance(failed.error.cause, OSError)
-    assert failed.error.told == "analyst_lead"
+    assert failed.error.told is None  # the guard leaves a spawned unit's fresh turn to its spawner
     kinds = _kinds(failed)
-    assert kinds[-2:] == ["harness_fault", "no_report"], kinds
+    # The fault and its record, then the delivery of the failure to its parent (`inbox.put`, `spawn.report`).
+    assert kinds[-4:] == ["harness_fault", "no_report", "put", "report"], kinds
     assert any("fault in the runtime's own code" in text for text in notices)
     assert started.closed and left == 0
 

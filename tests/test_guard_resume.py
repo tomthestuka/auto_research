@@ -17,6 +17,8 @@ it, its model scripted); a crash is the ledger cut where a process kill would le
 
 from __future__ import annotations
 
+from auto_research.units.pipeline import TurnChainOutcome
+
 import asyncio
 import hashlib
 import json
@@ -88,7 +90,7 @@ class _Crashed:
     def provider(self) -> Any:
         """The worker's report surface as its next turn of the same round builds it (production's
         ``execution_source`` over ``_make_report_workspace``): the same record, nothing written."""
-        workspace = self.worker._make_report_workspace(())
+        workspace = self.worker._make_report_workspace()
         assert workspace.report_path == self.run.report_file("worker")
         return self.worker.execution_source(figure_sink=[], report_workspace=workspace)
 
@@ -397,15 +399,13 @@ def test_parallel_calls_each_write_only_their_own_version_lines(tmp_path):
 
 
 def _lead_provider(lead: Any) -> Any:
-    """The lead's report surface as its cycle turn builds it (production's ``read_only_source`` over
-    ``_make_report_workspace`` with its coding pipeline's tools, the workspace sharing the turn's
-    chain's briefs, row K4); the chain files briefs and opens no link (its ``advance_chain`` unset)."""
-    from auto_research.agents.react import LeadCycle, LeadCycleOutcome
+    """The holder's report surface as its turn builds it (production's ``read_only_source`` over
+    ``_make_report_workspace``, held by ``Pipeline.open_turn`` with the coding pipeline's tools, the
+    workspace sharing the turn's chain's briefs, step 6a row S); the chain files briefs and opens no
+    link (``tests.chain_stub.holder_source``: its ``advance_chain`` unset)."""
+    from tests.chain_stub import holder_source
 
-    provider, chain = lead._cycle_source(
-        workspace=lead._make_report_workspace({}), cycle=LeadCycle(rounds_left=1), authoring=True,
-        outcome=LeadCycleOutcome(filed=None, author_budget=3), messages=[])
-    chain.advance_chain = None
+    provider, _chain = holder_source(lead=lead, report_workspace=lead._make_report_workspace())
     return provider
 
 
@@ -433,7 +433,7 @@ def test_queued_briefs_are_re_created_with_their_queue(tmp_path):
             return {"history": {"part": kind, "turn": self.turn_id}}
 
     async def go() -> None:
-        async with open_run(tmp_path) as run:
+        async with open_run(tmp_path, pipeline=True) as run:  # the lead holding the coding pipeline
             lead = run.seats["lead"]
             provider = _lead_provider(lead)
             turn, host = TurnState(), Lines()

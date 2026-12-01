@@ -186,7 +186,7 @@ def test_a_turn_killed_before_anything_of_it_ran_tells_the_notice_its_start_mark
                                      data={"toolkit": worker.toolkits_seen()[0], "holder": "analyst_lead",
                                            "text": text})
             model.load(run.file_script("worker"))
-            await worker.analyze(_task(), key="k")
+            await worker.run_brief(_task(), sender="analyst_lead", key="k")
             rows = _rows(run.ledger)
             index = next(i for i, r in enumerate(rows)
                          if r["event"] == TURN_START and r["actor"] == worker.agent_key)
@@ -195,7 +195,7 @@ def test_a_turn_killed_before_anything_of_it_ran_tells_the_notice_its_start_mark
             _fresh_process(worker, _rows(cut))
             mark = len(model.sent)
             model.load(run.file_script("worker"))
-            await worker.analyze(_task(), key="k")
+            await worker.run_brief(_task(), sender="analyst_lead", key="k")
             return text, model.sent[mark], _rows(cut), worker.agent_key
 
     text, first, rows, unit = asyncio.run(go())

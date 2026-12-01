@@ -13,12 +13,10 @@ from pathlib import Path
 import pytest
 
 from tests.briefs import filed
-from auto_research.consensus import DebateToConverge
 from auto_research.graph.runtime import run_research
 from auto_research.monitor import MonitorEvent, RunMonitor, build_run_summary, render_run_summary
 from auto_research.agents.react import (
     TURN_END_TOOL,
-    LeadCycleOutcome,
 )
 from auto_research.schemas import (
     AnalysisTask,
@@ -248,7 +246,7 @@ def test_run_summary_derives_cost_tools_and_reports_from_the_event_stream() -> N
     events = [
         event(1, "run.start", cost=0.0, minutes=0,
               data={"run_dir": "/runs/x", "monitor_jsonl": "/runs/x/monitor.jsonl"}),
-        event(2, "cost.call", data={"role": "analyst_worker", "model": "m1",
+        event(2, "cost.call", data={"role": "analyst", "model": "m1",
                                     "total_cost_usd": 2.0}, cost=2.0, minutes=1, level=10),
         event(3, "cost.call", data={"role": "coder", "model": "sonnet", "total_cost_usd": 3.0,
                                     "price_source": "claude_sdk"}, cost=5.0, minutes=2, level=10),
@@ -259,14 +257,10 @@ def test_run_summary_derives_cost_tools_and_reports_from_the_event_stream() -> N
         event(8, "commit", data={"tool": "ixpe_qu_dcf", "commit_sha": "abcdef1234567"}, minutes=7),
         event(9, "analyst.tool_result", data={"tool": "run_fit", "is_error": True}, minutes=8),
         event(10, "channel.message", data={"from": "analyst_lead", "to": "human"}, minutes=9),
-        event(11, "reviewer.review.verdict",
-              data={"verdict": {"accepted": False, "assign_to": "analysts", "rationale": "rework"}},
-              minutes=10),
-        event(11, "reviewer.review.verdict",
-              data={"verdict": {"accepted": True, "assign_to": "human", "rationale": "sound"}},
-              minutes=10),
+        event(11, "reviewer.route.filed",
+              data={"report": {"accepted": True, "rationale": "sound"}}, minutes=10),
         event(12, "run.report", data={"report_pdf": "/runs/x/report.pdf"}, minutes=11),
-        event(13, "run.finish", data={"lit_iterations": 1, "analysis_iterations": 2},
+        event(13, "run.finish", data={"human_rounds": 2},
               cost=5.0, minutes=12),
     ]
 
@@ -275,12 +269,12 @@ def test_run_summary_derives_cost_tools_and_reports_from_the_event_stream() -> N
     assert summary["status"] == "accepted"
     assert summary["cost_usd"] == 5.0 and summary["llm_calls"] == 2
     assert summary["coder_usd"] == 3.0
-    assert summary["cost_by_model_role"] == {"analyst_worker": 2.0, "coder": 3.0}
+    assert summary["cost_by_model_role"] == {"analyst": 2.0, "coder": 3.0}
     assert summary["tools_authored"] == [{"tool": "ixpe_qu_dcf", "commit_sha": "abcdef1234"}]
     assert summary["authoring"] == {"sessions": 1, "gate_passed": 1, "gate_rejected": 1,
                                     "review_approved": 1, "review_rejected": 0}
     assert (summary["tool_calls"], summary["tool_errors"], summary["hitl_raises"]) == (1, 1, 1)
-    assert summary["analysis_iterations"] == 2
+    assert summary["human_rounds"] == 2
     assert summary["wall_clock_s"] == 12 * 60
 
     text = render_run_summary(summary)
@@ -323,174 +317,6 @@ def test_stream_renders_the_summary_event_as_a_block(tmp_path: Path) -> None:
     text = stream.getvalue()
     assert "RUN SUMMARY  r  —  accepted" in text
     assert "$1.0000 over 3 LLM calls" in text
-
-
-def test_consensus_records_worker_and_lead_events() -> None:
-    monitor = RunMonitor(chatter=10)
-
-    class Worker:
-        async def analyze(self, task, *, peer_reports=(), key=None):
-            return AnalystReport(summary="worker report", findings=["f"], status="succeeded")
-
-    class Lead:
-        """Files one more round, then adjudicates — so both lead events fire."""
-
-        def __init__(self):
-            self.cycles = 0
-
-        async def run_cycle(self, task, reports, *, sources=None, rounds_left=0, **kwargs):
-            self.cycles += 1
-            if self.cycles == 1 and rounds_left > 0:
-                self.filed_briefs = filed("what_to_probe", "probe further")
-                return LeadCycleOutcome(
-                    filed=TURN_END_TOOL,
-                    report=AnalystReport(summary="not settled yet", rework=True, rationale="not yet"),
-                )
-            self.filed_briefs = {}
-            return LeadCycleOutcome(
-                filed=TURN_END_TOOL,
-                report=AnalystReport(summary="lead summary", findings=["final"], status="succeeded"),
-            )
-
-    report = asyncio.run(
-        DebateToConverge(max_rounds=3, monitor=monitor).run(
-            [Worker()],
-            Lead(),
-            AnalysisTask(question="q"),
-        )
-    )
-
-    assert report.summary == "lead summary"
-    events = [event.event for event in monitor.events]
-    assert "analyst.worker.initial_report" in events
-    assert "analyst.lead.cycle" in events        # one event per filed form
-    assert "analyst.lead.convergence" in events  # the round it sent back
-    assert "analyst.lead.adjudication" in events
-
-
-def test_run_research_returns_monitor_with_fake_dependencies(tmp_path: Path, monkeypatch) -> None:
-    # This test exercises run_research wiring, not launch preconditions — the deterministic
-    # preflight (incl. the toolkit branch/clean check, which depends on the live
-    # research_toolkit's current branch) is covered by tests/test_preflight.py and
-    # tests/test_merge_flow.py. Stub it so this test stays independent of repo state.
-    async def _noop_preflight(*, human_handler=None, monitor=None):
-        return None
-
-    monkeypatch.setattr("auto_research.graph.runtime.run_preflight", _noop_preflight)
-
-    # Hermetic orchestration config so the wiring runs on any machine (no real toolkit): an empty
-    # tmp toolkit whose default environment layers on this interpreter keeps it independent of the
-    # live config + repo state.
-    import sys
-
-    from tests.fixtures.toolkit import repo_report_jobs
-
-    _tk = tmp_path / "toolkit"
-    (_tk / "envs" / "analysis").mkdir(parents=True)
-    (_tk / "envs" / "analysis" / "env.yaml").write_text("purpose: tests\nbase: host\n", encoding="utf-8")
-    # A checkout with its own CI declaration (step 6 K3), read from its HEAD when the launch binds it.
-    (_tk / "ci.yaml").write_text("jobs: []\n", encoding="utf-8")
-    for args in (["init", "-q"], ["add", "-A"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "tk"]):
-        subprocess.run(["git", *args], cwd=str(_tk), check=True, capture_output=True)
-    _hermetic_orch = {
-        "toolkits": [{"name": "research_toolkit", "root": str(_tk), "template_package": "xspec_utils",
-                      "authoring_branch": "ai", "default_env": "analysis"}],
-        "human_envs": {"host": sys.prefix},
-        "disabled_tools": [],
-        "report_jobs": repo_report_jobs(),
-    }
-    monkeypatch.setattr(
-        "auto_research.config_paths.load_orchestration_config", lambda *a, **k: _hermetic_orch
-    )
-    from auto_research import toolkit_contract
-
-    toolkit_contract.bind(_hermetic_orch)  # unbound after the test (tests/conftest.py)
-    # The host's facts (`human_envs`) the environment readers take from the configuration file.
-    monkeypatch.setattr("auto_research.env._orch_config", lambda: _hermetic_orch)
-    # The runtime's conda folders (bound into the shell, environment locks): a temp copy, never the
-    # configured runtime dir.
-    monkeypatch.setattr("auto_research.env.agent_conda_dir", lambda: tmp_path / "conda")
-    monkeypatch.setattr("auto_research.env.env_lock_dir", lambda: tmp_path / "conda" / "locks")
-
-    class IO:
-        last_receipts: dict = {}
-
-        async def research(self, request, *, follow_up=None, key=None):
-            from auto_research.schemas.literature import LiteratureReport
-
-            return LiteratureReport(summary="nothing found", status="failed")
-
-    class Retrieval:
-        async def text_search(self, query, *, limit=10, require_local_path=False):
-            return []
-
-        async def vector_search(self, query, *, limit=10):
-            raise NotImplementedError
-
-    class Reviewer:
-        async def review(self, request, *, arrived="request", report=None, **_):
-            if arrived == "request":
-                self.filed_briefs = filed("follow_up", "search")
-                return ReviewerReport(rationale="search first", assign_to="librarian")
-            if arrived == "librarian":
-                self.filed_briefs = filed("follow_up", "analyse")
-                return ReviewerReport(rationale="literature ok", assign_to="analysts")
-            return ReviewerReport(accepted=True, rationale="analysis done", assign_to="human",
-                                  title="T", abstract="A", key_findings=["K"])
-
-    class Consensus:
-        async def run(self, workers, lead, task, *, step=None, credits=None):
-            return AnalystReport(summary="fake analysis", findings=["ok"], status="succeeded")
-
-    run = asyncio.run(
-        run_research(
-            ResearchRequest(question="q"),
-            reviewer=Reviewer(),
-            io_agent=IO(),
-            retrieval=Retrieval(),
-            workers=[],
-            lead=no_call_lead(),
-            consensus=Consensus(),
-            max_iterations=1,
-            chatter=10,
-            monitor_jsonl=tmp_path / "monitor.jsonl",
-            report_formats=[],
-        )
-    )
-
-    assert run.verdict.accepted is True
-    assert run.monitor.jsonl_path == tmp_path / "monitor.jsonl"
-    events = [event.event for event in run.monitor.events]
-    # The launch's environment reconcile records before the run starts: here, deriving the default one.
-    # (A starting unit's `unit.spawn`, the real lead's here, still precedes `run.start`: CLAUDE.md §13;
-    # so does its seat file's hash, `unit.seat`, written as the seats are wired.)
-    assert [e for e in events if e not in ("unit.spawn", "unit.seat")][:2] == ["env.build", "run.start"], events[:4]
-    # Every receipt names its environment (env plan B1): in-process calls take the run's default.
-    from auto_research.provenance import ReceiptStore
-    from auto_research.sandbox.workspace import run_dir
-
-    start = next(e for e in run.monitor.events if e.event == "run.start")
-    # The ledger is the run's checkpoint: `run.start` names its format (a resume checks it).
-    from auto_research.monitor.events import LEDGER_FORMAT
-
-    assert start.data["ledger_format"] == LEDGER_FORMAT == 5
-    # Each report class's jobs, bound at the launch, are recorded for a resume to bind (row RC0).
-    assert start.data["report_jobs"] == repo_report_jobs()
-    # The toolkit's own CI declaration, as the launch bound it from its HEAD (step 6 K3).
-    assert start.data["toolkit_ci"] == {"research_toolkit": {
-        "sha256": hashlib.sha256(b"jobs: []\n").hexdigest(), "jobs": []}}
-    errors = [e.summary for e in run.monitor.events if e.event == "env.fingerprint.error"]
-    assert ReceiptStore.for_run(run_dir(start.data["run_id"])).default_env, errors
-    assert "env.fingerprint.error" not in events
-    assert "librarian.literature.report" in events
-    assert "reviewer.review.verdict" in events
-    # The run closes on the derived digest, one event after the finish record, then its counters.
-    assert events[-3:] == ["run.finish", "run.summary", "run.metrics"]
-    assert "## Reviewer" in run.markdown()
-    # A summary is available for the caller (and printed to the stream) — derived, never hand-built.
-    summary = run.summary()
-    assert "RUN SUMMARY" in summary and "accepted" in summary
-    assert "cost" in summary and "wall clock" in summary
 
 
 def test_chatter_range_validation() -> None:

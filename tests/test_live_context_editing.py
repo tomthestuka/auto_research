@@ -215,7 +215,7 @@ def test_live_retuned_clearing_keeps_tool_search_and_reports(monkeypatch, tmp_pa
     # transient retry and the cost meter in front of the adapter.
     from auto_research.models import resolve
 
-    handle_ = next(h for h in resolve("analyst_worker").handles if h.config.provider == "anthropic")
+    handle_ = next(h for h in resolve("analyst").handles if h.config.provider == "anthropic")
     figure = _figure(tmp_path)
     log = dev_log_path("context-editing", "live_retuned_clearing", ".jsonl")
     handle = log.open("w", encoding="utf-8")

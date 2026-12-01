@@ -545,7 +545,7 @@ def test_a_run_started_before_the_lineage_job_is_refused_at_resume(tmp_path, mon
     assert result.read_text(encoding="utf-8") == '{"status": "interrupted"}'
     (refused,) = [json.loads(line) for line in ledger.read_text().splitlines()
                   if json.loads(line)["event"] == "run.resume.refused"]
-    for name in ("worker_report", "lead_report", "reviewer_report", "literature_report", "answer"):
+    for name in ("analyst_report", "analyst_report", "reviewer_report", "literature_report", "answer"):
         assert f"report_jobs.{name}: the class always holds citations_lineage" in refused["data"]["error"]
 
 
@@ -613,12 +613,12 @@ def test_a_run_launched_before_report_jobs_were_recorded_is_refused_and_keeps_it
     seats_dir("r1").mkdir(parents=True)
     (seats_dir("r1") / "analyst_lead.yaml").write_text("name: analyst_lead\nvalidators: [lead_turn_problems]\n")
     result.write_text('{"status": "interrupted"}', encoding="utf-8")
-    with pytest.raises(ResumeRefused, match="recorded in ledger format 2, this runtime reads format 5"):
+    with pytest.raises(ResumeRefused, match="recorded in ledger format 2, this runtime reads format 6"):
         main(["--run-id", "r1", "--resume", "--human", "none"])
     assert result.read_text(encoding="utf-8") == '{"status": "interrupted"}'
     (refused,) = [json.loads(line) for line in ledger.read_text().splitlines()
                   if json.loads(line)["event"] == "run.resume.refused"]
-    assert "a spawned unit is the name its parent gave it" in refused["data"]["error"]
+    assert "a run's team is a topology of seats run by the router" in refused["data"]["error"]
 
 
 def test_a_resume_of_a_run_whose_process_still_runs_is_refused_and_writes_nothing(tmp_path, monkeypatch):

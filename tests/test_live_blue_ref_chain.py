@@ -129,7 +129,7 @@ class _Team:
 
     def __init__(self, cell: str, member: int, n: int = 1,
                  held: tuple[tuple[str, str, str], ...] = (("ixpe", OBSID, SPECTRA),)) -> None:
-        from auto_research.agents.roles import AnalystWorkerAgent
+        from auto_research.agents.roles import AnalystAgent
         from auto_research.env import toolkit_root
         from auto_research.models import load_registry
         from auto_research.monitor import RunMonitor
@@ -140,7 +140,7 @@ class _Team:
         load_dotenv()
         self.held = held
         self.records: dict[str, dict] = {}  # the held products' records, by ObsID (read in `run`)
-        handles = load_registry().resolve("analyst_worker").handles
+        handles = load_registry().resolve("analyst").handles
         if member >= len(handles):
             pytest.skip(f"no analyst_worker member {member} configured")
         self.cell, self.run_id = cell, f"rc-{uuid.uuid4().hex[:10]}"
@@ -154,7 +154,7 @@ class _Team:
         except Exception as exc:  # noqa: BLE001
             pytest.skip(f"toolkit registry did not load: {exc}")
         self.model = handles[member].config.model
-        self.workers = [AnalystWorkerAgent(model=handles[member], worker_index=i, monitor=self.monitor)
+        self.workers = [AnalystAgent(model=handles[member], monitor=self.monitor)
                         for i in range(n)]
         self.control = RunControl(ledger=self.monitor)  # the run's one stop channel, the reviewer's too
         self.cost_usd: float | None = None
@@ -377,7 +377,7 @@ def test_b2_b3_a_peer_result_is_reproduced_its_chain_stays_whole_and_reaches_the
     turns_minted: dict[str, set[str]] = {}
 
     async def turns():
-        r0 = await w0.analyze(AnalysisTask(question=first))
+        r0 = await w0.run_brief(first, sender="analyst_lead")
         before = _minted(team.store, "analyst_worker_1", set())
         r1 = await w1.analyze(AnalysisTask(question=peer_task), peer_reports=[r0])
         turns_minted["plot"] = _minted(team.store, "analyst_worker_1", before)

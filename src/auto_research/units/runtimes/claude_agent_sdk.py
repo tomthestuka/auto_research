@@ -413,11 +413,15 @@ class ClaudeAgentRuntime:
 
         await self._client.query(one())
 
-    async def steer(self, text: str) -> str | None:
+    async def steer(self, text: str, *, figures: Sequence[Any] = ()) -> str | None:
         if self._client is None or not self._in_turn or self._interrupted:
             return None
         token = f"steer{next(self._tokens)}"
-        await self._query(token, text, text)
+        if figures:  # a child's report's figures, as the API's image blocks after the text (as send)
+            blocks = await self._blocks(text, figures, ())
+            await self._query(token, blocks[0]["text"], blocks)
+        else:
+            await self._query(token, text, text)
         return token
 
     async def interrupt(self) -> None:

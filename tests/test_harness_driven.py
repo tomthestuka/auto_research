@@ -124,7 +124,7 @@ class _Runtime:
         self._stop = False
         self._turn = asyncio.ensure_future(self._run())
 
-    async def steer(self, text: str) -> str | None:
+    async def steer(self, text: str, *, figures=()) -> str | None:
         if self._turn is None or self._turn.done():
             return None
         self.steers.append(text)
@@ -595,7 +595,7 @@ def test_a_text_no_sdk_turn_takes_is_never_recorded_shown_and_goes_back_unshown(
     driven, runtime, host, _, _ = _driven([Calls([(WORK, {})]), Calls([(END, {"summary": "s"})])],
                                           hooks=[source])
 
-    async def refuse(text):
+    async def refuse(text, *, figures=()):
         return None
 
     runtime.steer = refuse
