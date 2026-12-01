@@ -299,7 +299,13 @@ loop, ending on `turn_end`, its report its result. `author_chain` (`LEAD_FORM_TO
 the coding pipeline, never a terminal: each link is a brief report of the turn (`spec1`, `spec2`, …,
 `execute_author_chain`), the drive tools (`submit_for_review`, `respond_to_review`,
 `wait_for_reply`) are declared for the whole turn and free (`Unit.free_tools`), and a closed link's
-span is cut from the conversation and replaced by its record. When the turn ends the chain is closed
+span is cut from the conversation and replaced by its record. `author_chain` takes the chain as one
+list, `links`, with no `minItems` (user ruling 2026-11-30; DeepSeek's strict mode refuses it), and
+refuses an empty one naming what to file ("File at least one link: …", nothing filed); each field's
+prose is its model's `Field(description=…)`; the declarations never shrink mid-conversation; the chain
+advances on a tool result, so one loop spans a whole chain and a dead link is a sentence, never the end
+of the turn (before A7 a filed form ended the cycle: slot 1, 2026-09-11, ended with 11 of 12 credits
+unspent). When the turn ends the chain is closed
 and released (`Unit._close_holder_turn`; released even when the close raised, a close's fault after
 the turn's own failure recorded as `analyst.lead.cleanup_failed`, both event names kept for old
 ledgers) and the briefs it filed, as they ended, are kept (`analyst.lead.chain_state`, labelled
@@ -1031,7 +1037,8 @@ rulings still in force are listed one per line at the end. Detail in git history
   enum.
 - 2026-12-01 — Row 6a D (docs): the body names the one analyst, the holder and a unit's children where
   it named the lead, the worker, the debate and the graph; the live-cell list and `UNIT_ROLES` match the
-  code; the overseer's class listed with the result classes; this changelog compacted by period.
+  code; the overseer's class listed with the result classes; this changelog compacted by period; the
+  `author_chain` design properties restored (nothing-lost review b7).
 
 Rulings in force (detail in the body where it states current behaviour):
 - 2026-09-15 — `turn_end` is the only exit; no heuristic reads a turn as finished.

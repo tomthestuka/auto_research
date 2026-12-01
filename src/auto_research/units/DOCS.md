@@ -269,7 +269,12 @@ further (`units.seats`).
 - **Delivery.** A filed report: its text (`_for_reader`) and the receipts it cites
   (`agents.roles.cited_receipts`, `self:` as the child's source) into the parent's inbox, kind
   `report`, id `report/<child>/<key>` (one report per brief); a recorded failure (a harness fault, a
-  model call failing, an unfiled end, an exhausted budget): its notice, same kind and id. **Each is
+  model call failing, an unfiled end, an exhausted budget): its notice, same kind and id, holding the
+  runtime's record shaped as a failed report, never the child's draft (`failure_record`: status
+  `failed`, the cause in 300 characters and its reading, `failure_reading`, A4c moved from the graph's
+  failed pass: a vendor's transient HTTP status a later brief may clear, a vendor's refusal or the
+  runtime's own code likely to recur and to be reported to the human as a defect, a network failure
+  after the retries), the parent told to weigh its work as missing. **Each is
   stamped with the brief it answers** (user ruling 10): the text names it, "filed its report on your
   brief (brief/2; receipt input:r3, version <12 hex>), status ...", and `spawn.report {instance,
   parent, key, msg_id, filed, turn, handles, answers {receipt, sha256}, briefs[, error]}` records it (`turn`:
@@ -1416,6 +1421,14 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   (raises `SpawnRefused`); the overseer reviews only a spawn they let go.
 
 ## Residuals (accepted)
+- (K9f R6) The credit refund at a link's open (`Chain._try_open`, a `connect()` that raised) almost
+  never fires, since `connect()` only records; the start-failed refund is the one that does.
+- (K8 re-review 6) A link number recomputed at a restore can shift when a brief cannot be filed again,
+  and `compaction.seat_links` could then merge two links (needs a ledger from before the filing line).
+- (K8 re-review) The holder-reload flag (`_holder_moved`) is not reset by a restored close.
+- (6a review b11) The 2026-11-03 edge rule (a parent admits only what a child's filed report cites,
+  once shown) is covered deterministically only (`tests/test_role_wiring_seams.py`); no live cell
+  checks it through the topology launch since the graph's librarian cell went with row S.
 - (R2e) A kept turn whose resume died mid-way is reseeded (its session holds more than the ledger);
   that resume's Claude requests stay unbooked (the CLI books at each SDK turn's result).
 - (R2e) A Codex resume's first request misses the provider cache (a new thread keys a new cache);
@@ -1855,3 +1868,6 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-01 — Row 6a D (docs): the body names the one analyst, the coordinating seat and the holder where it
   named the lead, the worker and the debate; the pipeline's target, the seat-file rule and the failure scopes
   restated for the topology; this changelog compacted by period.
+- 2026-12-01 — Row 6a D, nothing-lost review (b6, b8, b11): a child's failure notice described (`failure_record`,
+  `failure_reading`); three K-row residuals the changelog compaction removed restored under Residuals; the edge
+  rule's live coverage gap recorded.

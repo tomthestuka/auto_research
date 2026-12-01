@@ -42,10 +42,16 @@ brief to it (Q1).
   (`units.spawn`), and the run goes on.
 - **Caps.** `max_briefs` (each child takes up to that many briefs from its parent, its spawn's
   included) replaces `max_iterations` and `debate_max_rounds`; `max_agents` and `max_depth` stay
-  run-wide; a topology's `caps` may lower each. Every unit turn answers a minted brief.
+  run-wide; a topology's `caps` may lower each. Every unit turn answers a minted brief. A human reply
+  resets no `max_briefs` count (it counts per edge per run); restart intensity starts afresh at the
+  parent's next fresh turn (`units/DOCS.md`).
 - The report folders and every role's report JSONL live **beside the ledger**, outside every
-  allow-list (`sandbox/workspace.report_dir`, `report_record_path`); a plain-text copy of each report
-  of a turn sits in the seat's own agent folder for `read_file` (`guard/DOCS.md`).
+  allow-list (`sandbox/workspace.report_dir`, `report_record_path`), so no role can read a record back
+  and mint its own typed numbers as a receipt; a plain-text copy of each report of a turn sits in the
+  seat's own agent folder for `read_file` (`guard/DOCS.md`).
+- A report accepted with a format's file missing (a renderer defect) is recorded loudly
+  (`reviewer.compose_report.renderer_error`, level 1) and published as it stands; it never holds the
+  root in a loop it cannot leave. A run with no receipt store records `reviewer.compose_report.no_store`.
 
 **The ledger is the run's checkpoint** (CLAUDE.md §9.7 Resume). `route.turn {n, key, reply, files}` is
 written before each root turn; `route.end {reason, turns}` when the run ends. A resume folds them with
@@ -84,11 +90,29 @@ nothing re-spawns recursively.
   (`open_sessions`, leaf to root by the run's `teardown_order`), the MCP client, the store keys,
   `run.interrupted` + `run.summary`, the landing checklist (`_stop_checklist`), the connector last;
   every step bounded and recorded (`run.interrupt.step` / `step_error` / `step_timeout` /
-  `step_skipped`); the caller gets `UserInterruptionError` with its artifacts. An outer cancel that is
+  `step_skipped`); the caller gets `UserInterruptionError` with its artifacts. **The checklist**,
+  through the connector's `notify`, names every step in order, ✓, ✗ with the reason it failed, or
+  "– skipped (reason)", then each command still running that the close cancels (the connector's
+  `in_flight_commands()`, "/status answer – cancelled by /stop"), ending "cleanup complete" or "cleanup
+  finished with failures". Each open coding session is a step ("authoring branch reset", "(<group>)"
+  each when several); a reset whose patch could not be saved is ✓ "reset; saving its patch failed"; a
+  coder whose disconnect raised after its reset is a second line, "coder disconnected ✗" (C2d); a reset
+  `aclose` reports as failed is shown ✗, read back from the ledger (`_ledger_mark`/`_ledger_since`). An
+  outer cancel during the cleanup, or one that landed with the stop's own (`_spend_cancels`), is held
+  until every step ran, then re-raised. Once the run ends the run task is unregistered, so a late
+  `/stop` cannot cancel the teardown. **A channel failure** (`run_control.fatal`, a resumed seat's
+  `ReactBudgetExhausted`, ruling D6) cancels the run task; `run_research` runs the same cleanup in the
+  run task (`_interrupt_cleanup(fatal=)`), recorded as `run.error` from `channel`, not
+  `run.interrupted`, and raises it; `fatal` is checked once more after the router returns; a human stop
+  that came first wins over a later failure. An outer cancel that is
   not a stop runs the same `finally` with its cancel spent (anyio 4.16), the original cancel ending
   the run. A setup step that fails closes what the setup opened, leaf to root, on one
-  `contextlib.AsyncExitStack` (D1d). Every close goes through `_closed` (a raise recorded as
-  `run.teardown.<what>_error`).
+  `contextlib.AsyncExitStack` (D1d): first the run task is unregistered and the signal handlers
+  restored (a stop during the closes cuts none short and keeps the setup's error), then each sandbox,
+  the units' processes, the connector; a setup failure after `run.start` records `run.error` and
+  `run.summary` before the closes; a stop landing mid-setup takes a stop's path (D1e); a `run.error`
+  that cannot be written leaves the setup's error standing and the closes still run. Every close goes
+  through `_closed` (a raise recorded as `run.teardown.<what>_error`).
   **Resume** (`resume=True`): the ledger's rows are read once; refused before anything is launched
   (`ResumeRefused`, a `PreflightError`, recorded `run.resume.refused`): a run whose recorded process
   still runs, another `ledger_format` (`router.resume_refusal`, naming what changed:
@@ -107,10 +131,18 @@ nothing re-spawns recursively.
   report_formats=None)` — runs `run_research` and returns the root's last report.
 - `async run_research_nohup(request, *, chatter=10, report_formats=None, human_channel=None,
   topology=None, run_id='auto', overwrite=False, resume=False, overseer=False, poll_s=5.0, stream=…)`
-  (`graph/detached.py`) — the run in a detached child (`python -m auto_research`, `--topology` for a
-  file), reconnected by a deterministic `run_id`; `resume=True` re-launches a dead or stopped backend
-  under `--resume` (its argv names no request, topology or format); `RunDied` when it died without a
-  result. Liveness is process existence (`backend.pid`, PID-reuse-safe), never log freshness.
+  (`graph/detached.py`) — the run in a detached child (`python -m auto_research` in its own session,
+  `--topology` for a file), so a killed kernel does not kill it; re-running the same call reconnects by
+  a deterministic `run_id` (`'auto'`: a SHA-256 of the request and the topology's canonical hash,
+  `resolve_run_id`; a named string forces a distinct run, validated path-safe). `overwrite=True` erases
+  an existing run and starts fresh but refuses while it is alive. Liveness is process existence
+  (`backend.pid`: pid + `/proc` start time, PID-reuse-safe; a zombie reads as dead), never log
+  freshness. Live progress streams to `stream` (default: the current cell's `sys.stdout`, resolved at
+  call time; `None` silences) by following the run's `monitor.jsonl`; output is rebuilt from it and
+  `result.json`. `human_channel='cli'` is rejected (no stdin). `resume=True` re-launches a dead,
+  failed or stopped backend under `--resume` (its argv names no request, topology or format; a
+  finished run is reconnected to); `resume` and `overwrite` are mutually exclusive. `RunDied(run_id,
+  reason, *, log_path=None, partial='')` when the process died without a result (no silent relaunch).
 - `Router(*, root, request, human, brief, human_handler, monitor, receipts, run_id, formats)` —
   `await run(state=None) -> RouteResult` (`.verdict`, `.verdicts`, `.reason`, `.human_rounds`: the
   reports sent to the human, none when unattended or without the human edge; `.state()`); `await
@@ -120,12 +152,28 @@ nothing re-spawns recursively.
   `self:` citations publish under its own source.
 - Monitor events written here: `run.start`, `run.resume`, `run.resume.refused`, `route.turn`,
   `route.end`, `run.report`, `run.human.*`, `run.finish`, `run.error`, `run.interrupted`,
-  `run.interrupt.step*`, `run.teardown.*`, `run.summary`, `run.metrics`, `unit.spawn`/`unit.end` for
-  the starting units, `unit.seat`, `unit.seat.refused`.
+  `run.interrupt.step*`, `run.teardown.*` (`session_error`, `connector_error`, `timeout`, …),
+  `run.summary`, `run.metrics`, `unit.spawn`/`unit.end` for the starting units, `unit.seat`,
+  `unit.seat.refused`, `reviewer.compose_report.renderer_error` / `.no_store`,
+  `pipeline.session.pruned` / `prune_error`, `toolkit.view.pruned` / `prune_error` / `release_error`,
+  `store.launch`, `store.launch.error`, `store.reconcile`, `store.credentials.sweep` / `sweep_error`,
+  `env.fingerprint.error`.
 - Live verification is opt-in (`--live`): the role cells drive `run_research` through the router
   (`run_research(topology=…)`; the reviewer-only topology too, `tests/test_live_blue_reviewer_only.py`).
 - No graph server: a run is watched on its ledger (`monitor.jsonl`, `scripts/run_monitor.py`) until the
   agent map (6b).
+
+## Residuals
+- Outer-cancel teardown: a second cancel during the teardown still skips the rest of it; an
+  anyio-scope caller re-delivers its cancel and the teardown aborts (every caller here is plain
+  asyncio); an outer cancel during the normal-finish teardown is not spent; with nested expired
+  timeouts the outer one may misreport.
+- The liveness refusal sees a process only once its launch recorded it (`RunLaunch.start`), so a
+  resume started in the first instants of another's launch is not refused.
+- A ledger with no `run.start` and nothing else a run writes (its launch was refused) starts fresh and
+  needs its request (`router.resume_refusal`).
+- A kill between a version's publish (`publish_report`, which mints its `rev:dN`) and its `run.report`
+  line publishes the version again at the resume (the first receipts orphaned).
 
 ## Dependencies
 - External: `langsmith` (the optional run span); no orchestration framework.
@@ -171,13 +219,46 @@ nothing re-spawns recursively.
   a starting unit, every other seat its parent's child, `Spawner.seat`).
 - `command_context(run_control, *, units, monitor, run_id)` — the `/status`, `/steer`, `/stop`,
   `/help` context; `units` a callable returning every unit the spawn registry holds.
-- `async open_unit_instances(seats, monitor)` / `async close_unit_instances(monitor, reason, spawner=None)`,
-  `async end_units(...)`, `take_stop(task)`, `open_sessions(run_control, spawner=None)`,
-  `async end_run(...)` — instance identity and the run's end, as before row S.
-- `RunLaunch`, `bind_run_contract`/`release_run_contract`, `bind_run_stores`/`release_run_stores`,
-  `bind_run_report_jobs`, `start_run_stores`, `StoreNotReady`, `record_run_process`,
-  `run_process_alive`, `sweep_dead_runs`, `stamp_run_environments`, `prepare_run_environments`,
-  `report_formats_for` — the launch's steps (unchanged by row S).
+- `async open_unit_instances(seats, monitor)` / `async close_unit_instances(monitor, reason, spawner=None)` —
+  `unit.spawn` for each starting unit (instance = its name, its topology parent named, no call) and
+  `unit.end` for every instance still open (recorded, never raised, idempotent), leaf to root in
+  `spawner.teardown_order()` when given. Reasons: "the run ended" (`end_run`), "the run was stopped" /
+  "the run failed" (a stop's or a channel failure's cleanup), "the run's setup failed", and the run's
+  last `finally` for whatever is still open.
+- `async end_units(run_control, monitor, reason, spawner=None)` — the spawned units closed leaf to root
+  (`spawner.close`), the resumed seats cancelled (bounded), then every open instance ended.
+- `take_stop(task) -> bool` — the run task takes the cancel that delivered a stop or a channel failure
+  and spends any other counted with it; returns whether an outer cancel came along.
+- `open_sessions(run_control, spawner=None) -> list[(group, session)]` — every coding session open on
+  the run, leaf to root (`spawner.teardown_order()`; a group the table does not hold after them, in
+  opening order); the stop's step and `end_run` close them in this order.
+- `async end_run(run_control, *, sandboxes, mcp_client, launch, human_handler, monitor, spawner=None)` —
+  the run's own teardown when no stop's cleanup ran (D8, leaf to root): the spawned units, resumed
+  seats (bounded), the units' ends, REPLs, coding sessions left open (C2c), the units' processes (each
+  shell, each opener and each unit's `/tmp`), the run's toolkit views (`toolkit.view.release_error` on a
+  failure), the store keys, the human channel.
+- `RunLaunch(run_id, monitor)` — the launch step and its end as one seam (S13a): `start()` →
+  `record_run_process`, the configuration read once (`.orch`), `bind_run_contract`, `bind_run_stores`,
+  `start_run_stores`; `hold(control)` gives the run control its keys; `revoke()` (recorded, never
+  raised, idempotent); `release()`; `end()` = revoke, then release; an async context manager too.
+  Live cells driving units outside the run use it (`tests/live_store.run_stores`).
+- `bind_run_contract(orch, run_id)` / `release_run_contract`, `bind_run_stores` / `release_run_stores` —
+  the toolkit contract and the `stores:` block bound for the run from the configuration read once;
+  a second run of the process declaring another contract or store block is refused, one with the same
+  shares it (and the toolkits' CI declarations the running runs bound). `bind_run_report_jobs`.
+- `async start_run_stores(run_id, keys, monitor)` — per bound store: started when local
+  (`store.launch`), required ready, the dead runs' keys swept (`sweep_dead_runs`), then reconciled as
+  the run's own reconciler login (`RECONCILER_UNIT`, `store.reconcile`); a failure recorded
+  (`store.launch.error`) and raised. `StoreNotReady(RuntimeError)` — a store's servers are not running
+  here, in the store's own words; the live cells skip on it and fail on a configuration defect.
+- `record_run_process(run_id)` (`runtime.json`: host, pid, the pid's start time), `run_process_record`,
+  `run_process_alive(run_id)` (True/False only for a well-formed record of this host; None when unknown,
+  never read as dead), `async sweep_dead_runs(store, run_id, monitor)` (every other run with live keys
+  whose process is known gone, revoked; `store.credentials.sweep` / `sweep_error`).
+- `stamp_run_environments(run_id, *, analysis=None) -> str` — the run's environment fingerprint and lock
+  (its error recorded `env.fingerprint.error`, the run goes on); `prepare_run_environments(run_id, orch,
+  monitor) -> (SandboxSettings, Exception | None)` — environments reconciled in every declared toolkit,
+  the stamp's error returned for the caller to record; `report_formats_for(orch, requested=None)`.
 - `ResumeRefused(PreflightError)` — a refused resume; nothing of the run was touched (the CLI writes no
   `result.json`).
 - `ResearchRun(request, verdict, final_state, monitor, …)` — `verdict` the root's last filed report;
@@ -274,3 +355,7 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   attended otherwise is refused (S1-7, S1-8, S1-R1).
 - 2026-12-01 — Row 6a D (docs): this changelog compacted by period (the step-6a row L and S entries kept whole in
   substance).
+- 2026-12-01 — Row 6a D, nothing-lost review (b1–b5, b10, b12): the stop's checklist, the channel-failure
+  path, the setup's order, the launch steps, `run_research_nohup`'s clauses, the events this package
+  writes and the residuals (outer cancel, liveness, a fresh ledger, a re-publish) restored from the
+  pre-6a text against the code; a human reply resets no `max_briefs` count.

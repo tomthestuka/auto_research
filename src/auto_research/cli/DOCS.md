@@ -27,7 +27,8 @@ the run, and prints the root's last report (whether it was accepted, and its rat
   monitor paths. Live progress uses stderr so JSON stdout stays machine-readable.
 - `--topology FILE`: the run's team (a YAML or JSON `schemas.topology.Topology`), passed as
   `run_research(topology=…)`; default the default topology (the reviewer, the librarian and the
-  coordinating analyst). A resume runs the topology its launch recorded and names none.
+  coordinating analyst). A resume runs the topology its launch recorded: it may name that one
+  (identical by canonical hash) and is refused another (`graph.router.launch_mismatch`).
 - `--run-id ID`, `--resume`: pin the run's id (its ledger and `result.json` beside it); resume that run
   from its ledger (the question optional: a resume runs on the one its launch recorded). The terminal
   marker `result.json`: `done`, `interrupted` (exit 130), `failed` (a crash, re-raised); a refused
@@ -76,3 +77,4 @@ the run, and prints the root's last report (whether it was accepted, and its rat
 - 2026-12-01 — Step 6a row S: `--topology FILE` (a YAML/JSON topology) replaces `--max-iterations`; a resume names neither.
 - 2026-12-01 — Docs: the CLI prints the root's last report (review S1 10); a run launched with no `--topology` runs `config/topology.yaml`.
 - 2026-12-01 — Row S review S3: `--topology` help names the configuration's `topology.yaml`; a resume may name its recorded topology (identical by canonical hash) and is refused another.
+- 2026-12-01 — Row 6a D (docs): the body agrees with the S3 review line (a resume may name its recorded topology).
