@@ -280,6 +280,7 @@ def main() -> None:  # noqa: C901
     ax1.set_yticks(list(lane_y.values()))
     ax1.set_yticklabels([_ROLE_LABEL.get(r, r) for r in lanes], fontsize=9)
     ax1.set_xlabel("Time from run start (minutes)  ·  mark width ∝ call cost", fontsize=10)
+    ax1.set_ylabel("billed model role (a unit may run on another role's member)", fontsize=9)
     ax1.set_title(
         f"Every priced call — {log.stem}  ({len(calls)} calls)",
         fontsize=11, fontweight="bold", pad=10,
@@ -287,7 +288,7 @@ def main() -> None:  # noqa: C901
     ax1.set_ylim(-0.8, len(lanes) - 0.2)
     ax1.spines[["top"]].set_visible(False)
 
-    # Right: cost by ROLE and model.
+    # Right: cost by billed MODEL ROLE and model (not by unit: a unit may run another role's member).
     ax2.set_facecolor("#FAFAFA")
     slices = sorted(
         ((k, v) for k, v in cost_by.items() if v > 0),

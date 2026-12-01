@@ -399,7 +399,7 @@ class ModelChoice:
         """The choice as the spawn tool lists it, one line."""
         price = ("price unknown" if self.input_usd is None or self.output_usd is None else
                  f"${self.input_usd:g} / ${self.output_usd:g} per million input / output tokens")
-        return (f"- {self.name}: {self.member.provider} {self.member.model}, {price}, "
+        return (f"- {self.name}: {self.member.provider} {self.member.model} on {self.member.runtime}, {price}, "
                 + ("takes images" if self.images else "text only, no images"))
 
 

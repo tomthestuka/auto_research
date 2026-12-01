@@ -519,9 +519,6 @@ class Overseer:
         request (reviews run one at a time under the lock, so every such line is this review's), and
         ``compaction_cost_usd``, those of them before the review's turn started (the fork that compacts
         its earlier reviews into the turn's seed, main's ruling C6)."""
-        from auto_research.models import model_role
-
-        role = model_role(getattr(self.unit.definition, "model", OVERSEER))  # a cost line names the role
         total, before, seen, started = 0.0, 0.0, False, False
         for row in self._rows():
             data = row.get("data") or {}
@@ -532,7 +529,7 @@ class Overseer:
                 seen = data.get("key") == key
             elif seen and event == "unit.turn.start" and row.get("actor") == OVERSEER:
                 started = True
-            elif seen and event == "cost.call" and data.get("role") == role:
+            elif seen and event == "cost.call" and data.get("instance") == OVERSEER:  # its own calls alone
                 cost = float(data.get("total_cost_usd") or 0.0)
                 total += cost
                 before += 0.0 if started else cost

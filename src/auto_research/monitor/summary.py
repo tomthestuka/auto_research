@@ -57,7 +57,7 @@ def build_run_summary(events: Iterable[Any]) -> dict[str, Any]:
         "events": len(rows),
         "cost_usd": 0.0,
         "llm_calls": 0,
-        "cost_by_role": {},
+        "cost_by_model_role": {},
         "cost_by_model": {},
         "coder_usd": 0.0,
         "tools_authored": [],
@@ -96,7 +96,7 @@ def build_run_summary(events: Iterable[Any]) -> dict[str, Any]:
             summary["llm_calls"] += 1
             spend = float(data.get("total_cost_usd", 0.0) or 0.0)
             summed += spend
-            for field, bucket in (("role", "cost_by_role"), ("model", "cost_by_model")):
+            for field, bucket in (("role", "cost_by_model_role"), ("model", "cost_by_model")):
                 key = str(data.get(field, "?"))
                 summary[bucket][key] = summary[bucket].get(key, 0.0) + spend
             if data.get("price_source") == "claude_sdk":
@@ -193,9 +193,9 @@ def render_run_summary(summary: Mapping[str, Any]) -> str:
     coder = float(summary.get("coder_usd", 0.0) or 0.0)
     coder_note = f"  (coder SDK ${coder:.2f})" if coder else ""
     lines.append(f"  cost         ${cost:.4f} over {calls} LLM calls{coder_note}")
-    by_role = summary.get("cost_by_role") or {}
+    by_role = summary.get("cost_by_model_role") or {}  # the billed model role, not the unit
     if by_role:
-        lines.append(f"               {_top_costs(by_role)}")
+        lines.append(f"               by model role: {_top_costs(by_role)}")
 
     authored = summary.get("tools_authored") or []
     authoring = summary.get("authoring") or {}

@@ -105,12 +105,15 @@ def test_the_spawn_tool_lists_each_choice_with_its_vendor_price_and_images(tmp_p
     assert text.startswith("The model the child runs on; leave it out for its definition's own "
                            "(analyst_worker: analyst_worker/worker_gpt; librarian_io: librarian_io/lib_glm). "
                            "The choices:\n")
-    assert ("- reviewer/rev_claude: anthropic fake, $3 / $15 per million input / output tokens, takes images"
+    assert ("- reviewer/rev_claude: anthropic fake on auto_research, $3 / $15 per million input / output tokens, takes images"
             in text.splitlines())
     # The price is the meter's (litellm first, config priceMTk fallback); a member neither prices is shown
     # as unknown, never as free; the image support is the capability table's.
-    assert "- analyst_lead/lead_gpt: openai fake, price unknown, takes images" in text.splitlines()
-    assert any(line.startswith("- librarian_io/lib_glm: zai glm-5.3, ") and line.endswith(", text only, no images")
+    assert "- analyst_lead/lead_gpt: openai fake on auto_research, price unknown, takes images" in text.splitlines()
+    assert any(line.startswith("- librarian_io/lib_glm: zai glm-5.3 on auto_research, ") and line.endswith(", text only, no images")
+               for line in text.splitlines())
+    # The runtime each member runs on, one word (main's ruling D4).
+    assert any(line.startswith("- analyst_worker/worker_sdk: anthropic fake on claude-agent-sdk, ")
                for line in text.splitlines())
     assert len(text.splitlines()) == 1 + len(model["enum"])
 
@@ -211,6 +214,29 @@ def test_a_starting_seats_edit_names_a_member_and_a_text_only_one_is_refused(tmp
         seat_definitions(templates, {"reviewer": {"model": "reviewer/rev_glm"}}, classes=classes)
 
 
+def test_a_starting_seat_on_a_text_only_member_is_refused_at_launch(tmp_path, monkeypatch):
+    """Main's ruling D1 (review 6a M): one image rule at launch, spawn and seat edit. A worker seat with no
+    edit runs its role's member of its own index (``graph.runtime._seat_members``, as ``default_workers``
+    builds it); the second worker seat on a text-only member is refused at launch with the edit's text."""
+    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.graph.runtime import _seat_members, _templates
+    from auto_research.units.seats import SeatError, seat_definitions
+
+    roles = {**_ROLES, "analyst_worker": [_ROLES["analyst_worker"][0],
+                                          {"name": "worker_glm", "provider": "zai", "model": "glm-5.3"}]}
+    _models(tmp_path, monkeypatch, roles)
+    one = {"analyst_worker_0": AnalystWorkerAgent}
+    seat_definitions(_templates(one), None, classes=one, members=_seat_members(_templates(one), None, {}))
+    two = {**one, "analyst_worker_1": AnalystWorkerAgent}
+    members = _seat_members(_templates(two), None, {})
+    assert {name: m.name for name, m in members.items()} == {"analyst_worker_0": "worker_gpt",
+                                                              "analyst_worker_1": "worker_glm"}
+    with pytest.raises(SeatError, match=r"^seat analyst_worker_1: model: analyst_worker runs zai glm-5\.3, which "
+                                        "does not take images, and a unit of analyst_worker is sent images; name a "
+                                        "member that takes them$"):
+        seat_definitions(_templates(two), None, classes=two, members=members)
+
+
 # ── slow: production's run_research ───────────────────────────────────────────────────────────
 
 CHILD = "band_counter"
@@ -276,7 +302,7 @@ def test_the_chosen_member_runs_the_child_and_is_recorded(tmp_path, monkeypatch)
     asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path), timeout=300))
 
     assert not reviewer_net.errors and not child_net.errors and not reviewer_net.script and not child_net.script
-    assert "analyst_worker/terra: openai gpt-5.6-terra" in shown[0]
+    assert "analyst_worker/terra: openai gpt-5.6-terra on auto_research" in shown[0]
     # The child ran on the member its parent chose, not its role's first (model "fake").
     assert seen and set(seen) == {"gpt-5.6-terra"}
     rows = _ledger(tmp_path)

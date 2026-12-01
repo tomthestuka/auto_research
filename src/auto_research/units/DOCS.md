@@ -413,8 +413,9 @@ credential. Nothing under `units/`, `guard/` or `harness/` imports `auto_researc
   K6) whose report files briefs and names one toolkit (`definitions.pipeline_grant_problem`), each
   holder's target, when the run has executing seats, a toolkit one of them runs (a tool it commits
   serves the units on that toolkit), and a (coder, co-lead) pair passing the three vendor rules against
-  the seat's own member (`vendors`: the provider each seat runs on, `graph.runtime._seat_vendors`;
-  `sandbox.review.select_pipeline_pair`).
+  the seat's own member (`members`: the model member each seat runs, `graph.runtime._seat_members`;
+  `sandbox.review.select_pipeline_pair`); and every seat's member takes the media its kind is sent
+  (`Unit.sent_media`, row 6a M, main's ruling D1: the same rule and text as a seat edit's and a spawn's).
 - **When:** `graph.runtime.check_seat_topology`, in `run_research` before the preflight (a refusal
   spends nothing and is recorded, `unit.seat.refused`), writes nothing; `graph.runtime.wire_seat_files`,
   called by `wire_seats` (the one production function the run path and the oracle drivers share), writes
@@ -1250,7 +1251,7 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   Each unit's wiring (`units.wiring.bind_definition`, called first by `wire_unit`) loads its
   definition too, so a bad definition fails at launch, never at a seat's first turn.
 - `units.seats`: `seats_dir(run_id) -> Path`; `record_path(run_id) -> Path`; `seat_definitions(templates,
-  edits=None, *, holders=frozenset(), classes=None) -> {instance: UnitDefinition}` (raises `SeatError`: an unknown
+  edits=None, *, classes=None, members=None) -> {instance: UnitDefinition}` (raises `SeatError`: an unknown
   seat, an unknown or `name` field, a value that does not validate or resolve, and what the templates'
   launch checks refuse, each naming the seat and the field); `seed(run_id, definitions) -> {instance:
   Seat}` (writes each file, replaced whole, then the record); `read_seats(run_id, instances) ->
@@ -1564,7 +1565,7 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   Row 6a M: `choosable_members() -> [(<role>/<member>, RoleModelConfig)]` (every member of the unit-facing
   roles: those `config/units/` runs on, less `RUN_ONLY_DEFINITIONS`', in `models.yaml`'s order);
   `ModelChoice(name, member, input_usd, output_usd, images)` with `line()` (the spawn tool's line:
-  "- <role>/<member>: <provider> <model id>, $<in> / $<out> per million input / output tokens | price unknown,
+  "- <role>/<member>: <provider> <model id> on <runtime>, $<in> / $<out> per million input / output tokens | price unknown,
   takes images | text only, no images"); `model_choices()` (prices from `observability.costs.token_rates_for`, the
   meter's table, `None` when neither litellm nor `priceMTk` prices it; images from `config/model_capabilities.yaml`;
   read once per run at the first unit granted `spawn`); `default_model(definition_name) -> <role>/<member>`
@@ -1870,3 +1871,6 @@ Compacted 2026-11-21 (D1); detail in git history.
   (`_model_reason`), never one check's; B2 a spawn naming no model pins its role's first member (the member it runs)
   on its definition, so `grant_problem` judges that member, not every member of the role, and its seat file names it;
   D3 an unpriced member reads "price unknown"; R2 the defaults cached per run and the choices read at wiring.
+- 2026-11-30 — Row 6a M rulings (main): D1 the image rule binds the member every starting seat runs at launch
+  (`seat_definitions(members=)`, `_media_problems` per seat); D2 the overseer's review cost sums its own instance's
+  `cost.call` lines; D4 each spawn choice names its runtime ("<provider> <model id> on <runtime>").
