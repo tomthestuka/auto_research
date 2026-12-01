@@ -17,7 +17,7 @@ time. That matters because the two things this file used to do both under-report
 Both now key on **role**, so a role is never folded into another's slice and never missing.
 
 For logs written before `cost.call` existed, the old pair-matching estimate is still used as a
-fallback, priced from `config/models.yaml` through the same litellm-first path as the ledger.
+fallback, priced through `token_rates_for` outside a run (the cached source copies, then `priceMTk`).
 """
 
 from __future__ import annotations
@@ -89,7 +89,7 @@ def _load_models_yaml(path: Path | None = None) -> dict:
 
 
 def _build_rates(roles: dict) -> dict:
-    """{model_id: TokenRates} — the litellm-first / config-fallback rates the cost ledger uses.
+    """{model_id: TokenRates} — `token_rates_for` outside a run: the cached source copies, then `priceMTk`.
 
     Only needed for the pre-`cost.call` fallback path; a modern log carries its own prices.
     """

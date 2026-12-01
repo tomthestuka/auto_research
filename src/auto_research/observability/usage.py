@@ -1,8 +1,8 @@
 """Cumulative spend rollup over the monitor ledgers.
 
 Answers "how much have I burnt" without a provider admin panel ([I5]). Since 2026-07-29 the cost
-record lives **in each run's monitor JSONL** — one ``cost.call`` event per LLM call, priced
-litellm-first with a config fallback (see ``costs.py``) and including the tool-authoring coder's
+record lives **in each run's monitor JSONL** — one ``cost.call`` event per LLM call, priced at
+the rates the run's launch resolved and recorded (see ``prices.py``) and including the tool-authoring coder's
 Agent-SDK spend. So the rollup reads monitor ledgers rather than a separate cost log, which makes
 per-run attribution intrinsic (each event carries its ``run_id``) instead of a timestamp guess.
 
@@ -140,7 +140,7 @@ def render_report(
         print("  tokens:   " + "  ".join(f"{k}={v:,}" for k, v in toks.items()))
         sources = {str(r.get("price_source", "config")) for r in rows}
         if sources == {"config"}:
-            print("  (all rows priced from config/models.yaml priceMTk — litellm map not consulted)")
+            print("  (all rows priced from config/models.yaml priceMTk — no online price source)")
         if "claude_sdk" in sources:
             sdk = sum(
                 float(r.get("total_cost_usd", 0.0) or 0.0)

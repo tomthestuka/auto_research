@@ -30,13 +30,38 @@ and `usage.py` (cumulative spend rollup CLI).
   *session-cumulative* dollar figure, which `CostMeter.record_session_total` folds in as a per-turn
   delta (`price_source="claude_sdk"`, no token attribution of ours). Before this it was invisible to
   every total — historically the largest unaccounted line (~$9 in one observed session).
-- **Pricing is litellm-first, config-fallback** ([I5]): `token_rates_for` looks a model up in
-  litellm's community-maintained `model_cost` map (lazy-imported once, cached; correct per-model
-  input/output/cache-read/cache-creation rates) and falls back to the member's `priceMTk` config
-  when litellm doesn't know the model (our bleeding-edge/renamed ids can outrun its bundled map).
-  On the config path `cache_read`/`cache_write` rates are optional `priceMTk` keys defaulting to
-  0.1x / 1.25x the input rate. Each row records which table priced it (`price_source`). Missing
-  rates → 0 (tokens still recorded).
+- `prices.py` — **prices come from aggregated online sources** (user ruling 2026-11-30), resolved
+  once per run by the launch item `model_prices` (`check_model_prices`, a no-LLM check before
+  `member_media`, the one paid check):
+  1. **models.dev** (`https://models.dev/api.json`, provider-keyed, USD per MTok) first;
+  2. **litellm's live map** (the GitHub `model_prices_and_context_window.json` litellm itself
+     fetches, per-token rates; the native key without a provider prefix, so no regional or reseller
+     row) second;
+  3. the member's **`priceMTk`** in `config/models.yaml` last, warned.
+  Each source is fetched once at launch and kept in `<runtime_dir>/prices/<source>.json` with
+  `<source>.meta.json` (URL, UTC fetch time); a failed fetch uses that copy, warned with its age; with
+  no copy the source is skipped, warned. A source entry with neither an input nor an output rate is
+  absent (a known id with no rates would book at zero and shadow the next source; `qwen3.7-plus`,
+  2026-08-19); a cache rate a source omits is derived from input, 0.1x read and 1.25x write, and
+  one it states as 0 is kept (not charged). Rates both sources state that differ by more than 5% of the booked one are a launch
+  warning naming both values; the booked source does not change.
+  **A provider priced by time of day** (`PEAK_PRICED`: DeepSeek, its pricing page cited in code)
+  books the highest rate its sources give, per rate (models.dev lists DeepSeek's off-peak rates,
+  litellm its peak ones; main's ruling: never undercount), source `models.dev+litellm`, and is not
+  cross-checked (its sources list different hours; the launch line says so once, a note).
+  Long-context tiers (models.dev `tiers`, litellm `*_above_272k_tokens` keys for GPT-5.6) are not
+  applied: a call is booked at the base rate.
+- **The run's prices are recorded and booked:** the launch item binds the `PriceBook` to the run's
+  meter (`CostMeter.bind_prices`), which records it once as `cost.prices` (every model's four rates
+  per MTok, the members naming it, its source and the copy's fetch time, the sources' URLs and
+  times, notes, warnings). `token_rates_for(config)` returns the bound book's rates for the
+  member's (provider, model): every call of the run is booked at them (`price_source` names the
+  source). A resume binds the last `cost.prices` line of a started run's ledger
+  (`CostMeter.seed_from_ledger`, holding a `run.start`) and the launch item then fetches nothing; a
+  run launched before this record resolves afresh at its resume. Outside a run (a probe, a test, a
+  replay script) and for a model the book does not hold, `token_rates_for` reads the cached copies
+  (never fetching), then `priceMTk`. Missing rates → 0, warned (tokens still recorded).
+- litellm is still imported, lazily, for `context_window_for` (its `max_input_tokens`).
 - `usage.py` — rolls up `cost.call` events across monitor ledgers (`<runtime_dir>/runs/*/monitor.jsonl`
   plus `<runtime_dir>/monitors/*.jsonl` by default) and reports total + by provider/model/role/day,
   optionally by run, with an optional `--since` cutoff. Rows are de-duplicated on
@@ -56,8 +81,10 @@ and `usage.py` (cumulative spend rollup CLI).
   provider, model, the five token classes, per-class + total dollar cost, and `price_source`.
 - Spend rollup: `python -m auto_research.observability.usage [--since YYYY-MM-DD] [--jsonl PATH]
   [--ledger-dir DIR] [--runs] [--top N]` — total, by provider/model/role/day (+ by run with
-  `--runs`); sums each event's stored `total_cost_usd` (so it is correct regardless of whether
-  litellm is installed at rollup time).
+  `--runs`); sums each event's stored `total_cost_usd` (so it is correct whatever the prices are at
+  rollup time).
+- A run's ledger holds one `cost.prices` line (level 3) before the paid launch check: the rates every
+  call of the run is booked at.
 - Live LangSmith verification is opt-in:
   `pytest tests/test_live_langsmith.py --live -s`.
   It sends a short poem prompt to each unique configured model call, creates
@@ -67,19 +94,32 @@ and `usage.py` (cumulative spend rollup CLI).
   runtime metadata emitted by provider calls.
 
 ## Dependencies
-- External: `langsmith`, `pydantic`, `litellm` (lazy-imported, price map only), `matplotlib`/`pyyaml`
+- External: `langsmith`, `pydantic`, `litellm` (lazy-imported, context windows only); the network
+  at launch (models.dev, raw.githubusercontent.com), through the standard library, `matplotlib`/`pyyaml`
   (`plot_run.py` only).
 - Internal: hooks into `auto_research.models` via `ModelHandle.call()`.
 
 ## Dictionary-level reference
 - `TokenRates(input, output, cache_read, cache_write: float, source: str)` — resolved per-token USD
-  rates for one model; `source` is `"litellm"` or `"config"`.
-- `token_rates_for(config: RoleModelConfig) -> TokenRates` — litellm map first, `priceMTk` fallback.
+  rates for one model; `source` is `models.dev`, `litellm`, `config` or `models.dev+litellm`.
+- `token_rates_for(config: RoleModelConfig) -> TokenRates` — the rates a call of `config` is booked
+  at: the run's bound book, else the cached source copies, then `priceMTk`.
+- `prices.SOURCES` — `(name, URL)` in priority order; `prices.PRICES_EVENT` (`"cost.prices"`);
+  `prices.DISAGREEMENT` (0.05); `prices.PEAK_PRICED` (`{provider: pricing page}`);
+  `prices.MODELS_DEV_PROVIDER` (`dashscope` → `alibaba`).
+- `prices.SourceCopy(url, fetched_at, fresh)`, `prices.ModelPrice(provider, model, members, input,
+  output, cache_read, cache_write, source, fetched_at)` (USD per MTok), `prices.PriceBook(prices,
+  sources, notes, warnings)` with `.lookup(provider, model)` and `.summary()`.
+- `prices.check_model_prices()` — the launch item (async; raises `PreflightWarning` with the warnings).
+- `prices.resolve_prices(members, fetch=)` / `prices.price_book(members, loaded, warnings)` /
+  `prices.load_sources(fetch=)` / `prices.source_rates(name, data, provider, model)` /
+  `prices.config_rates(priceMTk)` / `prices.configured_members()` / `prices.cache_dir()` /
+  `prices.litellm_candidates(provider, model)` / `prices.unbound_price(member)` — the resolution steps.
 - `CallCost(role, member, provider, model, input_tokens=0, output_tokens=0, cache_read_tokens=0,
   cache_write_tokens=0, reasoning_tokens=0, input_cost_usd=0, output_cost_usd=0,
   cache_read_cost_usd=0, cache_write_cost_usd=0, total_cost_usd=0, price_source="config")` — one
   priced call; the payload of a `cost.call` monitor event. Every field defaults, so a payload from
-  another build still validates. `price_source` is `litellm` | `config` | `claude_sdk`.
+  another build still validates. `price_source` is a `TokenRates.source` or `claude_sdk`.
 - `runtime_data_dir() -> Path` — re-exported from `auto_research.env`.
 - `cost_for_call(role, config, usage) -> CallCost` — prices each non-overlapping token class via
   `token_rates_for`; `reasoning_tokens` carries no separate charge.
@@ -88,11 +128,13 @@ and `usage.py` (cumulative spend rollup CLI).
   and records one provider call; `await .record_session_total(role, member, provider, model,
   session_id, cumulative_usd) -> float` folds an externally-priced session's cumulative figure in as
   a delta (the coder's Agent SDK) and returns it. Recording is best-effort — a monitor fault never
-  breaks a model call ([J2]).
+  breaks a model call ([J2]). `.prices` (the bound `PriceBook` or `None`); `await
+  .bind_prices(book)` binds and records `cost.prices`.
 - `install_cost_meter(run_id="", monitor=None) -> CostMeter` / `current_cost_meter() -> CostMeter |
   None` — install the meter for this run / read the installed one. Install seeds the meter from the
   monitor's existing ledger (`CostMeter.seed_from_ledger`), so a **resumed** run keeps counting from
-  what it had already spent instead of restarting at $0.00 mid-ledger.
+  what it had already spent instead of restarting at $0.00 mid-ledger, and binds the prices a started
+  run's launch recorded.
 - `traced_model_call(role, config, provider_call) -> ModelResponse` — optional LangSmith tracing
   (with usage/cost annotation) + cost recording on the run's meter.
 - `usage.default_sources(data_dir=None)` / `usage.load_cost_records(paths, since=None)` /
@@ -113,3 +155,8 @@ Compacted 2026-08-05, again 2026-09-24 and 2026-10-19 (every entry); detail in g
 - 2026-11-30 — `CostMeter._add` stamps `cost.call`'s data with `instance`, the unit instance whose turn made
   the call (`monitor.events.CURRENT_INSTANCE`; a coder's or co-lead's call: its holder's), absent outside
   every turn (main's ruling; `monitor.metrics` sums spend per instance and subtree).
+- 2026-11-30 — Prices from aggregated online sources (user ruling): `prices.py` (models.dev, then litellm's live
+  map, then `priceMTk`; fetched once at launch by preflight `model_prices`, cached under `<runtime_dir>/prices/`,
+  recorded as `cost.prices`, a resume binding the record); `CostMeter.prices`/`bind_prices`; `token_rates_for`
+  reads the bound book; DeepSeek booked at its sources' highest (peak) rate, not cross-checked (main's ruling);
+  `_rates_from_litellm` and `_rates_from_config` deleted.
