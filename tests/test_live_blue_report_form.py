@@ -18,7 +18,7 @@ complete) are frozen deterministically in `tests/test_report_edit.py` and
 **Seats ("shuffle").** Each worker cell runs once per seat in `AUTO_RESEARCH_REPORT_FORM_SEATS`
 (comma-separated `provider:model`, default the configured worker vendors). The lead cell, which
 adjudicated two worker reports handed to it, is retired with step 6a (a coordinating analyst reads its
-children's reports from its inbox; its form is judged by ``tests/test_live_blue_lead.py``). Roles are built through the run path's own classes and prompts; the model resolves through the
+children's reports from its inbox; no live cell judges its report form now: ``tests/test_live_blue_lead.py`` re-runs only its ``turn_end`` check). Roles are built through the run path's own classes and prompts; the model resolves through the
 configuration pointer (`tests.seats.seated`); the cost meter is installed in the task; every cell
 writes its artifact under `logs/dev/report-form/` before asserting.
 

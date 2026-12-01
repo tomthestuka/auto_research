@@ -284,10 +284,15 @@ def judge(
         else:
             found += [f"the role's own turn_end check refuses the handed-on report: {p}" for p in validate(report)]
 
-    for i in accepted:
-        batch = results[i]["data"].get("iteration")
-        for later in results[i + 1:]:
-            if later["data"].get("iteration") != batch:
+    # A batch is one model iteration of one turn: the iteration counter restarts each turn, so a turn's
+    # start ends the batch too.
+    ordered = [e for e in mine if e["event"].endswith(".tool_result") or e["event"] == "unit.turn.start"]
+    for i, row in enumerate(ordered):
+        data = row.get("data") or {}
+        if row["event"] == "unit.turn.start" or data.get("tool") != TURN_END_TOOL or data.get("is_error"):
+            continue
+        for later in ordered[i + 1:]:
+            if later["event"] == "unit.turn.start" or (later.get("data") or {}).get("iteration") != data.get("iteration"):
                 break
             if not (later["data"].get("is_error") and NOT_RUN in str(later["data"].get("text") or "")):
                 found.append(f"{later['data'].get('tool')} ran after the accepted turn_end of its batch")

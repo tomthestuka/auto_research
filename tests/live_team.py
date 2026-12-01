@@ -195,7 +195,8 @@ async def open_team(run: TeamRun, monitor: Any, topology: Any, *, human_handler:
     """The run launched and its seats wired on ``topology`` (module docstring); torn down by its own
     teardown (``end_run``, then the launch's end) whatever the block raises."""
     from auto_research.graph.runtime import (
-        RunLaunch, RunSeats, check_seat_topology, end_run, launch_topology, prepare_run_environments, wire_seats,
+        RunLaunch, RunSeats, check_seat_topology, end_run, launch_topology, prepare_run_environments, take_stop,
+        wire_seats,
     )
     from auto_research.observability import install_cost_meter
     from auto_research.provenance.store import install_drift_alert
@@ -226,6 +227,13 @@ async def open_team(run: TeamRun, monitor: Any, topology: Any, *, human_handler:
         try:
             yield Team(run=run, monitor=monitor, control=control, seats=seats, orch=orch, launch=launch,
                        human_handler=human_handler)
+        except asyncio.CancelledError:
+            # A run incident (an account-wide failure, a channel failure) cancels the run task to end
+            # it, as in `run_research`, which then ends with that failure: so does the cell.
+            if control.fatal is None or control.stop_requested:
+                raise
+            take_stop(asyncio.current_task())
+            raise control.fatal from None
         finally:
             control.register_run_task(None)
             await end_run(control, sandboxes=seats.sandboxes, mcp_client=seats.mcp_client, launch=launch,
@@ -237,32 +245,53 @@ async def open_team(run: TeamRun, monitor: Any, topology: Any, *, human_handler:
 
 async def child_turn(team: Team, parent: str, child: str, brief: str, *, timeout: float = 1800) -> Any:
     """One brief's turn of the seat ``child``: its parent's ``rebrief`` (``Spawner.rebrief``, the tool's
-    own entry), the parent held in its turn until the child's report or failure reaches its inbox
-    (``spawn.report``, or the child stopped); returns the filed report, else raises what ended the turn."""
+    own entry), the parent held in its turn (:func:`_in_turn`, and live, so a delivery wakes nothing)
+    until the child's report or failure reaches its inbox (``spawn.report``, or the child stopped);
+    returns the filed report, else raises what ended the turn."""
+    held = team.spawner.children[child]
+    async with _in_turn(team.unit(parent)):
+        team.control.set_live(parent, True)
+        try:
+            return await _briefed(team, parent, child, held, brief, timeout)
+        finally:
+            team.control.set_live(parent, False)
+
+
+@contextlib.asynccontextmanager
+async def _in_turn(unit: Any) -> AsyncIterator[None]:
+    """``unit`` held in a turn while the cell stands in for its model: its turn lock taken, the lock
+    every entry that runs a turn of a seat takes (``agents.roles._one_turn_at_a_time``), so the run
+    reads it as a unit in its turn (``Spawner._in_turn``): a job its child asks of it closes a cycle and
+    is refused, as in a run, and no turn of its own starts while the cell holds it."""
+    loop = asyncio.get_running_loop()
+    lock = unit.__dict__.get("_turn_lock")
+    if lock is None or lock[0] is not loop:
+        lock = unit._turn_lock = (loop, asyncio.Lock())
+    async with lock[1]:
+        yield
+
+
+async def _briefed(team: Team, parent: str, child: str, held: Any, brief: str, timeout: float) -> Any:
     from auto_research.monitor.events import read_rows
 
-    held = team.spawner.children[child]
-    team.control.set_live(parent, True)
+    """The parent's ``rebrief`` of ``child`` and the wait for its delivery (:func:`child_turn`)."""
     team.calls[0] += 1
-    try:
-        out = await team.spawner.rebrief(parent, child, brief, call=f"cell-{team.calls[0]}")
-        if out.is_error:
-            raise RuntimeError(f"{parent}'s brief to {child} was refused: {out.text}")
-        key = held.key
+    out = await team.spawner.rebrief(parent, child, brief, call=f"cell-{team.calls[0]}")
+    if out.is_error:
+        raise RuntimeError(f"{parent}'s brief to {child} was refused: {out.text}")
+    key = held.key
 
-        def reported() -> bool:
-            return any(r.get("event") == "spawn.report" and (r.get("data") or {}).get("instance") == child
-                       and (r.get("data") or {}).get("key") == key for r in read_rows(team.run.ledger))
+    def reported() -> bool:
+        return any(r.get("event") == "spawn.report" and (r.get("data") or {}).get("instance") == child
+                   and (r.get("data") or {}).get("key") == key for r in read_rows(team.run.ledger))
 
-        async def ended() -> None:
-            while not (held.status == "stopped" or held.task.done() or reported()):
-                await asyncio.sleep(0.5)
+    async def ended() -> None:
+        while not (held.status == "stopped" or held.task.done() or reported()):
+            await asyncio.sleep(0.5)
 
-        await asyncio.wait_for(ended(), timeout=timeout)
-        for _ in range(3):
-            await asyncio.sleep(0)  # the delivery's last steps (its wake) run
-    finally:
-        team.control.set_live(parent, False)
+    await asyncio.wait_for(ended(), timeout=timeout)
+    for _ in range(3):
+        await asyncio.sleep(0)  # the delivery's last steps (its wake) run
     if held.status == "filed" and held.last_report is not None:
         return held.last_report
     if held.last_failure is not None:
@@ -301,6 +330,28 @@ def tool_results(rows: list[dict], actor: str, tool: str) -> list[dict]:
     """``actor``'s results of ``tool``, each the result line's data."""
     return [r["data"] for r in rows if r.get("actor") == actor and r["event"].endswith(".tool_result")
             and (r.get("data") or {}).get("tool") == tool]
+
+
+def ran_after_turn_end(rows: list[dict], actor: str) -> list[str]:
+    """The tools of ``actor``'s calls that ran after an accepted ``turn_end`` in its batch (the same model
+    iteration of the same turn; the iteration counter restarts each turn, so a turn's start ends the
+    batch): a call answered "not run" is the rule holding, anything else ran."""
+    from auto_research.guard.exit import NOT_RUN
+
+    mine = [r for r in rows if r.get("actor") == actor
+            and (r["event"].endswith(".tool_result") or r["event"] == "unit.turn.start")]
+    ran: list[str] = []
+    for i, row in enumerate(mine):
+        data = row.get("data") or {}
+        if row["event"] == "unit.turn.start" or data.get("tool") != "turn_end" or data.get("is_error"):
+            continue
+        for later in mine[i + 1:]:
+            ldata = later.get("data") or {}
+            if later["event"] == "unit.turn.start" or ldata.get("iteration") != data.get("iteration"):
+                break
+            if not (ldata.get("is_error") and NOT_RUN in str(ldata.get("text") or "")):
+                ran.append(str(ldata.get("tool")))
+    return ran
 
 
 def cost_usd(monitor: Any) -> float | None:
@@ -380,8 +431,6 @@ def spawn_problems(rows: list[dict], *, report: Any, store: Any, parent: str, ru
     - a receipt of a child cited in the parent's filed report that no report delivered to the parent
       before its last accepted ``turn_end`` cites (with ancestors).
     """
-    from auto_research.guard.exit import NOT_RUN
-
     found: list[str] = []
     record = spawn_records(rows, parent)
     opened = {r["actor"]: (r.get("data") or {}) for r in rows if r["event"] == "unit.spawn"}
@@ -400,21 +449,18 @@ def spawn_problems(rows: list[dict], *, report: Any, store: Any, parent: str, ru
     for delivery in record["reports"]:
         child = delivery.get("instance")
         accepted = accepted_turn_ends(rows, child)
+        # The brief this delivery answers: its turn runs between that brief's `spawn.task` and the delivery.
+        briefed = [t["at"] for t in record["tasks"] if t.get("instance") == child and t.get("key") == delivery.get("key")
+                   and t["at"] < delivery["at"]]
+        since = briefed[-1] if briefed else -1
         if delivery.get("filed"):
-            if not [i for i in accepted if i < delivery["at"]]:
-                found.append(f"{child}'s report was passed on with no accepted turn_end of its own")
+            if not [i for i in accepted if since < i < delivery["at"]]:
+                found.append(f"{child}'s report on {delivery.get('key')} was passed on with no accepted turn_end "
+                             "of that turn")
         elif delivery.get("handles"):
             found.append(f"{child}'s failed delivery carried receipts {delivery['handles']}")
-        results = [r for r in rows if r.get("actor") == child and r["event"].endswith(".tool_result")]
-        for i, result in enumerate(results):
-            data = result.get("data") or {}
-            if data.get("tool") != "turn_end" or data.get("is_error"):
-                continue
-            for later in results[i + 1:]:
-                if (later.get("data") or {}).get("iteration") != data.get("iteration"):
-                    break
-                if not ((later["data"].get("is_error")) and NOT_RUN in str(later["data"].get("text") or "")):
-                    found.append(f"{child}: {later['data'].get('tool')} ran after its accepted turn_end")
+    for child in {d.get("instance") for d in record["reports"]}:
+        found += [f"{child}: {tool} ran after its accepted turn_end" for tool in ran_after_turn_end(rows, child)]
     if report is not None:
         sources = {str(t.get("source")) for t in record["tasks"] if t.get("source")}
         mine = {h for h in cited(report) if h.split(":", 1)[0] in sources}

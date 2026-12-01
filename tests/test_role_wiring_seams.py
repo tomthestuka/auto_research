@@ -319,7 +319,7 @@ def _restated_fields(tree: ast.AST) -> list[str]:
 #: The live cells that run a team on production's run path (step 6a row LV): each drives it through
 #: ``tests/live_team.py`` and restates no seam-owned field.
 _TEAM_CELLS = ("test_live_blue_lead.py", "test_live_red_lead.py", "test_live_blue_reviewer.py",
-               "test_live_red_reviewer.py", "test_live_blue_spawn.py")
+               "test_live_red_reviewer.py", "test_live_blue_spawn.py", "test_live_blue_ask.py")
 
 
 def test_the_team_harness_wires_through_wire_seats_and_briefs_through_rebrief():
