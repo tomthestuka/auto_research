@@ -38,7 +38,9 @@ research question ─► REVIEWER (the root: scope · plan · brief its children
 - **The run's team is a topology** of starting seats (`run_research(topology=…)`): by default the
   reviewer at the root, the librarian and a coordinating analyst under it. No agent routes by turns:
   each hands its children their work inside its own turn, and a router runs the root's turns and
-  the edge to you.
+  the edge to you. Another team is written in code or a file: `run_research(question,
+  topology=reviewer_only())` (`auto_research.schemas.topology`) starts the reviewer alone, which spawns
+  the librarians and analysts it needs as it goes.
 - **The reviewer** scopes your question, briefs the librarian and the coordinating analyst (and
   spawns more agents when the plan needs them), and cross-checks results against the literature.
   Its report goes to you; your replies are guidance, never evidence; files you send become receipts.
