@@ -16,7 +16,7 @@ human_envs:                                      # the human's conda environment
   astropy: /home/tomth/astro-software/heasoft                 # conda prefix: HEASoft 6.37.1 (HEASARC channel) + astropy, python 3.14
 env_externals:                                   # software outside conda the analysis env uses; stamped (hashed) on every receipt, not rebuilt
   heasoft: {root: /home/tomth/astro-software/heasoft/heasoft, stamps: [BUILD_DIR/config.status], private: {PFILES: ";"}}
-  caldb: {root: /home/tomth/astro-software/CALDB, stamps: [data/ixpe/gpd/caldb.indx, data/ixpe/xrt/caldb.indx]}
+  caldb: {root: /home/tomth/astro-software/CALDB, stamps: [data/ixpe/gpd/caldb.indx, data/ixpe/xrt/caldb.indx, data/nicer/xti/caldb.indx, data/nustar/fpm/caldb.indx]}
 
 # ── Feedback-loop caps (hard backstops against pathology, not workflow budgets) ──
 max_iterations: 3            # reviewer→work send-backs per feedback edge (literature / analysis)
