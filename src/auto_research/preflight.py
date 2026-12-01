@@ -189,6 +189,7 @@ def build_default_preflight(human_handler: Any | None = None) -> Preflight:
     from auto_research.models.media_probe import check_member_media
     from auto_research.models.keys import check_api_key_fallbacks
     from auto_research.models.providers._doc_parse import check_document_parser_ready
+    from auto_research.observability.prices import check_model_prices
     from auto_research.sandbox.coder import (
         check_coder_harness_available,
         check_coder_harness_supported,
@@ -235,6 +236,8 @@ def build_default_preflight(human_handler: Any | None = None) -> Preflight:
     preflight.register("required_env", check_required_env)
     preflight.register("api_key_fallbacks", check_api_key_fallbacks)
     preflight.register("member_capabilities", check_member_capabilities)
+    # Every member's prices from the online sources, recorded and bound to the meter before any model call.
+    preflight.register("model_prices", check_model_prices)
     preflight.register("document_parser_ready", check_document_parser_ready)
     preflight.register("database_health", check_database_health)
     preflight.register("author_reviewer_decorrelation", check_author_reviewer_decorrelation)

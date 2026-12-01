@@ -402,8 +402,7 @@ class RoleModelConfig(BaseModel):
     parameters: dict[str, Any] = Field(default_factory=dict)
     context_tokens: int | None = Field(default=None, ge=1)
     """An override of the member's input limit in tokens. Unset, the limit is litellm's
-    ``max_input_tokens`` for the model (``observability.costs.context_window_for``, the map prices
-    come from); set it where the usable limit is below that (a vendor that truncates silently).
+    ``max_input_tokens`` for the model (``observability.costs.context_window_for``); set it where the usable limit is below that (a vendor that truncates silently).
     The limit sets the media ceilings that depend on the window (Anthropic: 600 images per request
     above 200k, 600 PDF pages at 1M) and the compaction trigger."""
     # --- coder-role fields (ignored by chat roles) ---

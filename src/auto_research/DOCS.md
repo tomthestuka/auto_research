@@ -89,6 +89,11 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `check_required_env`, which is what loads `.env`),
   `models.capabilities.check_member_capabilities` (every configured member's model has an entry in
   `config/model_capabilities.yaml`, Z1d),
+  `observability.prices.check_model_prices` (after it: every configured member's rates from
+  models.dev, then litellm's live map, then `priceMTk`, fetched over the network, recorded on the
+  ledger as `cost.prices` and bound to the run's cost meter; a resume binds what its launch recorded
+  and fetches nothing; a failed fetch, a member priced from config or sources disagreeing by more
+  than 5% is a warning),
   `models.media_probe.check_member_media` (registered last: every distinct configured chat
   member answers one tiny image and one tiny PDF through the real call; paid, its cost on the
   ledger; Z1e),
@@ -466,5 +471,6 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-11-29 — Phase 3 step 6 row K5: `RunControl.authoring_session` (one slot) became `authoring_sessions`, a dict by kind B group, so several coding sessions may be open at once.
 - 2026-11-28 — Phase 3 step 6 K3 follow-up (ruling C1): launch preflight item `toolkit_ci_base` (`sandbox.gate.check_toolkit_ci_base`), after `analysis_probe`: each declared CI job runs once on the launch commit; a failing one refuses the launch.
 - 2026-11-29 — Phase 3 step 6 row K6: the preflight item `author_reviewer_decorrelation` also checks that every unit definition whose grant names `author_tools` has a (coder, co-lead) pair passing the three vendor rules against its model role's first member (`sandbox.review.check_author_reviewer_decorrelation`).
+- 2026-11-30 — Launch preflight item `model_prices` (`observability.prices.check_model_prices`), after `member_capabilities`: model prices from aggregated online sources (user ruling 2026-11-30).
 - 2026-12-01 — Row 6a A: launch preflight item `restart_intensity` (`units.run.check_restart_intensity`), after
   `config_keys`; `run_control.WAKING_KINDS` gains `alert` (a runtime notice that wakes, rendered `[Notice]`).

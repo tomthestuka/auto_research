@@ -352,6 +352,7 @@ class Network:
 #: The launch checks this harness leaves out, each with why (every other check runs).
 SKIPPED = {
     "member_media": "paid: one image and one PDF per member through the real provider",
+    "model_prices": "the network: fetches two public price lists (calls book from the cached copies and config)",
     "human_channel": "a live ping of the person at the channel; the scripted connector is the person",
     **{f"store_{name}": "the fixture configuration declares no store, and a store needs its local servers"
        for name in ("config", "servers", "admin", "buckets", "catalog", "integrity")},

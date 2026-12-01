@@ -745,9 +745,9 @@ Role wrappers:
     call; the report is written through `edit_report` citing `{worker, index}`. The lead — not the
     consensus — owns the report's figures (V-4).
   - **No tool surface ⇒ no report.** `self.tools is None` returns `report=None` rather than
-    composing a stand-in ([F6]). A loop that wrote a report but ran out of budget before
-    `turn_end` has that report used — real evidence it produced — while one that wrote nothing
-    returns nothing.
+    composing a stand-in ([F6]). The lead's report is used only after an accepted
+    `turn_end` (`roles.py`: `report = _written_report(workspace) if end.filed else None`, ruling D4,
+    §2b); a loop that wrote a draft but never filed returns `None`, a recorded failure.
 - `AnalystLeadAgent.drive_authoring(tool_spec, *, toolkit_root, worktree_base, ...) ->
   MergeFlowResult` — **one** tool through authoring on its own conversation: build + connect an
   `AuthoringSession`, seed the coder, run the lead's loop over `message` to `coder` /
@@ -1404,3 +1404,4 @@ Rulings in force (detail in the body where it states current behaviour):
   `report_jobs.TASK_BRIEF_CLASS` (`brief`) in `REPORT_CLASSES`, `FITS` and `required_jobs`. Neither tool is strict.
 - 2026-11-30 — Row 6a M: `sent_media = {"images"}` on `ReviewerAgent`, `AnalystLeadAgent`, `AnalystWorkerAgent` (their tasks carry figures, CLAUDE.md §6; the librarian's papers fall back to the local parse, so it binds none); a spawn or a seat edit naming a member that does not take them is refused (`Unit.missing_media`). The media a unit is sent belongs to its kind and moves with row S's merge of lead and worker into one analyst class. `spawn_tool_def(children, author_tools, *, models, defaults)`: the optional `model` (enum of the choices, one line each, and each definition's default).
 - 2026-11-30 — Row 6a M (main's ruling): `sent_media` removed again; no member is refused for the media it takes (the sanitiser withholds it, user ruling 2026-11-04).
+- 2026-12-01 — Docs drift fixed against code: the lead's report is used only after an accepted `turn_end`.
