@@ -162,9 +162,13 @@ definition.
 - **`Spawner(run, context)`**: the run's spawn registry at runtime, built by `graph.runtime.wire_seats`
   (`RunSeats.spawner`) over `Run.from_config(orch)` and the run's `RunContext`. `start(instance, unit)`
   records each starting unit (`Run.start`: counted, reach within the run's scope) and gives a unit
-  whose definition holds a grant its `SpawnRight` (`unit.spawn_right`), with which the quick channel
-  declares `spawn`, `regrant` and `rebrief` (`SpawnRight.tool_defs`, `guard.channel`). A duck-typed seat
-  is left out.
+  whose grant lists a definition to spawn, or that has children (a starting seat under it included,
+  `has_children`; given as the child is seated, `_regrant_parent`, and after a restore), its `SpawnRight`
+  (`unit.spawn_right`), with which the quick channel declares `regrant` and `rebrief`, and `spawn` only
+  when the grant lists a definition (`SpawnRight.tool_defs`, `guard.channel`; main's ruling, row 6a X:
+  re-briefing a child is not spawning). Giving the right renders the unit's prompt again when it is the
+  one its definition renders (`held_channel(unit)`: its grant's channel tools, `rebrief` with a right). A
+  duck-typed seat is left out.
 - **Names** (row 6a N, user ruling 2026-11-30): a parent names each child at the spawn;
   `spawn_name(raw)` makes it an identifier (`schemas.topology.instance_name`, the rule a starting seat's
   name follows too: stripped, lowercased, each run of characters outside
@@ -619,10 +623,12 @@ same-turn call, the coders follow the toolkit).
   applies at the child's next turn start, fresh or a kept turn a text resumes (`Unit._take_regrant` →
   `Spawner._apply_grant`): the run's table, `run_on_seat` (definition and prompt), the spawn right
   rebuilt, the coding pipeline built on the toolkit's queue when newly granted and dropped when withdrawn,
-  and the tools it withdraws (`channel_tools(definition)`: the channel tools a unit holds, `spawn` when its
-  grant lists a definition (`ask`, `message` every unit holds), the one rule its spawn right and its prompt follow;
-  `withdrawn_names`: `spawn` and `regrant` when no definition is left to
-  spawn, `author_chain` when no toolkit is left), refused from then on "withdrawn by <parent>"
+  and the tools it withdraws (`channel_tools(definition)`: the channel tools a unit holds by its grant,
+  `spawn` and `rebrief` when its grant lists a definition (`ask`, `message` every unit holds; `rebrief`
+  with children too, `held_channel`, row 6a X);
+  `withdrawn_names(before, after)`: `spawn`, `regrant` and `rebrief` when no definition is left to spawn,
+  `author_chain` when no toolkit is left; `regrant` and `rebrief` stay usable while the unit has children,
+  `Spawner._not_withdrawn` reading that at the call), refused from then on "withdrawn by <parent>"
   (`Unit.withdrawn`: the spawn registry, the pipeline's `author_chain` and, for a kept turn still
   declaring them, the channel's guard read it). Work started under the old grant keeps running: an open
   link lands with its commit, a chain's queued links open and spend credit, children go on. A kept turn's
@@ -1956,3 +1962,19 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-12-01 — Step 6a row S: one `analyst` definition and report kind; every unit under the root a child of the spawn registry (`Spawner.seat`: a starting seat is the human's spawn, idle until its parent briefs it, its human brief prefixed to the first; `Child.status` `idle`, `standing`, `last_report`, `last_failure`); a failure delivered as the runtime's record (`failure_record`); the delivery's text names each placed figure's label and its put carries the figures (main's ruling (b)); `Unit.attach_figures` (R7), `Unit._close_holder_turn` (a holder's chain lines for every holder, `analyst.lead.chain_state`), `Unit.report_briefs`; `Run.start(parent=)`; keyed turns on `run_brief` and `route_turn`.
 - 2026-12-01 — Step 6a row S (main's ruling): `launch_seats`/`launch_definitions`, the launch's seats read by the checks reading grants, toolkits and stores.
 - 2026-12-01 — Step 6a row S (main's ruling S2-7): `Child.last_report`/`last_failure` set in one site, `Spawner._deliver`, on every delivery path (a resume's never-briefed child included).
+- 2026-12-01 — Step 6a row X (main's ruling a): `rebrief` and `regrant` follow having children, `spawn` the grant:
+  `Spawner.has_children`, `_regrant_parent` (from `seat` and after `restore`), `_grant` gives the right to a unit
+  with children and renders its default prompt again; `SpawnRight.tool_defs` omits `spawn` for an empty spawn
+  list; `channel_tools` holds `rebrief` beside `spawn`; `held_channel(unit)` feeds
+  `Unit._default_prompt`; `Unit._granted_since` appends each right tool not yet declared. A reviewer-only
+  topology (`schemas.topology.reviewer_only`) launched from code builds its team by `spawn`, files to the human
+  and resumes after a kill (`tests/test_reviewer_only.py`, `tests/test_resume_e2e.py`); nothing in production
+  assumed the default team's seats.
+- 2026-12-01 — Step 6a row X review (`tmp_review_6a_X.md` F1): the withdrawn list is the grant's alone again
+  (`withdrawn_names(before, after)`, recorded and replayed alike); `Spawner._not_withdrawn` lets `rebrief` and
+  `regrant` through while the unit has children, read at the call, so a resume agrees with the live run.
+- 2026-12-01 — Step 6a row X, main's rulings: review F3 kept as built (residual): a parent whose spawn list is empty
+  holds `regrant` of its children, and a regrant replaces the whole grant within the parent's own, so one call can
+  empty a child's spawn list and its coding pipeline (arm F's reviewer over the coordinator; a parent narrowing its
+  child is legitimate, no arm special case). Untested residual: a parent regranted to an empty spawn list with
+  spawned children, resumed (`restore`'s `_regrant_parent` tail).

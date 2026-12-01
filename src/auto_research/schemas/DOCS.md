@@ -426,7 +426,8 @@ carried by **reference** (`FigureRef`), never embedded
   its own spawns. Config-free: the launch names each seat's member where the configuration is read
   (`config/topology.yaml` names each; without it, each seat's definition's role's first member)
   (`graph.runtime.launch_topology`). A root without the human edge is valid (main's ruling).
-  `reviewer_only()` — the reviewer alone.
+  `reviewer_only()` — the reviewer alone; `run_research(topology=reviewer_only())` runs end to end (it builds its
+  team by `spawn`, files to the human, resumes after a kill; row 6a X).
 - `instance_name(raw) -> str | None` — `raw` made an instance's name (stripped, lowercased, each run of
   other characters one `_`, `_` trimmed), `None` when it breaks `NAME_RULE`; `NAME_MAX` (40),
   `NAME_RULE`, `RESERVED_NAMES` (`human`, `coder`, `overseer`, `input`, `self`, `authoring`, `seats`,
@@ -525,3 +526,4 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   between starting seats (the human's spawns).
 - 2026-12-01 — Step 6a row S: one `AnalystReport` (no `rework`/`rationale`, status succeeded|failed); `ProbeBrief`, `FollowUpBrief`, `Assignee` and `ReviewerReport.assign_to` removed; `COORDINATOR_BRIEF`/`COORDINATOR_EDITS` and the default topology's coordinating seat; `ToolCallRequest.requested_by` defaults to `analyst`.
 - 2026-12-01 — Step 6a row S (main's ruling S2-8): `COORDINATOR_EDITS` names no model; `config/topology.yaml` names each seat's member. `AnalystReport.status`: a failed report says what was attempted and what blocked it (ruling S2-11).
+- 2026-12-01 — Step 6a row X: `reviewer_only()` launched from code and tested end to end (no schema change).

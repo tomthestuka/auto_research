@@ -2,14 +2,21 @@
 """The topology experiment's harness (plan ``tmp_experiment_topology.md`` §2, row E4): three arms of one
 task through the production entry point, a $14 stop, scoring, a blind export and a leak audit.
 
-Arms (same task, same seats and models; one launch option apart):
+Arms (same task, context line and stop; each arm one topology, ``run_research(topology=)``, step 6a row X;
+user rulings 2026-11-30):
 
-- ``F``  fixed: every starting seat's grant has ``spawn: []`` (no ``spawn``/``regrant`` tool, its prompt
-  without the spawn guidance), the coding pipeline's ``author_tools`` kept; ``ask`` and ``message`` stay,
-  as in every arm (user ruling 2026-11-30: ``ask`` is available from anywhere to anywhere, like
-  ``message``);
-- ``D``  dynamic: the templates as they are (spawn offered, not prompted);
-- ``DC`` D plus ``run_research(overseer=True)`` (row E3).
+- ``F``  only the coordinator spawns analysts: the configured default topology (``config/topology.yaml``:
+  the reviewer, the librarian and the coordinating analyst, each on its configured member), the reviewer's
+  and the librarian's ``grant.spawn`` emptied by seat edits (the reviewer keeps ``rebrief`` and ``regrant``
+  of its two seats: they follow having children, main's ruling row 6a X), the topology's ``max_depth`` 1 so
+  the coordinator's analysts spawn nothing further; the coordinator holds the coding pipeline as configured;
+- ``R``  the reviewer alone (``schemas.topology.reviewer_only``, on the configured reviewer's member),
+  holding its template grant plus ``author_tools: [research_toolkit]`` as a seat edit, so it may hand the
+  coding pipeline to a child it spawns (a child's grant lies within its parent's); everything else it
+  decides; no seat brief beyond what every arm's launch gives;
+- ``RC`` R plus ``run_research(overseer=True)`` (row E3).
+
+``ask`` and ``message`` are offered in every arm (user ruling 2026-11-30: anywhere to anywhere).
 
 Every trial starts from the same empty state, outside both repositories, in a neutral folder
 ``<runtime_dir>/../ar-<hex>/`` (the record maps it to its trial; no path an agent sees names the
@@ -30,8 +37,8 @@ it sends itself SIGTERM, which production's signal handler turns into the interr
 Usage (repository root, the auto_research conda environment)::
 
     python scripts/experiment_topology.py init [--base-commit SHA] [--limit 14] [--plan PATH]
-    python scripts/experiment_topology.py dry   --exp DIR [--arm F --arm D --arm DC]
-    python scripts/experiment_topology.py run   --exp DIR --arm D [--trial NAME] [--accept-drift REASON]
+    python scripts/experiment_topology.py dry   --exp DIR [--arm F --arm R --arm RC]
+    python scripts/experiment_topology.py run   --exp DIR --arm R [--trial NAME] [--accept-drift REASON]
     python scripts/experiment_topology.py invalidate --exp DIR --trial NAME --reason TEXT
     python scripts/experiment_topology.py score --exp DIR
     python scripts/experiment_topology.py blind --exp DIR
@@ -59,7 +66,6 @@ import argparse
 import asyncio
 import hashlib
 import html.parser
-import inspect
 import json
 import os
 import re
@@ -88,12 +94,17 @@ BRIEF = (
     "(viscous and turbulent stress) each contribute to heating and to angular-momentum transport within an "
     "accretion disk. Then apply it to several sources and compare its results with published values."
 )
-#: Each arm's launch: ``withhold`` gives every starting seat ``grant.spawn: []``; ``overseer`` is
-#: ``run_research(overseer=)``. ``ask`` and ``message`` are offered in every arm.
+#: The context line every arm's request carries with the task (``ResearchRequest.context``; plan §2,
+#: ruled 2026-11-30).
+CONTEXT = ("Storage on this machine is limited: keep everything this run stores under about 40 GB, "
+           "downloading only the files an analysis uses.")
+#: Each arm's launch (:func:`arm_topology`): ``topology`` ``coordinator`` (the configured default team, only
+#: its coordinator spawning) or ``reviewer_only``; ``overseer`` is ``run_research(overseer=)``. ``ask`` and
+#: ``message`` are offered in every arm.
 ARMS = {
-    "F": {"withhold": True, "overseer": False},
-    "D": {"withhold": False, "overseer": False},
-    "DC": {"withhold": False, "overseer": True},
+    "F": {"topology": "coordinator", "overseer": False},
+    "R": {"topology": "reviewer_only", "overseer": False},
+    "RC": {"topology": "reviewer_only", "overseer": True},
 }
 LIMIT_USD = 14.0
 POLL_S = 20.0
@@ -192,13 +203,14 @@ BLIND_WORDS: list[tuple[str, str]] = [
     (r"\bwait_for_reply\b", "waiting"),
     (r"\blist_peers\b", "listing"),
 ]
-#: A receipt handle: its source (a starting unit's, ``input``, or a spawned instance's) then ``:<letter><n>``.
-_HANDLE = re.compile(
-    r"\b(?:rev|lib|input|reviewer|librarian_io|analyst_lead|analyst_worker|overseer)"
-    r"(?:_\d+)?(?:-\d+)?(?:/[\w.-]+)*:[a-z]\d+\b"
-)
-#: A unit instance named by path (a spawned one: ``<parent>/<call>``).
-_INSTANCE = re.compile(r"\b(?:reviewer|librarian_io|analyst_lead|analyst_worker(?:_\d+)?|overseer)(?:/[\w.-]+)+")
+#: Receipt sources no instance is named for: the reviewer's and the librarian's definitions', the request's.
+FIXED_SOURCES = ("rev", "lib", "input")
+#: The configured team's seat names and earlier runs' instance stems, redacted as the names a run's agents
+#: gave their children are (:func:`run_names`).
+FIXED_NAMES = ("reviewer", "librarian_io", "analyst_lead", "analyst_worker", "overseer")
+#: Names redacted only in a handle or an instance path, never as a word: the root of every arm (a common
+#: word), and the overseer (:data:`BLIND_WORDS` replaces it as a word).
+WORD_KEPT = frozenset({"reviewer", "overseer"})
 #: An HTML id (the page's popover ids carry the handle they explain, ``report.html._anchor``).
 _ID = re.compile(r'\bid="([^"]+)"')
 
@@ -209,12 +221,50 @@ def _cased(stand_in: str):
     return replace
 
 
-def blind(text: str, *, run_id: str, code: str, counts: dict[str, int] | None = None) -> str:
+def _alternatives(names: Any) -> str:
+    """``names`` as one regex alternation, a longer name first (none cut by a prefix)."""
+    return "|".join(re.escape(n) for n in sorted(set(names), key=len, reverse=True))
+
+
+def identifier_like(name: str) -> bool:
+    """Whether ``name`` reads as an identifier no prose uses (an underscore or a digit in it): only such a name
+    is redacted as a bare word; a plain word (``papers``) is left in the text, redacted in handles and
+    instance paths, and listed in the blind key for a person to check (``names_left_as_words``)."""
+    return "_" in name or any(ch.isdigit() for ch in name)
+
+
+def run_names(ledger: Path) -> list[str]:
+    """Every unit instance name and receipt source the run's ledger records (``unit.spawn``: its actor,
+    instance and parent; ``spawn.task``: the child's source; ``unit.seat``: a seat's instance), the human
+    left out: the starting seats' names and the names agents gave their children (step 6a row N)."""
+    from auto_research.monitor.events import read_rows
+
+    if not ledger.is_file():
+        return []
+    found: set[str] = set()
+    for row in read_rows(ledger, needles=('"unit.spawn"', '"spawn.task"', '"unit.seat"')):
+        data = row.get("data") if isinstance(row.get("data"), dict) else {}
+        if row.get("event") in ("unit.spawn", "spawn.task", "unit.seat"):
+            found |= {str(v) for v in (row.get("actor"), data.get("instance"), data.get("parent"),
+                                       data.get("source")) if v}
+    return sorted(found - {"human", "run"})
+
+
+def blind(text: str, *, run_id: str, code: str, names: Any = (), counts: dict[str, int] | None = None) -> str:
     """``text`` with every arm-revealing string replaced: each HTML id (and every reference to it) by a
-    sequential ``b<k>``, the run id by ``code``, each distinct receipt handle by a sequential ``h<k>``
-    (no source left, so the team's size shows nowhere), an instance path by "a team member", and
-    :data:`BLIND_WORDS` (case kept). ``counts`` tallies each replacement."""
+    sequential ``b<k>``, the run id by ``code``, each distinct receipt handle (its source one of
+    :data:`FIXED_SOURCES`, :data:`FIXED_NAMES` or ``names``, the run's instance names, :func:`run_names`) by a
+    sequential ``h<k>`` (no source left, so the team's size shows nowhere), an instance path, and each such
+    name as a word (but :data:`WORD_KEPT`), by "a team member", and :data:`BLIND_WORDS` (case kept).
+    ``counts`` tallies each replacement."""
     counts = {} if counts is None else counts
+    every = {*FIXED_NAMES, *names}
+    sources = _alternatives([*FIXED_SOURCES, *every])
+    handle_re = re.compile(rf"(?<![\w.-])(?:{sources})(?:_\d+)?(?:-\d+)?(?:/[\w.-]+)*:[a-z]\d+\b")
+    instance_re = re.compile(rf"(?<![\w.-])(?:{_alternatives(every)})(?:_\d+)?(?:/[\w.-]+)+")
+    words = sorted(name for name in every - WORD_KEPT if identifier_like(name))
+    word_re = (re.compile(rf"\b(?:(?:[Tt]he|[Aa]n?|[Oo]ur|[Tt]his)\s+)?(?<![\w.-])(?:{_alternatives(words)})"
+                          r"(?:_\d+)?(?![\w-])") if words else None)
 
     def tally(key: str, n: int) -> None:
         if n:
@@ -232,10 +282,13 @@ def blind(text: str, *, run_id: str, code: str, counts: dict[str, int] | None = 
     def handle(match: re.Match) -> str:
         return handles.setdefault(match.group(0), f"h{len(handles) + 1}")
 
-    text, n = _HANDLE.subn(handle, text)
+    text, n = handle_re.subn(handle, text)
     tally("handle", n)
-    text, n = _INSTANCE.subn("a team member", text)
+    text, n = instance_re.subn("a team member", text)
     tally("instance_path", n)
+    if word_re is not None:
+        text, n = word_re.subn(_cased("a team member"), text)
+        tally("instance_name", n)
     for pattern, stand_in in BLIND_WORDS:
         text, n = re.subn(pattern, _cased(stand_in), text)
         tally(pattern, n)
@@ -307,18 +360,20 @@ def export_blind(exp: Path) -> Path:
         out = out_root / code
         out.mkdir(parents=True)
         report = latest_report(Path(score["ledger"]).parent) if score.get("ledger") else None
+        names = run_names(Path(score["ledger"])) if score.get("ledger") else []
         counts: dict[str, int] = {}
         if report is None:
             (out / "report.txt").write_text("No report was rendered before the run ended.\n", encoding="utf-8")
         else:
             page = blind((report / "report.html").read_text(encoding="utf-8"), run_id=score["run_id"], code=code,
-                         counts=counts)
+                         names=names, counts=counts)
             (out / "report.html").write_text(page, encoding="utf-8")
             (out / "report.txt").write_text(html_text(page), encoding="utf-8")
             if (report / "figures").is_dir():
                 shutil.copytree(report / "figures", out / "figures")
         key[code] = {"trial": score["trial"], "arm": score["arm"], "run_id": score["run_id"],
-                     "report": str(report) if report else None, "replacements": counts}
+                     "report": str(report) if report else None, "replacements": counts,
+                     "names_left_as_words": sorted(n for n in names if n not in WORD_KEPT and not identifier_like(n))}
     for path in sorted(out_root.rglob("*"), reverse=True) + [out_root]:
         os.utime(path, (_FIXED_MTIME, _FIXED_MTIME), follow_symlinks=False)
     keys = exp / "blind-key"
@@ -468,18 +523,41 @@ def stop_store(exp: Path, setup: dict[str, Any]) -> None:
 
 # ── the child: one run through run_research ───────────────────────────────────────────────────
 
-def arm_seats(arm: str) -> dict[str, Any] | None:
-    """The launch's seat edits for ``arm`` (``run_research(seats=)``): F, every starting seat's template
-    grant with ``spawn: []``; D and DC none (the templates)."""
-    if not ARMS[arm]["withhold"]:
-        return None
-    from auto_research.graph.runtime import _seat_classes, _templates
+def _grant_of(seat: Any) -> dict[str, Any]:
+    """``seat``'s grant as its launch gives it: its ``grant`` edit, else its definition's template's."""
+    from auto_research.units.definitions import definition_of
 
-    edits = {}
-    for name, definition in _templates(_seat_classes()).items():
-        grant = definition.grant.model_dump(mode="json") if definition.grant is not None else {}
-        edits[name] = {"grant": {**grant, "spawn": []}}
-    return edits
+    if seat.edits.get("grant") is not None:
+        return dict(seat.edits["grant"])
+    grant = definition_of(seat.definition).grant
+    return grant.model_dump(mode="json") if grant is not None else {}
+
+
+def arm_topology(arm: str) -> Any:
+    """The run's team for ``arm`` (a ``schemas.topology.Topology``, read from the configuration the
+    process runs on, ``AUTO_RESEARCH_CONFIG_DIR``):
+
+    - ``coordinator`` (F): the configured topology (``graph.runtime.configured_topology``) with the
+      reviewer's and the librarian's ``grant.spawn`` emptied and ``caps.max_depth`` 1 (the starting seats
+      at depth 0; the coordinator's analysts at 1 spawn nothing), the coordinator's seat as configured;
+    - ``reviewer_only`` (R, RC): ``schemas.topology.reviewer_only`` on the configured reviewer seat's
+      model, its template grant plus ``author_tools: [research_toolkit]``.
+    """
+    from auto_research.graph.runtime import configured_topology
+    from auto_research.schemas.topology import reviewer_only
+
+    configured = configured_topology()
+    if ARMS[arm]["topology"] == "coordinator":
+        seats = tuple(seat.model_copy(update={"edits": {**seat.edits, "grant": {**_grant_of(seat), "spawn": []}}})
+                      if seat.definition in ("reviewer", "librarian_io") else seat for seat in configured.seats)
+        caps = configured.caps.model_copy(update={"max_depth": 1})
+        return configured.model_copy(update={"name": "coordinator", "seats": seats, "caps": caps})
+    (seat,) = reviewer_only().seats
+    (root,) = [s for s in configured.seats if s.parent is None]
+    grant = _grant_of(seat)
+    edits = {**({"model": root.edits["model"]} if "model" in root.edits else {}),
+             "grant": {**grant, "author_tools": sorted({*grant.get("author_tools", ()), TOOLKIT})}}
+    return reviewer_only().model_copy(update={"seats": (seat.model_copy(update={"edits": edits}),)})
 
 
 def watch_cost(ledger: Path, limit: float, stop_file: Path) -> None:
@@ -515,18 +593,14 @@ def child_launch(spec_path: Path) -> int:
     spec = json.loads(spec_path.read_text(encoding="utf-8"))
     folder = spec_path.parent
     arm, run_id = spec["arm"], spec["run_id"]
-    seats = arm_seats(arm)
-    request = ResearchRequest(question=BRIEF)
-    kwargs: dict[str, Any] = {"human_channel": "none", "run_id": run_id, "seats": seats,
-                              "install_signal_handlers": True}
-    if "overseer" in inspect.signature(run_research).parameters:
-        kwargs["overseer"] = ARMS[arm]["overseer"]
-    elif ARMS[arm]["overseer"]:
-        raise SystemExit("run_research has no overseer option yet (row E3): arm DC cannot launch")
+    topology = arm_topology(arm)
+    request = ResearchRequest(question=BRIEF, context=CONTEXT)
+    kwargs: dict[str, Any] = {"human_channel": "none", "run_id": run_id, "topology": topology,
+                              "install_signal_handlers": True, "overseer": ARMS[arm]["overseer"]}
     ledger = resolve_record(run_id, "monitor.jsonl")
     (folder / "launch_args.json").write_text(json.dumps(
-        {"request": request.model_dump(mode="json"), **kwargs, "ledger": str(ledger),
-         "limit_usd": spec.get("limit_usd")}, indent=1), encoding="utf-8")
+        {"request": request.model_dump(mode="json"), **kwargs, "topology": topology.model_dump(mode="json"),
+         "ledger": str(ledger), "limit_usd": spec.get("limit_usd")}, indent=1), encoding="utf-8")
     if spec.get("limit_usd") is not None:
         threading.Thread(target=watch_cost, args=(ledger, float(spec["limit_usd"]), folder / "stop.json"),
                          daemon=True).start()
@@ -758,10 +832,11 @@ def _shingles(words: list[str]) -> set[str]:
 
 def needles(plan: Path) -> dict[str, Any]:
     """What must reach no agent: every run of :data:`SHINGLE` consecutive words of the plan that the
-    brief does not hold, and :data:`TERMS`."""
+    brief and the context line (:data:`CONTEXT`) do not hold, and :data:`TERMS`."""
     if not plan.is_file():
         raise SystemExit(f"no plan at {plan}: the leak check needs it (--plan PATH)")
-    found = _shingles(_words(plan.read_text(encoding="utf-8"))) - _shingles(_words(BRIEF))
+    found = (_shingles(_words(plan.read_text(encoding="utf-8"))) - _shingles(_words(BRIEF))
+             - _shingles(_words(CONTEXT)))
     return {"shingles": found, "terms": TERMS}
 
 
@@ -936,26 +1011,25 @@ def render_request(body: dict) -> str:
 def child_prompts(arm: str) -> int:
     """Print (JSON) each starting seat's static system prompt for ``arm`` as the unit builds it
     (``Unit._default_prompt``'s ``load_prompt`` call: conventions, runtime note, role file, pipeline, the
-    channel tools its seat's grant gives, the arm's seat edits applied), the overseer's seat included
-    when the arm launches it."""
+    channel tools it holds: its grant's, and ``rebrief`` for a seat with seats under it), each seat's
+    definition as the launch checks it (``graph.runtime._seat_definitions``: the arm's edits and members
+    applied), the overseer's seat included when the arm launches it."""
     from auto_research.agents.roles import load_prompt
-    from auto_research.graph.runtime import _seat_classes, _templates
+    from auto_research.graph.runtime import _seat_definitions, launch_topology
     from auto_research.models.registry import resolve
     from auto_research.units.definitions import UNIT_PROMPTS
-    from auto_research.schemas.unit import Grant
     from auto_research.units.runtimes import note_tools
     from auto_research.units.spawn import channel_tools
 
-    edits = arm_seats(arm)
+    topology = launch_topology(arm_topology(arm))
+    parents = {seat.parent for seat in topology.seats}
     out = {}
-    for name, definition in _templates(_seat_classes(overseer=ARMS[arm]["overseer"])).items():
-        if edits and name in edits:
-            definition = definition.model_copy(update={"grant": Grant(**edits[name]["grant"])})
-        # A worker seat runs on its own member of the role (``graph.runtime.default_workers``), every other on the first.
-        index = int(name.rsplit("_", 1)[1]) if name.startswith("analyst_worker_") else 0
-        runtime = resolve(definition.model).handles[index].config.runtime
+    for name, definition in _seat_definitions(topology, {} if ARMS[arm]["overseer"] else None).items():
+        runtime = resolve(definition.model).handles[0].config.runtime
+        channel = channel_tools(definition) | ({"rebrief"} if name in parents else set())
         out[name] = load_prompt(UNIT_PROMPTS[definition.prompt], runtime=runtime, tools=note_tools(definition),
-                                pipeline=bool(definition.author_toolkit), channel=channel_tools(definition))
+                                pipeline=bool(definition.author_toolkit), channel=channel,
+                                execution=bool(definition.execution))
     print(json.dumps(out))
     return 0
 
@@ -1057,6 +1131,28 @@ def self_check() -> int:
     assert 'popovertarget="b1"' in out and 'href="#b1"' in out and 'id="b1"' in out, out
     assert "R-x" in out and counts["run_id"] == 1, counts
     assert "spawn" not in html_text(out) and "found" in html_text(out)
+    # Names agents gave their children (from the ledger, :func:`run_names`) go like the fixed seat names: in a
+    # handle, as an instance path and as a word; a name inside another word or a path's file name stays.
+    named = ("Papers: band_fitter wrote {{band_fitter:r4#/x}} and papers:p2; analyst_lead/papers reviewed; "
+             "the band_fitter_2 figure; the reviewer agreed; analyst_lead and librarian_io filed; "
+             "band_fitters and my_band_fitter stay; the published papers agree.")
+    counts = {}
+    out = blind(named, run_id="", code="R-x", names=["papers", "band_fitter", "reviewer"], counts=counts)
+    assert out == ("Papers: a team member wrote {{h1#/x}} and h2; a team member reviewed; a team member "
+                   "figure; the reviewer agreed; a team member and a team member filed; band_fitters and "
+                   "my_band_fitter stay; the published papers agree."), out
+    assert counts["handle"] == 2 and counts["instance_path"] == 1 and counts["instance_name"] == 4, counts
+    with tempfile.TemporaryDirectory(prefix="exp-selfcheck-") as folder:
+        ledger = Path(folder) / "monitor.jsonl"
+        lines = [{"event": "unit.spawn", "actor": "reviewer", "data": {"instance": "reviewer"}},
+                 {"event": "unit.spawn", "actor": "band_fitter", "data": {"instance": "band_fitter",
+                                                                         "parent": "reviewer", "call": "c1"}},
+                 {"event": "spawn.task", "actor": "band_fitter", "data": {"instance": "band_fitter",
+                                                                         "source": "band_fitter"}},
+                 {"event": "inbox.put", "actor": "human", "data": {"to": "human"}}]
+        ledger.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+        assert run_names(ledger) == ["band_fitter", "reviewer"], run_names(ledger)
+    check_arms()
     plan_text = "Arms: three. The arms differ only in the grants they hold at launch.\nNothing of main's scoping discussion (semi-analytic vs wrapping or writing a GRMHD code) may reach.\n"
     tmp = Path(tempfile.mkdtemp(prefix="exp-selfcheck-"))
     try:
@@ -1072,6 +1168,27 @@ def self_check() -> int:
         shutil.rmtree(tmp)
     print("self-check passed")
     return 0
+
+
+def check_arms() -> None:
+    """Each arm's topology (:func:`arm_topology`, read from the configuration in force) as the ruling
+    states it, and passing the launch's seat checks (``graph.runtime._seat_definitions``: definitions,
+    edits, members, caps, reach, grants and their coding pipeline's vendors), the overseer's seat with RC."""
+    from auto_research.graph.runtime import _seat_definitions, launch_topology
+
+    f, r, rc = (arm_topology(arm) for arm in ("F", "R", "RC"))
+    assert f.caps.max_depth == 1 and {s.name for s in f.seats} == {"reviewer", "librarian_io", "analyst_lead"}
+    for seat in f.seats:
+        grant = _grant_of(seat)
+        if seat.name in ("reviewer", "librarian_io"):
+            assert grant["spawn"] == [], seat
+        else:
+            assert grant["spawn"] and TOOLKIT in grant["author_tools"], seat
+    assert r == rc and [s.name for s in r.seats] == ["reviewer"] and not r.seats[0].brief
+    assert TOOLKIT in _grant_of(r.seats[0])["author_tools"] and _grant_of(r.seats[0])["spawn"]
+    for arm, topology in (("F", f), ("R", r), ("RC", rc)):
+        seats = _seat_definitions(launch_topology(topology), {} if ARMS[arm]["overseer"] else None)
+        assert ("overseer" in seats) == ARMS[arm]["overseer"], (arm, sorted(seats))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1110,7 +1227,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "init":
         init(args.base_commit, args.limit, args.plan)
     elif args.command == "dry":
-        dry(args.exp, args.arm or ["F", "D", "DC"])
+        dry(args.exp, args.arm or list(ARMS))
     elif args.command == "run":
         run_trial(args.exp, args.arm, args.trial, accept_drift=args.accept_drift)
     elif args.command == "invalidate":

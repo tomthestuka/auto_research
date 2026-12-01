@@ -360,7 +360,9 @@ def test_a_regrant_is_refused_and_changes_nothing(case, says, tmp_path, monkeypa
     elif case == "cannot-work":
         grant = {"author_tools": ["research_toolkit"]}
     elif case == "withdrawn":
-        spawner.units["reviewer"].withdrawn["regrant"] = "analyst_lead"
+        # Withdrawn from a unit without children (one with children keeps regrant: row 6a X).
+        parent = "kid"
+        spawner.children["kid"].unit.withdrawn["regrant"] = "analyst_lead"
     before = dict(spawner.run.instances)
     outcome = asyncio.run(spawner.regrant(parent, child, grant))
     assert outcome.is_error and outcome.text.startswith("regrant was refused: grant: ") and says in outcome.text

@@ -485,8 +485,9 @@ class Unit(AgentRole):
     #: graph's (``guard.channel._parent_of``) and whose source is its definition's or its name.
     parent_instance: str | None = None
     instance_source: str | None = None
-    #: The unit's right to spawn (``units.spawn.SpawnRight``), given by the run's spawn registry when
-    #: its definition holds a grant; the quick channel declares ``spawn`` with it.
+    #: The unit's right to spawn and to re-brief and regrant its children (``units.spawn.SpawnRight``),
+    #: given by the run's spawn registry when its grant lists a definition to spawn or it has children;
+    #: the quick channel declares ``rebrief`` and ``regrant`` with it, and ``spawn`` per its grant.
     spawn_right: Any | None = None
     #: The unit's right to ask another unit of the run a job (``units.spawn.AskRight``, row RC2),
     #: given by the run's spawn registry to every unit it starts or wires; the quick channel declares
@@ -502,12 +503,12 @@ class Unit(AgentRole):
 
     def _granted_since(self, declared: list[dict]) -> list[dict]:
         """A kept turn's declared set with the channel tools a regrant has granted since it was kept
-        (``spawn``, ``regrant`` and ``rebrief`` with the spawn right), appended."""
+        (those of the spawn right: ``spawn``, ``regrant``, ``rebrief``), each one not yet declared appended."""
         right = self.spawn_right
         names = {d.get("name") for d in declared}
-        if right is None or "spawn" in names:
+        if right is None:
             return declared
-        return [*declared, *right.tool_defs()]
+        return [*declared, *(d for d in right.tool_defs() if d.get("name") not in names)]
 
     def _take_regrant(self) -> None:
         """Apply a regrant waiting for this turn's start (``units.spawn.Spawner._apply_grant``): the
@@ -583,7 +584,7 @@ class Unit(AgentRole):
         from auto_research.units.definitions import UNIT_PROMPTS
         from auto_research.units.runtime import runtime_name
         from auto_research.units.runtimes import note_tools
-        from auto_research.units.spawn import channel_tools
+        from auto_research.units.spawn import held_channel
 
         # Its member's runtime: a unit on an agent SDK reads that runtime's tool-name note too,
         # rendered for the tools it holds; a unit granted the coding pipeline reads its guidance
@@ -591,7 +592,7 @@ class Unit(AgentRole):
         return roles.load_prompt(UNIT_PROMPTS[self.definition.prompt], runtime=runtime_name(self),
                                  tools=note_tools(self.definition),
                                  pipeline=bool(self.definition.author_toolkit),
-                                 channel=channel_tools(self.definition),
+                                 channel=held_channel(self),
                                  execution=bool(self.definition.execution))
 
     @property

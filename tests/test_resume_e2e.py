@@ -53,7 +53,7 @@ class _Run:
     """One run of a scenario in ``tests/resume_backend.py``, leg by leg, each leg a detached backend."""
 
     def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario: str, *,
-                 pipeline: bool = False) -> None:
+                 pipeline: bool = False, topology: Any = None) -> None:
         from auto_research.config_paths import CONFIG_DIR_ENV, repo_config_dir
         from auto_research.env import RUNTIME_DIR_ENV
         from auto_research.graph import detached
@@ -129,6 +129,10 @@ class _Run:
 
         monkeypatch.setattr(detached, "_spawn_orphaned", spawn)
         self.marks: list[int] = []
+        #: The topology the first leg is launched with (``run_research_nohup(topology=)``); a resumed leg
+        #: gives none, as the shell's ``--resume`` does, and runs the one its launch recorded. ``None``: the
+        #: configuration's ``topology.yaml``.
+        self.topology = topology
 
     def leg(self, leg: int, *, kill: dict[str, Any] | None = None, resume: bool = True) -> Any:
         """Run leg ``leg`` to its end: the kill (``RunDied``, the ledger's last line the named one), a
@@ -141,7 +145,7 @@ class _Run:
                             ("AR_RESUME_KILL", json.dumps(kill) if kill else ""), ("AR_RESUME_CALLS", str(self.calls))):
             self.monkeypatch.setenv(name, value)
         run = run_research_nohup(QUESTION, run_id=self.run_id, resume=resume, report_formats=["jsonl"],
-                                 poll_s=0.5, stream=None)
+                                 poll_s=0.5, stream=None, topology=None if resume else self.topology)
         try:
             return asyncio.run(asyncio.wait_for(run, timeout=300))
         except RunDied as died:
@@ -773,3 +777,42 @@ def test_a_resume_attended_otherwise_than_its_launch_is_refused_naming_the_chann
     (refused,) = [json.loads(line) for line in ledger.read_text().splitlines()[len(before.splitlines()):]
                   if json.loads(line)["event"] == "run.resume.refused"]
     assert said in refused["data"]["error"]
+
+
+@pytest.mark.slow  # two detached backends, two spawned children
+def test_a_reviewer_only_run_builds_its_team_by_spawn_is_killed_and_resumes_to_the_human(tmp_path, monkeypatch):
+    """Step 6a row X: a topology launched from code, the reviewer alone (``schemas.topology.reviewer_only``),
+    through production's CLI and its launch checks: the reviewer spawns a librarian and an analyst, which
+    each file; the run dies once the analyst's report is in the reviewer's inbox; the resume restores both
+    children (never briefed again), shows the report once, and the reviewer cites the analyst's receipt in
+    the report the human ends the run on."""
+    from auto_research.schemas.topology import reviewer_only
+    from tests.resume_backend import PAPERS, TABULATOR
+
+    (seat,) = reviewer_only().seats
+    topology = reviewer_only().model_copy(update={"seats": (
+        seat.model_copy(update={"edits": {"model": "reviewer/rev"}}),)})
+    run = _Run(tmp_path, monkeypatch, "reviewer_only", topology=topology)
+    run.leg(1, resume=False, kill={"event": "inbox.put", "actor": "reviewer", "text": f"report/{TABULATOR}/"})
+    assert _counts(run, 1) == {"rev": 4, "lib": 4, "w0": 3}, _counts(run, 1)
+    done = run.leg(2)
+    assert done.verdict.title and not run.called(2, "lib") and not run.called(2, "w0")
+
+    rows = run.rows()
+    starts = _of(rows, "run.start")  # each life records its start, on the topology the launch recorded
+    assert len(starts) == 2 and all(r["data"]["topology"] == starts[0]["data"]["topology"] for r in starts)
+    assert starts[0]["data"]["topology"]["name"] == "reviewer_only" and len(starts[0]["data"]["topology"]["seats"]) == 1
+    summaries = _of(rows, "preflight.summary")
+    assert len(summaries) == 2 and all(not r["data"]["failed"] for r in summaries)
+    # Each child opened once, by its spawn, under its parent and spawning call (a kill leaves it open; the
+    # restore wires it again without spawning it).
+    opened = [r["data"] for r in _of(rows, "unit.spawn") if r["actor"] in (PAPERS, TABULATOR)]
+    assert [d["instance"] for d in opened] == [PAPERS, TABULATOR], opened
+    assert all(d["parent"] == "reviewer" and d["call"] for d in opened)
+    assert [r["actor"] for r in _of(rows, "unit.turn.start") if r["actor"] != "reviewer"] == [PAPERS, TABULATOR]
+    msg_id = f"report/{TABULATOR}/brief/1"
+    assert [r["data"]["msg_id"] for r in _of(rows, "inbox.put", "reviewer")].count(msg_id) == 1
+    assert sum(msg_id in r["data"]["msg_ids"] for r in _of(rows, "inbox.shown", "reviewer")) == 1
+    (report,) = [r["data"] for r in _of(rows, "spawn.report") if r["data"]["instance"] == TABULATOR]
+    assert report["handles"] and report["handles"][0] in " ".join(done.verdict.key_findings)
+    assert [r["event"] for r in rows].count("run.finish") == 1 and len(_of(rows, "run.resume")) == 1
