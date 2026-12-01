@@ -1498,7 +1498,7 @@ resumed (`Spawner.restore`'s `_regrant_parent` tail); `analyst.md`'s re-brief pa
 so an analyst holding children but no spawn list reads the conventions' rebrief guidance alone; a unit whose own spawn
 list is empty is declared `regrant` with no `spawn` property; a reviewer with an empty spawn list may regrant its
 starting children down to nothing (one call can strip the coordinator's spawn list and pipeline; kept, a parent
-narrowing its child is legitimate). **Flaky under load:** `test_one_exit.py::test_a_resumed_turn_that_spends_its_grace_ends_the_run[auto_research-reviewer]`
+narrowing its child is legitimate). **Flaky under load:** `test_one_exit.py::test_a_resumed_turn_that_spends_its_grace_ends_the_run[auto_research-reviewer]` and two `tests/test_store_reconcile.py` cases (pass alone)
 (a `CancelledError` from `Spawner.close` inside `end_run`; passes 8 of 8 alone on an idle machine).
 
 **Pipeline target (6a row D2):** a target reached only through a spawnable template passes even when caps or the
@@ -1755,3 +1755,7 @@ one clause per ruling; detail in git history.
   configured team and refuses a role no unit reads; the oracle driver's child turn holds its parent's turn lock, a
   `drivers.py`/`test_drivers.py` edit). Main's calls: the per-vendor coordinator cell pins only the coordinator. WSL's
   memory set to 20 GB + 16 GB swap after a host-side crash (Windows ran out at 28 GB).
+- 2026-12-01 — 6a row P (found auditing the experiment's captured prompts): the root's turn text, `rebrief`'s and the
+  grant fields' descriptions and the `rebrief` refusals name only the tools a unit holds; `read_file` names the PDF
+  reader the turn has; example handles read `spectral_fit:` (the retired `analyst_worker_0` gone from model-read text);
+  every role's `tools_sha256` moved (a resumed SDK session restarts from the ledger).
