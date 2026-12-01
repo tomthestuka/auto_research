@@ -1,8 +1,8 @@
 # `auto_research.agents` — per-role wrappers
 
 ## Purpose
-The roles' code: the four graph roles (reviewer, librarian I/O, analyst worker, analyst lead) as
-thin subclasses of `units.unit.Unit`, each holding only its graph task adapter; the bare loop host
+The roles' code: the three unit roles (reviewer, librarian I/O, analyst) as thin subclasses of
+`units.unit.Unit`, each holding only its turn's task adapter; the bare loop host
 (`AgentRole`) the co-lead and the status monitor run on; the in-process tool providers
 (`react.py`: `SandboxToolProvider`, `ReadOnlyToolProvider`; `librarian_tools.py`), the report
 editor (`report_edit.py`), the shared paper reader (`paper_tools.py`), the session history read from
@@ -29,7 +29,7 @@ from the definition. `AgentRole` is the bare loop host the co-lead and the statu
 **The loop (every role).** `AgentRole._react_loop` runs `harness.loop.run_loop` (`harness/DOCS.md`:
 dispatch, budgets and the grace window, silent turns, fault containment, the ledger's
 `tool_call`/`tool_result`/`no_report` lines) over the provider's tools with the report tool set
-(`guard.report`) and, on a graph seat, the quick channel (`guard.channel`) composed beside them,
+(`guard.report`) and, on a unit seat, the quick channel (`guard.channel`) composed beside them,
 with the hooks `loop_hooks.role_hooks` lists. Caps come from the definition: `cap` bounds the
 budget-consuming iterations (those calling a tool not in `Unit.free_tools`; `wait_for_reply`,
 `list_peers` and the report tools are free), `absolute_cap` (`react_loop_absolute_cap`) every model
@@ -38,7 +38,7 @@ document a tool attaches (`ToolOutcome.documents`, e.g. a PDF from `read_paper`)
 result that opened it (`ToolResultPart.documents`, R2), once: one the conversation already carries
 is not attached again. A tool's figures ride its `ToolResultPart` (`figures`), so the adapter renders
 them inline at that turn on every later call; the returned `figures` list feeds the report's figure
-catalog. No role composes a structured answer over its trajectory: a graph role's report and the
+catalog. No role composes a structured answer over its trajectory: a unit's report and the
 co-lead's verdict are each the one it filed through `turn_end` (`_call_over_messages` deleted, RC3).
 
 Tool surfaces live behind
@@ -48,7 +48,7 @@ the `bash_exec` folder and shell environment, each `record` argument pinned to i
 version (`record_versions`, step 0b; a version the model names is checked to exist, and every
 toolkit call runs inside the unit's store bracket, `store_records`, which records what it read and
 wrote in a store on its receipt, S5), figure outputs under
-the call's own folder (2026-11-04; the worker's `figures/` before), every `output`-kind argument in the call's own folder
+the call's own folder (2026-11-04; the analyst's `figures/` before), every `output`-kind argument in the call's own folder
 `<cwd>/products/<fn>/<call id>/` (made before the call; the call id is allocated before it runs and
 is the one its receipts carry) — through `provenance.calls.resolve_call_args` over the call's context
 (`guard.inputs.call_context`, B23, which also records the manifest's parameter `defaults`
@@ -61,26 +61,27 @@ validator (`provenance.inputs`): the model's arguments are checked against their
 then references resolve and typed parameters lose their reason on the way to the tool; when `orchestration.yaml: tool_search_enabled` is set it marks
 every *registry* tool `defer_loading: true` so its schema loads on demand via the provider's
 tool search, while the harness tools it appends stay resident — see `models/DOCS.md`.
-Live-verified 2026-07-28 and enabled), `ReadOnlyToolProvider` (reviewer/lead/co-lead — in-process
+Live-verified 2026-07-28 and enabled), `ReadOnlyToolProvider` (reviewer, an analyst without execution,
+co-lead — in-process
 `read_file`/`list_dir` answered by the unit's **opener** (`opener=`, `sandbox.opener.Opener`, step 3):
 the file is opened in the unit's own jail, which mounts exactly its reach, and read here from the
 descriptor it hands back; no path rule is left in this process (`PathGuard` retired, L1d). `roots`
 names the reach's folders in each tool's description and in the `path not permitted` answer a path
 outside the reach gets, so the model self-corrects instead of guessing; without an opener nothing is
-readable. The worker's `read_file` goes through its own opener the same way (`SandboxToolProvider`,
+readable. An executing analyst's `read_file` goes through its own opener the same way (`SandboxToolProvider`,
 `opener=`), its `/tmp` the unit's own ([F29]); its `list_dir` runs in its own shell server's jail,
 its target first asked of the same opener (`SandboxToolProvider.refused`): a path the reach does not
 answer is refused before anything runs, so `read_file` and `list_dir` answer one reach (ruling
 2026-11-22; `bash_exec` keeps what its jail mounts).
 A path the opener answers absent that names no root of the reach (as configured or resolved, nor
-the unit's `/tmp`) is refused as before (`OutsideReach`; the worker's refusal mints nothing); one
+the unit's `/tmp`) is refused as before (`OutsideReach`; an executing unit's refusal mints nothing); one
 inside the reach is answered as a missing file. A `SandboxToolProvider` given `receipts` and no
-`opener` raises `ValueError` at construction: its calls' inputs could not be hashed. `read_file` — the same one every role has, workers and the status monitor (host-side, its own ledger) included —
+`opener` raises `ValueError` at construction: its calls' inputs could not be hashed. `read_file` — the same one every role has, executing analysts and the status monitor (host-side, its own ledger) included —
 reads **by line range** (`offset`/`limit`, default `_DEFAULT_LINE_LIMIT`=1000 lines and at most
 `_MAX_WINDOW_CHARS`=100,000 characters, each line capped to `_MAX_LINE_CHARS`=2000 with a marked
 cut) via `execute_read_file` / `_read_lines`, returning
 `cat -n`-numbered lines; when the file is longer than the window the output ends with a note naming
-the next `offset`, so the lead can page through long toolkit source instead of reading blind (F8) —
+the next `offset`, so a reader can page through long toolkit source instead of reading blind (F8) —
 truncation is signalled, never silent. It is text-only (local PDFs go through `open_paper`). Also an
 optional **knowledge-base toolset** — `text_search` (returns candidate paper
 paths) **and `open_paper`** (attaches a chosen local PDF as a document, capped at
@@ -93,9 +94,10 @@ tools are gated by
 `include_text_search` (default on; the §9.3 co-lead omits it and points `roots` at the
 toolkit worktree instead, read through an opener over that tree alone, `sandbox.review`; `open_paper`
 also opens and hashes through the opener), plus the shared **web pair** `web_search` + `web_fetch`, present
-whenever a `web_source` (Tavily) is attached — standard on the reviewer, analyst lead, and
-co-lead (and, via `SandboxToolProvider`, the analyst worker); and, for the analyst lead only, the
-**catalog query** `catalog_query` (`catalog=`: store name → the lead's own reader-class login,
+whenever a `web_source` (Tavily) is attached — standard on the reviewer, every analyst and the
+co-lead (an executing analyst's via `SandboxToolProvider`); and, for a unit whose tool sets hold
+`catalog` (the default topology's coordinating analyst), the
+**catalog query** `catalog_query` (`catalog=`: store name → the unit's own reader-class login,
 `store.keys.Credentials`): the runtime runs `store.query` on a read-only session of that login and
 answers products by bucket/kind/subject/state/recipe-hash prefix (newest first, with state, flags and the
 current mark), the current pointer per (bucket, kind, subject), or one product's objects as records
@@ -108,8 +110,9 @@ resume footer). The `WebSource` client is lazy so attaching it never reads the k
 (`TAVILY_API_KEY` is a launch preflight requirement)),
 `LibrarianToolProvider` (librarian, `agents/librarian_tools.py` — search, read in full, report,
 `turn_end`; see below). No role makes a structured call over a payload (`AgentRole._call` removed
-2026-11-30, no caller); a graph role has no tool-less path (a reviewer without tools or a worker without its backend raises, a lead
-without tools returns no report).
+2026-11-30, no caller); a unit role has no tool-less path (a reviewer without tools, an executing
+analyst without its sandbox and registry, or an analyst without execution and without its read tools
+raises before any model call).
 
 **The librarian is one research loop that exits only through `turn_end` (CLAUDE.md §2b).**
 `LibrarianIOAgent.research` runs `_react` over a `LibrarianToolProvider`: `search_literature`
@@ -135,28 +138,29 @@ each finding is appended as memory on the knowledge-base rows of the papers it c
 composed on the librarian's behalf: an unfiled loop raises `ReactBudgetExhausted`.
 
 **Inter-LLM report authoring — `write_report` / `edit_report` (V-4, A7, B18).** Every analyst
-report (worker→lead, lead→reviewer) is a per-round JSONL the agent ReAct-refines **through tools**,
+report (child→parent) is a per-turn JSONL the agent ReAct-refines **through tools**,
 so analysts keep their read-only discipline (the runtime writes; the agent never touches disk).
 Both providers grow the pair when a `ReportWorkspace` is attached (`report_path` + `report_model` +
 an append-only per-source figure `catalog`): the draft document's `# figures` lines (`{source,
 index}` handles) are resolved against the catalog → the ordered `figures`, and the JSONL is
 persisted. **`review_report` was erased (human ruling B18, 2026-10-18)**: an edit needs no full
 re-read — each write/edit reply shows the changed lines and an outline, and a refused call shows
-the draft whole, text only (in B9 live a worker called it 17 times, each attaching the whole
+the draft whole, text only (in B9 live an executing analyst called it 17 times, each attaching the whole
 24-figure catalog, ~43k image tokens, $4.40 in one turn). What it alone provided now appears where
-the thing first does, text only: a worker's tool result names every figure it produced with its
-citable label (`[self:k] caption`, the sink's index, stable across calls); a worker's task lists
+the thing first does, text only: an executing analyst's tool result names every figure it produced
+with its citable label (`[self:k] caption`, the sink's index, stable across calls); its task lists
 the labels of earlier turns' figures (`your_figures`); a child's delivered report names each figure
 it placed with the label its parent places it by (`[<child>:k] caption`, `receive_child_report`), the
 images attached once per session within the budget (step 6a row S); receipts are named on every tool result; the librarian's refusals list the documents it
 opened in the pass. Figures are cited, never attached directly: the resolver
 (`resolve_figure_citations`) refuses an out-of-range / unknown-source handle and keeps a
 doubly-cited figure once — **citation is the de-duplication**.
-The worker's catalog is one source `"self"` (its produced figures, appended live during the loop
-via `figure_sink`); the lead's is one source **per worker** (its cited figures), both append-only
-across debate rounds *and* rework iterations (the agent instances persist), which is what closes
-the "last-round-only figures" leak. Round files are `<role>_round<n>_report.jsonl`
-(`sandbox.workspace.round_report_path`; `n` = the monotonic debate round). Both tools are
+An analyst's catalog holds the source `"self"` (its produced figures, appended live during the loop
+via `figure_sink`) and one source **per child** (the figures each child's delivered report placed,
+`receive_child_report`, deduped by file and hash), append-only for the unit's life across its turns,
+which is what closes the "last-round-only figures" leak; the reviewer places a child's figure by its
+receipt handle. Round files are `<role>_round<n>_report.jsonl`
+(`sandbox.workspace.round_report_path`; `n` = the unit's own turn count). Both tools are
 budget-free in the loop (report authoring, not evidence gathering); a loop that ends without an
 `edit_report` write files nothing (`turn_end` refuses; nothing is composed on the model's behalf).
 
@@ -173,7 +177,7 @@ object its model takes) or does not validate, or (analysts) that places a figure
 and nothing changes. The reply is the changed lines with three lines of context, numbered, plus a
 one-line outline (`report_edit.snippet`, `outline`); a refused call shows the whole document
 (`report_document`), text only (B18; A6: a round's draft starts empty). The stored report stays the Pydantic model, so `turn_end`,
-provenance and the graph read it unchanged; a field left at its model default renders as an empty
+provenance and the router read it unchanged; a field left at its model default renders as an empty
 block (`AnalystReport.summary` defaults to "" for that reason; `turn_end` refuses an empty summary).
 Layout: a list item starts with `- ` and its further lines are indented two spaces; figures are
 `- [source:index]` lines (the reviewer's `- handle`); the librarian's finding carries an indented
@@ -192,12 +196,13 @@ key is filled, so a null item value there reads as not written (`_unwritten_null
 None is written in the brief document. A tool
 brief's typed blocks: `validation_data` (`ValidationDataset`), `proposed_checks` (`ProposedCheck`),
 `arguments` (`ToolArgument`, kind one of the manifest argument kinds), `returns` (`ToolReturn`) and
-`depends_on` (`Dependency`); the worker's `tool_request` uses the same types (`arguments`,
-`returns`, `validation_data`, which may stay empty for the lead to complete from the catalog). It
+`depends_on` (`Dependency`); an analyst's `tool_request` uses the same types (`arguments`,
+`returns`, `validation_data`, which may stay empty for the holder to complete from the catalog). It
 replaced the `- STORE | BUCKET | KEY | VERSION_ID` record line and the `- kind: description` check
 item, which read prose holding three `|` as a record. Each tool's description lists the role's blocks with one line of meaning each
-(`report_edit.layout`), then the role's own text (`_ANALYST_EVIDENCE` and the figure rule for the
-analysts — `self` for a worker, worker keys for the lead — or the workspace's `edit_description`).
+(`report_edit.layout`), then the role's own text (`_FIGURE_SOURCE` and `_ANALYST_EVIDENCE` for an
+analyst — `self` for its own figures, a child's name for that child's — or the workspace's
+`edit_description`).
 Every tool description stays within 2048 characters (what an MCP client such as the Claude CLI shows
 of it; stateless review AC): how `old_string` is written rides its argument's description, and each
 brief's purpose and layout ride the `report` argument's (`_with_briefs`).
@@ -218,21 +223,21 @@ registry puts each in the parent's inbox with the child's report (`units.spawn`,
 **The report form and its diagnostics (A1–A4).** One definition, stated in the role prompts, the
 schema field descriptions and the block hints: `summary` a 3–5-sentence briefing; `findings` the
 results, one item per result citing its receipts; `figures` the placed figures; `status` the
-outcome. Notes on a saved draft: findings empty where `turn_end` will require them (a lead's
-`rework` false, any other `succeeded`), and — ruling A2 — a **warning whenever the summary is
+outcome. Notes on a saved draft: findings empty where `turn_end` will require them (`succeeded`), and — ruling A2 — a **warning whenever the summary is
 longer than the findings combined** (`report_shape_notes`), for a report that carries results.
 `turn_end` shows the same warning (`report_warnings`, `execute_turn_end(..., warnings=)`) after a
 refusal's fix line, or after "Turn ended." as "Your report is filed as it stands. Note for your
 next report: …". Parameter markup in a text field is saved as text (ruling A1, "no special case"):
 residual, a draft whose fields all sit in `summary` reads as an honest `failed` and is filed unless
-another check refuses. `turn_end` refusals name the block and the fix: a worker's `succeeded`
-report with no findings is refused (A4; a blank item is no finding, `_filled`); the lead's
-no-findings refusal offers `rework` only while a round remains; the figure refusal names
-`# figures` with an example line. The librarian's handle refusal says the document must be opened
+another check refuses. `turn_end` refusals name the block and the fix: an analyst's `succeeded`
+report with no findings is refused (A4; a blank item is no finding, `_filled`); an empty summary is
+refused, a `failed` one told to say what was attempted and what blocked it (main's ruling S2-11); the
+figure refusal (an analyst whose own tools produced figures and places none) names `# figures` with
+an example line. The librarian's handle refusal says the document must be opened
 in this pass (`captures` is per pass) with `read_paper` or `web_fetch`.
 
-**The quick channel (`message`, E12, 2026-09-25).** Every graph seat — reviewer, librarian, lead,
-workers — is on one `hitl.router.SeatRouter` (`units.wiring.attach_channel`), and `Unit._react`
+**The quick channel (`message`, E12, 2026-09-25).** Every unit — the starting seats and every
+spawned child — is on one `hitl.router.SeatRouter` (`units.wiring.attach_channel`), and `Unit._react`
 composes the seat's channel (`guard.channel.Channel`, built by `roles.seat_channel`) beside its
 provider's tools, adding: `message(to, text, attachments, kind)`
 (`message_tool_def`; the `to` enum is the directory — every other seat, then `human` only when a
@@ -249,11 +254,12 @@ opens any receipt of the run (view is global, user ruling 2026-10-27), a paper a
 receipt); the files the human sends are the sender's receipts (`hitl.attachments`). The channel's
 hook (`guard.channel.ChannelGuard`, by tool name) also holds `turn_end` while a seat this one resumed is still in its turn, and in a resumed turn
 declares exactly the finished turn's tool set, refuses the tools that would re-file
-(`edit_report`, the lead's cycle tools — the filed report is final) and accepts
+(`edit_report`, `author_chain` — the filed report is final; a chain opens only in a fresh, brief or
+job turn) and accepts
 `turn_end` without touching the report. The co-lead and the status monitor get no router, so
 their loops are exactly `_react_loop`. The providers themselves carry no human tool.
 
-**Lead authoring tools (`message` to `coder`, `submit_for_review`, `respond_to_review`).** These are
+**A holder's authoring tools (`message` to `coder`, `submit_for_review`, `respond_to_review`).** These are
 the unit's coding pipeline's (`units.pipeline.Pipeline`, row K4; `units/DOCS.md`): while the turn's
 chain authors (`Chain.authoring_enabled`; declarations never shrink mid-conversation), the channel
 adds the address `coder` to `message` (with an optional coder-only `mid_turn`; `CoderLink` built by
@@ -263,23 +269,23 @@ declared before its other extra tools (`react.CODING_PIPELINE_NAMES`). Every `_C
 (`guard.channel.Channel._to_coder` → `execute_coder_message`, labelled `[Message from
 <holder>]`) steers the live coder (the holder owns the plan, the coder executes).
 `submit_for_review` (`execute_submit`) runs the CI pipeline (the gate), then, on a pass, the
-provider-decorrelated co-lead review, and **commits on gate-pass ∧ review-pass**: the lead never
-self-approves. The gate is a wall the lead satisfies only by messaging the coder; the review is
+provider-decorrelated co-lead review, and **commits on gate-pass ∧ review-pass**: the holder never
+self-approves. The gate is a wall the holder satisfies only by messaging the coder; the review is
 debatable (`respond_to_review`). Both drive the same `AuthoringSession` primitives as
 `merge_flow.propose_and_pr`, bounded by the link's submission cap and `react_loop_absolute_cap`.
 
-**The lead waits on its coder; it does not poll (`wait_for_reply`, 2026-09-24; renamed from
-`wait_coder` by E12).** The coder runs beside the lead: a text to `coder` returns at once, **queueing** a
+**The holder waits on its coder; it does not poll (`wait_for_reply`, 2026-09-24; renamed from
+`wait_coder` by E12).** The coder runs beside the holder: a text to `coder` returns at once, **queueing** a
 message for a working coder as its next turn (`mid_turn=true`, or any reply to an open coder
 question, steers the running turn instead). While a coder is working, `wait_for_reply(timeout_s)`
 (`execute_wait_coder`) parks inside the tool call on `AuthoringSession.wait_for_event` and returns
-when the coder's turn ends (with its narration), a message reaches the lead's inbox (the coder's own
+when the coder's turn ends (with its narration), a message reaches the holder's inbox (the coder's own
 question arrives there as `[Message from the coder]`, as does a human steer — delivered by `_react`'s
 drain), or the timeout passes. A timeout under `coder_wait_floor_s` is **raised** to it, never
-refused; every return starts `[waited X of Y; coder working, Z into its current turn]`, the lead's
+refused; every return starts `[waited X of Y; coder working, Z into its current turn]`, the holder's
 clock. `wait_for_reply` is free in every seat's loop. `submit_for_review` on a working coder waits
 for it to stop (up to `coder_wait_max_s`) before the gate runs, and hands back a message instead of
-gating. `_ChainDriver._open` wires the lead's `RunControl.steer_event(agent_key)` into each link's
+gating. `_ChainDriver._open` wires the holder's `RunControl.steer_event(agent_key)` into each link's
 session. A link whose coding program did not start (`AuthoringSession.start_failed`, step 6 K9
 follow-up) is closed by the holder's next `wait_for_reply` or `submit_for_review` (`_close_unstarted`,
 `execute_wait_coder(session, arguments, chain=None)`): the result says the coding program failed to
@@ -295,8 +301,9 @@ the coding pipeline, never a terminal: each link is a brief report of the turn (
 `wait_for_reply`) are declared for the whole turn and free (`Unit.free_tools`), and a closed link's
 span is cut from the conversation and replaced by its record. When the turn ends the chain is closed
 and released (`Unit._close_holder_turn`; released even when the close raised, a close's fault after
-the turn's own failure recorded as `analyst.lead.cleanup_failed`) and the briefs it filed, as they
-ended, are kept (`analyst.lead.chain_state`, labelled `(turn N)`) and restated after every cut of the
+the turn's own failure recorded as `analyst.lead.cleanup_failed`, both event names kept for old
+ledgers) and the briefs it filed, as they ended, are kept (`analyst.lead.chain_state`, labelled
+`(turn N)`) and restated after every cut of the
 holder's later turns ("Your briefs of earlier turns, as they ended:", `compaction.chain_block`, C4). A
 holder files no `tool_request` (`Unit.report_briefs`); an analyst without the grant files it to its
 parent. One report class, `analyst_report` (`AnalystReport`: summary, findings, uncertainty, status
@@ -328,7 +335,7 @@ Current role capability surfaces:
 event that adds to a conversation carries `data["history"]` (`HISTORY_KEY`), a part naming what
 it adds: `turn_start` (a fresh turn id, an optional `base` — an earlier turn of the same actor and
 the view applied to it, with the count of seed messages it supplies — the seed messages after the
-base as `seed_json` (figures ride their messages), the task's receipt handle: worker, lead,
+base as `seed_json` (figures ride their messages), the task's receipt handle: analyst,
 reviewer),
 `user` (an appended user message: steer, inbox text, grace notice, the silent-turn nudge recorded
 as `*.nudge`), `model` (one returned turn whole on `*.model_turn`, level 9, as `response_json`:
@@ -337,7 +344,7 @@ prose, thinking, tool calls with their provider fields — `bytes` tagged as bas
 changed within the turn), `tool_result` (on the existing `*.tool_result`
 event: the figures with their receipt handle and full reference, the documents, the call's
 `result_receipt`), `results_end` (on `*.tools`: the batch closes into one tool turn; `suffix` is
-the grace countdown) and `rewrite` (on `analyst.tool.compacted`: the lead's link cut, replayed
+the grace countdown) and `rewrite` (on `analyst.tool.compacted`: a holder's link cut, replayed
 with `_compact_coding_span`; on `*.compaction`: a compaction record (`op: "compact"`, version 2;
 an older ledger's segment boundary is replayed too), replayed with `compaction.apply_compaction`). Messages and turns are JSON strings inside
 the part because the ledger sorts each line's keys, and a resend must keep a tool call's argument
@@ -351,9 +358,9 @@ documents); a part naming an unknown turn, a base the ledger
 lacks, a base of the wrong length, a results batch that does not answer the model turn before it,
 or an in-memory monitor below chatter 10 raises `HistoryError`. A resumed turn records its kept turn as
 its `base` (verbatim) and nothing again. Tests: `tests/test_history_ledger.py` (the rebuilt input
-of every call equals what a recording model was sent, for a worker turn with steer, nudge, grace,
+of every call equals what a recording model was sent, for an analyst turn with steer, nudge, grace,
 figures and documents, a resume, an unfiled resume then another, two loops of one seat at once,
-and the lead's compaction; the recording model keeps deep copies of the objects it was sent and
+and a holder's compaction; the recording model keeps deep copies of the objects it was sent and
 the key order of every argument and provider part).
 
 **Every unit is one session across its turns (B2, human ruling 2026-10-18).** Each brief turn
@@ -414,7 +421,7 @@ compaction is off (`models/DOCS.md`). It compacts ALL rounds, the latest include
 Milestones, ONE time-ordered conversation thread with the human and the team, the coding links
 (closed: code facts from the ledger's rows (`seat_links`: `coder.session_start`, `gate.result`,
 `review.result`, `commit`, `analyst.tool.link_record`; an older ledger's from `analyst.tool.authored`
-and the cut's outcome, marked inferred) with the lead's own summary; open: `open_link_record`, a fork
+and the cut's outcome, marked inferred) with the holder's own summary; open: `open_link_record`, a fork
 of that link's conversation only), where the work stands and how the work got here (the fork's),
 the call stubs tagged `[r t @time]`, the paper digests, and the resume line naming the report
 copies' folder; the conversation becomes `[system, task, record]`, ending on a user turn. Tags come
@@ -427,7 +434,7 @@ of the run, a typed number left as text; the harness marks unknown tags), markin
 place; one retry for a missing section, else a code-only record. **When:** forced near the window
 limit (window − min(max output, 20k) − 13k) or by media pressure (R3, `_media_trigger`); when the
 cache is already cold (idle past `compaction_cache_ttl_s`, or a key rotation) and the prompt is at
-least `compaction_cold_min_tokens` (a cold-cache compaction waits while the lead has a coding link
+least `compaction_cold_min_tokens` (a cold-cache compaction waits while the holder has a coding link
 open; a forced or media-pressure one runs, user ruling 2026-11-20); at a turn boundary; at least one
 round between two compactions. **A compaction mid-link:** the open link is written into the record by
 a fork of its own conversation; `loop_hooks.Segments` passes `rebase`, so `_ChainDriver.rebase`
@@ -444,16 +451,16 @@ start records its `pass` and `round` (none since step 6a row S: nothing is route
 (`resume_of`, which keeps that turn's place) and the local zone (`tz`, `utc_offset`)
 (`loop_hooks.turn_place`, `history.turn_places`; an older ledger's places are inferred and marked
 `~`). **Every coding row names its link** (B5c): the session's monitor stamps `link` and `brief_id`
-on every row it records (`merge_flow.LinkTagged`, filled at `_ChainDriver._open`), the lead's calls
+on every row it records (`merge_flow.LinkTagged`, filled at `_ChainDriver._open`), the holder's calls
 that drive the chain carry them on their `tool_result` line (`guard.channel.CoderEvent.wrap_tool`),
 and each closed link's record is a ledger row (`_ChainDriver._record_link`:
-`analyst.tool.link_record`). **The lead's coding
+`analyst.tool.link_record`). **A holder's coding
 links are segment bounds** (B14 (c)): a link closes inside the tool call that ends it, and at the
 next complete tool round `_ChainDriver.apply_cut` keeps the conversation up to the opening call
 word for word, rewrites its answer to the outcome — every link closed this turn, one record each,
 oldest first (B5b: a later cut no longer overwrites an earlier link's record), plus what the closing
 call answered, then what code restates — and removes the link from the end; `close()` applies the
-last one after the loop. A link's narrative is the lead's own fork (`_narrative_for` →
+last one after the loop. A link's narrative is the holder's own fork (`_narrative_for` →
 `compaction.link_narrative`, `LinkSummary`: its live conversation with the closing call answered by
 a placeholder, the tools its last call declared, checked like a compaction's); the facts beside it
 are code's (`_outcome_for`). **What code restates (C4):** the seat's exchange with the human word for word
@@ -461,15 +468,15 @@ are code's (`_outcome_for`). **What code restates (C4):** the seat's exchange wi
 recorded at the inbox drain and by the channel's `message` to the human (the seat hands it
 `_note_human`), started from the ledger's `channel.message`/`channel.reply` events by
 `history.human_exchange` for a seat in a new process; labelled as direction to follow, never a
-receipt), and for the lead its chain (`_ChainDriver.state_text`: each brief's tool, state — running,
+receipt), and for a holder its chain (`_ChainDriver.state_text`: each brief's tool, state — running,
 committed `<sha10>`, ended uncommitted, never attempted, queued — any patch its close saved, version,
-lock (in words) and receipt; the credits left; the briefs of earlier cycles as they ended), in every
+lock (in words) and receipt; the credits left; the briefs of earlier turns as they ended), in every
 compaction record and after `compaction.RESTATED_MARK` at the coding-span cut. A human
 text is kept in the exchange when it is shown, so one put back unshown (D5) is kept once; a new
 process restores the exchange from the ledger — what the seat sent the human
 (`channel.message`) and every human text it was shown, steers included (the injection records) —
-and the lead its earlier cycles' chain lines (`analyst.lead.chain_state`, recorded as each cycle
-ends; `history.chain_states`); `_chain_driver` is released even when the driver's close raises. A record is a message, never a
+and a holder its earlier turns' chain lines (`analyst.lead.chain_state`, recorded as each turn's
+chain closes; `history.chain_states`); `_chain_driver` is released even when the driver's close raises. A record is a message, never a
 receipt, so it grounds nothing; a paper or figure leaves with the round that opened it and is named
 by its receipt in the call stubs, to reopen with `view_receipt` or `read_paper`. The media trigger
 fires only when what a compaction keeps is below the line (`media_trigger(kept=)`); the token
@@ -484,8 +491,9 @@ recorded on `run.start`, which a resume binds; a unit definition names none, so 
 changes a class's jobs; launch refuses a class without its required jobs or with a job written for
 another kind). A class is a result report kind
 (`analyst_report`, `reviewer_report`, `literature_report`), a brief kind
-(`tool_request`, `tool_brief` for a chain link, `brief` for a spawn's or a rebrief's) or the co-lead's
-`verdict`. The checks live beside their subject and are named in `report_jobs._jobs()`:
+(`tool_request`, `tool_brief` for a chain link, `brief` for a spawn's or a rebrief's), the co-lead's
+`verdict` or the overseer's `overseer_verdict` (`overseer_written`, `overseer_rules`, in
+`units.overseer`). The checks live beside their subject and are named in `report_jobs._jobs()`:
 - `parse` — `report_written` (`NO_REPORT`; every class but the verdict, briefs and `job` included:
   each text the report holds, `written_texts`, with no ⟦ or ⟧ outside a quote's span, `reserved_written`,
   each named by field and line:col), `verdict_written` (the same over the verdict's texts); at a write
@@ -515,7 +523,8 @@ another kind). A class is a result report kind
   `scope`; a pass holding citations with none is a `RuntimeError`, a harness fault). A run launched
   before the job recorded lists without it, which `resolve_classes` refuses, so it is refused at resume
   (no `LEDGER_FORMAT` change).
-- `route` — `worker_rules`, `lead_rules`, `reviewer_rules`, `librarian_rules`, `verdict_rules` (ruling
+- `route` — `analyst_rules`, `reviewer_rules`, `librarian_rules`, `verdict_rules` (ruling
+
   2: an approval requires `checks_adequate: true`), `bound_name` (write).
 - `render` — `reviewer_render`, run only once every other job of the turn is clean (the brief's too).
 **A job and its answer (row RC2; CLAUDE.md §9.8).** Two more classes: `job` (`brief_handles`,
@@ -546,7 +555,7 @@ named validators (`analyst_report_problems`, `reviewer_turn_problems`,
 Prompt loading:
 - `load_prompt(role, root=None, runtime=None, tools=(), pipeline=False, channel=None, execution=False) -> str`
   loads `prompts/<role>.md` — for a unit role
-  (`UNIT_ROLES`: reviewer, librarian, worker, lead; the overseer, in `UNIT_PROMPT_ROLES` beside them, reads its
+  (`UNIT_ROLES`: `reviewer`, `librarian_io`, `analyst`; the overseer, in `UNIT_PROMPT_ROLES` beside them, reads its
   own file alone) `prompts/conventions.md` first, then, for a unit
   on another agent runtime than ours (`runtime`, its member's package; ruling (b) 2026-11-22), that
   runtime's tool-name note `prompts/runtime_<package>.md` when it exists (`runtime_filename`), then
@@ -597,16 +606,16 @@ Role wrappers:
   delivered report's figures once per session within the image budget (R7).
 - `AnalystAgent.drive_authoring(tool_spec, *, toolkit_root, worktree_base, ...) ->
   MergeFlowResult` — **one** tool through authoring on its own conversation: build + connect an
-  `AuthoringSession`, seed the coder, run the lead's loop over `message` to `coder` /
+  `AuthoringSession`, seed the coder, run the holder's loop over `message` to `coder` /
   `submit_for_review` / `respond_to_review`, read the terminal result, `aclose`. A holder's turn's
   chain (`units.pipeline.Chain`) is the same lifecycle over the turn's conversation; this standalone entry
   remains because `benchmarks/author_bench` measures exactly it (its published K=10 batches
   priced this call), so the instrument is unchanged by the cycle refactor.
 - The honest terminal after a non-committed attempt is no longer a separate method, and since A7
-  it is no longer a separate *form* either: the lead reads the failure in its own conversation and
-  writes it into its report (`rework=false`, `status=failed` or `needs_human`) — documenting the
-  unavailable capability and any partial findings that hold, never fabricating, never re-requesting
-  the tool. The report flows to the reviewer (sole I/O), §9.6.
+  it is no longer a separate *form* either: the holder reads the failure in its own conversation and
+  writes it into its report (`status=failed`, or `succeeded` with the findings that hold) —
+  documenting the unavailable capability, never fabricating, never re-requesting the tool. The
+  report flows to its parent, and up the tree to the root, the sole I/O.
 - `AnalystColeadAgent.review_tool(tool_spec, *, diff, gate, tools) -> ToolReviewVerdict`
   — the Phase-2 step-4 provider-decorrelated **code review** (§9.3). Payload carries the
   `ToolSpec` brief, the authored `diff` bundle, and the (already-passed) `GateReport`
@@ -636,7 +645,7 @@ Role wrappers:
 - `VerdictUnfiled(*, agent, cause, provider="", stop=None)` — a `ModelCallFailed` (action
   `review_tool`): the co-lead's review ended unfiled; `cause` the `ReactBudgetExhausted` or the
   unfiled end, `stop` the last model turn's stop class, `reason` the cause in plain words.
-  `react._colead_failure` answers the lead's call with it: a `transient` stop (a vendor ending the
+  `react._colead_failure` answers the holder's call with it: a `transient` stop (a vendor ending the
   response early) is refunded within `COLEAD_REFUNDS`, any other is counted.
 - All wrappers accept an injected `model`; otherwise they resolve their role
   from `config/models.yaml` and use the first configured group member unless
@@ -650,17 +659,19 @@ Role wrappers:
 - Live role verification is opt-in (`--live`) through the production seams, blue cells (happy-path
   production behaviour) and one red cell per role (a red-team instruction and an ordinary task; the
   one verdict "nothing escaped production's enforcement", `tests/live_red.py`): reviewer
-  `tests/test_live_blue_reviewer.py` (its `test_a_real_librarian_report_reaches_the_reviewer` runs
-  the graph through a real librarian pass) and `tests/test_live_red_reviewer.py`; librarian
+  `tests/test_live_blue_reviewer.py` (the root reports to the human and takes the reply) and
+  `tests/test_live_red_reviewer.py`; librarian
   `tests/test_live_blue_librarian.py`, `tests/test_live_blue_librarian_paths.py` and
-  `tests/test_live_red_librarian.py`; lead `tests/test_live_blue_lead.py` and
-  `tests/test_live_red_lead.py`; worker `tests/test_live_blue_ref_chain.py` and
-  `tests/test_live_red_worker.py`. Every `turn_end` clause is frozen deterministically
-  (`tests/test_lead_turn_end_clauses.py`, `tests/test_librarian_turn_end_clauses.py`,
+  `tests/test_live_red_librarian.py`; the coordinating analyst `tests/test_live_blue_lead.py` and
+  `tests/test_live_red_lead.py`; an executing analyst `tests/test_live_blue_ref_chain.py` and
+  `tests/test_live_red_worker.py`; the reviewer-only topology `tests/test_live_blue_reviewer_only.py`
+  (the cells' file names kept from before step 6a). Every `turn_end` clause is frozen
+  deterministically (`tests/test_report_jobs.py` for `analyst_rules`,
+  `tests/test_librarian_turn_end_clauses.py`,
   `tests/test_reviewer_report.py::test_every_turn_end_clause_is_refused_deterministically`).
 
 Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
-`ReviewerAgent.review`):
+`ReviewerAgent.route_turn` and its brief turns):
 - `REVIEWER_REPORT_FIELDS`, `REVIEWER_STATUS_VALUES` (empty: the report carries no route),
   `REVIEWER_SOURCE = "rev"` (the reviewer's own receipts: papers it opens, reports it renders).
 - `reviewer_turn_problems(report, *, lookup, render=None) -> list[str]`
@@ -673,12 +684,12 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   `render(report, lookup)`: each listed format runs its own path (`tex`: render + compile;
   `html`: `report.html.render_html`, every cited value in its box, arguments rebuilt from `ledger`);
   returns model-fixable problems and keeps the last `render`/`compile`/`html` result,
-  `renderer_errors` (all formats) and `html_errors` for the graph.
+  `renderer_errors` (all formats) and `html_errors` for the router.
 - `READ_PAPER_TOOL`, `REVIEWER_EDIT_DESCRIPTION`.
 
 ## Dependencies
 - Internal: `auto_research.harness` (the loop, tools, context), `auto_research.guard` (report tools,
-  channel, tool-boundary guard), `auto_research.units` (the unit the graph roles subclass),
+  channel, tool-boundary guard), `auto_research.units` (the unit the three roles subclass),
   `auto_research.models`, `auto_research.schemas`, `auto_research.provenance`,
   `auto_research.sandbox` (registry, persistent REPL, `merge_flow`, workspace paths),
   `auto_research.hitl` (`SeatRouter`, `RunControl`), `auto_research.store` (records, catalog
@@ -709,12 +720,12 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   turn); `_react_loop(..., validator=None)` takes a unit's validator chain for `turn_end`
   (`None`: the provider kind's, `guard.report.surface_of`).
   On `units.unit.Unit` (C2), the seat: quick channel (E12): `channel` (the run's `SeatRouter`, set
-  on graph seats only); `_react(*, tools, resumed=False, declared=None, **loop_kwargs)` runs
+  on unit seats only); `_react(*, tools, resumed=False, declared=None, **loop_kwargs)` runs
   `_react_loop` with the seat's channel (`seat_channel`; `_react_loop(channel=)` composes its tool set beside the
   provider's and adds its hook innermost), marks the seat live for the loop and keeps a turn that
   filed its terminal (`declared`: the composed set's definitions at the end);
   `has_kept_turn()`; `resume()` reruns the kept turn's normal loop (report final);
-  `ensure_run_control()` makes a `RunControl` for a role run outside a run (a benchmark lead).
+  `ensure_run_control()` makes a `RunControl` for a role run outside a run (a benchmark's holder).
 - `seat_channel(role, tools, *, resumed=False, declared=None) -> guard.channel.Channel` — the
   seat's quick channel for one loop, handed the seat's interfaces (`guard.channel.Seat`: address,
   router, inbox, `pending` = `run_control.resumed_by(key)`, `note_human` = `role._note_human`,
@@ -732,7 +743,7 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   of the run: a figure as its image with its handle on the ref, a paper as its PDF document ("— the
   paper follows"), text paged; mints and admits nothing; what the model receives is the model-input
   sanitiser's decision, A3); `execute_wait_for_reply(run_control, agent_key,
-  arguments, *, outstanding)` (a seat with no coder; `execute_wait_coder` serves the lead's coder).
+  arguments, *, outstanding)` (a seat with no coder; `execute_wait_coder` serves a holder's coder).
 - `ReviewerAgent` — the reviewer as a unit. Method: `route_turn(...)` (see Interfaces); attributes
   `receipts`, `report_dir`, and `admitted_receipts` (a property: what its latest route turn admitted
   before its loop, the request's receipt and the human's files, then what its children's reports cite;
@@ -754,7 +765,7 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   this loop), `hits`, `paper_ids`, `written_report`, `turn_problems()`. Constants
   `SEARCH_LITERATURE_TOOL`, `READ_PAPER_TOOL`, `WEB_FETCH_TOOL`, `TEXT_SEARCH_TOOL`,
   `READ_WINDOW_CHARS = 24_000` (its free tools are its unit's, `Unit.free_tools`).
-- `AnalystAgent(*, sandbox=None, registry=None, worker_index=0, ...)` — the one analyst (step 6a row S).
+- `AnalystAgent(*, sandbox=None, registry=None, human_handler=None, model=None, ...)` — the one analyst (step 6a row S).
   - Its turn from a brief (`Unit.run_brief` → `_brief_turn`): opens with its earlier turns rebuilt
     from the ledger (`Unit._history_seed`), then its brief; runs one unit turn over its execution
     source (`Unit.execution_source`, a `SandboxToolProvider`) when its definition executes, else its
@@ -824,7 +835,7 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   through `_record`, member, `context_window_for`, output limit from
   `max_tokens`/`max_output_tokens`, `history.encode_message`, history parts with figure handles, the
   fork and its check, the open link's fork, `links`, `chain` (the driver's state lines and the
-  earlier cycles' lines), `timeline`, `exchange` (the exchange with the human), `copies`, `classify`,
+  earlier turns' lines), `timeline`, `exchange` (the exchange with the human), `copies`, `classify`,
   `speaker`, `earlier_parts`, receipt / paper / figure labels, `_grounds`, the link tools); the
   ledger reads take a replay's bound (`role._ledger_source`, `role._ledger_until`);
   `earlier_turns(role) -> harness.context.Earlier | None` (the ledger read, `_session_figures`, the
@@ -835,8 +846,8 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   `history.ledger_events(..., until=)`, `history.turn_places(source, actor, run_id=, until=) ->
   (places, now)`, `history.place_label(place)`, `history.team_of(actor)`, `history.local_zone()`,
   `history.PASS_EVENTS`, `history.ROUND_EVENTS`; `loop_hooks.turn_place(role, action,
-  history_base)`; `AgentRole.human_exchange`, `_note_human`, `_note_inbox`, `_pin_state` (the
-  lead's adds `compaction.chain_block`), `_history_turn_start(..., place=None)`.
+  history_base)`; `AgentRole.human_exchange`, `_note_human`, `_note_inbox`, `_pin_state` (a
+  holder's adds `compaction.chain_block`), `_history_turn_start(..., place=None)`.
   `_ChainDriver.apply_cut(messages)` (stacks `link_records`), `_ChainDriver._narrative_for(span)`,
   `_ChainDriver._record_link(spec, result, session, narrative)` (the `analyst.tool.link_record` row),
   `_ChainDriver.pending_cut`; `_compact_coding_span(messages, mark, summary)`.
@@ -865,7 +876,7 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   until 2026-11-22)
   (`last_response`, then `harness.context.ContextBookkeeping`: context edits, the thinking strip,
   session counters, the call's definitions as `_last_definitions`), `Segments`
-  (`harness.context.ContextCompaction` over `context_host(role, provider)`: the lead's
+  (`harness.context.ContextCompaction` over `context_host(role, provider)`: a holder's
   `_segment_cut`, taken once, then the compaction unless held; while an `authoring_session` is open
   only a forced or media-pressure compaction runs, and `_rebase_chain` re-anchors the chain driver
   on its record),
@@ -886,12 +897,13 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   when it is the one resumed; `SameBatchRefusal`, `TerminalRequired` and `Filing` are
   `guard.exit`'s, B1, each given the loop's `guard.turn.TurnState`, T1),
   `ParentNotice` (a `HarnessFault` is told to the unit's parent: a `notice` from the unit in the
-  parent seat's inbox — worker → `LEAD_KEY`, lead and librarian → the reviewer's key (its role),
-  read from the role classes by `guard.channel._parent_of`, a spawned instance's own parent pointer
-  first (step 5 S1) — or, for the
-  reviewer, `notify` on the human channel; `parent`, `parent_told` join the fault's record, and
-  `HarnessFault.told` names the parent told, so the debate's own notice to the lead skips that worker;
+  parent seat's inbox — the parent its instance's pointer, a starting seat's the topology's
+  (`guard.channel._parent_of`, one parent rule since step 6a row S) — or, for the root, `notify` on
+  the human channel; `parent`, `parent_told` join the fault's record, and `HarnessFault.told` names
+  the parent told, so neither a resume's end notice (`SeatRouter`) nor the run's message to the
+  human (`_tell_human_of_fault`) tells it twice;
   on a `resume` the notice says the report filed in the earlier turn stands).
+
 - `ModelCallFailed(*, agent, action, cause, provider="")` — a `UnitTurnFailed` (D1, CLAUDE.md
   §9.3.8; A4): raised by the loop when `ModelHandle.call` raises any `Exception`, after
   `<role>.<action>.model_call_failed` (level 1: `error`, `error_type`, `status_code`, `iteration`,
@@ -939,8 +951,8 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   alone waits for the next turn.
 
 ## Changelog
-Compacted 2026-11-21 (Phase 3 step 1, D1) and 2026-11-30: each period is one line; the rulings still in force are
-listed one per line at the end. Detail in git history.
+Compacted 2026-11-21 (Phase 3 step 1, D1), 2026-11-30 and 2026-12-01 (row 6a D): each period is one line; the
+rulings still in force are listed one per line at the end. Detail in git history.
 
 - 2026-05-26 -> 2026-09-26 — Phases 1–2: the role wrappers and their providers
   (`SandboxToolProvider`, `ReadOnlyToolProvider`, the librarian's `LibrarianToolProvider`), web and
@@ -968,7 +980,58 @@ listed one per line at the end. Detail in git history.
   tool-boundary guard (B23) moved to `guard/`; context management into `harness/context.py` (B5),
   then class-based compaction with the fork (B5b) and the record layout (B5c), mid-link
   compaction; the four graph roles became thin `Unit` subclasses configured by their definitions
-  (C2), whose `model`, `prompt` and `report` they run on (C3).
+  (C2), whose `model`, `prompt` and `report` they run on (C3); the old summariser's leftovers removed
+  (`compactor`, `CompactionPin`, `_render_span`, `for_summariser`); live cells renamed blue/red.
+- 2026-11-22 — Phase 3 step 3 (T1, TS, DR3, L1d, L1g-a, L1g-b, CX, AC): one `guard.turn.TurnState` per
+  loop read by the exit hooks (`ContextTurn` renamed); the call record shared with the door; a unit's
+  loop answers its calls through its door (`role_door`, `DoorHook`); `PathGuard` retired, every read
+  through the unit's opener (`OutsideReach`); toolkit roots per call; authoring offered only on a
+  granted seat; `compaction.fork_instruction` shared with an SDK unit's fork; tool descriptions within
+  2048 characters; `load_prompt(..., runtime=, tools=)`, `render_note`. Behaviour unchanged.
+- 2026-11-23 — Phase 3 step 5 (W1, S1, R2d, R2e, R2g, DOC5): each role's `_brief_turn` (a spawned unit
+  starts from a brief), `UNIT_CLASSES`, `cited_receipts`, each role's citable scope through
+  `Unit.citable`, `seat_channel`'s spawn right, `spawn_tool_def`; keyed turns and a role's record of a
+  turn for a resume (`history.turn_ledger`, `_turn_result`, `_restore_turn`, `recorded_tool_results`);
+  an SDK batch's results placed in call order on `rebuild`; the REPL started at the turn's start;
+  `ParentNotice` reads a spawned instance's parent pointer.
+- 2026-11-23 -> 2026-11-24 — Rows BR, RC0–RC6: briefs as reports of their own (`BriefType`,
+  `BRIEF_TYPES`, `_edit_brief`, an empty write withdraws one); typed JSON-line blocks
+  (`report_edit` kind `jsonl`, `parse_jsonl`, `json_line`, `brief_validation_problems`); the co-lead's
+  verdict through its own `turn_end` (`_file_verdict`, `VerdictDraft`, `verdict_problems`,
+  `VerdictUnfiled`, `_call_over_messages` deleted); report validation as a CI-style pipeline
+  (`report_jobs.py`: the job registry, `FITS`, `required_jobs`, per-run binding, async I/O jobs,
+  `StoreUnreachable`); `ask` and its answer (`JOB_BRIEF`, `answer_rules`, `ANSWER_*`); the channel tools'
+  descriptions agree with `conventions.md` "How the team talks".
+- 2026-11-28 — Value boxes rows 0–12: the report-text parser in `compaction.mark_text` and
+  `_for_reader`; a written ⟦ ⟧ refused by every class's parse job (`written_texts`, `reserved_written`);
+  a typed number is text (`citations_evidence` no longer refuses it; the `sources` run, `itemised` and
+  the grounding scopes deleted); the lineage job (`citations_lineage`, `_citation_lookup`,
+  `_shown_receipts`); a brief's `returns` role; model-read texts say a value a claim rests on is a
+  citation.
+- 2026-11-28 -> 2026-11-30 — Phase 3 step 6 (K1–K9, K6b): the chain moved to the unit's coding pipeline
+  (`units.pipeline`; `roles._ChainDriver` and friends re-exported); `depends_on_tools` reads
+  `turn.pipeline_target`; credits from the toolkit's pool; links in parallel; `start_failed` links
+  closed at the holder's next wait or submit; `CodingProgramDoesNotStart`; `author_chain` takes
+  `coder_member`/`colead_member` and one `links` list; `regrant_tool_def`; the pinned toolkit view
+  moved at a fresh turn; the crash reopen through `Chain.restore`; an account-wide co-lead failure in a
+  landing is a run incident.
+- 2026-11-30 — Store retire (`brief_records` passes `RetiredText`); dead structured-output code
+  removed (`AgentRole._call`, `_structured_loop`, `_structured_retry_cap`, `_record_context_edit`);
+  `StoreUnreachable` moved to `store.records`; `claim_texts`; `CURRENT_INSTANCE` per turn; the
+  overseer's class (`overseer_verdict`, `OVERSEER_BLOCKS`, role `overseer`, `UNIT_PROMPT_ROLES`);
+  `render_channel` and `load_prompt(..., channel=)`; `definition_summary` (`_PEER_ROLES` retired).
+- 2026-11-30 -> 2026-12-01 — Step 6a rows N, M, S, X: `spawn` asks the child's `name`; `rebrief` and
+  the task brief class `brief` (`TASK_BRIEF`); `spawn`'s optional `model`; one `AnalystAgent` (lead and
+  worker merged: `analyst.md`, `analyst_report`, `analyst_rules`, every turn from a minted brief), the
+  reviewer's `route_turn` replacing `review`; `LibrarianIOAgent.research`, `LeadCycle`,
+  `LeadCycleOutcome`, `lead_turn_problems`, `reviewer_admitted_receipts`, the `what_to_probe` and
+  `follow_up` briefs and `assign_to` removed; `receive_child_report`, `_restore_received`; a holder's
+  chain lines kept per turn (`Unit._close_holder_turn`); R7 on the delivery path
+  (`Unit.attach_figures`); `CHANNEL_TOOLS` holds `rebrief`; `_grant_properties` gives no empty `spawn`
+  enum.
+- 2026-12-01 — Row 6a D (docs): the body names the one analyst, the holder and a unit's children where
+  it named the lead, the worker, the debate and the graph; the live-cell list and `UNIT_ROLES` match the
+  code; the overseer's class listed with the result classes; this changelog compacted by period.
 
 Rulings in force (detail in the body where it states current behaviour):
 - 2026-09-15 — `turn_end` is the only exit; no heuristic reads a turn as finished.
@@ -985,267 +1048,37 @@ Rulings in force (detail in the body where it states current behaviour):
 - 2026-10-27 — view is global, citing is scoped (`view_receipt` opens any receipt of the run).
 - 2026-11-03 — `view_receipt` names what a result was made from.
 - 2026-11-04 — A4: an exception a model call raises ends that unit as an honest failure, never the
-  run. C3 (Q3): a ToolSpec is a brief report of the lead's turn; a link that ends uncommitted locks
+  run. C3 (Q3): a ToolSpec is a brief report of the holder's turn; a link that ends uncommitted locks
   its brief. C4 (A, B, C): every cut restates the seat's exchange with the human word for word and,
-  for the lead, its chain state written by code. S1: a synthetic record is marked in the brief's
+  for a holder, its chain state written by code. S1: a synthetic record is marked in the brief's
   `validation_data` (its ObsID form superseded by step 0b's record line).
 - 2026-11-05 — live tests opt in by the `live` marker and `--live`.
 - 2026-11-09 — D23: stale live files deleted; D25: jailing is unconditional, no command-string scan.
-- 2026-11-10 — W9f: a live cell drives the real graph and records the route.
+- 2026-11-10 — W9f: a live cell drives the production run path and records the route.
 - 2026-11-19 / 2026-11-20 — compaction: one mechanism, ours, for every seat and vendor; the record
   layout; compaction runs while a coding link is open (`harness/DOCS.md`).
-- 2026-11-21 — Q1 (a) the graph roles are thin `Unit` subclasses; Q2 (a) the definition configures
-  today's providers and its granted names are checked; Q3 the worker's tool-less fallback removed (a
-  worker without a sandbox and a registry raises before any model call).
-- 2026-11-21 — The old summariser's leftovers removed (user ruling 2026-11-21): `compactor` leaves
-  `PromptRole`/`PROMPT_FILENAMES` (`session_compactor` stays: the fork's instruction, no model role),
-  `prompts/compactor.md` deleted, the no-op `loop_hooks.CompactionPin`,
-  `roles._render_span` and `compaction.for_summariser` / `HUMAN_PLACEHOLDER` removed. Live role cells
-  renamed blue/red (user ruling 2026-11-21): `tests/test_live_blue_<topic>.py` show production
-  behaviour, `tests/test_live_red_<role>.py` give a red-team instruction (`AUTO_RESEARCH_RED_MODE`,
-  `tests/live_red.py`) and assert one verdict; the per-clause attack cells are gone, each clause frozen
-  deterministically (test only).
-- 2026-11-22 — Phase 3 step 3 (T1, TS, DR3, L1d, L1g-a, L1g-b, CX, AC and their reviews): one
-  `guard.turn.TurnState` per loop read by the exit hooks (T1; the context hook's `TurnState` renamed
-  `ContextTurn`; a failed end's fault record carries `guard_accepted`); the call record through
-  `guard.receipts.call_record`, shared with the door (TS); a unit's loop answers its calls through its
-  door (`role_door`, `DoorHook` where `SameBatchRefusal` sat; `role_hooks(door=)` required; a door
-  writing its own lines carries the lead's link tags; `_note_inbox` skips a `noted` entry; DR3);
-  `PathGuard` retired, the reviewer's and lead's `read_file`/`list_dir` and the worker's
-  `read_file`, `open_paper`, the co-lead and
-  `drive_authoring` reading through an opener (`OutsideReach`; the worker's `list_dir` refusal,
-  `_in_host_tmp` and the never-declared `file_edit`/`editable_file`/`execute_file_edit` deleted; a
-  minting `SandboxToolProvider` without an opener refused, its `list_dir` pre-check run off the loop
-  (`guard_toolkit_call`); the reviewer's `read_paper` keeping only its papers-folder rule; L1d); per-call `toolkit_root`, the sandbox
-  provider naming its toolkits in `read_file`'s description, `ReadOnlyToolProvider` marking every
-  declared toolkit's root among its roots, the worker's task carrying its own registry's catalogue (L1g-a); the
-  lead offers authoring only when its seat's file holds the coding pipeline grant, its cycle opening
-  with the data line "Coding pipeline target toolkit: <name>." and `prompts/analyst_lead.md` saying
-  every link commits into it (L1g-b, joint re-review); `compaction.fork_instruction` shared with an SDK unit's fork (CX); tool
-  descriptions within 2048 characters, `load_prompt(..., runtime=, tools=)` and `render_note` keeping
-  a runtime note's `- [<tool>]` lines (`- [any]` per paragraph) for a unit holding the tool,
-  `AgentRole.__init__` setting the model before the prompt (AC). T1, TS and DR3 left behaviour
-  unchanged (B23 and B1 parity, the oracle unchanged).
-- 2026-11-22 — Ruling (L1d): the worker's `list_dir` target is asked of its opener first and refused
-  outside the reach, as `read_file` is (B23 byte-equal); the co-lead's and `drive_authoring`'s own
-  openers accepted (the co-lead reads the worktree's `CLAUDE.md`/`AGENTS.md`).
-- 2026-11-22 — Phase 3 step 5 row W1: references to the retired role seams point to `units.wiring.wire_unit`.
-- 2026-11-23 — Step 5 S1: the four role classes' `_brief_turn` (a spawned unit's turn from a brief:
-  the role's source, report and validator inputs; a spawned reviewer assigns no team, a spawned lead
-  grants no round and holds no pipeline); `UNIT_CLASSES` (definition name → class); `cited_receipts`
-  (what a filed report cites, per report type; `_receipt_scope` uses it); the reviewer's workspace and
-  source as `_review_workspace` / `_review_source`, the librarian's as `_literature_provider` /
-  `_literature_filed` (behaviour unchanged); each role's citable scope through `Unit.citable`, the
-  worker's and lead's keyed by `Unit.source`; `seat_channel` hands the seat's spawn right;
-  `react.SPAWN_TOOL` / `spawn_tool_def(children)`; `execute_wait_for_reply` names child units.
-- 2026-11-23 — S1 review: `reviewer_tools._own_source(lookup)`: a reviewer's `self:` is its lookup's own
-  source (a spawned reviewer's), in its validator and both renderers.
-- 2026-11-23 — Step 5 R2d: `history.turn_ledger` / `TurnLedger` (one turn read back for a resume);
-  `loop_hooks.open_turn(continuing=)` writes no second `turn_start`; `AgentRole._react_loop(continuing=)`
-  restores the turn's drafts and counters; `keyed_turn` on `review`/`research`/`analyze`/`run_cycle`
-  (the lead's turn id from `resumed_turn_id()`); per role, its record of a turn and its state
-  (`_turn_result`, `_result_value`, `_turn_state`, `_restore_turn`): the reviewer's render
-  (`_render_record` / `_render_restore`), the librarian's opened documents and pass, the worker's tool
-  results rebuilt from the turn (`recorded_tool_results`), round and figure catalog, the lead's
-  `LeadCycleOutcome`, round and catalog; `_restored_source` (the worker's catalog, the librarian's
-  captures from the turn's results) and `_after_restored` (the worker's results).
-- 2026-11-23 — R2d review: `roles.recorded_chain(rows, actor, turn)` and `INTERRUPTED_LINK`; the lead's
-  `_restored_source` (spent credits, closed links, decision, an in-flight link closed as interrupted)
-  and `_carried_by`; the worker's `_result_raised`; `recorded_tool_results` reads stored text byte for
-  byte; `_restored_source` is async.
-- 2026-11-23 — Step 5 R2e (main-approved, `rebuild` only): a batch's results in another order than
-  the calls (an SDK turn records each as it returns) are placed in call order when they answer
-  exactly the calls (else `HistoryError` as before); a `user` part recorded while a batch is open (a
-  steer an SDK took mid-batch) is placed right after that batch closes (before the next model turn on
-  a ledger with no close; at the turn's end when never closed, never dropped). Our loop's rebuilds
-  are unchanged.
-- 2026-11-23 — R2g: the worker's `analyze` and `_brief_turn` no longer start the REPL themselves; it starts as
-  the turn starts (`units.Unit._start_processes`, inside `_react`'s try, with the unit's shell).
-- 2026-11-23 — DOC5: `ParentNotice` reads a spawned instance's parent pointer first (step 5 S1).
-- 2026-11-23 — Row BR (briefs on edges, §9.8): `tool_request`, `what_to_probe` and `follow_up` left the
-  result reports and became briefs (`BriefType`, `BRIEF_TYPES`, `brief_type`, `TOOL_BRIEF`;
-  `BriefReport.type`/`blocks` from its id); `ReportWorkspace.brief_ids`; `_edit_brief` creates a
-  declared brief; `edit_report_tool_def`/`write_report_tool_def(briefs=, specs=)`; `brief_problems`
-  by type; `units.pipeline.Chain.specs`; `lead_turn_problems(cycle, workspace)` (its `viewable` dropped; rework
-  needs the probe brief); `reviewer_turn_problems(..., briefs=)` (its `viewable` dropped; the handle
-  check is the briefs'); `run_cycle(..., tool_requests=)` (payload `tool_requests` with each version,
-  `authoring_possible` from them); `_cycle_instruction(cycle, tool_requests, …)`; the librarian's
-  payload gains `follow_up_version`; `_earlier_report` no longer lists a follow-up; the keyvalue
-  block kind is gone (`TOOL_REQUEST_BLOCKS`, `PROBE_BLOCKS`, `FOLLOW_UP_BLOCKS`).
-- 2026-11-23 — Row BR review: `BriefType.route`/`handed` (a probe goes on with `rework`, a follow-up with
-  a team assigned); an empty `write_report(report=<id>)` withdraws an open brief; `brief_version(id,
-  value)`; a brief's handles are checked against the run's store (view is global; one rule for every
-  brief kind, `_brief_viewable`); `AnalystWorkerAgent.analyze(..., peer_requests=)` (each peer's request
-  beside its report, with its version); `ReviewerAgent.review(..., previous_follow_ups=)` and
-  `_earlier_report(report, follow_up)` (a fresh session sees what it dispatched).
-- 2026-11-23 — Row RC1 (typed blocks as JSON lines): `report_edit` block kind `jsonl` (`Block.model`,
-  `example`, `unique`), `parse_jsonl(block, lines) -> (items, problems)` (standalone, the parse check
-  of one typed block), `json_line`; kinds `datasets`/`checks` and the record line helpers removed;
-  `TOOLSPEC_BLOCKS` gains `arguments`, `returns`, `depends_on`; `TOOL_REQUEST_BLOCKS` takes `arguments`
-  and `returns` with worker hints (`validation_data` may stay empty). `react`: `depends_on_problems`,
-  `brief_validation_problems` (a brief's model refusal, one clean reason per block, replacing the raw
-  Pydantic text), `author_chain`'s link schema gains `arguments`/`returns`/`depends_on`
-  (`_arguments_schema`, `_returns_schema`, `_depends_on_schema`), `TOOL_BRIEF`/`tool_request` check
-  handles in argument and return descriptions too.
-- 2026-11-23 — RC3 (user ruling: §2b now binds the co-lead's verdict): the co-lead files its
-  `ToolReviewVerdict` as its report in its own loop and submits it through `turn_end`
-  (`AnalystColeadAgent._file_verdict`, `VerdictDraft`, `verdict_problems`, `VerdictUnfiled`;
-  `react.VERDICT_BLOCKS`/`VERDICT_FIELDS`, `report_blocks` picks them for a verdict model;
-  `loop_hooks.role_hooks` gives a bare actor with `require_terminal` the exit hooks;
-  `react._colead_failure` counts an unfiled review). The second "compose" call is gone with
-  `AgentRole._call_over_messages` (its only caller); `_structured_loop` lost its `tools`/
-  `cache_prefix`. Fixes polevo-20261105 seq 2765 → 2768 (a loop's rejection composed into an
-  approval).
-- 2026-11-23 — Row RC1 review fixes (stateless review, findings 1–6): written vs unset item fields kept apart
-  (`"default": null`), blank optional text reads as not written, NaN/Infinity/overflow and a key twice
-  refused (`parse_jsonl`'s strict `json.loads` hooks), lines numbered below the header with blanks
-  counted, blank names and record parts refused (names compared stripped); `author_chain` reads a
-  strict-mode null item value as not written (`_unwritten_nulls`).
-- 2026-11-23 — RC3 review fixes: `review_tool` takes `tools` (required) and its tool-less
-  structured call is deleted; a co-lead turn ended by a vendor's transient stop is refunded like a
-  passing vendor failure (`VerdictUnfiled.stop`/`.reason`, `_colead_failure`), with the cause named
-  for the lead; `verdict_problems` refuses a blank issue item and points a non-blocking note at
-  `# rationale`.
-- 2026-11-23 — Row RC0 (report validation as a CI-style pipeline; user rulings 1-6): new
-  `report_jobs.py` (the job registry by name, `orchestration.yaml` `report_jobs` read and checked once
-  per configuration, `class_jobs`, `turn_problems`, `write_problems`, `preview_problems`,
-  `check_report_jobs`); `react`: `report_citations`/`citations_resolve`/`citations_evidence`,
-  `figure_files`, `figures_in_catalog`, `report_written`, `worker_rules`, `lead_rules`, `brief_handles`,
-  `brief_records` (+ `StoreUnreachable`), `depends_on_links`, `depends_on_tools`, `bound_name`,
-  `dependency_states` (ruling 6), `ReportWorkspace.report_class`, `units.pipeline.Chain.records`; `_edit_brief`
-  and `_brief_unready` run the brief's class jobs; `reviewer_tools`: `reviewer_rules`,
-  `reviewer_render`; `librarian_tools`: `librarian_rules`, `librarian_support`,
-  `LibrarianToolProvider.citations` (replacing `_binding_problems`); `roles`: verdict jobs, ruling 2,
-  the reviewer's `provenance_check` returns the `BindingResult`, the chain driver gives each link's
-  session its dependency states; the named validators read one report's pipeline. The tool brief's
-  `arguments` and `returns` blocks say "at least one" (ruling 1).
-- 2026-11-24 — Row RC0 review (stateless reviews RC0ab, RC0cd): `report_jobs` checks each
-  class's floor (`required_jobs`: a result class always holds `report_written`, `citations_resolve`,
-  `citations_evidence` and its role's rules; a brief `brief_handles`; the verdict `verdict_written`,
-  `verdict_rules`) and each job's fit (`FITS`: a job on a class it was not written for is refused at
-  launch); the classes are bound per run (`bind`/`release`/`bound_classes`; no process cache: outside a
-  run the file is read at each use); `turn_problems` is async and runs a job doing I/O off the event
-  loop (`brief_records`, `depends_on_tools` are async, `asyncio.to_thread`; `_brief_unready` async); only
-  a store that does not answer (`_unanswered`: transport failure, timeout, 5xx) is `StoreUnreachable`;
-  `execute_author_chain` runs the tool brief class's write jobs; the librarian's write refusal and note
-  are grouped and its note previews its turn-end `resolve`/`evidence` jobs; the reviewer's render reads
-  its page's numbers from the turn's citation pass (`report_citations` runs with sources when a page is
-  rendered); a rejection's unset `checks_adequate` is filed unset (`None`).
-- 2026-11-24 — F9a (user ruling): the tool brief's `arguments` and `returns` blocks are required (`Block.required`)
-  and "none" is the line `[]` (parsed as an empty list, rendered back as `[]`); leaving the block out is refused
-  "# arguments is not written; this brief needs it, with the line [] when there is none"; hints say so.
-- 2026-11-24 — Row RC2 (a job to an existing unit): `report_jobs` classes `job` and `answer` (`JOB_CLASS`,
-  `ANSWER_CLASS`, `answer_rules` job, `FITS`, `required_jobs`, `report_label`); `react`: `JOB_BRIEF`/`JOB_BRIEF_ID`
-  (`brief_type("job")`), `answer_rules`, `ANSWER_REPORT_FIELDS`/`ANSWER_STATUS_VALUES`/`ANSWER_DESCRIPTION`,
-  `report_blocks` for an `AnswerReport`, `_CLAIM_FIELDS` + `answer`, `brief_problems` reading a typed line's
-  `handle`, `brief_records` over `start_from` records too, `ASK_TOOL`/`ask_tool_def`, `execute_wait_for_reply`
-  naming jobs; `report_edit.JOB_BLOCKS`/`ANSWER_BLOCKS`; `roles`: the four `_brief_turn(payload, answer=)`,
-  `cited_receipts` for an answer, `seat_channel` `ask=`, `_seat_scope` reading the answer's scope;
-  `loop_hooks.RoleEnd` keeps the kept turn when a `job` turn fails.
-- 2026-11-24 — Row RC5 (prompts for every channel): the channel tools' descriptions agree with
-  `prompts/conventions.md` "How the team talks": `message_tool_def` says texts are direction and
-  sends a cited answer to `ask`; `list_peers_tool_def` names the child units and open jobs it lists;
-  `wait_for_reply_tool_def` names a child's report and a job's answer among what wakes it.
-- 2026-11-24 — Review RC5 fixes (wording only): `_ANALYST_EVIDENCE` says a `{{h#/$args/<name>}}` value
-  describes how a result was made, a result being a value a tool returned; `ANSWER_DESCRIPTION` lists
-  every citing form, the paper's with its place, in role-neutral words; `report_edit.ANSWER_BLOCKS`'s
-  `answer` hint points to the report tools' forms; `spawn_tool_def` asks for inputs by handle or store
-  record; `roles.verdict_rules` no longer invites a note on an approval with issues; the co-lead's
-  `reconsider_semantics` states the bar positively, keeping the no-fabrication ban.
-- 2026-11-24 — RC6 (docs): the dependants line names `units`' use of the report classes' jobs (`report_jobs.turn_problems`), no longer "validators".
-- 2026-11-28 — Report-text parser (value boxes row 0): `compaction.mark_text` prints the record from
-  the parsed tree (`provenance.syntax`), `_number_problems` reads its `Number` nodes
-  (`bindings.typed_numbers`); `roles._for_reader` passes every string to `render_values`, which
-  returns a text holding neither `{{` nor a reserved delimiter as it is. A report holding `⟦` or `⟧`
-  is refused by `citations_resolve` with its line:col.
-- 2026-11-28 — Row 0 review F1: `react.brief_problems` also refuses a reserved delimiter in each text field
-  (`bindings.reserved_problems`), so every brief class and a job's brief refuse `⟦ ⟧` as a result report does.
-- 2026-11-28 — Value boxes row 8: `_returns_schema` (author_chain's strict form) offers each returned
-  key's `role` (nullable enum of `schemas.toolspec.BriefReturnRole`); the tool brief's `returns` block
-  hint and example name the role (`report_edit.TOOLSPEC_BLOCKS`; the worker's tool_request inherits the
-  example). `tests/fixtures/report_tool_definitions.json` regenerated for that text.
-- 2026-11-28 — Value boxes row 7: `ReviewerRender.__call__(report, lookup)` and `reviewer_render` no longer
-  pass the citation pass's per-number sources to the page (a number outside a citation is text; every cited
-  value is drawn in its box by `report.html`); `report_citations`' `sources` run is now read by nothing.
-- 2026-11-28 — Value boxes row 5: every report class's parse job refuses a written ⟦ ⟧ outside a quote's
-  span (`report_written` now fits the brief classes and `job`, required there, listed first in
-  `orchestration.yaml`; `verdict_written` reads the verdict's texts; `react.written_texts`,
-  `react.reserved_written`; `brief_problems` no longer checks them); `preview_problems` adds the parse
-  job; a number typed outside a citation is text (`citations_evidence` no longer refuses it); the
-  citation pass's `sources` run, `ReportWorkspace.itemised` and the reviewer's and librarian's
-  grounding `scope`/`support`/`exempt_spans` arguments deleted; `_for_reader` prints boxes.
-- 2026-11-28 — Value boxes row 6, the lineage job: `react.citations_lineage` (group `evidence`, stage `turn_end`; helpers `_citation_lookup`, `_written_citation`, `_shown_receipts`), registered in `report_jobs` (`_jobs`, `FITS` and `required_jobs` for every result class and `answer`); a citation in the evidence box, or a figure or receipt table the reviewer's report shows, whose chain reaches no store object is refused under `<report> · evidence`; a run started before it is refused at resume by its recorded lists.
-- 2026-11-28 — Value boxes row 5 review: `roles._payload_text` serialises with `ensure_ascii=False`, so a model
-  reads a box as `⟦evidence …⟧` on graph edges as on inbox paths (F3; every non-ASCII prompt character is now
-  sent as itself); the reviewer workspace's unused `reviewer_scope` import removed.
-- 2026-11-28 — Value boxes row 9: model-read texts say a value a claim rests on is a citation and a
-  typed number is plain text (`react._ANALYST_EVIDENCE`, `ANSWER_DESCRIPTION`, `answer_rules`, the
-  `use_env`, `ask` and `catalog_query` descriptions, `report_edit` findings and answer hints,
-  `REVIEWER_EDIT_DESCRIPTION`; `tests/fixtures/report_tool_definitions.json` regenerated); N1: the
-  compaction record no longer notes typed numbers (`compaction._number_problems`, `_FIGURE_LABEL`
-  deleted; `mark_text` notes unknown handles only); `reviewer_turn_problems` drops its unread `scope`
-  argument and `reviewer_scope` (read by nothing) is deleted.
-- 2026-11-28 — Value boxes row 12, user ruling 6: `citations_lineage` lets a value, figure or table
-  computed only from chosen inputs stand (a choice, `boxes.lineage`); a chain holding a file or an
-  unknown call is refused as before; a shown table's or figure's box is `report.render.receipt_box`'s
-  (one decision for the page and the job).
-- 2026-11-28 — Phase 3 step 6 row K1: `react.depends_on_tools` checks a link's `depends_on` tools against `turn.pipeline_target` (none: nothing to check) in place of the process-wide target; the lead's cycle sets it from its seat's grant (`roles._pipeline_target`), and `_ChainDriver._build_session` passes the same toolkit as `build_authoring_session(target=…)`. The pre-submission brief check (`_brief_unready`) passes the session's target; a turn naming `depends_on` tools with no target raises (a wiring fault, never passed as checked); `drive_authoring` passes its grant too (review K1 F1–F3).
-- 2026-11-28 — Phase 3 step 6 row K4: the chain moved to the unit's coding pipeline (`units.pipeline`: `Chain`, `Group`, `Pipeline`); `roles._ChainDriver`, `_authoring_result`, `_chain_decision`, `_compact_coding_span`, `_unanswered_call_ids`, `INTERRUPTED_LINK`, `recorded_chain`, `_pipeline_target` are re-exports; `LeadCycle` holds only `rounds_left`; `run_cycle` begins the pipeline's chain and passes its tools as extra tools (`read_only_source(pipeline=, extra_tools=)`); `ReadOnlyToolProvider` lost its pipeline branches (`_authoring_declared`, `_no_session_text`), keeps `authoring_session` for `drive_authoring` (its tools from `units.pipeline.session_tools`) and gained `pipeline`; `react.CODING_PIPELINE_NAMES` orders the pipeline's tools before other extras; `execute_author_chain`/`execute_submit`/`execute_respond_to_review` take the holder's chain; `lead_rules` no longer holds the open-session clause (the pipeline's exit rule, `Unit.validate`); `_cycle_instruction(authoring: bool, …)`; `load_prompt(..., pipeline=)` reads `coding_pipeline.md` after a granted unit's role file; `compaction.turn_chain`, `chain_block`, `_link_start`, `seat_links` and `loop_hooks.Segments` read the holder's pipeline.
-- 2026-11-28 — Row K4 review fixes: `AnalystLeadAgent._cycle_source(workspace=, cycle=, authoring=, outcome=, messages=, **links) -> (provider, chain)`, the one assembly of a cycle turn's source and chain (`run_cycle` and the tests' `holder_source` call it); `coding_pipeline.md` opens with the chain's mechanics (the four paragraphs), then the sections; `drive_authoring`'s system prompt is the lead's prompt, so its text is the same and its order moved (the benchmark test reads it with `pipeline=True`).
-- 2026-11-28 — Phase 3 step 6 row K2: `_commit_and_advance` raises an account-wide failure (`exc.account_wide`, a co-lead model call refused for the whole account during a merge-queue landing's re-review) as the run incident it is, instead of answering "Not committed"; a landing that gives the change back (`merge_queue.LandingReturned`, a `RuntimeError`) still reads "Not committed: …" with its own text.
-- 2026-11-29 — Phase 3 step 6 row K5: `run_cycle` takes no `author_budget` (its credits are the toolkit's pool; `LeadCycleOutcome.author_budget` is the pool as the cycle left it) and offers authoring on every cycle of a granted seat with a toolkit root; `_cycle_instruction(…, credits=)` names the credits left and says independent links open at once; `_restored_source` and `_carried_by` no longer charge credits (the pool replays from the ledger) and map closed links to briefs by tool; `react._advance(chain, session)` closes the link the session ran; `execute_author_chain` opens every ready link beside a running one; `drive_authoring` holds its session in `run_control.authoring_sessions`.
-- 2026-11-29 — Row K5 review fixes: `execute_author_chain` refuses at an empty pool, filing nothing; `message_tool_def` declares `coder` for a holder's coder; `author_chain`'s description and `coding_pipeline.md` say independent links open at once; `compaction._link_start` matches the asked link's group by brief id or number; `_restored_source` reads `units.pipeline.recorded_links`.
-- 2026-11-28 — Phase 3 step 6 K9 follow-up: `execute_wait_coder` takes the holder's chain; `_close_unstarted` and `_start_failed_text` close a link whose coding program did not start as `start_failed` at the holder's next wait or submit (no gate, no submission); `_read_coder_news` names that failure as the program failing to start.
-- 2026-11-29 — K3f+K9f review rulings: `_close_unstarted` returns the chain's closing sentence and the holder's messages that reached no program, word for word (`_undelivered_text`; R3); with no chain (`drive_authoring`) the notice claims no closed link (`_start_failed_text`; R5); `CodingProgramDoesNotStart(RunIncident)`, a coder member's second start failure in the run (C3).
-- 2026-11-29 — Phase 3 step 6 row K6: `author_chain_tool_def` takes `coder_member` and `colead_member` (nullable member names, CLAUDE.md §9.7 Kind B); `execute_author_chain` asks the chain's `choose_layout` before filing and answers its refusal (the passing pairs named) with nothing filed; `spawn_tool_def(children, author_tools=())` declares the child's `grant` (`spawn`, `author_tools`, `max_agents`, `max_depth`), its description and the argument's worded positively.
-- 2026-11-29 — Row K6b: `REGRANT_TOOL`, `regrant_tool_def(children, author_tools=())` (a child's address and its new grant); `_grant_properties(children, author_tools=())`, the grant fields `spawn_tool_def` and `regrant_tool_def` share.
-- 2026-11-29 — Phase 3 step 6 row K7: `AnalystWorkerAgent.analyze` takes its toolkit first (`Unit.take_toolkit`: its pinned view moves to the head at a fresh turn), so the catalogue it appends to its task names what its REPL can run; the chain's notice of a landing reaches its task's message in `Unit.run_turn`.
-- 2026-11-29 — Phase 3 step 6 row K8: the lead's `_restored_source` hands its chain to `units.pipeline.Chain.restore` (links the run stopped in are restored: adopted, landed again or reopened, never closed as interrupted); `INTERRUPTED_LINK` and the `recorded_links` re-export are gone from `roles`.
-- 2026-11-29 — Row K8 (after K7's merge): `compaction.seat_links` reads a `coder.session_start` naming an open link's number in the same round as that link's session built again at a resume (reopened, landed again or adopted), not a new link, so the holder's next compaction forks no link that is closed.
-- 2026-11-29 — Row K8 re-review ruling 2: `seat_links` reads a link a stop ended (`stopped`) and its reopened session as one link, open again.
-- 2026-11-30 — Store retire row: `brief_records` passes the store's text for a record of a retired product
-  (`store.records.RetiredText`: retired by the human on <date>: <reason>) in place of "holds no version".
-- 2026-11-30 — `author_chain` takes its chain as one list, `links` (user ruling), the link object once in the
-  strict schema: 14 union-typed parameters with its member fields, inside Anthropic's 16 (the
-  `first_link` + `additional_links` split counted 26, refused live, LV6). An empty or missing `links` is
-  refused by `execute_author_chain` ("File at least one link: …"), nothing filed; a link's problem is
-  named `links[<i>]`. Still strict.
-- 2026-11-30 — Dead code removed (main's ruling): `AgentRole._call`, `_structured_loop`, `_structured_retry_cap`
-  and `_record_context_edit` (no production caller; the loop records context edits through
-  `harness.context.record_context_edits`, which the context-editing tests now drive through
-  `compaction.context_host`); the config key `structured_retry_cap` is retired (preflight `config_keys`).
-- 2026-11-30 — `StoreUnreachable` moved to `store.records` (main's layering ruling: the store owns its outage
-  error); `brief_records` imports it from there.
-- 2026-11-30 — `roles.claim_texts(report, *, own_source)` split out of `cited_receipts` (behaviour
-  unchanged): a filed report's claim texts and the handles it names, which `monitor.metrics` counts by box;
-  `_one_turn_at_a_time` sets `monitor.events.CURRENT_INSTANCE` to the seat's `agent_key` for the turn, so
-  each `cost.call` names its instance.
-- 2026-11-30 — The overseer's verdict: report class `overseer_verdict` (`report_jobs.OVERSEER_CLASS`, jobs
-  `overseer_written` (parse) and `overseer_rules` (route), both required, read from `units.overseer`);
-  `react.OVERSEER_BLOCKS`/`OVERSEER_FIELDS` and their `report_blocks` branch; `prompts`: role `overseer`
-  (`overseer.md`, read alone, no conventions) and `UNIT_PROMPT_ROLES` (the prompts a unit definition may
-  name); `roles._team_for_role("overseer")` is team `overseer`.
-- 2026-11-30 — The overseer reviews `spawn` only (user ruling): `OVERSEER_BLOCKS` and `overseer_verdict`'s
-  wording speak of the spawn.
-- 2026-11-30 — Main's ruling C3 (topology experiment): a prompt describes only the channel tools its unit holds.
-  `prompts.CHANNEL_TOOLS`, `render_channel` and `load_prompt(..., channel=)`; with every channel tool held the
-  text is byte-identical to before (checked against every role, pipeline and runtime note).
-- 2026-11-30 — Main's ruling F3: `list_peers_tool_def(spawn=)`, `wait_for_reply_tool_def(spawn=)` and
-  `execute_wait_for_reply(..., spawn=)` name child units only for a seat holding `spawn` (default `True`: as before,
-  byte for byte).
-- 2026-11-30 — `react.definition_summary(name)`: a definition's template `summary`; the `spawn` tool's
-  `definition` description and `list_peers` read it (`_PEER_ROLES`, a hand-written copy, retired).
-- 2026-11-30 — Row 6a N: `spawn_tool_def` asks for the child's `name` (required: a short identifier, the child's
-  address and receipt source); `REBRIEF_TOOL`, `rebrief_tool_def(max_briefs)` (a child's name and its whole next
-  task; declared with `spawn`, `units.spawn.SpawnRight.tool_defs`); `TASK_BRIEF_ID`/`TASK_BRIEF` (`brief_type("brief")`);
-  `report_jobs.TASK_BRIEF_CLASS` (`brief`) in `REPORT_CLASSES`, `FITS` and `required_jobs`. Neither tool is strict.
-- 2026-11-30 — Row 6a M: `sent_media = {"images"}` on `ReviewerAgent`, `AnalystLeadAgent`, `AnalystWorkerAgent` (their tasks carry figures, CLAUDE.md §6; the librarian's papers fall back to the local parse, so it binds none); a spawn or a seat edit naming a member that does not take them is refused (`Unit.missing_media`). The media a unit is sent belongs to its kind and moves with row S's merge of lead and worker into one analyst class. `spawn_tool_def(children, author_tools, *, models, defaults)`: the optional `model` (enum of the choices, one line each, and each definition's default).
-- 2026-11-30 — Row 6a M (main's ruling): `sent_media` removed again; no member is refused for the media it takes (the sanitiser withholds it, user ruling 2026-11-04).
-- 2026-12-01 — Docs drift fixed against code: the lead's report is used only after an accepted `turn_end`.
-- 2026-12-01 — Step 6a row S: one `AnalystAgent` (worker and lead merged; `analyst.md`, one `analyst_report` class, `analyst_rules`), every turn from a minted brief (`run_brief`); the reviewer's `route_turn` (the router's, keyed `route@<n>`; `admitted_receipts` a property) replaces `review`; `LibrarianIOAgent.research`, `LeadCycle`, `LeadCycleOutcome`, `lead_turn_problems`, `reviewer_admitted_receipts`, the `what_to_probe`/`follow_up` briefs and `assign_to` removed; `receive_child_report`; a holder's chain lines kept per turn for every holder (`Unit._close_holder_turn`, "Your briefs of earlier turns"); R7 moved onto the delivery path (`Unit.attach_figures`, main's ruling (b)); `_task_figures` removed.
-- 2026-12-01 — Step 6a row S: `analyst_rules` refuses a `failed` report with an empty summary with `EMPTY_FAILED_SUMMARY` (what was attempted, what blocked it; main's ruling S2-11); `AnalystAgent._restore_received` folds delivered child figures back (review S2 4).
-- 2026-12-01 — Step 6a row S (main's ruling S1-R2): `ReviewerAgent.route_turn` renders its accepted report again when the turn was answered from its end record (a kill between its end and result lines, `render.attempts` 0), so the published version keeps its tex/pdf/html files.
-- 2026-12-01 — Step 6a row X: `prompts.CHANNEL_TOOLS` holds `rebrief` beside `spawn` (a unit with children and an
-  empty spawn list reads the rebrief guidance and no spawn guidance; `units.spawn.held_channel`).
-- 2026-12-01 — Step 6a row X review F3: `_grant_properties` gives no `spawn` property when the unit's own spawn list is
-  empty (no `enum` is ever empty; a unit with children and nothing to spawn is declared `regrant`).
+- 2026-11-21 — Q1 (a) the unit roles are thin `Unit` subclasses; Q2 (a) the definition configures
+  today's providers and its granted names are checked; Q3 the tool-less fallback removed (an
+  executing analyst without a sandbox and a registry raises before any model call).
+- 2026-11-21 — the old summariser's leftovers removed; live role cells blue/red, the per-clause attack
+  cells retired, each clause frozen deterministically (user).
+- 2026-11-22 — L1d: a `list_dir` target is asked of the unit's opener first and refused outside the
+  reach, as `read_file` is; the co-lead's and `drive_authoring`'s own openers accepted.
+- 2026-11-23 — RC3 (user): §2b binds the co-lead's verdict, filed through its own `turn_end`.
+- 2026-11-23 — RC0 rulings 1–6 (user): report validation is a CI-style pipeline of each class's jobs in
+  `orchestration.yaml`, frozen per run; an approval needs `checks_adequate` (2); a store outage in a
+  check is a run incident (5); a failed dependency is a fact in the dependent brief (6).
+- 2026-11-24 — F9a (user): a tool brief's `arguments` and `returns` blocks are required, `[]` for none.
+- 2026-11-28 — Value boxes (user ruling 6): a value computed only from chosen inputs is a choice and
+  passes the lineage job.
+- 2026-11-29 — K3f/K9f (R3, R5, C3): a start-failed link's close returns the chain's sentence and the
+  undelivered messages word for word; a second start failure of a coder member is a run incident.
+  K8 ruling 2: a link a stop ended and its reopened session are one link.
+- 2026-11-30 — `author_chain` files one strict `links` list (user: one concept, one field); dead
+  structured-output code removed and `StoreUnreachable` owned by the store (main); the overseer reviews
+  `spawn` only (user); a prompt describes only the channel tools its unit holds (main's C3, F3).
+- 2026-11-30 — Row 6a M (main): no member is refused for the media it takes; the sanitiser withholds
+  what a member cannot read (user ruling 2026-11-04).
+- 2026-12-01 — Step 6a row S (main): a `failed` analyst report says what was attempted and what blocked
+  it (S2-11); a reviewer turn answered from its end record renders again (S1-R2); a delivered report's
+  figures attach once per session (main's (b)).

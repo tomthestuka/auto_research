@@ -15,11 +15,11 @@ One module per logical message family:
 - `search.py` — literature search messages.
 - `analysis.py` — analyst task/report messages.
 - `review.py` — reviewer verdicts.
-- `toolspec.py` — the worker→lead `AnalystToolRequest`, the Phase-2 lead→coder
-  tool-authoring brief (`ToolSpec`), and `AuthoringDecision` — which **no model fills any more**:
-  the lead files `author_chain` or `hold_authoring` and the handler constructs it (its validator
-  is kept as an assertion on the harness's own construction, where the state it rejects is
-  unreachable).
+- `toolspec.py` — `AnalystToolRequest` (the `tool_request` brief an analyst without the coding
+  pipeline files to its parent), the holder→coder tool-authoring brief (`ToolSpec`), and
+  `AuthoringDecision` — which **no model fills any more**: the holder files `author_chain` and
+  `units.pipeline.chain_decision` constructs it (its validator is kept as an assertion on the
+  harness's own construction, where the state it rejects is unreachable).
 - `merge.py` — Phase-2 tool-authoring flow results (gate report, co-lead review,
   `propose_and_pr` outcome).
 - `unit.py` — the unit definition (Phase 3 step 1, C1): the data in `config/units/<name>.yaml`.
@@ -27,8 +27,8 @@ One module per logical message family:
 - `topology.py` — a run's starting team as data (Phase 3 step 6a, row T1): `Topology`, a tree of
   `SeatSpec`s under one root holding the human edge, and the run's caps. Imports only pydantic and
   `schemas.unit`, so the agent map (6b) reads it without the runtime; the checks needing the templates
-  and the run's configuration are `units.seats.topology_definitions` (its DOCS.md). Not wired into the
-  launch yet (row S).
+  and the run's configuration are `units.seats.topology_definitions` (its DOCS.md). The launch takes one
+  (`graph.runtime.run_research(topology=)`, step 6a row S).
 
 **Every field a model fills carries `Field(description=...)`, and that is load-bearing rather than
 tidy.** A `#` comment never reaches the JSON Schema (or tool `input_schema`) the model is given, so
@@ -53,8 +53,8 @@ carried by **reference** (`FigureRef`), never embedded
   `produced_by`, `created_at`, `sha256`, and optional `thumbnail_b64`.
   Figure bytes are never stored in messages.
 - `FigureCitation` (V-4) is a figure *placement handle*: `source` (a catalog name — `"self"`
-  for an agent's own figures, or a worker key like `"analyst_worker_0"` for one of the lead's
-  per-worker catalogs) + `index` (1-based, `≥1`). An authoring agent emits these in
+  for an agent's own figures, or a child's instance name for one of its children's figures,
+  step 6a row S) + `index` (1-based, `≥1`). An authoring agent emits these in
   `edit_report`; the runtime resolves each to a real `FigureRef`, in citation order (so the
   report-local number "Figure k" = the k-th cited). The two coordinate systems stay separate:
   `{source, index}` is the *selection* handle (the catalog menu), "Figure k" is the *reference*
@@ -99,13 +99,13 @@ carried by **reference** (`FigureRef`), never embedded
   `request_kind` (`"new_capability"`|`"fix_existing"`, default `new_capability`),
   `science_context`/`expected_behavior` (prose), a *suggested* `proposed_tool_name`,
   `observed_issue` (the symptom, for `fix_existing` defect reports — §9.3 L5),
-  `validation_data: list[ValidationDataset]` (may be empty: the lead completes it from the
-  catalog; row RC1), `arguments: list[ToolArgument]` and `returns: list[ToolReturn]` (≥1 each, user
-  ruling 1, 2026-11-23: the signature it expects, which the lead carries over), and free-text `notes` (where it may *suggest*
-  check ideas).
+  `validation_data: list[ValidationDataset]` (may be empty: the holder completes it from the
+  catalog; row RC1), `arguments: list[ToolArgument]` and `returns: list[ToolReturn]` (required, `[]`
+  for none, user rulings 1 and F9a: the signature it expects, which the holder carries over), and
+  free-text `notes` (where it may *suggest* check ideas).
   The architectural calls — `target_domain`, `disposition`, `proposed_checks` — are **not**
-  here: §9.3 makes them the lead's, and excluding them keeps the brief's schema free of any open
-  map (§7).
+  here: they are the holder's (the unit whose grant lists the toolkit), and excluding them keeps the
+  brief's schema free of any open map (§7).
 - `OverseerVerdict(approved: bool, reasons: str, min 1)` (`review.py`, 2026-11-30) — the overseer's verdict
   on a spawn (`units.overseer`), filed through its own `turn_end`; a rejection's reasons are the
   caller's answer. It cites nothing.
@@ -117,11 +117,12 @@ carried by **reference** (`FigureRef`), never embedded
   store record `{store, bucket, key, version_id}`, exactly one. `AnswerReport(status: succeeded|failed =
   failed, answer: str = "", findings: list[str] = [])` — the asked unit's answer, filed in a turn of its
   own; its numbers are cited as a result report's.
-- `ToolSpec` (Phase 2) is the **lead→coder** tool-authoring brief the lead finalises from a
-  worker's `AnalystToolRequest` and files on the `author_chain` form (CLAUDE.md §9.3). It is the
+- `ToolSpec` (Phase 2) is the **holder→coder** tool-authoring brief a holder (any unit whose grant
+  lists the target toolkit, CLAUDE.md §9.7 kind B) files on `author_chain`, from its own need or from
+  a child's `AnalystToolRequest`. It is the
   **opening prompt of a coding session** — what an engineer reads before touching the toolkit —
   and a *brief, not a frozen contract*: `science_context`/`expected_behavior` (prose), `proposed_tool_name`,
-  `target_domain` + `disposition` (`"extend_existing"`|`"new_package"`, the proposer/lead's
+  `target_domain` + `disposition` (`"extend_existing"`|`"new_package"`, the holder's
   call), `validation_data: list[ValidationDataset]` (≥1 required: the CI pipeline copies them into
   its store), advisory `proposed_checks: list[ProposedCheck]` (open-ended `kind` hint, not an enum),
   the signature `arguments: list[ToolArgument]` and `returns: list[ToolReturn]` (≥1 each, ruling 1),
@@ -129,18 +130,18 @@ carried by **reference** (`FigureRef`), never embedded
   list[Dependency]` (earlier links of its chain or committed tools; row RC1), optional
   `replication_tolerance`, auto `id`/`created_at`, plus `request_kind` and `observed_issue`
   carried over from the request. The **committed tests, not the spec, are authoritative**;
-  tolerances are lead-finalised, hence optional. `target_domain`/`disposition` are the lead's
+  tolerances are holder-finalised, hence optional. `target_domain`/`disposition` are the holder's
   stated *intent*: the deterministic gate verifies where the tool actually landed from the diff
   (the touched `*_utils` packages), not from these fields, so a descriptive `target_domain`
-  degrades only the coder brief — it cannot doom the gate ([A12], gate change 2026-07-09). `AnalystReport.status`
-  (`"ok"`|`"failed"`|`"needs_human"`, default `"ok"`) is the §9.6 terminal state so an
-  honest authoring failure is a correct outcome, never a trigger to fabricate.
+  degrades only the coder brief — it cannot doom the gate ([A12], gate change 2026-07-09). An
+  honest authoring failure (`MergeFlowResult.status` `failed`) is a correct outcome, never a trigger
+  to fabricate.
 - The Phase-2 **tool-authoring flow** types (`merge.py`): `GateReport` (the deterministic
   gate's verdict — `layer_a`/`layer_b: list[CheckResult]`, `passed`, `report_hash`),
   `ToolReviewVerdict` (the provider-decorrelated co-lead's code-review verdict —
   `approved`, `issues`, `checks_adequate`, `commit_summary`), and `MergeFlowResult` (what
   `merge_flow.propose_and_pr` returns — `status` ∈ `committed|failed|needs_human`,
-  `branch`, `commit_sha`, `gate_report`, `review`). These make the rework loop legible
+  `branch`, `commit_sha`, `gate_report`, `review`). These make the coder's rework loop legible
   end-to-end through the gate (step 3), provider-decorrelated review (step 4), and the
   `approve_edit` atomic commit (step 6).
 - The **librarian's report** (`literature.py`): `LiteratureReport` (`summary`, `findings`, `gaps`,
@@ -248,8 +249,9 @@ carried by **reference** (`FigureRef`), never embedded
   file.
 - `AnalysisTask(question: str, instructions: str | None = None,
   literature: list[SearchResult] = [],
-  previous_report: AnalystReport | None = None)` — work item sent to analyst
-  workers. `previous_report` carries the prior round's result on rework iterations.
+  previous_report: AnalystReport | None = None)` — the pre-6a analyst task, exported; no production
+  path builds one since step 6a row S (every unit turn answers a minted brief, `TaskBrief`); live
+  cells still construct it.
 - `AnalystReport(FiguredReport)` — `summary: str`, `findings: list[str] = []`,
   `uncertainty: str | None = None`, `status: Literal["succeeded", "failed"]` — plus the inherited
   `cited_figures: list[FigureCitation]` and runtime-resolved `figures: list[FigureRef]` (V-4). The one
@@ -284,10 +286,11 @@ carried by **reference** (`FigureRef`), never embedded
   `requested_by`/`purpose` are runtime metadata and default, because the model
   authors a native tool call, not this envelope. Separate from `AnalystReport`.
 - `ToolCallReview(approved: bool, rationale: str, revised_request:
-  ToolCallRequest | None = None)` — lead review of a proposed tool action.
+  ToolCallRequest | None = None)` — a review of a proposed tool action (exported; no production
+  caller).
 - `ToolResult(tool_name: str, stdout: str, stderr: str, exit_code: int,
   figures: list[FigureRef] = [], elapsed_s: float)` — result of a sandboxed
-  tool execution. Produced by the analyst worker's `SandboxToolProvider` loop, recorded in
+  tool execution. Produced by an executing unit's `SandboxToolProvider`, recorded in
   the run ledger (every seat's session history). Figures are `FigureRef` objects returned by tools.
   `exit_code=127` indicates "tool unavailable".
 - `ValidationDataset(store: str, bucket: str, key: str, version_id: str)` — one record in a data
@@ -323,10 +326,10 @@ carried by **reference** (`FigureRef`), never embedded
   science_context: str, expected_behavior: str, proposed_tool_name: str,
   observed_issue: str | None = None, validation_data: list[ValidationDataset] = [],
   arguments: list[ToolArgument] (≥1), returns: list[ToolReturn] (≥1),
-  notes: str | None = None)` — the worker→lead message (CLAUDE.md §9.3). Carries only what the
-  worker can judge; the lead adds `target_domain`/`disposition`/`proposed_checks` when it
-  finalises a `ToolSpec`. Excluding those open/architectural fields keeps `AnalystReport`'s
-  response schema free of open maps for GPT workers (§7).
+  notes: str | None = None)` — an analyst's `tool_request` brief to its parent (CLAUDE.md §9.8).
+  Carries only what the analyst can judge; the holder adds `target_domain`/`disposition`/
+  `proposed_checks` when it finalises a `ToolSpec`. Excluding those open/architectural fields keeps
+  the brief's schema free of open maps (§7).
 - `ToolSpec(id: str = auto, created_at: datetime = now, science_context: str,
   expected_behavior: str, proposed_tool_name: str, target_domain: str,
   disposition: "extend_existing"|"new_package", validation_data: list[ValidationDataset]
@@ -334,7 +337,7 @@ carried by **reference** (`FigureRef`), never embedded
   returns: list[ToolReturn] (≥1), depends_on: list[Dependency] = [],
   replication_tolerance: float | None = None,
   notes: str | None = None)` — Phase-2 tool-authoring brief (CLAUDE.md §9.3). `disposition`
-  is the proposer/lead's call; `proposed_checks`/tolerances are advisory and lead-finalised
+  is the holder's call; `proposed_checks`/tolerances are advisory and holder-finalised
   (the committed tests are authoritative). `id` auto-generates (`toolspec-<hex>`) when omitted.
   Adds `request_kind: "new_capability"|"fix_existing"` (default `new_capability`) and
   `observed_issue: str | None` (the symptom, for `fix_existing` defect reports — §9.3 L5).
@@ -371,8 +374,6 @@ carried by **reference** (`FigureRef`), never embedded
   — return type of `merge_flow.propose_and_pr`. `committed` ⇔ gate-pass ∧ co-lead review-pass.
   `cause` names a failure outside the coder's work beside `reason`: `start_failed`, the coding
   program did not start (an infrastructure fault costing no submission; step 6 K9 follow-up).
-- `AnalystReport.status: "ok"|"failed"|"needs_human"` (default `"ok"`) — §9.6 terminal
-  state; an honest failure is a correct outcome, never a reason to fabricate.
 - `HumanQuery(id, kind: "clarify_science"|"clarify_code"|"blocked"|"report", message: str,
   asked_by: str, model: str = "", attachments: list[HumanAttachment] = [], reply_dir: Path | None =
   None, created_at)` — a blocked role's raise-to-human
@@ -527,3 +528,4 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-12-01 — Step 6a row S: one `AnalystReport` (no `rework`/`rationale`, status succeeded|failed); `ProbeBrief`, `FollowUpBrief`, `Assignee` and `ReviewerReport.assign_to` removed; `COORDINATOR_BRIEF`/`COORDINATOR_EDITS` and the default topology's coordinating seat; `ToolCallRequest.requested_by` defaults to `analyst`.
 - 2026-12-01 — Step 6a row S (main's ruling S2-8): `COORDINATOR_EDITS` names no model; `config/topology.yaml` names each seat's member. `AnalystReport.status`: a failed report says what was attempted and what blocked it (ruling S2-11).
 - 2026-12-01 — Step 6a row X: `reviewer_only()` launched from code and tested end to end (no schema change).
+- 2026-12-01 — Row 6a D (docs): the lead/worker wording replaced by the holder and the analyst's parent (`AnalystToolRequest`, `ToolSpec`, `FigureCitation`'s child source); the stale `AnalystReport.status` line (`ok`/`needs_human`) removed; `AnalysisTask`, `ToolCallReview` documented as exported without a production caller; `topology.py` is the launch's input.
