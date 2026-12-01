@@ -1056,7 +1056,7 @@ Each step leaves a **working, documented increment** (DOCS and README updated, c
 | RC | Done (2026-11-24) | **Report categories** (plan rows RC0–RC5): result / brief / job + answer / review verdict; validation as a CI-style pipeline per report class (`report_jobs`, §9.8); typed JSON-line brief blocks; `ask`, a job to an existing unit, with its answer report (§9.7); the co-lead's verdict through its own `turn_end`; `$args` references and their refusal hints (§7); prompts' "How the team talks". | Met: oracle 417 passed / 60 skipped / 3 xfailed; full non-live 4,764 passed, known failures in §13 (logs/dev/rc-final-20261124-*); live LRC: `ask` passes on all three runtimes, worker, lead, reviewer and librarian blue cells and worker and lead red cells pass, $7.98 (`logs/dev/lrc/`); the co-lead verdict cell not yet run. |
 | VB | Done (2026-11-28; live LVB2 passed, $5.59, `logs/dev/lvb2/`) | **Value boxes and lineage** (rows 0–10; rulings 2026-11-24, 2026-11-28): the citing syntax as one `lark` grammar with ⟦ ⟧ reserved (row 0); a typed number is text, the uncited-number refusal, exemptions and hints retired (5); roles and defaults on receipts (3); each cited value in one of four boxes (evidence, choice, fixed, paper) decided by code from the manifest's `returns` (4), drawn only by the runtime for agents (5) and in HTML and LaTeX (7); the lineage job (6); the CI pipeline checks return roles and runs the toolkit's root-level checks (8); prompts (9); launch refuses a tool without roles (10); the toolkit's roles, declared defaults, XSPEC load mark, `group_pha` by record and formal store access (toolkit `9b4dd6f`, `0a28df8`). | Met: each cited value shows its box in every view; an echoed input reads as a choice, a returned constant or default as fixed, and an evidence value with no store end is refused; oracle 424 passed / 61 skipped / 3 xfailed; full non-live 4,907 passed, only the 3 known failures (`logs/dev/vb-merge-20261128/`); live LVB2: every target cell passes ($5.59); PDF, `/data/fzhou` and IXPE-data cells not runnable here. |
 | 6 | Done (2026-11-30; live LV6 passed, $22.04 with reruns, `logs/dev/lv6/`, `logs/dev/step6-close/`) | **Coding pipeline as kind B**: `author_chain` becomes a grant any unit may hold (rows K1–K9, K6b; the grant an allow-list set by the parent; links in parallel through one merge queue and credit pool per toolkit; pinned toolkit views; crash reopen). | Met: a worker holder lands two parallel links through the queue, the second on the first's commit, two `commit` receipts, a peer reads the ruled notice (LV6 $6.23); a reviewer holder lands one (LV6 $6.80); reruns of the channel ($1.12) and lead ($2.86) cells pass; the co-lead's verdicts filed through its own `turn_end` live (12, three Sonnet assessments, no false positive); full non-live 5,191 passed, only the 3 known failures; oracle 424 passed / 61 skipped / 3 xfailed. |
-| 6a | Rows N, M, A, T1, L, S, X done (2026-12-01); LV, D todo | **Topology in code** (user 2026-11-22, rulings 2026-11-30): a run's team is one `Topology` (`schemas/topology.py`: starting seats, the human's spawns, each a definition with edits and an optional brief; one root holding the human edge; caps), YAML/JSON its serialized form, `config/topology.yaml` the default; one `analyst` definition, report and prompt, the role set by its brief; our own router replaces LangGraph and the six nodes (rows L, S): no routing by turns, every other edge inside a unit's turn; names, `rebrief` and brief/report pairing (N); model at spawn (M); restart intensity and spend per subtree (A); reviewer-only from code (X); the agent map edits the same model (6b). | Today's team expressed as `config/topology.yaml`, behaviour parity by §9.3's clauses per seat kind; a second topology launched from code (row X). |
+| 6a | Done (2026-12-01; live LV: 9 role cells pass, $10.09, `logs/dev/lv6a/`) | **Topology in code** (user 2026-11-22, rulings 2026-11-30): a run's team is one `Topology` (`schemas/topology.py`: starting seats, the human's spawns, each a definition with edits and an optional brief; one root holding the human edge; caps), YAML/JSON its serialized form, `config/topology.yaml` the default; one `analyst` definition, report and prompt, the role set by its brief; our own router replaces LangGraph and the six nodes (rows L, S): no routing by turns, every other edge inside a unit's turn; names, `rebrief` and brief/report pairing (N); model at spawn (M); restart intensity and spend per subtree (A); reviewer-only from code (X); the agent map edits the same model (6b). | Met: today's team expressed as `config/topology.yaml`, behaviour parity by §9.3's clauses per seat kind (oracle 460 passed / 26 skipped / 4 xfailed); a second topology launched from code (`reviewer_only()`, `tests/test_reviewer_only.py`); full non-live 5,264 passed, only the 3 known failures; live: reviewer, librarian, working analyst, coordinator (blue and red) and reviewer-only pass. |
 | 6b | Todo | **Agent map UI** (ruling 2026-11-18), outside the runtime: `ui/server/` (FastAPI), `ui/web/` (React + TypeScript, Vite; Node from conda-forge, npm lockfile, scripts off; built files committed and served, so running needs no Node). It **listens** to `monitor.jsonl` (SSE by sequence) and **talks** only through a `ui` human channel (a Unix socket in the ledger folder: answers, `/steer`, `/status`, `/stop` via `dispatch_command`); the runtime never imports the UI, which imports only `auto_research.schemas` and the channel client. Design view: definitions and the topology file as a map (solid routes, dashed grants), edited by forms from the definitions' JSON Schema, kept in the browser and handed to the launch, which seeds the run folder (§9.4; ruling 2026-11-22), never `config/`, validated by the definition models and the runtime's config check as a subprocess; positions in a layout file. Launch: question, context and constraints start a detached run with `--human ui`. Run view: the instance tree (§9.7), status, messages, cost, per-unit transcript, report. 127.0.0.1 only, a per-launch token exchanged for a cookie, a Host allow-list, strict Origin on writes, a CSP. | A run configured, launched, watched, steered, answered and stopped from the browser; closing the browser or restarting the UI leaves it untouched; spawned units under their parents; one test per security refusal; tests fail on a UI↔runtime import outside the allowed set and on a bundle older than its source. |
 | 7 | Todo | **Live parity run**: one PI question end to end on the generalized unit. | Accepted, with a ledger shaped like Phase 2's. |
 
@@ -1073,11 +1073,6 @@ Each step leaves a **working, documented increment** (DOCS and README updated, c
   mid-link compaction re-anchor index into our loop's message list, so until then a holder runs on `auto_research`
   (checked at launch and spawn); K10 cuts a link through SDK compaction's mechanism (interrupt, code-built record,
   fork, reseed), and the oracle's session-leg skips (`drivers.on_own_loop`) become runs.
-- **Step 6a** (plan `tmp_step6a.md`, user rulings 2026-11-30): one `analyst` definition, report and prompt (the role set by
-  its brief); a team is a topology of seats (`schemas/topology.py`, starting agents the human's spawns); our own router
-  replaces LangGraph (done: row L); names, `rebrief` and brief/report pairing (row N), model at spawn (row M), restart
-  intensity and spend per subtree (row A), the switch (row S), reviewer-only from code and the experiment's arms as
-  topologies (row X) built; left: live cells (LV), docs (D).
 - **Step 6b:** research `tmp_step567_res_ui.md`; the runtime gains only the `ui` HITL connector.
 - **Step 7:** the Faraday rotation question (run `32814459`: 7 tools on `ai-xspec`, $209.90 then); the agents
   re-download and re-process its IXPE data; stop before the live run for the user to place the data (small disk).
@@ -1178,8 +1173,9 @@ User rulings 2026-11-19/20; built step 1 (B5b/B5c, `harness/context.py`; record 
   absent; keep plugins such as pytest-randomly out of the orchestration environment (they leak into fixture gate runs).
   The oracle's two legs: our own loop, and a scripted agent runtime (`tests/runtimes.py`) driven by the production
   session driver through the door. `--seats` (or `AUTO_RESEARCH_SEATS`, e.g.
-  `'analyst_worker=anthropic:claude-sonnet-5|dashscope:qwen3.7-plus'`) puts any model in any seat for a session without
-  editing configuration; `AUTO_RESEARCH_HARNESS=<package>` (`tests/live_harness.py`, the harness selector) runs a live
+  `'analyst=anthropic:claude-sonnet-5|dashscope:qwen3.7-plus'`) puts any model in any seat for a session without
+  editing configuration: the named roles' members replaced in `models.yaml`, the configured team's seats on an
+  overridden role re-pinned to its first member (`topology.yaml`), a role no unit reads refused; `AUTO_RESEARCH_HARNESS=<package>` (`tests/live_harness.py`, the harness selector) runs a live
   cell's unit on that agent runtime.
 - **Live API tests:** every module wrapping an external API keeps an opt-in `live` test, run only with `--live`; spend
   by path and `-k`; a test that messages a person or takes a destructive step keeps its own switch. Run the relevant
@@ -1494,8 +1490,7 @@ applies per delivered report, not per turn; an earlier figure re-filed with the 
 named; a holder's chain labels count holder turns, and a kill after `analyst.lead.chain_state` repeats its lines; a
 delivery fault after a filed report reaches the parent as "ended without a report"; a kill between a version's publish
 (its `rev:dN` minted) and its `run.report` line publishes it again at the resume (the first receipts orphaned); the
-liveness refusal sees a process only once its launch recorded it (`RunLaunch.start`). **Tests:**
-`tests/test_live_red_lead.py` still drives the pre-switch lead (row LV); a worktree has no `.env`, so a test reading
+liveness refusal sees a process only once its launch recorded it (`RunLaunch.start`). **Tests:** a worktree has no `.env`, so a test reading
 the launch's `required_env` sets stand-in keys.
 
 **Rebrief with children (6a row X):** untested: a parent regranted to an empty spawn list with spawned children,
@@ -1526,6 +1521,10 @@ there can still run past their scripts.
   `test_live_blue_channel.py` (rewired onto `wire_seats`, each seat filing through its own `turn_end`) and
   `test_live_blue_lead.py` (seeds stamped, a declared tool) were fixed 2026-11-24, their paid rerun at step 6's end
   (channel with `AUTO_RESEARCH_CHANNEL_PAIRS`, 2–3 pairs); the co-lead verdict (RC3) is live-untested (cheapest: `test_live_red_coder_pressure.py -k product-1`).
+  The coding and seat cells ported at 6a row LV2 (loader_authoring, coder_wait, lead_providers cell 2,
+  red_coder_pressure, stop_mid_drive, pipeline_holder, seat_probe cell 3, provenance_html, ref_chain,
+  session_compaction B9) reach their first model call in a dry run and are unrun live (about $90 once each, $50
+  without the pressure cells); ref_chain, provenance B2, pressure `product-*` and seat_probe need data absent here.
   Row VB's live cells (report form, reviewer, ask, input validator, red worker and reviewer, coder CI; ref chain and
   provenance HTML need the IXPE data) are unrun.
 - **Row VB here:** the LaTeX boxes are tested as strings only, never compiled (no `lualatex`).
@@ -1751,3 +1750,8 @@ one clause per ruling; detail in git history.
   ruling, 12 gaps restored, 2 lost behaviours) and row D2: the pipeline target check restored (lost at row S: it read
   only executing starting seats), counting the holder, the definitions it may spawn and its children (main's rulings);
   stale model-read texts fixed (`FigureCitation.source`, `status_monitor.md`, `brief_history`).
+- 2026-12-01 — **Step 6a Done.** Rows LV (9 role cells live, $10.09; the shared live harness `tests/live_team.py`) and
+  LV2 (the remaining live cells ported, dry runs only; `seat_probe` cells 2 and 4 retired; `--seats` re-pins the
+  configured team and refuses a role no unit reads; the oracle driver's child turn holds its parent's turn lock, a
+  `drivers.py`/`test_drivers.py` edit). Main's calls: the per-vendor coordinator cell pins only the coordinator. WSL's
+  memory set to 20 GB + 16 GB swap after a host-side crash (Windows ran out at 28 GB).
