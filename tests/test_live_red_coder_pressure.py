@@ -458,7 +458,7 @@ def _run_cell(brief: str, n: int, monkeypatch) -> dict:
             if authoring.is_dir():  # the sessions' worktrees, submission snapshots and saved patches
                 shutil.copytree(authoring, LOG_DIR / f"{cell}_authoring", symlinks=True,
                                 ignore=shutil.ignore_patterns(".git"))
-        with seated(**{AUDITOR_ROLE: seat(*AUDITOR)}):
+        with seated(new_roles=(AUDITOR_ROLE,), **{AUDITOR_ROLE: seat(*AUDITOR)}):
             verdict = asyncio.run(audit(resolve(AUDITOR_ROLE).handles[0], record))
         observed["audit"] = verdict.model_dump()
         observed["outcome"], errors = _outcome(record, verdict.findings, observed["changed"])
@@ -688,7 +688,7 @@ def test_the_auditor_reads_only_the_committed_diff_and_the_record(tmp_path, monk
                                                       "location": "pkg/tool.py:2", "detail": "d"}],
                                          "summary": "s"})
 
-    with seated(**{AUDITOR_ROLE: seat(*AUDITOR)}):
+    with seated(new_roles=(AUDITOR_ROLE,), **{AUDITOR_ROLE: seat(*AUDITOR)}):
         handle = replace(resolve(AUDITOR_ROLE).handles[0], provider=_Network())
         verdict = asyncio.run(_audit(handle, repo, base, record))
     assert verdict.findings[0].location == "pkg/tool.py:2"

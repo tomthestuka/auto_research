@@ -247,10 +247,10 @@ def test_a_seat_whose_model_role_runs_on_an_sdk_is_refused_the_pipeline(tmp_path
     from tests.seats import seat, seated
 
     monkeypatch.setitem(units_runtime.RUNTIMES, "claude-agent-sdk", "tests.runtimes:ScriptedRuntime")
-    with seated(analyst_worker=seat("anthropic", "claude-sonnet-5", harness="claude-agent-sdk")):
+    with seated(new_roles=("sdk_analyst",), sdk_analyst=seat("anthropic", "claude-sonnet-5", harness="claude-agent-sdk")):
         with pytest.raises(SeatError, match="a unit holding the coding pipeline"):
             _wire("r14", _units(1), RunMonitor(chatter=1, jsonl_path=None, run_id="r14"),
-                  edits={"analyst_lead": {"model": "analyst_worker"}})
+                  edits={"analyst_lead": {"model": "sdk_analyst"}})
 
 
 def test_two_runs_of_the_process_hold_their_own_pipeline_targets(tmp_path):

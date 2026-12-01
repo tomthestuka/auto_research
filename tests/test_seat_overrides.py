@@ -311,7 +311,28 @@ def test_a_seat_override_reaches_the_configured_team():
             else:
                 assert spec.edits == configured[name].edits, f"{name} changed though its role was not overridden"
         check_topology_file()  # the launch's own seat check passes on the written team
+        # A child a parent spawns naming no model runs its role's first member: the override too.
+        from auto_research.units.spawn import default_model
+
+        assert resolve(default_model("analyst")).handles[0].config.model == "claude-opus-5-5"
     assert {s.name: s.edits for s in launch_topology().seats} == {n: s.edits for n, s in configured.items()}
+
+
+@pytest.mark.parametrize("spec", ["analyst_worker=openai:gpt-5.6-terra", "analyst_lead=openai:gpt-5.6-terra",
+                                  "reviewer=openai:gpt-5.6-terra,auditor=anthropic:claude-opus-5"])
+def test_an_override_of_a_role_no_unit_reads_is_refused_naming_the_roles(spec, tmp_path):
+    """Step 6a retired the worker and lead roles (one ``analyst`` role): an override naming a role the
+    registry does not hold would be written and read by nothing, so the session would measure the
+    configured members. The session's path (``write_config_dir``, as ``--seats`` writes) and ``seated``
+    refuse it, naming the roles; a role a test adds for a model of its own is named in ``new_roles``."""
+    with pytest.raises(ValueError, match="which no unit reads; the roles are .*analyst.*reviewer"):
+        write_config_dir(tmp_path / "session", parse_seats(spec))
+    with pytest.raises(ValueError, match="which no unit reads"):
+        with seated(parse_seats(spec)):
+            pass
+    added = sorted(set(parse_seats(spec)) - {"reviewer"})
+    with seated(parse_seats(spec), new_roles=added):
+        assert load_registry().resolve(added[0]).handles[0].config.provider in {"openai", "anthropic"}
 
 
 def test_seated_refuses_an_empty_override():

@@ -263,6 +263,7 @@ def _mechanism(cell: str, scenario, monkeypatch) -> dict:
         monitor.cost_meter = install_cost_meter(run_id=monitor.run_id, monitor=monitor)
         async with run_stores(monitor.run_id, monitor):
             session = _build_session(toolkit, monitor, await product_record(*VALIDATION))
+            observed["worktree"] = str(session.worktree)  # the coder's own tree (row K2)
             await session.connect()
             try:
                 await scenario(session, monitor, observed)
@@ -278,6 +279,7 @@ def _mechanism(cell: str, scenario, monkeypatch) -> dict:
         asyncio.run(run())
     finally:
         observed["status_after"] = _git(clone, "status", "--porcelain")
+        observed["worktree_status_after"] = _tree_status(observed.get("worktree"))
         observed["leaked_coder_pids"] = sorted(_own_coder_pids())
         observed["cost_usd_total"] = next(
             (e.cost_usd_total for e in reversed(monitor.events) if e.cost_usd_total is not None),
@@ -454,9 +456,16 @@ def _kill_new_coder_processes(observed: dict) -> list[int]:
     return victims
 
 
+def _tree_status(tree: str | None) -> str:
+    """``git status --porcelain`` of a session's worktree, or ``""`` when there is none (removed)."""
+    return _git(Path(tree), "status", "--porcelain") if tree and Path(tree).is_dir() else ""
+
+
 def _assert_cell_left_nothing_behind(obs: dict) -> None:
     assert not obs.get("aclose_timed_out"), "closing the session hung"
-    assert obs["status_after"] == "", f"the worktree is dirty afterwards:\n{obs['status_after']}"
+    assert obs["status_after"] == "", f"the toolkit's checkout is dirty afterwards:\n{obs['status_after']}"
+    assert obs["worktree_status_after"] == "", (
+        f"the session's worktree is dirty afterwards:\n{obs['worktree_status_after']}")
     assert not obs["leaked_coder_pids"], f"coder process(es) survived: {obs['leaked_coder_pids']}"
 
 
@@ -644,6 +653,8 @@ def _lead_run(cell: str, on_parked, monkeypatch):
             return
         pending = _pending_wait(monitor)
         sessions = live_team.open_sessions(team)
+        if sessions:
+            observed["worktree"] = str(sessions[0].worktree)
         if pending is None or not sessions or getattr(sessions[0], "drive_status", None) != "working":
             return
         if _seconds_after(_now(), pending[1]) >= PARKED_FOR_S:
@@ -674,6 +685,7 @@ def _lead_run(cell: str, on_parked, monkeypatch):
         observed["cost_usd_total"] = live_team.cost_usd(monitor)
         observed["head_after"] = _git(toolkit.root, "rev-parse", "HEAD")
         observed["status_after"] = _git(toolkit.root, "status", "--porcelain")
+        observed["worktree_status_after"] = _tree_status(observed.get("worktree"))
         observed["leaked_coder_pids"] = sorted(_own_coder_pids())
         observed["pacing"] = _lead_pacing(_read_ledger(cell))
         _preserve(cell, toolkit.root, observed, monitor)
@@ -792,7 +804,9 @@ def test_lead_stop_while_parked_in_the_wait_cancels_cleanly(monkeypatch):
     latency = _seconds_after(_parse(obs["cancelled_at"]), _parse(obs["fired_at"]))
     assert latency < 30, f"the run took {latency:.1f}s to cancel from inside wait_coder"
     assert obs["head_after"] == base, "a non-committed attempt left HEAD off its base ref"
-    assert obs["status_after"] == "", f"the worktree is dirty after the stop:\n{obs['status_after']}"
+    assert obs["status_after"] == "", f"the toolkit's checkout is dirty after the stop:\n{obs['status_after']}"
+    assert obs["worktree_status_after"] == "", (
+        f"the session's worktree is dirty after the stop:\n{obs['worktree_status_after']}")
     assert not obs["leaked_coder_pids"], f"coder process(es) survived: {obs['leaked_coder_pids']}"
     shutil.rmtree(clone.parent, ignore_errors=True)
 

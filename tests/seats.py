@@ -1,7 +1,7 @@
 """Put any model in any seat, for the length of one test, without editing the configuration.
 
 **Why this exists.** Every live test that drives a real role resolves its model the way production
-does — ``load_registry().resolve("analyst_lead")`` — so it measures whatever the machine-local
+does — ``load_registry().resolve("analyst")`` — so it measures whatever the machine-local
 configuration happens to name. That is right for a regression test and useless for a *probe*: the
 science sweep runs members no configuration names, and the question "can this model hold this
 seat" cannot be asked by a test whose seats are fixed. The alternative each test reached for
@@ -32,14 +32,14 @@ Two ways in, and they compose:
 ``seated(...)``
     A context manager, for a test that knows which member it wants::
 
-        with seated(analyst_lead=seat("openai", "gpt-5.6-terra")):
-            lead = AnalystAgent(model=load_registry().resolve("analyst_lead").handles[0], ...)
+        with seated(analyst=seat("openai", "gpt-5.6-terra")):
+            analyst = AnalystAgent(model=load_registry().resolve("analyst").handles[0], ...)
 
 ``AUTO_RESEARCH_SEATS`` / ``--seats``
     A whole-session override applied by ``tests/conftest.py``, so **any** existing live test runs
     against any seat assignment with no edit to that test::
 
-        AUTO_RESEARCH_SEATS='analyst_lead=openai:gpt-5.6-terra,reviewer=dashscope:qwen3.8-max' \
+        AUTO_RESEARCH_SEATS='analyst=openai:gpt-5.6-terra,reviewer=dashscope:qwen3.8-max' \
             pytest tests/test_live_figure_vision.py --live -s
 
 Parameters travel with the seat, and by default they are the **sweep's pinned settings** rather
@@ -53,7 +53,7 @@ from __future__ import annotations
 
 import os
 import shutil
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -201,8 +201,8 @@ def parse_seats(spec: str) -> dict[str, list[SeatOverride]]:
 
     Grammar, kept deliberately small::
 
-        analyst_lead=openai:gpt-5.6-terra,reviewer=dashscope:qwen3.8-max
-        analyst_worker=anthropic:claude-sonnet-5|dashscope:qwen3.7-plus
+        analyst=openai:gpt-5.6-terra,reviewer=dashscope:qwen3.8-max
+        analyst=anthropic:claude-sonnet-5|dashscope:qwen3.7-plus
 
     Commas separate roles; ``|`` separates the members of one role, so a two-member group such as
     the analyst-worker pair is expressible. What a member may be sent is its adapter's
@@ -239,14 +239,23 @@ def parse_seats(spec: str) -> dict[str, list[SeatOverride]]:
 
 
 def models_config(
-    overrides: Mapping[str, list[SeatOverride]], source: Mapping[str, Any]
+    overrides: Mapping[str, list[SeatOverride]], source: Mapping[str, Any], *, new_roles: Iterable[str] = ()
 ) -> dict[str, Any]:
     """``source``'s roles with the overridden ones replaced. Every other role is left alone.
 
     Untouched roles are copied rather than dropped because the registry refuses a configuration
     missing any required role, and because a role nobody is probing must stay what production
-    runs.
+    runs. An override naming a role the registry does not hold (``models.registry.REQUIRED_ROLES``) is
+    refused, naming the roles: nothing would read it, so the session would measure the configured
+    members (a retired ``analyst_worker=`` or ``analyst_lead=``, step 6a). ``new_roles``: the roles a
+    test adds for a model of its own (an auditor's seat), named on purpose.
     """
+    from auto_research.models.registry import REQUIRED_ROLES
+
+    unknown = sorted(set(overrides) - set(REQUIRED_ROLES) - set(new_roles))
+    if unknown:
+        raise ValueError(f"seat override names {', '.join(unknown)}, which no unit reads; the roles are "
+                         f"{', '.join(sorted(REQUIRED_ROLES))} (one analyst role since step 6a: analyst=)")
     roles = {name: dict(group) for name, group in (source.get("roles") or {}).items()}
     for role, members in overrides.items():
         roles[role] = {"members": [member.member() for member in members]}
@@ -254,7 +263,8 @@ def models_config(
 
 
 def write_config_dir(
-    destination: Path, overrides: Mapping[str, list[SeatOverride]], *, source: Path | None = None
+    destination: Path, overrides: Mapping[str, list[SeatOverride]], *, source: Path | None = None,
+    new_roles: Iterable[str] = (),
 ) -> Path:
     """Build a configuration directory at ``destination`` with the seats overridden.
 
@@ -276,7 +286,7 @@ def write_config_dir(
     with (origin / "models.yaml").open("r", encoding="utf-8") as stream:
         base = yaml.safe_load(stream) or {}
     with (destination / "models.yaml").open("w", encoding="utf-8") as stream:
-        yaml.safe_dump(models_config(overrides, base), stream, sort_keys=False)
+        yaml.safe_dump(models_config(overrides, base, new_roles=new_roles), stream, sort_keys=False)
     if (origin / TOPOLOGY_FILE).is_file():
         topology = yaml.safe_load((origin / TOPOLOGY_FILE).read_text(encoding="utf-8")) or {}
         with (destination / TOPOLOGY_FILE).open("w", encoding="utf-8") as stream:
@@ -310,11 +320,12 @@ def seated(
     /,
     *,
     config_dir: Path | None = None,
+    new_roles: Iterable[str] = (),
     **kwargs: SeatOverride | list[SeatOverride],
 ) -> Iterator[Path]:
     """Run the block with the named seats overridden, then restore the previous configuration.
 
-    Accepts roles as keyword arguments (``seated(analyst_lead=seat(...))``) or as one mapping, for
+    Accepts roles as keyword arguments (``seated(analyst=seat(...))``) or as one mapping, for
     role names that are not identifiers. Yields the configuration directory in use, so a test can
     read back exactly what it configured — the artifact, not the intention.
     """
@@ -333,7 +344,7 @@ def seated(
     try:
         # Composed with the configuration in force (a session's `--seats`, an enclosing block), so
         # an override replaces only the roles it names.
-        write_config_dir(target, normalised, source=current_config_dir())
+        write_config_dir(target, normalised, source=current_config_dir(), new_roles=new_roles)
         os.environ[CONFIG_DIR_ENV] = str(target)
         yield target
     finally:

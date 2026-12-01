@@ -22,14 +22,15 @@ The marker only selects: a plain run collects and runs exactly the same tests as
 
 **Seats.** Every live test that drives a real role resolves its model the way production does, so
 it measures whatever the machine-local configuration names. ``--seats`` (or ``AUTO_RESEARCH_SEATS``) points the
-whole session at a configuration directory whose ``models.yaml`` names different members, leaving
-every other configured fact byte-identical. No test needs to know::
+whole session at a configuration directory whose ``models.yaml`` names different members (its
+``topology.yaml`` re-pinning the configured team's seats on an overridden role), leaving every other
+configured fact byte-identical. No test needs to know::
 
-    AUTO_RESEARCH_SEATS='analyst_lead=openai:gpt-5.6-terra,reviewer=dashscope:qwen3.8-max' \\
+    AUTO_RESEARCH_SEATS='analyst=openai:gpt-5.6-terra,reviewer=dashscope:qwen3.8-max' \\
         pytest tests/test_live_figure_vision.py --live -s
 
     pytest tests/test_live_read_file.py --live \\
-        --seats 'analyst_worker=anthropic:claude-sonnet-5|dashscope:qwen3.7-plus'
+        --seats 'analyst=anthropic:claude-sonnet-5|dashscope:qwen3.7-plus'
 
 **Absent, the seat override does nothing at all** — no directory is written, and the suite
 resolves the repository's own ``config/`` exactly as before. (The isolation fixtures below always
@@ -73,9 +74,10 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         metavar="ROLE=PROVIDER:MODEL[,...]",
         help=(
             "Override which model sits in which role for this session, e.g. "
-            "'analyst_lead=openai:gpt-5.6-terra,analyst_worker=anthropic:claude-sonnet-5|"
-            "dashscope:qwen3.7-plus'. Members of one role are separated by '|'. Overrides only "
-            "models.yaml; every other configured fact is copied unchanged."
+            "'reviewer=openai:gpt-5.6-terra,analyst=anthropic:claude-sonnet-5|"
+            "dashscope:qwen3.7-plus'. Members of one role are separated by '|'; a role the registry "
+            "does not hold is refused. Overrides models.yaml, and re-pins the configured team's seats "
+            "on an overridden role (topology.yaml); every other configured fact is copied unchanged."
         ),
     )
     parser.addoption("--live", action="store_true", default=False,

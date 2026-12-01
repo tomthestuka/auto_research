@@ -35,6 +35,12 @@ restate, so a family cannot drift from the run path:
   pass.
 - A team cell names no seam-owned field and wires no seat by hand (`test_role_wiring_seams.py`
   `_TEAM_CELLS`); every model-visible path and run id names no cell.
+- A seat override names a role the registry holds (`models.registry.REQUIRED_ROLES`; one `analyst`
+  role since step 6a): any other is refused at once, naming the roles (`models_config`), unless a test
+  adds it for a model of its own (`new_roles`, e.g. the pressure cells' auditor). An `analyst=` override
+  reaches every analyst: the configured team's seats pinned to an `analyst/<member>` (the coordinator)
+  are re-pinned to the override's first member (`topology_config`), and a spawned analyst naming no
+  model runs the role's first member, the override (`units.spawn.default_model`).
 - A coding cell works on a fresh clone of the configured toolkit's authoring branch
   (`live_team.toolkit_run`; `AUTO_RESEARCH_LV6_TOOLKIT_BRANCH`/`_COMMIT` choose another) and the real
   store; the coder works in its session's worktree under the run folder (`<run>/authoring/…`).
@@ -87,4 +93,7 @@ Nothing under `src/` imports `tests`.
   Retired (main's rulings): `test_live_seat_probe` cell 2 (a lead's cycle over handed worker reports
   and attached figures; no coordinator is handed either since 6a; its per-seat question is
   `test_live_lead_providers` cell 2) and cell 4 (the reviewer filing on a handed analysis report; asked
-  by `test_live_blue_reviewer`'s reviewer-only cell with `--seats reviewer=<member>`).
+  by `test_live_blue_reviewer`'s reviewer-only cell with `--seats reviewer=<member>`). A seat override
+  naming a role the registry does not hold (the retired `analyst_worker=`, `analyst_lead=`) is refused,
+  naming the roles (it was written and read by nothing: the session measured the configured members);
+  `new_roles` names a role a test adds on purpose; the examples read `analyst=`.
