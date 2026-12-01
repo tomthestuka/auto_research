@@ -1,4 +1,4 @@
-# `auto_research.graph` — LangGraph orchestration
+# `auto_research.graph` — orchestration
 
 ## Purpose
 Assembles the units into the run's graph (CLAUDE.md §8) and owns the run path: launch
@@ -7,10 +7,31 @@ through `units.wiring.wire_unit`), unit instance identity on the ledger, teardow
 detached runs (`detached.py`).
 
 ## Architecture
-A LangGraph `StateGraph` with six nodes. **The reviewer is the sole I/O** (human 2026-09-25):
+Our own loop over six nodes (`builder.ResearchGraph`, step 6a row L). **The reviewer is the sole I/O** (human 2026-09-25):
 the run starts at it, every team's work returns to it, and it routes the graph with its report's
 `assign_to`. Tool execution is owned by analyst workers inside their `analyze()` ReAct loop via
 persistent per-worker sandboxes — not by graph nodes.
+
+**Why our own loop** (ruled 2026-11-30, `tmp_step6a.md` §1): no framework fits (16 candidates
+surveyed), and LangGraph's limits forced a second resume path beside the ledger (its checkpointer,
+retired at step 5 R2f), two brief transports and two parent rules. The loop does what the
+`StateGraph` did and nothing more: start at `state["resume_at"]` or the reviewer, run a node, fold its
+update into the state through `ResearchState`'s reducers (`position.fold`, the fold a resume's replay
+uses; every accumulated key starts empty, as LangGraph's channels did), go where `route` says, stop at
+`END` (`"__end__"`, LangGraph's value, so the ledger's `run.resume` line reads as before). Each node
+runs in an asyncio task of its own on a copy of the context, as LangGraph ran it, so a context variable
+a node sets (`CURRENT_INSTANCE`, the cost meter) stays its own; a `CancelledError` a node raises while
+nobody cancels the run is that node's failure (`NodeCancelledError`, an `Exception`, as LangGraph turned
+it), so the run path records it as `run.error`, while a cancel of the run (a stop, a delivered failure)
+passes as a cancel. No step limit: the per-team caps bound the work and the human ends the run
+(LangGraph's default, 10,007 node runs, was never reachable). With LangSmith
+tracing on (`LANGCHAIN_TRACING_V2=true`) the run is one `research` chain span (its `run_id` in the
+metadata) and each node a span under it, so the model calls a node makes (`observability.tracing`'s
+`llm_call`) group under their node and run as they did under LangGraph. A task started inside a node
+(a spawned child's turn) inherits that node's span, as under LangGraph; a task started outside the loop
+stays a root trace, as before. The spans carry no state as inputs or outputs (LangGraph's carried the
+state; the ledger holds it). The routing
+itself moves to the topology at row S.
 
 ```
 START ─► review ─assign_to─┬─ librarian ─► literature ─► review   (≤ max_iterations passes/run)
@@ -74,12 +95,12 @@ retired, not backwards compatible). Every node runs between `orch.node.start {st
 `orch.node.end {step, node, update}` (team `orchestration`, level 6; `update` = the dict the node
 returned; a step is one node run, from 0), written by `graph.position.Position.wrap`. A resume folds
 the run's input with every recorded `update` through `ResearchState`'s own reducers
-(`position.replay`) and enters the graph at `state["resume_at"]` (a conditional edge from `START`):
+(`position.replay`) and enters the loop at `state["resume_at"]`:
 the node started and not ended, re-run under its own step, else the node `route` names after the last
 one that ended. Every unit call in a node carries a key built from its step (`review@<step>`,
 `literature@<step>`, the debate's `analysis@<step>/r<w>/<worker>/<phase>` and
 `analysis@<step>/lead/<n>`), so a finished turn returns from its unit's record (`units.unit.keyed_turn`)
-without a model call. The lines name nodes and steps, never LangGraph.
+without a model call. The lines name nodes and steps, never the engine.
 
 ```
  run 1:  review@0 ─► analysis@1 [w0 r0 ✓, w1 r0 ✓, lead/0 ✓ rework, w0 r1 … killed]
@@ -109,8 +130,8 @@ entered at (`resume_at`).
 ## Interfaces / Contracts
 - `build_graph(*, reviewer, io_agent, retrieval=None, workers, lead,
   consensus=None, max_iterations=3, registry=None, monitor=None, run_id=None, receipts=None,
-  report_formats=None, human_handler=None, position=None) -> CompiledStateGraph` —
-  pure constructor, compiled without a checkpointer. `position` (`graph.position.Position`) writes
+  report_formats=None, human_handler=None, position=None) -> ResearchGraph` —
+  pure constructor. `position` (`graph.position.Position`) writes
   the node lines on `monitor` and numbers the steps (default: a fresh one over `monitor`). Every unit
   entry is given its key (`review(..., key=)`, `research(..., key=)`) and the strategy its pass's
   `step=` and `credits=`: the protocols' shape, which every stand-in implements.  `retrieval` defaults to `SqliteRetrievalBackend()`.
@@ -331,16 +352,11 @@ entered at (`resume_at`).
 - Live sandbox verification is opt-in:
   `pytest tests/test_live_sandbox.py --live -s`.
   Writes logs under `logs/dev/step-11/`.
-- LangGraph Studio: run `langgraph dev` from the repo root (requires
-  `langgraph-cli[inmem]`). Server binds to `localhost:2024` on the remote
-  machine. Over SSH, forward the port locally:
-  `ssh -L 2024:localhost:2024 your_server`, then connect Studio from your
-  laptop at `https://smith.langchain.com/studio/?baseUrl=http://localhost:2024`.
-  Alternatively run `langgraph dev --host 0.0.0.0` and use the server's IP.
-  Entry point: `src/auto_research/graph/serve.py:graph`.
+- No graph server: `langgraph dev` (LangGraph Studio) left with LangGraph (row 6a L); nothing replaces it, a run is
+  watched on its ledger (`monitor.jsonl`, `scripts/run_monitor.py`) until the agent map (6b).
 
 ## Dependencies
-- External: `langgraph` (no checkpointer package since step 5 R2f).
+- External: `langsmith` (the optional run and node spans); no orchestration framework (row 6a L).
 - Internal: `auto_research.agents`, `auto_research.units`, `auto_research.consensus`,
   `auto_research.models`, `auto_research.retrieval`, `auto_research.schemas`,
   `auto_research.monitor`, `auto_research.hitl`, `auto_research.sandbox`, `auto_research.store`,
@@ -375,7 +391,8 @@ entered at (`resume_at`).
 - `graph.position`: `NODE_START`/`NODE_END` (`orch.node.start`/`orch.node.end`; `NODE_EVENTS` both,
   `TEAM` = `orchestration`; `RUN_START`/`RUN_FINISH` the run lines a refusal reads); `Position(monitor,
   *, start=None)` (`wrap(name, body)`, `current` the running node's step, `next_step`);
-  `Replay(state, resume_at, step, in_flight)`; `replay(rows, *, initial, state_type, route) -> Replay`;
+  `Replay(state, resume_at, step, in_flight)`; `reducers(state_type)` (each accumulated key: its reducer and empty
+  value) and `fold(state, update, reduced)` (in place; the loop's and the replay's one fold); `replay(rows, *, initial, state_type, route) -> Replay`;
   `resume_refusal(rows, run_id) -> str | None`; `recorded_launch(rows) -> dict | None` (the first
   `run.start`'s data); `launch_mismatch(launched, *, request=None, max_iterations=None,
   report_formats=None) -> str | None`.
@@ -551,8 +568,13 @@ entered at (`resume_at`).
   (step 6 K3; refused when a toolkit's `ci.yaml` changed since); once none holds it, a later run binds
   its own configuration's whole contract, each toolkit's `ci.yaml` read afresh. With none holding it, an invalid block binds nothing; the preflight's contract
   check refuses it.
-- `build_graph(..., human_handler=None)` — constructs and compiles the six-node state graph
+- `build_graph(..., human_handler=None)` — builds the loop over the six nodes
   (`review`, `literature`, `analysis`, `finalize_run`, `compose_report`, `human`).
+- `ResearchGraph(nodes, route, *, run_id)` (builder) — the loop; `await ainvoke(state) -> dict` runs
+  from `state["resume_at"]` or `review` to `END` and returns the final state (a node's exception ends it).
+  `END = "__end__"`. `NodeCancelledError(node)` — a node's own `CancelledError` as its failure.
+  `_span(name, **metadata)` — a LangSmith chain span with tracing on, else a null
+  context.
 - `run_request(request, ...)` — compatibility entry point; delegates to
   `run_research()` and returns the reviewer's last `ReviewerReport`.
 - `review_arguments(state, *, run_id, max_iterations, formats, ledger, human_attended) ->
@@ -567,13 +589,9 @@ entered at (`resume_at`).
   `.markdown()` for grouped monitor output and `.summary()` for the end-of-run digest block
   (renders the recorded `run.summary` event, so a reconnected/replayed run reports exactly what
   the run computed).
-- `_default_graph()` — synchronous; builds the compiled graph with all defaults from
-  config. Called at import time by `serve.py` for LangGraph Studio.
 - `load_orchestration_config` moved to `config_paths` (step 5 W1); this module calls it as
-  `config_paths.load_orchestration_config()` (`RunLaunch.start`, `_default_graph`), so a test patches it
+  `config_paths.load_orchestration_config()` (`RunLaunch.start`), so a test patches it
   there.
-- `serve.py` — LangGraph Studio entry point; exposes `graph = _default_graph()` at
-  module level so `langgraph dev` can import it. Referenced by `langgraph.json`.
 - `DEFAULT_WORKER_COUNT` — default analyst worker count (currently 2).
 
 ## Changelog
@@ -673,3 +691,7 @@ Compacted 2026-11-21 (D1); detail in git history.
   is the name its parent gave it, its briefs are keyed `brief/<n>`, and each report is stamped with the brief it answers.
 - 2026-11-30 — Row 6a M (main's ruling D1): `_seat_members` (the member each seat runs) replaces `_seat_vendors` as what `seat_definitions(members=)` reads; `_seat_vendors` derives the providers from it.
 - 2026-11-30 — Row 6a M (main's ruling): no media check on a seat's member (the sanitiser's); `_seat_members` serves the vendor rules.
+- 2026-12-01 — Row 6a L: LangGraph replaced by our own loop (`ResearchGraph`, ruled 2026-11-30: no framework fits; its
+  limits forced a second resume path), behaviour unchanged (same nodes, routing, caps, node lines, resume); a task per
+  node as before; a node's own `CancelledError` its failure (`NodeCancelledError`, review A1); LangSmith run and node spans; `position.reducers`/`fold` shared with the replay; `serve.py`,
+  `langgraph.json`, `_default_graph` and the `langgraph`/`langgraph-cli` dependencies removed (no Studio entry).

@@ -1,4 +1,4 @@
-"""LangGraph orchestration for the Phase 1 research loop."""
+"""Orchestration of the research loop (our own loop since step 6a row L)."""
 
 from auto_research.graph.builder import IOAgentLike, ReviewerLike, build_graph
 from auto_research.graph.detached import RunDied, run_research_nohup
