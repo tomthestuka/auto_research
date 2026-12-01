@@ -888,6 +888,10 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   paper follows"), text paged; mints and admits nothing; what the model receives is the model-input
   sanitiser's decision, A3); `execute_wait_for_reply(run_control, agent_key,
   arguments, *, outstanding)` (a seat with no coder; `execute_wait_coder` serves the lead's coder).
+- `sent_media` (class attribute of a unit kind, `units.unit.Unit`, row 6a M): the media its tasks carry, which
+  the member it runs on must take: `{"images"}` on `ReviewerAgent`, `AnalystLeadAgent`, `AnalystWorkerAgent`
+  (they are sent figures), none on the librarian (a paper its member cannot read natively goes as the local
+  parse). It belongs to the kind and moves with row S's merge of lead and worker into one analyst class.
 - `ReviewerAgent` — the reviewer as a unit. Method: `review(...)` (see Interfaces); attributes
   `receipts`, `report_dir`, and `admitted_receipts` (what the latest turn admitted, set by `review`
   before its loop; `None` before the first turn).
@@ -1402,3 +1406,4 @@ Rulings in force (detail in the body where it states current behaviour):
   address and receipt source); `REBRIEF_TOOL`, `rebrief_tool_def(max_briefs)` (a child's name and its whole next
   task; declared with `spawn`, `units.spawn.SpawnRight.tool_defs`); `TASK_BRIEF_ID`/`TASK_BRIEF` (`brief_type("brief")`);
   `report_jobs.TASK_BRIEF_CLASS` (`brief`) in `REPORT_CLASSES`, `FITS` and `required_jobs`. Neither tool is strict.
+- 2026-11-30 — Row 6a M: `sent_media = {"images"}` on `ReviewerAgent`, `AnalystLeadAgent`, `AnalystWorkerAgent` (their tasks carry figures, CLAUDE.md §6; the librarian's papers fall back to the local parse, so it binds none); a spawn or a seat edit naming a member that does not take them is refused (`Unit.missing_media`). The media a unit is sent belongs to its kind and moves with row S's merge of lead and worker into one analyst class. `spawn_tool_def(children, author_tools, *, models, defaults)`: the optional `model` (enum of the choices, one line each, and each definition's default).

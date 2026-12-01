@@ -460,6 +460,10 @@ class Unit(AgentRole):
     #: The report classes this role's task adapter files (its report workspace or editor reads
     #: them back); its definition's ``report`` must name one (:meth:`report_problem`).
     report_models: tuple[type, ...] = ()
+    #: The media this kind of unit is sent in its tasks (``images``: figures; ``documents``: papers),
+    #: which the member it runs on must take (CLAUDE.md §6; checked where a seat or a spawn names its
+    #: model, :meth:`media_problem`, row 6a M). It belongs to the kind, so it moves with row S's merge.
+    sent_media: frozenset[str] = frozenset()
     #: The seat's own file (``units.seats.Seat``, CLAUDE.md §9.4), set by its run
     #: (``units.wiring.run_on_seat``): the unit runs from it, and reads it again at each fresh turn.
     seat: Any | None = None
@@ -569,6 +573,16 @@ class Unit(AgentRole):
             return (f"{definition.name}: its report {definition.report!r} is not one the "
                     f"{cls.__name__} files ({names})")
         return None
+
+    @classmethod
+    def missing_media(cls, member: Any) -> tuple[str, ...]:
+        """The media this kind is sent (:attr:`sent_media`) that model member ``member`` (a
+        ``RoleModelConfig``) does not take, by its ``config/model_capabilities.yaml`` entry; ``()``
+        when it takes them all (row 6a M)."""
+        from auto_research.models.capabilities import capability_for
+
+        entry = capability_for(member.provider, member.model)
+        return tuple(medium for medium in sorted(cls.sent_media) if not getattr(entry, medium))
 
     def _default_prompt(self) -> str:
         """The system prompt when none is given: the definition's ``prompt`` file, after the shared

@@ -98,11 +98,29 @@ def seat_definitions(
             lines = [f"{'.'.join(str(p) for p in e['loc']) or '(seat)'}: {e['msg']}" for e in exc.errors()]
             raise SeatError(f"seat {instance}: " + "; ".join(lines)) from exc
         problems = resolve_problems(definition)
+        if not problems and "model" in edit:
+            problems += _media_problems(definition, (classes or {}).get(instance))
         if problems:
             raise SeatError(f"seat {instance}: " + "; ".join(problems))
         seats[instance] = definition
     _launch_problems(seats, classes or {}, vendors or {})
     return seats
+
+
+def _media_problems(definition: UnitDefinition, cls: Any) -> list[str]:
+    """A seat whose edit names its model (row 6a M): the member it runs on (``models.resolve``: a role's
+    first, or the member named) takes the media its kind is sent (``Unit.sent_media``, CLAUDE.md §6)."""
+    from auto_research.models import resolve
+
+    if cls is None or not hasattr(cls, "missing_media"):
+        return []
+    member = resolve(definition.model).handles[0].config
+    missing = cls.missing_media(member)
+    if not missing:
+        return []
+    wanted = " and ".join(missing)
+    return [f"model: {definition.model} runs {member.provider} {member.model}, which does not take {wanted}, "
+            f"and a unit of {definition.name} is sent {wanted}; name a member that takes them"]
 
 
 def _launch_problems(seats: Mapping[str, UnitDefinition], classes: Mapping[str, Any],

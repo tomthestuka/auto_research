@@ -210,7 +210,8 @@ JSONL line is unchanged.
 - `metrics.recorded_metrics(path) -> dict | None`: the last `run.metrics` payload on a ledger.
 - `metrics.render_metrics(metrics) -> str`: the plain-text block (`/status`, the CLI).
 - `python -m auto_research.monitor metrics <ledger> [--receipts DIR] [--json]` (`__main__.py`).
-- `await RunMonitor.open_instance(name, *, definition, parent=None, call=None) -> UnitIdentity`
+- `await RunMonitor.open_instance(name, *, definition, parent=None, call=None, model=None) -> UnitIdentity`
+  (`model`: a spawned unit's model as its seat file names it, recorded on `unit.spawn` when given, row 6a M)
   (`unit.spawn`; opening a name already open records nothing) and `await
   RunMonitor.close_instances(*, reason) -> list[str]` (`unit.end` for each open instance, once).
   Callers: `graph.runtime.open_unit_instances` / `close_unit_instances` / `end_units`.
@@ -303,3 +304,4 @@ Compacted 2026-11-21 (D1); detail in git history.
   too; a child's briefs keyed `brief/<n>`, one `spawn.task` per brief; `spawn.report`, `job.answer` and
   `unit.turn.result` carry `answers {receipt, sha256}`; `report_jobs` holds the `brief` class); a format-4 ledger is
   refused at resume. `instance_id` returns the name for a spawned unit too (its call still required).
+- 2026-11-30 — Row 6a M: `open_instance(model=)`, recorded on `unit.spawn`.

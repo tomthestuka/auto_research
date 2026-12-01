@@ -297,12 +297,13 @@ def team_view(spawner: Any, rows: Sequence[Mapping[str, Any]]) -> str:
 
 
 def review_task(*, caller: str, definition: str, brief: str, grant: Any, view: str, name: str | None = None,
-                notices: Sequence[str] = ()) -> str:
-    """A review's task: the spawn (its caller, the definition to start, the new unit's name, the grant
-    it would hold, the brief), then the re-briefs since the last review (``notices``, row 6a N), then
-    the team as it stands (:func:`team_view`)."""
+                notices: Sequence[str] = (), model: str | None = None) -> str:
+    """A review's task: the spawn (its caller, the definition to start, the new unit's name, the model
+    it would run on (row 6a M), the grant it would hold, the brief), then the re-briefs since the last
+    review (``notices``, row 6a N), then the team as it stands (:func:`team_view`)."""
     head = [f"Spawn by: {caller}", f"Definition to start: {definition}",
             *([f"Name of the new unit: {name}"] if name else []),
+            *([f"Model the new unit would run on: {model}"] if model else []),
             f"Grant the new unit would hold: {_grant_line(grant)}"]
     # The spawn's own brief whole: the overseer judges what goes out (review E3 A3).
     head.append("Brief:\n" + "\n".join(f"    {line}" for line in _shown(brief, cut=False).splitlines()))
@@ -379,7 +380,7 @@ class Overseer:
         return key
 
     async def review(self, caller: str, call: str, *, definition: str, brief: str, grant: Any,
-                     name: str | None = None) -> Review:
+                     name: str | None = None, model: str | None = None) -> Review:
         """Review ``caller``'s spawn by its call ``call`` of ``definition`` on ``brief``, the new unit
         holding ``grant``: its verdict, or the review's
         failure (never an approval). A run incident stops the run (``RunControl.fail``) and is answered
@@ -394,7 +395,8 @@ class Overseer:
             key = self._key(caller, call)
             rows = self._rows()
             task = review_task(caller=caller, definition=definition, brief=brief, grant=grant,
-                               view=team_view(self.spawner, rows), name=name, notices=rebrief_notices(rows))
+                               view=team_view(self.spawner, rows), name=name, notices=rebrief_notices(rows),
+                               model=model)
             receipt = self.unit.mint_brief(task)
             line = {"key": key, "from": caller, "call": call, "definition": definition,
                     "grant": grant.model_dump(mode="json")}
@@ -517,7 +519,9 @@ class Overseer:
         request (reviews run one at a time under the lock, so every such line is this review's), and
         ``compaction_cost_usd``, those of them before the review's turn started (the fork that compacts
         its earlier reviews into the turn's seed, main's ruling C6)."""
-        role = getattr(self.unit.definition, "model", OVERSEER)
+        from auto_research.models import model_role
+
+        role = model_role(getattr(self.unit.definition, "model", OVERSEER))  # a cost line names the role
         total, before, seen, started = 0.0, 0.0, False, False
         for row in self._rows():
             data = row.get("data") or {}

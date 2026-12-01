@@ -213,9 +213,13 @@ def resolve_problems(definition: UnitDefinition, toolkit_names: Callable[[], fro
     def unknown(field: str, name: str, known: Any) -> None:
         problems.append(f"{field}: unknown name {name!r} (known: {', '.join(sorted(known))})")
 
+    from auto_research.models.registry import load_registry, model_role
+
     roles = _model_roles()
-    if definition.model not in roles:
+    if model_role(definition.model) not in roles:
         unknown("model", definition.model, roles)
+    elif (model_problem := load_registry().problem(definition.model)) is not None:
+        problems.append(f"model: {model_problem}")  # a role's member it does not hold (row 6a M)
     if definition.prompt not in UNIT_PROMPTS:
         unknown("prompt", definition.prompt, UNIT_PROMPTS)
     elif not (prompts_dir() / definition.prompt).is_file():

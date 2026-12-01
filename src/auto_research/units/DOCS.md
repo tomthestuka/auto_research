@@ -172,11 +172,16 @@ definition.
   refused (`spawn.refused` rule `name`), naming its holder. The name is the child's instance, its
   receipt source and its folder; `unit.spawn` records it (`instance`) with the spawning call, and a
   resume reads both back (`units.run.spawned_instances` gives `(instance, parent, call)`).
-- **A spawn** (`Spawner.spawn(parent, definition_name, name, brief, *, call, grant)`, from the channel's
-  `spawn(definition, name, brief, grant)` with the call's id): an empty brief is answered; the parent's
+- **A spawn** (`Spawner.spawn(parent, definition_name, name, brief, *, call, grant, model)`, from the channel's
+  `spawn(definition, name, brief, grant, model)` with the call's id): an empty brief is answered; the parent's
   grant naming `definition_name` in its `spawn`, then the name (above), then the template holding the
   grant the call sets (`child_grant(grant)`: the `grant` argument validated as a `Grant`; omitted, the empty grant,
-  CLAUDE.md §9.7 Grants), then a grant that cannot work refused (`grant_problem`: `author_tools` on a report
+  CLAUDE.md §9.7 Grants), then the model the call chose (row 6a M, `Spawner._on_model`: one of
+  `Spawner.model_choices()`, the template's `model` set to it, `<role>/<member>`; omitted, the template's own;
+  refused `rule: model` by `model_problem`: a member not taking the media its kind is sent,
+  `Unit.sent_media`; a runtime that cannot run a unit, `sandbox.coder.harness.member_runtime_problem`; for a
+  child granted `author_tools`, a member off our loop or of a vendor no (coder, co-lead) pair passes against,
+  each answered with the choices that pass), then a grant that cannot work refused (`grant_problem`: `author_tools` on a report
   holding no briefs or naming more than one toolkit, a model member off our loop, no vendor pair passing
   against the child's own member, CLAUDE.md §9.7 Grants), then the brief judged by the `brief` class's
   jobs (`_judge_brief`: `TaskBrief`, both stages at the call; refused `rule: brief`, "spawn was not run:
@@ -186,7 +191,8 @@ definition.
   `unit.seat` how `spawned`), its role class (`agents.roles.UNIT_CLASSES`, the one lookup), its
   parent pointer (`Unit.parent_instance`) and receipt source (`Unit.instance_source`: its name; starting
   units unchanged), `run_on_seat`, `wiring.wire_unit(child, name, context)`, its own spawn right,
-  `unit.spawn` with parent and call (`call_segment` of the call's id); its first brief handed through the
+  `unit.spawn` with parent, call (`call_segment` of the call's id) and `model` (its seat file's, row 6a M; the
+  seat file holds the choice, so a resume runs the child on it); its first brief handed through the
   one transport (`Spawner.brief`, key `brief/1`, below). All of this runs in the child's own task, which
   owns its life: wired over processes of its own (`dataclasses.replace(context,
   processes=UnitProcesses(), sandboxes=[])`; none starts at wiring, each at the child's first turn), then
@@ -1546,7 +1552,7 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
 - `units.run`: `Run` (`teardown_order()`: the run's leaf-to-root order), `Instance`, `SpawnRefused`, `DEFAULT_MAX_AGENTS` (20), `DEFAULT_MAX_DEPTH` (5)
   (step 5; all but the defaults exported from `auto_research.units`).
 - `units.spawn` (step 5 S1): `Spawner(run, context)` (`start`, `async spawn(parent, definition_name, name,
-  brief, *, call, grant=None)`, `children`; R2g: `async restore(rows)`, `async resume_children()`; row 6a
+  brief, *, call, grant=None, model=None)`, `children`, `model_choices()` (row 6a M, read once per run); R2g: `async restore(rows)`, `async resume_children()`; row 6a
   N: `name_holder(name) -> str | None`, `async brief(parent, child, text, *, key, call=None) -> dict`,
   `async rebrief(parent, child, brief, *, call)`), `SpawnRight(spawner, instance, grant)` (`spawn(definition,
   name, brief, *, call, grant)`, `regrant`, `rebrief(child, brief, *, call)`, `tool_defs()`, `mine`,
@@ -1555,6 +1561,14 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   "brief"`, `brief_key(n)` (`brief/<n>`), `spawn_name(raw)`, `NAME_MAX` (40), `RESERVED_NAMES`,
   `REBRIEF_REFUSED` (`rebrief.refused`), `call_segment(call_id)` (a call id as one path segment,
   deterministic). `Spawner`, `SpawnRight` exported from `auto_research.units`.
+  Row 6a M: `choosable_members() -> [(<role>/<member>, RoleModelConfig)]` (every member of the unit-facing
+  roles: those `config/units/` runs on, less `RUN_ONLY_DEFINITIONS`', in `models.yaml`'s order);
+  `ModelChoice(name, member, input_usd, output_usd, images)` with `line()` (the spawn tool's line:
+  "- <role>/<member>: <provider> <model id>, $<in> / $<out> per million input / output tokens, takes images |
+  text only, no images"); `model_choices()` (prices from `observability.costs.token_rates_for`, the meter's
+  table; images from `config/model_capabilities.yaml`); `default_model(definition_name) -> <role>/<member>`;
+  `model_problem(definition, choice, choices) -> str | None`. `SpawnRight.tool_defs` renders the choices and
+  each spawnable definition's default into `spawn`'s optional `model` (`agents.react.spawn_tool_def`).
   Row RC2: `Spawner.units` (every started or wired unit, by instance), `Spawner.jobs`, `async ask(requester,
   to, brief, *, call, peers)`; `AskRight(spawner, instance)` (`ask`, `peers(directory)`, `open`, `waiting`,
   `table`); `Job(id, requester, receiver, task_receipt, status open|answered|failed|stopped, task, sha256)`
@@ -1843,3 +1857,10 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-30 — Residual (main's ruling, temporary until row S): a starting seat's later turn that names no task
   receipt (the librarian's pass on the reviewer's follow-up) is stamped with nothing; row S mints the routed brief
   as a `brief`, so every turn then answers a receipt.
+- 2026-11-30 — Row 6a M (user ruling 5): the parent picks the child's model at spawn. `spawn(..., model)` takes one
+  `<role>/<member>` of the unit-facing roles (`choosable_members`, `ModelChoice`, `model_choices`, `default_model`,
+  `model_problem`, `Spawner._on_model`, `Spawner.model_choices`), refused `rule: model` for a kind's media
+  (`Unit.sent_media`, `Unit.missing_media`), a runtime, or a pipeline holder's runtime or vendor; recorded on the
+  seat file and `unit.spawn` (`model`), the overseer's review task names it. A seat's `model` may name a member
+  (`models.resolve`); `seat_definitions` refuses a seat edit naming a member that does not take its kind's media;
+  `run_on_seat` resolves the member.

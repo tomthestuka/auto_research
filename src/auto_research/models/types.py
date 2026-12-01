@@ -4,7 +4,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from auto_research.schemas import DocumentRef, FigureRef
 
@@ -393,7 +393,9 @@ class RoleModelConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    name: str = Field(min_length=1)
+    name: str = Field(min_length=1, pattern=r"^[^/\s]+$")
+    """The member's name, unique in its role: a seat or a spawn names it as ``<role>/<name>``
+    (``models.registry.resolve``)."""
     provider: ProviderName
     model: str = Field(min_length=1)
     priceMTk: dict[str, float] = Field(default_factory=dict)
@@ -427,6 +429,15 @@ class RoleModelGroup(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     members: list[RoleModelConfig] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _names_unique(self) -> "RoleModelGroup":
+        names = [member.name for member in self.members]
+        twice = sorted({name for name in names if names.count(name) > 1})
+        if twice:
+            raise ValueError(f"member names repeat in the role: {', '.join(twice)}; a seat or a spawn names a "
+                             "member as <role>/<name>, so each name is unique in its role")
+        return self
 
 
 class ModelsConfig(BaseModel):

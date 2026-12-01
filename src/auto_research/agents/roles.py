@@ -550,6 +550,7 @@ class ReviewerAgent(Unit):
     role = "reviewer"
     definition_name = "reviewer"
     report_models = (ReviewerReport,)
+    sent_media = frozenset({"images"})  # its tasks carry figures (CLAUDE.md §6)
     #: What the latest turn admitted to its scope (``reviewer_admitted_receipts``); set by ``review``.
     admitted_receipts: list[str] | None = None
 
@@ -1155,6 +1156,7 @@ class AnalystWorkerAgent(Unit):
     role = "analyst_worker"
     definition_name = "analyst_worker"
     report_models = (AnalystReport,)
+    sent_media = frozenset({"images"})  # its tasks carry figures (CLAUDE.md §6)
 
     def __init__(
         self,
@@ -1665,6 +1667,7 @@ class AnalystLeadAgent(Unit):
     role = "analyst_lead"
     definition_name = "analyst_lead"
     report_models = (AnalystReport,)
+    sent_media = frozenset({"images"})  # its tasks carry figures (CLAUDE.md §6)
     # A3: the lead's report carries its decision, so its surface (its definition's `lead_report`)
     # adds `rework`/`rationale` and the `needs_human` status; its brief to the workers is its
     # `what_to_probe` brief (the report kind's), while the worker's is its `tool_request`.

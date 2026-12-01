@@ -93,8 +93,8 @@ uninstalled configuration rather than silently falling back here.
 
 ## Dictionary-level reference
 - `models.yaml.roles.<role>.members` — non-empty model group.
-- `models.yaml.roles.<role>.members[].name` — stable member name within the
-  group.
+- `models.yaml.roles.<role>.members[].name` — stable member name, unique within the
+  group, with no `/` or space: a seat's `model` or a spawn's names one member as `<role>/<name>` (row 6a M).
 - `models.yaml.roles.<role>.members[].provider` — provider adapter label: `anthropic`,
   `google`, `openai`, `deepseek`, `zai`, or `dashscope`. The last three are served over the
   OpenAI Responses dialect and are refused any role that emits a structured schema, because
@@ -483,3 +483,4 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-11-30 — Every `units/*.yaml` holds `summary:`, one plain line saying what the unit is for (user ruling).
 - 2026-11-30 — Row 6a N: `orchestration.yaml(.example)` `max_briefs: 3`; `report_jobs.brief: [report_written,
   brief_handles]` (a task brief, judged at `spawn` and `rebrief`; both jobs required).
+- 2026-11-30 — Row 6a M: a member's `name` is unique in its role (a seat or a spawn names it as `<role>/<name>`).

@@ -1383,15 +1383,32 @@ def test_launch_refuses_a_paper_reader_on_this_runtime_without_pdftoppm_in_its_j
 
 
 def test_no_paper_reader_on_this_runtime_asks_no_jail(monkeypatch):
-    """A configuration with no unit reading papers on claude-agent-sdk (the worker on it, the
-    librarian on our loop) needs no ``pdftoppm``: the check passes without asking the jail."""
+    """A configuration where no unit may read papers on claude-agent-sdk (no member of a unit-facing
+    role names it: the worker on openai-codex, the librarian on our loop) needs no ``pdftoppm``: the
+    check passes without asking the jail."""
     from auto_research.units.runtimes import claude_agent_sdk as module
     from tests.seats import seat, seated
 
     monkeypatch.setattr(module, "_pager_in_jail", lambda: pytest.fail("the jail was asked"))
-    with seated(analyst_worker=seat("anthropic", "claude-sonnet-5", harness="claude-agent-sdk"),
+    with seated(analyst_worker=seat("openai", "gpt-5.6-terra", harness="openai-codex"),
                 librarian_io=seat("anthropic", "claude-sonnet-5")):
         module.check_pdf_pager()
+
+
+def test_a_member_a_spawn_may_choose_on_this_runtime_asks_the_jail(monkeypatch):
+    """Row 6a M: a parent may run a librarian child on any member of the unit-facing roles, so a worker
+    member on claude-agent-sdk makes a paper reader on this runtime possible: the check asks the jail
+    and names the paper reader."""
+    from auto_research.units.runtimes import claude_agent_sdk as module
+    from tests.seats import seat, seated
+
+    asked: list = []
+    monkeypatch.setattr(module, "_pager_in_jail", lambda: asked.append(1) or False)
+    with seated(analyst_worker=seat("anthropic", "claude-sonnet-5", harness="claude-agent-sdk"),
+                librarian_io=seat("anthropic", "claude-sonnet-5")):
+        with pytest.raises(RuntimeError, match="install poppler-utils") as refused:
+            module.check_pdf_pager()
+    assert asked == [1] and "librarian_io" in str(refused.value)
 
 
 def test_the_check_is_registered_with_the_launch():
