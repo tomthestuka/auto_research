@@ -46,7 +46,7 @@ def _outcomes(pattern: str, parent: str = "p") -> list[dict]:
     ("FF", False), ("FFS", False), ("FFF", True), ("SFSFF", True),
     # The window slides: three failures, the oldest outside the last five.
     ("FSSSFF", False), ("FSSSFFF", True),
-    # A brief no turn ran is outside the window; a filed delivery that faulted counted filed.
+    # A brief no turn ran is outside the window.
     ("FFNNN", False), ("FFNNNF", True),
 ])
 def test_the_window_counts_failures_among_a_parents_last_child_turns(pattern, refused):
@@ -378,3 +378,35 @@ def test_a_brief_no_turn_ran_is_not_counted(tmp_path, monkeypatch):
     assert [(r["data"]["instance"], r["data"]["turn"]) for r in later if r["event"] == "spawn.report"] == [
         ("bravo", "not_run"), ("charlie", "filed")]
     assert not _refusals(later)
+
+
+@pytest.mark.slow
+def test_a_rebrief_past_the_restart_intensity_is_refused_on_its_own_line(tmp_path, monkeypatch):
+    """One failure is enough (``{failures: 1, window: 1}``): the parent's re-brief of the child that failed
+    is refused, rule ``restart_intensity`` on ``rebrief.refused``, and the human told by notify."""
+    from tests.invariants.drivers import CLAIM
+    from tests.invariants.test_drivers import _bad_request
+    from tests.test_spawn import _human_report, _ledger, _research_run
+    from tests.test_spawn_resume import _launch
+
+    reviewer_net, child_net, _product, run_id = _research_run(
+        tmp_path, monkeypatch, config={"restart_intensity": {"failures": 1, "window": 1}})
+    human = _Human()
+    answers: list[str] = []
+    reviewer_net.load([_spawn("alpha"), ("wait_for_reply", {"timeout_s": 120}),
+                       ("rebrief", {"child": "alpha", "brief": "brief-alpha: count them again."}),
+                       _seen(answers, ("write_report", {"content": _human_report(CLAIM)})),
+                       ("turn_end", {"summary": "filed"})])
+    child_net.load([_bad_request()])
+    result = asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path, human, resume=False), timeout=300))
+
+    assert result.verdict.assign_to == "human" and not reviewer_net.errors and not child_net.script
+    rows = _ledger(tmp_path)
+    assert ("rebrief was refused: restart_intensity: 1 of your last 1 child turns ended without a report "
+            "(alpha brief/1)") in answers[-1]
+    (refused,) = _refusals(rows, "rebrief.refused")
+    assert (refused["instance"], refused["told"], refused["delivered"]) == ("alpha", "human", True)
+    assert [t["data"]["key"] for t in rows if t["event"] == "spawn.task"] == ["brief/1"]
+    assert human.restart() == [
+        "reviewer's rebrief was refused because 1 of its last 1 child turns ended without a report (alpha brief/1). "
+        "reviewer was told to file what it has or ask you; /steer reviewer <text> gives it direction."]

@@ -656,6 +656,9 @@ class Spawner:
                 if self.closed:
                     raise SpawnRefused("stopping", "the run is ending, so no unit is started")
                 name = self._free_name(name)  # another spawn may have taken it meanwhile
+            # Again after the awaits above (the brief's jobs, the overseer's review): a child's failure
+            # delivered meanwhile counts (review 6a A F5).
+            self._restart_check(parent)
             self.run.spawn(parent, definition, call=segment, name=name)
         except SpawnRefused as exc:
             alert = await self._alert(parent, "spawn", exc)
@@ -1125,7 +1128,7 @@ class Spawner:
             self.child_turns.setdefault(child.parent, []).append(
                 ChildTurn(child=child.instance, key=key, failed=turn == TURN_FAILED))
         control = self.context.run_control
-        briefs =dict(getattr(child.unit, "filed_briefs", None) or {}) if report is not None else {}
+        briefs = dict(getattr(child.unit, "filed_briefs", None) or {}) if report is not None else {}
         if control is not None:
             # The briefs' puts and the report's put stay adjacent, nothing awaited between them: the
             # parent's next drain shows them in one batch, and a kill between them is covered by the
