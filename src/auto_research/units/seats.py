@@ -1,16 +1,17 @@
 """One config file per seat (CLAUDE.md §9.4, ruling 2026-11-22).
 
-A definition in ``config/units/`` is a frozen template. Each seat of a run (a unit instance:
-``reviewer``, ``librarian_io``, ``analyst_lead``, ``analyst_worker_<n>``) runs from its own file,
+A definition in ``config/units/`` is a frozen template. Each seat of a run (a unit instance: a
+starting seat by its topology name, a spawned unit by the name its parent gave it) runs from its own file,
 ``<DATA_DIR>/runs/<run_id>/seats/<instance>.yaml``: its definition with the launch's per-seat edits
-(the topology a launch is given: ``run_research(seats=...)``, later the agent map's), validated by
+(the topology a launch is given: ``run_research(topology=...)``, later the agent map's), validated by
 ``schemas.unit.UnitDefinition`` and resolved like a definition (``units.definitions.resolve_problems``).
 
 :func:`seat_definitions` applies the edits and refuses, naming the seat and the field, what the
 launch's checks of the templates would refuse (an unknown seat or field, a value that does not validate
 or resolve, an executing seat naming other than one toolkit, a reach holding this repository or another
 toolkit, a model role on a runtime the seat cannot run on, a coding pipeline grant whose target no
-executing seat runs or whose vendors no (coder, co-lead) pair passes); :func:`seed` writes the files and the run's seat record (:func:`record_path`, beside the
+unit the holder runs, may spawn or has as a starting child runs, or whose vendors no (coder, co-lead)
+pair passes); :func:`seed` writes the files and the run's seat record (:func:`record_path`, beside the
 checkpoint, out of every unit's reach); :func:`add_seat` writes a spawned unit's (step 5); :func:`topology_definitions` checks a
 ``schemas.topology.Topology``'s starting seats against the templates and the run's configuration
 (row 6a T1);
@@ -37,7 +38,7 @@ from pydantic import ValidationError
 from auto_research.schemas.topology import Topology
 from auto_research.schemas.unit import UnitDefinition
 from auto_research.units.definitions import (RUN_ONLY_DEFINITIONS, DefinitionError, load_definitions,
-                                             resolve_problems, units_dir)
+                                             pipeline_target_problem, resolve_problems, units_dir)
 
 #: The ledger event mirroring a seat file's hash (the run's seat record holds it: :func:`record_path`).
 SEAT_EVENT = "unit.seat"
@@ -70,6 +71,7 @@ def seat_definitions(
     *,
     classes: Mapping[str, Any] | None = None,
     members: Mapping[str, Any] | None = None,
+    children: Mapping[str, Any] | None = None,
 ) -> dict[str, UnitDefinition]:
     """Each seat's definition: its template (``templates``, instance -> definition) with its edits
     (``edits``, instance -> field -> value) applied and the whole validated again. Raises
@@ -78,7 +80,9 @@ def seat_definitions(
     the launch checks of the templates refuse (:func:`_launch_problems`); ``classes``: each seat's
     role class, whose ``report_problem`` refuses a report it cannot file; ``members``: the model member
     each seat runs (``graph.runtime._seat_members``; default its model's first, ``models.resolve``),
-    whose vendor a seat holding a coding pipeline grant is checked against."""
+    whose vendor a seat holding a coding pipeline grant is checked against; ``children``: each seat's
+    starting children by instance (the topology's parent pointers), whose toolkits a holder's target may
+    be (``units.definitions.pipeline_target_problem``)."""
     edits = edits or {}
     unknown = sorted(set(edits) - set(templates))
     if unknown:
@@ -105,7 +109,7 @@ def seat_definitions(
         if problems:
             raise SeatError(f"seat {instance}: " + "; ".join(problems))
         seats[instance] = definition
-    _launch_problems(seats, classes or {}, members or {})
+    _launch_problems(seats, classes or {}, members or {}, children or {})
     return seats
 
 
@@ -147,8 +151,12 @@ def topology_definitions(
             raise SeatError(f"seat {seat.name}: definition: name one of {', '.join(team)}; "
                             f"{seat.definition} is not a team definition of {units_dir()}")
     templates = {seat.name: known[seat.definition] for seat in topology.seats}
+    children: dict[str, list[str]] = {}
+    for seat in topology.seats:
+        if seat.parent is not None:
+            children.setdefault(seat.parent, []).append(seat.name)
     seats = seat_definitions(templates, {seat.name: seat.edits for seat in topology.seats if seat.edits},
-                             classes=classes, members=members)
+                             classes=classes, members=members, children=children)
     held_by: dict[str, str] = {}  # receipt source -> the seat minting under it (a seat without one: its name)
     for name, definition in seats.items():
         source = definition.source or name
@@ -168,15 +176,16 @@ def topology_definitions(
 
 
 def _launch_problems(seats: Mapping[str, UnitDefinition], classes: Mapping[str, Any],
-                     members: Mapping[str, Any]) -> None:
+                     members: Mapping[str, Any], children: Mapping[str, Any]) -> None:
     """The launch's checks of the templates, run over the seats (a seat's edit must pass what its
     template passed): ``toolkit_contract.unit_toolkit`` for an executing seat (preflight
     ``toolkit_grants``'s per-unit check; every declared toolkit's checkout is that item's), the reach
     checks (``units.reach``), the runtimes the seats' model roles name
     (``sandbox.coder.harness.check_unit_runtimes``), a report each seat's role class files
-    (``report_problem``), and for each seat holding a coding pipeline grant (any seat, row K6): when
-    the run has executing seats, a target one of them runs (a tool it commits serves the units on its
-    toolkit), and a (coder, co-lead) pair passing the three vendor rules against the seat's own
+    (``report_problem``), and for each seat holding a coding pipeline grant (any seat, row K6): a
+    target the seat runs, a definition its grant may spawn runs (its template) or one of its starting
+    children (``children``) runs, since a tool it commits serves only the units on its toolkit
+    (``units.definitions.pipeline_target_problem``, row 6a D2), and a (coder, co-lead) pair passing the three vendor rules against the seat's own
     member (``sandbox.review.select_pipeline_pair``; ``members``). Raises :class:`SeatError`."""
     from auto_research.models import resolve
     from auto_research.sandbox.coder.harness import check_unit_runtimes
@@ -185,7 +194,7 @@ def _launch_problems(seats: Mapping[str, UnitDefinition], classes: Mapping[str, 
     from auto_research.units.reach import check_reach_excludes_other_toolkits, check_reach_excludes_repo
 
     problems: list[str] = []
-    executing = [d for d in seats.values() if d.execution]
+    templates: dict[str, UnitDefinition] = {}
     for instance, definition in seats.items():
         cls = classes.get(instance)
         if cls is not None and (problem := cls.report_problem(definition)):
@@ -199,11 +208,11 @@ def _launch_problems(seats: Mapping[str, UnitDefinition], classes: Mapping[str, 
         target = definition.author_toolkit
         if target is None:
             continue
-        # With no executing seat (no worker unit: none, or duck-typed stand-ins with no seat file) no
-        # unit calls a toolkit tool, so no target is checked against one; with some, one runs it.
-        if executing and not any(target in d.toolkits for d in executing):
-            problems.append(f"seat {instance}: grant.author_tools names {target}, which no executing seat runs "
-                            "(its tools serve the units on its toolkit); name a toolkit a worker seat runs")
+        if not templates:
+            templates.update(load_definitions())  # what a spawn instantiates, read once
+        mine = [seats[child] for child in children.get(instance, ()) if child in seats]
+        if (problem := pipeline_target_problem(definition, children=mine, templates=templates)) is not None:
+            problems.append(f"seat {instance}: {problem}")
         try:
             select_pipeline_pair(getattr(member, "provider", None) or holder_provider(definition), holder=instance)
         except PipelineVendorRefused as exc:

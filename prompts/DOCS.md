@@ -91,7 +91,8 @@ Runtime prompt files:
 - `status_monitor.md` — the light role that answers the HITL `/status` command over the run's own
   event log (loaded by `hitl/commands.py::make_status_answer`). A **reporter, not a participant**:
   it describes what the ledger shows, grounds every number in an event it read, and says when the
-  log is silent rather than guessing.
+  log is silent rather than guessing. It filters by event prefix (`analyst.`, `spawn.`, `route.`) and by
+  a unit's instance name (`actor`, a spawned unit's being the name its parent gave it).
 - `coder.md` — the Phase-2 tool author's system prompt (loaded by `merge_flow` and passed
   to the Claude Agent SDK; the toolkit's checkout and its template package are named in the
   seeded context, `merge_flow._build_structure_context`, so the prompt names neither): the three
@@ -255,3 +256,5 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-12-01 — Step 6a row X review F5: `reviewer.md`'s two rebrief sentences in `rebrief` spans (a reviewer without
   children or a spawn list reads neither).
 - 2026-12-01 — Row 6a D (docs): `UNIT_ROLES` named as `reviewer`, `librarian_io`, `analyst`; the coder's `lead` address explained.
+- 2026-12-01 — Row 6a D2: `status_monitor.md` speaks of spawns and turns, the root's `route.*` lines and a unit's instance name (no graph node, no `analyst_lead.` prefix, no "two workers").
+- 2026-12-01 — Row 6a D2 review F3: `status_monitor.md`'s prefixes said precisely (`spawn.` the briefs and reports, `unit.spawn` a unit's start, `route.` the line opening each of the root's turns, `reviewer.` the reviewer's).

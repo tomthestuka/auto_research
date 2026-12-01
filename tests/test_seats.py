@@ -371,16 +371,19 @@ def test_the_topology_check_refuses_a_report_the_seats_role_cannot_file(tmp_path
     assert not list(seats_dir("q1").glob("*.yaml"))
 
 
-def test_a_pipeline_target_no_executing_seat_runs_is_refused(tmp_path, two_toolkits):
-    """Re-review Q2: the lead authoring into a toolkit no worker runs would commit tools no seat calls."""
+def test_a_pipeline_target_no_unit_the_holder_reaches_runs_is_refused(tmp_path, two_toolkits):
+    """Re-review Q2, restored at step 6a row D2: the coordinator authoring into a toolkit that neither it,
+    the analyst template it spawns nor its starting children run would commit tools no unit calls."""
     from tests.test_toolkits_per_unit import BETA
 
-    with pytest.raises(SeatError, match=f"grant.author_tools names {BETA}, which no executing seat runs"):
+    refused = f"seat analyst_lead: grant.author_tools: no unit could call a tool committed to {BETA}"
+    with pytest.raises(SeatError, match=refused):
         _topology("q2", {"analyst_lead": _authors(BETA)}, _units(2))
     _topology("q2", {"analyst_lead": _authors(BETA), "analyst_worker_1": {"toolkits": [BETA]}},
-              _units(2))  # a worker on it: accepted
+              _units(2))  # a starting child of the coordinator on it: accepted
     no_workers = {n: u for n, u in _units(1).items() if not n.startswith("analyst_worker")}
-    _topology("q2", {"analyst_lead": _authors(BETA)}, no_workers)  # no worker can ask: accepted
+    with pytest.raises(SeatError, match=refused):  # no starting child, and the analyst template runs another
+        _topology("q2", {"analyst_lead": _authors(BETA)}, no_workers)
 
 
 class _OnToolkit:

@@ -291,6 +291,45 @@ def pipeline_grant_problem(definition: UnitDefinition) -> str | None:
             "tool briefs are briefs of its holder's turn; grant it to a unit whose report files briefs")
 
 
+def pipeline_target_problem(definition: UnitDefinition, *, children: Any = (),
+                            templates: Mapping[str, UnitDefinition] | None = None) -> str | None:
+    """Why ``definition``'s coding pipeline target serves no unit, or ``None`` (CLAUDE.md §9.5, restored at
+    step 6a row D2): a tool it commits is called only by units running its toolkit, so the target is a
+    toolkit the holder runs itself, one a definition its grant may spawn names in its ``toolkits`` (that
+    definition's template, ``templates``, default :func:`load_definitions`: a spawn instantiates the
+    template, changing only its grant and model), or one a child of the holder runs (``children``: those
+    units' definitions as their seats hold them, edits included: its starting children at launch, its
+    live children at a regrant). The refusal says what each of them runs and which definitions run the
+    target, so the unit setting the grant can choose."""
+    target = definition.author_toolkit
+    if target is None:
+        return None
+    children = list(children)
+    reached = set(definition.toolkits)
+    reached.update(toolkit for child in children for toolkit in child.toolkits)
+    if target in reached:
+        return None
+    if templates is None:
+        templates = load_definitions()
+    spawned = [name for name in (definition.grant.spawn if definition.grant is not None else ()) if name in templates]
+    by_spawn = {toolkit for name in spawned for toolkit in templates[name].toolkits}
+    if target in by_spawn:
+        return None
+
+    def runs(toolkits: Any) -> str:
+        return ", ".join(sorted(set(toolkits))) or "no toolkit"
+
+    seen = [f"the unit holding the grant runs {runs(definition.toolkits)}",
+            f"the definitions its grant may spawn ({', '.join(spawned) or 'none'}) run {runs(by_spawn)}"]
+    if children:
+        seen.append(f"its children run {runs(t for child in children for t in child.toolkits)}")
+    runners = sorted(name for name, d in templates.items() if target in d.toolkits and name not in RUN_ONLY_DEFINITIONS)
+    instead = (f"add to its grant.spawn a definition that runs {target} ({', '.join(runners)})" if runners else
+               f"no definition of this run runs {target}, so name a toolkit one of them runs")
+    return (f"grant.author_tools: no unit could call a tool committed to {target}: {'; '.join(seen)}; "
+            f"{instead}")
+
+
 def _load(path: Path, toolkit_names: Callable[[], frozenset[str]]) -> UnitDefinition:
     path = Path(path)
     try:
@@ -431,6 +470,7 @@ __all__ = [
     "load_definition",
     "load_definitions",
     "pipeline_grant_problem",
+    "pipeline_target_problem",
     "resolve_problems",
     "units_dir",
 ]

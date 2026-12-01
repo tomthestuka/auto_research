@@ -5,7 +5,7 @@ report files briefs, not only the lead's; a spawned child holds the grant its pa
 parent's own.
 
 Quick: the launch's seat checks (``units.seats.seat_definitions``, as ``graph.runtime`` runs them):
-a grant on any seat whose report files briefs, refused where its target no executing seat runs,
+a grant on any seat whose report files briefs, refused where neither the seat, a definition it spawns nor its starting children run its target,
 where no (coder, co-lead) pair passes the three vendor rules against the seat's own member, and on a
 report that holds no briefs (the librarian's); the preflight item over every template; the vendor
 pair a holder's chain opens with (``sandbox.review.select_pipeline_pair``), each rule refused with
@@ -157,7 +157,7 @@ def _authors(*toolkits) -> dict:
     return {"grant": {"spawn": list(SPAWN), "author_tools": list(toolkits)}}
 
 
-def _seats(edits, *, vendors=None, workers: int = 1):
+def _seats(edits, *, vendors=None, workers: int = 1, children=None):
     from auto_research.agents.roles import AnalystAgent, LibrarianIOAgent, ReviewerAgent
     from types import SimpleNamespace
 
@@ -175,7 +175,7 @@ def _seats(edits, *, vendors=None, workers: int = 1):
                for name, t in templates.items()}
     # A seat given only a vendor: a stand-in member of that provider (no model id, so no media to judge).
     members.update({name: SimpleNamespace(provider=provider) for name, provider in (vendors or {}).items()})
-    return seat_definitions(templates, edits, classes=classes, members=members)
+    return seat_definitions(templates, edits, classes=classes, members=members, children=children)
 
 
 def test_no_template_grants_authoring_and_the_coordinators_seat_does():
@@ -222,14 +222,21 @@ def test_a_holder_seat_on_the_coders_vendor_is_refused_naming_its_member(tmp_pat
         _seats({"analyst_worker_0": _authors("research_toolkit")}, vendors={"analyst_worker_0": "deepseek"})
 
 
-def test_a_holders_target_no_executing_seat_runs_is_refused_per_holder(tmp_path, monkeypatch, two_toolkits):
+def test_a_holders_target_is_run_by_a_unit_it_starts_with_per_holder(tmp_path, monkeypatch, two_toolkits):
+    """Restored at step 6a row D2: a holder's target counts only the toolkits of the holder, the templates
+    its grant spawns and its own starting children; another holder's child running it does not count."""
     from auto_research.units.seats import SeatError
     from tests.test_toolkits_per_unit import BETA
 
-    with pytest.raises(SeatError, match=f"seat reviewer: grant.author_tools names {BETA}, which no executing seat runs"):
+    refused = f"seat reviewer: grant.author_tools: no unit could call a tool committed to {BETA}"
+    with pytest.raises(SeatError, match=refused):
         _seats({"reviewer": _authors(BETA)}, workers=2)
-    # Two holders on two toolkits, each run by a worker: one pipeline per holder, accepted.
-    seats = _seats({"reviewer": _authors(BETA), "analyst_worker_1": {"toolkits": [BETA]}}, workers=2)
+    on_beta = {"reviewer": _authors(BETA), "analyst_worker_1": {"toolkits": [BETA]}}
+    with pytest.raises(SeatError, match=refused):  # a seat on it that is not the reviewer's child
+        _seats(on_beta, workers=2)
+    # Two holders on two toolkits, each reaching a child on its target: one pipeline per holder, accepted.
+    seats = _seats(on_beta, workers=2, children={"reviewer": ["analyst_worker_1"],
+                                                 "analyst_lead": ["analyst_worker_0"]})
     assert seats["reviewer"].author_toolkit == BETA and seats["analyst_lead"].author_toolkit != BETA
 
 

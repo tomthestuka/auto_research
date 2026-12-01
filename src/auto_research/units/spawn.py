@@ -445,19 +445,23 @@ def child_grant(requested: Any) -> Any:
         raise SpawnRefused("grant", fields) from exc
 
 
-def grant_problem(definition: Any) -> str | None:
+def grant_problem(definition: Any, *, children: Any = ()) -> str | None:
     """Why ``definition``'s grant cannot work for a unit of it, or ``None`` (CLAUDE.md §9.7 Grants, row K6): its
     ``author_tools`` need a report filing briefs and at most one toolkit
-    (``units.definitions.pipeline_grant_problem``), a model member on our loop (the pipeline's own
-    rule, ``sandbox.coder.harness.pipeline_runtime_problem``) and a (coder, co-lead) pair passing the
-    three vendor rules against that member (``sandbox.review.select_pipeline_pair``)."""
+    (``units.definitions.pipeline_grant_problem``), a target the unit, a definition its grant may spawn or
+    one of its ``children`` runs (``units.definitions.pipeline_target_problem``, row 6a D2: checked at a
+    spawn, which has none yet, and at a regrant with the grant applied and the child's live children,
+    :meth:`Spawner.children_of`), a model member on our loop (the pipeline's own rule,
+    ``sandbox.coder.harness.pipeline_runtime_problem``) and a (coder, co-lead) pair passing the three
+    vendor rules against that member (``sandbox.review.select_pipeline_pair``)."""
     from auto_research.sandbox.coder.harness import pipeline_runtime_problem
     from auto_research.sandbox.review import PipelineVendorRefused, holder_provider, select_pipeline_pair
-    from auto_research.units.definitions import pipeline_grant_problem
+    from auto_research.units.definitions import pipeline_grant_problem, pipeline_target_problem
 
     if definition.author_toolkit is None:
         return None
-    problem = pipeline_grant_problem(definition) or pipeline_runtime_problem(definition)
+    problem = (pipeline_grant_problem(definition) or pipeline_target_problem(definition, children=children)
+               or pipeline_runtime_problem(definition))
     if problem is not None:
         return problem
     try:
@@ -676,6 +680,21 @@ class Spawner:
         """``unit`` may be asked a job and may ask one (row RC2)."""
         self.units[instance] = unit
         unit.ask_right = AskRight(self, instance)
+
+    def children_of(self, instance: str) -> list[Any]:
+        """The definitions of ``instance``'s live children (every child under it, a starting seat included,
+        but one that failed or stopped), each as its seat file holds it (its edits included; the run's
+        table when no seat is wired): what a regrant's pipeline target check counts (row 6a D2)."""
+        found = []
+        for held in self.children.values():
+            if held.parent != instance or held.status in ("failed", "stopped"):
+                continue
+            seat = getattr(getattr(held, "unit", None), "seat", None)
+            record = self.run.instances.get(held.instance)
+            definition = getattr(seat, "definition", None) or getattr(record, "definition", None)
+            if definition is not None:
+                found.append(definition)
+        return found
 
     def has_children(self, instance: str) -> bool:
         """Whether any instance of the run's table has ``instance`` as its parent (a starting seat under
@@ -900,7 +919,7 @@ class Spawner:
                 # A wider spawn list would let the child spawn in the parent's stead (main's ruling D2);
                 # a narrowing stays open.
                 self._restart_check(parent)
-            problem = grant_problem(definition)
+            problem = grant_problem(definition, children=self.children_of(child))
             if problem is not None:
                 raise SpawnRefused("grant", problem)
             record = self.run.regrant(parent, child, definition)  # checked; recorded at the turn start
