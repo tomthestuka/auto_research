@@ -115,7 +115,7 @@ def test_each_node_writes_its_step_and_update_and_the_replay_folds_them_through_
     assert ends[1]["data"]["update"]["lit_iterations"] == 1
 
     replayed = _replay(path)
-    from langgraph.graph import END
+    from auto_research.graph.builder import END
 
     assert replayed.resume_at == END and replayed.step == 7 and not replayed.in_flight
     state = replayed.state

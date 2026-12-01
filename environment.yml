@@ -14,7 +14,6 @@ dependencies:
   - openai>=1.50
   - google-genai>=0.3
   # orchestration + observability
-  - langgraph>=0.2
   - langsmith>=0.1.130
   - litellm>=1.93   # community per-model price map (incl. cache/reasoning tokens); used for cost only, lazy-imported
   # literature sources
@@ -46,10 +45,9 @@ dependencies:
   - pytest>=8
   - pytest-xdist>=3.8    # parallel runs: `pytest tests -m "not live" -n 4` (step 4a)
   - moto>=5.2            # fast S3/IAM client tests (no enforcement: versitygw is the oracle)
-  # langgraph-cli and openai-codex are not on conda-forge.
+  # openai-codex is not on conda-forge.
   - pip:
       - -e .
-      - langgraph-cli[inmem]
       # On conda-forge too, but as a noarch build without the bundled, version-matched CLI the
       # PyPI wheel carries (units/runtimes/claude_agent_sdk.py, sandbox/coder/claude_sdk.py run it).
       - claude-agent-sdk==0.2.187

@@ -1129,41 +1129,6 @@ async def end_run(
     await _close_connector(human_handler, monitor)
 
 
-def _default_graph():
-    """Build the compiled graph with all defaults from config.
-
-    Synchronous; called at module import time by serve.py for LangGraph Studio.
-    Reads config/orchestration.yaml and config/models.yaml. Requires API keys
-    to be present in the environment (langgraph-cli loads .env before importing).
-    Workers are constructed without sandboxes (Studio use — no persistent processes).
-    """
-    orch = config_paths.load_orchestration_config()
-    max_iterations = int(orch.get("max_iterations", 3))
-    debate_max_rounds = int(orch.get("debate_max_rounds", 3))
-    tool_retry_cap = int(orch.get("tool_retry_cap", 3))
-    toolkit_root = toolkit().root  # the process's bound toolkit contract, validated by the launch preflight
-    disabled_tools: list[str] = orch.get("disabled_tools") or []
-
-    storage = Storage()
-    workers = default_workers()
-    registry = ToolkitRegistry(toolkits(), disabled_tools=disabled_tools)
-
-    return build_graph(
-        reviewer=ReviewerAgent(),
-        io_agent=LibrarianIOAgent(storage=storage),
-        retrieval=SqliteRetrievalBackend(storage),
-        workers=workers,
-        lead=AnalystLeadAgent(),
-        consensus=DebateToConverge(
-            max_rounds=debate_max_rounds,
-            registry=registry,
-            tool_retry_cap=tool_retry_cap,
-        ),
-        max_iterations=max_iterations,
-        registry=registry,
-    )
-
-
 async def run_request(
     request: ResearchRequest | str,
     *,

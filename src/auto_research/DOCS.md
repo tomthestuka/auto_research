@@ -1,7 +1,7 @@
 # `auto_research/` — orchestration package
 
 ## Purpose
-Top-level Python package for the orchestration half of the system: the LangGraph graph, the unit
+Top-level Python package for the orchestration half of the system: the research loop, the unit
 (harness, guard, definitions), the roles' code, schemas, providers, provenance, the data stores,
 storage and the literature sources. The runtime **cannot** modify this code; new domain tools land
 in the sibling toolkit through the gated coding pipeline (CLAUDE.md §2, §8).
@@ -32,7 +32,7 @@ A src-layout package. Submodules (CLAUDE.md §8 is the tour; §9 the Phase 3 bui
 | `toolkit_contract.py` | P3 0a | The one seam through which the orchestration reads a toolkit (`toolkits:`). |
 | `run_control.py` | P2 | Run-wide control: per-seat inboxes, `/stop`, resumed seats, coding sessions, store keys. |
 | `consensus` | 9 | `ConsensusStrategy` — debate-to-converge with lead convergence checks and adjudication. |
-| `graph` | 10 | LangGraph assembly (the reviewer as sole I/O), each seat's wiring, instance identity, teardown and detached runs. |
+| `graph` | 10 | The research loop (the reviewer as sole I/O), each seat's wiring, instance identity, teardown and detached runs. |
 | `sandbox` | 11 + Phase 2 | Persistent jailed REPLs and the shell server, the toolkit registry, environments, the jail, and the coding pipeline (author harness, CI pipeline, co-lead review, commit). |
 | `monitor` | 12 | Async-safe run monitor with 1-10 chatter, JSONL logs, and team-block Markdown reports. |
 | `cli` | 12 | `python -m auto_research "..."` entry point. |
@@ -166,7 +166,7 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   the contract is built, so no configuration widens evidence to what a role only read (§2b).
 
 ## Dependencies
-- External: `pydantic`, `langgraph`, `langsmith`, provider SDKs (`anthropic`,
+- External: `pydantic`, `langsmith`, provider SDKs (`anthropic`,
   `openai`, `google-genai`), source clients (`arxiv`, `ads`, `tavily-python`),
   `python-dotenv`, `pyyaml`. Pinned in `environment.yml`.
 - Internal: imports from the sibling `research_toolkit` package at runtime
@@ -474,3 +474,4 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-11-30 — Launch preflight item `model_prices` (`observability.prices.check_model_prices`), after `member_capabilities`: model prices from aggregated online sources (user ruling 2026-11-30).
 - 2026-12-01 — Row 6a A: launch preflight item `restart_intensity` (`units.run.check_restart_intensity`), after
   `config_keys`; `run_control.WAKING_KINDS` gains `alert` (a runtime notice that wakes, rendered `[Notice]`).
+- 2026-12-01 — Row 6a L: `langgraph` no longer a dependency (the research loop is our own, `graph/DOCS.md`).

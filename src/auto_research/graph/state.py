@@ -1,4 +1,4 @@
-"""LangGraph state for the Phase 1 research loop."""
+"""The research loop's state."""
 
 from __future__ import annotations
 

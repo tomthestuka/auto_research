@@ -13,7 +13,7 @@ module's `DOCS.md` is corrected.
 
 ## 1. Project overview
 
-`auto_research` is an automated research assistant: a team of LLM agents, orchestrated with **LangGraph**, that takes a
+`auto_research` is an automated research assistant: a team of LLM agents, orchestrated by its own small loop, that takes a
 research request, searches the literature, runs analyses and reviews the results.
 - **Reviewer** — the sole I/O: scopes the request, routes work (`assign_to`), reviews results against the literature; a
   report to the human is published and sent.
@@ -422,8 +422,8 @@ commit reloads the registry and reruns the workers.
 (the starting units' templates list all four; a child's grant is the one its parent passes, omitted = nothing); a child's reach, network and environments lie within the run's scope,
 `max_agents` 20 and `max_depth` 5 are run-wide; the spawn returns at once, the child's filed report (or recorded
 failure) reaches the parent's inbox and its citations the parent's citable scope; children live for the run, torn
-down leaf to root by the instance table's parent pointers. **The ledger is the run's checkpoint:** LangGraph runs
-without a checkpointer; each mechanism records and replays its own lines per instance (node lines `orch.node.*` and
+down leaf to root by the instance table's parent pointers. **The ledger is the run's checkpoint:** the research loop
+(`graph.builder.ResearchGraph`) keeps nothing outside the ledger; each mechanism records and replays its own lines per instance (node lines `orch.node.*` and
 the state fold in `graph/position.py`; `unit.turn.*`; the door's calls in flight and report versions; the inbox; the
 spawn registry; SDK `session.*`); one resume sequence in `run_research`, started from the shell (`--run-id <id> --resume`,
 no question: the launch's recorded one), refuses a live, finished or old-format run, then restores and continues mid-turn. An agent crash is that
@@ -1048,15 +1048,10 @@ Each step leaves a **working, documented increment** (DOCS and README updated, c
   mid-link compaction re-anchor index into our loop's message list, so until then a holder runs on `auto_research`
   (checked at launch and spawn); K10 cuts a link through SDK compaction's mechanism (interrupt, code-built record,
   fork, reseed), and the oracle's session-leg skips (`drivers.on_own_loop`) become runs.
-- **Step 6a (proposal, unruled; research `tmp_step567_res_frameworks.md`):** `schemas/topology.py` (seats and their
-  edits; nodes `unit | debate | human`; routes `{source, when: <route field value>, target, cap}`; grants; caps;
-  `schema_version`), dumped as YAML/JSON, a thin Python builder, the layout apart, compiled by `graph/topology.py` to a
-  LangGraph `StateGraph` (conditional edges), the default topology compiling to today's node names (pinned by
-  `get_graph().to_json()`); a debate is one node kind; spawns stay in the runtime (a super-step cannot hold an async
-  spawn); no supervisor, swarm, `Command`, `Send`-for-spawn or retry policies; the topology absorbs the launch's
-  `seats=` edits (one source); lead and worker merge into one `analyst` definition, the parent deciding coordinator or
-  worker (ruling 2026-11-28). Open: edge kinds; routes declared vs spawned (§9.11 q2). Unruled spawn-survey ideas: the
-  spawn tool withheld at max depth; a duplicate (definition, brief) refused per parent.
+- **Step 6a** (plan `tmp_step6a.md`, user rulings 2026-11-30): one `analyst` definition, report and prompt (the role set by
+  its brief); a team is a topology of seats (`schemas/topology.py`, starting agents the human's spawns); our own router
+  replaces LangGraph (done: row L); names, `rebrief` and brief/report pairing (row N), model at spawn (row M), restart
+  intensity and spend per subtree (row A) built; left: the switch (row S), reviewer-only from code, live cells, docs.
 - **Step 6b:** research `tmp_step567_res_ui.md`; the runtime gains only the `ui` HITL connector.
 - **Step 7:** the Faraday rotation question (run `32814459`: 7 tools on `ai-xspec`, $209.90 then); the agents
   re-download and re-process its IXPE data; stop before the live run for the user to place the data (small disk).
@@ -1131,7 +1126,9 @@ User rulings 2026-11-19/20; built step 1 (B5b/B5c, `harness/context.py`; record 
 ## 10. Tech stack & conventions
 
 - **Environment:** conda, latest stable Python, pinned in `environment.yml` (conda-forge); prefer newer packages (user,
-  2026-11-21). **Orchestration:** LangGraph, a graph with conditional and cyclic edges and **hard iteration caps**.
+  2026-11-21). **Orchestration:** our own loop (`graph.builder.ResearchGraph`; ruled 2026-11-30: no framework fits, LangGraph forced a
+  second resume path), six nodes routed on the reviewer's `assign_to` with **hard iteration caps**; LangSmith run and node
+  spans when tracing is on.
   **Async-first** interfaces. **Schemas:** Pydantic v2. **Storage:** SQLite (papers, memory, query log; an embedding
   column reserved). **Observability:** LangSmith and per-call cost on the ledger. **Secrets:** `.env` + `.env.example`.
 - **Runtime data dir:** configurable, **outside both repos**: SQLite, artifacts, ledgers, agent environments, each
@@ -1685,3 +1682,5 @@ one clause per ruling; detail in git history.
   without a filed report → its next `spawn`, `rebrief` or spawn-widening `regrant` refused, its own parent alerted, or the
   human for a starting unit; a fresh turn starts a clean window; `ask` stays open by ruling, a known route around it);
   spend per subtree in `/status` and `result.json`. Main's calls: an honestly filed failure is not a failure.
+- 2026-12-01 — 6a row L built: our own loop (`graph.builder.ResearchGraph`) replaces LangGraph, same nodes, routing, caps
+  and resume; `langgraph`, `graph/serve.py` (`langgraph dev`) and `langgraph.json` removed; LangSmith run and node spans kept.

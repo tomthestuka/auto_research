@@ -1,7 +1,7 @@
 # auto_research
 
-`auto_research` is an automated research assistant: a team of LLM agents, orchestrated with
-**LangGraph**, that takes a research question, searches the literature, runs real analyses on real
+`auto_research` is an automated research assistant: a team of LLM agents, orchestrated by
+its own small loop, that takes a research question, searches the literature, runs real analyses on real
 data with a domain tool library, and reviews the results against prior work. It ends with a report
 for you: an HTML page (and optionally LaTeX/PDF) in which every cited value sits in a coloured box
 that opens the chain of work that produced it, plus a machine-readable JSONL record.
@@ -232,7 +232,7 @@ run = await run_research_nohup("...", human_channel="telegram", resume=True)  # 
 `overwrite=True` starts the run afresh (refused while it is alive); a run that died raises
 `RunDied`; a detached run cannot use the terminal channel.
 
-**Also:** `notebooks/usage_example.ipynb`; LangGraph Studio (`langgraph dev`).
+**Also:** `notebooks/usage_example.ipynb`.
 
 ### Talking to a run
 
