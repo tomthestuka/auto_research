@@ -175,18 +175,18 @@ class Router:
                 await self._turn_line(state)
                 report = await self.root.run_brief(self._root_brief(), sender="human", key=route_key(0))
                 result.verdict, result.verdicts = report, [report]
-                return await self._end(result, "filed", 1)
+                return await self._end(result, state.ended or "filed", 1, record=state.ended is None)
             while True:
                 version = state.n + 1
                 report = await self.turn(state)
                 result.verdict = report
                 result.verdicts.append(report)
                 if state.ended is not None:  # a resumed route that had ended: its last report, from the record
-                    return await self._end(result, state.ended, version, record=False)
+                    return await self._end(result, state.ended, version, record=False, sent=len(state.sent))
                 await self._publish(report, self.render, version, state, result)
                 ending = await self._human(report, version, state, result)
                 if ending is not None:
-                    return await self._end(result, ending, version)
+                    return await self._end(result, ending, version, sent=len(state.sent))
                 reply = state.replies[version]
                 state.n, state.started = state.n + 1, False
                 state.reply = _nudge(reply.get("answer") or "", reply.get("notes") or [])
@@ -221,8 +221,11 @@ class Router:
                                  "files": list(state.files)})
         state.started = True
 
-    async def _end(self, result: RouteResult, reason: str, version: int, *, record: bool = True) -> RouteResult:
-        result.reason, result.human_rounds = reason, version
+    async def _end(self, result: RouteResult, reason: str, version: int, *, record: bool = True,
+                   sent: int = 0) -> RouteResult:
+        # The human's rounds: the reports sent to the human (review S1 9; none for an unattended run or
+        # a root without the human edge).
+        result.reason, result.human_rounds = reason, sent
         if record:
             await self._record(ROUTE_END, level=2, summary=f"The route ended ({reason})",
                                data={"reason": reason, "turns": version})
@@ -262,6 +265,11 @@ class Router:
         if recorded is not None:
             result.artifacts = dict(recorded.get("artifacts") or {})
             result.report_jsonl = Path(recorded["jsonl"]) if recorded.get("jsonl") else None
+            if result.report_jsonl is not None and result.report_jsonl.is_file():  # as the first life returned it
+                from auto_research.schemas import ResearchReport
+
+                result.research_report = ResearchReport.model_validate_json(
+                    result.report_jsonl.read_text(encoding="utf-8"))
             return
         if not self.formats:
             return  # no report files: the human still receives the report's text
@@ -273,7 +281,8 @@ class Router:
 
         published = publish_report(report, store=self.receipts, run_id=self.run_id,
                                    request_question=self.request.question, report_dir=version_dir(self.run_id, version),
-                                   formats=self.formats, tex_path=tex, pdf_path=pdf, html_path=html)
+                                   formats=self.formats, tex_path=tex, pdf_path=pdf, html_path=html,
+                                   own_source=getattr(self.root, "source", "rev"))
         result.artifacts = dict(published.artifacts)
         if published.research_report is not None:
             result.research_report, result.report_jsonl = published.research_report, published.jsonl_path
@@ -290,8 +299,6 @@ class Router:
         end is recorded is not sent again; one sent without either is sent again (the human answers it)."""
         if version in state.human_end:
             return state.human_end[version]
-        if version in state.replies:
-            return None
         if self.human_handler is None:
             await self._record("run.human.unattended", level=2, data={"version": version},
                                summary="No human attends this run: the report is published and the run ends")
@@ -321,6 +328,7 @@ class Router:
                            reply_dir=reply_dir, **extra)
         await self._record(HUMAN_SENT, level=1, actor=_actor(self.root), summary=f"Report {version} sent to the human",
                            data={"version": version, "query": query, "attachment": pdf})
+        state.sent.add(version)
         try:
             response = await resolve_human(self.human_handler, query)
         except TimeoutError:

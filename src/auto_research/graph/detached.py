@@ -199,7 +199,7 @@ def reconstruct_run(request: ResearchRequest | str, run_directory: Path, run_id:
         )
     return ResearchRun(
         request=_normalize_request(request),
-        verdict=ReviewerReport.model_validate(result["verdict"]),
+        verdict=_root_report_model(jsonl).model_validate(result["verdict"]),
         final_state=result.get("final_state") or {},
         monitor=monitor,
         research_report=research_report,
@@ -208,6 +208,24 @@ def reconstruct_run(request: ResearchRequest | str, run_directory: Path, run_id:
         report_pdf=Path(result["report_pdf"]) if result.get("report_pdf") else None,
         report_html=Path(result["report_html"]) if result.get("report_html") else None,
     )
+
+
+def _root_report_model(ledger: Path) -> type:
+    """The class of the report the run's root files (review S1 2): read from the topology its
+    ``run.start`` recorded (the root seat's ``report`` edit, else its definition's); the reviewer's when
+    the ledger names none (a run whose root is the default topology's reviewer)."""
+    from auto_research.graph.router import recorded_launch
+    from auto_research.monitor.events import read_rows
+    from auto_research.units.definitions import REPORTS, definition_of
+
+    try:
+        launched = recorded_launch(read_rows(ledger)) if ledger.exists() else None
+        seats = ((launched or {}).get("topology") or {}).get("seats") or ()
+        root = next(seat for seat in seats if seat.get("parent") is None)
+        kind = (root.get("edits") or {}).get("report") or definition_of(root["definition"]).report
+        return REPORTS[kind].model
+    except Exception:  # noqa: BLE001 — a ledger that does not name its root reads as the default's
+        return ReviewerReport
 
 
 # Runs in a short-lived intermediary interpreter: spawn the backend in its own session,
@@ -331,7 +349,7 @@ async def run_research_nohup(
     chatter: int = 10,
     report_formats: str | list[str] | None = None,
     human_channel: str | None = None,
-    topology: str | Path | None = None,
+    topology: Any = None,
     run_id: str = "auto",
     overwrite: bool = False,
     resume: bool = False,
@@ -430,6 +448,16 @@ async def run_research_nohup(
                           log_path=log, partial=partial)
         _relaunch_resume()
     elif status == "absent":
+        if topology is not None and not isinstance(topology, (str, Path)):
+            # A topology given as data (a ``Topology`` or its mapping) reaches the backend as a file of its
+            # own beside the run's records (review S1 10): the CLI reads a path.
+            import yaml
+
+            data = topology.model_dump(mode="json") if hasattr(topology, "model_dump") else dict(topology)
+            path = _record(rdir, "topology.yaml")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+            topology = path
         _launcher(request, rid, rdir, chatter=chatter, report_formats=formats,
                   human_channel=human_channel, topology=topology, resume=resume,
                   **({"overseer": True} if overseer else {}))

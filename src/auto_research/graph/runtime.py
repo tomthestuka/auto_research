@@ -1542,7 +1542,8 @@ async def run_research(
                     data={"run_id": run_id, "route_turn": start.n, "reply": start.reply is not None,
                           "ended": start.ended},
                 )
-                await _start_resumed(wired)
+                if start.ended is None:  # an ended route resumes nothing: the run only ends (review S1 3)
+                    await _start_resumed(wired)
             result = await router.run(start)
             final_state: dict[str, Any] = result.state()
             # The route is done: nothing may cancel this task from here on (a channel failure or

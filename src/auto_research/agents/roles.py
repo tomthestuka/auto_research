@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from collections.abc import Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Protocol
 
 from pydantic import BaseModel
@@ -1213,6 +1214,19 @@ class AnalystAgent(Unit):
         elif rows and result.get("turn"):
             self.last_tool_results = recorded_tool_results(rows, self.agent_key or self.role,
                                                            str(result["turn"]), self.receipts)
+
+    def _restore_received(self, rows: Sequence[Mapping[str, Any]]) -> None:
+        """As every unit's, then the children's figures folded into its catalog again (review S2 4): a
+        child's report delivered after its last recorded turn state (a kill before its next result line,
+        or a turn the run stopped in) placed its figures live, so every delivery is folded again in put
+        order (append-only and deduped, so each label a delivered text names resolves as it did)."""
+        super()._restore_received(rows)
+        for row in sorted(rows, key=lambda r: r.get("sequence") or 0):
+            data = row.get("data") or {}
+            if (row.get("event") == "inbox.put" and data.get("kind") == "report" and data.get("figures")
+                    and data.get("to") == (self.agent_key or self.role) and data.get("from")):
+                placed = [FigureRef.model_validate(f) for f in data["figures"]]
+                self.receive_child_report(str(data["from"]), SimpleNamespace(figures=placed))
 
     # -- one tool driven outside a turn (the authoring benchmark) ---------------------------------
 

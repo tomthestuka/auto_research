@@ -304,3 +304,24 @@ def test_lead_catalog_accumulates_across_iterations(tmp_path):
     assert [f.caption for f in final.figures] == ["OLD", "NEW"]
 
 
+
+
+def test_a_restored_analyst_folds_its_childrens_delivered_figures_back_in_put_order(tmp_path):
+    """Review S2 4: a child's report delivered after the parent's last recorded turn state (here, no turn
+    recorded at all: a kill before its next result line) placed its figures live; production's
+    ``Unit.restore`` over the ledger's rows folds each delivery back in put order, so every label a
+    delivered text names (``[child:k]``) resolves to the figure it named."""
+    a, b, c = (_disk_fig(tmp_path, n, n.upper()) for n in ("a", "b", "c"))
+    live, _ = _lead(tmp_path)
+    live.agent_key = "coord"
+    puts = [("w0", [a, b]), ("w1", [c]), ("w0", [b])]
+    labels = [live.receive_child_report(child, _AR(summary="s", figures=figs)) for child, figs in puts]
+    rows = [{"sequence": i + 1, "event": "inbox.put", "actor": "coord",
+             "data": {"to": "coord", "from": child, "kind": "report", "msg_id": f"report/{child}/brief/{i}",
+                      "figures": [f.model_dump(mode="json") for f in figs]}}
+            for i, (child, figs) in enumerate(puts)]
+    restored, _ = _lead(tmp_path)
+    restored.agent_key = "coord"
+    restored.restore(rows)
+    assert restored._figure_catalog == live._figure_catalog
+    assert labels[2] == ["[w0:2] B"] and restored._figure_catalog["w0"][1].sha256 == b.sha256

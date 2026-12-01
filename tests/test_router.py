@@ -78,7 +78,7 @@ def test_an_unattended_root_files_once_its_report_is_published_and_the_run_ends(
     root = _Root()
     router, monitor = _router(tmp_path, monkeypatch, root, brief="Coordinate the team.")
     result = asyncio.run(router.run())
-    assert result.reason == "unattended" and result.verdict == _report(1) and result.human_rounds == 1
+    assert result.reason == "unattended" and result.verdict == _report(1) and result.human_rounds == 0  # nothing was sent (review S1 9)
     (turn,) = root.turns
     assert turn["key"] == "route@0" and turn["brief"] == "Coordinate the team." and turn["reply"] is None
     assert not turn["attended"] and turn["render"].report_dir == tmp_path / "report" / "v1"
@@ -92,7 +92,7 @@ def test_a_reply_starts_the_roots_next_turn_and_done_ends_the_run(tmp_path, monk
     human = _Human(["Tabulate the second product too.", END_REPLY.upper()])
     router, monitor = _router(tmp_path, monkeypatch, root, handler=human, brief="Coordinate.")
     result = asyncio.run(router.run())
-    assert result.reason == "done" and len(root.turns) == 2 and len(human.queries) == 2
+    assert result.reason == "done" and len(root.turns) == 2 and len(human.queries) == 2 == result.human_rounds
     first, second = root.turns
     assert (first["key"], second["key"]) == ("route@0", "route@1")
     assert second["reply"] == "Tabulate the second product too." and second["brief"] is None  # the seat's brief once
@@ -234,3 +234,27 @@ def test_the_topology_preflight_item_refuses_a_file_naming_an_unknown_member(tmp
         check_topology_file()
     (config / "topology.yaml").unlink()
     check_topology_file()  # no file: the config-free default runs, nothing to check
+
+
+def test_a_version_published_before_a_kill_is_read_back_whole_and_an_ended_lone_route_ends_once(
+        tmp_path, monkeypatch):
+    """Review S1 5: a version the ledger shows published is not published again, and the resumed run
+    returns its research report as the first life did (read from its JSONL). Review S1 3: a root without
+    the human edge whose route ended records no second ``route.end``."""
+    root = _Root()
+    router, monitor = _router(tmp_path, monkeypatch, root, handler=_Human([END_REPLY]))
+    first = asyncio.run(router.run())
+    assert first.research_report is not None
+    rows = list(read_rows(tmp_path / "ledger" / "monitor.jsonl"))
+    cut = rows[:1 + next(i for i, r in enumerate(rows) if r["event"] == "run.report")]
+    again, monitor = _router(tmp_path, monkeypatch, _Root(), handler=_Human([END_REPLY]))
+    result = asyncio.run(again.run(route_replay(cut)))
+    assert "run.report" not in _events(monitor) and result.research_report == first.research_report
+
+    class _Lone:
+        async def run_brief(self, brief, *, sender, key=None):
+            return "its report"
+
+    lone, monitor = _router(tmp_path, monkeypatch, _Lone(), human=False)
+    ended = asyncio.run(lone.run(RouteState(n=0, started=True, ended="filed")))
+    assert ended.reason == "filed" and _events(monitor) == []
