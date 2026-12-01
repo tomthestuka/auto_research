@@ -371,7 +371,8 @@ After Phase 3 step 5 and rows RC and VB; the module `DOCS.md` holds each interfa
 **Foundation.** `schemas`; `models` over six vendors (key failover, transient retry, the sanitiser, volume limits quoted
 from vendor docs, provider tool search `defer_loading`, Anthropic context editing off, `schema_limits`: Anthropic's
 documented strict-schema limits, checked over every structured output by the quick test `tests/test_schema_limits.py`); `observability` (LangSmith, cost
-on every ledger line); `storage` (SQLite); `config_paths` (`AUTO_RESEARCH_CONFIG_DIR`); `preflight` (every no-LLM check
+on every ledger line, prices fetched at launch from models.dev then litellm's live map and recorded as `cost.prices`,
+DeepSeek at its peak rate); `storage` (SQLite); `config_paths` (`AUTO_RESEARCH_CONFIG_DIR`); `preflight` (every no-LLM check
 before any model call; `toolkit_returns` refuses a declared toolkit tool without `returns`, row VB); `provenance`
 (receipts, the citation grammar `citation.lark`, value boxes and the lineage walk `boxes.py`, §7).
 
@@ -1677,3 +1678,6 @@ one clause per ruling; detail in git history.
   vendor, runtime, price and image support; refused only for runtime pairing and the pipeline's vendor rules). Main's
   calls: no image refusal anywhere (the 2026-11-04 ruling: any role may be handed any medium, the sanitiser makes it
   safe); cost summaries keyed by billed model role (`cost_by_model_role`), per-unit spend by instance.
+- 2026-12-01 — Prices from aggregated online sources (user): models.dev, then litellm's live map, `priceMTk` last,
+  fetched at launch, recorded, reused on resume, a >5% disagreement warned; DeepSeek booked at peak (main's call); the
+  stale config prices for gpt-5.6-terra and luna corrected (the cheaper prices were current).

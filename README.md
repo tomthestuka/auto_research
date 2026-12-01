@@ -276,10 +276,11 @@ Everything is under `runtime_dir`, outside both repositories:
 
 - `runs/<run_id>/`: each agent's working folder, figures, products, the reports (one `v<k>/` folder
   per report), each agent's configuration under `seats/`.
+- `prices/`: the cached copies of the online price lists, with the date each was fetched.
 - `ledgers/<run_id>/`: the run's record (`monitor.jsonl`), the receipts and the report records, out
   of every agent's reach. The record holds every turn of every agent and every priced model call
-  with the run's running spend (list prices from litellm, `priceMTk` in `models.yaml` for the
-  gaps); every run ends on a summary block, a crashed one included.
+  with the run's running spend (prices fetched at launch from models.dev, then litellm's live
+  list, `priceMTk` in `models.yaml` last, and recorded on the run); every run ends on a summary block, a crashed one included.
 
 Spend across runs: `python -m auto_research.observability.usage [--since YYYY-MM-DD] [--runs]`.
 A timeline and cost plot of one run: `python -m auto_research.observability.plot_run
