@@ -426,8 +426,11 @@ carried by **reference** (`FigureRef`), never embedded
 - `Topology(schema_version: Literal[1] = 1, name, seats: tuple[SeatSpec, ...], caps: TopologyCaps = TopologyCaps())`
   — a run's starting team; `name` matches `NAME_PATTERN`.
 - `default_topology()` — today's starting team, no edits: `reviewer` (root, human) → `librarian_io`,
-  `analyst_lead` → `analyst_worker_0`, `analyst_worker_1` (each worker's member by index stays the
-  wiring's, `graph.runtime._seat_members`). `reviewer_only()` — the reviewer alone.
+  `analyst_lead` → `analyst_worker_0`, `analyst_worker_1`; config-free, so each worker's member is today
+  the wiring's (by index, `graph.runtime._seat_members`). Planned for row S (main's ruling): the launch
+  builds the default where the configuration is read, naming each worker seat's member explicitly
+  (`model: <role>/<member>` edits), and the member-by-index case goes. A root without the human edge is
+  valid (main's ruling). `reviewer_only()` — the reviewer alone.
 - `instance_name(raw) -> str | None` — `raw` made an instance's name (stripped, lowercased, each run of
   other characters one `_`, `_` trimmed), `None` when it breaks `NAME_RULE`; `NAME_MAX` (40),
   `NAME_RULE`, `RESERVED_NAMES` (`human`, `coder`, `overseer`, `input`, `self`, `authoring`, `seats`,
