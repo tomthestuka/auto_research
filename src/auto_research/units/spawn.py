@@ -408,16 +408,18 @@ def out_of_turns(unit: str, asker: Any) -> str:
     return (OUT_OF_TURNS if "spawn" in held else OUT_OF_TURNS_NO_SPAWN).format(unit=unit)
 
 
-def withdrawn_names(before: Any, after: Any, *, children: bool = False) -> list[str]:
-    """The tools a change from grant ``before`` to ``after`` withdraws: ``spawn`` when no definition is
-    left to spawn, with ``regrant`` and ``rebrief`` unless the unit has ``children`` (row 6a X: they follow
-    having children), ``author_chain`` when no toolkit is left to author into."""
+def withdrawn_names(before: Any, after: Any) -> list[str]:
+    """The tools a change from grant ``before`` to ``after`` withdraws by the grant alone: ``spawn``
+    (``regrant``, ``rebrief``) when no definition is left to spawn, ``author_chain`` when no toolkit is left
+    to author into. A unit with children keeps ``regrant`` and ``rebrief`` whatever this list says (row 6a
+    X: they follow having children; ``Spawner._not_withdrawn`` reads it when a call is made, so the record
+    and its replay need no count of children)."""
     from auto_research.agents.react import AUTHOR_CHAIN_TOOL
     from auto_research.guard.channel import REBRIEF_TOOL, REGRANT_TOOL, SPAWN
 
     names = []
     if before.spawn and not after.spawn:
-        names += [SPAWN] if children else [SPAWN, REGRANT_TOOL, REBRIEF_TOOL]
+        names += [SPAWN, REGRANT_TOOL, REBRIEF_TOOL]
     if before.author_tools and not after.author_tools:
         names.append(AUTHOR_CHAIN_TOOL)
     return names
@@ -911,7 +913,7 @@ class Spawner:
                                      **alert})
             return ToolOutcome(text=f"regrant was refused: {exc}", is_error=True)
         new = definition.grant
-        withdrawn = withdrawn_names(current.definition.grant or Grant(), new, children=self.has_children(child))
+        withdrawn = withdrawn_names(current.definition.grant or Grant(), new)
         unit._regrant_seat = seat
         unit._apply_regrant = lambda: self._apply_grant(unit, child, seat, record, parent)
         await self._record(REGRANT, level=3, actor=child,
@@ -945,7 +947,10 @@ class Spawner:
         self._restored_withdrawn = restored
 
     def _not_withdrawn(self, instance: str, tool: str) -> None:
-        """Raise :class:`SpawnRefused` (rule ``grant``) when ``instance``'s parent withdrew ``tool``."""
+        """Raise :class:`SpawnRefused` (rule ``grant``) when ``instance``'s parent withdrew ``tool``; never for
+        ``regrant`` or ``rebrief`` while ``instance`` has children (row 6a X: they follow having children)."""
+        if tool in ("regrant", "rebrief") and self.has_children(instance):
+            return
         by = getattr(self.units.get(instance), "withdrawn", {}).get(tool)
         if by is not None:
             raise SpawnRefused("grant", f"{tool} was withdrawn by {by}; ask {by} if you need it")
@@ -965,7 +970,7 @@ class Spawner:
         old, new = unit.definition.grant or Grant(), seat.definition.grant or Grant()
         for name in withdrawn_names(new, Grant()):  # what the new grant gives is no longer withdrawn
             unit.withdrawn.pop(name, None)
-        unit.withdrawn.update(dict.fromkeys(withdrawn_names(old, new, children=self.has_children(instance)), parent))
+        unit.withdrawn.update(dict.fromkeys(withdrawn_names(old, new), parent))
         self.run.instances[instance] = record
         run_on_seat(unit, seat)
         default = getattr(unit, "_default_prompt", None)

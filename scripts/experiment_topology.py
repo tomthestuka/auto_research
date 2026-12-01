@@ -226,6 +226,13 @@ def _alternatives(names: Any) -> str:
     return "|".join(re.escape(n) for n in sorted(set(names), key=len, reverse=True))
 
 
+def identifier_like(name: str) -> bool:
+    """Whether ``name`` reads as an identifier no prose uses (an underscore or a digit in it): only such a name
+    is redacted as a bare word; a plain word (``papers``) is left in the text, redacted in handles and
+    instance paths, and listed in the blind key for a person to check (``names_left_as_words``)."""
+    return "_" in name or any(ch.isdigit() for ch in name)
+
+
 def run_names(ledger: Path) -> list[str]:
     """Every unit instance name and receipt source the run's ledger records (``unit.spawn``: its actor,
     instance and parent; ``spawn.task``: the child's source; ``unit.seat``: a seat's instance), the human
@@ -255,7 +262,7 @@ def blind(text: str, *, run_id: str, code: str, names: Any = (), counts: dict[st
     sources = _alternatives([*FIXED_SOURCES, *every])
     handle_re = re.compile(rf"(?<![\w.-])(?:{sources})(?:_\d+)?(?:-\d+)?(?:/[\w.-]+)*:[a-z]\d+\b")
     instance_re = re.compile(rf"(?<![\w.-])(?:{_alternatives(every)})(?:_\d+)?(?:/[\w.-]+)+")
-    words = sorted(every - WORD_KEPT)
+    words = sorted(name for name in every - WORD_KEPT if identifier_like(name))
     word_re = (re.compile(rf"\b(?:(?:[Tt]he|[Aa]n?|[Oo]ur|[Tt]his)\s+)?(?<![\w.-])(?:{_alternatives(words)})"
                           r"(?:_\d+)?(?![\w-])") if words else None)
 
@@ -353,18 +360,20 @@ def export_blind(exp: Path) -> Path:
         out = out_root / code
         out.mkdir(parents=True)
         report = latest_report(Path(score["ledger"]).parent) if score.get("ledger") else None
+        names = run_names(Path(score["ledger"])) if score.get("ledger") else []
         counts: dict[str, int] = {}
         if report is None:
             (out / "report.txt").write_text("No report was rendered before the run ended.\n", encoding="utf-8")
         else:
             page = blind((report / "report.html").read_text(encoding="utf-8"), run_id=score["run_id"], code=code,
-                         names=run_names(Path(score["ledger"])), counts=counts)
+                         names=names, counts=counts)
             (out / "report.html").write_text(page, encoding="utf-8")
             (out / "report.txt").write_text(html_text(page), encoding="utf-8")
             if (report / "figures").is_dir():
                 shutil.copytree(report / "figures", out / "figures")
         key[code] = {"trial": score["trial"], "arm": score["arm"], "run_id": score["run_id"],
-                     "report": str(report) if report else None, "replacements": counts}
+                     "report": str(report) if report else None, "replacements": counts,
+                     "names_left_as_words": sorted(n for n in names if n not in WORD_KEPT and not identifier_like(n))}
     for path in sorted(out_root.rglob("*"), reverse=True) + [out_root]:
         os.utime(path, (_FIXED_MTIME, _FIXED_MTIME), follow_symlinks=False)
     keys = exp / "blind-key"
@@ -1126,12 +1135,12 @@ def self_check() -> int:
     # handle, as an instance path and as a word; a name inside another word or a path's file name stays.
     named = ("Papers: band_fitter wrote {{band_fitter:r4#/x}} and papers:p2; analyst_lead/papers reviewed; "
              "the band_fitter_2 figure; the reviewer agreed; analyst_lead and librarian_io filed; "
-             "band_fitters and my_band_fitter stay.")
+             "band_fitters and my_band_fitter stay; the published papers agree.")
     counts = {}
     out = blind(named, run_id="", code="R-x", names=["papers", "band_fitter", "reviewer"], counts=counts)
     assert out == ("Papers: a team member wrote {{h1#/x}} and h2; a team member reviewed; a team member "
                    "figure; the reviewer agreed; a team member and a team member filed; band_fitters and "
-                   "my_band_fitter stay."), out
+                   "my_band_fitter stay; the published papers agree."), out
     assert counts["handle"] == 2 and counts["instance_path"] == 1 and counts["instance_name"] == 4, counts
     with tempfile.TemporaryDirectory(prefix="exp-selfcheck-") as folder:
         ledger = Path(folder) / "monitor.jsonl"

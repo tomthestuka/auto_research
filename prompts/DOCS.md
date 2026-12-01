@@ -250,3 +250,5 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   a `rebrief` span of its own ("Your child units: `rebrief`"), read by every unit holding `rebrief`: one whose
   grant lists a definition to spawn, or one with children (a reviewer whose spawn list is empty still re-briefs
   its starting seats).
+- 2026-12-01 — Step 6a row X review F5: `reviewer.md`'s two rebrief sentences in `rebrief` spans (a reviewer without
+  children or a spawn list reads neither).

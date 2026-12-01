@@ -626,8 +626,9 @@ same-turn call, the coders follow the toolkit).
   and the tools it withdraws (`channel_tools(definition)`: the channel tools a unit holds by its grant,
   `spawn` and `rebrief` when its grant lists a definition (`ask`, `message` every unit holds; `rebrief`
   with children too, `held_channel`, row 6a X);
-  `withdrawn_names(before, after, *, children)`: `spawn` when no definition is left to spawn, with
-  `regrant` and `rebrief` unless the child has children of its own, `author_chain` when no toolkit is left), refused from then on "withdrawn by <parent>"
+  `withdrawn_names(before, after)`: `spawn`, `regrant` and `rebrief` when no definition is left to spawn,
+  `author_chain` when no toolkit is left; `regrant` and `rebrief` stay usable while the unit has children,
+  `Spawner._not_withdrawn` reading that at the call), refused from then on "withdrawn by <parent>"
   (`Unit.withdrawn`: the spawn registry, the pipeline's `author_chain` and, for a kept turn still
   declaring them, the channel's guard read it). Work started under the old grant keeps running: an open
   link lands with its commit, a chain's queued links open and spend credit, children go on. A kept turn's
@@ -1964,8 +1965,11 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-12-01 — Step 6a row X (main's ruling a): `rebrief` and `regrant` follow having children, `spawn` the grant:
   `Spawner.has_children`, `_regrant_parent` (from `seat` and after `restore`), `_grant` gives the right to a unit
   with children and renders its default prompt again; `SpawnRight.tool_defs` omits `spawn` for an empty spawn
-  list; `withdrawn_names(children=)`; `channel_tools` holds `rebrief` beside `spawn`; `held_channel(unit)` feeds
+  list; `channel_tools` holds `rebrief` beside `spawn`; `held_channel(unit)` feeds
   `Unit._default_prompt`; `Unit._granted_since` appends each right tool not yet declared. A reviewer-only
   topology (`schemas.topology.reviewer_only`) launched from code builds its team by `spawn`, files to the human
   and resumes after a kill (`tests/test_reviewer_only.py`, `tests/test_resume_e2e.py`); nothing in production
   assumed the default team's seats.
+- 2026-12-01 — Step 6a row X review (`tmp_review_6a_X.md` F1): the withdrawn list is the grant's alone again
+  (`withdrawn_names(before, after)`, recorded and replayed alike); `Spawner._not_withdrawn` lets `rebrief` and
+  `regrant` through while the unit has children, read at the call, so a resume agrees with the live run.

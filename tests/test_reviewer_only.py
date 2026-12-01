@@ -30,15 +30,53 @@ SEAT_CHECKS = ("database_health", "author_reviewer_decorrelation", "unit_definit
                "reach_excludes_other_toolkits", "toolkit_grants")
 
 
-def test_a_regrant_emptying_the_spawn_list_withdraws_rebrief_and_regrant_only_from_a_unit_without_children():
-    """Main's ruling (row 6a X): ``spawn`` follows the grant, ``rebrief`` and ``regrant`` having children."""
-    from auto_research.schemas.unit import Grant
-    from auto_research.units.spawn import withdrawn_names
+def test_a_unit_with_children_keeps_rebrief_and_regrant_a_regrant_withdrew():
+    """Main's ruling (row 6a X): ``spawn`` follows the grant, ``rebrief`` and ``regrant`` having children. A
+    regrant emptying a unit's spawn list records all three withdrawn (the grant's own list, replayed alike
+    on a resume); a call is refused by it for ``spawn`` always and for ``rebrief`` and ``regrant`` only while
+    the unit has no children (review 6a X F1: read at the call, so a resume agrees with the live run)."""
+    from types import SimpleNamespace
 
-    spawning, bare = Grant(spawn=["analyst"]), Grant()
-    assert withdrawn_names(spawning, bare, children=True) == ["spawn"]
-    assert withdrawn_names(spawning, bare) == ["spawn", "regrant", "rebrief"]
-    assert withdrawn_names(bare, spawning, children=True) == withdrawn_names(spawning, spawning) == []
+    from auto_research.schemas.unit import Grant
+    from auto_research.units import Run, RunScope, SpawnRefused
+    from auto_research.units.spawn import Child, Spawner, withdrawn_names
+
+    withdrawn = withdrawn_names(Grant(spawn=["analyst"]), Grant())
+    assert withdrawn == ["spawn", "regrant", "rebrief"] and withdrawn_names(Grant(), Grant(spawn=["analyst"])) == []
+    spawner = Spawner(Run(max_agents=20, max_depth=5, scope=RunScope(
+        read=frozenset(), write=frozenset(), network=True, environments=frozenset())), context=None)
+    spawner.units["lead"] = SimpleNamespace(withdrawn=dict.fromkeys(withdrawn, "reviewer"))
+    for tool in withdrawn:
+        with pytest.raises(SpawnRefused, match=f"{tool} was withdrawn by reviewer"):
+            spawner._not_withdrawn("lead", tool)
+    spawner.children["worker"] = Child(instance="worker", parent="lead", definition="analyst", source="worker")
+    assert spawner.has_children("lead") and not spawner.has_children("worker")
+    spawner._not_withdrawn("lead", "rebrief")
+    spawner._not_withdrawn("lead", "regrant")
+    with pytest.raises(SpawnRefused, match="spawn was withdrawn by reviewer"):
+        spawner._not_withdrawn("lead", "spawn")
+
+
+def test_a_grant_a_unit_gives_offers_no_empty_choice():
+    """Review 6a X F3: a unit whose own grant lists nothing to spawn (a parent with children only) is
+    declared ``regrant`` with no ``spawn`` property, never an empty ``enum``."""
+    from auto_research.agents.react import regrant_tool_def
+
+    def enums(node):
+        if isinstance(node, dict):
+            if "enum" in node:
+                yield node["enum"]
+            for value in node.values():
+                yield from enums(value)
+        elif isinstance(node, list):
+            for value in node:
+                yield from enums(value)
+
+    bare = regrant_tool_def((), ())["input_schema"]["properties"]["grant"]["properties"]
+    assert "spawn" not in bare and "author_tools" not in bare and set(bare) == {"max_agents", "max_depth"}
+    full = regrant_tool_def(("analyst",), ("research_toolkit",))["input_schema"]["properties"]["grant"]["properties"]
+    assert full["spawn"]["items"]["enum"] == ["analyst"] and full["author_tools"]["items"]["enum"] == ["research_toolkit"]
+    assert [] not in list(enums(regrant_tool_def((), ())))
 
 
 def _seat_preflight(monkeypatch) -> None:

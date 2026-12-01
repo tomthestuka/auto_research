@@ -129,8 +129,9 @@ class _Run:
 
         monkeypatch.setattr(detached, "_spawn_orphaned", spawn)
         self.marks: list[int] = []
-        #: The topology each leg is launched with (``run_research_nohup(topology=)``, a resume compares it
-        #: with the recorded one); ``None``: the configuration's ``topology.yaml``.
+        #: The topology the first leg is launched with (``run_research_nohup(topology=)``); a resumed leg
+        #: gives none, as the shell's ``--resume`` does, and runs the one its launch recorded. ``None``: the
+        #: configuration's ``topology.yaml``.
         self.topology = topology
 
     def leg(self, leg: int, *, kill: dict[str, Any] | None = None, resume: bool = True) -> Any:
@@ -144,7 +145,7 @@ class _Run:
                             ("AR_RESUME_KILL", json.dumps(kill) if kill else ""), ("AR_RESUME_CALLS", str(self.calls))):
             self.monkeypatch.setenv(name, value)
         run = run_research_nohup(QUESTION, run_id=self.run_id, resume=resume, report_formats=["jsonl"],
-                                 poll_s=0.5, stream=None, topology=self.topology)
+                                 poll_s=0.5, stream=None, topology=None if resume else self.topology)
         try:
             return asyncio.run(asyncio.wait_for(run, timeout=300))
         except RunDied as died:

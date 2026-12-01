@@ -53,3 +53,6 @@ Each script's docstring holds its full usage and outputs.
   the run's instance names from its ledger (`run_names`: `unit.spawn`, `spawn.task`, `unit.seat`) and redacts
   them, with the configured seat names, in handles, instance paths and as words (`reviewer` and `overseer` kept
   as words); `self-check` checks the arms (`check_arms`) and the name blinding.
+- 2026-12-01 — Step 6a row X review F2: `blind()` redacts a name as a bare word only when it holds an underscore or a
+  digit (`identifier_like`; a plain word such as `papers` stays in prose and in the page's code, redacted in
+  handles and instance paths), the others listed per report in the key (`names_left_as_words`) for a person to check.

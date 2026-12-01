@@ -1247,3 +1247,5 @@ Rulings in force (detail in the body where it states current behaviour):
 - 2026-12-01 — Step 6a row S (main's ruling S1-R2): `ReviewerAgent.route_turn` renders its accepted report again when the turn was answered from its end record (a kill between its end and result lines, `render.attempts` 0), so the published version keeps its tex/pdf/html files.
 - 2026-12-01 — Step 6a row X: `prompts.CHANNEL_TOOLS` holds `rebrief` beside `spawn` (a unit with children and an
   empty spawn list reads the rebrief guidance and no spawn guidance; `units.spawn.held_channel`).
+- 2026-12-01 — Step 6a row X review F3: `_grant_properties` gives no `spawn` property when the unit's own spawn list is
+  empty (no `enum` is ever empty; a unit with children and nothing to spawn is declared `regrant`).
