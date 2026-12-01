@@ -1,12 +1,13 @@
 # `auto_research.units` — unit definitions
 
 ## Purpose
-Phase 3 makes every graph role one unit, configured per instance (CLAUDE.md §9). A **definition**
+Phase 3 makes every role one unit, configured per instance (CLAUDE.md §9). A **definition**
 is the data that configures one: one YAML file per definition, `config/units/<name>.yaml`
 (§9.11 q1, ruled 2026-11-18). This package loads the definitions and resolves every name they hold
 against today's code and configuration, and holds the unit itself (`units/unit.py`, step 1 C2):
-the four graph role classes (`agents.roles`) are thin subclasses of `Unit`, each configured by its
-definition.
+the three role classes (`agents.roles`: reviewer, librarian, analyst) are thin subclasses of `Unit`,
+each configured by its definition; a seat's edits (a topology's or a spawn's) configure an instance
+further (`units.seats`).
 
 ## Architecture
 - **One model, data only.** `schemas.unit.UnitDefinition` (Pydantic v2, `extra="forbid"`, frozen,
@@ -22,7 +23,9 @@ definition.
   (`config_paths.config_dir()`, so `AUTO_RESEARCH_CONFIG_DIR` moves them with every other file).
 - **A field exists only where two of today's roles differ, plus identity** (CLAUDE.md §1). Each
   field and the roles that justify it (`model`, `prompt` and `report` are load-bearing since C3:
-  the unit runs on them):
+  the unit runs on them). Since step 6a row S the analyst template holds an executing analyst's
+  values and the default topology's coordinating seat (`analyst_lead`, `config/topology.yaml`) the
+  coordinator's as seat edits; both count as roles here:
 
 | Field | Type | Today's values differ between |
 |---|---|---|
@@ -34,17 +37,17 @@ definition.
 | `report` | report kind name | every role: `reviewer_report`, `literature_report`, `analyst_report` (`AnalystReport`) |
 | `tool_sets` | names | reviewer `[read_file, list_dir, web, papers]` vs librarian `[literature]` vs analyst `[read_file, web]` (the coordinating seat's edits `[read_file, list_dir, web, catalog]`) |
 | `execution` | strict bool | analyst `true` (REPL + the builtin shell server's `bash_exec` and `list_dir`; the coordinating seat's edits `false`) vs the others `false` |
-| `toolkits` | `toolkits:` names | worker `[research_toolkit]` vs the other three `[]` |
-| `caps.react_loop` | `orchestration.yaml` key | librarian `librarian_react_loop_cap` vs the other three `react_loop_cap` |
-| `reach.read` | place names | reviewer and lead `[run, papers, toolkits]` vs worker `[runs, software]` vs librarian `[]` |
-| `reach.write` | place names (`own` only) | worker `[own]` vs the other three `[]` |
-| `reach.stores` | `{store: reader\|producer}`, ≤ 1 entry | lead `{db: reader}` vs worker `{db: producer}` vs reviewer and librarian `{}` |
-| `reach.network` | strict bool (step 5, ruling 2026-11-22) | `true` for all four today (a field by ruling: network is role config) |
-| `reach.environments` | environment names (as `list_env` shows them) or `all` (step 5, ruling 2026-11-22) | worker `all` vs the other three `[]` |
-| `grant` | the unit's allow-list `{spawn: [definition names], author_tools: [toolkit names], max_agents?, max_depth?}` or null (step 5; row K6, CLAUDE.md §9.7 Grants, rulings 2026-11-29) | every template spawns all four, no caps; `author_tools` lead `[research_toolkit]` (kind B's target) vs the other three `[]`; a spawned unit's is the one its parent set |
+| `toolkits` | `toolkits:` names | analyst `[research_toolkit]` vs the others `[]` (the coordinating seat's edits `[]`) |
+| `caps.react_loop` | `orchestration.yaml` key | librarian `librarian_react_loop_cap` vs the others `react_loop_cap` |
+| `reach.read` | place names | reviewer and the coordinating seat `[run, papers, toolkits]` vs analyst `[runs, software]` vs librarian `[]` |
+| `reach.write` | place names (`own` only) | analyst `[own]` vs the others `[]` |
+| `reach.stores` | `{store: reader\|producer}`, ≤ 1 entry | the coordinating seat `{db: reader}` vs analyst `{db: producer}` vs reviewer and librarian `{}` |
+| `reach.network` | strict bool (step 5, ruling 2026-11-22) | `true` for every template today (a field by ruling: network is role config) |
+| `reach.environments` | environment names (as `list_env` shows them) or `all` (step 5, ruling 2026-11-22) | analyst `all` vs the others `[]` |
+| `grant` | the unit's allow-list `{spawn: [definition names], author_tools: [toolkit names], max_agents?, max_depth?}` or null (step 5; row K6, CLAUDE.md §9.7 Grants, rulings 2026-11-29) | every team template spawns `[analyst, librarian_io, reviewer]`, no caps, `author_tools: []`; the coordinating seat's edits `{spawn: [analyst], author_tools: [research_toolkit]}` (kind B's target); the overseer's null; a spawned unit's is the one its parent set |
 
   Left out because no two roles differ today: the absolute cap and the grace window (same keys for
-  all four), the report and channel tools (every unit has them).
+  every role), the report and channel tools (every unit has them).
 - **Network and environments** (step 5, user ruling 2026-11-22: role config items, on the reach). Both
   are enforced outside the model. `network: false` jails the unit's REPL and shell without the
   network (`sandbox.jail.unit_policy(network=)`, bwrap `--unshare-net`); its agent runtime's process
@@ -60,7 +63,7 @@ definition.
   network), since no jail holds those. `environments` names what the unit may list (`list_env`),
   point its shell at (`use_env`) and route a toolkit call to, besides its own default environment
   (the one its REPL runs in, always its own): `all` is every environment its toolkit's catalogue
-  lists, built ones included as they appear during the run (the worker's, today's behaviour); `[]`
+  lists, built ones included as they appear during the run (an executing analyst's); `[]`
   is its default one only (and, without `execution`, none: a non-empty list or `all` needs
   `execution: true`; `all` stands alone, never in a list). Enforced at the tools by
   `sandbox.persistent.PersistentSandbox`, which filters the catalogue through
@@ -72,7 +75,7 @@ definition.
   environment is bound as the catalogue lists it at the unit's start (one rebuilt mid-run is the old
   build until the unit restarts). The bytecode cache root stays bound read-only: it holds `.pyc`
   files only, runnable by no interpreter the jail lacks.
-- **Grants** (step 5, CLAUDE.md §9.7, user ruling 2026-11-22: any unit may spawn any unit). A
+- **Grants** (step 5, CLAUDE.md §9.7; an allow-list since row K6, rulings 2026-11-29). A
   definition's `grant` names the definitions it may spawn; without one it spawns nothing. Loading a
   definition checks the names' shape only (a folder holding a subset of the definitions still loads);
   the launch preflight `unit_definitions` refuses a grant child the folder lacks and a named
@@ -81,7 +84,7 @@ definition.
 - **Reach by place name** (step 3, L1a; design rulings 2026-11-22). A definition names places, never
   paths, so it is one data file on any machine; `units.reach.resolve_reach(definition, run_id=,
   instance=)` resolves them per instance (`PLACES`): `run` (`runs/<run_id>/`), `runs` (every run's
-  workspace: the runtime dir stays readable, ruling 2026-09-03; the worker keeps it for parity),
+  workspace: the runtime dir stays readable, ruling 2026-09-03; an executing analyst keeps it for parity),
   `papers` (`papers_dir`), `toolkits` (every toolkit checkout of the run, source read, never run),
   `software` (`orchestration.yaml` `agent_fs_readonly`), `own` (the instance's folder, the only
   write place). A unit also reads its declared toolkits' checkouts without naming a place. Paths stay
@@ -102,7 +105,8 @@ definition.
   `text_search` are its own provider's, so they form `literature`). `execution: true` brings
   `EXECUTION_TOOLS` under the names the model is offered: the builtin shell server's `bash_exec` and
   `list_dir` (`mcp_builtin_bash_exec`, `mcp_builtin_list_dir`, run jailed) and the REPL's `list_env`,
-  `use_env`. So the worker lists folders through its backend and names only `read_file` in-process,
+  `use_env`. So an executing analyst lists folders through its backend and names only `read_file` in-process,
+
   which is why `read_file` and `list_dir` are separate sets. `grant.author_tools: [<toolkit>]` brings
   `CODING_PIPELINE_TOOLS`; two sources declaring one tool name fail the load. The tools behind the
   names are today's providers, configured per turn from the definition (ruling Q2 (a), 2026-11-21);
@@ -326,8 +330,10 @@ definition.
 - **Failure scopes** (user ruling 2026-11-23): a spawned unit's own failure (a crash, an unfiled end, an
   exhausted budget on a fresh or a resumed turn) is its recorded failure told once to its parent (its
   fresh turn by the spawner's `report`, `ParentNotice` stays silent; a resumed turn by the router's
-  notice, `guard.channel.spawned_parent`); a starting unit's follows the graph (an exhausted resumed
-  turn ends the run, D6); an account-wide failure is the run's incident (`RunControl.fail`).
+  notice, `guard.channel.spawned_parent`); a starting seat under a parent is such a unit (its parent
+  pointer set by the spawn registry, step 6a row S); the root's follows the run's rules (its failure
+  ends the run, an exhausted resumed turn too, D6); an account-wide failure is the run's incident
+  (`RunControl.fail`).
 - **An interrupted spawn** (ruling Q8) is answered from the ledger (`guard.channel._interrupted_spawn`,
   registered with `guard.server.answer_interrupted`): the child its call opened (a `unit.spawn` of this
   parent naming the call, after the call started) is up, or none was; an interrupted `rebrief` likewise
@@ -360,7 +366,7 @@ definition.
 - **The answer turn** (`Unit.run_job(brief, *, sender, job, key)`): it waits for the turn the run stopped
   in (`after_unfinished`: a keyed turn its caller re-issues, or a resume of the kept turn that goes on;
   not when that turn is the job's own; `_clear_unfinished` signals it), then `_answer_job`, keyed (`keyed_turn`, entry `_answer_job`) and one turn at a
-  time (`_one_turn_at_a_time`: a busy unit answers after its current turn, and a graph turn called
+  time (`_one_turn_at_a_time`: a busy unit answers after its current turn, and a brief or route turn called
   meanwhile waits for the answer). One fresh turn of its own definition (prompt, tools, caps, its own
   history seed), action `job`, from a payload naming the job, the brief, its receipt and the asker; the
   role's `_brief_turn(payload, answer=...)` builds its own source with an **answer workspace**
@@ -431,10 +437,10 @@ a child (the name its parent gave it), then opens the instance on the ledger its
 ```
 
 Every decision reads the definition's fields (`execution`, `tool_sets`, `reach`, `toolkits`), never a
-role's name: the lead's catalog login is `reach.stores` with the `catalog` set, the worker's REPL is
-`execution`, the reviewer's paper search the `papers` set. A duck-typed seat that is no unit gets its
-identity and the channel only. No role-specific seam remains; tests and live cells wire through
-`wire_unit` (a worker always with its shell, on its contract-bound toolkit). A definition naming a store the run binds (`run.stores`) is
+role's name: a catalog login is `reach.stores` with the `catalog` set (the coordinating seat's), an
+executing analyst's REPL is `execution`, the reviewer's paper search the `papers` set. A duck-typed seat
+that is no unit gets its identity and the channel only. No role-specific seam remains; tests and live
+cells wire through `wire_unit` (an executing unit always with its shell, on its contract-bound toolkit). A definition naming a store the run binds (`run.stores`) is
 refused at wiring, naming the instance and the store, when the run holds no key issuer or issues it no
 credential. Nothing under `units/`, `guard/` or `harness/` imports `auto_research.graph`, and a
 process that imports them and wires a unit holds none of it in `sys.modules` (`auto_research/__init__` loads `graph` lazily; `load_orchestration_config` lives in
@@ -473,20 +479,21 @@ process that imports them and wires a unit holds none of it in `sys.modules` (`a
   file whose bytes differ. The ledger mirrors each hash (`unit.seat`: `instance`, `definition`, `path`,
   `sha256`, `how` = `seeded` | `read`). Only the runtime writes a seat's file.
 - **Fresh turn:** `Unit.run_turn` reads the seat's file again first and verifies it against the hash
-  the unit holds (`read_seat`), so a hand edit is refused there. That is all it does today: the writer
-  (a runtime write during the run) and the re-wiring a changed file needs are not built (step 5 writes only a
-  spawned child's file, `add_seat`; Open items). The folder is inside the `run`/`runs` places (read-only
-  to units: navigation).
-- **The coding pipeline's target** (kind B, ruling 2026-11-22): the lead seat's grant (`pipeline_target(
-  definitions, holders)`; `RunSeats.pipeline`), which travels with each authoring session the lead
-  builds (`build_authoring_session(target=…)`, row K1; no process-wide binding); holders naming two
-  toolkits are refused at the topology check and before any file is written. The
-  lead is offered authoring on every cycle while its seat holds the grant and the debate names the
-  target's root (`authoring_possible`; any time, CLAUDE.md §9.7 Kind B, row K5); its turn names the target and
-  the credits its pool has left (data lines); a committed tool is noted on the tasks of the workers on
-  the target only. A resume reads every seat file's grant against the record
-  (`graph.runtime._resumed_pipelines`) and refuses a checkout a seat authors into that holds an edit
-  nobody committed (row K8; `_pipeline_refusal`).
+  the unit holds (`read_seat`), so a hand edit is refused there. A seat's file is written once (user
+  ruling 2026-11-23: mid-run edits dropped), at the launch or at a spawn (`add_seat`), except a
+  parent's `regrant`, which writes a new version holding the new grant only (`.versions/`, row K6b).
+  The folder is inside the `run`/`runs` places (read-only to units: navigation).
+- **The coding pipeline's target** (kind B, ruling 2026-11-22): each holder's own grant,
+  `grant.author_tools: [<toolkit>]` (`pipeline.pipeline_target(unit)`, row K6: one pipeline per
+  holder, any seat or child), which travels with each authoring session the holder builds
+  (`build_authoring_session(target=…)`, row K1; no process-wide binding); a grant naming two toolkits is
+  refused at the topology check and at spawn, before any file is written. Every turn of a holder holds
+  the pipeline (`Unit._seat_react` → `Pipeline.open_turn`; `author_chain` is answered in a turn a
+  message resumed, `guard.channel.RESUMED_AUTHORING`); the chain's texts name the credits its pool has
+  left; a committed tool is announced to the units on the target only (`Chain.announce`, row K7). A
+  resume reads every seat file's grant against the record (`graph.runtime._resumed_pipelines`) and
+  refuses a checkout a seat authors into that holds an edit nobody committed (row K8;
+  `_pipeline_refusal`).
 
 ### The unit (`units/unit.py`, C2)
 
@@ -514,8 +521,9 @@ process that imports them and wires a unit holds none of it in `sys.modules` (`a
   `attach_figures`, a holder's chain lines (`_load_exchange`, `_pin_state`, `_close_holder_turn`). `AgentRole`
   stays the bare loop host of the co-lead and the status monitor.
 - **The execution backend** (`sandbox`, `registry`, `store_records`, `is_alive`) is a `Unit`
-  attribute, set by the runtime on a unit with `execution: true`; a worker without one refuses its
-  turn (ruling Q3, 2026-11-21).
+  attribute, set by the runtime on a unit with `execution: true`; an executing analyst without one
+  refuses its turn (ruling Q3, 2026-11-21).
+
 - **Import plan.** `agents.roles` imports `units.unit` after `AgentRole` and `TurnOutcome` exist
   (`# noqa: E402`); `units.unit` reads those at the top and the rest of `agents`, `guard` and
   `units.definitions` inside its methods; `units.definitions` reads the cap readers lazily, so it no
@@ -533,7 +541,7 @@ same-turn call, the coders follow the toolkit).
                        chain closed (nothing open, nothing queued; or the turn's close) ─► Chain.announce:
                        ≥ 1 landed → pipeline.chain.notice {toolkit, holder, chain, succeeded, text}
  every other unit, at its next FRESH turn (Unit.run_turn, a turn not answered from its record;
- the worker's analyze first, before its catalogue):
+ an analyst's brief turn first, before its catalogue):
    Unit.take_toolkit ─► move_toolkit(why="fresh_turn")  (an executing unit's view to its toolkit's HEAD)
                      └► landing_notices(): the notices after its last fresh unit.turn.start (its first
                         fresh turn: after its own first unit.spawn), of toolkits it sees, not its own
@@ -560,14 +568,15 @@ same-turn call, the coders follow the toolkit).
   between that read and the start line is told at the next fresh turn, never lost. A unit's first fresh
   turn is told every notice written after it came into existence (its own first `unit.spawn` line; a
   starting unit's precede the run's start), never one from before (main's ruling 2026-11-30, after LV6
-  marked a starting worker told and showed it nothing). The notices join
-  the turn's own message list in place (`_with_notices`), so the lead's cycle, whose chain marks
+  marked a starting unit told and showed it nothing). The notices join
+  the turn's own message list in place (`_with_notices`), so a holder's chain, which marks
   positions in that list, keeps one conversation. A job's answer moves the view and takes no notice
   (ruling R5: notices are for the unit's own conversation; `take_toolkit(notices=False)`, its start
   moves no cursor); a brief turn, a child's own conversation, takes them.
 - **The holder** that runs the target reads in `submit_for_review`'s answer that the tool is declared
   and callable in this turn and that its REPL's earlier variables are gone; the link's record says it
-  "is callable in your own turn" (a holder running no toolkit: "becomes callable once the workers rerun").
+  "is callable in your own turn" (a holder running no toolkit: "becomes callable once the workers rerun",
+  the text as the code words it).
 
 ### The coding pipeline on the unit (`units/pipeline.py`, step 6 row K4; CLAUDE.md §9.7 "Kind B")
 
@@ -589,23 +598,23 @@ same-turn call, the coders follow the toolkit).
 
 - **One object per holder instance**, built by `wire_unit` for a definition whose grant names `author_tools`
   (a unit built outside the run's wiring gets one at first use: `Unit.pipeline`). It owns what the
-  lead's cycle and its `_ChainDriver` held: the chain (`Chain`; `roles._ChainDriver` stays its name for
-  readers), the tools
+  pre-6a lead's cycle and its `_ChainDriver` held: the chain (`Chain`; `roles._ChainDriver` stays its
+  name for readers), the tools
   (`extra_tools`: `wait_for_reply`, `submit_for_review`, `respond_to_review`, `author_chain`, each
   executor reading the turn's chain at call time, the commit minted by `guard_commit`), the `coder`
   address (`coder_link`, the channel's `CoderLink`) and the exit rule (`exit_problems`).
 - **Any holder** (row K6; CLAUDE.md §9.7 Kind B and Grants): every turn of a unit holding the grant declares
   the pipeline for the whole turn. `Unit._seat_react`, which every turn entry passes (a fresh turn, a
   brief, a job's answer, a kept turn a text resumes, a turn continued after a stop), holds it when no
-  chain runs (the lead's cycle begins its own with the debate's links: a residual folded at step 6a,
-  when lead and worker become one analyst), the chain naming the turn's id on its ledger lines (its
+  chain runs yet (since step 6a row S no role opens its own), the chain naming the turn's id on its ledger lines (its
   link cut's `rewrite` part): `Pipeline.open_turn(source, report, messages)` begins a chain on the
   turn's own message list
   (the loop shares it, so a closed link's cut edits the live conversation), its links built from the
   target alone (`target.root`, `target.authoring_branch`, `worktree_base` = the run's `authoring/`,
   set by `wire_unit`) and the unit's `human_handler`; adds `extra_tools(True)` to the turn's source
   and sets `source.pipeline` (the `coder` address); shares the report workspace's `briefs` (a tool brief
-  is judged, locked and minted with the turn: the worker's and an answer's surfaces mint receipted
+  is judged, locked and minted with the turn: an analyst's and an answer's surfaces mint receipted
+
   briefs at the lock, `guard.report`); and fills `UnitTurn.pipeline_target`. `close_turn` closes every
   open group, then releases the chain. `TurnChainOutcome(authored, committed, author_budget)` is such a
   turn's chain outcome.
@@ -677,14 +686,14 @@ same-turn call, the coders follow the toolkit).
   `START_FAILED`) gives it back (`refund`, `pipeline.link.refund {toolkit, group, reason}`; ruling
   2026-11-28); a landing conflict spends none (the merge queue's). `Run.restore` replays every pool
   from those lines (`ToolkitQueue.replay`), so a resumed run re-spends nothing. `sessions` holds the
-  sessions open on the toolkit; `lock_path` is the merge queue's landing lock. The debate counts no
-  credit; the lead's cycle outcome's `author_budget` is the pool as the cycle left it.
+  sessions open on the toolkit; `lock_path` is the merge queue's landing lock. A turn's
+  `TurnChainOutcome.author_budget` is the pool as the turn left it.
 - **The exit rule binds every holder:** `Unit.validate` refuses `turn_end` while any group is open,
-  whatever the report class (it left the lead's `lead_rules`); the refusal is listed first, unheaded.
+  whatever the report class (it left the pre-6a lead's `lead_rules` at row K4); the refusal is listed
+  first, unheaded.
 - **A link the run stopped in** (row K8; ruling 7; main's K8 rulings): a holder's turn the run stopped
-  in takes back its chain from the ledger (`Chain.restore(rows, actor, turn)`, called by the lead's
-  `_restored_source` and, for every other holder, by `Unit._seat_react` right after `open_turn` on a
-  continued turn): the briefs its `author_chain` calls filed are filed again as they were
+  in takes back its chain from the ledger (`Chain.restore(rows, actor, turn)`, called by
+  `Unit._seat_react` right after `open_turn` on a continued turn): the briefs its `author_chain` calls filed are filed again as they were
   (`filed_chains`: an answered call, or the call the run stopped in once a link line follows it;
   `_refile`, a brief its drafts restored kept), the links opened, the closed links' results and the
   last rationale come back, and in a turn that has not ended (`_turn_ended`) each link it opened that
@@ -711,9 +720,8 @@ same-turn call, the coders follow the toolkit).
   brief_id, toolkit, outcome, sha, counters}`; a drive tool's call the run stopped in is answered
   `INTERRUPTED_DRIVE` when its holder had links open (`guard.server.answer_interrupted`). A link that
   cannot be restored closes as a failed link (`_fail_restored`), its credit spent.
-- **What did not move (rows K6, K7):** whether a turn may author is still the lead's cycle's
-  condition (grant ∧ a toolkit root, offered on every cycle); the target is the definition's grant,
-  read per link (`pipeline_target`).
+- **Whether a turn may author** (step 6a row S): every turn of a holder holds the pipeline (above);
+  the target is its definition's grant, read per link (`pipeline_target`).
 
 ### A unit's turns by key, and its resume (`units/unit.py`, step 5 R2d; CLAUDE.md §9.7 Resume)
 
@@ -728,7 +736,7 @@ answers from its own lines. Three lines, actor = the instance:
 | `unit.turn.result` | `keyed_turn`, after the role adapter (the commit point of a keyed call) | `key, turn, entry, outcome, state, result` or `raised`, a filed turn's `admitted` and `briefs` (`{id: {value, sha256}}`, row BR) |
 
 `outcome`: `filed`, `unfiled` (returned without an accepted `turn_end`: the harness's own `LoopEnd`
-kind, the worker returns a failed report on it), `failed` (a `UnitTurnFailed`), `exhausted`, `fault`
+kind; the role's entry raises on it, nothing composed), `failed` (a `UnitTurnFailed`), `exhausted`, `fault`
 (a `HarnessFault` or any other exception of our code). `key=` on `run_brief` and the reviewer's
 `route_turn` (one decorator, `keyed_turn`, outside `_one_turn_at_a_time`); `None` runs as
 before (its lines carry `key: null`). A key's latest record decides:
@@ -738,8 +746,9 @@ before (its lines carry `key: null`). A key's latest record decides:
  unit.turn.result         → the result rebuilt (Unit._from_result: the role's _result_value), or the
                             recorded failure raised again (recorded_failure: same class and words)
  start, no end            → unfinished: the entry runs again; run_turn continues the SAME turn id
- end, no result           → failed/exhausted/fault raised again (a lead cycle's spent credits carried,
-                            _carried_by, N11); filed/unfiled answered from the record (reports
+ end, no result           → failed/exhausted/fault raised again (`_carried_by`: a hook no role
+                            overrides since step 6a row S; credits replay from the pool's lines);
+                            filed/unfiled answered from the record (reports
                             restored, locked when filed) and the entry's tail runs
  nothing                  → a fresh turn
  an account-wide failure  → an incident (ruling 2026-11-23): never raised again, the turn goes on
@@ -756,15 +765,15 @@ pins `_pins`), the drafts restored on the source (`guard.report.restore_reports`
 `Continuation` (counter steps, the drafts' versions) handed to `AgentRole._react_loop`, which seeds
 the turn's state with those versions and starts the loop with `harness.loop.replay_counters`, so a
 crash grants no budget. The continued turn's end and result carry its key and real outcome.
-`_history_seed` returns nothing for a re-issued call (no fork); the lead's chain driver takes
-`resumed_turn_id()`, and its cycle takes back what its chain did (`roles.recorded_chain`: links
-opened = credits spent, closed links' results, the last chain's rationale; a link in flight is
-restored, row K8, `units.pipeline.Chain.restore`). A driver whose `resumes` is false raises
+`_history_seed` returns nothing for a re-issued call (no fork); a holder's continued turn takes back
+what its chain did (`units.pipeline.Chain.restore` over `recorded_chain`: links opened, closed
+links' results, the last chain's rationale; a link in flight is restored, row K8). A driver whose `resumes` is false raises
 `units.runtime.TurnNotResumable` before anything is written, and no result is recorded for it (a run
 incident, not the unit's end).
 
 **What callers read comes from the record** (main's ruling: a partial peer summary changes a result):
-the worker's `last_tool_results` are rebuilt for the whole turn by `roles.recorded_tool_results` (the
+an analyst's `last_tool_results` are rebuilt for the whole turn by `roles.recorded_tool_results` (the
+
 call's `tool_result` line with its `call_context`, the result receipt's text, and a failed call's own
 `stdout`, the one field `guard.receipts.call_record` adds); its figure catalog takes the turn's
 pre-crash figures (`_restored_source`); the librarian's `captures` take the documents the turn opened
@@ -1007,7 +1016,7 @@ a fresh home.
   `<run folder>/.sessions/<instance>`, mode 0700, every session of the instance runs in it and it is
   kept at close (Claude's transcript, Codex's rollout and state). `SESSIONS_FOLDER = ".sessions"`: no
   instance path segment may start with a dot (`units.run`), so it lies in no unit's own folder, a
-  unit's only write place; a reach reading `run` or `runs` (reviewer, lead, worker) shows it
+  unit's only write place; a reach reading `run` or `runs` (reviewer, every analyst) shows it
   read-only. Measured per session (R2e probe): Codex 2.6 MB (SQLite state, logs and thread history
   with WAL files, the rollout), Claude 0.24 MB.
 
@@ -1257,8 +1266,8 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   place under `write` or `own` under `read`, a place named twice, a store no `stores:` entry declares
   (checked only when the configuration declares stores: a run without stores issues no keys), more
   than one store, a role other than `reader`/`producer`, and a store on a definition with neither
-  `execution` nor the `catalog` tool set (its keys would reach nothing: only a unit's REPLs and the
-  lead's catalog query use them, so a named store is never silently ignored); `network: false` beside
+  `execution` nor the `catalog` tool set (its keys would reach nothing: only a unit's REPLs and a
+  unit's catalog query use them, so a named store is never silently ignored); `network: false` beside
   a `NETWORK_TOOL_SETS` set or a store on an executing unit; `environments` (non-empty or `all`)
   without `execution`.
 - `resolve_reach(definition, *, run_id, instance) -> Reach(read, write, stores, network, environments)`
@@ -1287,7 +1296,7 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
 - `check_reach_excludes_other_toolkits()`: the launch preflight item `reach_excludes_other_toolkits`
   (after `reach_excludes_repo`): no folder an executing unit reads (its reach resolved for a stand-in
   run) is or holds a declared toolkit's checkout the unit does not name. Residual: the `runs` place
-  holds the coding pipeline's authoring worktrees (`<run>/authoring`), which a worker reading `runs`
+  holds the coding pipeline's authoring worktrees (`<run>/authoring`), which an analyst reading `runs`
   can read.
 - `check_reach_excludes_repo(definitions=None)` (and `check_reach_excludes_other_toolkits(definitions=None)`; `definitions` by name or instance, default the templates; the seats' check passes the seats): the launch preflight item `reach_excludes_repo` (after
   `unit_definitions`): every definition resolved for a stand-in run, and every folder a place may
@@ -1302,7 +1311,9 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   `store.health` keeps the store's folders away from, and `sandbox.jail.configured_roots` mirrors for
   a process outside any unit.
 - `check_unit_definitions()`: the launch preflight item `unit_definitions` (after the toolkit
-  contract): `load_definitions()` and a definition for each graph role, else `DefinitionError`.
+  contract): every report class's jobs resolve (`check_report_jobs`), `load_definitions()`, and a
+  definition for each role class (`reviewer`, `librarian_io`, `analyst`), else `DefinitionError`; then
+  each template's and starting seat's grant and environments (`launch_definitions`).
   Each unit's wiring (`units.wiring.bind_definition`, called first by `wire_unit`) loads its
   definition too, so a bad definition fails at launch, never at a seat's first turn.
 - `units.seats`: `seats_dir(run_id) -> Path`; `record_path(run_id) -> Path`; `seat_definitions(templates,
@@ -1430,8 +1441,8 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   `channel.resume.end`) and a human sender nothing; the text then waits for a next turn the seat may
   never get. Reachable only after a teardown close or a stopped fresh turn.
 - (DR3 re-review) After an unfiled fresh turn the router tells a sender the seat "has not started
-  its turn yet" (`router.state`); the wording is wrong, and the text waits for a next turn (a worker
-  in the debate's last round has none).
+  its turn yet" (`router.state`); the wording is wrong, and the text waits for a next turn (a child
+  whose parent re-briefs it no more has none).
 - (DR3 re-review) Requeued texts are appended after texts that arrived meanwhile and were never
   drained (`add_steer` appends): an order inversion that predates the driver (D5, both drivers).
 - (DR3 re-review) A failed resume closes its session and drops the kept turn (`RoleEnd`); a text it
@@ -1445,23 +1456,24 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   beside it and are granted to every unit.
 - A tool no declared toolkit owns is still granted (`toolkit_contract.owner` is None; only fakes have one).
 - The resolved reach binds each unit's processes (L1c: opener, REPLs, shell) and, through its opener,
-  every in-process read for it (L1d); its `read` is what the reviewer's and the lead's read tools name
+  every in-process read for it (L1d); its `read` is what a read-only source's tools name (the reviewer's,
+  an analyst's without execution)
   (`units.wiring._reach_read`). `tests/test_unit_reach.py` pins the resolved reach to fixed paths.
 - A store named in `reach.stores` is checked at load only against a configuration that declares
   stores; one declaring none issues no keys at all.
-- `read_only_source` mints under the unit's `receipts`, not the configured provider's; a lead wired
-  without `receipts` mints nothing in its turn (`units.wiring.wire_unit` sets both to the run's store).
+- `read_only_source` mints under the unit's `receipts`, not the configured provider's; an analyst
+  without execution wired without `receipts` mints nothing in its turn (`units.wiring.wire_unit` sets
+  both to the run's store).
 - Two spellings of `rev`/`lib` remain: the definition's `source`, and `REVIEWER_SOURCE` inside
   `reviewer_turn_problems` / `LIBRARIAN_SOURCE` as `LibrarianToolProvider`'s default. The units pass
   `Unit.source` wherever a role passed the constant; equality is pinned by
   `tests/test_unit_definitions.py`.
 - A role files only its own report class (`Unit.report_models`: reviewer `ReviewerReport`,
-  librarian `LiteratureReport`, worker and lead `AnalystReport`); a worker may file the lead's surface
-  and back, the two kinds sharing one class.
+  librarian `LiteratureReport`, analyst `AnalystReport`).
 - Two definitions declaring the same `source` are not refused; their units would mint into one handle
   namespace.
 - `role` (the class attribute) still names the ledger's event prefix and team; it equals the
-  definition's `model` and `name` for the four roles today.
+  definition's `model` and `name` for the three role classes and the overseer today.
 - claude-agent-sdk (row AC): the CLI's `Bash` starts in the unit's default environment (ruling a);
   `use_env` switches only our REPL and shell; a native tool's image
   result reaches the ledger as text only; a fresh session's history (and a reseed's) goes in as text
@@ -1491,27 +1503,25 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   of a unit with no execution backend is not among the `/tmp`s `UnitProcesses` removes.
 - **Turns by key and resume (step 5 R2d).** A kill between a turn's `unit.turn.end` and its entry's
   `unit.turn.result` re-runs the entry's tail on the re-issue (a second `*.filed` line, the librarian's
-  memory laid down twice, the lead's `chain_state` twice); a kill between `unit.turn.start` and the
+  memory laid down twice, a holder's `chain_state` twice); a kill between `unit.turn.start` and the
   history's `turn_start` starts the turn afresh under the key, its seed without the earlier turns'
   record; the model call in flight at a kill is never booked (its cost is lost from the ledger); a
   rebuilt `ToolResult` keeps no `elapsed_s` (0.0) nor a successful call's stderr (neither reaches the
   model or a peer); a continued librarian turn does not re-register the papers it stored in the
-  knowledge base before the kill (their memory is not laid down); a continued lead turn restarts its
-  chain driver empty (a coding link in flight is reset at the incident, step 6 / R2f); the turn's
-  REPL and shell variables are gone (the restart text says so).
+  knowledge base before the kill (their memory is not laid down); a continued holder's turn takes its
+  chain back from the ledger (row K8, `Chain.restore`); the turn's REPL and shell variables are gone
+  (the restart text says so).
 - **R2d review round.** A kept turn rebuilt from the ledger takes a spawned unit's checks
   (`_brief_turn`); harmless because a resumed turn's `turn_end` is the channel's (its filed report
-  stands, never checked again; finding (1) not reproduced, pinned by a test). A continued lead cycle's
-  link that was in flight closes as interrupted on the ledger; resetting its work and saving its patch
-  is the launch's heal (R2h), a commit that landed without its record is step 6's
-  (`pipeline.commit.intent`), and its saved-patch note (`patches`) is not restored. The argument hash
+  stands, never checked again; finding (1) not reproduced, pinned by a test). A link in flight at the
+  kill is restored by row K8 (adopted, landed again or reopened, above). The argument hash
   reads a model by its JSON, a path by its text and any other object (a handler, a co-lead, a
   render holder) by its type only, so a change inside such an object is no divergence. A rebuilt
   `ToolResult` reads its text byte for byte.
 - **R2d residuals (review, 2026-11-23).** (a) A continued turn's silent-turn count is not replayed
   (it restarts at 0; the absolute ceiling still bounds the turn). (b) `history.turn_ledger` takes a
   turn's `grace_opened` lines by event prefix and sequence, not turn id: right only while a unit runs
-  one turn at a time (its turn lock). (c) Every worker result records its whole figure catalog, and
+  one turn at a time (its turn lock). (c) Every analyst result records its whole figure catalog, and
   each re-issue re-reads the whole ledger (once per result row in `restore`): cost, not correctness.
   (d) A kill between `unit.turn.end` and the result line re-runs the entry's tail (a second `*.filed`
   line, the librarian's memory laid down twice; above). (e) `RESTARTED_TEXT` stamps UTC, while the
@@ -1533,10 +1543,8 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   twice on the event loop; once its turns pass the compaction floor, each review's seed runs a fork.
 
 ## Open items for later steps
-- Step 6: the pipeline grant becomes holdable by any unit (its target already travels with the
-  session, row K1; the run still offers it on the lead seat only).
-- Step 6: a unit granted the coding pipeline whose reach has no network still drives an author
-  harness whose shell has the network (`network: false` binds the unit's own processes only).
+- A unit granted the coding pipeline whose reach has no network still drives an author harness whose
+  shell has the network (`network: false` binds the unit's own processes only; CLAUDE.md §13).
 - R2g residuals: a kill between a child's `add_seat` and its `unit.spawn` leaves a seat file the replay
   does not count (its spawn call is answered "no child was created"); a child that failed while it was
   wired has no recorded receipt source (it minted nothing, so a later child may take its name); the
@@ -1700,7 +1708,8 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   `roles._librarian_react_loop_cap`.
 - `UNIT_PROMPTS` — a unit prompt file to its prompt role (`agents.prompts.UNIT_ROLES`).
 - `definition_of(name) -> UnitDefinition` — one definition by name from `units_dir()` (`Unit.definition`,
-  `graph.runtime.default_workers`).
+  the spawn registry, the launch's seat checks, `monitor.metrics`).
+
 - `check_unit_definitions()` — the preflight item (Interfaces).
 - `units.wiring` (W1):
   - `async wire_unit(unit, instance, run)` — the steps above, in that order; raises what a step raises
@@ -1760,7 +1769,7 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   `definition` setter raises it as `DefinitionError`).
 
 ## Changelog
-Compacted 2026-11-21 (D1); detail in git history.
+Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-11-19 — Phase 3 step 1 C1: package created; `UnitDefinition` (`schemas/unit.py`), the four
   definitions under `config/units/`, the name registries, caps by reference to their
   `orchestration.yaml` key, `load_definitions`, `definition_json_schema`; the worker's `list_dir`
@@ -1803,178 +1812,46 @@ Compacted 2026-11-21 (D1); detail in git history.
   unit usable under any orchestrator; (user 11-23) a child's crash is its failure delivered to its parent; an
   account-wide failure is the run's incident; teardown leaf to root by the runtime's topology; (main 11-23) Codex
   resumes as a new raw-events thread; what callers read comes from the record.
-- 2026-11-23 — DOC5 (step 5 docs pass): the wiring diagram shows no process started at wiring; the seat record sits beside the ledger; the running-seat writer marked as not built (Open items).
-- 2026-11-23 — Mid-run seat-file edits dropped (user ruling): a seat's file is written once, at launch or spawn.
-- 2026-11-23 — Row BR (briefs on edges, CLAUDE.md §9.8): `ReportKind.briefs`; `Unit.filed_briefs`
-  with `handed_briefs`/`brief_record`/`briefs_from_record` (recorded on `unit.turn.result`, rebuilt on a
-  re-issued key); `Spawner._deliver` puts a spawned unit's briefs in its parent's inbox (kind `brief`,
-  `brief/<child>/brief/<n>/<id>`) before its report, `spawn.report.briefs`; `_reviewer_call` passes the
-  turn's briefs, `_lead_call` no `viewable`; the worker's definition chains `turn_brief_problems`.
-- 2026-11-23 — Row BR review: `handed_briefs` hands a brief on only when its route applies
-  (`BriefType.handed`: a probe with `rework`, a follow-up with a team assigned); `_deliver` keeps the
-  briefs' puts and the report's put adjacent (commented).
-- 2026-11-23 — Row RC0 (report validation as a CI-style pipeline): definitions name no validators
-  (`UnitDefinition.validators`, `Validator`, `VALIDATORS` removed; ruling 3); `Unit.validate` runs every
-  report of the turn through its class's jobs from `orchestration.yaml` `report_jobs`
-  (`agents.report_jobs`), with the unit's `store_records` on the turn; `UnitTurn` moved to `guard.jobs`
-  (re-exported, `records` added); `check_unit_definitions` checks the report classes first; `wire_unit`
-  gives a unit holding store keys without a backend (the lead) its `store_records` view;
-  `recorded_failure` keeps a `HarnessFault`'s incident (`account_wide`) from the record. No
-  `LEDGER_FORMAT` bump: the ledger's lines are unchanged; a seat file written before RC0b names
-  `validators` and is refused at a resume by `read_seat` (`validators: Extra inputs are not permitted`).
-- 2026-11-24 — Row RC0 review: `Unit.validate` is async (its jobs doing I/O run off the event loop);
-  `recorded_failure` keeps a fault's incident. Supersedes the RC0 entry's "No `LEDGER_FORMAT` bump":
-  `LEDGER_FORMAT` is 3, so a run launched before RC0 is refused at resume as an old format, before its
-  seat files are read.
-- 2026-11-24 — Row RC2a-d (a job to an existing unit): `Spawner.ask`, `AskRight`, `Job`, `OUT_OF_TURNS`,
-  `job.refused`/`job.task`/`job.answer`, the wait-graph cycle rule, `_admit` (every started or wired
-  unit), job delivery (`_answer`, inbox kind `answer`), `close` cancelling open jobs, `_restore_jobs` and the
-  re-issue in `resume_children`; `Unit.run_job`/`_answer_job` (keyed, action `job`, entry `_answer_job`),
-  `after_unfinished`, `_answer_workspace`, `ask_right`, `validate` reading `UnitTurn.report_class`, `run_turn`
-  leaving `filed_briefs` for a job, the kept turn kept on a failed answer (`_seat_react`, `_restore_kept`)
-  and rebuilt for a filed one (`_materialize_kept`), `RECEIVED_KINDS`, `granted_tools` + `ask`;
-  `SessionDriver.loop` keeps the kept session for a `job` turn.
-- 2026-11-24 — Row RC2 review (stateless review): a wait edge counts while its waiter holds its turn lock
-  (`Spawner._in_turn`), and a message resume a sender waits for is an edge (`resumed_by`); a re-issued job
-  waits for every turn the run stopped in but its own key (`after_unfinished`, `_clear_unfinished` from
-  `_reissued` and `resume`); an answer's scope admits what the unit's filed turns admitted (`_admitted_before`);
-  `kept_answer()` (a follow-up exhausting a kept answer is that job's failure, router); a restored kept answer
-  of a worker keeps its own results list; `SessionDriver.loop` closes the earlier kept session after a filed
-  answer.
-- 2026-11-24 — Review RC5: a job brief that fails validation is refused with the same per-block texts as
-  a brief written with `write_report` (`react.brief_validation_problems`); the cycle refusal writes
-  `message(to="<unit>")`.
-- 2026-11-24 — RC6 (docs): the jobs' residuals recorded under Residuals (queue without a cap, a stopped keyed
-  turn never re-issued, the wait outside the cycle rule, no `$args` oracle cell).
-- 2026-11-28 — Value boxes row 5 (review F2): `Unit.run_brief` hands the child its brief with each ⟦ ⟧ the
-  parent wrote printed as [ ] (`provenance.bindings.escape_reserved`): only the runtime draws a value's box.
-- 2026-11-28 — Value boxes row 9: `Unit.run_brief` and the answer turn's `your_turn` text ask the unit
-  to rest every value on a citation (was "every number on a receipt").
-- 2026-11-28 — Phase 3 step 6 row K1: the pipeline target is no longer bound for the run; the lead seat's grant reaches each authoring session through its construction (`agents.roles._pipeline_target`).
-- 2026-11-28 — Phase 3 step 6 row K4: `units/pipeline.py` (`Pipeline`, `Chain`, `Group`): the coding pipeline is the unit's, built by `wire_unit` for a granted definition; the chain (from `roles._ChainDriver` and `LeadCycle`), its tools as extra tools, the `coder` address and the exit rule ("a coding session is still open", now `Unit.validate`'s for every holder) moved there; the open links are a set of groups named `<holder>/<call>`, opened one at a time; `Unit.free_tools`/`granted_tools` read `Unit.pipeline`; a granted unit's prompt reads `coding_pipeline.md` after its own file; the import-boundary test covers the new module.
-- 2026-11-28 — Row K4 review fix: `run_on_seat` rebuilds the prompt when the seat's `coding_pipeline` differs from the template's (a spawned lead, whose seat holds none, reads no pipeline guidance).
-- 2026-11-29 — Phase 3 step 6 row K5: `ToolkitQueue` (one credit pool per toolkit per run, `tool_author_cap`, its open sessions and landing lock) on the run's table (`Run.queue`, `Run.author_cap`, replayed by `Run.restore` from `pipeline.link.open`/`pipeline.link.refund`); `Run.open_group` records each kind B group (kind `group`, not counted against `max_agents`); `RunContext.run_table`; `Pipeline(unit, queue=, run=)`, `sessions`, `pick`; the chain opens every link whose dependencies ended at once (`open_ready`), closes the group a session ran (`advance(session)`), cuts once no group is open, refunds a link whose coding program never started (`START_FAILED`, ruling 2026-11-28); the drive tools take `coder` (a group's address) and a wait naming none waits on every open coder (`execute_wait_coders`).
-- 2026-11-29 — Row K5 review fixes: `author_chain` at an empty pool files nothing (is_error, CLAUDE.md §9.7 Kind B); each session's worktree and branch are named after its group (`build_authoring_session(link=)`); a spawned holder's group segment is taken after its own name; `advance(session)` for a session no longer open closes nothing; `recorded_links(rows, actor, turn)` names the turn's opened and closed links by brief (`pipeline.link.open`, `analyst.tool.authored` now carrying `brief_id` and `group`), and `_restored_source` rebuilds from it; the closed-link narrative names its link while other links share the transcript; `compaction._link_start` finds the asked link's group; `message` takes `coder` and a stopped coder's notice names its address.
-- 2026-11-28 — Phase 3 step 6 K9 follow-up: `authoring_result` returns `cause="start_failed"` for a session whose coding program did not start; `_record_link` records `cause`; `session_tools`' `wait_for_reply` hands `execute_wait_coder` the chain.
-- 2026-11-29 — K3f+K9f review rulings: a `start_failed` link is closed by `Chain._close_current` with one plain sentence of facts (the cause, the `start_failed` close, the refund), no narrative call and no cut of its opening answer (C2); `ToolkitQueue.start_failures` by coder member (its model), counted at that close and replayed from the refund lines (`member` on `pipeline.link.refund`), and a second one for a member makes `Chain.advance` raise `agents.react.CodingProgramDoesNotStart`, a `RunIncident`, before another link opens (C3); `execute_wait_coders(sessions, arguments, chain=None)`. Residual (R6): K5's refund at a link's open (`_try_open`, a `connect()` that raised) almost never fires since `connect()` only records; kept.
-- 2026-11-29 — Phase 3 step 6 row K6 (CLAUDE.md §9.7 Kind B and Grants; rulings 2026-11-29): any holder. `Unit.run_turn` holds the pipeline for every turn of a holder whose role does not (`Pipeline.open_turn`, `close_turn`, `TurnChainOutcome`; `Pipeline(worktree_base=)` from `wire_unit`); `Chain.layout` and `choose_layout` (the holder's coder and co-lead members, three vendor rules); the grant is an allow-list (`Grant.spawn`, `Grant.author_tools`, `UnitDefinition.author_toolkit`), a spawned child's set by its parent (`spawn(..., grant=)`, `child_grant`, `grant_problem`, `SpawnRight.grant`), an empty `spawn` declaring no spawn tool; `Run.spawn` refuses a child's grant beyond its parent's; the seat checks (`seat_definitions(classes=, vendors=)`) drop `holders` and `pipeline_target` (any seat may hold the grant: report filing briefs, one toolkit, target run by an executing seat, a passing vendor pair); `seats.read_seat` refuses a seat file written before the allow-list; `ReportKind.brief_workspace`, `definitions.pipeline_grant_problem`.
-- 2026-11-29 — Row K6 review fixes and rulings: the holder hook moved from `Unit.run_turn` to `Unit._seat_react` (every turn entry; `run_turn` fills `UnitTurn.pipeline_target` for a holder), its chain naming the turn's id (A1); `graph.runtime._seat_vendors` reads a seat's `model` edit first (A2); `pipeline.link.open` records the layout's `coder` and `colead` members (`Chain._layout_names`, B5); a resumed turn answers `author_chain` with `guard.channel.RESUMED_AUTHORING` (B1); `Pipeline.open_turn` adds the pipeline's tools once per source.
-- 2026-11-29 — Phase 3 step 6 row K6b (CLAUDE.md §9.7 Grants): regrant. `Spawner.regrant`, `_apply_grant`, `_not_withdrawn`, `_withdrawn_by_regrant`, `SpawnRight.regrant`, `withdrawn_names`, `REGRANT`/`REGRANT_REFUSED`; `Run.regrant`, `Run._within` (the spawn's grant check, shared); `seats.regrant_seat`; `Unit.withdrawn`, `_take_regrant` (at `run_turn`'s and `_seat_react`'s start), `_granted_since`; `granted_tools` adds `regrant` with `spawn`; the pipeline's `author_chain` refuses once withdrawn (`Pipeline.extra_tools`). Main's choice asked: a withdrawn pipeline is kept and refused at the tool at once, then dropped at the child's next turn start (its groups closed by then).
-- 2026-11-29 — Row K6b rulings B1–B6: a regrant applies wholly at the child's next turn start (`Run.regrant` checks and returns the record; `Spawner._apply_grant(unit, instance, seat, record, parent)` stores it and the withdrawn tools); review fixes A1 (a kept turn's narrowed `spawn`/`regrant` answered "withdrawn by" through the channel's `Seat.withdrawn`) and A2 (the notice id is the file version); `_interrupted_regrant`.
-- 2026-11-29 — Phase 3 step 6 row K7: the reload after a commit, the pinned view and the ruled notice. `Unit.toolkits_seen`, `move_toolkit`, `landing_notices`, `take_toolkit` (the fresh-turn hook, called from `run_turn` for a turn not answered from its record, and from the worker's `analyze` before its catalogue), `_restore_toolkit_view` (from `restore`), `_with_notices`, `TOOLKIT_VIEW`; `unit.turn.start` names the REPL's commit (`toolkit`). `pipeline.CHAIN_NOTICE`, `chain_notice_text`, `Chain.runs_target`, `_reload_holder` (the holder running the target reloads inside the landing call), `Chain.announce` (at a chain's close and the turn's), `Chain.announced`. `_wire_execution` gives each executing unit its own registry (`RunContext.registries` by instance) and its REPL `view_owner` (the run's id). The kept-turn order with row K6b: K6b's grant application first in `run_turn`, then `check_granted`, then `take_toolkit` right before `_react` (agreed with a84cbfa82a5248bcc).
-- 2026-11-29 — Row K7 review fixes: the notices join the turn's list in place (F1: the lead's cycle shares it with its chain); each fresh turn's start records `notices_through`, so a notice posted between the read and the start is told next time (F2); `Chain.result_of` by brief id for the notice (F7); the holder reloads before the committed link closes, and its record says "is callable in your own turn" only when its view moved, else "becomes callable at your next turn" (F8); a restore whose pin cannot be taken leaves the view to follow the head, whatever the error (F10).
-- 2026-11-29 — Row K7 rulings: R5, a job's answer turn moves the view and takes no notice (`take_toolkit(notices=)`, the cursor skips `job` starts); a brief turn takes them. R2, R7, R8 residuals (mount points in shared views; the shell and the opener read the live checkout; one ledger read per fresh turn); R4 the holder moves to HEAD.
-- 2026-11-29 — Phase 3 step 6 row K8 (ruling 7; main's K8 rulings Q1–Q3): a coding link the run stopped in is restored at the resume, never closed as interrupted (`INTERRUPTED_LINK` removed). `Chain.restore` (the lead's `_restored_source`; every other holder from `Unit._seat_react` after `open_turn` on a continued turn) re-files the turn's `author_chain` briefs from the ledger and restores each open link at no new credit: adopted from its landing intent when the authoring branch holds the SHA, landed again when it waited in the merge queue (the co-lead's recorded verdict carried for the identical changeset only), else reopened from its last submission at its recorded base with the members its open line names; counters from `pipeline.link.counts` (a submission in flight is not charged); one runtime notice to the holder; `pipeline.link.reopen` per link; the drive tools' interrupted answer. The resume reads every seat file's grant (`graph.runtime._resumed_pipelines`) and refuses a dirty checkout a seat authors into instead of resetting it.
-- 2026-11-29 — Row K8 review fixes and rulings (stateless review): an account-wide failure or a repeated start failure during a restore is a run incident (re-raised); a reopened group's coding program failing to start refunds nothing (`Group.reopened`); `_land_again` charges the submission it lands (a landing given back refunds it); each `author_chain` writes `pipeline.chain.filing {call, first}` before it runs (`FILING_EVENT`, `filed_chain_calls`), so a kept turn's briefs are filed again under their own ids, and a stopped link whose brief is not on the record is a failed link (`_unknown_brief`); a link reads only its own lines from its open line on; adoption skips the layout check and a fault after the commit is found records it committed anyway (`_adopt_on_record`, ruling 4); a landing whose intent line was lost is adopted by its `AR-Run`/`AR-Link` trailers (`merge_queue.landed_by_trailers`, ruling 12); the links still to open take the members the last filed `author_chain` named (ruling 7); stranded briefs are not queued again (ruling 11); the mark of a link whose opening answer is gone is the last compaction record, else 0 (ruling 9); the prune's patch of a reopened link's tree is named to its coder and the holder (ruling 13); restored sessions close last, a failed close handed to `unclosed_sessions` (`_close_session`); the counters are set before an adoption; the notice id is keyed on the run's `run.resume` count. Residuals: a kill between the live `analyst.tool.authored` line and the commit receipt's mint leaves a committed link without a receipt (predates K8); a kill inside `merge --ff-only` leaves git's lock, which the resume names (graph).
-- 2026-11-29 — Row K8 re-review rulings (stateless re-review): a reopened link opens at the base its last snapshot was taken at (`authoring.snapshot.saved` carries `base`), and the coder's refresh (row K7) or a landing rebases it onto the tip; the patch named to a reopened link's coder and its holder is the newest of its own since it opened, a launch's prune or a stop's cleanup (`_left_patch`: `pipeline.session.pruned`, `coder.tree_reset`); a stop's link record says the link is restored at the resume, and `compaction.seat_links` reads a stopped link and its reopened session as one link; `_adopt_on_record` records a commit once (a brief already closed is skipped) with the reviewed brief version from the link's last queue line and the configured submission cap, and a link whose commit the branch holds is never recorded failed whatever faults; a trailer search runs only for a link that submitted, past its first submission's base. Tests: `tests/test_pipeline_restore.py` (a holder's chain live on the fixture toolkit, the ledger cut at a kill line, `Chain.restore` over it). Residuals: a later chain notice can name a stranded brief again (the rebuilt announced set covers closed briefs only, re-review 4); a link number recomputed at a restore can shift when a brief cannot be filed again, and `seat_links` could then merge two links (needs a ledger from before the filing line, re-review 6); a restored chain announces as soon as nothing is open or queued, earlier than the live path, which announces at its next advance or close; the holder-reload flag (`_holder_moved`) is not reset by a restored close; a chain notice is lost when the run dies between an accepted `turn_end` and the chain's close.
-- 2026-11-29 — Row K8 (main's ruling after the merge): the trailer search for a landing whose lines were lost runs past the base the link's first session opened on (`coder.session_start` carries `base`), so a link whose submission and landing lines a host loss dropped is adopted, not reopened; `tests/test_unit_resume.py`'s cycle test asserts the adoption (the toolkit as the live run left it) and the reopen (the toolkit rewound to the kill).
-- 2026-11-30 — `Chain._refile` reads a recorded `author_chain` call's `links` (the one list, user ruling); a
-  ledger recorded before it is refused at resume by its format (`LEDGER_FORMAT` 4).
-  `runtimes.claude_agent_sdk.fork_output_format(schema)`: the output format a Claude session's fork
-  sends, one function, counted against Anthropic's schema limits by `tests/test_schema_limits.py`.
-- 2026-11-30 — LV6 fix (main's ruling): `Unit.landing_notices` tells a unit's first fresh turn every
-  notice written after its own first `unit.spawn` line (it told none before, yet its start line marked
-  them told: a starting worker idle until a peer's landing was never shown the notice). Tests compare
-  the start line's `notices_through` with the text the provider received (`tests/test_toolkit_view.py`,
-  `tests/test_landing_notice.py`). Review LV6f-1: a fresh turn killed between its start line and its
-  first history line starts afresh at the resume (`run_turn`'s `restarted`), takes the toolkit and the
-  notices like any fresh turn, and its killed start line is no read (`landing_notices(restarted=)`).
-- 2026-11-30 — `runtimes/claude_agent_sdk.py`: a booking (`_book_unfinished`, `_cost`) names the unit's
-  instance (`monitor.events.CURRENT_INSTANCE`, `_booking_instance`), so spend booked at a process's close
-  or from its reader, outside any turn of the unit, still lands on the unit (main's ruling, run metrics).
-- 2026-11-30 — The overseer (user rulings 2026-11-30; main's D1–D7): `units/overseer.py` (`OverseerAgent`, the
-  `Overseer` gate, `team_view`, `review_task`, the `overseer_verdict` jobs), opt-in per run; the gate in
-  `Spawner.spawn`/`Spawner.ask` after the run's rules (`Run.check_spawn`: the caps before a review, D4),
-  restored and re-issued with the registry (`Spawner.restore`, `resume_children`); `RUN_ONLY_DEFINITIONS`
-  (no grant names the overseer); `REPORTS["overseer_verdict"]`; `UNIT_PROMPTS` from `UNIT_PROMPT_ROLES`.
-- 2026-11-30 — Overseer review E3 fixes: one review at a time, the whole of it (`Overseer._lock`: view, request
-  line, turn, review line), so a queued hand-out sees what the one before it created and its cost is its
-  own (A1, A4); the hand-out's own brief shown whole (A3); a request whose turn never began is closed at
-  the resume with no turn (C1); `_rows` reads none only for a unit with no ledger file.
-- 2026-11-30 — Overseer, main's rulings C3, C4, C6: `FAILURE_LIMIT` (3) reviews failed in a row end the run as a
-  run incident; the overseer's seat takes edits to `model` and `caps` only (`SEAT_EDITS`, refused at the
-  launch's seat check); `overseer.review` names `compaction_cost_usd` (the seed's fork) beside `cost_usd`.
-- 2026-11-30 — User ruling: the overseer reviews `spawn` only; `ask` is ungated (like a message, anywhere to
-  anywhere, the honest path to a citable value). The ask gate removed from `Spawner.ask`; `Overseer.review(caller,
-  call, *, definition, brief, grant)`, key `overseer/<caller>/<call>`, lines without `kind` (`definition` in
-  place of `target`); `Review.answer()` and `review_task` speak of the spawn; the prompt speaks of spawns only.
-- 2026-11-30 — Main's ruling C3: `spawn.channel_tools(definition)` (the one rule `Spawner._grant` and the prompt
-  follow); `Unit._default_prompt` renders the prompt for it (`load_prompt(..., channel=)`); `wiring.run_on_seat`
-  rebuilds the prompt when it changes (a seat file or a regrant giving or withdrawing `spawn`). A spawned child
-  whose grant spawns nothing no longer reads the spawn guidance.
-- 2026-11-30 — Main's ruling F1: `spawn.out_of_turns(unit, asker)` (`OUT_OF_TURNS` for an asker holding `spawn`,
-  else `OUT_OF_TURNS_NO_SPAWN`: the user's ruled text without "spawn a subagent on this"), used by the job's answer
-  and by `hitl.router` for a resumed answer; `pipeline.session_tools(..., spawn=)` gives the holder's
-  `wait_for_reply` the same description as the channel's.
-- 2026-11-30 — `UnitDefinition.summary` in every template (user ruling): the overseer's team view lists the
-  definitions a unit of the run may spawn with their summaries (`overseer.spawnable`); its prompt names none.
-- 2026-11-30 — Row 6a N (user rulings 3, 7, 9, 10): a parent names each child at the spawn (`spawn(definition, name,
-  brief, grant)`; `spawn_name`, `Spawner.name_holder`, a taken name refused naming its holder); the name is the
-  instance, the receipt source and the folder (no `<parent>/<call>`, no `-<k>`); `Run.spawn(..., name=None)`,
-  `Run.max_briefs`, `units.run.holder_text`, `spawned_instances` gives the call. One transport for every brief
-  (`Spawner.brief`, keys `brief/<n>`, `spawn.task` per brief with `n` and `sha256`); `rebrief` for a parent on its
-  direct child, refused while the current brief is unpaired and past `max_briefs`; the brief class's jobs judge
-  every spawn's and re-brief's brief at the call; each report stamped with what it answers (`answers` on
-  `spawn.report`, `job.answer`, `unit.turn.result` via `Unit._answers`, and in the inbox text); the overseer told
-  of a re-brief (`overseer.notice`, read at its next review). A child's life task runs its briefs in order
-  (`Child.queue`); `Child.deliveries` gone (one report per brief key). Fixed: an interrupted regrant
-  read ledger rows' `seq`, which rows never carry (`sequence`).
-- 2026-11-30 — Row 6a N review (`tmp_review_6a_N.md`): B1 a name the run folder holds is refused (`authoring`,
-  `seats`, `inputs` reserved, and any entry already there); B2 a child whose life task is over is refused a
-  re-brief; B3 a run incident in a child's brief turn leaves it `stopped` (no re-brief follows an unpaired
-  brief); B4 a turn naming no task receipt answers the run's request only as a starting seat's first turn
-  (`Unit._answers`); `Unit.granted_tools` holds `rebrief` with `spawn`.
-- 2026-11-30 — Residual (main's ruling, temporary until row S): a starting seat's later turn that names no task
-  receipt (the librarian's pass on the reviewer's follow-up) is stamped with nothing; row S mints the routed brief
-  as a `brief`, so every turn then answers a receipt.
-- 2026-11-30 — Row 6a M (user ruling 5): the parent picks the child's model at spawn. `spawn(..., model)` takes one
-  `<role>/<member>` of the unit-facing roles (`choosable_members`, `ModelChoice`, `model_choices`, `default_model`,
-  `model_problem`, `Spawner._on_model`, `Spawner.model_choices`), refused `rule: model` for a kind's media
-  (`Unit.sent_media`, `Unit.missing_media`), a runtime, or a pipeline holder's runtime or vendor; recorded on the
-  seat file and `unit.spawn` (`model`), the overseer's review task names it. A seat's `model` may name a member
-  (`models.resolve`); `seat_definitions` refuses a seat edit naming a member that does not take its kind's media;
-  `run_on_seat` resolves the member.
-- 2026-11-30 — Row 6a M review (`tmp_review_6a_M.md`): B1 a model refusal names the choices passing every check
-  (`_model_reason`), never one check's; B2 a spawn naming no model pins its role's first member (the member it runs)
-  on its definition, so `grant_problem` judges that member, not every member of the role, and its seat file names it;
-  D3 an unpriced member reads "price unknown"; R2 the defaults cached per run and the choices read at wiring.
-- 2026-11-30 — Row 6a M rulings (main): D1 the image rule binds the member every starting seat runs at launch
-  (`seat_definitions(members=)`, `_media_problems` per seat); D2 the overseer's review cost sums its own instance's
-  `cost.call` lines; D4 each spawn choice names its runtime ("<provider> <model id> on <runtime>").
-- 2026-11-30 — Row 6a M (main's ruling, superseding D1 and the first media check): no image rule at launch, spawn or
-  seat edit; any unit may be handed any medium and the sanitiser withholds what a member cannot take (user ruling
-  2026-11-04, the frozen §9.3.9 clause). `Unit.sent_media`, `Unit.missing_media` and `seats._media_problems` removed;
-  the spawn tool still shows each choice's "takes images" or "text only, no images". `seat_definitions(members=)`
-  keeps the member each seat runs for the vendor rules.
-- 2026-12-01 — Row 6a A (user ruling 4; main's rulings 1–7, 2026-11-30): restart intensity. `Run.restart_failures`,
-  `restart_window`, `restart_refusal`; `units.run.child_turns`, `ChildTurn`, `restart_intensity`,
-  `check_restart_intensity`; `spawn.report` gains `turn` (`filed|failed|not_run`); `Spawner.child_turns` (replayed by
-  `restore`); a spawn or rebrief past it refused (rule `restart_intensity`), the parent's parent told by an `alert`
-  (wakes) or the human by notify, once per newest failed turn (`delivered`, `notice` on the refusal line).
-- 2026-12-01 — Row 6a A review (main's rulings D1–D3): the window counts the child turns since the parent's current
-  piece of work began (a fresh turn empties it: `fresh_turn`, `Spawner.turn_started` from `Unit._react`); a regrant
-  widening a child's spawn list is refused under the rule; the alert texts say what starts the count afresh; the
-  window checked again before the spawn is recorded. Residual: `ask` stays open, so a refused parent may still
-  ask its failing children jobs (user ruling: ask anywhere to anywhere).
-- 2026-12-01 — Row 6a T1: `seats.topology_definitions` (a topology's starting seats checked against the
-  templates and the run's configuration, reusing `seat_definitions` and `Run.start`); `spawn_name` calls
-  `schemas.topology.instance_name`, `NAME_MAX` and `RESERVED_NAMES` moved there (re-exported here).
-- 2026-12-01 — Step 6a row S: one `analyst` definition and report kind; every unit under the root a child of the spawn registry (`Spawner.seat`: a starting seat is the human's spawn, idle until its parent briefs it, its human brief prefixed to the first; `Child.status` `idle`, `standing`, `last_report`, `last_failure`); a failure delivered as the runtime's record (`failure_record`); the delivery's text names each placed figure's label and its put carries the figures (main's ruling (b)); `Unit.attach_figures` (R7), `Unit._close_holder_turn` (a holder's chain lines for every holder, `analyst.lead.chain_state`), `Unit.report_briefs`; `Run.start(parent=)`; keyed turns on `run_brief` and `route_turn`.
-- 2026-12-01 — Step 6a row S (main's ruling): `launch_seats`/`launch_definitions`, the launch's seats read by the checks reading grants, toolkits and stores.
-- 2026-12-01 — Step 6a row S (main's ruling S2-7): `Child.last_report`/`last_failure` set in one site, `Spawner._deliver`, on every delivery path (a resume's never-briefed child included).
-- 2026-12-01 — Step 6a row X (main's ruling a): `rebrief` and `regrant` follow having children, `spawn` the grant:
-  `Spawner.has_children`, `_regrant_parent` (from `seat` and after `restore`), `_grant` gives the right to a unit
-  with children and renders its default prompt again; `SpawnRight.tool_defs` omits `spawn` for an empty spawn
-  list; `channel_tools` holds `rebrief` beside `spawn`; `held_channel(unit)` feeds
-  `Unit._default_prompt`; `Unit._granted_since` appends each right tool not yet declared. A reviewer-only
-  topology (`schemas.topology.reviewer_only`) launched from code builds its team by `spawn`, files to the human
-  and resumes after a kill (`tests/test_reviewer_only.py`, `tests/test_resume_e2e.py`); nothing in production
-  assumed the default team's seats.
-- 2026-12-01 — Step 6a row X review (`tmp_review_6a_X.md` F1): the withdrawn list is the grant's alone again
-  (`withdrawn_names(before, after)`, recorded and replayed alike); `Spawner._not_withdrawn` lets `rebrief` and
-  `regrant` through while the unit has children, read at the call, so a resume agrees with the live run.
-- 2026-12-01 — Step 6a row X, main's rulings: review F3 kept as built (residual): a parent whose spawn list is empty
-  holds `regrant` of its children, and a regrant replaces the whole grant within the parent's own, so one call can
-  empty a child's spawn list and its coding pipeline (arm F's reviewer over the coordinator; a parent narrowing its
-  child is legitimate, no arm special case). Untested residual: a parent regranted to an empty spawn list with
-  spawned children, resumed (`restore`'s `_regrant_parent` tail).
+- 2026-11-23 → 11-24 — **Rows BR, RC0–RC6** (compacted 2026-12-01, row 6a D; detail in git history): briefs on
+  edges (`ReportKind.briefs`, `Unit.filed_briefs`, recorded on `unit.turn.result`, delivered to the parent's inbox
+  before the report); definitions name no validators (`Unit.validate` runs each report class's jobs, async;
+  `UnitTurn` in `guard.jobs`); a job to an existing unit (`Spawner.ask`, `AskRight`, `Job`, the wait-graph cycle
+  rule, `Unit.run_job`/`_answer_job`, `after_unfinished`, `_answer_workspace`, `kept_answer`, `_restore_jobs`); the
+  jobs' residuals recorded. Rulings: (user 11-23) mid-run seat-file edits dropped, a seat's file written once;
+  (RC0, user 3) definitions name no validators.
+- 2026-11-28 — Value boxes rows 5, 9: a brief prints each written ⟦ ⟧ as [ ] (`escape_reserved`); the brief and
+  answer texts ask for every value on a citation.
+- 2026-11-28 → 11-30 — **Phase 3 step 6** (rows K1–K9, K6b and their reviews): the pipeline target travels with each
+  session (K1); `units/pipeline.py` (`Pipeline`, `Chain`, `Group`; K4); one credit pool per toolkit
+  (`ToolkitQueue`, `Run.queue`, replayed; K5); `start_failed` links closed and refunded (K9); any holder
+  (`Pipeline.open_turn`/`close_turn` from `Unit._seat_react`, `TurnChainOutcome`, `choose_layout`; K6); regrant
+  (`Spawner.regrant`, `Run.regrant`, `withdrawn_names`, seat-file versions; K6b); the pinned toolkit view and the
+  ruled notice (`toolkits_seen`, `move_toolkit`, `landing_notices`, `take_toolkit`; K7); the crash reopen
+  (`Chain.restore`: adopted, landed again or reopened; K8); `_refile` reads `links`. Rulings: (user 11-28/29) links in
+  parallel through one queue and pool per toolkit; the grant an allow-list set by the parent, a subset of its own;
+  a regrant applies at the child's next turn start (B1–B6); a message is conversation, a job is work (B1: no chain
+  in a resumed turn); a job's answer moves the view and takes no notice (R5); a link the run stopped in is restored,
+  never closed as interrupted (ruling 7, Q1–Q3); (main 11-30, LV6) a unit's first fresh turn is told every notice
+  after its own first `unit.spawn`.
+- 2026-11-30 — **The overseer and run metrics**: a Claude session's booking names its instance; `units/overseer.py`
+  (`OverseerAgent`, `Overseer`, `team_view`, `review_task`, `FAILURE_LIMIT`, `SEAT_EDITS`), opt-in, gating `spawn`
+  only; `spawn.channel_tools`, `out_of_turns`; `summary` in every template. Rulings: (user) the overseer reviews
+  `spawn` only, `ask` ungated; (main C3, C4, C6, F1) three failed reviews a run incident, overseer edits only
+  `model` and `caps`, a prompt names only the channel tools held, the out-of-turns text without the spawn option.
+- 2026-11-30 → 12-01 — **Step 6a rows N, M, A, T1, S, X**: names at spawn (`spawn_name`, `name_holder`), the name
+  the instance, receipt source and folder; one brief transport (`Spawner.brief`, `brief/<n>`, `rebrief`,
+  `max_briefs`), each report stamped with what it answers (`answers`), the overseer told of a re-brief (N); the
+  model at spawn (`model_choices`, `default_model`, `model_problem`; M); restart intensity (`restart_refusal`,
+  `child_turns`, `spawn.report.turn`; A); `seats.topology_definitions` (T1); one `analyst` definition and report
+  kind, every unit under the root a child of the spawn registry (`Spawner.seat`: a starting seat is the human's
+  spawn, idle until its parent briefs it), `launch_seats`/`launch_definitions`, `Child.last_report` set in one
+  site (S); `rebrief` and `regrant` follow having children, `spawn` the grant (`has_children`, `_regrant_parent`,
+  `held_channel`; X). Rulings: (user 11-30) starting agents are the human's spawns, with optional first briefs; no
+  routing by turns; a parent names each child and picks its model; one analyst definition, report and prompt;
+  briefs and reports pair; a re-spawn limit and spend per subtree in code; (main) no media refusal at launch,
+  spawn or seat edit (M); the restart window counts from the parent's current piece of work, an honestly filed
+  failure is no failure (A); a parent with an empty spawn list keeps `regrant` and `rebrief` of its children (X a,
+  F3 residual).
+- 2026-12-01 — Row 6a D (docs): the body names the one analyst, the coordinating seat and the holder where it
+  named the lead, the worker and the debate; the pipeline's target, the seat-file rule and the failure scopes
+  restated for the topology; this changelog compacted by period.

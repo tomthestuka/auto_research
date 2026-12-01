@@ -122,8 +122,8 @@ nothing re-spawns recursively.
   `route.end`, `run.report`, `run.human.*`, `run.finish`, `run.error`, `run.interrupted`,
   `run.interrupt.step*`, `run.teardown.*`, `run.summary`, `run.metrics`, `unit.spawn`/`unit.end` for
   the starting units, `unit.seat`, `unit.seat.refused`.
-- Live verification is opt-in (`--live`): the role cells drive `run_research` (row LV re-checks them
-  on the router).
+- Live verification is opt-in (`--live`): the role cells drive `run_research` through the router
+  (`run_research(topology=…)`; the reviewer-only topology too, `tests/test_live_blue_reviewer_only.py`).
 - No graph server: a run is watched on its ledger (`monitor.jsonl`, `scripts/run_monitor.py`) until the
   agent map (6b).
 
@@ -185,7 +185,8 @@ nothing re-spawns recursively.
 - `load_orchestration_config` lives in `config_paths` (step 5 W1).
 
 ## Changelog
-Compacted 2026-11-21 (D1); detail in git history.
+Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
+
 - 2026-05-26 -> 2026-09-24 — Phases 1–2: the six-node graph, per-run workspace, per-worker
   sandboxes and the MCP lifecycle; detached runs (`run_research_nohup`, `RunDied`) and durable
   resume (`AsyncSqliteSaver`, branch heal); the read-only tools and worker wiring extracted; the
@@ -244,60 +245,32 @@ Compacted 2026-11-21 (D1); detail in git history.
   teardown leaf to root by the runtime's topology; a `/stop`ped run resumable, a finished one refused; (main) a resume
   runs on what its launch recorded.
 - 2026-11-23 — DOC5 (step 5 docs pass): the stop order names the spawned units first; lazy start in the run path; `RunSeats.spawner`, the `spawner` argument of `end_run`/`end_units`/`close_unit_instances`, `graph.position` constants documented.
-- 2026-11-23 — Row BR: `ResearchState.follow_up`; the review node reads the reviewer's `follow_up`
-  brief off its filed turn; `literature_arguments` and `_build_task` read the state's, not a report field.
-- 2026-11-23 — Row BR review: `ResearchState.follow_ups` (replaces `follow_up`), `review_update`,
-  `latest_follow_up`, `ReviewerLike.review(..., previous_follow_ups=)`; the analysts' task carries the
-  follow-up's version; `resume_refusal` refuses a ledger format other than `LEDGER_FORMAT` (2).
-- 2026-11-24 — Row RC0 review: `RunLaunch.start` binds each report class's jobs to the run (`bind_run_report_jobs`, `agents.report_jobs.bind`; released with the launch), `run.start` records them (`report_jobs`) and a resume binds the recorded lists after its launch; `LEDGER_FORMAT` 3, so a run launched before RC0 (its seat files naming `validators`) is refused as an old format before any seat file is read (`ResumeRefused`, recorded, `result.json` untouched); `position.FORMAT_CHANGES` names what each format changed.
-- 2026-11-24 — Row RC2 review 4: a resume whose recorded `report_jobs` this runtime cannot bind
-  (`agents.report_jobs.resolve_classes`; a run launched before the `job` and `answer` classes) is refused
-  beside `launch_mismatch`, before anything is written (`run.resume.refused`, `ResumeRefused`).
-- 2026-11-28 — Phase 3 step 6 row K1: `wire_seat_files` and `check_seat_topology` bind no pipeline target (`_check_target` deleted); they still refuse holders naming two toolkits (`units.seats.pipeline_target`); `release_run_contract` only lets go of the contract. Two runs of one process may hold different targets.
-- 2026-11-28 — Phase 3 step 6 row K3: `run.start` records `toolkit_ci` (`_bound_toolkit_ci`); a resume whose recorded toolkit CI is missing or differs from each toolkit's HEAD `ci.yaml` is refused (`_toolkit_ci_refusal`, `ResumeRefused`); `bind_run_contract` keeps the running runs' CI declarations and refuses a run beside them whose toolkit's `ci.yaml` changed.
-- 2026-11-28 — Phase 3 step 6 row K2: every launch prunes the coding sessions (session worktrees and branches `ar/<run>/<link>`) of this run on a resume or of a run whose process is gone (`_prune_dead_sessions` → `merge_queue.prune_dead_sessions`), recorded `pipeline.session.pruned` / `pipeline.session.prune_error`. The resume heal of the root checkout stays (row K8 retires it); no coder writes the root checkout any more.
-- 2026-11-29 — Phase 3 step 6 row K5: the credit fold left the graph (`ResearchState.author_credits_spent`, the analysis node's `AuthorCredits`/`credits=`): each toolkit's pool lives on the run's table (`RunContext.run_table`, made in `wire_seats` before the seats are wired, shared with the spawn registry) and is replayed from the ledger; `default_consensus` takes no `tool_author_cap`; the stop's step 3 and `end_run` close every open coding session (`run_control.authoring_sessions`, by group) leaf to root through `open_sessions`, after the units and their REPLs.
-- 2026-11-29 — Phase 3 step 6 row K6: any seat may hold the grant (`grant.author_tools`): `_templates` returns the templates alone (no holders), `_seat_vendors` gives each seat's provider to `seat_definitions`, `units.seats.pipeline_target` deleted (one pipeline per holder); `RunSeats.pipeline` is the lead seat's grant, read for the debate's lead cycles.
-- 2026-11-29 — Phase 3 step 6 row K7: the launch prunes the pinned toolkit views of runs no longer running (`_prune_dead_views`, beside `_prune_dead_sessions`; `toolkit.view.pruned`, `toolkit.view.prune_error`), and `end_run` releases the run's own (`toolkit.view.release_error`); a stopped run keeps its views until a launch finds it dead.
-- 2026-11-29 — Phase 3 step 6 row K8: the resume-time authoring-branch heal retired (main's ruling Q2: a dirty root checkout is a person's edit since row K2); `_resumed_pipeline` became `_resumed_pipelines` (every seat file's grant, children included) and `_pipeline_refusal` refuses the resume, before anything is written, for a seat file that does not read (a pre-K6 `grant.children` included) or a dirty checkout a seat authors into; `run.resume.heal` is no longer written. Links the run stopped in are restored by `units.pipeline.Chain.restore`.
-- 2026-11-29 — Row K8 review ruling 12: `_pipeline_refusal` names git's lock files (`index.lock`, `HEAD.lock`, the authoring branch's ref lock) left by a landing cut inside its fast-forward, so a person can remove them; residual: such a kill needs that person.
-- 2026-11-30 — `position.FORMAT_CHANGES[4]`: a format-3 ledger is refused at resume, saying that since 2026-11-30
-  an `author_chain` call files its chain as one list of links.
-- 2026-11-30 — `_record_run_summary` is followed by `_record_run_metrics`: one `run.metrics` line
-  (`monitor.metrics.ledger_metrics` over the run's ledger and its own receipt store; `{"error": ...}` when
-  it cannot be computed) at every place the run records its summary.
-- 2026-11-30 — The overseer, opt-in: `run_research(overseer=False)` (recorded on `run.start` as `overseer: true`
-  only when on; a resume runs as recorded and refuses `overseer=True` for a run launched without it);
-  `wire_seats(overseer=)` builds `OverseerAgent`, seeds its seat file with the others, wires it with no
-  router, opens it on the ledger and sets `Spawner.overseer` (`RunSeats.overseer`; not in `RunSeats.all`);
-  `_seat_classes(overseer=)` and `check_seat_topology(overseer=)` check its seat; `_resumed_pipelines` reads
-  a seat holding no grant.
-- 2026-11-30 — `run_research_nohup(overseer=False)` and `_default_launcher(overseer=)`: an overseen detached
-  launch passes `--overseer`; its `--resume` re-launch runs as recorded.
-- 2026-11-30 — `check_seat_topology` and `wire_seat_files` refuse an overseer seat edit other than `model`
-  and `caps` (`_refuse_overseer_edits`, main's ruling C4).
-- 2026-11-30 — `command_context`'s roster carries each seat's definition summary (`/help`).
-- 2026-11-30 — Row 6a N: `position.FORMAT_CHANGES[5]`: a format-4 ledger is refused at resume, saying that a spawned unit
-  is the name its parent gave it, its briefs are keyed `brief/<n>`, and each report is stamped with the brief it answers.
-- 2026-11-30 — Row 6a M (main's ruling D1): `_seat_members` (the member each seat runs) replaces `_seat_vendors` as what `seat_definitions(members=)` reads; `_seat_vendors` derives the providers from it.
-- 2026-11-30 — Row 6a M (main's ruling): no media check on a seat's member (the sanitiser's); `_seat_members` serves the vendor rules.
-- 2026-12-01 — Row 6a L: LangGraph replaced by our own loop (`ResearchGraph`, ruled 2026-11-30: no framework fits; its
-  limits forced a second resume path), behaviour unchanged (same nodes, routing, caps, node lines, resume); a task per
-  node as before; a node's own `CancelledError` its failure (`NodeCancelledError`, review A1); LangSmith run and node spans; `position.reducers`/`fold` shared with the replay; `serve.py`,
-  `langgraph.json`, `_default_graph` and the `langgraph`/`langgraph-cli` dependencies removed (no Studio entry).
-- 2026-12-01 — Step 6a row S: no routing by turns. `builder.py`, `state.py`, `position.py` and the six nodes deleted with
-  `consensus/`; the router (`router.py`) runs the root's keyed turns (`route@<n>`), publishes each report, sends it to the
-  human and starts the root's next turn on a reply (`done`, unattended or a timeout ends the run); `run_research(topology=)`
-  replaces `seats=`, `reviewer=`, `io_agent=`, `lead=`, `workers=`, `consensus=` and `max_iterations` (starting seats the
-  human's spawns, each with an optional brief; `launch_topology`); `max_briefs` replaces `max_iterations` and
-  `debate_max_rounds`; `LEDGER_FORMAT` 6 (`route.*` lines; the topology on `run.start`); `--topology` replaces
-  `--max-iterations` in the CLI and the detached launcher.
-- 2026-12-01 — Step 6a row S (rulings S2-8, S1-6, the grant checks; review S1 2-5, 9, 10): the default team
-  is `config/topology.yaml` (`configured_topology`, `read_topology`, preflight `check_topology_file`), no
-  member named in code; a resume given its recorded topology (canonical hash) proceeds, another is refused
-  naming the difference (`router.topology_sha256`, `topology_difference`); `check_seat_topology` returns the
-  seats' definitions, held for the preflight (`units.definitions.launch_seats`); the detached reconnect
-  reads the verdict as the recorded root's report kind and takes a `Topology` object (written beside the
-  run's records); a resume of an ended route starts no seat; `human_rounds` counts reports sent; the root
-  publishes under its own source; a published version read back returns its research report.
-- 2026-12-01 — Step 6a row S (main's rulings S1-7, S1-8, S1-R1): `run.start` records `human_attended` and `human_channel` (the handler's class), and a resume attended otherwise is refused naming the channel (`_attendance_refusal`); the detached auto `run_id` hashes the request and the topology's canonical hash (`resolve_run_id(topology=)`); `check_seat_topology(human_attended=)` refuses a human channel for a root without the human edge.
+- 2026-11-23 → 11-24 — Rows BR, RC0, RC2 (compacted 2026-12-01, row 6a D; detail in history): the reviewer's
+  follow-up read off its filed turn (gone with step 6a row S); `RunLaunch.start` binds each report class's jobs
+  (`bind_run_report_jobs`), recorded on `run.start`; a resume whose recorded `report_jobs` this runtime cannot bind
+  is refused; `LEDGER_FORMAT` 2 then 3, each older format refused at resume (`FORMAT_CHANGES`).
+- 2026-11-28 → 11-29 — Phase 3 step 6 rows K1–K8: no pipeline target bound for the run (K1); `run.start` records
+  `toolkit_ci`, a resume refused for a changed CI file (K3); dead coding sessions pruned at launch (K2); the credit
+  fold left the graph for the run's table (K5); any seat holds the grant (K6); dead runs' pinned views pruned (K7);
+  the resume-time authoring-branch heal retired, `_pipeline_refusal` refusing a dirty checkout or a git lock file
+  (K8). Rulings: (main Q2) a dirty root checkout is a person's edit; (K8 ruling 12) git's lock files named for a
+  person to remove.
+- 2026-11-30 — `FORMAT_CHANGES[4]` (`links`); `run.metrics` beside every `run.summary`; the overseer opt-in
+  (`run_research(overseer=)`, `--overseer`, recorded on `run.start`; its seat edits `model` and `caps` only, main's
+  C4); `/help`'s roster carries summaries; row 6a N's `FORMAT_CHANGES[5]`; row 6a M's `_seat_members` (main: no media
+  check on a seat's member).
+- 2026-12-01 — Row 6a L: LangGraph replaced by our own loop (ruled 2026-11-30: no framework fits; its limits forced
+  a second resume path), behaviour unchanged; `serve.py`, `langgraph.json` and the `langgraph`/`langgraph-cli`
+  dependencies removed (no Studio entry).
+- 2026-12-01 — Step 6a row S: no routing by turns. `builder.py`, `state.py`, `position.py` and the six nodes deleted
+  with `consensus/`; the router (`router.py`) runs the root's keyed turns (`route@<n>`), publishes each report, sends
+  it to the human and starts the root's next turn on a reply (`done`, unattended or a timeout ends the run);
+  `run_research(topology=)` replaces `seats=`, `reviewer=`, `io_agent=`, `lead=`, `workers=`, `consensus=` and
+  `max_iterations` (starting seats the human's spawns, each with an optional brief; `launch_topology`);
+  `max_briefs` replaces `max_iterations` and `debate_max_rounds`; `LEDGER_FORMAT` 6 (`route.*` lines; the topology
+  on `run.start`); `--topology` replaces `--max-iterations` in the CLI and the detached launcher. Rulings (main):
+  the default team is `config/topology.yaml`, no member named in code (S2-8); a resume given its recorded topology
+  proceeds, another is refused naming the difference (S1-6); `run.start` records the human channel and a resume
+  attended otherwise is refused (S1-7, S1-8, S1-R1).
+- 2026-12-01 — Row 6a D (docs): this changelog compacted by period (the step-6a row L and S entries kept whole in
+  substance).
