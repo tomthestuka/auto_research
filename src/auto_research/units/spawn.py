@@ -2,9 +2,10 @@
 
 :class:`Spawner` holds the run's rules (``units.run.Run``: grants, caps, the run's scope, the flat
 instance table) and what the run gives every unit it wires (``units.wiring.RunContext``), and keeps
-its own table of the children it started. A unit whose definition holds a grant gets its
-:class:`SpawnRight`, with which the quick channel declares ``spawn``, ``regrant`` and ``rebrief``
-(``guard.channel``). A spawn by ``parent`` of a definition, named ``name``, on a brief, by its call
+its own table of the children it started. A unit whose grant lists a definition to spawn, or that has
+children (starting seats under it included), gets its :class:`SpawnRight`, with which the quick
+channel declares ``regrant`` and ``rebrief``, and ``spawn`` only when its grant lists a definition
+(``guard.channel``; main's ruling, row 6a X: re-briefing a child is not spawning). A spawn by ``parent`` of a definition, named ``name``, on a brief, by its call
 ``call``:
 
 1. the rules: the spawn door open (:meth:`Spawner.close` shuts it), the grant, the name (made an
@@ -326,12 +327,13 @@ class SpawnRight:
         return await self.spawner.rebrief(self.instance, child, brief, call=call)
 
     def tool_defs(self) -> list[dict]:
-        """The tools the right declares: ``spawn``, ``regrant`` and ``rebrief``."""
+        """The tools the right declares: ``regrant`` and ``rebrief``, and ``spawn`` when the grant lists a
+        definition to spawn (row 6a X)."""
         from auto_research.agents.react import rebrief_tool_def, regrant_tool_def, spawn_tool_def
 
-        return [spawn_tool_def(self.children, self.grant.author_tools, models=self.spawner.model_choices(),
-                               defaults={name: self.spawner.default_model(name) for name in self.children}),
-                regrant_tool_def(self.children, self.grant.author_tools),
+        spawn = [spawn_tool_def(self.children, self.grant.author_tools, models=self.spawner.model_choices(),
+                                defaults={name: self.spawner.default_model(name) for name in self.children})]
+        return [*(spawn if self.children else []), regrant_tool_def(self.children, self.grant.author_tools),
                 rebrief_tool_def(self.spawner.run.max_briefs)]
 
     def mine(self) -> list[Child]:
@@ -376,12 +378,20 @@ def _grant_text(grant: Any) -> str:
 
 
 def channel_tools(definition: Any) -> frozenset[str]:
-    """The channel tools a unit of ``definition`` holds among those a grant decides
-    (``agents.prompts.CHANNEL_TOOLS``), the one rule its spawn right and its prompt follow: ``spawn`` when
-    its grant lists a definition to spawn (an empty list declares no spawn tool). ``ask`` and ``message``
-    every unit holds (user ruling 2026-11-30)."""
+    """The channel tools a unit of ``definition`` holds by its grant among those a prompt describes for
+    some units only (``agents.prompts.CHANNEL_TOOLS``), the one rule its spawn right and its prompt
+    follow: ``spawn`` and ``rebrief`` when its grant lists a definition to spawn (an empty list declares
+    no spawn tool). A unit with children holds ``rebrief`` whatever its grant (:func:`held_channel`, row
+    6a X). ``ask`` and ``message`` every unit holds (user ruling 2026-11-30)."""
     grant = getattr(definition, "grant", None)
-    return frozenset({"spawn"}) if grant is not None and grant.spawn else frozenset()
+    return frozenset({"spawn", "rebrief"}) if grant is not None and grant.spawn else frozenset()
+
+
+def held_channel(unit: Any) -> frozenset[str]:
+    """The channel tools ``unit`` holds as its prompt describes them: its grant's (:func:`channel_tools`),
+    and ``rebrief`` with a spawn right (``Spawner._grant``: a unit with children holds one, row 6a X)."""
+    held = channel_tools(getattr(unit, "definition", None))
+    return held | {"rebrief"} if getattr(unit, "spawn_right", None) is not None else held
 
 
 def _stamp_text(answers: Mapping[str, Any]) -> str:
@@ -398,15 +408,16 @@ def out_of_turns(unit: str, asker: Any) -> str:
     return (OUT_OF_TURNS if "spawn" in held else OUT_OF_TURNS_NO_SPAWN).format(unit=unit)
 
 
-def withdrawn_names(before: Any, after: Any) -> list[str]:
-    """The tools a change from grant ``before`` to ``after`` withdraws: ``spawn`` (``regrant``, ``rebrief``)
-    when no definition is left to spawn, ``author_chain`` when no toolkit is left to author into."""
+def withdrawn_names(before: Any, after: Any, *, children: bool = False) -> list[str]:
+    """The tools a change from grant ``before`` to ``after`` withdraws: ``spawn`` when no definition is
+    left to spawn, with ``regrant`` and ``rebrief`` unless the unit has ``children`` (row 6a X: they follow
+    having children), ``author_chain`` when no toolkit is left to author into."""
     from auto_research.agents.react import AUTHOR_CHAIN_TOOL
     from auto_research.guard.channel import REBRIEF_TOOL, REGRANT_TOOL, SPAWN
 
     names = []
     if before.spawn and not after.spawn:
-        names += [SPAWN, REGRANT_TOOL, REBRIEF_TOOL]
+        names += [SPAWN] if children else [SPAWN, REGRANT_TOOL, REBRIEF_TOOL]
     if before.author_tools and not after.author_tools:
         names.append(AUTHOR_CHAIN_TOOL)
     return names
@@ -630,6 +641,7 @@ class Spawner:
         if resume:
             child.go = asyncio.Event()
         self.children[instance] = child
+        self._regrant_parent(parent)  # a parent re-briefs its children whatever its spawn list (row 6a X)
         child.task = asyncio.create_task(self._seat_life(child))
         control = self.context.run_control
         if control is not None:
@@ -663,10 +675,33 @@ class Spawner:
         self.units[instance] = unit
         unit.ask_right = AskRight(self, instance)
 
+    def has_children(self, instance: str) -> bool:
+        """Whether any instance of the run's table has ``instance`` as its parent (a starting seat under
+        it included)."""
+        return any(child.parent == instance for child in self.children.values())
+
     def _grant(self, unit: Any, instance: str) -> None:
-        if "spawn" in channel_tools(unit.definition):
-            unit.spawn_right = SpawnRight(self, instance, unit.definition.grant)
-            self.model_choices()  # read at wiring, never inside a model call's tool snapshot
+        """Give ``unit`` its spawn right when its grant lists a definition to spawn or it has children
+        (row 6a X: ``rebrief`` and ``regrant`` follow having children, ``spawn`` the grant); its prompt,
+        when it is the one its definition renders, rendered again for the channel tools it now holds."""
+        from auto_research.schemas.unit import Grant
+
+        if unit.spawn_right is not None or not ("spawn" in channel_tools(unit.definition)
+                                                or self.has_children(instance)):
+            return
+        default = getattr(unit, "_default_prompt", None)
+        before = default() if default is not None else None
+        unit.spawn_right = SpawnRight(self, instance, unit.definition.grant or Grant())
+        if before is not None and getattr(unit, "prompt", None) == before:
+            unit.prompt = default()
+        self.model_choices()  # read at wiring, never inside a model call's tool snapshot
+
+    def _regrant_parent(self, parent: str) -> None:
+        """``parent``'s spawn right once it has a child (:meth:`_grant`); a parent not yet started gets it
+        at its :meth:`start`."""
+        unit = self.units.get(parent)
+        if unit is not None:
+            self._grant(unit, parent)
 
     # -- a spawn --------------------------------------------------------------------------------
 
@@ -876,7 +911,7 @@ class Spawner:
                                      **alert})
             return ToolOutcome(text=f"regrant was refused: {exc}", is_error=True)
         new = definition.grant
-        withdrawn = withdrawn_names(current.definition.grant or Grant(), new)
+        withdrawn = withdrawn_names(current.definition.grant or Grant(), new, children=self.has_children(child))
         unit._regrant_seat = seat
         unit._apply_regrant = lambda: self._apply_grant(unit, child, seat, record, parent)
         await self._record(REGRANT, level=3, actor=child,
@@ -930,11 +965,15 @@ class Spawner:
         old, new = unit.definition.grant or Grant(), seat.definition.grant or Grant()
         for name in withdrawn_names(new, Grant()):  # what the new grant gives is no longer withdrawn
             unit.withdrawn.pop(name, None)
-        unit.withdrawn.update(dict.fromkeys(withdrawn_names(old, new), parent))
+        unit.withdrawn.update(dict.fromkeys(withdrawn_names(old, new, children=self.has_children(instance)), parent))
         self.run.instances[instance] = record
         run_on_seat(unit, seat)
+        default = getattr(unit, "_default_prompt", None)
+        rendered = default() if default is not None else None  # its prompt as rendered with its old right
         unit.spawn_right = None
         self._grant(unit, instance)
+        if rendered is not None and unit.prompt == rendered:
+            unit.prompt = default()  # the channel tools it now holds (rebrief withdrawn or kept)
         target = seat.definition.author_toolkit
         held = unit.__dict__.get("_pipeline")
         if target is None:
@@ -1589,6 +1628,8 @@ class Spawner:
             if failure is not None:
                 raise RuntimeError(f"{name} could not be wired again on the resume: {failure!r}") from failure
             restored.append(name)
+        for parent in {child.parent for child in self.children.values()}:
+            self._regrant_parent(parent)  # a parent whose children were restored after it was wired
         self._restore_jobs(rows)
         if self.overseer is not None:  # its turns and its reviews (units.overseer), dormant
             self.overseer.restore(rows)

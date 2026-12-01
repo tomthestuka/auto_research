@@ -588,16 +588,19 @@ def test_a_channel_span_is_kept_when_its_condition_holds_and_dropped_otherwise()
 @pytest.mark.parametrize("role", sorted(PROMPT_FILENAMES))
 def test_a_prompt_names_spawn_only_for_a_unit_holding_it(role: str) -> None:
     """Every holding renders, and `spawn` is named in a unit's prompt exactly when the unit holds it
-    (each mention lies inside a span; the conventions every unit reads name it); `ask` stays in both."""
+    (each mention lies inside a span; the conventions every unit reads name it); the conventions' rebrief
+    guidance exactly when it holds `rebrief` (by its grant, or with children of its own: row 6a X, a
+    unit whose spawn list is empty); `ask` stays in all."""
     from auto_research.agents.prompts import UNIT_ROLES
 
-    for held in ({"spawn"}, set()):
+    for held in ({"spawn", "rebrief"}, {"rebrief"}, set()):
         for pipeline in (False, True):  # a unit granted the coding pipeline reads its guidance too
             text = load_prompt(role, channel=held, pipeline=pipeline)  # type: ignore[arg-type]
             if role in UNIT_ROLES:
                 assert ("`spawn`" in text) == ("spawn" in held), (role, held, pipeline)
+                assert ("**Your child units: `rebrief`.**" in text) == ("rebrief" in held), (role, held, pipeline)
                 assert "**A quick job: `ask`.**" in text, (role, held, pipeline)
-    assert load_prompt(role, channel={"spawn"}) == load_prompt(role)  # type: ignore[arg-type]
+    assert load_prompt(role, channel={"spawn", "rebrief"}) == load_prompt(role)  # type: ignore[arg-type]
 
 
 def test_a_unit_whose_grant_spawns_nothing_reads_no_spawn_guidance_and_a_regrant_restores_it() -> None:
@@ -611,7 +614,7 @@ def test_a_unit_whose_grant_spawns_nothing_reads_no_spawn_guidance_and_a_regrant
     from auto_research.units.wiring import run_on_seat
 
     worker = AnalystAgent(model=NoCallModel())
-    assert channel_tools(worker.definition) == {"spawn"}
+    assert channel_tools(worker.definition) == {"spawn", "rebrief"}
     assert "**A formal task: `spawn`.**" in worker.prompt and worker.prompt == load_prompt("analyst", execution=True)
     bare = worker.definition.model_copy(update={"grant": worker.definition.grant.model_copy(update={"spawn": ()})})
     run_on_seat(worker, Seat("analyst_worker_0/c1", Path("child.yaml"), bare, "0"))
