@@ -61,7 +61,7 @@ _FIG_DIR = Path(
 _FIG_NAME = "stability_plot_1782983803257_pa_pd_timeseries.png"
 
 # Roles that review plots; their members take images as each adapter declares.
-_VISION_ROLES = ("analyst_worker", "analyst_lead", "analyst_colead")
+_VISION_ROLES = ("analyst", "analyst_colead")  # every analyst is one model role (step 6a)
 
 # A deliberately NON-revealing caption: it never says the chart is a time series, so a
 # model that only received the path text cannot fake `chart_type` — it has to see pixels.

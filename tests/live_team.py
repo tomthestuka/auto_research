@@ -359,13 +359,23 @@ def cost_usd(monitor: Any) -> float | None:
 
 
 def cited(report: Any) -> set[str]:
-    """Every receipt handle a filed report's prose cites."""
+    """Every receipt handle a filed report's text cites (every string field, nested ones included: a
+    reviewer's sections and tables, an analyst's findings)."""
     from auto_research.provenance import parse_bindings
 
     if report is None:
         return set()
-    texts = [t for v in report.prose_fields().values() for t in ([v] if isinstance(v, str) else v)]
-    return {b.handle for text in texts for b in parse_bindings(text)}
+
+    def strings(value: Any) -> list[str]:
+        if isinstance(value, str):
+            return [value]
+        if isinstance(value, dict):
+            return [t for v in value.values() for t in strings(v)]
+        if isinstance(value, list):
+            return [t for v in value for t in strings(v)]
+        return []
+
+    return {b.handle for text in strings(report.model_dump(mode="json")) for b in parse_bindings(text)}
 
 
 def closure(store: Any, handles: set[str]) -> set[str]:
