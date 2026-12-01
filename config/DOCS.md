@@ -368,7 +368,8 @@ optional `cache_read` / `cache_write` (defaulted to 0.1x and 1.25x of input). A 
 prices and without `priceMTk` books real usage at $0, warned at launch. A source entry carrying no
 rates (litellm knew `qwen3.7-plus` without prices, 2026-08-19) counts as absent, so the next source
 or `priceMTk` engages. The configured values were read from the vendor pages on 2026-11-30 (OpenAI
-GPT-5.6 Terra 2/12, Luna 0.2/1.2 after OpenAI's July price cut; Sol as configured).
+GPT-5.6 Terra 2/12, Luna 0.2/1.2 after OpenAI's July price cut). Sol's 5/30 is kept: both sources
+give OpenAI's promotional 4/20 (until 2026-11-30), and the fallback is used only when neither does.
 
 Rate structures the meter does not follow:
 - **DeepSeek prices by time of day** (peak 2x off-peak; api-docs.deepseek.com/quick_start/pricing):

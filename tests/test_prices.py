@@ -21,6 +21,8 @@ from auto_research.observability import install_cost_meter, token_rates_for
 from auto_research.observability import prices
 from auto_research.preflight import PreflightWarning, build_default_preflight
 
+pytestmark = pytest.mark.slow  # a local HTTP server stands in for the two sites
+
 
 class _Sites:
     """The two price sites: each path answers its JSON body, or fails with a 500."""
@@ -195,6 +197,35 @@ def test_a_failed_fetch_uses_the_cached_copy_and_says_how_old_it_is(sites, tmp_p
     assert (price.source, price.input, price.fetched_at) == ("models.dev", 4, meta["fetched_at"])
     assert not meter.prices.sources["models.dev"].fresh
     assert f"models.dev: fetching {prices.SOURCES[0][1]} failed" in warning and "(3 day(s) old)" in warning
+
+
+def test_a_peak_priced_model_only_one_source_prices_is_warned(sites, tmp_path, monkeypatch):
+    _configure(tmp_path, monkeypatch, {"coder": ("deepseek", "flash", {})})
+    sites.bodies["/models.dev"] = _models_dev("deepseek", "flash", input=0.15, output=0.6)
+    sites.bodies["/litellm"] = _litellm("other", 1.0, 2.0)
+    meter, warning = _run_check()
+    assert meter.prices.lookup("deepseek", "flash").input == 0.15
+    assert "deepseek/flash: priced by time of day and only models.dev prices it" in warning
+
+
+def test_an_entry_missing_input_or_output_is_absent(sites, tmp_path, monkeypatch):
+    _configure(tmp_path, monkeypatch, {"reviewer": ("openai", "half", {})})
+    sites.bodies["/models.dev"] = _models_dev("openai", "half", input=3.0)
+    sites.bodies["/litellm"] = _litellm("half", 3.0, 15.0)
+    meter, _ = _run_check()
+    price = meter.prices.lookup("openai", "half")
+    assert (price.source, price.output) == ("litellm", 15.0)
+
+
+def test_an_error_body_never_replaces_the_cached_copy(sites, tmp_path, monkeypatch):
+    _configure(tmp_path, monkeypatch, {"reviewer": ("openai", "gpt-x", {})})
+    sites.bodies["/models.dev"] = _models_dev("openai", "gpt-x", input=4, output=20)
+    _run_check()
+    sites.bodies["/models.dev"] = {"error": {"message": "rate limited"}}
+    meter, warning = _run_check()
+    assert meter.prices.lookup("openai", "gpt-x").input == 4 and not meter.prices.sources["models.dev"].fresh
+    assert "the response is not a models.dev price list" in warning
+    assert json.loads((prices.cache_dir() / "models.dev.json").read_text())["openai"]["models"]["gpt-x"]
 
 
 def test_with_no_copy_a_failed_source_is_skipped_and_both_failing_falls_to_config(sites, tmp_path, monkeypatch):

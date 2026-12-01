@@ -38,17 +38,19 @@ and `usage.py` (cumulative spend rollup CLI).
      fetches, per-token rates; the native key without a provider prefix, so no regional or reseller
      row) second;
   3. the member's **`priceMTk`** in `config/models.yaml` last, warned.
-  Each source is fetched once at launch and kept in `<runtime_dir>/prices/<source>.json` with
-  `<source>.meta.json` (URL, UTC fetch time); a failed fetch uses that copy, warned with its age; with
-  no copy the source is skipped, warned. A source entry with neither an input nor an output rate is
-  absent (a known id with no rates would book at zero and shadow the next source; `qwen3.7-plus`,
-  2026-08-19); a cache rate a source omits is derived from input, 0.1x read and 1.25x write, and
+  Each source is fetched once at launch (both at once, in a thread, so the run's event loop is never
+  held) and kept in `<runtime_dir>/prices/<source>.json` with `<source>.meta.json` (URL, UTC fetch
+  time); a failed fetch, or a body not shaped as that source's price list, uses that copy, warned
+  with its age; with no copy the source is skipped, warned. A source entry without both an input and
+  an output rate above zero is absent (a known id with no rates would book at zero and shadow the
+  next source; `qwen3.7-plus`, 2026-08-19); a cache rate a source omits is derived from input, 0.1x read and 1.25x write, and
   one it states as 0 is kept (not charged). Rates both sources state that differ by more than 5% of the booked one are a launch
   warning naming both values; the booked source does not change.
   **A provider priced by time of day** (`PEAK_PRICED`: DeepSeek, its pricing page cited in code)
   books the highest rate its sources give, per rate (models.dev lists DeepSeek's off-peak rates,
   litellm its peak ones; main's ruling: never undercount), source `models.dev+litellm`, and is not
-  cross-checked (its sources list different hours; the launch line says so once, a note).
+  cross-checked (its sources list different hours; the launch line says so, a note). When only one
+  source prices such a model the launch warns that its rate may be below the peak.
   Long-context tiers (models.dev `tiers`, litellm `*_above_272k_tokens` keys for GPT-5.6) are not
   applied: a call is booked at the base rate.
 - **The run's prices are recorded and booked:** the launch item binds the `PriceBook` to the run's
@@ -84,7 +86,11 @@ and `usage.py` (cumulative spend rollup CLI).
   `--runs`); sums each event's stored `total_cost_usd` (so it is correct whatever the prices are at
   rollup time).
 - A run's ledger holds one `cost.prices` line (level 3) before the paid launch check: the rates every
-  call of the run is booked at.
+  call of the run is booked at (a run launched before 2026-11-30 gets its line at its resume).
+- Residuals: a model the run's book does not hold (only one outside `models.yaml`) is booked from the
+  cached copies, at rates no ledger line records; members sharing a (provider, model) share the first
+  member's `priceMTk` fallback; no test drives the price item through `run_research` (the resume
+  harness skips it: it fetches over the network).
 - Live LangSmith verification is opt-in:
   `pytest tests/test_live_langsmith.py --live -s`.
   It sends a short poem prompt to each unique configured model call, creates
@@ -160,3 +166,5 @@ Compacted 2026-08-05, again 2026-09-24 and 2026-10-19 (every entry); detail in g
   recorded as `cost.prices`, a resume binding the record); `CostMeter.prices`/`bind_prices`; `token_rates_for`
   reads the bound book; DeepSeek booked at its sources' highest (peak) rate, not cross-checked (main's ruling);
   `_rates_from_litellm` and `_rates_from_config` deleted.
+- 2026-11-30 — Review fixes: the two fetches run at once in a thread; a body not shaped as the source's price list
+  is a failed fetch; an entry needs both input and output; a peak-priced model one source prices is warned.

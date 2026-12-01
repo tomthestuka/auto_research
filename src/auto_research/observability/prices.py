@@ -21,10 +21,12 @@ copies, then ``priceMTk``.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import tempfile
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
@@ -130,14 +132,23 @@ def _write_atomic(path: Path, data: bytes) -> None:
         raise
 
 
+def _shaped(name: str, data: Any) -> bool:
+    """``data`` is a price list of ``name``'s shape (models.dev: providers holding ``models``; litellm:
+    entries holding per-token rates), so an error body never replaces a good copy."""
+    if not isinstance(data, dict):
+        return False
+    key = "models" if name == "models.dev" else "input_cost_per_token"
+    return any(isinstance(entry, dict) and key in entry for entry in data.values())
+
+
 def _fetch(name: str, url: str) -> tuple[dict[str, Any], SourceCopy]:
     """GET ``url``, parse it, and keep it as ``name``'s cached copy. Raises on any failure."""
     request = urllib.request.Request(url, headers={"User-Agent": "auto_research-prices"})
     with urllib.request.urlopen(request, timeout=FETCH_TIMEOUT_S) as response:  # noqa: S310 — fixed https URLs
         body = response.read()
     data = json.loads(body)
-    if not isinstance(data, dict) or not data:
-        raise ValueError("the response is not a non-empty JSON object")
+    if not _shaped(name, data):
+        raise ValueError(f"the response is not a {name} price list")
     copy = SourceCopy(url=url, fetched_at=datetime.now(UTC).isoformat(timespec="seconds"), fresh=True)
     body_path, meta_path = _paths(name)
     _write_atomic(body_path, body)  # the body first: a copy is read only through its meta
@@ -153,7 +164,7 @@ def _cached(name: str) -> tuple[dict[str, Any], SourceCopy] | None:
         data = json.loads(body_path.read_bytes())
     except (OSError, ValueError):
         return None
-    if not isinstance(data, dict) or not isinstance(meta, dict):
+    if not _shaped(name, data) or not isinstance(meta, dict):
         return None
     try:
         return data, SourceCopy(url=str(meta["url"]), fetched_at=str(meta["fetched_at"]), fresh=False)
@@ -170,6 +181,14 @@ def _age(fetched_at: str) -> str:
     return f"{days:.0f} day(s) old" if days >= 1 else f"{seconds / 3600:.0f} hour(s) old"
 
 
+def _try_fetch(source: tuple[str, str]) -> tuple[dict[str, Any], SourceCopy] | str:
+    """:func:`_fetch`, or the failure as text (any failure falls back to the cached copy)."""
+    try:
+        return _fetch(*source)
+    except Exception as exc:  # noqa: BLE001
+        return f"{type(exc).__name__}: {exc}"
+
+
 def load_sources(*, fetch: bool) -> tuple[dict[str, tuple[dict[str, Any], SourceCopy]], list[str]]:
     """Each source's data and copy, in :data:`SOURCES` order, and the warnings.
 
@@ -177,14 +196,18 @@ def load_sources(*, fetch: bool) -> tuple[dict[str, tuple[dict[str, Any], Source
     with its age. Without ``fetch`` only the cached copies are read, silently."""
     loaded: dict[str, tuple[dict[str, Any], SourceCopy]] = {}
     warnings: list[str] = []
+    fetched: dict[str, Any] = {}
+    if fetch:  # the sources at once, so a slow one costs one timeout, not one each
+        with ThreadPoolExecutor(max_workers=len(SOURCES)) as pool:
+            for (name, _), result in zip(SOURCES, pool.map(_try_fetch, SOURCES), strict=True):
+                fetched[name] = result
     for name, url in SOURCES:
         error = None
         if fetch:
-            try:
-                loaded[name] = _fetch(name, url)
+            if not isinstance(fetched[name], str):
+                loaded[name] = fetched[name]
                 continue
-            except Exception as exc:  # noqa: BLE001 — any failure falls back to the cached copy
-                error = f"{type(exc).__name__}: {exc}"
+            error = fetched[name]
         cached = _cached(name)
         if cached is not None:
             loaded[name] = cached
@@ -220,8 +243,8 @@ def _rate(value: Any) -> float | None:
 
 def source_rates(name: str, data: dict[str, Any], provider: str, model: str) -> dict[str, float] | None:
     """The rates ``name``'s data states for the model, USD per million tokens (only those it
-    states), or ``None`` when it prices neither input nor output above zero: a known id carrying no
-    rates would book every token at zero and shadow the next source."""
+    states), or ``None`` unless it prices both input and output above zero: a known id carrying no
+    rates (or only one of the two) would book tokens at zero and shadow the next source."""
     stated: dict[str, float | None]
     if name == "models.dev":
         entry = (((data.get(MODELS_DEV_PROVIDER.get(provider, provider)) or {}).get("models") or {})
@@ -235,7 +258,7 @@ def source_rates(name: str, data: dict[str, Any], provider: str, model: str) -> 
                      "cache_write": entry.get("cache_creation_input_token_cost")}
         stated = {rate: (None if (v := _rate(value)) is None else round(v * 1_000_000, 9))
                   for rate, value in per_token.items()}
-    if not (stated["input"] or stated["output"]):
+    if not (stated["input"] and stated["output"]):
         return None
     return {rate: value for rate, value in stated.items() if value is not None}
 
@@ -288,6 +311,9 @@ def price_book(members: list[tuple[str, Any]], loaded: dict[str, tuple[dict[str,
             source = "+".join(names)
             book.notes.append(f"{provider} prices by time of day ({PEAK_PRICED[provider]}): {model} is booked at "
                               f"the highest rate of {', '.join(names)}, and its sources are not cross-checked")
+            if len(names) < len(SOURCES):
+                book.warnings.append(f"{provider}/{model}: priced by time of day and only {names[0]} prices it, so "
+                                     "it is booked at that source's rate, which may be below the peak")
         else:
             rates, source = _complete(found[names[0]]), names[0]
             if len(names) > 1:
@@ -348,7 +374,8 @@ async def check_model_prices() -> None:
     meter = current_cost_meter()
     if meter is not None and meter.prices is not None:
         return
-    book = resolve_prices(configured_members(), fetch=True)
+    # In a thread: the fetches never hold the run's event loop (a /stop still lands).
+    book = await asyncio.to_thread(resolve_prices, configured_members(), fetch=True)
     if meter is not None:
         await meter.bind_prices(book)
     if book.warnings:
