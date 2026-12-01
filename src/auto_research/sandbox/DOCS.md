@@ -5,10 +5,10 @@
 Three tightly coupled responsibilities:
 
 1. **Tool registry** — discovers tools available in `research_toolkit` and
-   describes them to analyst workers at dispatch time.
+   describes them to each executing analyst at its turn's start.
 2. **Execution sandbox** — runs every tool call in a **persistent subprocess**
-   per analyst worker so XSPEC session state (loaded spectra, fitted models,
-   plots) accumulates across all debate rounds and rework cycles.
+   per executing unit so XSPEC session state (loaded spectra, fitted models,
+   plots) accumulates across its turns.
 3. **Run workspace** — per-run and per-agent folder layout under
    `<runtime_dir>/runs/{run_id}/` (`runtime_dir` from `config/orchestration.yaml`). Tool call
    history lives in the run ledger (`agents/history.py`), not in the workspace.
@@ -25,7 +25,7 @@ lands one commit on the toolkit's authoring branch; the runtime never merges to 
 ```
 sandbox/
 ├── registry.py       # ToolkitRegistry — manifest-based tool discovery
-├── persistent.py     # PersistentSandbox — long-lived REPL subprocess per worker
+├── persistent.py     # PersistentSandbox — long-lived REPL subprocess per executing unit
 ├── runner.py         # run_in_environment() — one jailed command in an environment; result-text rules
 ├── opener.py         # Opener — a unit's in-process reads, answered inside its jail (fd over a socketpair)
 ├── workspace.py      # per-run/agent folder layout
@@ -67,12 +67,12 @@ file, not a Python `TOOL_MANIFEST` dict). A call may request a shorter timeout v
 dispatches returned calls into `PersistentSandbox`; the run ledger records every call (the unit's
 session history). A parent reads a child's work from its filed report and the receipts it cites.
 
-**`is_alive` flag and recovery:** if a worker's subprocess exits unexpectedly
+**`is_alive` flag and recovery:** if an executing unit's subprocess exits unexpectedly
 or times out, the failing `call_tool()` returns a non-zero result and
 `PersistentSandbox` starts a fresh REPL before subsequent tool calls.  The new
 process has a clean XSPEC session, so analysts must reload any state they need.
 
-**MCP tool path:** alongside `TOOL_MANIFEST` tools, analyst workers may call
+**MCP tool path:** alongside `TOOL_MANIFEST` tools, an executing analyst may call
 tools served by stdio MCP servers.  `builtin_server.py` runs as a subprocess
 and exposes `bash_exec` and `list_dir` (`read_file` is in-process for every role since 2026-10-17:
 `agents.react.execute_read_file`). Restricting MCP to
@@ -82,7 +82,7 @@ manages the server sessions and exposes tools to the registry under the naming
 convention `mcp.<server_name>.<tool_name>` (e.g. `mcp.builtin.list_dir`).
 `PersistentSandbox.call_mcp_tool()` forwards calls through the attached client.
 `ToolkitRegistry.load_mcp(client)` indexes MCP tools alongside manifest tools
-so the single `tool_catalogue()` string given to workers describes both.
+so the single `tool_catalogue()` string given to an executing analyst describes both.
 `SandboxToolProvider` dispatches MCP tools via `registry.is_mcp(kind)`, so they use
 the same ReAct and memory-recording path as manifest tools.
 
@@ -112,7 +112,7 @@ GEOMAG_PATH) with no SSH agent, gnome-keyring, or interactive conda activation.
 class ToolSpec(TypedDict):
     module: str       # importable module path, e.g. "xspec_utils.lib.NuSTAR"
     fn: str           # callable name within the module
-    description: str  # agent-facing; injected into analyst worker prompt
+    description: str  # agent-facing; in the catalogue an executing analyst's task carries
     args_schema: dict # JSON Schema for the args dict
     writes: NotRequired[list[str]]     # the stores the tool creates products in (step 0b)
     algorithm_version: NotRequired[str]  # part of a product's identity; required with writes
@@ -155,7 +155,7 @@ the commit its REPL pins: `pin(commit)` reads the manifests and `tool_config.yam
 commit's view (`toolkit_view.toolkit_view`, the folder its REPL's jail binds), so the tools it
 declares are the ones its REPL runs, and a peer's landing declares nothing new under a running turn;
 it moves only by `pin` (`units.unit.Unit.move_toolkit`, at a fresh turn or the holder's own commit).
-A pin needs a registry serving one toolkit. An unpinned registry (the run's catalogue, the lead's)
+A pin needs a registry serving one toolkit. An unpinned registry (the run's catalogue, a coordinating analyst's)
 reads each checkout as it stands and records each one's HEAD at a load; `refresh()` reloads it when a
 HEAD moved (a coordinating analyst's turn, before its catalogue: `AnalystAgent._catalogue`).
 
@@ -167,8 +167,8 @@ Because provider function names must match `^[A-Za-z0-9_-]{1,64}$`, the dotted
 returned tool-call name back to the canonical `kind` the sandbox routes on.
 
 A registry serves the toolkits it is given (Phase 3 step 3, L1g-a): a unit's own
-(`ToolkitContract`s; a worker holds its toolkit's, `units.wiring.wire_unit`), or the run's
-every declared toolkit (`graph.runtime.wire_seats`: the analysis task's catalogue). A `Path` stands a
+(`ToolkitContract`s; an executing unit holds its toolkit's, `units.wiring.wire_unit`), or the run's
+every declared toolkit (`graph.runtime.wire_seats`: the catalogue an analyst without execution reads). A `Path` stands a
 checkout in for the first declared toolkit (`toolkit_contract.toolkit`), a caller's fixture. Each tool
 is owned by the toolkit whose manifest declares it (`root_of`: its receipts' `toolkit_root`, its
 `tool_config.yaml`).
@@ -421,7 +421,7 @@ commit concerns (`merge_flow.committed_environments(toolkit_root, manifest)`: ea
 definition and the `env:` of each changed package) into `env.agent_conda_dir()` with the configured
 human base and declared externals (`build_committed_environments`), before the
 caller reloads the registry; each result is a ledger event (`env.build` / `env.build.error`: env,
-name, prefix, definition digest, seconds, commit sha) and the lead's commit answer carries
+name, prefix, definition digest, seconds, commit sha) and the holder's commit answer carries
 `session.env_note` ("Environment built: ar-x." or why it did not build; the commit stands). Worktree
 mode builds nothing. `env.env_catalogue` then lists the build, so `use_env` can choose it. A
 commit deleting a definition drops its record (`env_build.forget`; ledger `env.forget`), so the
@@ -461,7 +461,7 @@ announced — and every `BUILD_HEARTBEAT_S` (5 min) `env.build.progress` naming 
 started and the minutes elapsed; a fresh build's result reads `built` with that cause (its entry
 from `build_committed_environments` carries `fresh`, set as the build starts). The build
 after a direct-branch commit (`AuthoringSession._build_environments`) records the same events,
-with the commit's SHA; its note to the lead names a restored environment as restored. Derived environments are only
+with the commit's SHA; its note to the holder names a restored environment as restored. Derived environments are only
 recorded (their prefix is the human's), their declared externals stamped like a built one's. A stop
 leaves the remaining environments untouched. Residuals: reconcile checks without the install lock,
 so a run sharing the runtime dir may race its record rewrite; a build from before the dist
@@ -512,15 +512,15 @@ has no tests in the changeset and names an environment no test group runs in is 
 `ToolkitRegistry.tool_env(kind)`, cleared on `reload`). `tool_definitions` declares an optional
 `env` argument on every toolkit tool (unless it has one of its own) and appends "Runs in its tested
 environment ar-<id>." to a routed tool's description. `PersistentSandbox.call_tool(...,
-environment=)` runs a call in another environment on its own REPL from a per-worker pool (started at
+environment=)` runs a call in another environment on its own REPL from a per-unit pool (started at
 its first call; same workdir, toolkit and jail policy; label `repl-<name>`; replaced when the
 catalogue's record changes; closed by `restart` (a commit reload) and `shutdown`, killed by
-`abort`/`kill_now`; a failure or an environment-change restart of the worker's own REPL keeps them).
+`abort`/`kill_now`; a failure or an environment-change restart of the unit's own REPL keeps them).
 A pool REPL in a pipeline environment whose activation is the runtime's copy (under
 `agent_conda_dir()`) starts through `envs.in_environment` inside the jail, its prefix and its
 coder-written activation and boot files bound read-only as files; a derived one with no activation of its own sources its
 human base's as the analysis REPL does. `call_environment`, `call_stamp` and the notice then name
-the pool REPL's. The worker side is `react.SandboxToolProvider._route_environment` (agents/DOCS).
+the pool REPL's. The unit side is `react.SandboxToolProvider._route_environment` (agents/DOCS).
 
 ### `coder/env_tools.py` — the coder's environment tools (env plan B3c-3)
 
@@ -529,7 +529,7 @@ escalation servers: `env_solve(env_id, specs)` writes `envs/<env_id>/env.lock`;
 `env_pin_wheels(env_id, requirements)` writes `env.pip` (needs an activated candidate);
 `cand_env_activate(env_id)` validates and builds the worktree definition into
 `cand_dir/conda` and fills `cand_dir/active/bin` with one wrapper per executable, each the same
-launcher a worker's `use_env` shell uses (`envs.in_environment(environment, command, toolkit_root,
+launcher an executing unit's `use_env` shell uses (`envs.in_environment(environment, command, toolkit_root,
 pass_args=True)`: `/usr/bin/env -i` with the jail's home, temp, parameter folder, locale, identity
 and proxies; the activation sourced, an activation that fails or exits reported with exit 97; the
 jail's own folder restored before each declared private variable's separator, the declaration re-exported; the candidate first on `PATH`; the worktree on
@@ -586,7 +586,7 @@ class PersistentSandbox:
 ```
 
 - Spawns one long-lived subprocess that runs a JSON-line REPL loop.  The subprocess
-  stays alive across all debate rounds and rework cycles; XSPEC session state persists.
+  stays alive across the unit's turns; XSPEC session state persists.
 - `start` reads the toolkit at its pinned commit (`pinned_commit`; row K7): the checkout's HEAD at
   its first start, which it pins, kept across every restart (a failure, a timeout, an environment
   change) and moved only by `move_to(commit)` (a running REPL restarts on it, the pool's REPLs go; one
@@ -621,7 +621,7 @@ class PersistentSandbox:
   (never the unit's `/tmp`, which its shell's commands write); never an in-tree `__pycache__`.
 - **Reach and `/tmp`** (step 3, L1c): `reach` (`units.Reach`, **required**, so no caller gets a jail
   it did not name) is what its jail reads and writes besides its toolkit and environment (the run
-  path passes the worker's, `units.wiring.wire_unit`; a test of the REPL itself names
+  path passes the unit's, `units.wiring.wire_unit`; a test of the REPL itself names
   its folder alone, `tests/fixtures/reach.py`). A human environment's prefix, activation and
   boot file are bound read-only like a pipeline one's. `tmp` is the unit's private `/tmp`, shared with
   its shell and its pool REPLs (which inherit `reach` and `tmp`), never wiped or removed by the REPL;
@@ -646,9 +646,9 @@ def report_dir(run_id: str) -> Path
   allow-list (human 2026-09-25: a report read back with `read_file` minted the role's own typed
   numbers as a receipt). An agent folder outside a `runs/` tree keeps the file in that folder.
 - `report_dir(run_id)` — the reviewer's report folder, `ledgers/<run>/reports/reviewer/report/`
-  (with `figures/`); each report to the human gets `v<k>/` under it (`graph/builder`).
+  (with `figures/`); each report to the human gets `v<k>/` under it (`graph.router.version_dir`).
 - `round_report_path()` returns `report_record_path(agent_dir, "<role>_round<n>_report.jsonl")` —
-  the per-round inter-LLM report JSONL an analyst writes via `edit_report` (V-4). `n` is the monotonic debate round. `model` is accepted and unused: a filename is
+  the per-turn inter-LLM report JSONL an analyst writes via `edit_report` (V-4). `n` is the unit's own turn count. `model` is accepted and unused: a filename is
   readable by any agent whose allow-list covers the run directory, so the member stays in the
   ledger (2026-09-03).
 - `report_copy_dir(record_path) -> Path` — where the plain-text copies of a role's reports go (B5c,
@@ -786,10 +786,10 @@ drives the bounded rework loop:
 
 - **L0** author self-correction inside the SDK session (`max_turns`).
 - **L1** escalation: SDK `WebSearch`/`WebFetch`, plus one in-process MCP tool, `message(to, text)`
-  (E12; `escalation_server.route_message`): `to="lead"` posts to the lead's inbox and marks the
+  (E12; `escalation_server.route_message`): `to="lead"` posts to the holder's inbox and marks the
   question open (`_make_ask_lead_handler`); `to="human"` goes through the run's `SeatRouter` and
   returns at once, the reply steered into the coder's turn by `session.send` (none + headless →
-  typed `HumanInputRequired` carrying `UNATTENDED_GUIDANCE`), so the lead is never the sole oracle.
+  typed `HumanInputRequired` carrying `UNATTENDED_GUIDANCE`), so the holder is never the sole oracle.
   Beside it `run_ci` (below) and, with candidate environments, the three environment tools.
 - **The coder's CI run** (`run_ci`, step 3 row L1f, handoff [F33] [H13]): the escalation tool runs
   the CI pipeline's `tests` and `regression` jobs and the toolkit's declared jobs (`AuthoringSession.run_ci` → `gate.run_tests_job`,
@@ -810,7 +810,7 @@ drives the bounded rework loop:
   no snapshot, `last_gate` and git untouched, no receipt (the coder's navigation); a brief read by
   `coder_ci`, ledger `coder.ci.start` and, for every run whatever ends it, `coder.ci.result`
   (`outcome` passed | failed | stopped | error, `passed`, `jobs`, `failing_checks`, `error`). It runs
-  in a worker thread with its own event loop, so the runtime keeps answering (the lead's loop,
+  in a worker thread with its own event loop, so the runtime keeps answering (the holder's loop,
   `/stop`) during the tests; runs are serialised by a thread lock. **Stops:** each run has an
   `env_build.StoppableRunner` its pytest runs go through; a cancelled caller and `aclose`
   (`_stop_ci`, before the tree is reset) stop it, so a queued run runs nothing, a running one's
@@ -834,7 +834,7 @@ drives the bounded rework loop:
 - **L2** gate rejection → `GateReport` fed back into the warm session (`gate_rework_cap`).
 - **L3** co-lead review rejection → `ToolReviewVerdict` fed back; a code change re-runs the
   gate before re-review (`review_rework_cap`).
-- **L4** cap exhausted → `MergeFlowResult(status="failed")`, **no commit**, for the lead to
+- **L4** cap exhausted → `MergeFlowResult(status="failed")`, **no commit**, for the holder to
   raise to the human (§9.6/§9.7).
 
 **The coder authenticates from its own environment.** It is the Claude Agent SDK — a separate
@@ -1033,7 +1033,7 @@ servers, the reconciler) are not a unit's and stay outside.
 (`units.resolve_reach`): its opener, its REPLs and its shell share one mount plan and one private
 `/tmp` (`units.wiring.unit_tmp`: read-write to its REPLs and shell, read-only to its opener, made
 fresh when the unit starts, never at a REPL's restart). One shell server per executing unit, so a
-worker's shell writes its own folder and no peer's (one shared server could write every worker's).
+unit's shell writes its own folder and no peer's (one shared server could write every unit's).
 The coder, the gate and the probe policy, which belong to no unit, take theirs from
 `jail.configured_roots`: the places that resolve without a unit (software, toolkit checkouts, runs
 folder; `agent_fs_allow` retired at L1d). Wrapping each harness's *binary* rather than its command line keeps us out of
@@ -1063,9 +1063,9 @@ otherwise every tool call and every Layer-B test fails one at a time.
 
 ### `opener.py` — a unit's reads, answered inside its jail (step 3, L1c)
 
-One persistent process per unit that reads (the reviewer, the lead, each worker; the librarian reads
+One persistent process per unit that reads (the reviewer and every analyst; the librarian reads
 nothing), in a jail built from the unit's reach (`jail.unit_policy(kind="opener")`: every root
-read-only, its unit's `/tmp` read-only (the reviewer's and the lead's: an empty one of its own, made at
+read-only, its unit's `/tmp` read-only (a unit without execution: an empty one of its own, made at
 its start and removed at its close), no network, no home, an **empty** environment), on the host's
 `/usr/bin/python3 -I -S` with the standard library only (design ruling 7). It resolves a path in the
 unit's own mount view and hands the open file back as a **file descriptor** (`SCM_RIGHTS` over a
@@ -1113,12 +1113,12 @@ runtime (thread-safe client, one call at a time)       bwrap: the unit's reach, 
   `UnitProcesses.shutdown`. Launch check `opener_available`
   (`check_opener_available`: opens a file and reads it through the descriptor it hands back, and lists
   a folder; `socket.send_fds` needs Python 3.9+ on the host's interpreter).
-- **Readers** (L1d): the reviewer's and the lead's `read_file`/`list_dir`, the worker's `read_file`
+- **Readers** (L1d): the `read_file`/`list_dir` of a unit without execution, an executing unit's `read_file`
   and its builtin `list_dir`'s target (asked before the shell runs it) (`agents.react`, `opener=`), input hashing (`guard.inputs.Scope.opener` → `capture.inputs_before` →
   `ReceiptStore.hash_input`) and the products-reachability check (`capture._reachable`). A unit with no
   opener reads nothing, hashes no input and mints no product. The co-lead (`review.make_review_hook`)
-  and the lead's `drive_authoring` (author_bench) each read through an opener of their own over the
-  working tree (and the lead's roots), closed when their loop ends.
+  and `AnalystAgent.drive_authoring` (author_bench) each read through an opener of their own over the
+  working tree (and the holder's roots), closed when their loop ends.
 
 ### `coder/` — the coding pipelines (which process writes the code)
 
@@ -1254,7 +1254,7 @@ resolves — asked of each SDK rather than probed on `PATH`).
 **Live coverage is a matrix over the legs** (`tests/test_live_coder_matrix.py`, opt-in `--live`). One warm
 session per `(vendor, harness)` pair is walked through every stimulus the flow can send — the seed
 brief, a gate rejection, a co-lead rejection, a free-text lead instruction, a governance-file read,
-a git attempt, a `message` to the lead, and a lengthening trajectory — in the order a real attempt
+a git attempt, a `message` to its holder (`to="lead"`), and a lengthening trajectory — in the order a real attempt
 produces them, because the history is part of the state under test. The stimuli are **recorded, not
 invented**: `tests/fixtures/coder_history.json` is frozen out of real run ledgers by a
 one-off extraction script. Assertions sit on our side of the boundary (ledger event
@@ -1380,7 +1380,7 @@ The checks keep their two historical layers (`layer_a`/`layer_b`):
   900; no clamp) and every `tool_config.yaml: gate_test_timeout_s` declared by a package the
   **changeset touched** (derived from the diff, not the brief's advisory `target_domain` — [A12]),
   so one pytest run over an authored chain honours the slowest package's ceiling. **Reproducibility is not gate-
-  enforced:** for a science tool the lead plans a `test_repro…` test (`proposed_checks`), the
+  enforced:** for a science tool the holder plans a `test_repro…` test (`proposed_checks`), the
   coder writes it, and the co-lead reviews it — it runs as a normal Layer-B test, so a result
   that wobbles outside tolerance flips its verdict and the determinism map catches it.
 
@@ -1472,7 +1472,7 @@ with the runtime's own functions, as Layer-B checks:
   **Faults outside the change** (ruling B): `infrastructure.store_start` (the run's throwaway store did
   not start, or could not be swept) and `infrastructure.real_store` (the real store did not answer the
   validation precheck) fail the tests job and set `GateReport.infrastructure` (`passing`, `recurring`),
-  which the lead's submit refunds (`agents/DOCS.md`) — only when every failing check is one: a run
+  which the holder's submit refunds (`agents/DOCS.md`) — only when every failing check is one: a run
   that cannot be judged (its store, or the brief's data) ends Layer B with that one check. A run gets a store only when its packages include
   one declaring a store tool (ruling C). The test
   run reaches the store as the toolkit's tools do (`AWS_*`, `PG*`, `TOOLKIT_STORE`; `store/DOCS.md`
@@ -1620,13 +1620,14 @@ input (the human's merge scope, below). Librarians use tools and never author th
 grant authors (CLAUDE.md §9.7).
 
 **Actors and the flow (P2 §9.3).**
-1. A unit that lacks a capability files a `tool_request` brief to its coordinator (today a worker
-   to the lead). A brief, never a frozen contract: the science context, the expected behaviour
+1. A unit that lacks a capability and holds no pipeline files a `tool_request` brief to its parent
+   (in the default topology an executing analyst to the coordinating analyst). A brief, never a frozen contract: the science context, the expected behaviour
    (signature, arguments, returns, as typed blocks), real validation records in the store, a
    disposition (`extend_existing` or `new_package`, the holder's call, never the coder's: the
    architectural choice stays with the unit reading the full `lib/` source), and proposed checks,
    advisory and revisable; the committed tests are authoritative.
-2. The holder (today the lead) runs one loop per cycle whose **report is its decision**. Filing
+2. The holder (any unit whose grant lists the toolkit; the default topology's coordinating analyst)
+   runs one loop per turn whose **report is its decision**. Filing
    `author_chain` (one `ToolSpec` brief per link, `spec<n>`) opens the first coding session and the
    turn goes on; a finished link (committed, or its submissions spent) advances the chain on a tool
    result, so a dead link is a sentence in the conversation, never the end of the turn. The declared
@@ -1681,10 +1682,10 @@ output as a finding is caught by construction.
 bug: correct and retry within the caps; environment, data or a human fault: say so, raise to the
 human, never fabricate). Every report's `status` defaults to `failed`, and a filed failure carries no
 quality penalty. A chain that commits nothing is an honest outcome of the holder's turn; its report,
-like every result, reaches the reviewer, who decides between reporting to the human and bounded
-rework. A report to the human is always published.
+like every result, reaches its parent and so up to the root, the reviewer, which decides between
+reporting to the human and re-briefing its children. A report to the human is always published.
 
-**Raise to the human (P2 §9.7, E12).** Clarification only, never a merge gate: every graph seat and
+**Raise to the human (P2 §9.7, E12).** Clarification only, never a merge gate: every unit and
 the coder hold `message(to, text)`; it never blocks, and the human's answer arrives later in the
 sender's inbox as a nudge, minting no receipt. The coder's `message` reaches its holder (`to="lead"`)
 or the human (`to="human"`); a run without a handler answers the coder what to do instead of
@@ -1782,7 +1783,7 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   `AR_STORE_ENV`, kept through the launcher's clean start), which the REPL script reads into its
   environment and removes before the boot file runs; handed to its pool REPLs too. Never a command line.
  
-  long-lived REPL subprocess per analyst worker, in `environment` (an `envs.Environment`, required;
+  long-lived REPL subprocess per executing unit, in `environment` (an `envs.Environment`, required;
   the run path passes the toolkit's default one). The environment's `boot` file is exec'd once at
   REPL boot for domain **session** setup, passed via `AR_BOOT_PY`, with fd 1 on stderr while it
   runs; a failure is swallowed by the REPL, so a boot file reports its own on stderr. A pipeline
@@ -1832,7 +1833,7 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   → `CompletedProcess` — one shell command in an environment as a unit's REPL starts: the shared
   launcher, inside the probe policy (`jail.unit_policy(kind="shell")` reading every root of
   `jail.configured_roots`, the software, the toolkit and the runs folder, so a producer job can read a
-  worker's output; writing nothing but the label's own home and `/tmp`; step 3, L1c dropped the
+  unit's output; writing nothing but the label's own home and `/tmp`; step 3, L1c dropped the
   writable runs root; the environment's prefix, activation and boot file read-only). `store_env` (the calling unit's store keys, S4) is exported to
   `command` after the activation from a mode-0600 file in the jail's private `/tmp`, removed by the
   command and again here. `readonly`: further folders bound read-only (the human's producer job,
@@ -1892,7 +1893,7 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
 - `AuthoringSession` — a live authoring session over one `ToolSpec`: a connected Sonnet
   (Claude-SDK) coder on a toolkit branch, with the gate and co-lead review exposed as
   **discrete, separately-callable steps** so a caller can drive them à la carte. **Bound to a
-  brief (C3):** the lead's chain driver sets `brief` (a `BriefReport` of the lead's turn) before
+  brief (C3):** the holder's chain sets `brief` (a `BriefReport` of the holder's turn) before
   `connect`; `tool_spec` (a property; settable for a session without one) then reads the brief's
   current version. The coder reads it at its seed and before each turn — `start_drive` records
   the version its instruction was composed with, and a revision since the coder's last read leads
@@ -1930,25 +1931,26 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   `CodexBackend.disconnect` drops its app-server client only once it closed, so that retry
   closes it again. A failed patch save before a reset that worked is recorded as
   `coder.tree_reset` with `save_error`, never as `coder.tree_reset.error`. `propose_and_pr` drives
-  these in the auto-loop; the analyst lead's authoring ReAct tools drive the *same* primitives
-  directly (so the lead diagnoses each verdict rather than the run terminating).
-  **The lead<->coder channel** (the lead's `message` to `coder` / `wait_for_reply` / `submit_for_review`):
+  these in the auto-loop; a holder's authoring ReAct tools drive the *same* primitives
+  directly (so the holder diagnoses each verdict rather than the run terminating).
+  **The holder<->coder channel** (the holder's `message` to `coder` / `wait_for_reply` / `submit_for_review`):
   `start_drive(message)` runs one instruction in a background task and returns at once (a second
   one while it runs raises); `send(message, *, mid_turn=False)` → `"started"` | `"queued"` |
   `"steered"` | `"answered"` — an idle coder gets a new turn; a working one has the message
   **queued** and run as its next turn in the same task (`coder.queued` / `coder.queued.delivered`),
   unless `mid_turn` is set or the coder has an open question, in which case it is steered into the
   running turn (`CodingPipeline.steer`); `mark_question_open()` (the coder's `message(to="lead")`,
-  whose text is in the lead's inbox, E12); `wait_for_event(timeout_s)` → `"turn_ended"` |
-  `"failed"` | `"steer"` (a message reached the lead's inbox, the coder's question among them) |
+  the coder's literal address for its holder, whose text is in the holder's inbox, E12);
+  `wait_for_event(timeout_s)` → `"turn_ended"` |
+  `"failed"` | `"steer"` (a message reached the holder's inbox, the coder's question among them) |
   `"idle"` | `"timeout"` — parks on the session's wake event (set by a finished turn, a failure or
-  an opened question) and on the lead's `RunControl.steer_event` (`watch_steers(event)`),
+  an opened question) and on the holder's `RunControl.steer_event` (`watch_steers(event)`),
   returns at once when something is already waiting, consumes nothing, and records `coder.wait`;
   `drive_status` (`idle` | `working` | `stopped` | `cancelled`), `take_drive_result()` →
   `(text, error)` consumed once (narrations of consecutive queued turns are joined),
   `has_unread_result()`, `drive_failed` (read-only: the unread result is the drive's failure),
   `current_instruction_elapsed_s()`, `link_tags` (the link's `link` and `brief_id`, filled by the
-  lead's chain driver when the link opens).
+  holder's chain when the link opens).
 - `LinkTagged(monitor, tags)` — a monitor wrapper whose every row carries one coding link's tags
   (B5c): every row an authoring session records — its own, the author harness's, the CI pipeline's,
   the co-lead's — names its link, so a compaction can fold the coding pipeline into one record per
@@ -1965,7 +1967,7 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   session's worktree and branch, and the per-attempt base-ref record; a build that fails after
   the worktree was made removes it.
   `target` (row K1) is the toolkit the session authors into, kind B's target (the holder's grant;
-  the lead's chain passes its seat's, `agents.roles._ChainDriver._build_session`). The session
+  the holder's chain passes its seat's, `units.pipeline.Chain._build_session`). The session
   carries it (`AuthoringSession.target`) and hands it to the default gate
   (`partial(gate.run_gate, target=)`), the coder's `run_ci` (`gate.run_tests_job(target=)`), the
   default review (`make_review_hook(target=)`, its diff bundle), the default commit
@@ -2022,7 +2024,8 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
 - `HumanInputRequired(RuntimeError)` — typed headless fail-safe raised when the author
   needs a human but no `human_handler` is wired (§9.8). Now defined in `auto_research.hitl`
   and re-exported here for back-compat; the author's `message(to="human")` builds a typed
-  `HumanQuery` and routes through `hitl.router.SeatRouter` (the channel every in-graph seat uses).
+  `HumanQuery` and routes through `hitl.router.SeatRouter` (the channel every unit uses).
+
 - `gate.run_gate(worktree, tool_spec, *, target=None, test_runner=None, config=None)` → `GateReport` —
   the deterministic gate (§9.4), run as the CI pipeline: `GateReport.jobs` lists every job of
   `gate.JOBS` (`change_scope`, `environments`, `no_fabrication`, `structural`, `minting`, `tests`,
@@ -2124,7 +2127,7 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
     software (`agent_fs_readonly`) read, the toolkit checkouts (the configuration's `toolkits:`) and the
     runs folder (`<runtime_dir>/runs`) written, the host `/tmp` dropped; a written root inside
     `toolkit` or containing one of `own` demoted to read (a process writes its own folder, not every
-    worker's, every past run's, or the run's `authoring/` files a resume trusts). What `coder_policy`,
+    unit's, every past run's, or the run's `authoring/` files a resume trusts). What `coder_policy`,
     the gate (its read half: the software) and the probe policy (launch probes, the store's produce
     job) pass. `agent_fs_allow` is read by nothing.
     **Deliberate:** it drops the host `/tmp` (`/tmp` resolved) where the old coder policy dropped
@@ -2324,7 +2327,7 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
 - `coder.escalation_server.EscalationServer(ask_lead, ask_human, *, env_tools=None, ci_run=None)` — a Streamable-HTTP MCP endpoint
   serving the coder's `message(to, text)` tool (plus the three environment tools when `env_tools`
   is given, and `run_ci()` when `ci_run` is; `claude_sdk._make_escalation_server(ask_lead, ask_human, env_tools, *, ci_run=None)` likewise) (`MESSAGE_DESCRIPTION`, `CI_RUN_DESCRIPTION`, `route_message`) from
-  **this** process (the handlers must reach the live lead's inbox and the run's HITL connector). Loopback, ephemeral port, per-session bearer token;
+  **this** process (the handlers must reach the live holder's inbox and the run's HITL connector). Loopback, ephemeral port, per-session bearer token;
   `url`, `env()` and `token_env` are what a harness needs, `start()`/`aclose()` its lifecycle.
   Its serving is `coder.escalation_server.LoopbackServer(host)` (`start(app)` on an ephemeral
   loopback port, `port`, `url(path)`, `aclose()`) and its token check `with_bearer_auth(app, token)`
@@ -2363,7 +2366,7 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   closed when the review returns; it reads the worktree's own `CLAUDE.md`/`AGENTS.md` (the toolkit's
   contract, ruling 2026-11-18; accepted 2026-11-22).
   - `review.ReviewSetupError(RuntimeError)` — a configuration fault of the co-lead review's set-up,
-    named as such (C3c); the lead's `submit_for_review` raises it on, ending the run.
+    named as such (C3c); the holder's `submit_for_review` raises it on, ending the run.
   - `review.select_decorrelated_member(group, author_provider)` → `ModelHandle` — picks the
     `analyst_colead` member with `provider != author_provider`; raises if none exists.
   - `review.build_diff_bundle(worktree, target=None)` → `str` — new files in full + modified files as
@@ -2593,3 +2596,6 @@ says otherwise.
 - 2026-11-30 — Row 6a M: `member_runtime_problem` extracted from `check_unit_runtimes`; both and `pipeline_runtime_problem` resolve `<role>/<member>`.
 - 2026-12-01 — Step 6a row S: docs name the one analyst and the holder (no debate, no consensus package); behaviour unchanged.
 - 2026-12-01 — Step 6a row S (main's ruling): `check_author_reviewer_decorrelation` and `check_unit_runtimes` run over the launch's seats beside the templates (`launch_definitions`), so the coordinator's grant (a seat edit) is checked; `holder_provider` loses its `index` (the member-by-index rule).
+- 2026-12-01 — Row 6a D (docs): the body names the executing unit, the holder and a unit's parent where it named
+  the worker, the lead and the debate (registry, sandbox, opener, the authoring flow, `AuthoringSession`); the
+  coder's `to="lead"` kept as its literal address for its holder; `round_report_path`'s `n` is the unit's turn count.

@@ -11,7 +11,7 @@ context.** Build-time governance lives in `CLAUDE.md` / `DOCS.md`; runtime
 governance lives here.
 
 ## Architecture
-Plain Markdown files, one per role. A graph unit's prompt file is named by its definition
+Plain Markdown files, one per role. A unit's prompt file is named by its definition
 (`config/units/<name>.yaml`, `prompt`; Phase 3 step 1 C3) and loaded at construction
 (`Unit._default_prompt` → `agents.prompts.load_prompt`, `conventions.md` first); the co-lead, the
 status monitor and the coder load their role's file by role name. The contents are the system
@@ -25,7 +25,7 @@ runtime prompt text that names build-time governance files.
 ## Interfaces / Contracts
 Runtime prompt files:
 - `conventions.md` — what every unit follows, loaded before the role's own file for the
-  reviewer, librarian, worker and lead (`agents.prompts.UNIT_ROLES`): the report and `turn_end`
+  reviewer, librarian and analyst (`agents.prompts.UNIT_ROLES`): the report and `turn_end`
   as the one exit, receipts and handles (the same string for everyone; `view_receipt` opens any; a
   toolkit reply's `[roles: …]` line), what can be cited versus where to look, a result of the
   analysis resting on evidence boxes and a peer's finding resting on plain numbers or only on
@@ -111,7 +111,9 @@ Runtime prompt files:
   long tool at ~300s), the
   README↔`TOOL_MANIFEST` audience split, the store helper as a library the coder calls and leaves
   unchanged,
-  no-fabrication rules, the web → `message` to `lead` → `message` to `human` escalation ladder, the
+  no-fabrication rules, the web → `message` to `lead` (the coder's address for its holder) →
+  `message` to `human` escalation ladder, the
+
   committed-tests requirement, the test classes (fast, `slow`, `data("<name>")` on a data set the
   pipeline binds, `live` listed for the co-lead; every test of the change runs and passes), and the
   CI pipeline's jobs (`sandbox.gate.JOBS`). The role name `coder` mirrors `config/models.yaml`.
@@ -252,3 +254,4 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   its starting seats).
 - 2026-12-01 — Step 6a row X review F5: `reviewer.md`'s two rebrief sentences in `rebrief` spans (a reviewer without
   children or a spawn list reads neither).
+- 2026-12-01 — Row 6a D (docs): `UNIT_ROLES` named as `reviewer`, `librarian_io`, `analyst`; the coder's `lead` address explained.

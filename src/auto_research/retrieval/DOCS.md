@@ -3,8 +3,8 @@
 ## Purpose
 Pure-Python tools for querying the local SQLite DB. No LLM is involved.
 Phase 1 provides text/keyword retrieval; vector retrieval is a Phase 2 stub.
-These tools are callable from the graph's `literature_node`, the reviewer, and
-(Phase 2) the lead-scientist group.
+These tools are callable from the reviewer's and the librarian's `text_search` tools (the
+lead-scientist group of CLAUDE.md §12 is deferred).
 
 ## Architecture
 Two public tool functions (one module each) plus an internal backend:
@@ -26,10 +26,10 @@ Two public tool functions (one module each) plus an internal backend:
   avoid broad accidental matches. `require_local_path` drops items without a PDF
   *before* the `limit` is applied.
 
-`text_search_paths()` is now reached through the **reviewer's `text_search` tool**
-(`ReadOnlyToolProvider`), not the graph node: the reviewer searches the knowledge base
-and opens chosen PDFs (`open_paper`) inside its ReAct loop. The `literature_node` only
-ingests.
+`text_search_paths()` is reached through the **reviewer's `text_search` tool**
+(`ReadOnlyToolProvider`, its `papers` tool set) and the librarian's (`LibrarianToolProvider`): the
+reviewer searches the knowledge base and opens chosen PDFs (`open_paper`) inside its ReAct loop; the
+librarian's pass stores the papers it reads (the graph's `literature_node` went with step 6a row S).
 
 Live retrieval verification is opt-in:
 `pytest tests/test_live_retrieval.py --live -s`.
@@ -57,7 +57,7 @@ Live retrieval verification is opt-in:
 - `MemoryHit(kind: HitKind, id: int, score: int, title: str, snippet: str | None
   = None, source: str | None = None, source_id: str | None = None,
   local_path: Path | None = None)` — one internal retrieval result (not exposed
-  to graph or agents directly; the public API returns `list[Path]`).
+  to the run path or agents directly; the public API returns `list[Path]`).
 - `RetrievalBackend` — protocol for local retrieval backends.
 - `SqliteRetrievalBackend(storage: Storage | None = None)` — Phase 1 backend.
   Methods: `text_search()` and `vector_search()`.
@@ -74,3 +74,4 @@ Live retrieval verification is opt-in:
   into the haystack); `require_local_path=True` filters before the `limit`; orphan memories stay
   standalone.
 - 2026-11-05 — Live tests are opt-in by the `live` marker and `--live` (`tests/conftest.py`, user ruling); the per-file `AUTO_RESEARCH_LIVE_*` switches retire.
+- 2026-12-01 — Row 6a D (docs): the body names a unit, a child or a holder, and the router, where it named the worker, the lead and the graph (step 6a row S).

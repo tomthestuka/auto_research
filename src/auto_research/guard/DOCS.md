@@ -21,8 +21,8 @@ ports the guard to other agent SDKs (the step-1 harness plan).
   accepts: `execute_turn_end` (a fresh turn) and `ChannelGuard` (a resumed turn's `turn_end`, the
   filed report standing). `accept` runs the turn's lock first, so the lock and the acceptance are
   one step; a second acceptance in one turn raises (`RuntimeError`, a wiring fault: the exit rules
-  refuse every call after the first). `AgentRole._react_loop` makes one per loop (a loop nested in a
-  turn, the lead's authoring loop, has its own) and passes it to `loop_hooks.tool_set` (the report
+  refuse every call after the first). `AgentRole._react_loop` makes one per loop (a loop of its own, such
+  as `drive_authoring`'s, has its own) and passes it to `loop_hooks.tool_set` (the report
   tool set and the channel record into it) and `loop_hooks.role_hooks` (the exit hooks read it).
   This is what lets the exit rules hold behind the tool server's door with no loop object
   (rows TS, DR). The harness still keeps its own `ctx.terminal_call` to end its
@@ -67,9 +67,10 @@ ports the guard to other agent SDKs (the step-1 harness plan).
   sits where the provider declared it before B1, so every definition, its key order and the list's
   order are unchanged (`tools_sha256` and every prompt are byte-identical; see Interfaces). Each
   surface names the provider tools on either side of the place (`follows`, `precedes`):
-  - the worker: after its `read_file`/web tools, before `list_env`/`use_env` and its extra tools;
-  - the reviewer and the lead: after every other tool `ReadOnlyToolProvider` declares; the edit pair
-    and `turn_end` before the extra tools;
+  - an executing analyst (`SandboxToolProvider`): after its `read_file`/web tools, before
+    `list_env`/`use_env` and its extra tools;
+  - the reviewer and an analyst without execution (`ReadOnlyToolProvider`): after every other tool
+    it declares; the edit pair and `turn_end` before the extra tools;
   - the librarian: after all of its own tools.
   A provider tool found on neither side as named raises `RuntimeError` at the view (`_place`), so a
   new provider tool cannot move the report tools silently: `loop_hooks.tool_set` raises it before
@@ -84,7 +85,7 @@ ports the guard to other agent SDKs (the step-1 harness plan).
   row RC2, before any of them); a unit's validator
   (`units.unit.Unit.validate`: every report of the turn through its class's jobs, row RC0) is passed
   in and replaces the provider kind's, which runs the same pipeline for the provider's own class (the
-  worker's workspace class, `literature_report`, or a read-only provider's `turn_end_validator`
+  sandbox provider's workspace class, `literature_report`, or a read-only provider's `turn_end_validator`
   followed by every open brief's jobs). The flags are the loop caller's: a unit's come from its definition
   (`Unit.free_tools`, `turn_end` terminal). One
   view reads `provider.tool_definitions()` and the surface once (a `ToolSet.live` part; each
@@ -164,7 +165,7 @@ ports the guard to other agent SDKs (the step-1 harness plan).
   where `read_file` reaches it. A read of a copy is navigation, never evidence; the JSONL record stays
   beside the ledger, out of reach. A `reports` folder or copy that is a symbolic link is left alone
   (`O_NOFOLLOW`); a copy that cannot be written costs the copy, never the call.
-- **Link tags (B5c).** `CoderEvent.wrap_tool` stamps the lead's chain-driving calls (`LINK_CALLS`, a
+- **Link tags (B5c).** `CoderEvent.wrap_tool` stamps a holder's chain-driving calls (`LINK_CALLS`, a
   text to the coder, a wait while a link is open) with the link's `link` and `brief_id` on their
   `tool_result` line (`link_tags(provider)`: the link open before the call, else the one it opened).
 - **The tool-boundary guard (`inputs.py`, `receipts.py`, B23).** Every guarded tool's executor runs
@@ -195,7 +196,7 @@ ports the guard to other agent SDKs (the step-1 harness plan).
   - *Execution stays with the providers*: the sandbox call, its timeout, the shell command's
     activation, the environment routing (it picks where code runs from the sandbox's catalogue; the
     guard records `env` as runtime-only and stamps what the backend reports), the in-process reads,
-    the web fetch, the worker's figure catalog and `results`. Each provider's `execute` routes a call
+    the web fetch, an executing analyst's figure catalog and `results`. Each provider's `execute` routes a call
     through the guard with its execution (`SandboxToolProvider` is a `ToolBackend`).
   - *The ledger*: the wrapper returns the call's context and receipt call id on the `ToolOutcome`;
     `agents.loop_hooks.ReceiptLedger` (`wrap_tool`, placed by `role_hooks` as `Receipts`) puts them
@@ -347,14 +348,14 @@ ports the guard to other agent SDKs (the step-1 harness plan).
   the door records exactly what the same turn records on the loop's own path (receipts, `tool_call`/
   `tool_result` lines, `ledger_calls`, result texts), in both hostings: the door writing the lines
   (`Door.call`), and through the claude-agent-sdk's MCP server driven by the SDK's own router (the
-  worker's and the lead's turns, the resolver naming the loop's call ids, the texts the model
+  executing analyst's and the holder's turns, the resolver naming the loop's call ids, the texts the model
   reads from the MCP content compared too) (`tests/test_guard_door.py`, compared run against run,
   no golden file). The production loop already runs through the door (`DoorHook`, placed by
   `loop_hooks.role_hooks`, row DR3); the test swaps that `DoorHook` for a door built from the
-  production door's own parts plus the ledger (and the loop's `CoderEvent` for the lead's link
+  production door's own parts plus the ledger (and the loop's `CoderEvent` for the holder's link
   tags), and fails when a non-bare unit's loop has no door to swap. `DoorHook` itself is pinned
   against the pre-B23 path by the B23 golden (`tests/test_guard_tool_wrapper.py`). Through the MCP
-  path the commit cell is left out: the lead's `submit_for_review` can find the scripted coder
+  path the commit cell is left out: the holder's `submit_for_review` can find the scripted coder
   still finishing, so its text differs by timing.
 - **Door residuals (TS, 2026-11-22).**
   - The door's `tool_call`/`tool_result` lines copy the loop's shape (`harness/loop.py`
@@ -402,13 +403,15 @@ ports the guard to other agent SDKs (the step-1 harness plan).
     (a clear between another thread's set and read needs 2,048 distinct images).
 - `compose(provider, *, free, terminal, validator=None, turn=None) -> ToolSet` is live: every view re-reads the
   provider and the surface. `validator` given, `turn_end` runs it in place of the provider kind's,
-  and a read-only provider's surface is built with it before any workspace exists. For a provider with no surface (the co-lead, the status monitor, the lead's
-  authoring loop, a test double) its definitions equal `provider.tool_definitions()`.
+  and a read-only provider's surface is built with it before any workspace exists. For a provider with no surface (the co-lead, the status monitor,
+  `drive_authoring`'s loop, a test double) its definitions equal `provider.tool_definitions()`.
 - **Definition parity (B1's contract).** For each role, the composed definitions equal, key for key
   and in order, the list the pre-B1 provider declared. `tests/test_guard_exit.py` pins this against
   `tests/fixtures/report_tool_definitions.json`, captured from the pre-B1 tree through the freeze
-  suite's drivers: each role's tool names and its three report definitions, the lead with and
-  without authoring. Regenerate it only for a definition change that is meant:
+  suite's drivers: each role's tool names and its three report definitions, the fixture's keys kept
+  from before step 6a (`worker`, `lead`, `lead_pipeline`, `lead_catalog`, `worker_no_env`: an executing
+  analyst and an analyst without execution, with and without authoring and the catalog). Regenerate
+  it only for a definition change that is meant:
   `REGEN_REPORT_TOOL_DEFINITIONS=1 pytest tests/test_guard_exit.py -k regenerate` (the fixture's
   `_regenerate` key says the same). Run on the B1 tree, it reproduces the pre-B1 capture byte for
   byte.
@@ -644,11 +647,11 @@ ports the guard to other agent SDKs (the step-1 harness plan).
 - `surface_of(provider, validator=None) -> ReportSurface | None` — a job's answer first (row RC2: a
   provider with an `answer_workspace`, `_answer_surface`: the shared edit pair over it, `validator` or the
   `answer` class's jobs, no warnings, locked at `turn_end`, placed as the provider's kind places its report
-  tools; `report_holder(provider)` names that workspace, else `report_workspace`), then the worker's
-  (`SandboxToolProvider` with a workspace: `validator` or its workspace class's jobs,
-  `report_warnings`, `lock_turn_reports(ws)`), the reviewer's or the lead's
+  tools; `report_holder(provider)` names that workspace, else `report_workspace`), then an executing
+  analyst's (`SandboxToolProvider` with a workspace: `validator` or its workspace class's jobs,
+  `report_warnings`, `lock_turn_reports(ws)`), the reviewer's or an analyst's without execution
   (`ReadOnlyToolProvider`: edit pair with a workspace, its report kind's briefs and the tool briefs
-  while its cycle authors (`specs`); `turn_end`
+  while its turn authors (`specs`); `turn_end`
   with `validator`, else with `turn_end_validator` plus every open brief's jobs
   (`_open_brief_problems`); lock with its receipts and source), the librarian's
   (`LibrarianToolProvider`'s own editor and lock, `validator` or the `literature_report` jobs); `None`
@@ -689,9 +692,9 @@ ports the guard to other agent SDKs (the step-1 harness plan).
 - `Channel(seat, *, coder=None, resumed=False, declared=None)` — `tool_set(base, *, provider,
   free, terminal, turn=None)` (see Architecture; `turn`, the loop's `TurnState`, kept as
   `Channel.turn`), `definitions()` (the composed set's definitions now; kept with a filed turn),
-  `hook`, and the tools' executors `message` (`to="coder"`: the lead's send to its coder, refused
-  in a resumed turn or without the coder declared), `list_peers` (names the coder only in the
-  lead's own authoring turn, never in a resumed one; with a spawn right, the children table),
+  `hook`, and the tools' executors `message` (`to="coder"`: a holder's send to its coder, refused
+  in a resumed turn or without the coder declared), `list_peers` (names the coder only in a
+  holder's own authoring turn, never in a resumed one; with a spawn right, the children table),
   `view_receipt`, `wait_for_reply`, `spawn(arguments, call_id)`, `ask(arguments, call_id)` (row RC2).
 - `ChannelGuard(channel)` — the `wrap_tool` hook (see Architecture); a resumed turn's `turn_end` it
   answers is recorded with `channel.turn.accept("turn_end", arguments)` (T1).
@@ -702,7 +705,7 @@ ports the guard to other agent SDKs (the step-1 harness plan).
   `ParentNotice(role, turn=None)` —
   moved from `agents/loop_hooks.py`. `coder_event` reads the authoring session's public state only
   (`drive_status`, `has_unread_result()`, `drive_failed`); while a stopped coder's result is unread
-  it has a notice at every boundary, so `CoderEvent` repeats it until the lead reads the result with
+  it has a notice at every boundary, so `CoderEvent` repeats it until the holder reads the result with
   `wait_for_reply` (as before A3). `CoderEvent` tells a resumed turn nothing (ruling 2026-11-19).
   `ParentNotice` on a `resume` says the report filed in the earlier turn stands; after an accepted
   terminal call (`turn.accepted` set; without a `turn`, the loop's `ctx.terminal_call`; `role_hooks`
@@ -839,3 +842,6 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-12-01 — Step 6a row S: `_parent_of` is the unit's pointer else the human (no role map); a spawned unit's fresh-turn fault is its spawner's to deliver; `Inbox` attaches a delivered report's figures (main's ruling (b): R7 on the delivery path).
 - 2026-12-01 — Step 6a row X (main's ruling a): a seat with children holds `rebrief` and `regrant` whatever its spawn
   list (`SpawnRight.tool_defs` declares `spawn` only for a grant listing a definition).
+- 2026-12-01 — Row 6a D (docs): the report tools' places and surfaces named by provider (an executing analyst's,
+  an analyst's without execution) and the holder where the body named the worker and the lead; the B1 fixture's
+  pre-6a keys explained.

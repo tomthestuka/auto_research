@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Bind every claim a graph role makes to the artifact it rests on. The runtime mints a **receipt**
+Bind every claim a unit makes to the artifact it rests on. The runtime mints a **receipt**
 for each artifact (tool output, figure, data file, paper, web page, human answer, commit), and a
 role's report prose cites receipts by handle. The check that a report's numbers actually come
 from the receipts it cites runs at the role's single exit, `turn_end` (CLAUDE.md §2b).
@@ -132,7 +132,7 @@ report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc
   store) pass to every descendant (`mint(flags=)` plus every parent's). A flagged receipt can be
   cited to describe what happened; it cannot ground a number.
 - **Store reads and writes come from the store's own records** (step 0b S5, `store.records`). The
-  worker's provider brackets each sandbox call: the store's version listing under the unit's
+  executing unit's provider brackets each sandbox call: the store's version listing under the unit's
   writable area before and after, and the access log's lines by the unit's keys during it. Each
   object version the call read pinned joins its `inputs` (`InputFile(basis="object", object=…)`),
   linked to the in-run call that wrote that version when the bytes match (`ReceiptStore.object_writer`,
@@ -352,7 +352,7 @@ report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc
   MCP kind, `docling` for a parsed document's figures): a toolkit's declared name equals and prefixes
   none of them (`toolkit_contract`), so no configuration makes one evidence. A new harness producer
   is added here.
-- `calls.resolve_call_args(arguments, context) -> dict` — the arguments a worker's call runs with
+- `calls.resolve_call_args(arguments, context) -> dict` — the arguments an executing unit's call runs with
   (the model's, completed by the runtime's context; `output_args` + `products_dir` place every
   output argument in the call's own folder; `records` replaces each record argument with its pinned
   value); `calls.args_digest(args)` — the
@@ -385,7 +385,7 @@ report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc
   resume check (`check_resumed_toolkits`) and the HTML display (`report.html._tool_name`); one whose commit is `None` on a call that did not
   fail is marked `unverified` with a note (it and its descendants ground nothing).
   `capture.toolkit_commit(root)` reads HEAD (read-only): a full SHA-1 or SHA-256 object name, else
-  `None`. A worker REPL whose boot commit does not read refuses to start (`PersistentSandbox.start`),
+  `None`. A unit's REPL whose boot commit does not read refuses to start (`PersistentSandbox.start`),
   so its calls fail as a failed start does.
 - `refs.resolve_refs(args, store, usable) -> (resolved_args, parents)` — every `{"$ref": …}` in an
   argument tree replaced by its value; `usable(handle)` is the caller's scope; raises `RefError`
@@ -692,3 +692,5 @@ Rulings in force:
   writer refuses it.
 - 2026-12-01 — Docs drift fixed: a typed number is text (2026-11-28); `COPY_MIN_DIGITS` gates only quote copies and bare-number quotes.
 - 2026-12-01 — Step 6a row S: a brief is an analyst's `tool_request` or a tool brief (`refs.unviewable_handles` docstring).
+- 2026-12-01 — Row 6a D (docs): a unit's claims, an executing unit's calls and REPL, where the body named a
+  graph role and a worker.
