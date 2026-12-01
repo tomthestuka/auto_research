@@ -228,8 +228,8 @@ with any provider (no routing framework).
   unit's own model (§9.12).
 - **What a model takes is configuration** (ruling 2026-11-04): `config/model_capabilities.yaml`,
   `provider → model → {images, documents}`, from each vendor's model page (citations in `config/DOCS.md`); adapters keep
-  only vendor-wide wire behaviour and documented limits. Launch refuses a member without an entry; preflight's last check
-  (`member_media`) sends every chat member one tiny image and one tiny PDF. No member carries a capability flag.
+  only vendor-wide wire behaviour and documented limits. Launch refuses a member without an entry; preflight's last
+  check before the human channel's (`member_media`) sends every chat member one tiny image and one tiny PDF. No member carries a capability flag.
 - **Providers:** OpenAI, Anthropic, Google, DeepSeek, Z.AI, Alibaba (the last three over the Responses dialect);
   reaching a vendor is not eligibility (the table and a live probe are). **Vision binds the roles sent figures**
   (reviewer, lead, worker; audited 2026-08-25 at the call sites); the co-lead receives no image by construction, the
@@ -712,7 +712,7 @@ state under the data dir).
   a child (`units.seats.add_seat`, validated by the same schema, within the run's scope (§9.3.5), hashed into the
   record and the ledger); a different configuration means a new unit (spawn one), except the grant: a parent's
   `regrant(child, grant)` writes a new version of a direct child's file, grant only, the old bytes kept
-  (`<instance>.v<n>.yaml`, ledger `unit.regrant`; step 6 K6b, ruling 2026-11-29). A seat verifies its file at each
+  (`.versions/<instance>.<n>.yaml`, ledger `unit.regrant`; step 6 K6b, ruling 2026-11-29). A seat verifies its file at each
   fresh turn against the recorded hash; a resume takes no edits and refuses a missing or changed file. No runtime
   process has `config/` in reach.
 
