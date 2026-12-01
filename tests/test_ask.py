@@ -20,7 +20,7 @@ from tests.fixtures.store_records import RECORD as STORE_RECORD
 from tests.test_ask_reports import JOB
 from tests.test_spawn import _Connector, _human_report, _launch, _ledger, _research_run
 
-CHILD = "reviewer/c1_0"
+CHILD = "holder"
 #: The reviewer's ask is its third model call: the job ``<asker>/<call id>``.
 JOB_ID = "reviewer/c3_0"
 
@@ -36,9 +36,9 @@ def test_the_reviewer_asks_a_worker_and_cites_the_answers_receipt(tmp_path, monk
     from tests.invariants.drivers import handles_in, handles_shown, report_content, tool_named
 
     reviewer_net, child_net, product, run_id = _research_run(tmp_path, monkeypatch)
-    source = "analyst_worker-1"
+    source = CHILD
     reviewer_net.load([
-        ("spawn", {"definition": "analyst_worker", "brief": "Say what the product holds."}),
+        ("spawn", {"definition": "analyst_worker", "name": CHILD, "brief": "Say what the product holds."}),
         ("wait_for_reply", {"timeout_s": 120}),
         ("ask", {"to": CHILD, "brief": JOB}),
         ("wait_for_reply", {"timeout_s": 120}),
@@ -85,7 +85,7 @@ def test_a_child_asking_its_waiting_parent_is_refused(tmp_path, monkeypatch):
         return _brief_turn()[0]
 
     reviewer_net.load([
-        ("spawn", {"definition": "analyst_worker", "brief": "Say what the product holds."}),
+        ("spawn", {"definition": "analyst_worker", "name": CHILD, "brief": "Say what the product holds."}),
         ("wait_for_reply", {"timeout_s": 120}),
         ("write_report", {"content": _human_report(CLAIM)}),
         ("turn_end", {"summary": "filed"}),
@@ -115,7 +115,7 @@ def test_an_answer_turn_out_of_turns_reaches_the_asker_and_the_run_goes_on(tmp_p
         return ("write_report", {"content": _human_report(CLAIM)})
 
     reviewer_net.load([
-        ("spawn", {"definition": "analyst_worker", "brief": "Say what the product holds."}),
+        ("spawn", {"definition": "analyst_worker", "name": CHILD, "brief": "Say what the product holds."}),
         ("wait_for_reply", {"timeout_s": 120}),
         ("ask", {"to": CHILD, "brief": JOB}),
         ("wait_for_reply", {"timeout_s": 120}),
@@ -155,7 +155,7 @@ def test_stop_cancels_an_open_job_and_its_answer_is_never_delivered(tmp_path, mo
         await asyncio.Event().wait()
 
     reviewer_net.load([
-        ("spawn", {"definition": "analyst_worker", "brief": "Say what the product holds."}),
+        ("spawn", {"definition": "analyst_worker", "name": CHILD, "brief": "Say what the product holds."}),
         ("wait_for_reply", {"timeout_s": 120}),
         ("ask", {"to": CHILD, "brief": JOB}),
         parent_waits,

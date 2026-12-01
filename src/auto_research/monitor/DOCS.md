@@ -123,7 +123,7 @@ files); the torn/NUL rule covers the lost tail itself; a resume re-runs from the
 ends its unfinished line with a newline (`_terminate_partial_line`), splitting that event into two
 torn lines; `ReceiptStore._load` in a process other than the run's would cut a receipt line the run
 is still writing (only the run's process opens its store today).
-`run.start` carries `ledger_format` (`LEDGER_FORMAT = 4`): the ledger is the run's checkpoint from
+`run.start` carries `ledger_format` (`LEDGER_FORMAT = 5`): the ledger is the run's checkpoint from
 format 1 on (CLAUDE.md §9.7, Resume); 2 (row BR) records briefs as reports of their own; 3 (row RC0)
 records each report class's jobs; 4 (2026-11-30) records an `author_chain` call's chain as one list,
 `links`; the refusal
@@ -153,7 +153,8 @@ name; data `{instance, definition, parent, call}`) and closes with one `unit.end
 data `{instance, reason}`). Between them every event whose `actor` is that name carries
 `MonitorEvent.unit` = `UnitIdentity(instance, definition, parent, call)`. A starting unit is depth
 0: instance = its name (`agent_key`), no parent, no call. A spawned unit's instance is
-`<parent>/<call>` (`instance_id`), so the same spawn names the same instance on resume. `unit.end`
+the name its parent gave it (`instance_id`, row 6a N), recorded with the spawning call, so a resume
+names the same instance. `unit.end`
 reasons written by `graph.runtime`: "the run ended" (`end_run`, the last `finally`), "the run's
 setup failed", "the run failed", "the run was stopped" (a stop's cleanup; "the run failed" for a
 fatal one). A monitor built over an existing ledger rebuilds its instances (`_ledger_state`), so
@@ -223,7 +224,7 @@ JSONL line is unchanged.
 
 ## Dictionary-level reference
 - `TEAM_ORDER` - canonical team grouping order for reports.
-- `LEDGER_FORMAT = 4` - the ledger format `run.start` carries (`data["ledger_format"]`); 2 since row BR, 3 since row RC0, 4 since 2026-11-30 (`author_chain` files `links`).
+- `LEDGER_FORMAT = 5` - the ledger format `run.start` carries (`data["ledger_format"]`); 2 since row BR, 3 since row RC0, 4 since 2026-11-30 (`author_chain` files `links`), 5 since row 6a N (children named by their parents, briefs keyed `brief/<n>`, `answers` stamps, the `brief` report class).
 - `TORN_EVENT = "run.resume.torn"` - the event recording skipped torn lines, `{file, lines}`.
 - `ledger_end(path) -> int` - the byte after the last newline (0 for an absent or line-less file):
   where a window over a growing ledger ends.
@@ -240,8 +241,8 @@ JSONL line is unchanged.
   JSON-safe `data`, `cost_usd_total` (the run's accumulated spend at that event; `None`
   without a meter, so pre-cost logs still validate) and `unit` (`UnitIdentity | None`).
 - `UnitIdentity(instance, definition, parent=None, call=None)` - frozen; `MonitorEvent.unit`.
-- `instance_id(name, *, parent=None, call=None) -> str` - `name` for a starting unit,
-  `<parent>/<call>` for a spawned one (a starting unit with a call, or a spawned one without, raises).
+- `instance_id(name, *, parent=None, call=None) -> str` - `name`, for a starting unit and for a spawned
+  one (the name its parent gave it, row 6a N); a starting unit with a call, or a spawned one without, raises.
 - `RunMonitor` - lock-protected event collector, Markdown/JSONL renderer, and optional
   live progress-line streamer.
 - `CURRENT_INSTANCE` - the running turn's instance (`events.py`; Interfaces).
@@ -298,3 +299,7 @@ Compacted 2026-11-21 (D1); detail in git history.
   `report_status`; spawns' and jobs' `not_sent`, spawns' `open`; coder ↔ human texts by asker; an
   `error` box and `citation_errors`; `receipts_error`; the role fallback only on a ledger with no
   stamped `cost.call`; the block shows `reports_unread`, `attributed_by_role` and every error.
+- 2026-11-30 — Row 6a N: `LEDGER_FORMAT = 5` (a spawned instance is the name its parent gave it, its receipt source
+  too; a child's briefs keyed `brief/<n>`, one `spawn.task` per brief; `spawn.report`, `job.answer` and
+  `unit.turn.result` carry `answers {receipt, sha256}`; `report_jobs` holds the `brief` class); a format-4 ledger is
+  refused at resume. `instance_id` returns the name for a spawned unit too (its call still required).

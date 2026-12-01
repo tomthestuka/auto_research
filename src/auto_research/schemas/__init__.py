@@ -7,6 +7,7 @@ from auto_research.schemas.analysis import (
     JobBrief,
     JobInput,
     ProbeBrief,
+    TaskBrief,
 )
 from auto_research.schemas.artifacts import InputFile, PaperAttribution, Receipt, StoreObject
 from auto_research.schemas.base import MessageModel
@@ -72,6 +73,7 @@ __all__ = [
     "HumanResponse",
     "InputFile",
     "JobBrief",
+    "TaskBrief",
     "JobInput",
     "MergeFlowResult",
     "MessageModel",

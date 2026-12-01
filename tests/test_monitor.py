@@ -473,7 +473,7 @@ def test_run_research_returns_monitor_with_fake_dependencies(tmp_path: Path, mon
     # The ledger is the run's checkpoint: `run.start` names its format (a resume checks it).
     from auto_research.monitor.events import LEDGER_FORMAT
 
-    assert start.data["ledger_format"] == LEDGER_FORMAT == 4
+    assert start.data["ledger_format"] == LEDGER_FORMAT == 5
     # Each report class's jobs, bound at the launch, are recorded for a resume to bind (row RC0).
     assert start.data["report_jobs"] == repo_report_jobs()
     # The toolkit's own CI declaration, as the launch bound it from its HEAD (step 6 K3).

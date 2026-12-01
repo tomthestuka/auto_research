@@ -114,7 +114,8 @@ def test_each_seat_declares_the_channel_beside_its_tools_and_a_resume_keeps_the_
     assert first.filed
     names = [d["name"] for d in kept]
     assert first.sent[-1].tools == names, "the kept set is the set the filed turn declared"
-    own = [d for d in kept if d["name"] not in {*CHANNEL_TOOLS, react.SPAWN_TOOL, react.REGRANT_TOOL, react.ASK_TOOL}]
+    own = [d for d in kept if d["name"] not in {*CHANNEL_TOOLS, react.SPAWN_TOOL, react.REGRANT_TOOL,
+                                                react.REBRIEF_TOOL, react.ASK_TOOL}]
     expected = [message_tool_def(directory), list_peers_tool_def(), view_receipt_tool_def()]
     if "wait_for_reply" not in {d["name"] for d in own}:
         expected.append(wait_for_reply_tool_def())
@@ -126,6 +127,8 @@ def test_each_seat_declares_the_channel_beside_its_tools_and_a_resume_keeps_the_
     # Row K6b: regrant comes with spawn.
     expected.append(react.regrant_tool_def(("analyst_lead", "analyst_worker", "librarian_io", "reviewer"),
                                            held.author_tools))
+    # Row 6a N: rebrief comes with spawn, naming the run's briefs per child.
+    expected.append(react.rebrief_tool_def(3))
     # Row RC2: every unit of a run may ask another a job; declared last, its peers the units it may ask.
     expected.append(react.ask_tool_def([p for p in directory if p not in ("human", "coder")]))
     assert kept[len(own):] == expected, "the channel's definitions follow the seat's own, unchanged"
@@ -317,7 +320,8 @@ def test_a_seat_without_a_spawn_right_is_told_of_no_child_unit():
     control = RunControl()
     router = SeatRouter(control)
     router.register("u", SimpleNamespace())
-    right = SimpleNamespace(children=["analyst_worker"], grant=SimpleNamespace(author_tools=()), working=lambda: [])
+    right = SimpleNamespace(children=["analyst_worker"], grant=SimpleNamespace(author_tools=()), working=lambda: [],
+                            tool_defs=lambda: [react.spawn_tool_def(["analyst_worker"])])
     for spawn in (right, None):
         seat = guard_channel.Seat(agent_key="u", name="u", router=router, run_control=control, spawn=spawn)
         channel = guard_channel.Channel(seat)

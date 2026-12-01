@@ -88,9 +88,9 @@ def stored_record() -> dict:
 
 
 def child_name(leg: int, n: int = 1, member: str = "rev") -> str:
-    """The instance the reviewer's spawn on its ``n``-th call of leg ``leg`` starts (the call id is
-    one path segment as it is)."""
-    return f"reviewer/L{leg}{member}c{n}_0"
+    """The name the reviewer gives the child it spawns on its ``n``-th call of leg ``leg`` (row 6a N: the
+    child's instance and receipt source)."""
+    return f"child_l{leg}_{member}_{n}"
 
 
 # ── the scenarios: per leg, each member's script, the human's replies ──────────────────────────
@@ -125,9 +125,10 @@ def spawn(leg: int, product: Path, human: "Human") -> dict[str, Any]:
     from tests.invariants.drivers import tool_named
 
     if leg == 1:
-        return {"rev": [("spawn", {"definition": "librarian_io", "brief": "Find one paper on band ratios."})]}
+        return {"rev": [("spawn", {"definition": "librarian_io", "name": child_name(1),
+                                   "brief": "Find one paper on band ratios."})]}
     if leg == 2:
-        return {"rev": [("spawn", {"definition": "analyst_worker",
+        return {"rev": [("spawn", {"definition": "analyst_worker", "name": child_name(2),
                                    "brief": f"Run the band position-angle summary on {product} and report it."}),
                         ("wait_for_reply", {"timeout_s": 300})],
                 "w0": [lambda sent: (tool_named(sent, "band_pa_summary"), {"csv_path": str(product), "src": dict(stored_record())}),
@@ -145,7 +146,8 @@ def human_query(leg: int, product: Path, human: "Human") -> dict[str, Any]:
     child = child_name(1)
     # Leg 2 dies inside the resume's restore steps (no model call); leg 3 is the resume that finishes.
     if leg == 1:
-        return {"rev": [("spawn", {"definition": "analyst_worker", "brief": "Say in one line what band ratios are."}),
+        return {"rev": [("spawn", {"definition": "analyst_worker", "name": child,
+                                   "brief": "Say in one line what band ratios are."}),
                         ("wait_for_reply", {"timeout_s": 300}),
                         ("message", {"to": child, "text": "Ask the human which band to tabulate first."}),
                         ("wait_for_reply", {"timeout_s": 300})],
@@ -165,7 +167,8 @@ def stale_kept(leg: int, product: Path, human: "Human") -> dict[str, Any]:
 
     if leg == 1:
         return {"rev": [[_write("reviewer", assign_to="librarian"), _brief("follow_up", "Find one paper on band ratios.")], END,
-                        ("spawn", {"definition": "analyst_worker", "brief": "Say in one line what band ratios are."}),
+                        ("spawn", {"definition": "analyst_worker", "name": child_name(1, 3),
+                                   "brief": "Say in one line what band ratios are."}),
                         ("wait_for_reply", {"timeout_s": 300})],
                 "lib": [("search_literature", {"source": "arxiv", "query": QUESTION}), ("read_paper", {"hit": 1}),
                         lambda sent: ("write_report", {"content": report_content(
@@ -190,9 +193,10 @@ def job(leg: int, product: Path, human: "Human") -> dict[str, Any]:
     reviewer, waiting each time, cites the answer's receipt in its report to the human."""
     from tests.invariants.drivers import handles_in, handles_shown, report_content, tool_named
 
-    child, source = child_name(1), "analyst_worker-1"
+    child = source = child_name(1)
     if leg == 1:
-        return {"rev": [("spawn", {"definition": "analyst_worker", "brief": "Say in one line what band ratios are."}),
+        return {"rev": [("spawn", {"definition": "analyst_worker", "name": child,
+                                   "brief": "Say in one line what band ratios are."}),
                         ("wait_for_reply", {"timeout_s": 300}), ("ask", {"to": child, "brief": JOB})],
                 "w0": [_write("worker"), END]}
     if leg == 2:
@@ -261,9 +265,30 @@ def pipeline(leg: int, product: Path, human: "Human") -> dict[str, Any]:
             "rev": [_write("reviewer", assign_to="human"), END], "human": ["done"]}
 
 
+#: The re-brief the reviewer hands its child in :func:`rebrief` (row 6a N).
+REBRIEF = "Now say in one line which band ratio is largest."
+
+
+def rebrief(leg: int, product: Path, human: "Human") -> dict[str, Any]:
+    """Row 6a N: the reviewer spawns a named analyst worker, which files; it re-briefs the child, and the
+    run dies once the re-brief is recorded (the rebrief call in flight). The resumed run restores the
+    child under its name, answers the rebrief from the ledger, runs the child's second brief once, and
+    the reviewer, waiting for its report, reports to the human."""
+    child = child_name(1)
+    if leg == 1:
+        return {"rev": [("spawn", {"definition": "analyst_worker", "name": child,
+                                   "brief": "Say in one line what band ratios are."}),
+                        ("wait_for_reply", {"timeout_s": 300}),
+                        ("rebrief", {"child": child, "brief": REBRIEF})],
+                "w0": [_write("worker"), END]}
+    return {"rev": [("wait_for_reply", {"timeout_s": 300}), _write("reviewer", assign_to="human"), END],
+            "w0": [_write("worker"), END],
+            "human": ["done"]}
+
+
 SCENARIOS: dict[str, Callable[[int, Path, "Human"], dict[str, Any]]] = {
     "debate": debate, "spawn": spawn, "human_query": human_query, "stale_kept": stale_kept, "job": job,
-    "job_queued": job_queued, "pipeline": pipeline}
+    "job_queued": job_queued, "pipeline": pipeline, "rebrief": rebrief}
 
 
 # ── the fakes ───────────────────────────────────────────────────────────────────────────────

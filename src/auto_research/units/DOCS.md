@@ -123,13 +123,15 @@ definition.
   depth 0; `orchestration.yaml`, defaults 20 and 5, `Run.from_config`), the run's scope
   (`units.reach.RunScope`) and one flat table of instances (`Run.instances`, name → `Instance`, each
   pointing at its parent by name). `start(definition, *, instance)` records a starting unit;
-  `spawn(parent, definition, *, call)` records the child `<parent>/<call>`. Each returns the record or
-  raises `SpawnRefused` (`rule` and message prefix: `grant`, `reach`, `max_agents`, `max_depth`); a
-  refusal leaves the table unchanged. It starts no process and writes no file or ledger line: the
+  `spawn(parent, definition, *, call, name=None)` records the child `name` (row 6a N: the name its
+  parent gave it, the production spawn always passing it; omitted, the call, which serves direct
+  callers of the API). Each returns the record or raises `SpawnRefused` (`rule` and message prefix:
+  `grant`, `reach`, `max_agents`, `max_depth`, `name`: a name another instance holds, its holder named by
+  `holder_text`); a refusal leaves the table unchanged. `Run.max_briefs` (`orchestration.yaml`
+  `max_briefs`, default 3) is the briefs a parent may hand one child, its spawn's included. It starts no process and writes no file or ledger line: the
   caller wires the record it returns (seat file, processes, channel seat, `unit.spawn`), keyed by
-  the instance's name (row S1). A repeated request (the same parent and call, or the same starting
-  instance) returns the recorded instance, so replaying the run's `unit.spawn` lines in order rebuilds
-  the table (row R1 designs the replay); a repeat naming another definition, a call or instance that
+  the instance's name (row S1). A repeated request (the same parent, call and name, or the same starting
+  instance) returns the recorded instance; a repeat naming another definition, a call or instance that
   is not one path segment, and a parent the run does not hold are the caller's errors (`ValueError`).
 - **The rules of a spawn**, in order: the parent's grant names the child's definition, and the child's
   own grant names only definitions the parent's names (`grant`); the child's grant caps are at most
@@ -140,7 +142,7 @@ definition.
   grant-cap and count rules against the run's own caps. An instance's caps are its spawner's, lowered
   by its own grant, so every ancestor's grant binds its descendants.
 - **The run's scope** (`run_scope(config=None)`): every place (each resolves to what the run
-  configures; a child's `own` is its own folder, `runs/<run>/<parent>/<call>/`), the environments its
+  configures; a child's `own` is its own folder, `runs/<run>/<name>/`), the environments its
   declared toolkits define (`ar-<name>` per `envs/<name>/`) and the human ones (`human_envs`), and the
   network (on: nothing configures it off for a run today). `reach_beyond(spec, scope)` lists what a
   definition's reach asks beyond it; `environments: all` asks for the run's own. Today no
@@ -155,45 +157,79 @@ definition.
   (`RunSeats.spawner`) over `Run.from_config(orch)` and the run's `RunContext`. `start(instance, unit)`
   records each starting unit (`Run.start`: counted, reach within the run's scope) and gives a unit
   whose definition holds a grant its `SpawnRight` (`unit.spawn_right`), with which the quick channel
-  declares `spawn` (`guard.channel`). A duck-typed seat is left out.
-- **A spawn** (`Spawner.spawn(parent, name, brief, *, call)`, from the channel's `spawn(definition,
-  brief)` with the call's id): an empty brief is answered; a repeated (parent, call) answers the child
-  it started; the parent's grant naming `name` in its `spawn`, then the template holding the grant the
-  call sets (`child_grant(grant)`: the `grant` argument validated as a `Grant`; omitted, the empty grant,
+  declares `spawn`, `regrant` and `rebrief` (`SpawnRight.tool_defs`, `guard.channel`). A duck-typed seat
+  is left out.
+- **Names** (row 6a N, user ruling 2026-11-30): a parent names each child at the spawn;
+  `spawn_name(raw)` makes it an identifier (stripped, lowercased, each run of characters outside
+  `a-z0-9` one `_`, `_` trimmed from both ends; it must then match `^[a-z][a-z0-9_]*$` and hold at most
+  `NAME_MAX` = 40 characters, else refused `name` with the rule). `Spawner.name_holder(name)` names who
+  holds it: an instance of the run (`units.run.holder_text`: a starting unit, a child and its parent, a
+  coding group), a unit's receipt source (`Spawner._sources`, source → instance: `rev` is the
+  reviewer's), a name the run reserves (`RESERVED_NAMES`: `human`, `coder`, `overseer`, `input`,
+  `self`, and the run folder's own `authoring`, `seats`, `inputs`), a source the run's receipt store holds
+  (a resumed run's earlier life), or an entry the run folder already holds (a child's folder is
+  `runs/<run>/<name>`); a taken name is
+  refused (`spawn.refused` rule `name`), naming its holder. The name is the child's instance, its
+  receipt source and its folder; `unit.spawn` records it (`instance`) with the spawning call, and a
+  resume reads both back (`units.run.spawned_instances` gives `(instance, parent, call)`).
+- **A spawn** (`Spawner.spawn(parent, definition_name, name, brief, *, call, grant)`, from the channel's
+  `spawn(definition, name, brief, grant)` with the call's id): an empty brief is answered; the parent's
+  grant naming `definition_name` in its `spawn`, then the name (above), then the template holding the
+  grant the call sets (`child_grant(grant)`: the `grant` argument validated as a `Grant`; omitted, the empty grant,
   CLAUDE.md §9.7 Grants), then a grant that cannot work refused (`grant_problem`: `author_tools` on a report
   holding no briefs or naming more than one toolkit, a model member off our loop, no vendor pair passing
-  against the child's own member, CLAUDE.md §9.7 Grants), then `Run.spawn` (the child's grant within the
+  against the child's own member, CLAUDE.md §9.7 Grants), then the brief judged by the `brief` class's
+  jobs (`_judge_brief`: `TaskBrief`, both stages at the call; refused `rule: brief`, "spawn was not run:
+  fix the brief and call spawn again." with the problems), then `Run.spawn` (the child's grant within the
   parent's, reach within the run's scope, caps); a refusal is answered as an error and recorded
   (`spawn.refused`), the run's table unchanged. Then the child's seat file (`seats.add_seat`,
   `unit.seat` how `spawned`), its role class (`agents.roles.UNIT_CLASSES`, the one lookup), its
-  parent pointer (`Unit.parent_instance`) and receipt source (`Unit.instance_source`: the definition's
-  source or name and the first free `-<k>` in spawn order, `rev-1`, `analyst_worker-2`; starting units
-  unchanged), `run_on_seat`, `wiring.wire_unit(child, "<parent>/<call>", context)`, its own spawn
-  right, `unit.spawn` with parent and call; its brief minted (`Unit.mint_brief`, an `input` receipt of
-  producer `dispatch`, grounding nothing) and recorded (`spawn.task {instance, key: "brief",
-  task_receipt, parent, definition, source}`); its turn (`Unit.run_brief(..., key="brief")`, keyed so a
-  resumed run re-issues it, R2g). All of this runs in the child's own task, which owns its life: wired
-  over processes of its own (`dataclasses.replace(context, processes=UnitProcesses(), sandboxes=[])`;
-  none starts at wiring, each at the child's first turn), the turn, then a wait for the run's end, when
-  its REPL, driver, shell, opener and `/tmp` close in its `finally` (`spawn.close_error` recorded,
-  never raised). The answer returns once the child is wired:
-  its address and receipt source; a child that fails to wire is answered as an error and recorded
-  (`spawn.failed`); it stays counted. A call id reused across turns, or none, still starts a new child
-  (`<segment>-<n>`; `call_segment` gives `spawn` for none); the receipt source skips every source the
-  run's receipt store holds, so a resumed run never reuses one.
+  parent pointer (`Unit.parent_instance`) and receipt source (`Unit.instance_source`: its name; starting
+  units unchanged), `run_on_seat`, `wiring.wire_unit(child, name, context)`, its own spawn right,
+  `unit.spawn` with parent and call (`call_segment` of the call's id); its first brief handed through the
+  one transport (`Spawner.brief`, key `brief/1`, below). All of this runs in the child's own task, which
+  owns its life: wired over processes of its own (`dataclasses.replace(context,
+  processes=UnitProcesses(), sandboxes=[])`; none starts at wiring, each at the child's first turn), then
+  each brief it is handed, one keyed turn each in order (`Child.queue`, `_briefs`), for the run's life;
+  its REPL, driver, shell, opener and `/tmp` close in its `finally` (`spawn.close_error` recorded, never
+  raised). The answer returns once the child is wired: its name, its address and receipt source; a child
+  that fails to wire is answered as an error and recorded (`spawn.failed`, with its call); it stays
+  counted.
+- **One transport for every brief** (row 6a N; `Spawner.brief(parent, child, text, *, key, call=None)`):
+  the spawn's (`brief/1`) and each re-brief's (`brief/<n>`) brief minted as the child's `input` receipt
+  (producer `dispatch`, grounding nothing), the child holding it at once (`Child.status` `working`,
+  `key`, `briefs` = n, `answers` = `{receipt, sha256}`: the receipt and the text's sha256, its version),
+  recorded (`spawn.task {instance, key, n, task_receipt, sha256, parent, definition, source[, call]}`),
+  then queued for the child's life task, whose turn is `Unit.run_brief(text, sender=parent, key=key)`
+  (keyed, R2d): it opens with the child's history seed (its earlier turns from the ledger, compacted,
+  `Unit._history_seed`), then the brief; a re-brief's task reads "<parent> hands you this brief, your
+  next piece of work. ... building on what you did before, ...".
+- **A re-brief** (`Spawner.rebrief(parent, child, brief, *, call)`, from the channel's `rebrief(child,
+  brief)`; user rulings 3, 7, 10): the brief judged first (the `brief` class, as at a spawn), then
+  refused (`rebrief.refused {parent, instance, call, rule, error}`, "rebrief was refused: <rule>: ...")
+  when the run is ending (`stopping`), the parent's regrant withdrew it, the brief is empty (`brief`),
+  the child is not the caller's direct child, has stopped, was never wired or its life task is over (a
+  child that failed to start: nothing would run the brief) (`child`), its current
+  brief has no report yet (`unpaired`: briefs and reports pair; an open `ask` of it blocks nothing), or
+  it has had `Run.max_briefs` briefs (`max_briefs`). Else its next key `brief/<n+1>` through the one
+  transport, and an overseen run's overseer is told (`Overseer.notice`, never asked); the answer: "<child>
+  took your brief brief/<n> (<n> of <max>). Its report arrives ...". A child whose brief failed may be
+  re-briefed (its failure answered that brief).
 - **Delivery.** A filed report: its text (`_for_reader`) and the receipts it cites
   (`agents.roles.cited_receipts`, `self:` as the child's source) into the parent's inbox, kind
-  `report`, id `report/<child>/brief/<n>` (its n-th delivery, `Child.deliveries`, counted after its `spawn.report` line; R2c review); a recorded failure (a harness fault, a model call failing, an
-  unfiled end, an exhausted budget): its notice, same kind and id. Recorded `spawn.report {instance,
-  parent, key, msg_id, filed, handles[, error]}`; the parent woken (`SeatRouter.wake`). An account-wide
+  `report`, id `report/<child>/<key>` (one report per brief); a recorded failure (a harness fault, a
+  model call failing, an unfiled end, an exhausted budget): its notice, same kind and id. **Each is
+  stamped with the brief it answers** (user ruling 10): the text names it, "filed its report on your
+  brief (brief/2; receipt input:r3, version <12 hex>), status ...", and `spawn.report {instance,
+  parent, key, msg_id, filed, handles, answers {receipt, sha256}, briefs[, error]}` records it, as the
+  child's own `unit.turn.result` does (`Unit._answers`); the parent woken (`SeatRouter.wake`). An account-wide
   model failure (`UnitTurnFailed.account_wide`) is the run's incident (user ruling 2026-11-23): the run
   ends through `RunControl.fail`, nothing reaches the parent. Shown the report, the parent admits what
   it cites to its citable scope (`Unit._note_inbox` → `admit_received`).
 - **Briefs** (row BR, CLAUDE.md §9.8). A spawned unit's every brief goes to its parent (the spawn
   edge's receiver): each brief of its filed turn (`Unit.filed_briefs`: a `tool_request`, a
   `what_to_probe`, a `follow_up`) is put first, kind `brief` (not waking: the report's put after it
-  wakes the parent, so both are shown in one batch), id `brief/<child>/brief/<n>/<brief id>` (the
-  delivery's ordinal), its text the brief's document and version; no handle is listed or admitted (a
+  wakes the parent, so both are shown in one batch), id `brief/<child>/<key>/<brief id>`, its text the brief's document and version; no handle is listed or admitted (a
   brief grounds nothing). `spawn.report` records `briefs {id: sha256}`. A kill between a brief's put and
   `spawn.report` re-issues the delivery under the same ids on the resume (the child's turn answered
   from its record, its briefs rebuilt from `unit.turn.result`): the brief's put is dropped as a
@@ -219,9 +255,9 @@ definition.
   run that was valid), so the count (every instance ever created), parents, depths and each
   instance's caps are the run's as it stopped; each child's definition is its
   seat file read against the run's seat record (a child that failed before its file: its template);
-  each child's state from `spawn.task` (briefed, its receipt source, which joins the sources in use),
-  `spawn.report` (`Child.deliveries` = their count; filed or failed by the last) and `spawn.failed`
-  without a brief (failed). Every `unit.end` today is the run's, so every instance is open again; a
+  each child's state from its last `spawn.task` (its current brief: key, count `n`, receipt and
+  version; its receipt source, which joins the sources in use), the `spawn.report` of that key (filed or
+  failed on it; none: working, re-issued) and `spawn.failed` without a brief (failed). Every `unit.end` today is the run's, so every instance is open again; a
   child that filed or failed stays so (never re-run). Each briefed child is wired again in its own run
   task (`_restored_life`: its seat file read back, class, parent pointer, source, `wire_unit`, its
   spawn right, `unit.spawn` again), dormant: no process starts; its turns are read back by the run's
@@ -230,7 +266,7 @@ definition.
   (`_restore_received`: each `report` `inbox.put` to it that an `inbox.shown` names), so a parent cites
   a child's receipt after the resume as before.
   `Spawner.resume_children()` (the run's start step, after every instance's restore and the channel's)
-  re-issues each unreported child's turn under its `spawn.task` key (the brief read back from its
+  re-issues each child's unreported current brief under its `spawn.task` key (the brief read back from its
   `input` receipt's bytes, so the arguments match the record; a brief missing or changed since is the
   child's failure, told to its parent): its record answers a turn that ended,
   or the turn goes on in its own id (R2d), and its report reaches the parent once (its delivery id,
@@ -243,9 +279,11 @@ definition.
   notice, `guard.channel.spawned_parent`); a starting unit's follows the graph (an exhausted resumed
   turn ends the run, D6); an account-wide failure is the run's incident (`RunControl.fail`).
 - **An interrupted spawn** (ruling Q8) is answered from the ledger (`guard.channel._interrupted_spawn`,
-  registered with `guard.server.answer_interrupted`): the child its call opened is up, or none was. The children table, outside
-  the conversation: `SpawnRight.table()` in `list_peers`; `SpawnRight.working()` counts as outstanding
-  for `wait_for_reply`.
+  registered with `guard.server.answer_interrupted`): the child its call opened (a `unit.spawn` of this
+  parent naming the call, after the call started) is up, or none was; an interrupted `rebrief` likewise
+  (`_interrupted_rebrief`: the `spawn.task` its call recorded). The children table, outside the
+  conversation: `SpawnRight.table()` in `list_peers` (each child, its definition, receipts, "brief <n>
+  of <max>" and state); `SpawnRight.working()` counts as outstanding for `wait_for_reply`.
 
 ### A job to an existing unit (`units/spawn.py`, `units/unit.py`, row RC2; CLAUDE.md §9.7, §9.8; user rulings 2026-11-24)
 - **Who asks whom.** Every unit the registry starts or wires (`Spawner.start`, `_wire`) is admitted
@@ -324,7 +362,7 @@ An MTA unit is any agent harness inside the membrane, usable under any orchestra
 2026-11-22), so one instance is set up by one function of this package, from its definition (its
 seat's file once the run wrote one) and what its run gives every unit, and the pipeline's run path
 (`graph.runtime.wire_seats`) is one client of it. Step 5's spawn (row S1) calls the same function for
-a child (`<parent>/<call>`), then opens the instance on the ledger itself
+a child (the name its parent gave it), then opens the instance on the ledger itself
 (`RunMonitor.open_instance(parent=, call=)`).
 
 ```
@@ -1076,11 +1114,11 @@ on; a resume runs as recorded and refuses `overseer=True` for a run launched wit
 has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
 
 ```
- spawn(definition, brief, grant)                    (ask, regrant: never reviewed)
+ spawn(definition, name, brief, grant)              (ask, regrant: never reviewed; rebrief: told, overseer.notice)
    │ the run's rules first: grant, grant_problem, the caps (Run.check_spawn, D4)
    ▼
  Overseer.review(caller, call, definition, brief, grant)  ── Spawner.overseer (None: no gate)
-   task = review_task(the spawn) + team_view(spawner, ledger rows)   minted as the overseer's input receipt
+   task = review_task(the spawn, its name, the re-briefs since the last review) + team_view(spawner, ledger rows)
    overseer.request {key, from, call, definition, grant, task_receipt}
    OverseerAgent.review(task, key=overseer/<caller>/<call>)   keyed turn, own task, the run's context
      └ write_report / edit_report / turn_end over an OverseerVerdict draft (class overseer_verdict)
@@ -1108,7 +1146,11 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   its grant, its state (a child's from the registry: working, filed its report, failed; a starting
   unit's from its turns), the brief or task it works on (a child's `spawn.task` brief, a starting unit's
   latest turn's task receipt, read from the ledger, each cut at `VIEW_TEXT_CHARS`), then the open jobs
-  with their briefs; ⟦ ⟧ printed as brackets; the spawn's own brief is shown whole). Its conversation
+  with their briefs; ⟦ ⟧ printed as brackets; the spawn's own brief is shown whole; the new unit's name;
+  the re-briefs since its last review, `rebrief_notices(rows)`: each `overseer.notice {from, to, key,
+  task_receipt}` after the last `overseer.request`, written by `Overseer.notice` at a `rebrief`, which
+  runs no turn and asks no verdict, user ruling 7; a child's brief in the view is its latest
+  `spawn.task`). Its conversation
   carries across reviews through the seat's history seed (our compaction bounds it). The turn runs in a
   task of its own, in the run's context captured at wiring (its cost meter), cancelled with its caller.
   One review at a time, the whole of it (`Overseer._lock`: the view, the request line, the turn and the
@@ -1162,7 +1204,7 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   checkouts; `stores` as `(store, role)` pairs, as the definition holds them (hashable); `network` and
   `environments` as the definition holds them (`Reach`'s defaults, `True` and `"all"`, are what a unit
   held before step 5, so a test's hand-built reach keeps today's behaviour). An instance named
-  `<parent>/<call>` resolves `own` to `runs/<run>/<parent>/<call>/`.
+  `<name>` resolves `own` to `runs/<run>/<name>/`.
 - `units.run`: `Run(max_agents, max_depth, scope, instances={}, author_cap=3, queues={})`,
   `Run.from_config(config=None)` (also `tool_author_cap`),
   `Run.start(definition, *, instance) -> Instance`, `Run.spawn(parent, definition, *, call) -> Instance`
@@ -1283,10 +1325,10 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   documents, outcome)` — how it ended (`filed`: an accepted `turn_end`, D4).
 - `units.overseer`: `OverseerAgent` (`Unit`; `role`/`definition_name` `"overseer"`, `report_models
   (OverseerVerdict,)`; keyed `review(task: str, *, key=None) -> OverseerVerdict`, raising when unfiled);
-  `Overseer(unit, spawner)` (`review(caller, call, *, definition, brief, grant) -> Review`,
-  `restore(rows)`, `resume()`); `Review(approved, reasons="", failure=None)` with `answer() ->
+  `Overseer(unit, spawner)` (`review(caller, call, *, definition, brief, grant, name=None) -> Review`,
+  `notice(caller, child, *, key, task_receipt)`, `restore(rows)`, `resume()`); `rebrief_notices(rows)`; `Review(approved, reasons="", failure=None)` with `answer() ->
   ToolOutcome`; `team_view(spawner, rows) -> str`; `review_task(*, caller, definition, brief, grant,
-  view) -> str`; `OverseerDraft`; jobs `overseer_written(turn, verdict)`, `overseer_rules(turn, verdict)`;
+  view, name=None, notices=()) -> str`; `NOTICE` (`"overseer.notice"`); `OverseerDraft`; jobs `overseer_written(turn, verdict)`, `overseer_rules(turn, verdict)`;
   `OVERSEER` (`"overseer"`), `REQUEST` (`"overseer.request"`), `REVIEW` (`"overseer.review"`), `ACTION`
   (`"hand_out"`), `YOUR_TURN`, `VIEW_TEXT_CHARS` (4000), `FAILURE_LIMIT` (3), `SEAT_EDITS`
   (`model`, `caps`), `seat_edit_problem(edits) -> str | None`.
@@ -1503,14 +1545,19 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   `check_reach_excludes_repo()`; `RunScope`, `run_scope`, `reach_beyond` (step 5).
 - `units.run`: `Run` (`teardown_order()`: the run's leaf-to-root order), `Instance`, `SpawnRefused`, `DEFAULT_MAX_AGENTS` (20), `DEFAULT_MAX_DEPTH` (5)
   (step 5; all but the defaults exported from `auto_research.units`).
-- `units.spawn` (step 5 S1): `Spawner(run, context)` (`start`, `spawn`, `children`; R2g: `async restore(rows)`,
-  `async resume_children()`), `SpawnRight(spawner,
-  instance, children)` (`spawn`, `mine`, `working`, `table`), `Child` (instance, parent, definition,
-  source, unit, status `working|filed|failed|stopped|unbriefed`, task, deliveries, go), `BRIEF_KEY = "brief"`, `call_segment(call_id)`
-  (a call id as one path segment, deterministic). `Spawner`, `SpawnRight` exported from `auto_research.units`.
+- `units.spawn` (step 5 S1): `Spawner(run, context)` (`start`, `async spawn(parent, definition_name, name,
+  brief, *, call, grant=None)`, `children`; R2g: `async restore(rows)`, `async resume_children()`; row 6a
+  N: `name_holder(name) -> str | None`, `async brief(parent, child, text, *, key, call=None) -> dict`,
+  `async rebrief(parent, child, brief, *, call)`), `SpawnRight(spawner, instance, grant)` (`spawn(definition,
+  name, brief, *, call, grant)`, `regrant`, `rebrief(child, brief, *, call)`, `tool_defs()`, `mine`,
+  `working`, `table`), `Child` (instance, parent, definition, source, unit, status
+  `starting|working|filed|failed|stopped|unbriefed`, task, briefs, key, answers, queue, go), `BRIEF_KEY =
+  "brief"`, `brief_key(n)` (`brief/<n>`), `spawn_name(raw)`, `NAME_MAX` (40), `RESERVED_NAMES`,
+  `REBRIEF_REFUSED` (`rebrief.refused`), `call_segment(call_id)` (a call id as one path segment,
+  deterministic). `Spawner`, `SpawnRight` exported from `auto_research.units`.
   Row RC2: `Spawner.units` (every started or wired unit, by instance), `Spawner.jobs`, `async ask(requester,
   to, brief, *, call, peers)`; `AskRight(spawner, instance)` (`ask`, `peers(directory)`, `open`, `waiting`,
-  `table`); `Job(id, requester, receiver, task_receipt, status open|answered|failed|stopped, task)`
+  `table`); `Job(id, requester, receiver, task_receipt, status open|answered|failed|stopped, task, sha256)`
   (`key` = `job/<id>`); `OUT_OF_TURNS`; `JOB_REFUSED`, `JOB_TASK`, `JOB_ANSWER` (`job.refused`, `job.task`,
   `job.answer`).
 - On `Unit` (row RC2): `ask_right`; `async run_job(brief, *, sender, job, key=None)` (the answer to a job,
@@ -1777,3 +1824,19 @@ Compacted 2026-11-21 (D1); detail in git history.
   `wait_for_reply` the same description as the channel's.
 - 2026-11-30 — `UnitDefinition.summary` in every template (user ruling): the overseer's team view lists the
   definitions a unit of the run may spawn with their summaries (`overseer.spawnable`); its prompt names none.
+- 2026-11-30 — Row 6a N (user rulings 3, 7, 9, 10): a parent names each child at the spawn (`spawn(definition, name,
+  brief, grant)`; `spawn_name`, `Spawner.name_holder`, a taken name refused naming its holder); the name is the
+  instance, the receipt source and the folder (no `<parent>/<call>`, no `-<k>`); `Run.spawn(..., name=None)`,
+  `Run.max_briefs`, `units.run.holder_text`, `spawned_instances` gives the call. One transport for every brief
+  (`Spawner.brief`, keys `brief/<n>`, `spawn.task` per brief with `n` and `sha256`); `rebrief` for a parent on its
+  direct child, refused while the current brief is unpaired and past `max_briefs`; the brief class's jobs judge
+  every spawn's and re-brief's brief at the call; each report stamped with what it answers (`answers` on
+  `spawn.report`, `job.answer`, `unit.turn.result` via `Unit._answers`, and in the inbox text); the overseer told
+  of a re-brief (`overseer.notice`, read at its next review). A child's life task runs its briefs in order
+  (`Child.queue`); `Child.deliveries` gone (one report per brief key). Fixed: an interrupted regrant
+  read ledger rows' `seq`, which rows never carry (`sequence`).
+- 2026-11-30 — Row 6a N review (`tmp_review_6a_N.md`): B1 a name the run folder holds is refused (`authoring`,
+  `seats`, `inputs` reserved, and any entry already there); B2 a child whose life task is over is refused a
+  re-brief; B3 a run incident in a child's brief turn leaves it `stopped` (no re-brief follows an unpaired
+  brief); B4 a turn naming no task receipt answers the run's request only as a starting seat's first turn
+  (`Unit._answers`); `Unit.granted_tools` holds `rebrief` with `spawn`.

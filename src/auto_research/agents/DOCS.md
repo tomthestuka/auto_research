@@ -570,6 +570,10 @@ receipt `{"handle": ...}` or a store record), judged once at the ask by both sta
 `ANSWER_STATUS_VALUES`, `ANSWER_DESCRIPTION`; `answer` is a claim field of `_CLAIM_FIELDS`). Their problems
 are listed under `job · <job>:` and `answer · <job>:` (`report_jobs.report_label`, `guard.jobs.NAMED`).
 `answer_rules`: `succeeded` holds the answer or a finding; `failed` says why under `# answer`.
+**A task brief (row 6a N).** Class `brief` (`report_jobs.TASK_BRIEF_CLASS`; `report_written`, `brief_handles`,
+both required): the whole task `spawn` and `rebrief` hand a child (`react.TASK_BRIEF`, id `brief`, model
+`schemas.TaskBrief`, one text block), judged once at the call by both stages (`units.spawn.Spawner._judge_brief`);
+the child is handed the text as written; its problems are listed under `brief · <job>:`.
 `brief_problems` reads a typed line's `handle` as a citation of it; `brief_records` checks the records of
 `validation_data` and of a job's `start_from`. Each role's `_brief_turn(payload, answer=...)` writes a
 job's answer on its own tools and scope (`roles`), moving none of its counters or side outputs;
@@ -1394,3 +1398,7 @@ Rulings in force (detail in the body where it states current behaviour):
   byte for byte).
 - 2026-11-30 — `react.definition_summary(name)`: a definition's template `summary`; the `spawn` tool's
   `definition` description and `list_peers` read it (`_PEER_ROLES`, a hand-written copy, retired).
+- 2026-11-30 — Row 6a N: `spawn_tool_def` asks for the child's `name` (required: a short identifier, the child's
+  address and receipt source); `REBRIEF_TOOL`, `rebrief_tool_def(max_briefs)` (a child's name and its whole next
+  task; declared with `spawn`, `units.spawn.SpawnRight.tool_defs`); `TASK_BRIEF_ID`/`TASK_BRIEF` (`brief_type("brief")`);
+  `report_jobs.TASK_BRIEF_CLASS` (`brief`) in `REPORT_CLASSES`, `FITS` and `required_jobs`. Neither tool is strict.

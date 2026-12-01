@@ -57,6 +57,7 @@ from auto_research.schemas import (
     AnalystToolRequest,
     AnswerReport,
     JobBrief,
+    TaskBrief,
     AuthoringDecision,
     Dependency,
     FollowUpBrief,
@@ -459,7 +460,8 @@ def spawn_tool_def(children: Sequence[str], author_tools: Sequence[str] = ()) ->
         "name": SPAWN_TOOL,
         "description": (
             "Start a child unit on a brief: a separate, self-contained piece of work that can run "
-            "while you go on, holding the grant you give it. It returns at once with the child's address; the child's report "
+            "while you go on, holding the grant you give it. It returns at once with the child's name, its "
+            "address; the child's report "
             "arrives in your inbox with the receipts it cites, which you may then cite. "
             "wait_for_reply waits for it; list_peers lists your child units; message reaches one."
         ),
@@ -471,6 +473,15 @@ def spawn_tool_def(children: Sequence[str], author_tools: Sequence[str] = ()) ->
                     "enum": names,
                     "description": "What the child is: " + "; ".join(
                         f"{name}: {definition_summary(name).rstrip('.')}" for name in names) + ".",
+                },
+                "name": {
+                    "type": "string",
+                    "description": (
+                        "The child's name, new in this run: a short identifier saying what it does, in "
+                        "lowercase letters, digits and underscores, starting with a letter (spaces and other "
+                        "characters become underscores). It is the child's address and the source of its "
+                        "receipts."
+                    ),
                 },
                 "brief": {
                     "type": "string",
@@ -486,7 +497,39 @@ def spawn_tool_def(children: Sequence[str], author_tools: Sequence[str] = ()) ->
                     "description": "What the child may do beyond its tools, from your own grant; give only what its brief needs.",
                 },
             },
-            "required": ["definition", "brief"],
+            "required": ["definition", "name", "brief"],
+        },
+    }
+
+
+#: The quick channel's rebrief tool (row 6a N, ``guard.channel.REBRIEF_TOOL``): declared with ``spawn``.
+REBRIEF_TOOL = "rebrief"
+
+
+def rebrief_tool_def(max_briefs: int) -> dict:
+    """Definition of ``rebrief`` — hand a direct child its next brief once it has reported on the one it
+    holds (row 6a N); ``max_briefs`` the briefs a parent may hand one child, its spawn's included."""
+    return {
+        "name": REBRIEF_TOOL,
+        "description": (
+            "Hand one of your child units its next brief, once it has reported on the brief it holds. It "
+            "works on in its own conversation, from what it did before, and its report arrives in your inbox "
+            f"as a spawn's does. Each child takes up to {max_briefs} briefs from you, its spawn's brief "
+            "included; list_peers shows your children and their states."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "child": {"type": "string", "description": "The child's name, as spawn returned it."},
+                "brief": {
+                    "type": "string",
+                    "description": (
+                        "The child's whole next task: what to find, its inputs by handle or store record, "
+                        "what to report."
+                    ),
+                },
+            },
+            "required": ["child", "brief"],
         },
     }
 
@@ -1071,6 +1114,11 @@ BRIEF_TYPES: Mapping[str, BriefType] = {
 #: for the receiver to open, never admitted to its scope. Written by no report tool (no route).
 JOB_BRIEF_ID = "job"
 JOB_BRIEF = BriefType(JobBrief, JOB_BLOCKS, ("question", "wanted", "start_from"))
+#: A task brief (row 6a N): the whole task ``spawn`` or ``rebrief`` hands a child, judged once at the
+#: call (class ``brief``, ``agents.report_jobs``) and minted as the child's input receipt as written;
+#: the handles it names are for the child to open. Written by no report tool (no route).
+TASK_BRIEF_ID = "brief"
+TASK_BRIEF = BriefType(TaskBrief, (Block("brief", "brief", "text", "the child's whole task"),), ("brief",))
 
 
 def brief_version(brief_id: str, value: Any) -> str:
@@ -1086,6 +1134,8 @@ def brief_type(brief_id: str) -> BriefType:
     """The type of brief ``brief_id`` names: a chain link's tool brief (``spec<n>``), else its own."""
     if brief_id == JOB_BRIEF_ID:
         return JOB_BRIEF
+    if brief_id == TASK_BRIEF_ID:
+        return TASK_BRIEF
     return BRIEF_TYPES.get(brief_id) or TOOL_BRIEF
 
 

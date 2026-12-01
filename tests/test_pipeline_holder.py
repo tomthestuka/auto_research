@@ -253,7 +253,7 @@ def test_a_childs_grant_beyond_its_parents_is_refused_and_nothing_is_recorded(gr
     _models(tmp_path, monkeypatch)
     spawner = _spawner(Grant(spawn=("analyst_lead", "analyst_worker"), max_agents=10))
     before = dict(spawner.run.instances)
-    outcome = asyncio.run(spawner.spawn("reviewer", "analyst_lead", "do x", call="c1", grant=grant))
+    outcome = asyncio.run(spawner.spawn("reviewer", "analyst_lead", "judge", "do x", call="c1", grant=grant))
     assert outcome.is_error and outcome.text.startswith("spawn was refused: ") and says in outcome.text
     assert spawner.run.instances == before and not spawner.children
 
@@ -277,7 +277,7 @@ def test_a_child_grant_that_cannot_work_is_refused_at_the_spawn(holders, says, t
 
         drivers._clear_config_caches()
     spawner = _spawner(Grant(spawn=("analyst_worker",), author_tools=("research_toolkit",)))
-    outcome = asyncio.run(spawner.spawn("reviewer", "analyst_worker", "do x", call="c1",
+    outcome = asyncio.run(spawner.spawn("reviewer", "analyst_worker", "worker", "do x", call="c1",
                                         grant={"author_tools": ["research_toolkit"]}))
     assert outcome.is_error and "spawn was refused: grant" in outcome.text and says in outcome.text
     assert list(spawner.run.instances) == ["reviewer"]
@@ -310,7 +310,7 @@ def test_the_spawn_tool_offers_a_grant_within_the_parents_own():
     assert grant["properties"]["spawn"]["items"]["enum"] == SPAWN
     assert grant["properties"]["author_tools"]["items"]["enum"] == ["research_toolkit"]
     assert "author_tools" not in spawn_tool_def(SPAWN)["input_schema"]["properties"]["grant"]["properties"]
-    assert spawn_tool_def(SPAWN)["input_schema"]["required"] == ["definition", "brief"]
+    assert spawn_tool_def(SPAWN)["input_schema"]["required"] == ["definition", "name", "brief"]
 
 
 # ── quick: the pipeline's own-loop rule ──────────────────────────────────────────────────────────
@@ -523,7 +523,7 @@ def test_a_spawned_child_keeps_the_grant_its_parent_sets_and_authors_under_its_o
         ("turn_end", {"summary": "filed"}),
     ])
     reviewer_net.load([
-        ("spawn", {"definition": "analyst_worker", "brief": f"Add the tool {NEW_TOOL} to the toolkit.",
+        ("spawn", {"definition": "analyst_worker", "name": "tool_adder", "brief": f"Add the tool {NEW_TOOL} to the toolkit.",
                    "grant": {"author_tools": [TOOLKIT_NAME]}}),
         ("wait_for_reply", {"timeout_s": 240}),
         ("write_report", {"content": report_content("reviewer", assign_to="human",

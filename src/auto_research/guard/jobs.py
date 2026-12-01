@@ -134,12 +134,12 @@ async def arun(reports: Sequence[tuple[str, Any, Sequence[Job]]], stage: Stage, 
 
 
 #: The reports a refusal names by their id alone: the turn's result, a job's answer and a job's brief
-#: (row RC2); every other id is a brief of the turn.
-NAMED: frozenset[str] = frozenset({RESULT, "answer", "job"})
+#: (row RC2), and a task brief (``brief``, row 6a N); every other id is a brief of the turn.
+NAMED: frozenset[str] = frozenset({RESULT, "answer", "job", "brief"})
 
 
 def label(report_id: str) -> str:
-    """How a refusal names a report: ``result``, ``answer`` or ``job``, else ``brief <id>``."""
+    """How a refusal names a report: ``result``, ``answer``, ``job`` or ``brief``, else ``brief <id>``."""
     return report_id if report_id in NAMED else f"brief {report_id}"
 
 

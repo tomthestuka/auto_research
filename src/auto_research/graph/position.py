@@ -128,6 +128,8 @@ FORMAT_CHANGES = {
     3: ("since 2026-11-24 each report class's validation jobs are recorded at the run's launch, and a "
         "run's seat files name no validators"),
     4: "since 2026-11-30 an author_chain call files its chain as one list of links",
+    5: ("since 2026-11-30 a spawned unit is the name its parent gave it, its briefs are keyed brief/<n>, "
+        "and each report is stamped with the brief it answers"),
 }
 
 

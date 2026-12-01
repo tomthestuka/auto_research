@@ -846,8 +846,8 @@ async def _wire_execution(unit: Any, instance: str, run: RunContext, held: Any |
 
 
 async def wire_unit(unit: Any, instance: str, run: RunContext) -> None:
-    """Wire ``unit`` as instance ``instance`` of ``run`` (a starting seat's name, or a spawned one's
-    ``<parent>/<call>``), from its definition's fields alone, so any definition is wired the same way:
+    """Wire ``unit`` as instance ``instance`` of ``run`` (a starting seat's name, or the name a spawned
+    one's parent gave it), from its definition's fields alone, so any definition is wired the same way:
 
     1. its definition and driver loaded (:func:`bind_definition`; its seat's file when set);
     2. its identity (:func:`_identify`): key, work folder (made), the run's receipt store, stop

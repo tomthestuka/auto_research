@@ -5,7 +5,10 @@ grant)`` is routed to it once the run's own rules let the spawn go (``units.spaw
 the caps): the call waits for its verdict, goes on an approval, and on a rejection returns its reasons
 to the caller as the tool's answer, so the caller may revise and spawn again (no cap). An ``ask`` is
 never reviewed (user ruling 2026-11-30: an ask is like a message, anywhere to anywhere, the honest path
-to a citable value), nor is a ``regrant``. It judges how the work is cut, never
+to a citable value), nor is a ``regrant``. A ``rebrief`` is not reviewed either, but the overseer is told
+(user ruling 7, row 6a N): :meth:`Overseer.notice` records ``overseer.notice``, which wakes nothing, and
+its next review's task lists every re-brief since its last review (the team view shows each child's
+current brief). It judges how the work is cut, never
 what the agents do; it shares no context with the units it reviews (its model role is its own, ruling
 C5: "the key is context isolation, not provider").
 
@@ -60,6 +63,8 @@ OVERSEER = "overseer"
 #: resumed]}`` after it.
 REQUEST = "overseer.request"
 REVIEW = "overseer.review"
+#: A re-brief the overseer is told of (row 6a N, user ruling 7): ``{from, to, key, task_receipt}``.
+NOTICE = "overseer.notice"
 #: A review turn's action (its lines ``overseer.hand_out.*``, apart from the gate's ``overseer.review``).
 ACTION = "hand_out"
 #: What a review's task ends with.
@@ -291,14 +296,32 @@ def team_view(spawner: Any, rows: Sequence[Mapping[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def review_task(*, caller: str, definition: str, brief: str, grant: Any, view: str) -> str:
-    """A review's task: the spawn (its caller, the definition to start, the grant the new unit would
-    hold, the brief), then the team as it stands (:func:`team_view`)."""
+def review_task(*, caller: str, definition: str, brief: str, grant: Any, view: str, name: str | None = None,
+                notices: Sequence[str] = ()) -> str:
+    """A review's task: the spawn (its caller, the definition to start, the new unit's name, the grant
+    it would hold, the brief), then the re-briefs since the last review (``notices``, row 6a N), then
+    the team as it stands (:func:`team_view`)."""
     head = [f"Spawn by: {caller}", f"Definition to start: {definition}",
+            *([f"Name of the new unit: {name}"] if name else []),
             f"Grant the new unit would hold: {_grant_line(grant)}"]
     # The spawn's own brief whole: the overseer judges what goes out (review E3 A3).
     head.append("Brief:\n" + "\n".join(f"    {line}" for line in _shown(brief, cut=False).splitlines()))
-    return "\n".join(head) + "\n\nThe team as it stands:\n" + view
+    told = ("\n\nRe-briefs since your last review (each child's current brief is under Units):\n"
+            + "\n".join(notices)) if notices else ""
+    return "\n".join(head) + told + "\n\nThe team as it stands:\n" + view
+
+
+def rebrief_notices(rows: Sequence[Mapping[str, Any]]) -> list[str]:
+    """The re-briefs the overseer was told of since its last review (``overseer.notice`` lines after
+    the last ``overseer.request``), one line each."""
+    notices: list[str] = []
+    for row in rows:
+        data = row.get("data") or {}
+        if row.get("event") == REQUEST:
+            notices = []
+        elif row.get("event") == NOTICE:
+            notices.append(f"- {data.get('from')} handed {data.get('to')} its brief {data.get('key')}.")
+    return notices
 
 
 # ── the gate ───────────────────────────────────────────────────────────────────────────────────
@@ -355,7 +378,8 @@ class Overseer:
         self._keys.add(key)
         return key
 
-    async def review(self, caller: str, call: str, *, definition: str, brief: str, grant: Any) -> Review:
+    async def review(self, caller: str, call: str, *, definition: str, brief: str, grant: Any,
+                     name: str | None = None) -> Review:
         """Review ``caller``'s spawn by its call ``call`` of ``definition`` on ``brief``, the new unit
         holding ``grant``: its verdict, or the review's
         failure (never an approval). A run incident stops the run (``RunControl.fail``) and is answered
@@ -368,8 +392,9 @@ class Overseer:
             await asyncio.wait({task})
         async with self._lock:
             key = self._key(caller, call)
+            rows = self._rows()
             task = review_task(caller=caller, definition=definition, brief=brief, grant=grant,
-                               view=team_view(self.spawner, self._rows()))
+                               view=team_view(self.spawner, rows), name=name, notices=rebrief_notices(rows))
             receipt = self.unit.mint_brief(task)
             line = {"key": key, "from": caller, "call": call, "definition": definition,
                     "grant": grant.model_dump(mode="json")}
@@ -419,6 +444,13 @@ class Overseer:
                            {**line, "verdict": word, "reasons": verdict.reasons, **self._cost(key),
                             **({"resumed": True} if resumed else {})})
         return Review(approved=bool(verdict.approved), reasons=verdict.reasons)
+
+    async def notice(self, caller: str, child: str, *, key: str, task_receipt: str | None) -> None:
+        """Tell the overseer of ``caller``'s re-brief of ``child`` (row 6a N, user ruling 7): recorded
+        (``overseer.notice``), read at its next review (:func:`rebrief_notices`); nothing runs and no
+        verdict is asked."""
+        await self._record(NOTICE, f"{caller} handed {child} its brief {key}",
+                           {"from": caller, "to": child, "key": key, "task_receipt": task_receipt})
 
     # -- a resumed run --------------------------------------------------------------------------
 
@@ -509,5 +541,5 @@ class Overseer:
                                  data=json.loads(json.dumps(dict(data), default=str)))
 
 
-__all__ = ["OVERSEER", "OVERSEER_CLASS", "Overseer", "OverseerAgent", "OverseerDraft", "REQUEST", "REVIEW",
-           "Review", "overseer_rules", "overseer_written", "review_task", "team_view"]
+__all__ = ["NOTICE", "OVERSEER", "OVERSEER_CLASS", "Overseer", "OverseerAgent", "OverseerDraft", "REQUEST",
+           "REVIEW", "Review", "overseer_rules", "overseer_written", "rebrief_notices", "review_task", "team_view"]
