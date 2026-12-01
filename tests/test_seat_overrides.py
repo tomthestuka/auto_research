@@ -288,6 +288,32 @@ def test_a_role_name_that_is_not_an_identifier_goes_through_the_mapping_form():
         assert load_registry().resolve("librarian_io").handles[0].config.model == "gpt-5.6-terra"
 
 
+def test_a_seat_override_reaches_the_configured_team():
+    """The configured team (``config/topology.yaml``) pins each seat to a member; an override of a
+    role re-pins the seats on it, and every other seat runs as configured. The launch reads the
+    written directory through production (``graph.runtime.launch_topology``, its seat check
+    ``check_topology_file``): the coordinator runs the override, never the config-free default
+    topology's first member (row 6a LV2: it ran Sonnet in place of the configured Opus)."""
+    from auto_research.graph.runtime import check_topology_file, configured_topology, launch_topology
+    from auto_research.models import resolve
+
+    configured = {s.name: s for s in configured_topology().seats}
+    pinned = [n for n, s in configured.items() if str(s.edits.get("model", "")).startswith("analyst/")]
+    assert pinned, "the configured team pins no seat to an analyst member: the check below would test nothing"
+    with seated(analyst=seat("anthropic", "claude-opus-5-5")) as directory:
+        assert (directory / "topology.yaml").is_file()
+        team = {s.name: s for s in launch_topology().seats}
+        assert set(team) == set(configured), "the override launched another team than the configured one"
+        for name, spec in team.items():
+            model = resolve(spec.edits["model"]).handles[0].config.model
+            if name in pinned:
+                assert model == "claude-opus-5-5", (name, spec.edits["model"])
+            else:
+                assert spec.edits == configured[name].edits, f"{name} changed though its role was not overridden"
+        check_topology_file()  # the launch's own seat check passes on the written team
+    assert {s.name: s.edits for s in launch_topology().seats} == {n: s.edits for n, s in configured.items()}
+
+
 def test_seated_refuses_an_empty_override():
     with pytest.raises(ValueError):
         with seated():

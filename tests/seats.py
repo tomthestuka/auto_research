@@ -11,8 +11,9 @@ defect above the adapter stayed invisible for a week.
 
 **The mechanism is the configuration pointer, not an injection seam.** ``AUTO_RESEARCH_CONFIG_DIR``
 already exists (``auto_research.config_paths``) and every reader of every configured fact goes
-through it. So a seat override here is a *whole configuration directory*: the repository's own
-three other files copied byte for byte, and a ``models.yaml`` with the named roles replaced. Code
+through it. So a seat override here is a *whole configuration directory*: the repository's other
+files copied byte for byte, a ``models.yaml`` with the named roles replaced, and a
+``topology.yaml`` (the configured team) whose seats pinned to an overridden role run the override. Code
 under test then resolves the overridden seat through its ordinary path, knowing nothing about this
 module, and the media guard, key rotation, retry and prompt loading are all still in front of it.
 
@@ -74,6 +75,9 @@ _CONFIG_FILES = (
 )
 #: The configuration folders copied whole: the unit definitions (``config/units/``).
 _CONFIG_FOLDERS = ("units",)
+#: The run's default team (``config/topology.yaml``): copied with each overridden seat re-pinned
+#: (:func:`topology_config`).
+TOPOLOGY_FILE = "topology.yaml"
 
 
 @dataclass(frozen=True)
@@ -254,9 +258,11 @@ def write_config_dir(
 ) -> Path:
     """Build a configuration directory at ``destination`` with the seats overridden.
 
-    The files that are not ``models.yaml`` are copied byte for byte: an override varies who
-    sits in a seat and nothing else, which is also what keeps the value-caching configuration
-    readers correct in a process that has already read them.
+    The files that are not ``models.yaml`` or ``topology.yaml`` are copied byte for byte: an
+    override varies who sits in a seat and nothing else, which is also what keeps the value-caching
+    configuration readers correct in a process that has already read them. ``topology.yaml`` (the
+    configured team) is copied with each seat pinned to an overridden role's member re-pinned to the
+    override (:func:`topology_config`), so a launch runs the configured team on the override.
     """
     origin = source or repo_config_dir()
     destination.mkdir(parents=True, exist_ok=True)
@@ -271,7 +277,31 @@ def write_config_dir(
         base = yaml.safe_load(stream) or {}
     with (destination / "models.yaml").open("w", encoding="utf-8") as stream:
         yaml.safe_dump(models_config(overrides, base), stream, sort_keys=False)
+    if (origin / TOPOLOGY_FILE).is_file():
+        topology = yaml.safe_load((origin / TOPOLOGY_FILE).read_text(encoding="utf-8")) or {}
+        with (destination / TOPOLOGY_FILE).open("w", encoding="utf-8") as stream:
+            yaml.safe_dump(topology_config(overrides, topology), stream, sort_keys=False)
     return destination
+
+
+def topology_config(overrides: Mapping[str, list[SeatOverride]], topology: Mapping[str, Any]) -> dict[str, Any]:
+    """``topology`` (``config/topology.yaml``'s data) with each seat pinned to a member of an overridden
+    role (``edits.model: <role>/<member>``) re-pinned to the override's first member, the one its role
+    runs unless a member is named. A seat naming its role alone, or a member of a role nobody
+    overrides, is left as configured: a seat override applies to the configured team, never to the
+    config-free default topology."""
+    out = dict(topology)
+    seats = []
+    for spec in topology.get("seats") or []:
+        spec = dict(spec)
+        edits = dict(spec.get("edits") or {})
+        model = edits.get("model")
+        role = model.split("/", 1)[0] if isinstance(model, str) and "/" in model else None
+        if role in overrides:
+            spec["edits"] = {**edits, "model": f"{role}/{overrides[role][0].member()['name']}"}
+        seats.append(spec)
+    out["seats"] = seats
+    return out
 
 
 @contextmanager
@@ -399,5 +429,6 @@ __all__ = [
     "pinned_parameters",
     "seat",
     "seated",
+    "topology_config",
     "write_config_dir",
 ]
