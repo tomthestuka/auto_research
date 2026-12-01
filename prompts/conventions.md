@@ -22,7 +22,7 @@ them describes your own role.
 
 - The runtime records every tool output, every file or figure a tool returns as its product,
   every paper and page opened, and the task you were handed as a **receipt** with a **handle**, such as
-  `analyst_worker_0:r12` (a result), `analyst_worker_0:f3` (a figure), `lib:p4` (a paper) or
+  `spectral_fit:r12` (a result), `spectral_fit:f3` (a figure), `lib:p4` (a paper) or
   `input:h1` (the request). A tool reply opens with the handles of what it recorded, and a toolkit
   tool's reply with the role of each value it returned (`[roles: /fit measured · $stdout log]`).
 - A handle is the same string for every member of the team. Copy it exactly.
@@ -53,18 +53,18 @@ them describes your own role.
 A number you type is text: readers see it as typed, with no box, and it supports no claim. A value
 you cite reaches every reader in the **box** the runtime draws from its receipt:
 
-- `⟦evidence 2.72 analyst_worker_0:r12#/fit/kT⟧`: computed by a toolkit tool from data in the store.
-- `⟦choice 0.9 analyst_worker_0:r12#/$args/cl⟧`: not from data: what a call was given, a value
+- `⟦evidence 2.72 spectral_fit:r12#/fit/kT⟧`: computed by a toolkit tool from data in the store.
+- `⟦choice 0.9 spectral_fit:r12#/$args/cl⟧`: not from data: what a call was given, a value
   computed only from choices, or the request's words.
-- `⟦fixed 2 analyst_worker_0:r12#/$args/band/0⟧`: fixed by the tool's code (a declared default or
+- `⟦fixed 2 spectral_fit:r12#/$args/band/0⟧`: fixed by the tool's code (a declared default or
   constant), or a value in a commit record.
 - `⟦paper "1.10 ± 0.08" lib:p4 Table 2⟧`: a paper's value with its place.
 
 You write the citation, in digits, inside `{{ }}`; the runtime draws the box and its ⟦ ⟧:
 
-- **A value a tool returned**: `{{analyst_worker_0:r12#/fit/kT}}`, the full handle and the JSON
+- **A value a tool returned**: `{{spectral_fit:r12#/fit/kT}}`, the full handle and the JSON
   pointer (`#/bins/0/q` reaches into a list; `#` alone is a whole return that is one number).
-- **A value a call was given**: `{{analyst_worker_0:r12#/$args/cl}}`. It describes how a result was
+- **A value a call was given**: `{{spectral_fit:r12#/$args/cl}}`. It describes how a result was
   made; `view_receipt` on the call shows the reason it was typed with.
 - **Printed text**: quote the span exactly, `{{handle "kT = 1.23 ± 0.05 keV"}}`, from a text the
   roles line marks `measured`; a value in a `log` is cited by its returned reference.
@@ -72,7 +72,7 @@ You write the citation, in digits, inside `{{ }}`; the runtime draws the box and
 - **A paper's value**: `{{lib:p4 "1.10 ± 0.08" Table 2}}`, the value as printed, then the table,
   figure, section or page; a person checks it against the PDF.
 - **A derived number** comes from a toolkit tool given its inputs by reference; cite that result.
-- **A statement without a value** cites what it rests on as `{{analyst_worker_0:r12}}`.
+- **A statement without a value** cites what it rests on as `{{spectral_fit:r12}}`.
 
 In a report you receive, carry a boxed value on by its citation (`⟦evidence 2.72 h#/k⟧` is written
 `{{h#/k}}`) and open it with `view_receipt`. A value citation still in braces got no box (no store

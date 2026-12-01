@@ -160,7 +160,7 @@ class UnitDefinition(BaseModel):
         pattern=SOURCE_PATTERN,
         description=(
             "The prefix of the receipt handles the unit mints (`<source>:<letter><n>`); "
-            "absent, it is the instance's name (e.g. analyst_worker_0)."
+            "absent, it is the instance's name (e.g. spectral_fit)."
         ),
     )
     model: str = Field(

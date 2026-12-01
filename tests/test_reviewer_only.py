@@ -17,6 +17,8 @@ a topology built in code, with the launch's checks that read seats run as produc
 from __future__ import annotations
 
 import asyncio
+import json
+import re
 from pathlib import Path
 
 import pytest
@@ -113,6 +115,15 @@ async def _run(topology, reviewer_net, run_id, tmp_path, human):
                                   monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[], human_handler=human)
 
 
+def _your_turn(sent) -> str:
+    """The root's ``your_turn`` instruction on a model call (``ReviewerAgent.route_turn``'s task payload)."""
+    for message in sent.messages:
+        content = getattr(message, "content", None)
+        if getattr(message, "role", None) == "user" and isinstance(content, str) and '"your_turn"' in content:
+            return json.loads(content)["your_turn"]
+    raise AssertionError("no route-turn payload on the call")
+
+
 def _reviewer_grant(**fields):
     from auto_research.units.definitions import definition_of
 
@@ -136,13 +147,19 @@ def test_a_reviewer_alone_builds_its_team_by_spawn_and_files_to_the_human(tmp_pa
     worker = "band_worker"
     seen: list[str] = []
 
+    first: list = []
+
+    def opening(sent):
+        first.append(sent)
+        return ("spawn", {"definition": "librarian_io", "name": "papers", "brief": "Find the paper on band ratios."})
+
     def cite(sent):
         seen.append(sent.user_text())
         ratio = handles_in(sent.user_text(), worker, "r")[0]
         return ("write_report", {"content": _human_report(f"The band ratio is {{{{{ratio}#/ratio}}}}.")})
 
     reviewer_net.load([
-        ("spawn", {"definition": "librarian_io", "name": "papers", "brief": "Find the paper on band ratios."}),
+        opening,
         ("wait_for_reply", {"timeout_s": 120}),
         ("spawn", {"definition": "analyst", "name": worker, "grant": {"author_tools": [TOOLKIT_NAME]},
                    "brief": f"Run the band position-angle summary on {product} and report the band ratio."}),
@@ -166,6 +183,8 @@ def test_a_reviewer_alone_builds_its_team_by_spawn_and_files_to_the_human(tmp_pa
 
     assert not reviewer_net.errors and not child_net.errors
     assert not reviewer_net.script and not child_net.script, "every scripted call was made"
+    # Row 6a P: its turn names the channel tools it holds, spawn among them.
+    assert "spawn starts a new one" in _your_turn(first[0]) and "spawn" in first[0].tools
     rows = _ledger(tmp_path)
     # The launch's seat checks ran over the one seat and passed.
     assert {r["data"]["check"] for r in rows if r["event"].startswith("preflight.") and r["data"].get("ok")} \
@@ -232,6 +251,17 @@ def test_a_unit_with_an_empty_spawn_list_rebriefs_its_starting_child_and_is_refu
     system = first[0].text()  # the system prompt it read, and its task
     assert "**Your child units: `rebrief`.**" in system and "**A formal task: `spawn`.**" not in system
     assert "spawn" in refused[0] and "no such tool" in refused[0]
+    # Row 6a P: its turn and its tools' descriptions name only the tools it holds: rebrief, never spawn;
+    # read_file names the PDF reader it holds (read_paper).
+    turn = _your_turn(first[0])
+    assert "rebrief hands one its next brief" in turn and "spawn" not in turn, turn
+    described = {d["name"]: d for d in first[0].definitions}
+    # Each whole definition, nested descriptions included, without its absolute paths (read_file's and
+    # list_dir's name the test's folders, whose names hold the word).
+    assert not [name for name, d in described.items()
+                if "spawn" in re.sub(r"/[^\s,\"]+", "", json.dumps(d))], sorted(described)
+    assert "read_paper" in described["read_file"]["description"]
+    assert "open_paper" not in described["read_file"]["description"]
     rows = _ledger(tmp_path)
     assert not [r for r in rows if r["event"] == "unit.spawn" and r["actor"] == "extra"]
     (report,) = [r["data"] for r in rows if r["event"] == "spawn.report"]
