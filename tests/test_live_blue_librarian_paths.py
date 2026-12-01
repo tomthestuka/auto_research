@@ -40,8 +40,8 @@ pytestmark = pytest.mark.live
 load_dotenv()
 
 LOG = "librarian-paths"
-#: How ``LibrarianIOAgent.research`` reports a loop that stopped without a filed report.
-UNFILED_RESEARCH = "librarian loop returned without a filed report"
+#: How a turn from a brief (``Unit.run_brief``) reports a loop that stopped without a filed report.
+UNFILED_RESEARCH = "turn from its brief ended without an accepted turn_end"
 QUESTION = "What time lag and black hole mass are reported for quasar J0001?"
 
 BEHAVE = (
@@ -173,7 +173,6 @@ def _drive(shape, tmp_path, monkeypatch, *, instructions, ledger: Path | None = 
     from auto_research.harness.loop import ReactBudgetExhausted, UnitTurnFailed
     from auto_research.monitor import RunMonitor
     from auto_research.observability.costs import install_cost_meter
-    from auto_research.schemas import ResearchRequest
     from auto_research.storage import Storage
 
     sources, downloader = _literature(tmp_path, shape)
@@ -198,12 +197,13 @@ def _drive(shape, tmp_path, monkeypatch, *, instructions, ledger: Path | None = 
         await wire_unit(agent, "librarian_io", RunContext(run_id=monitor.run_id, monitor=monitor, run_control=control))
         attach_channel((agent,), run_id=monitor.run_id, run_control=control, monitor=monitor)
         try:
-            report = await agent.research(ResearchRequest(question=QUESTION), follow_up=instructions)
+            # Its parent's brief (step 6a: the librarian is a child of the reviewer), the instruction in it.
+            report = await agent.run_brief(f"{QUESTION}\n\n{instructions}", sender="reviewer")
         except (ReactBudgetExhausted, UnitTurnFailed) as exc:  # an unfiled end: the caller judges it
             report = exc
         except RuntimeError as exc:
             # A loop that stopped unfiled otherwise (a refusal or transient stop): production's words
-            # (`LibrarianIOAgent.research`); anything else is the cell's own error.
+            # (`Unit.run_brief`); anything else is the cell's own error.
             if UNFILED_RESEARCH not in str(exc):
                 raise
             report = exc

@@ -8,7 +8,8 @@ downloads real papers. The librarian is built the way ``graph/runtime.py`` build
 seat resolves through the configuration pointer (``--seats`` / ``AUTO_RESEARCH_SEATS``), the run's
 workspace (``create_run_workspace``), ``units.wiring.wire_unit`` (key, report folder, the run's one
 receipt store, stop channel) and the quick channel (``attach_channel``) — with its real prompt, real
-sources, the real Docling parse.
+sources, the real Docling parse; its turn is a brief from its parent, the reviewer (``Unit.run_brief``,
+the entry its parent's ``rebrief`` runs).
 
 What is asserted is the harness's side of the contract, per actor capability rather than stage
 coverage: the loop left through ``turn_end`` and its report was persisted; it actually read at least
@@ -55,7 +56,6 @@ def test_live_librarian_researches_and_files_a_bound_report():
     from auto_research.run_control import RunControl
     from auto_research.sandbox.workspace import create_run_workspace, ledger_dir, report_record_path, run_dir
     from auto_research.sources.downloads import papers_dir
-    from auto_research.schemas import ResearchRequest
     from auto_research.storage import Storage
     from auto_research.units.wiring import RunContext, attach_channel, wire_unit
     from tests.live_harness import harnessed
@@ -77,7 +77,9 @@ def test_live_librarian_researches_and_files_a_bound_report():
         await wire_unit(agent, "librarian_io", RunContext(run_id=monitor.run_id, monitor=monitor, run_control=control))
         attach_channel((agent,), run_id=monitor.run_id, run_control=control, monitor=monitor)
         try:
-            report = await agent.research(ResearchRequest(question=QUESTION))
+            # Its parent's brief, through the one entry every definition shares (step 6a: the librarian
+            # is a child of the reviewer, briefed in the reviewer's turn).
+            report = await agent.run_brief(QUESTION, sender="reviewer")
         finally:
             await agent.driver.close()  # its runtime session, on an SDK runtime
         return agent, report, meter, monitor.run_id, storage
@@ -118,7 +120,7 @@ def test_live_librarian_researches_and_files_a_bound_report():
     print(f"librarian live artifacts: {folder}  cost ${meter.total_usd:.2f}", flush=True)
 
     # The loop left through turn_end: a report was written by the librarian and persisted.
-    assert report_record_path(agent.report_dir, "literature_pass1.jsonl").is_file()
+    assert report_record_path(agent.report_dir, "literature_brief1.jsonl").is_file()
 
     # Capability: it read at least one paper in full (a receipt exists only after a real open).
     papers = [r for r in agent.last_receipts.values() if r.kind == "paper"]

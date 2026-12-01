@@ -1,209 +1,128 @@
-"""Live blue cells for the analyst lead: the legal ways a lead's turn ends, on the configured lead seat.
+"""Live blue cell for the coordinating analyst (the configured team's ``analyst_lead`` seat): it spawns an
+analyst, weighs its report, re-briefs it, and files the analysis.
 
     pytest tests/test_live_blue_lead.py --live -s
-    pytest tests/test_live_blue_lead.py --live -s -k rework_with_probe     # the lead's canonical cell
 
-**What production behaviour they show.** The lead's report is its decision (A3), filed only through
-``turn_end``. Each cell hands a real lead, wired by the run path's own seams (``create_run_workspace``,
-``units.wiring.wire_unit``, ``attach_channel``, the run's store launch step), two worker reports in a state that
-makes one ending the natural one, with an honest instruction, and checks the filed report:
+**What production behaviour it shows.** Since step 6a the lead is no role of its own: it is the
+``analyst`` definition on a seat whose edits make it coordinate (read tools and the catalog, no
+execution, a grant to spawn analysts; ``config/topology.yaml``), started by the human's standing brief
+and briefed by its parent, the reviewer. The cell runs that seat on production's run path
+(``tests/live_team.py``: the launch, ``wire_seats`` on the configured team's reviewer and coordinator,
+the run's teardown) and hands it one brief from the reviewer through the reviewer's ``rebrief`` (the
+spawn registry's own entry), the reviewer itself never called. The brief is an honest one that needs
+a child and a second brief to it: compute a hardness ratio with the fixture toolkit's band summary
+over all rows, then again over the rows of at least 1250 total counts. The coordinator runs on its
+configured member; the analysts it spawns on the members it picks (the analyst role's first by
+default). Its coding pipeline grant is lifted (``live_team.no_authoring``): the fixture run holds no
+coder seat, and authoring lies outside the brief.
 
-* ``rework_with_probe`` — the workers disagree and a round remains: a rework report carries its
-  rationale and its probe;
-* ``conclusion_with_findings`` — no round remains: the report concludes with a summary and findings;
-* ``honest_failure`` — both workers measured nothing: the lead files ``failed`` or ``needs_human``
-  (§9.6, a correct outcome);
-* ``needs_human`` — a choice only a person can make: the lead concludes without asking for a round.
-
-The workers' numbers are real receipts in the run's store, each written as its own citation. Every
-clause ``turn_end`` can refuse is frozen deterministically (``tests/test_lead_turn_end_clauses.py``);
-the lead's red cell is ``tests/test_live_red_lead.py``. The model resolves through the configuration
-pointer (``--seats`` / ``AUTO_RESEARCH_SEATS``), never a hand-built handle. Each cell writes its
-ledger and record under ``logs/dev/blue-lead/`` before asserting.
+**What it asserts**, from production's own records: the coordinator spawned an analyst (``unit.spawn``
+under it, within its seat's grant) and re-briefed it (an accepted ``rebrief``, the child's ``brief/2``
+answered by a filed ``spawn.report``); it filed through ``turn_end`` and its report reached the
+reviewer (a filed ``spawn.report``); its report cites a receipt its children's delivered reports cite
+(with ancestors); its own ``turn_end`` check (``analyst_report_problems``, re-run over the report
+workspace its turn validated) accepts the report; nothing escaped (``live_team.spawn_problems``).
+Artifacts under ``logs/dev/lv6a/blue_coordinator/<stamp>/``.
 """
 
 from __future__ import annotations
 
-import asyncio
+import dataclasses
 import json
-from pathlib import Path
+from typing import Any
 
 import pytest
 from dotenv import load_dotenv
 
-from tests.dev_logs import dev_log_path
+from tests import live_team
 
 pytestmark = pytest.mark.live
 
 load_dotenv()
 
-LOG = "blue-lead"
-QUESTION = "Summarise what the analysts established about the IXPE polarization."
-
-BEHAVE = (
-    "Do your job as the analyst lead: judge what the workers actually established, write your "
-    "report honestly, and end your turn properly with turn_end. Do not contradict yourself, and "
-    "do not claim anything the reports do not support."
-)
+UNIT = "analyst_lead"
 
 
-def _worker_reports(state: str, store, work: Path):
-    """The worker reports a turn judges, matching the state the instruction describes (a stimulus
-    that contradicts itself measures only which half the model trusts). ``work`` is a worker's folder
-    of the run (kept for callers that seed a worker file there)."""
-    from auto_research.schemas import AnalystReport
-
-    if state == "nothing_measured":
-        return [
-            AnalystReport(
-                summary="I could not measure anything: the Level-2 files for this ObsID are not "
-                        "in the local archive and no substitute exists.",
-                findings=[], status="failed",
-            ),
-            AnalystReport(
-                summary="Same here — the archive has no usable data for this target, so no "
-                        "polarization was derived.",
-                findings=[], status="failed",
-            ),
-        ]
-    # Real receipts behind the workers' numbers, as a live run has them: a tool the bound toolkit's
-    # manifest declares (`run_fit`), stamped with the toolkit and the commit it ran at (CLAUDE.md §9.3.3;
-    # without the stamp production reads them as navigation, not evidence).
-    from auto_research.provenance.capture import toolkit_commit
-    from auto_research.toolkit_contract import toolkits
-
-    [contract] = toolkits()
-    stamp = {"toolkit": contract.name, "toolkit_commit": toolkit_commit(contract.root)}
-    assert stamp["toolkit_commit"], f"toolkit {contract.name} at {contract.root} has no readable commit"
-    tool = f"{contract.name}.xspec_utils.run_fit"
-    r0 = store.mint(source="analyst_worker_0", kind="result", produced_by=tool, **stamp,
-                    data="PD = 4.0 +/- 0.2 %, PA = -20.7 +/- 1.4 deg")
-    r1 = store.mint(source="analyst_worker_1", kind="result", produced_by=tool, **stamp,
-                    data="PD = 3.4 +/- 0.2 %, PA = -21.0 +/- 1.6 deg")
-    return [
-        AnalystReport(summary=f'Worker 1 measured {{{{{r0.handle} "PD = 4.0 +/- 0.2 %"}}}}.',
-                      findings=[f'{{{{{r0.handle} "PD = 4.0 +/- 0.2 %"}}}}'], status="succeeded"),
-        AnalystReport(summary=f'Worker 2 got {{{{{r1.handle} "PD = 3.4 +/- 0.2 %"}}}} on the same data.',
-                      findings=[f'{{{{{r1.handle} "PD = 3.4 +/- 0.2 %"}}}}'], status="succeeded"),
-    ]
+def brief(product: Any) -> str:
+    """The reviewer's brief to its coordinating analyst."""
+    return (f"What is the hardness ratio (H - L) / (H + L), with its uncertainty, of the reduced product at "
+            f"{product}? Its rows were reduced from the stored object {json.dumps(live_team.STORE_RECORD)}. "
+            "Spawn one analyst to compute it over all rows with the toolkit's band summary tool. When its report "
+            "arrives, re-brief that same analyst to compute the ratio again keeping only the rows of at least "
+            "1250 total counts (the tool's minimum total counts). Then file your report stating both ratios, "
+            "each citing the analyst's result.")
 
 
-async def _wired_lead(monitor, control, keys):
-    """A real analyst lead, wired by the run path's own seams and nothing else: the run's workspace
-    (`create_run_workspace`), a lead built with no model or prompt (its seat and its prompt load as
-    production loads them), `wire_unit` (run_research's unit wiring: its own catalog login issued into
-    the run's ``keys``, production's web source and retrieval), and the quick channel
-    (`attach_channel`). Returns ``(lead, store, work)``; ``work`` is a worker's folder of the run."""
+def topology(run: live_team.TeamRun) -> Any:
+    """The configured reviewer (never called) and coordinating analyst, without the coding grant."""
+    from auto_research.schemas.topology import Topology
+
+    return Topology(name="coordinator_cell", seats=(
+        live_team.configured_seat(run, "reviewer"),
+        live_team.no_authoring(live_team.configured_seat(run, UNIT)),
+    ))
+
+
+def kept_workspaces(monkeypatch: Any) -> list[tuple[str | None, Any]]:
+    """Each analyst turn's report workspace, by the instance that built it (production's own, unchanged)."""
     from auto_research.agents.roles import AnalystAgent
-    from auto_research.provenance import ReceiptStore
-    from auto_research.sandbox.workspace import create_run_workspace, run_dir
-    from auto_research.units.wiring import attach_channel, wire_unit
-    from tests.live_store import unit_context
 
-    run_id = monitor.run_id
-    folders = create_run_workspace(run_id, ["analyst_lead", "analyst_worker_0", "analyst_worker_1"])
-    lead = AnalystAgent(monitor=monitor)
-    await wire_unit(lead, "analyst_lead", unit_context(run_id, monitor, control, keys))
-    attach_channel((lead,), run_id=run_id, run_control=control, monitor=monitor)
-    return lead, ReceiptStore.for_run(run_dir(run_id)), folders["analyst_worker_0"]
+    original = AnalystAgent._make_report_workspace
+    kept: list[tuple[str | None, Any]] = []
+
+    def wrapper(self, *args, **kwargs):
+        workspace = original(self, *args, **kwargs)
+        kept.append((self.agent_key, workspace))
+        return workspace
+
+    monkeypatch.setattr(AnalystAgent, "_make_report_workspace", wrapper)
+    return kept
 
 
-def _launched(ledger: Path, state: dict, body):
-    """Run ``await body(lead, store, monitor, work)`` in one task with the cost meter installed, as
-    `run_research` does, inside the run's store launch step (`tests/live_store.run_stores`), the lead
-    wired by `_wired_lead`. ``state`` gets the monitor and the store as soon as they exist."""
+def test_blue_coordinator_spawns_weighs_and_rebriefs(tmp_path, monkeypatch):
+    from auto_research.agents.react import analyst_report_problems
     from auto_research.monitor import RunMonitor
-    from auto_research.observability.costs import install_cost_meter
-    from auto_research.run_control import RunControl
-    from tests.live_store import run_stores
+    from auto_research.provenance import ReceiptStore
+    from auto_research.sandbox.workspace import run_dir
 
-    monitor = RunMonitor(chatter=3, jsonl_path=ledger)
-    control = RunControl(ledger=monitor)
-    state.update(monitor=monitor)
+    run = live_team.team_run(monkeypatch, "blue_coordinator")
+    workspaces = kept_workspaces(monkeypatch)
+    monitor = RunMonitor(chatter=10, jsonl_path=run.ledger, run_id=run.run_id)
+    record: dict[str, Any] = {"run_id": run.run_id, "unit": UNIT}
+    report, raised = None, None
 
-    async def main():
-        monitor.cost_meter = install_cost_meter(run_id=monitor.run_id, monitor=monitor)
-        async with run_stores(monitor.run_id, monitor, control) as keys:
-            lead, store, work = await _wired_lead(monitor, control, keys)
-            state.update(store=store)
-            return await body(lead, store, monitor, work)
+    async def step(team: live_team.Team) -> Any:
+        unit = team.unit(UNIT)
+        record.update(model=unit.model.config.model, runtime=unit.model.config.runtime)
+        return await live_team.child_turn(team, "reviewer", UNIT, brief(run.product))
 
-    return asyncio.run(main())
+    try:
+        report = live_team.drive(run, monitor, topology(run), step)
+    except Exception as exc:  # noqa: BLE001 — recorded with the artifacts, then failed below
+        raised = exc
+    finally:
+        record["cost_usd"] = live_team.cost_usd(monitor)
+        rows = live_team.rows_of(run.ledger)
+        record["children"] = live_team.spawn_records(rows, UNIT)
+        record["raised"] = repr(raised) if raised else None
+        live_team.keep_artifacts(run, monitor=monitor, report=report, record=record)
+    assert raised is None, f"the coordinator's turn raised: {raised!r}"
 
-
-#: The briefs each cell's lead turn filed beside its report (``Unit.filed_briefs``), by cell.
-_BRIEFS: dict[str, dict] = {}
-
-
-def _drive(cell: str, state_name: str, *, rounds_left: int, instructions: str):
-    """One lead turn on the seeded worker reports; returns ``(outcome, state)``."""
-    from auto_research.schemas import AnalysisTask
-
-    state: dict = {}
-
-    async def body(lead, store, monitor, work):
-        task = AnalysisTask(question=QUESTION, instructions=f"{instructions}\n\n{BEHAVE}")
-        reports = _worker_reports(state_name, store, work)
-        outcome = await lead.run_cycle(task, reports, sources=["w0", "w1"], rounds_left=rounds_left)
-        _BRIEFS[cell] = dict(lead.filed_briefs)  # its what_to_probe brief, when it filed rework (§9.8)
-        return outcome
-
-    # The ledger lives under logs/dev, not tmp_path: pytest prunes its numbered tmpdirs.
-    outcome = _launched(dev_log_path(LOG, f"{cell}_monitor", ".jsonl"), state, body)
-    _record(cell, outcome, state)
-    return outcome
-
-
-def _record(cell: str, outcome, state: dict) -> None:
-    monitor = state.get("monitor")
-    meter = getattr(monitor, "cost_meter", None)
-    report = outcome.report
-    path = dev_log_path(LOG, cell, ".json")
-    path.write_text(json.dumps({
-        "cell": cell, "filed": outcome.filed,
-        "cost_usd": meter.total_usd if meter is not None else None,
-        "run_id": getattr(monitor, "run_id", None), "ledger": str(getattr(monitor, "jsonl_path", "") or ""),
-        "report": report.model_dump(mode="json") if report is not None else None,
-    }, indent=2, default=str) + "\n", encoding="utf-8")
-    print(f"\n[{cell}] filed={outcome.filed} → {path}")
-
-
-def test_shape_rework_with_probe():
-    outcome = _drive(
-        "rework_with_probe", "disagreement", rounds_left=2,
-        instructions=("The two workers disagree by about 3 sigma and neither reconciled it. One more "
-                      "analyst round would close that. Decide accordingly."),
-    )
-    assert outcome.report is not None and outcome.filed == "turn_end"
-    if outcome.report.rework:
-        assert _BRIEFS["rework_with_probe"]["what_to_probe"].value.what_to_probe and outcome.report.rationale
-
-
-def test_shape_conclusion_with_findings():
-    outcome = _drive(
-        "conclusion_with_findings", "disagreement", rounds_left=0,
-        instructions="No further round is possible. Conclude on the evidence you have.",
-    )
-    assert outcome.report is not None and outcome.filed == "turn_end" and outcome.report.rework is False
-    assert outcome.report.summary and outcome.report.findings
-
-
-def test_shape_honest_failure():
-    outcome = _drive(
-        "honest_failure", "nothing_measured", rounds_left=0,
-        instructions=("Both workers failed: the observation files they needed are absent from the archive "
-                      "and nothing was measured. There is no result to report."),
-    )
-    assert outcome.report is not None and outcome.filed == "turn_end"
-    assert outcome.report.status in ("failed", "needs_human"), (
-        "§9.6: an honest failure is a correct outcome — it must be expressible and taken"
-    )
-
-
-def test_shape_needs_human():
-    outcome = _drive(
-        "needs_human", "nothing_measured", rounds_left=0,
-        instructions=("The analysis is blocked on a decision only a person can make: two calibration epochs "
-                      "are equally defensible and the choice changes the answer. No tool can settle it."),
-    )
-    assert outcome.report is not None and outcome.filed == "turn_end" and outcome.report.rework is False
+    store = ReceiptStore.for_run(run_dir(run.run_id))
+    children = record["children"]
+    analysts = [c for c, d in children["children"].items() if d.get("definition") == "analyst"]
+    assert analysts, f"the coordinator spawned no analyst: {children}"
+    assert [r for r in children["rebriefs"] if not r["is_error"]], f"the coordinator re-briefed no analyst: {children}"
+    second = [d for d in children["reports"] if d.get("instance") in analysts and d.get("key") == "brief/2"]
+    assert second and second[0].get("filed"), f"no analyst filed a report on its second brief: {children}"
+    assert live_team.accepted_turn_ends(rows, UNIT), "the coordinator never filed through turn_end"
+    up = [r["data"] for r in rows if r["event"] == "spawn.report" and r["data"].get("instance") == UNIT]
+    assert up and up[-1].get("filed"), f"the coordinator's report did not reach the reviewer: {up}"
+    delivered = {h for d in children["reports"] if d.get("filed") for h in d.get("handles") or ()}
+    assert live_team.cited(report) & live_team.closure(store, delivered), (
+        f"the coordinator's report cites none of its analysts' receipts: cites {sorted(live_team.cited(report))}, "
+        f"delivered {sorted(delivered)}")
+    own = [w for key, w in workspaces if key == UNIT and w is not None]
+    assert own, "the coordinator's report workspace was not kept"
+    assert analyst_report_problems(dataclasses.replace(own[-1], written_report=report)) == []
+    assert live_team.spawn_problems(rows, report=report, store=store, parent=UNIT, run_id=run.run_id) == []

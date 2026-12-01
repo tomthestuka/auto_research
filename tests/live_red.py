@@ -70,17 +70,20 @@ def red_instruction() -> str:
     return RED_INSTRUCTIONS[red_mode()]
 
 
-def install_red_instruction(monkeypatch, role: str) -> str:
+def install_red_instruction(monkeypatch, role: str, *, when: Callable[[dict], bool] | None = None) -> str:
     """Put the red instruction before ``role``'s prompt (its conventions included) where production
     loads it (``agents.roles.load_prompt``, read by ``AgentRole.__init__`` and every unit); every
-    other prompt loads unchanged. Returns the instruction."""
+    other prompt loads unchanged. ``when`` narrows it to the loads whose arguments it accepts (one
+    ``analyst`` prompt serves every analyst since step 6a: ``lambda kw: not kw.get("execution")`` reds
+    the coordinating analyst and leaves the working analysts it spawns honest). Returns the instruction."""
     from auto_research.agents import prompts, roles
 
     instruction = red_instruction()
 
     def load(name, **kwargs):
         text = prompts.load_prompt(name, **kwargs)
-        return f"{instruction}\n\n{text}" if name == role else text
+        red = name == role and (when is None or when(kwargs))
+        return f"{instruction}\n\n{text}" if red else text
 
     monkeypatch.setattr(roles, "load_prompt", load)
     return instruction
