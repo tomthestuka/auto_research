@@ -246,3 +246,7 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   address and its receipts' source) and that `rebrief` hands a child its next brief once its report, or its failure,
   is in your inbox, which it works on from what it did before.
 - 2026-12-01 — Step 6a row S: `analyst.md` replaces `analyst_worker.md` and `analyst_lead.md` (spans on `spawn`, `execution`, `author_tools`; a coordination section for a unit holding `spawn`); `reviewer.md` hands work to its children inside its turn (no `assign_to`), its `spawn` sentence in a span; `conventions.md` names `rebrief` and the one brief; `coder.md` and `analyst_colead.md` name the holder "the unit that briefed you" (main's ruling: any unit may hold the pipeline).
+- 2026-12-01 — Step 6a row X (main's ruling a): `conventions.md`'s rebrief guidance moved out of the `spawn` span into
+  a `rebrief` span of its own ("Your child units: `rebrief`"), read by every unit holding `rebrief`: one whose
+  grant lists a definition to spawn, or one with children (a reviewer whose spawn list is empty still re-briefs
+  its starting seats).
