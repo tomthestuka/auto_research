@@ -417,7 +417,7 @@ class's parse job and printed as brackets in every channel text a unit wrote.
 `SeatRouter.deliver_reply`. `DebateToConverge`: peers' reports and figures each round, the lead judges, cap 3 rounds, a
 commit reloads the registry and reruns the workers.
 
-**Spawning and resume** (step 5, §9.7). A unit whose grant lists a definition declares `spawn(definition, brief, grant)`
+**Spawning and resume** (step 5, §9.7). A unit whose grant lists a definition declares `spawn(definition, name, brief, grant, model)`
 (the starting units' templates list all four; a child's grant is the one its parent passes, omitted = nothing); a child's reach, network and environments lie within the run's scope,
 `max_agents` 20 and `max_depth` 5 are run-wide; the spawn returns at once, the child's filed report (or recorded
 failure) reaches the parent's inbox and its citations the parent's citable scope; children live for the run, torn
@@ -677,7 +677,7 @@ field exists only where two roles differ, plus identity.**
 | `name` | = file stem (the only check); by convention also the model role, prompt file and channel address | the librarian's is `librarian_io` (ruling 2026-11-19) |
 | `summary` | one plain line on what the unit is for (user 2026-11-30), read by the `spawn` tool's description, `list_peers`, the overseer's team view, `/help` and the agent map | every role |
 | `source` | receipt handle prefix; optional, default the instance name (ruling 2026-11-19, replacing "name = receipt source") | reviewer `rev`, librarian_io `lib`; workers `analyst_worker_<n>`, lead `analyst_lead` |
-| `model` | `models.yaml` role; **load-bearing** (C3): the unit runs on its members | every role |
+| `model` | a `models.yaml` role (its first member runs) or one member, `<role>/<member>`; **load-bearing** (C3); a parent may choose any member of the unit-facing roles at spawn (6a row M) | every role |
 | `prompt` | file in `prompts/`, after `conventions.md`; load-bearing | every role |
 | `report` | report kind (class, fields, statuses); load-bearing | every role; worker `worker_report` and lead `lead_report` share `AnalystReport` |
 | `tool_sets` | in-process tool groups | reviewer `[read_file, list_dir, web, papers]`, librarian `[literature]`, lead `[read_file, list_dir, web, catalog]`, worker `[read_file, web]` |
@@ -856,7 +856,7 @@ state under the data dir).
   teardown is at run end or `/stop`, leaf to root **by the runtime's topology** (ruling 2026-11-23): one order,
   `units.run.Run.teardown_order()` (the instance table's parent pointers); at `/stop`, a channel failure, the run's end
   and a setup failure the spawn door shuts first, then every child, its turn and its processes, ends before its parent,
-  the starting units last. **Built (S1):** `spawn(definition, brief)` in the quick channel of a granted unit
+  the starting units last. **Built (S1; names and `model` 6a rows N, M):** `spawn(definition, name, brief, grant, model)` in the quick channel of a granted unit
   (`units/spawn.py` `Spawner`): the child's seat file, wiring (`wire_unit`, in the child's own run task) and `unit.spawn`
   are the runtime's; its turn starts from the brief through `Unit.run_brief`; its filed report or recorded failure
   reaches the parent's inbox (kind `report`), and the parent may cite what the report cites once shown it; `list_peers`
@@ -1673,3 +1673,7 @@ one clause per ruling; detail in git history.
   child's model at spawn; a re-spawn limit and spend per subtree in code; the overseer notified of re-briefs.
   Toolkit: every mission's download trimmed and streamed; NICER background SCORPEON (`nicer_spect`); XSPEC 13.0.1's
   analytic gradients switched off in the xspec boot (a parameter-aliasing bug, absent in 12.15).
+- 2026-12-01 — 6a row M built: a parent picks a child's model at spawn (any member of the unit-facing roles, listed with
+  vendor, runtime, price and image support; refused only for runtime pairing and the pipeline's vendor rules). Main's
+  calls: no image refusal anywhere (the 2026-11-04 ruling: any role may be handed any medium, the sanitiser makes it
+  safe); cost summaries keyed by billed model role (`cost_by_model_role`), per-unit spend by instance.
