@@ -512,9 +512,8 @@ entered at (`resume_at`).
   seat whose edit names another model, that model's first member, a role's or the one `<role>/<member>`
   names; else a passed unit's model; else its role's member as the run builds it, worker seat `i` the
   `i`-th; rows K6, 6a M; `_seat_vendors` their providers) serve it and `wire_seat_files`:
-  `seat_definitions(..., classes=, members=)` checks every seat's member against the media its kind is sent
-  (row 6a M, main's ruling D1: one rule at launch, spawn and seat edit) and every seat holding
-  `grant.author_tools` (any seat, row K6) against the vendor rules, before anything is written.
+  `seat_definitions(..., classes=, members=)` checks every seat holding `grant.author_tools` (any seat,
+  row K6) against its member's vendor, before anything is written.
 - `async wire_seat_files(run_id, units, *, edits=None, resume=False, monitor=None) -> {instance: Seat}`
   — each unit seat of `units` runs from its own file (`units.seats`): seeded from its role's template
   with its `edits` (checked by `seat_definitions`), or on a `resume` whose files exist read back against
@@ -673,3 +672,4 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-30 — Row 6a N: `position.FORMAT_CHANGES[5]`: a format-4 ledger is refused at resume, saying that a spawned unit
   is the name its parent gave it, its briefs are keyed `brief/<n>`, and each report is stamped with the brief it answers.
 - 2026-11-30 — Row 6a M (main's ruling D1): `_seat_members` (the member each seat runs) replaces `_seat_vendors` as what `seat_definitions(members=)` reads; `_seat_vendors` derives the providers from it.
+- 2026-11-30 — Row 6a M (main's ruling): no media check on a seat's member (the sanitiser's); `_seat_members` serves the vendor rules.

@@ -432,8 +432,8 @@ def default_model(definition_name: str) -> str:
 
 def model_problem(definition: Any, choice: ModelChoice, choices: tuple[ModelChoice, ...]) -> str | None:
     """Why a child of ``definition`` (its grant set) cannot run on ``choice``, as the instruction its
-    parent reads, or ``None`` (row 6a M): the member takes the media the definition's kind is sent
-    (``Unit.sent_media``), its runtime can run a unit (``sandbox.coder.harness.member_runtime_problem``),
+    parent reads, or ``None`` (row 6a M): its runtime can run a unit
+    (``sandbox.coder.harness.member_runtime_problem``),
     and, for a child whose grant lists ``author_tools``, it runs on our loop and its vendor lets a
     (coder, co-lead) pair pass the three vendor rules (``sandbox.review.select_pipeline_pair``). A refusal
     names the choices passing every one of these checks (``choices``)."""
@@ -448,17 +448,14 @@ def model_problem(definition: Any, choice: ModelChoice, choices: tuple[ModelChoi
 
 def _model_reason(definition: Any, choice: ModelChoice) -> tuple[str, str] | None:
     """The first check of :func:`model_problem` that ``choice`` fails, as (why, what to leave out), or ``None``."""
-    from auto_research.agents.roles import UNIT_CLASSES
     from auto_research.models import model_role
     from auto_research.sandbox.coder.harness import member_runtime_problem
     from auto_research.sandbox.review import PipelineVendorRefused, select_pipeline_pair
     from auto_research.units.runtime import OWN_RUNTIME
 
-    cls = UNIT_CLASSES.get(definition.name)
-    missing = cls.missing_media(choice.member) if cls is not None else ()
-    if missing:
-        wanted = " and ".join(missing)
-        return f"{choice.name} does not take {wanted}, and a unit of {definition.name} is sent {wanted}", "model out"
+    # A member taking no images is a choice like any other: any unit may be handed any medium and the
+    # model-input sanitiser withholds what its member cannot take with a note (user ruling 2026-11-04);
+    # the spawn tool shows "text only" so the parent chooses knowingly (main's ruling on row 6a M).
     runtime = member_runtime_problem(model_role(choice.name), choice.member)
     if runtime is not None:
         return f"{choice.name} cannot run a unit in this run ({runtime})", "model out"

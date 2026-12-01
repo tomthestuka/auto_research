@@ -178,8 +178,7 @@ definition.
   grant the call sets (`child_grant(grant)`: the `grant` argument validated as a `Grant`; omitted, the empty grant,
   CLAUDE.md §9.7 Grants), then the model the call chose (row 6a M, `Spawner._on_model`: one of
   `Spawner.model_choices()`, the template's `model` set to it, `<role>/<member>`; omitted, its role's first member, `Spawner.default_model`, the member it runs, so its grant's checks and its seat file name it;
-  refused `rule: model` by `model_problem`: a member not taking the media its kind is sent,
-  `Unit.sent_media`; a runtime that cannot run a unit, `sandbox.coder.harness.member_runtime_problem`; for a
+  refused `rule: model` by `model_problem`: a runtime that cannot run a unit, `sandbox.coder.harness.member_runtime_problem`; for a
   child granted `author_tools`, a member off our loop or of a vendor no (coder, co-lead) pair passes against,
   each answered with the choices passing every one of these checks), then a grant that cannot work refused (`grant_problem`: `author_tools` on a report
   holding no briefs or naming more than one toolkit, a model member off our loop, no vendor pair passing
@@ -414,8 +413,9 @@ credential. Nothing under `units/`, `guard/` or `harness/` imports `auto_researc
   holder's target, when the run has executing seats, a toolkit one of them runs (a tool it commits
   serves the units on that toolkit), and a (coder, co-lead) pair passing the three vendor rules against
   the seat's own member (`members`: the model member each seat runs, `graph.runtime._seat_members`;
-  `sandbox.review.select_pipeline_pair`); and every seat's member takes the media its kind is sent
-  (`Unit.sent_media`, row 6a M, main's ruling D1: the same rule and text as a seat edit's and a spawn's).
+  `sandbox.review.select_pipeline_pair`). No member is refused for the media it takes: any unit may be
+  handed any medium, and the model-input sanitiser withholds what its member cannot take (user ruling
+  2026-11-04; main's ruling on row 6a M).
 - **When:** `graph.runtime.check_seat_topology`, in `run_research` before the preflight (a refusal
   spends nothing and is recorded, `unit.seat.refused`), writes nothing; `graph.runtime.wire_seat_files`,
   called by `wire_seats` (the one production function the run path and the oracle drivers share), writes
@@ -1874,3 +1874,8 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-30 — Row 6a M rulings (main): D1 the image rule binds the member every starting seat runs at launch
   (`seat_definitions(members=)`, `_media_problems` per seat); D2 the overseer's review cost sums its own instance's
   `cost.call` lines; D4 each spawn choice names its runtime ("<provider> <model id> on <runtime>").
+- 2026-11-30 — Row 6a M (main's ruling, superseding D1 and the first media check): no image rule at launch, spawn or
+  seat edit; any unit may be handed any medium and the sanitiser withholds what a member cannot take (user ruling
+  2026-11-04, the frozen §9.3.9 clause). `Unit.sent_media`, `Unit.missing_media` and `seats._media_problems` removed;
+  the spawn tool still shows each choice's "takes images" or "text only, no images". `seat_definitions(members=)`
+  keeps the member each seat runs for the vendor rules.

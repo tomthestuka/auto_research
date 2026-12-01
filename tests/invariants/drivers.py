@@ -151,9 +151,6 @@ SESSION_LEG = "scripted"
 #: The vendor of the coding pipeline holder's stand-in member (row K6): neither the coder's
 #: (``anthropic``, the scripted Claude client) nor the co-lead's (``openai``).
 HOLDER_VENDOR = "deepseek"
-#: Its model: the vendor's image-taking id (config/model_capabilities.yaml), as the lead and the reviewer are
-#: sent figures and the launch refuses a seat on a member that takes no images (row 6a M, main's ruling D1).
-HOLDER_MODEL = "deepseek-flash"
 LEGS = (OWN_LEG, SESSION_LEG)
 #: The runtime factory the session leg registers (``units.runtime.RUNTIMES``): :func:`session_runtime`.
 SESSION_FACTORY = "tests.invariants.drivers:session_runtime"
@@ -1262,8 +1259,7 @@ class Run:
         # seat is production's wiring (`wire_seats`).
         def handle(cls: Any, role: str, seat: int = 0) -> Any:
             vendor = HOLDER_VENDOR if self.pipeline and role == self.holder and seat == 0 else self.provider
-            config = RoleModelConfig(name="fake", provider=vendor,
-                                     model=HOLDER_MODEL if vendor == HOLDER_VENDOR else "fake")
+            config = RoleModelConfig(name="fake", provider=vendor, model="fake")
             if self.leg == SESSION_LEG and not on_own_loop(role):
                 # The member names the session leg's runtime, as a models.yaml member names its
                 # ``harness:``; the seat's driver is then production's choice (``driver_for``).
@@ -1374,8 +1370,7 @@ class Run:
         from auto_research.sandbox.review import check_author_reviewer_decorrelation
 
         def member(vendor: str, **extra: Any) -> dict[str, Any]:
-            return {"name": f"{vendor}_stand_in", "provider": vendor,
-                    "model": HOLDER_MODEL if vendor == HOLDER_VENDOR else "fake", **extra}
+            return {"name": f"{vendor}_stand_in", "provider": vendor, "model": "fake", **extra}
 
         roles = {role: {"members": [member("anthropic")]} for role in sorted(registry.REQUIRED_ROLES)}
         roles["coder"] = {"members": [member("anthropic", harness="claude-agent-sdk")]}

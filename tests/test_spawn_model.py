@@ -123,15 +123,12 @@ def test_the_spawn_tool_lists_each_choice_with_its_vendor_price_and_images(tmp_p
                  "(reviewer/rev_claude, analyst_lead/lead_gpt, analyst_worker/worker_gpt, analyst_worker/worker_sdk, "
                  "librarian_io/lib_glm), or leave model out", id="not-a-choice"),
     # Each refusal names the choices passing every check for this child (review 6a M B1).
-    pytest.param("media", "librarian_io/lib_glm does not take images, and a unit of analyst_worker is sent images; choose "
-                 "one of reviewer/rev_claude, analyst_lead/lead_gpt, analyst_worker/worker_gpt, analyst_worker/worker_sdk, "
-                 "or leave model out", id="text-only-for-a-kind-sent-images"),
     pytest.param("runtime", "analyst_worker/worker_sdk runs on claude-agent-sdk, and a child holding author_tools "
-                 "runs on auto_research; choose one of analyst_lead/lead_gpt, analyst_worker/worker_gpt, or leave "
-                 "author_tools out of its grant", id="pipeline-holder-on-an-sdk"),
+                 "runs on auto_research; choose one of analyst_lead/lead_gpt, analyst_worker/worker_gpt, "
+                 "librarian_io/lib_glm, or leave author_tools out of its grant", id="pipeline-holder-on-an-sdk"),
     pytest.param("vendor", "reviewer/rev_claude is from anthropic, and a child holding author_tools needs a vendor "
                  "apart from its coding pipeline's coder and co-lead; choose one of analyst_lead/lead_gpt, "
-                 "analyst_worker/worker_gpt, or leave author_tools out of its grant",
+                 "analyst_worker/worker_gpt, librarian_io/lib_glm, or leave author_tools out of its grant",
                  id="vendor-clash-for-a-pipeline-holder"),
 ])
 def test_a_model_the_child_cannot_run_on_is_refused_saying_what_to_choose(case, says, tmp_path, monkeypatch):
@@ -140,8 +137,8 @@ def test_a_model_the_child_cannot_run_on_is_refused_saying_what_to_choose(case, 
     _models(tmp_path, monkeypatch)
     spawner, rows = _spawner(tmp_path, monkeypatch, Grant(spawn=("analyst_worker",),
                                                           author_tools=("research_toolkit",)))
-    model = {"not-a-choice": "coder/coder", "media": "librarian_io/lib_glm",
-             "runtime": "analyst_worker/worker_sdk", "vendor": "reviewer/rev_claude"}[case]
+    model = {"not-a-choice": "coder/coder", "runtime": "analyst_worker/worker_sdk",
+             "vendor": "reviewer/rev_claude"}[case]
     grant = {"author_tools": ["research_toolkit"]} if case in ("runtime", "vendor") else None
     before = dict(spawner.run.instances)
     outcome = asyncio.run(asyncio.wait_for(spawner.spawn(
@@ -196,7 +193,24 @@ def test_a_child_named_no_model_runs_its_roles_first_member_whose_rules_alone_de
     assert outcome.is_error and "worker_sdk" in outcome.text and "worker_gpt" not in outcome.text, outcome.text
 
 
-def test_a_starting_seats_edit_names_a_member_and_a_text_only_one_is_refused(tmp_path, monkeypatch):
+def test_a_text_only_member_is_a_choice_like_any_other(tmp_path, monkeypatch):
+    """Main's ruling on row 6a M (user ruling 2026-11-04): any unit may be handed any medium and the
+    model-input sanitiser withholds what its member cannot take, so no model is refused for media: a
+    worker child on the text-only ``librarian_io/lib_glm`` passes the model's checks (the spawn tool
+    shows it "text only, no images")."""
+    from auto_research.schemas.unit import Grant
+    from auto_research.units.definitions import definition_of
+    from auto_research.units.spawn import model_problem
+
+    _models(tmp_path, monkeypatch)
+    spawner, _rows = _spawner(tmp_path, monkeypatch, Grant(spawn=("analyst_worker",)))
+    choices = spawner.model_choices()
+    (glm,) = [c for c in choices if c.name == "librarian_io/lib_glm"]
+    worker = definition_of("analyst_worker").model_copy(update={"grant": Grant(), "model": glm.name})
+    assert not glm.images and model_problem(worker, glm, choices) is None
+
+
+def test_a_starting_seats_edit_names_a_member(tmp_path, monkeypatch):
     from auto_research.agents.roles import AnalystWorkerAgent, ReviewerAgent
     from auto_research.units.definitions import definition_of
     from auto_research.units.seats import SeatError, seat_definitions
@@ -205,36 +219,28 @@ def test_a_starting_seats_edit_names_a_member_and_a_text_only_one_is_refused(tmp
     _models(tmp_path, monkeypatch, roles)
     templates = {"reviewer": definition_of("reviewer"), "analyst_worker_0": definition_of("analyst_worker")}
     classes = {"reviewer": ReviewerAgent, "analyst_worker_0": AnalystWorkerAgent}
-    seats = seat_definitions(templates, {"analyst_worker_0": {"model": "analyst_worker/worker_gpt"}}, classes=classes)
+    seats = seat_definitions(templates, {"analyst_worker_0": {"model": "analyst_worker/worker_gpt"},
+                                         "reviewer": {"model": "reviewer/rev_glm"}}, classes=classes)
     assert seats["analyst_worker_0"].model == "analyst_worker/worker_gpt"
+    assert seats["reviewer"].model == "reviewer/rev_glm"  # a text-only member: the sanitiser's to handle
     with pytest.raises(SeatError, match="seat reviewer: model: unknown member 'nobody' of model role reviewer"):
         seat_definitions(templates, {"reviewer": {"model": "reviewer/nobody"}}, classes=classes)
-    with pytest.raises(SeatError, match=r"seat reviewer: model: reviewer/rev_glm runs zai glm-5\.3, which does "
-                                        "not take images, and a unit of reviewer is sent images; name a member that takes them"):
-        seat_definitions(templates, {"reviewer": {"model": "reviewer/rev_glm"}}, classes=classes)
 
 
-def test_a_starting_seat_on_a_text_only_member_is_refused_at_launch(tmp_path, monkeypatch):
-    """Main's ruling D1 (review 6a M): one image rule at launch, spawn and seat edit. A worker seat with no
-    edit runs its role's member of its own index (``graph.runtime._seat_members``, as ``default_workers``
-    builds it); the second worker seat on a text-only member is refused at launch with the edit's text."""
+def test_each_starting_seat_runs_the_member_of_its_index(tmp_path, monkeypatch):
+    """A worker seat with no edit runs its role's member of its own index (``graph.runtime._seat_members``,
+    as ``default_workers`` builds it), the member whose vendor the seat checks read; an edit naming a
+    member runs that member."""
     from auto_research.agents.roles import AnalystWorkerAgent
     from auto_research.graph.runtime import _seat_members, _templates
-    from auto_research.units.seats import SeatError, seat_definitions
 
-    roles = {**_ROLES, "analyst_worker": [_ROLES["analyst_worker"][0],
-                                          {"name": "worker_glm", "provider": "zai", "model": "glm-5.3"}]}
-    _models(tmp_path, monkeypatch, roles)
-    one = {"analyst_worker_0": AnalystWorkerAgent}
-    seat_definitions(_templates(one), None, classes=one, members=_seat_members(_templates(one), None, {}))
-    two = {**one, "analyst_worker_1": AnalystWorkerAgent}
+    _models(tmp_path, monkeypatch)
+    two = {"analyst_worker_0": AnalystWorkerAgent, "analyst_worker_1": AnalystWorkerAgent}
     members = _seat_members(_templates(two), None, {})
     assert {name: m.name for name, m in members.items()} == {"analyst_worker_0": "worker_gpt",
-                                                              "analyst_worker_1": "worker_glm"}
-    with pytest.raises(SeatError, match=r"^seat analyst_worker_1: model: analyst_worker runs zai glm-5\.3, which "
-                                        "does not take images, and a unit of analyst_worker is sent images; name a "
-                                        "member that takes them$"):
-        seat_definitions(_templates(two), None, classes=two, members=members)
+                                                              "analyst_worker_1": "worker_sdk"}
+    edited = _seat_members(_templates(two), {"analyst_worker_1": {"model": "librarian_io/lib_glm"}}, {})
+    assert edited["analyst_worker_1"].name == "lib_glm"
 
 
 # ── slow: production's run_research ───────────────────────────────────────────────────────────

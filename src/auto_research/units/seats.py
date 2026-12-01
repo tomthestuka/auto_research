@@ -72,10 +72,9 @@ def seat_definitions(
     :class:`SeatError` naming the seat and the field for an unknown seat or field, an edited ``name``
     (a seat instantiates its definition) or a value that does not validate or resolve, and for what
     the launch checks of the templates refuse (:func:`_launch_problems`); ``classes``: each seat's
-    role class, whose ``report_problem`` refuses a report it cannot file and whose ``sent_media`` the
-    seat's member must take; ``members``: the model member each seat runs (``graph.runtime._seat_members``;
-    default its model's first, ``models.resolve``), checked against the media its kind is sent (row 6a M)
-    and, for a seat holding a coding pipeline grant, against the vendor rules."""
+    role class, whose ``report_problem`` refuses a report it cannot file; ``members``: the model member
+    each seat runs (``graph.runtime._seat_members``; default its model's first, ``models.resolve``),
+    whose vendor a seat holding a coding pipeline grant is checked against."""
     edits = edits or {}
     unknown = sorted(set(edits) - set(templates))
     if unknown:
@@ -106,19 +105,6 @@ def seat_definitions(
     return seats
 
 
-def _media_problems(definition: UnitDefinition, cls: Any, member: Any) -> list[str]:
-    """The member a seat runs (row 6a M: one rule at launch, spawn and seat edit) takes the media its kind
-    is sent (``Unit.sent_media``, CLAUDE.md §6)."""
-    if cls is None or not hasattr(cls, "missing_media") or not isinstance(getattr(member, "model", None), str):
-        return []  # no kind (a duck-typed seat) or no model id (a stand-in's config) to judge
-    missing = cls.missing_media(member)
-    if not missing:
-        return []
-    wanted = " and ".join(missing)
-    return [f"model: {definition.model} runs {member.provider} {member.model}, which does not take {wanted}, "
-            f"and a unit of {definition.name} is sent {wanted}; name a member that takes them"]
-
-
 def _launch_problems(seats: Mapping[str, UnitDefinition], classes: Mapping[str, Any],
                      members: Mapping[str, Any]) -> None:
     """The launch's checks of the templates, run over the seats (a seat's edit must pass what its
@@ -126,8 +112,7 @@ def _launch_problems(seats: Mapping[str, UnitDefinition], classes: Mapping[str, 
     ``toolkit_grants``'s per-unit check; every declared toolkit's checkout is that item's), the reach
     checks (``units.reach``), the runtimes the seats' model roles name
     (``sandbox.coder.harness.check_unit_runtimes``), a report each seat's role class files
-    (``report_problem``), the media each seat's kind is sent taken by the member it runs
-    (``_media_problems``; ``members``), and for each seat holding a coding pipeline grant (any seat, row K6): when
+    (``report_problem``), and for each seat holding a coding pipeline grant (any seat, row K6): when
     the run has executing seats, a target one of them runs (a tool it commits serves the units on its
     toolkit), and a (coder, co-lead) pair passing the three vendor rules against the seat's own
     member (``sandbox.review.select_pipeline_pair``; ``members``). Raises :class:`SeatError`."""
@@ -144,7 +129,6 @@ def _launch_problems(seats: Mapping[str, UnitDefinition], classes: Mapping[str, 
         if cls is not None and (problem := cls.report_problem(definition)):
             problems.append(f"seat {instance}: report: {problem}")
         member = members.get(instance) or resolve(definition.model).handles[0].config
-        problems += [f"seat {instance}: {problem}" for problem in _media_problems(definition, cls, member)]
         if definition.execution:
             try:
                 unit_toolkit(definition)
