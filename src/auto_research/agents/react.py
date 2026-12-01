@@ -435,16 +435,16 @@ def _grant_properties(children: Sequence[str], author_tools: Sequence[str] = ())
             "type": "array",
             "items": {"type": "string", "enum": list(author_tools)},
             "description": ("Toolkits the child may author tools into, from yours: each one the child, a "
-                            "definition in its spawn list or one of its children runs, so a unit can call "
+                            "definition its grant lists or one of its children runs, so a unit can call "
                             "the tools it adds."),
         }
     grant["max_agents"] = {
         "type": "integer", "minimum": 1,
-        "description": "A lower cap on the run's unit count for spawns in the child's subtree.",
+        "description": "A lower cap on the run's unit count for units started in the child's subtree.",
     }
     grant["max_depth"] = {
         "type": "integer", "minimum": 1,
-        "description": "A lower cap on the generation (starting units: 0) a spawn in its subtree reaches.",
+        "description": "A lower cap on the generation (starting units: 0) a unit started in its subtree reaches.",
     }
     return grant
 
@@ -528,13 +528,13 @@ def rebrief_tool_def(max_briefs: int) -> dict:
         "description": (
             "Hand one of your child units its next brief, once it has reported on the brief it holds. It "
             "works on in its own conversation, from what it did before, and its report arrives in your inbox "
-            f"as a spawn's does. Each child takes up to {max_briefs} briefs from you, its spawn's brief "
+            f"as its first one did. Each child takes up to {max_briefs} briefs from you, its first brief "
             "included; list_peers shows your children and their states."
         ),
         "input_schema": {
             "type": "object",
             "properties": {
-                "child": {"type": "string", "description": "The child's name, as spawn returned it."},
+                "child": {"type": "string", "description": "The child's name, as list_peers names it."},
                 "brief": {
                     "type": "string",
                     "description": (
@@ -564,7 +564,7 @@ def regrant_tool_def(children: Sequence[str], author_tools: Sequence[str] = ()) 
         "input_schema": {
             "type": "object",
             "properties": {
-                "child": {"type": "string", "description": "The child's address, as spawn returned it."},
+                "child": {"type": "string", "description": "The child's name, as list_peers names it."},
                 "grant": {
                     "type": "object",
                     "properties": _grant_properties(children, author_tools),
@@ -649,7 +649,7 @@ def view_receipt_tool_def() -> dict:
             "properties": {
                 "handle": {
                     "type": "string",
-                    "description": "The receipt handle, e.g. 'analyst_worker_0:f3'.",
+                    "description": "The receipt handle, e.g. 'spectral_fit:f3'.",
                 },
                 "offset": {
                     "type": "integer",
@@ -4641,11 +4641,17 @@ class ReadOnlyToolProvider:
                          if str(r) in toolkit_roots else str(r) for r in self.roots)
 
     def tool_definitions(self) -> list[dict]:
+        from auto_research.agents.paper_tools import READ_PAPER_TOOL
+
         roots_text = self._roots_text()
+        extras = [definition for definition, _ in getattr(self, "extra_tools", ())]
+        # read_file names the PDF reader the turn declares, none when it declares neither.
+        pdf = ("open_paper" if self.include_text_search and self.include_open_paper
+               else READ_PAPER_TOOL if any(d.get("name") == READ_PAPER_TOOL for d in extras) else None)
         definitions = [
             read_file_tool_def(
-                f"Give an absolute path inside one of the permitted roots: {roots_text}. Text only; "
-                "read a local PDF with open_paper instead.",
+                f"Give an absolute path inside one of the permitted roots: {roots_text}. Text only"
+                + (f"; read a local PDF with {pdf} instead." if pdf else "."),
                 path_hint="Absolute path to the file, inside a permitted root.",
             ),
             {
@@ -4725,7 +4731,6 @@ class ReadOnlyToolProvider:
         # shrinks mid-conversation is the "Tool reference not found" run-killer (2026-07-29).
         # The report tools (write_report and edit_report with a report workspace, turn_end with a
         # turn_end_validator) are the guard's report tool set (`guard.report.compose`), B1.
-        extras = [definition for definition, _ in getattr(self, "extra_tools", ())]
         # The coding pipeline's tools first (they sit before the report tools), then the others.
         definitions.extend(d for d in extras if d.get("name") in CODING_PIPELINE_NAMES)
         definitions.extend(d for d in extras if d.get("name") not in CODING_PIPELINE_NAMES)

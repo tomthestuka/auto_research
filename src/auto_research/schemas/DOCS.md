@@ -530,3 +530,4 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-12-01 — Step 6a row X: `reviewer_only()` launched from code and tested end to end (no schema change).
 - 2026-12-01 — Row 6a D (docs): the lead/worker wording replaced by the holder and the analyst's parent (`AnalystToolRequest`, `ToolSpec`, `FigureCitation`'s child source); the stale `AnalystReport.status` line (`ok`/`needs_human`) removed; `AnalysisTask`, `ToolCallReview` documented as exported without a production caller; `topology.py` is the launch's input.
 - 2026-12-01 — Row 6a D2: `FigureCitation.source`'s description (model-read) names `'self'` and a child's name (its `[<child>:index]` label), no longer `analyst_worker_0` and the analyst lead.
+- 2026-12-01 — Row 6a P: `UnitDefinition.source`'s description gives `spectral_fit` as the instance-name example, no longer `analyst_worker_0`.

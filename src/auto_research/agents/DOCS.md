@@ -82,7 +82,8 @@ reads **by line range** (`offset`/`limit`, default `_DEFAULT_LINE_LIMIT`=1000 li
 cut) via `execute_read_file` / `_read_lines`, returning
 `cat -n`-numbered lines; when the file is longer than the window the output ends with a note naming
 the next `offset`, so a reader can page through long toolkit source instead of reading blind (F8) —
-truncation is signalled, never silent. It is text-only (local PDFs go through `open_paper`). Also an
+truncation is signalled, never silent. It is text-only; its description names the turn's PDF reader
+(`open_paper` when declared, else an extra `read_paper`, else none). Also an
 optional **knowledge-base toolset** — `text_search` (returns candidate paper
 paths) **and `open_paper`** (attaches a chosen local PDF as a document, capped at
 `_OPEN_PAPER_CAP`=6 distinct papers, recording `opened_paths`). It applies **no size limit of its
@@ -582,7 +583,8 @@ Role wrappers:
   human's `reply` (a nudge) and every file the human sent so far (`files`, `input:` receipts). It writes
   its report with `edit_report` (surface `REVIEWER_REPORT_FIELDS` over `ReviewerReport`, description
   `REVIEWER_EDIT_DESCRIPTION`), reads papers with the shared `paper_tools.PaperReader` under source
-  `rev`, hands work to its children inside the turn (`spawn`, `rebrief`, `wait_for_reply`, `ask`), and
+  `rev`, hands work to its children inside the turn (`spawn`, `rebrief`, `wait_for_reply`, `ask`; its
+  `your_turn` names only the channel tools it holds, `units.spawn.held_channel`), and
   `turn_end` runs the `reviewer_report` class's jobs and, with `render` (a `ReviewerRender`), compiles
   the report. Its scope (`admitted_receipts`, kept before the loop): its own `rev:` receipts, the
   request, the human's files, and what its children's reports cite (`Unit.citable`). Records
@@ -1091,3 +1093,4 @@ Rulings in force (detail in the body where it states current behaviour):
   figures attach once per session (main's (b)).
 - 2026-12-01 — Row 6a D2: the status monitor's `brief_history` descriptions (`max_lvl`, `event_prefix`, `actor`) name spawns and turns, `analyst.brief.tool_result` and the `analyst.`/`spawn.`/`route.` prefixes, and a unit's instance name, no longer graph nodes, `analyst_lead.drive_authoring.*` and `analyst_worker_<n>`.
 - 2026-12-01 — Row 6a D2 review: the spawn and regrant tools' `author_tools` description states the target rule (a toolkit the child, a definition in its spawn list or one of its children runs); `event_prefix` names `reviewer.`, `spawn.` as the briefs and reports, `unit.spawn` as a unit's start and `route.` as the line opening each of the root's turns.
+- 2026-12-01 — Row 6a P (model-read texts): the root's `your_turn` (`_route_instruction`, now taking `channel`) names `rebrief` and `spawn` only when held (`held_channel`), the child-units sentence only with either; `read_file`'s description names the PDF reader the turn declares (`open_paper`, else `read_paper`, else none); `rebrief`'s description and `rebrief`/`regrant`'s `child` name no `spawn` ("as its first one did", "as list_peers names it"), nor do a grant's nested `author_tools`, `max_agents` and `max_depth` descriptions (review 6a P F1: "a definition its grant lists", "units started in"); example handles `spectral_fit:…` (`view_receipt`, the job brief's `start_from`), no longer `analyst_worker_0`; `tests/fixtures/report_tool_definitions.json` regenerated (every role's `tools_sha256`).

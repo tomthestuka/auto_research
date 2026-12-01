@@ -175,7 +175,7 @@ JOB_BLOCKS: tuple[Block, ...] = (
     Block("start_from", "start_from", "jsonl",
           "optional: what the receiver opens first, a receipt as {\"handle\": ...} or a store record as "
           "the catalog query lists it ({\"store\", \"bucket\", \"key\", \"version_id\"})",
-          JobInput, '{"handle": "analyst_worker_0:r12"}'),
+          JobInput, '{"handle": "spectral_fit:r12"}'),
 )
 #: The answer to a job (``AnswerReport``, row RC2), filed by the asked unit in a turn of its own.
 ANSWER_BLOCKS: tuple[Block, ...] = (

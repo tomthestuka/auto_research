@@ -7,7 +7,7 @@ import functools
 import hashlib
 import json
 from dataclasses import dataclass, field
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
@@ -569,6 +569,7 @@ class ReviewerAgent(Unit):
         Returns the filed report."""
         from auto_research.provenance import ScopedLookup
         from auto_research.provenance.bindings import escape_reserved
+        from auto_research.units.spawn import held_channel
 
         if self.tools is None or self.receipts is None or self.report_dir is None:
             raise RuntimeError(
@@ -585,7 +586,8 @@ class ReviewerAgent(Unit):
         payload: dict[str, Any] = {
             "request": request.model_dump(mode="json"),
             "request_receipt": request_handle,
-            "your_turn": _route_instruction(first=reply is None, human_attended=human_attended),
+            "your_turn": _route_instruction(first=reply is None, human_attended=human_attended,
+                                            channel=held_channel(self)),
         }
         if brief:
             payload["brief"] = escape_reserved(brief)
@@ -780,16 +782,22 @@ def _request_receipt(store: Any, request: ResearchRequest) -> str:
     return store.mint_input(text, kind="human", produced_by="research_request").handle
 
 
-def _route_instruction(*, first: bool, human_attended: bool) -> str:
-    """The root reviewer's task for a route turn (``ReviewerAgent.route_turn``)."""
+def _route_instruction(*, first: bool, human_attended: bool, channel: Iterable[str]) -> str:
+    """The root reviewer's task for a route turn (``ReviewerAgent.route_turn``), naming only the channel
+    tools it holds (``channel``, ``units.spawn.held_channel``: ``rebrief`` with children or a spawn list,
+    ``spawn`` with a spawn list; user ruling 2026-11-30)."""
     start = ("A new research request. Scope it and plan the work." if first else
              "The human replied to your report (human_reply). Discuss it with them where useful.")
     human = ("Your report is sent to the human as a document, and their reply starts your next turn."
              if human_attended else
              "No human attends this run: your report is published and the run ends.")
+    held = set(channel)
+    uses = ["list_peers names them"] + [text for tool, text in (
+        ("rebrief", "rebrief hands one its next brief"), ("spawn", "spawn starts a new one")) if tool in held]
+    team = (f" Your child units do the work: {', '.join(uses)}, and their reports arrive in your inbox "
+            "(wait_for_reply waits for them)." if held & {"rebrief", "spawn"} else "")
     return (
-        f"{start} Your child units do the work: list_peers names them, rebrief hands one its next brief, "
-        "spawn starts a new one, and their reports arrive in your inbox (wait_for_reply waits for them). "
+        f"{start}{team} "
         "When the work answers the request, or an honest limitation stands, write the report to the "
         "human with write_report and edit_report: title, abstract, sections, key_findings, figures and "
         f"tables (turn_end typesets it and names anything it cannot typeset). {human} Then call turn_end."

@@ -348,7 +348,7 @@ class SpawnRight:
         briefs handed and state."""
         mine = self.mine()
         if not mine:
-            return "Your child units: none yet; spawn starts one."
+            return "Your child units: none yet" + ("; spawn starts one." if self.children else ".")
         states = {"starting": "starting", "idle": "waiting for its first brief from you",
                   "working": "working on your brief",
                   "filed": "filed its report (in your inbox)",
@@ -965,6 +965,13 @@ class Spawner:
             held.update(dict.fromkeys(data.get("withdrawn") or (), str(data.get("parent"))))
         self._restored_withdrawn = restored
 
+    def _spawns(self, instance: str) -> bool:
+        """Whether ``instance`` may call ``spawn`` now: its grant lists a definition to spawn and its parent
+        has not withdrawn it, so a refusal names ``spawn`` only to a unit that can use it."""
+        unit = self.units.get(instance)
+        return ("spawn" in channel_tools(getattr(unit, "definition", None))
+                and "spawn" not in (getattr(unit, "withdrawn", None) or {}))
+
     def _not_withdrawn(self, instance: str, tool: str) -> None:
         """Raise :class:`SpawnRefused` (rule ``grant``) when ``instance``'s parent withdrew ``tool``; never for
         ``regrant`` or ``rebrief`` while ``instance`` has children (row 6a X: they follow having children)."""
@@ -1098,15 +1105,17 @@ class Spawner:
                 raise SpawnRefused("child", f"{child or '(no child)'} is not a child unit of {parent}; a unit "
                                             "re-briefs only its own children")
             if held.unit is None or held.status == "stopped" or held.task is None or held.task.done():
-                raise SpawnRefused("child", f"{child} has ended ({held.status}); spawn a new unit for this work")
+                raise SpawnRefused("child", f"{child} has ended ({held.status})"
+                                            + ("; spawn a new unit for this work" if self._spawns(parent) else ""))
             if held.status in ("starting", "working"):
                 raise SpawnRefused("unpaired", f"{child} is still working on its brief {held.key}; its report "
                                                "arrives in your inbox, and wait_for_reply waits for it, then call "
                                                "rebrief again")
             if held.briefs >= self.run.max_briefs:
                 raise SpawnRefused("max_briefs", f"{child} has had its {held.briefs} briefs from you, the run's "
-                                                 f"cap per child of {self.run.max_briefs}; spawn a new unit for "
-                                                 "further work")
+                                                 f"cap per child of {self.run.max_briefs}"
+                                                 + ("; spawn a new unit for further work" if self._spawns(parent)
+                                                    else ""))
         except SpawnRefused as exc:
             alert = await self._alert(parent, "rebrief", exc)
             await self._record(REBRIEF_REFUSED, level=2, actor=parent,

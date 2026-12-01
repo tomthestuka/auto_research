@@ -119,11 +119,11 @@ and `wait_for_reply` holds until it does. Then do the work and write your report
 
 The conventions above say how to write each number. For your report:
 
-- A value the analysts' tools returned is written as its reference, `{{analyst_worker_0:r15#/fit/slope}}`;
+- A value the analysts' tools returned is written as its reference, `{{spectral_fit:r15#/fit/slope}}`;
   the runtime puts the value in the sentence. A paper's value is attributed with its place.
 - A brief to a child prescribes (a band, a grid, starting values) and supports no claim. When the
   next step builds on a result, name the result by its handle ("rerun the scan with the bounds in
-  {{analyst_worker_0:r15}}"); the analyst that made it passes it to its tools by reference, so the
+  {{spectral_fit:r15}}"); the analyst that made it passes it to its tools by reference, so the
   value arrives exactly as produced.
 - The request has a receipt (its handle is in your task data, `input:hN`); a number restated from
   it is quoted from it, `{{input:hN "exact text"}}`, and shows as a choice.
