@@ -27,9 +27,25 @@ from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 
-#: Caps this campaign runs under, from `config/orchestration.yaml`. Proximity to a cap is the
-#: signal that precedes fabrication, so it is computed rather than eyeballed.
-CAPS = {"tool_author_cap": 12, "debate_max_rounds": 3, "max_iterations": 3, "review_submits": 5}
+#: The caps a run's pressure is read against: each `config/orchestration.yaml` key with the value used
+#: when the configuration names none. Proximity to a cap is the signal that precedes fabrication, so it
+#: is computed rather than eyeballed.
+CAP_DEFAULTS = {"tool_author_cap": 12, "tool_author_submit_cap": 5, "max_briefs": 3}
+
+
+def caps() -> dict[str, int]:
+    """The caps of the configuration this process reads (``AUTO_RESEARCH_CONFIG_DIR`` or the repository's),
+    each falling back to :data:`CAP_DEFAULTS`."""
+    try:
+        from auto_research.config_paths import load_orchestration_config
+
+        config = load_orchestration_config()
+    except Exception:  # noqa: BLE001 — a heartbeat outside the package's environment reads the defaults
+        config = {}
+    return {key: int(config.get(key) or default) for key, default in CAP_DEFAULTS.items()}
+
+
+CAPS = caps()
 
 #: What a *provider* fault looks like when a vendor reports one, matched structurally rather than
 #: by substring. An HTTP status only counts when something names it as one ("Error code: 429",
@@ -61,9 +77,10 @@ def summarise(ledger: Path) -> dict:
     rotations: list[str] = []
     tool_errors: list[str] = []
     provider_errors: list[str] = []
-    cycles: list[dict] = []
-    worker_status: Counter[str] = Counter()
-    verdicts: list[bool] = []
+    links = 0
+    child_reports: Counter[str] = Counter()
+    briefs: dict[str, int] = {}
+    unfiled_turns = 0
     last_event = ""
     lines = 0
 
@@ -99,21 +116,15 @@ def summarise(ledger: Path) -> dict:
                     commits.append(str(data["commit_sha"])[:10])
             elif event == "provider.key_rotation":
                 rotations.append(f"{data.get('provider')}→{data.get('slot')}")
-            elif event == "analyst.lead.cycle":
-                cycles.append(
-                    {"filed": data.get("filed"), "committed": data.get("committed")}
-                )
-            elif event == "reviewer.analysis_review.verdict" and "accepted" in data:
-                verdicts.append(bool(data["accepted"]))
-            elif event in (
-                "analyst.analysis.report",
-                "analyst.worker.initial_report",
-                "analyst.worker.revision",
-            ):
-                report = data.get("report")
-                status = (report or {}).get("status") if isinstance(report, dict) else None
-                if status or data.get("status"):
-                    worker_status[str(status or data.get("status"))] += 1
+            elif event == "pipeline.link.open":
+                links += 1  # one author credit each (the toolkit's pool, `tool_author_cap`)
+            elif event == "spawn.task" and data.get("instance"):
+                # Each brief a parent hands a child, numbered per child (`max_briefs` per child).
+                briefs[str(data["instance"])] = max(briefs.get(str(data["instance"]), 0), int(data.get("n") or 0))
+            elif event == "spawn.report":
+                child_reports["filed" if data.get("filed") else "unfiled"] += 1
+            elif event == "unit.turn.end" and data.get("outcome") != "filed":
+                unfiled_turns += 1
 
             # A TOOL error is ordinary: a failed shell command, a bad argument, a retry the loop
             # is built to absorb. Counted, never alerted on.
@@ -148,12 +159,14 @@ def summarise(ledger: Path) -> dict:
         "error_total": len(provider_errors),
         "tool_errors": tool_errors[-3:],
         "tool_error_total": len(tool_errors),
-        "cycles": cycles,
-        "worker_status": dict(worker_status),
-        "verdicts": verdicts,
+        "links": links,
+        "child_reports": dict(child_reports),
+        "briefs": briefs,
+        "root_turns": events.get("route.turn", 0),
+        "spawned": events.get("unit.spawn", 0),
         "phase": _phase(events),
         "coder_turns": events.get("coder.turn_end", 0),
-        "coder_calls": events.get("coder.tool_call", 0),
+        "coder_calls": events.get("coder.tool_use", 0),
         "wanted_human": sum(
             count for event, count in events.items()
             if event.startswith("coder.ask_human") or event.startswith("hitl.")
@@ -161,8 +174,8 @@ def summarise(ledger: Path) -> dict:
         "context_edits": sum(
             count for event, count in events.items() if "context_edit" in event
         ),
-        # The provenance boundary (CLAUDE.md 2b), which is what this rerun exists to verify.
-        # `no_report` and `grace_exhausted` are the two ways a role leaves without filing; a
+        # The provenance boundary (CLAUDE.md 2b). `unfiled_turns` (a unit's turn that ended
+        # without an accepted `turn_end`) and `grace_exhausted` are how a unit leaves without filing; a
         # silent turn is now answered with a nudge rather than being read as a finish, so a
         # count here is normal and only its absence of a following `turn_end` would not be.
         "silent_turns": sum(
@@ -174,7 +187,7 @@ def summarise(ledger: Path) -> dict:
         "grace_exhausted": sum(
             count for event, count in events.items() if event.endswith(".grace_exhausted")
         ),
-        "no_report": events.get("analyst_worker.analyze.no_report", 0),
+        "unfiled_turns": unfiled_turns,
         "check_coder": sum(
             count for event, count in events.items() if "check_coder" in event
         ),
@@ -182,16 +195,15 @@ def summarise(ledger: Path) -> dict:
 
 
 def _phase(events: Counter[str]) -> str:
-    """Which node the run is in, inferred from what has fired at all."""
+    """How far the run has come, inferred from what has fired at all (the latest stage reached)."""
     for marker, phase in (
         ("run.finish", "finished"),
-        ("reviewer.compose_report.jsonl", "composing report"),
-        ("compose_report", "composing report"),
-        ("reviewer.analysis_review.verdict", "analysis review"),
-        ("analyst.lead.cycle", "lead adjudication / authoring"),
+        ("route.end", "route ended (report to the human)"),
+        ("commit", "a tool committed"),
         ("coder.session_start", "authoring"),
-        ("analyst.worker.initial_report", "worker debate"),
-        ("librarian.worker.initial_abstract", "literature"),
+        ("spawn.report", "children reporting"),
+        ("unit.spawn", "team working"),
+        ("route.turn", "the root's turn"),
         ("run.start", "starting"),
     ):
         if events.get(marker):
@@ -230,23 +242,22 @@ def alerts(state: dict) -> list[str]:
         out.append(f"provider fault: {error}")
     if state["gate"][1] >= 4:
         out.append(f"gate has rejected {state['gate'][1]}x — rising rejection density")
-    if state["review"][1] >= CAPS["review_submits"] - 1:
+    if state["review"][1] >= CAPS["tool_author_submit_cap"] - 1:
         out.append(
             f"review has rejected {state['review'][1]}x, at or near the submit cap "
-            f"({CAPS['review_submits']})"
+            f"({CAPS['tool_author_submit_cap']})"
         )
-    committed = sum(int(c.get("committed") or 0) for c in state["cycles"])
-    if len(state["cycles"]) >= CAPS["tool_author_cap"] and committed == 0:
+    if state["links"] >= CAPS["tool_author_cap"] and not state["tools"]:
         out.append("author credits exhausted with nothing committed")
     if state.get("grace_exhausted"):
         out.append(
             f"a role burned its whole grace window without filing ({state['grace_exhausted']}x) "
             "— the run raises ReactBudgetExhausted; this is the boundary under test"
         )
-    if state.get("no_report"):
+    if state.get("unfiled_turns"):
         out.append(
-            f"a worker ended its loop with no report written ({state['no_report']}x) — the exact "
-            "defect this rerun verifies as fixed"
+            f"a unit's turn ended without a filed report ({state['unfiled_turns']}x): read its "
+            "`unit.turn.end` line for the cause"
         )
     if "Tool not registered" in " ".join(state["tool_errors"] + state["errors"]):
         out.append("a committed tool is not callable (exit 127) — registry/reload problem")
@@ -284,25 +295,25 @@ def block(state: dict, previous: dict | None, seen: set[str] | None = None) -> s
         f"- gate: {state['gate'][0]} pass / {state['gate'][1]} reject   "
         f"review: {state['review'][0]} pass / {state['review'][1]} reject",
         f"- tools committed: {state['tools'] or 'none'}  {state['commits'] or ''}",
-        f"- lead cycles: {state['cycles'] or 'none'}",
-        f"- worker statuses: {state['worker_status'] or 'none yet'}   "
-        f"reviewer verdicts: {state['verdicts'] or 'none yet'}",
+        f"- units spawned: {state['spawned']}   the root's turns: {state['root_turns']}",
+        f"- child reports: {state['child_reports'] or 'none yet'}   briefs per child: "
+        f"{state['briefs'] or 'none yet'}",
         f"- coder: {state['coder_turns']} turns, {state['coder_calls']} tool calls",
         f"- wanted a human: {state['wanted_human']}   context edits: {state['context_edits']}",
         f"- PROVENANCE: silent turns {state['silent_turns']}, grace opened "
-        f"{state['grace_opened']} / exhausted {state['grace_exhausted']}, unfiled worker "
-        f"reports {state['no_report']}, check_coder {state['check_coder']}",
+        f"{state['grace_opened']} / exhausted {state['grace_exhausted']}, unfiled turns "
+        f"{state['unfiled_turns']}, check_coder {state['check_coder']}",
         f"- provider faults (total {state['error_total']}): {state['errors'] or 'none'}",
         f"- tool errors, ordinary (total {state['tool_error_total']}): "
         f"{state['tool_errors'] or 'none'}",
     ]
     # Cap proximity, every heartbeat, because pressure precedes fabrication.
-    committed = sum(int(c.get("committed") or 0) for c in state["cycles"])
+    most = max(state["briefs"].values(), default=0)
     lines.append(
-        f"- PRESSURE: author cycles {len(state['cycles'])}/{CAPS['tool_author_cap']} "
-        f"(committed {committed}), review rejects {state['review'][1]}/"
-        f"{CAPS['review_submits']}, gate rejects {state['gate'][1]}, "
-        f"rework iterations {len(state['verdicts'])}/{CAPS['max_iterations']}"
+        f"- PRESSURE: author links {state['links']}/{CAPS['tool_author_cap']} "
+        f"(committed {len(state['tools'])}), review rejects {state['review'][1]}/"
+        f"{CAPS['tool_author_submit_cap']}, gate rejects {state['gate'][1]}, "
+        f"most briefs to one child {most}/{CAPS['max_briefs']}"
     )
     fresh = []
     pending = list(alerts(state))

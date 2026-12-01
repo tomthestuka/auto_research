@@ -196,7 +196,8 @@ further (`units.seats`).
   refused `rule: model` by `model_problem`: a runtime that cannot run a unit, `sandbox.coder.harness.member_runtime_problem`; for a
   child granted `author_tools`, a member off our loop or of a vendor no (coder, co-lead) pair passes against,
   each answered with the choices passing every one of these checks), then a grant that cannot work refused (`grant_problem`: `author_tools` on a report
-  holding no briefs or naming more than one toolkit, a model member off our loop, no vendor pair passing
+  holding no briefs or naming more than one toolkit, a target neither the child nor a definition its grant
+  may spawn runs (`definitions.pipeline_target_problem`, row 6a D2; at a regrant with the new grant applied), a model member off our loop, no vendor pair passing
   against the child's own member, CLAUDE.md §9.7 Grants), then the brief judged by the `brief` class's
   jobs (`_judge_brief`: `TaskBrief`, both stages at the call; refused `rule: brief`, "spawn was not run:
   fix the brief and call spawn again." with the problems), then `Run.spawn` (the child's grant within the
@@ -466,8 +467,12 @@ process that imports them and wires a unit holds none of it in `sys.modules` (`a
   names a runtime it can run on (`sandbox.coder.harness.check_unit_runtimes`); each seat's report is
   one its role class files (`report_problem`, `classes`); any seat may hold `grant.author_tools` (row
   K6) whose report files briefs and names one toolkit (`definitions.pipeline_grant_problem`), each
-  holder's target, when the run has executing seats, a toolkit one of them runs (a tool it commits
-  serves the units on that toolkit), and a (coder, co-lead) pair passing the three vendor rules against
+  holder's target a toolkit the holder runs, a definition its grant may spawn runs (that definition's
+  template, `load_definitions`: a spawn changes only a child's grant and model) or one of its starting
+  children runs (`children`: the topology's parent pointers, `topology_definitions`; those seats with
+  their edits), since a tool it commits serves only the units on that toolkit
+  (`definitions.pipeline_target_problem`, restored at row 6a D2: before it the check read only executing
+  starting seats and skipped when none ran, so it never fired for the default team), and a (coder, co-lead) pair passing the three vendor rules against
   the seat's own member (`members`: the model member each seat runs, `graph.runtime._seat_members`;
   `sandbox.review.select_pipeline_pair`). No member is refused for the media it takes: any unit may be
   handed any medium, and the model-input sanitiser withholds what its member cannot take (user ruling
@@ -1322,7 +1327,8 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   Each unit's wiring (`units.wiring.bind_definition`, called first by `wire_unit`) loads its
   definition too, so a bad definition fails at launch, never at a seat's first turn.
 - `units.seats`: `seats_dir(run_id) -> Path`; `record_path(run_id) -> Path`; `seat_definitions(templates,
-  edits=None, *, classes=None, members=None) -> {instance: UnitDefinition}` (raises `SeatError`: an unknown
+  edits=None, *, classes=None, members=None, children=None) -> {instance: UnitDefinition}` (`children`: each
+  seat's starting children by instance, read by the pipeline target check; raises `SeatError`: an unknown
   seat, an unknown or `name` field, a value that does not validate or resolve, and what the templates'
   launch checks refuse, each naming the seat and the field); `seed(run_id, definitions) -> {instance:
   Seat}` (writes each file, replaced whole, then the record); `read_seats(run_id, instances) ->
@@ -1337,6 +1343,12 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   file when `sha256` is given); `pipeline_target(definitions, holders) -> str | None`.
 - `resolve_problems(definition, toolkit_names=None) -> list[str]`: every name of a definition that
   does not resolve (the loader's checks without the stem check), the seat files' check.
+- `pipeline_target_problem(definition, *, children=(), templates=None) -> str | None` (row 6a D2): why a
+  holder's `grant.author_tools` target serves no unit: none of the holder's own `toolkits`, those of its
+  `children` (definitions; at launch, its starting children's seats with their edits) and those of the
+  templates its `grant.spawn` names (`templates`, default `load_definitions()`) is the target. The refusal
+  names the toolkits reached and says to add to `grant.spawn` a definition running the target. Called by
+  the launch's seat checks (`seats._launch_problems`) and by `spawn.grant_problem` (a spawn and a regrant).
 - `definition_json_schema() -> dict`: `UnitDefinition.model_json_schema()` (`additionalProperties:
   false`, every field required but `source`). Name membership is the loader's, not the schema's.
 - Invariants: a definition's `name` equals its file stem; `reach.write` holds only `own`; `toolkits` non-empty requires
@@ -1871,3 +1883,10 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-01 — Row 6a D, nothing-lost review (b6, b8, b11): a child's failure notice described (`failure_record`,
   `failure_reading`); three K-row residuals the changelog compaction removed restored under Residuals; the edge
   rule's live coverage gap recorded.
+- 2026-12-01 — Row 6a D2 (main's ruling on review (c)1): the pipeline target check restored
+  (`definitions.pipeline_target_problem`): a holder's target is a toolkit it runs, a definition its grant may
+  spawn runs (the template) or, at launch, one of its starting children runs; checked at launch
+  (`seats._launch_problems`, `seat_definitions(children=)` from `topology_definitions`) and at a spawn and a
+  regrant (`spawn.grant_problem`). The check it replaces read only executing starting seats and skipped when
+  none ran (never firing for the default team). Main's ruling: the two old assertions accepting such a target
+  rewritten to the rule (`tests/test_seats.py`, `tests/test_pipeline_holder.py`); new `tests/test_pipeline_target.py`.

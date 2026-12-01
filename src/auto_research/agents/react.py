@@ -4033,8 +4033,8 @@ class MonitorToolProvider:
                             "type": "integer",
                             "description": (
                                 "Keep events at this level or MORE important (1-10). 4 is the "
-                                "significant-events line: node starts, verdicts, gate results, "
-                                "commits, human questions."
+                                "significant-events line: spawns, turn starts, verdicts, gate "
+                                "results, commits, human questions."
                             ),
                         },
                         "min_seq": {
@@ -4050,16 +4050,18 @@ class MonitorToolProvider:
                             "items": {"type": "string"},
                             "description": (
                                 "Keep events whose dotted name starts with any of these — event "
-                                "names are hierarchical (`analyst_lead.drive_authoring."
-                                "tool_result`), so a prefix selects one role's whole activity."
+                                "names are hierarchical (`analyst.brief.tool_result`), so a prefix "
+                                "selects one kind of activity: `analyst.` every analyst's, "
+                                "`spawn.` the spawns, `route.` the root's turns."
                             ),
                         },
                         "actor": {
                             "type": "string",
                             "description": (
-                                "Keep one actor's events. Actors are indexed "
-                                "(`analyst_worker_0`, `analyst_worker_1`), so this separates two "
-                                "workers a team filter would merge."
+                                "Keep one unit's events, by its instance name (a spawned unit's is "
+                                "the name its parent gave it, on its `unit.spawn` line), so this "
+                                "separates units of one definition that a prefix or team filter "
+                                "would merge."
                             ),
                         },
                         "team": {

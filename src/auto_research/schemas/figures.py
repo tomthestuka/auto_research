@@ -35,8 +35,8 @@ class FigureCitation(MessageModel):
 
     The handle an authoring agent emits in ``edit_report`` to *place* a figure into its
     report. ``source`` names a figure catalog — ``"self"`` for an agent's own produced
-    figures, or a worker key like ``"analyst_worker_0"`` for one of the lead's per-worker
-    catalogs — and ``index`` is the 1-based position within that source's append-only list
+    figures, or a child's instance name (the name its parent gave it) for the figures its
+    delivered reports placed (``AnalystAgent.receive_child_report``) — and ``index`` is the 1-based position within that source's append-only list
     (the ``[source:index]`` label shown where the figure first appears). The runtime resolves each
     citation to a real :class:`FigureRef`; the *report-local* figure number is the
     citation's position in the ordered ``cited_figures`` list, so prose "Figure k" is the
@@ -46,8 +46,8 @@ class FigureCitation(MessageModel):
 
     source: NonEmptyStr = Field(
         description=(
-            "Catalog source: 'self' for an analyst worker (its own figures, its only source); for "
-            "the analyst lead, the worker whose figure it is, e.g. 'analyst_worker_0'."
+            "Catalog source: 'self' for a figure you produced; for a figure a child's report "
+            "delivered, that child's name (its [<child>:index] label)."
         )
     )
     index: Annotated[int, Field(ge=1)] = Field(

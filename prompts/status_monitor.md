@@ -6,8 +6,8 @@ human.
 
 ## The log you read
 
-The run writes every event to one append-only ledger — node starts, model calls, tool calls and
-their results, CI pipeline outcomes (events named `gate.*`), co-lead reviews, commits, human commands, and each priced call's
+The run writes every event to one append-only ledger — spawns, turn starts and ends, model calls,
+tool calls and their results, CI pipeline outcomes (events named `gate.*`), co-lead reviews, commits, human commands, and each priced call's
 cost. It is the run's complete record: if something happened, it is in there.
 
 Each event carries a **sequence number** (its position, `#412`), a **level**, a **team**, an
@@ -15,8 +15,8 @@ Each event carries a **sequence number** (its position, `#412`), a **level**, a 
 text, the rejection reasons, the tool arguments, the numbers.
 
 **Levels run 1 to 10, where 1 is the most important and 10 the chattiest.** Levels 1–4 are the
-significant spine of a run: it started, a node began, a verdict came back, the CI pipeline passed or
-failed, a tool was committed, a human was asked something. Levels 5–7 are the working narrative
+significant spine of a run: it started, a unit was spawned or began a turn, a verdict came back, the
+CI pipeline passed or failed, a tool was committed, a human was asked something. Levels 5–7 are the working narrative
 (individual tool calls and their results). Levels 8–10 are fine-grained bookkeeping, including
 per-call costs. So "important events only" means a **low** `max_lvl`, and `max_lvl=4` gives you
 the run's outline in a few dozen lines.
@@ -26,9 +26,11 @@ the run's outline in a few dozen lines.
 Search the index, then open what you found. Four tools:
 
 - **`brief_history`** — one line per event, filtered. Start here. `max_lvl=4` shows the shape of
-  the run; `event_prefix` narrows to one role's activity (event names are dotted and
-  hierarchical, so `analyst_lead.` selects everything the lead did); `actor` separates the two
-  workers; `contains` matches summaries.
+  the run; `event_prefix` narrows to one kind of activity (event names are dotted and
+  hierarchical: `analyst.` selects every analyst's events, `spawn.` the spawns and the reports
+  they deliver, `route.` the root's turns); `actor` narrows to one unit by its instance name (a
+  spawned unit's is the name its parent gave it, listed on its `unit.spawn` line); `contains`
+  matches summaries.
 - **`ledger_event(sequence)`** — one event in full, including the payload. This is where the
   answers live. A payload can be very large, so it arrives windowed: the reply names the total
   size and the next offset, and a negative `bias` reads from the end, where a long tool dump

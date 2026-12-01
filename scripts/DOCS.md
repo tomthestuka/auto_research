@@ -11,7 +11,7 @@ production code), and none is tested by the suite. Each writes only under `logs/
 | Script | What it does |
 |---|---|
 | `run_monitor.py` | Tails a live run's `monitor.jsonl` and prints one line per significant event (level ≤ 4 and `human.query`) plus a heartbeat; stops on `run.finish`/`run.error`. Meant for the harness `Monitor` tool. |
-| `trial_heartbeat.py` | Appends a mechanical heartbeat (phase, counts, cost, cap proximity, errors) for one live run to a notes file, with `ALERT:` lines as the wake signal; no model call. |
+| `trial_heartbeat.py` | Appends a mechanical heartbeat (phase, counts, cost, cap proximity, errors) for one live run to a notes file, with `ALERT:` lines as the wake signal; no model call. Reads the run's ledger as the topology launch writes it (spawns, `spawn.task` briefs per child, `spawn.report` deliveries, `unit.turn.end` outcomes, the root's `route.*` lines, `pipeline.link.open` author links) and the caps `tool_author_cap`, `tool_author_submit_cap` and `max_briefs` from the configuration it runs under. |
 | `check_qwen_entitlement.py` | Asks whether the configured DashScope key can make an inference call yet (CLAUDE.md §13 "Coder seats"); prints the answer, never the key. |
 | `compaction_replay.py` | Replays the compactor (`harness.context.compact`) over recorded run ledgers at chosen points, each ledger read bounded at its point; `--live CAP` makes paid fork calls only on the user's go. Its `LEDGERS` constant names the ledger folder (repoint it when the old ledgers arrive). |
 | `compaction_audit.py` | A block-level account of every replay point through the compactor's accounting seam (`harness.context.Seams`); reads `compaction_replay.py`'s points. |
@@ -56,3 +56,4 @@ Each script's docstring holds its full usage and outputs.
 - 2026-12-01 — Step 6a row X review F2: `blind()` redacts a name as a bare word only when it holds an underscore or a
   digit (`identifier_like`; a plain word such as `papers` stays in prose and in the page's code, redacted in
   handles and instance paths), the others listed per report in the key (`names_left_as_words`) for a person to check.
+- 2026-12-01 — Row 6a D2: `trial_heartbeat.py` reads the current ledger and configuration: the retired `debate_max_rounds`, `max_iterations`, `review_submits`, lead cycles, reviewer verdicts, worker statuses and `analyst_worker.analyze.no_report` replaced by `max_briefs` (most briefs to one child), `tool_author_submit_cap`, author links (`pipeline.link.open`), child reports (`spawn.report`), unfiled turns (`unit.turn.end`) and the root's turns (`route.turn`); `coder.tool_use` for the coder's calls; the phase read from the router's and the spawns' lines; caps read from `orchestration.yaml` (defaults when it names none).

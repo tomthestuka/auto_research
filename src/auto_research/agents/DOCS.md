@@ -1089,3 +1089,4 @@ Rulings in force (detail in the body where it states current behaviour):
 - 2026-12-01 — Step 6a row S (main): a `failed` analyst report says what was attempted and what blocked
   it (S2-11); a reviewer turn answered from its end record renders again (S1-R2); a delivered report's
   figures attach once per session (main's (b)).
+- 2026-12-01 — Row 6a D2: the status monitor's `brief_history` descriptions (`max_lvl`, `event_prefix`, `actor`) name spawns and turns, `analyst.brief.tool_result` and the `analyst.`/`spawn.`/`route.` prefixes, and a unit's instance name, no longer graph nodes, `analyst_lead.drive_authoring.*` and `analyst_worker_<n>`.

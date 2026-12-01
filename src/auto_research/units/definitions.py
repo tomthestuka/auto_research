@@ -291,6 +291,34 @@ def pipeline_grant_problem(definition: UnitDefinition) -> str | None:
             "tool briefs are briefs of its holder's turn; grant it to a unit whose report files briefs")
 
 
+def pipeline_target_problem(definition: UnitDefinition, *, children: Any = (),
+                            templates: Mapping[str, UnitDefinition] | None = None) -> str | None:
+    """Why ``definition``'s coding pipeline target serves no unit, or ``None`` (CLAUDE.md §9.5, restored at
+    step 6a row D2): a tool it commits is called only by units running its toolkit, so the target is a
+    toolkit the holder runs itself, one a definition its grant may spawn names in its ``toolkits`` (that
+    definition's template, ``templates``, default :func:`load_definitions`: a spawn instantiates the
+    template, changing only its grant and model), or one a starting child of the holder runs
+    (``children``: those seats' definitions, their edits applied, at launch)."""
+    target = definition.author_toolkit
+    if target is None:
+        return None
+    reached = set(definition.toolkits)
+    reached.update(toolkit for child in children for toolkit in child.toolkits)
+    if target in reached:
+        return None
+    if templates is None:
+        templates = load_definitions()
+    spawned = definition.grant.spawn if definition.grant is not None else ()
+    reached.update(toolkit for name in spawned if name in templates for toolkit in templates[name].toolkits)
+    if target in reached:
+        return None
+    runs = ", ".join(sorted(reached))
+    return (f"grant.author_tools: {target} is run by none of this unit, the definitions its grant may spawn "
+            "and its starting children, so no unit could call a tool committed to it; "
+            + (f"name a toolkit one of them runs ({runs}), or " if runs else "")
+            + f"add to grant.spawn a definition that runs {target}")
+
+
 def _load(path: Path, toolkit_names: Callable[[], frozenset[str]]) -> UnitDefinition:
     path = Path(path)
     try:
@@ -431,6 +459,7 @@ __all__ = [
     "load_definition",
     "load_definitions",
     "pipeline_grant_problem",
+    "pipeline_target_problem",
     "resolve_problems",
     "units_dir",
 ]

@@ -448,16 +448,19 @@ def child_grant(requested: Any) -> Any:
 def grant_problem(definition: Any) -> str | None:
     """Why ``definition``'s grant cannot work for a unit of it, or ``None`` (CLAUDE.md §9.7 Grants, row K6): its
     ``author_tools`` need a report filing briefs and at most one toolkit
-    (``units.definitions.pipeline_grant_problem``), a model member on our loop (the pipeline's own
-    rule, ``sandbox.coder.harness.pipeline_runtime_problem``) and a (coder, co-lead) pair passing the
-    three vendor rules against that member (``sandbox.review.select_pipeline_pair``)."""
+    (``units.definitions.pipeline_grant_problem``), a target the unit or a definition its grant may spawn
+    runs (``units.definitions.pipeline_target_problem``, row 6a D2: checked at a spawn and a regrant with
+    the grant applied), a model member on our loop (the pipeline's own rule,
+    ``sandbox.coder.harness.pipeline_runtime_problem``) and a (coder, co-lead) pair passing the three
+    vendor rules against that member (``sandbox.review.select_pipeline_pair``)."""
     from auto_research.sandbox.coder.harness import pipeline_runtime_problem
     from auto_research.sandbox.review import PipelineVendorRefused, holder_provider, select_pipeline_pair
-    from auto_research.units.definitions import pipeline_grant_problem
+    from auto_research.units.definitions import pipeline_grant_problem, pipeline_target_problem
 
     if definition.author_toolkit is None:
         return None
-    problem = pipeline_grant_problem(definition) or pipeline_runtime_problem(definition)
+    problem = (pipeline_grant_problem(definition) or pipeline_target_problem(definition)
+               or pipeline_runtime_problem(definition))
     if problem is not None:
         return problem
     try:
