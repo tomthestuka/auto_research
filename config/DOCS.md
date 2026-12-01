@@ -21,7 +21,7 @@ role or swapping a provider is a YAML edit; no Python change.
 machine-independent and tracked. The machine-specific file — `orchestration.yaml` — is **gitignored**; the repo tracks a `*.example`
 template for it. A fresh clone runs
 `bash install.sh` (writes the live copies) or copies each `*.example` by hand. The launch
-config loader (`graph.runtime.load_orchestration_config`) raises a "copy the `.example` / run install.sh" message when a live file is absent.
+config loader (`config_paths.load_orchestration_config`, step 5 W1) raises a "copy the `.example` / run install.sh" message when a live file is absent.
 
 **This directory is the default, not the only one.** Every reader resolves the files (and `units/`) through
 `auto_research.config_paths`, which answers with this directory unless `AUTO_RESEARCH_CONFIG_DIR`
@@ -154,21 +154,20 @@ uninstalled configuration rather than silently falling back here.
   `.example` ships the `heasoft` line commented.
 - `orchestration.yaml.runtime_dir` — writable runtime data directory outside both repos.
   Holds SQLite, run workspaces, figures/artifacts, report outputs, logs, and cost ledgers.
-- `orchestration.yaml.max_briefs` — the briefs each child takes from its parent, its spawn's
-  included (step 6a row S; replaces `max_iterations` and `debate_max_rounds`); a topology's `caps` may
-  lower it.
 - `orchestration.yaml.tool_retry_cap` — legacy accepted cap for old tool-execution
-  call sites; the current worker ReAct loop self-corrects inside `react_loop_cap`.
+  call sites (read into the run's settings, `graph.runtime`); an executing analyst's ReAct loop
+  self-corrects inside `react_loop_cap`.
 - `orchestration.yaml.react_loop_cap` — general inner ReAct cap; bounds the
   budget-*consuming* iterations (those calling a non-free tool).
 - `orchestration.yaml.react_loop_absolute_cap` — hard ceiling on *total* ReAct iterations
-  incl. budget-free ones (the lead's §5.5 `plan_and_debate` design rounds don't count toward
-  `react_loop_cap`, only toward this runaway backstop). Defaults to 60.
+  incl. budget-free ones (report authoring, `turn_end`, `wait_for_reply`, `list_peers`, a holder's
+  drive tools: none count toward `react_loop_cap`, only toward this runaway backstop). Defaults to 60.
 - `orchestration.yaml.librarian_react_loop_cap` — tool budget (model turns) for the librarian's
   research loop; config 40. Reading is paged (24k characters per page), so a paper read in full
   costs several turns; report authoring and `turn_end` are budget-free.
 - `orchestration.yaml.max_briefs` — the briefs a parent hands one child, its spawn's brief and each
-  `rebrief` (row 6a N, user ruling 3; default 3, at least 1; `units.run.Run.max_briefs`).
+  `rebrief` (row 6a N, user ruling 3; default 3, at least 1; `units.run.Run.max_briefs`); since step 6a
+  row S it replaces `max_iterations` and `debate_max_rounds`; a topology's `caps` may lower it.
 - `orchestration.yaml.restart_intensity` — `{failures, window}`: a parent at least `failures` of whose last
   `window` child turns ended without a filed report is refused its next `spawn` or `rebrief`, and its own
   parent (the human for a starting unit) is told (row 6a A, user ruling 4; default `{failures: 3, window: 5}`,
@@ -182,7 +181,7 @@ uninstalled configuration rather than silently falling back here.
   (`parse`, `resolve`, `evidence`, `route`, `render`; row RC0, user ruling 3, 2026-11-23): the result
   report kinds (`analyst_report`, `reviewer_report`, `literature_report`), the briefs
   (`tool_request`, `tool_brief` for a chain link, `brief` for a task brief: a spawn's or a rebrief's), the co-lead's
-  `verdict`, a job one unit asks another (`job`) and its answer (`answer`, row RC2), each a list of job names (`agents.report_jobs`). Required; bound to the run at its launch
+  `verdict`, the overseer's `overseer_verdict` (`overseer_written`, `overseer_rules`), a job one unit asks another (`job`) and its answer (`answer`, row RC2), each a list of job names (`agents.report_jobs`). Required; bound to the run at its launch
   and recorded on `run.start` (a resume binds the recorded lists), so a mid-run edit changes no job; a
   unit definition names no job. Launch preflight `unit_definitions` refuses a class missing, an unknown
   class or job, a job written for another kind of class, a class without its required jobs (a result
@@ -193,7 +192,8 @@ uninstalled configuration rather than silently falling back here.
   investigation. Defaults to 6, deliberately tight: a human is waiting on a phone, and the
   ledger it reads runs to thousands of events.
 - `orchestration.yaml.coder_wait_floor_s` / `coder_wait_default_s` / `coder_wait_max_s` — the
-  analyst lead's blocking `wait_coder` (defaults 60 / 300 / 1800 s, read per call via
+  holder's blocking `wait_for_reply` on its coder (`wait_coder` before E12; defaults 60 / 300 / 1800 s, read per call via
+
   `env.coder_wait_limits_s`, kept ordered floor ≤ default ≤ max). A requested timeout below the
   floor is raised to it and one above the max lowered to it, never refused; the max also bounds how
   long `submit_for_review` waits for a working coder before the gate.
@@ -496,3 +496,4 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-12-01 — Row 6a A: `orchestration.yaml(.example)` `restart_intensity: {failures: 3, window: 5}`.
 - 2026-12-01 — Step 6a row S: `units/analyst.yaml` replaces `analyst_worker.yaml` and `analyst_lead.yaml`; one `analyst` model role; `max_briefs` replaces `max_iterations` and `debate_max_rounds`; `report_jobs.analyst_report` replaces `worker_report` and `lead_report`, `brief` replaces `what_to_probe` and `follow_up`; the coding pipeline grant is the coordinating seat's edit, no template's.
 - 2026-12-01 — Step 6a row S (main's ruling S2-8): `topology.yaml` and `topology.yaml.example`, the default team with each seat's member named; no member named in code.
+- 2026-12-01 — Row 6a D (docs): the worker and lead wording of the cap, the coder-wait and the loader entries replaced; `max_briefs` described once; `overseer_verdict` listed among the report classes.

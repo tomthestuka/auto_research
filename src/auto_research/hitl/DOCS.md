@@ -10,7 +10,7 @@ human to merge.
 
 ## Architecture
 
-A role reaches the human with `message(to="human")` (E12: in-graph seats via
+A role reaches the human with `message(to="human")` (E12: every unit via
 `guard.channel.Channel`, the coder via `sandbox.merge_flow`), routed by **`router.py`**'s
 `SeatRouter`. The call builds a `HumanQuery` and returns at once; the router awaits the resolved
 `HumanHandler` in a background task (the connector still blocks on its reply — decision #1, no
@@ -22,7 +22,7 @@ fabrication, no silent hang: with no handler wired `human` is not an address, an
   `SeatRouter(run_control, human_handler=None, *, monitor=None, mirror=True, store=None)`:
   `register(key, seat)`, `directory(sender)` (every other seat, then `human` when attended),
   `seat(key)`, `state(key)` (working / finished / not started, for `list_peers`),
-  `record_message(sender, to, text, *, route)` (ledgers the lead's text to its coder),
+  `record_message(sender, to, text, *, route)` (ledgers a holder's text to its coder),
   `send(sender, to, text, *, handles, receipt_source, reply_dir, kind, model) -> (text,
   is_error)` (never blocks), `ask_human(query, *, deliver, receipt_source)` (the background wait;
   raises `HumanInputRequired` unattended), `outstanding(key)`, `deliver_reply(key, text, *,
@@ -103,7 +103,8 @@ fabrication, no silent hang: with no handler wired `human` is not an address, an
   one first, so a connector only ever sees paths the runtime vouched for; `mint_reply_attachments`
   turns the files a connector saved from the human's reply into receipts a role can view; they ground
   nothing (`produced_by="human_reply"` is not evidence under `provenance.store.is_evidence`, R7).
-  The caller (the human-bound `message` router, R1's human node) owns both calls; connectors never
+  The callers (the human-bound `message` router, `hitl.router.SeatRouter`, and the run's router at the
+  root's report to the human, `graph.router.Router`) own both calls; connectors never
   touch the receipt store.
 - **`commands.py`** — the channel-agnostic HITL **slash-command** dispatcher (§12 Stage 3). A
   command-capable connector recognizes a leading-`/` message and calls `dispatch_command(text, ctx)`
@@ -337,3 +338,5 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-12-01 — Row 6a A: `wake` also resumes a seat for an `alert` (`run_control.WAKING_KINDS`): the runtime's
   notice that a child's spawn or rebrief was refused by its restart intensity.
 - 2026-12-01 — Step 6a row S: the human edge is the router's (`graph.router`: the root's report sent, the reply starting its next turn); a child's report reaches its parent's inbox with the figures it placed (`InboxEntry.figures`, recorded on `inbox.put` and restored by `inbox_state`), attached as images where it is shown.
+- 2026-12-01 — Row 6a D (docs): every unit reaches the human through the channel; the attachments' callers are
+  the seat router and the run's router (the graph's human node went with step 6a row S); a holder's text to its coder.

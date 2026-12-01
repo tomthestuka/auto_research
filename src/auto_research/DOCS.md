@@ -129,7 +129,7 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   lacks; every test folder outside the packages, a `tests/` at the root or in a top-level folder, is
   named by a job),
   `units.definitions.check_unit_definitions` (`unit_definitions`: every `units/<name>.yaml` loads and
-  each graph role has a definition, so a bad one fails at launch rather than at a seat's first turn),
+  each role class has a definition, so a bad one fails at launch rather than at a seat's first turn),
   `graph.runtime.check_topology_file` (`topology`: the configuration's `topology.yaml`, when present,
   passes the launch's seat checks), `toolkit_contract.check_toolkit_grants` (`toolkit_grants`, after it: every declared toolkit is a
   git checkout whose HEAD commit reads, with a package holding a non-empty `TOOL_MANIFEST`, and every
@@ -219,7 +219,7 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   live; the stop's or failure's cancel goes out once (`_cancel_sent`). Only the first
   failure counts and none after a human stop (the stop wins); `interrupt` after a failure does
   nothing. Both cancel through `_cancel_run`, which reads the run task when it fires (none once the
-  graph has returned and unregistered it) and never cancels a task twice. `set_live`/`is_live` mark a running loop; `register_resumed(sender, seat,
+  router has returned and unregistered it) and never cancels a task twice. `set_live`/`is_live` mark a running loop; `register_resumed(sender, seat,
   task)` / `resumed_by(sender)` track seats a message resumed; `register_background(task)` holds
   awaited human replies; `cancel_resumed()` cancels both (the interrupt cleanup's first step).
   **The inbox on the ledger (step 5 R2c; design R1 §1, the channel's row):** the run binds its
@@ -250,11 +250,13 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   loop's thread; `record_now` writes synchronously under the monitor's lock.
 - `run_control.UserInterruptionError` — raised in place of the `CancelledError` that carried a
   human stop. Carries `reason`/`by`/`where` and the paths that exist (`artifacts`); no report is
-  composed on that path, and `resume=True` continues from the last completed node.
+  composed on that path, and `resume=True` continues from the ledger (each unit mid-turn, the
+  router at the root's turn it stopped in).
 - `run_request(request, ...) -> ReviewerReport` — compatibility wrapper returning
-  only the reviewer's last report.
-- `ResearchRun` — result object with request, final verdict, final graph state,
-  and monitor.
+  only the root's last report.
+- `ResearchRun` — result object with request, final verdict (the root's last filed report), the
+  route's final state (`human_rounds`, `reason`, the published artifacts), and monitor.
+
 - `RunMonitor` — async-safe event collector and renderer from
   `auto_research.monitor`.
 - `check_required_env()` — loads `.env` without overriding existing process
@@ -477,3 +479,4 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-12-01 — Row 6a L: `langgraph` no longer a dependency (the research loop is our own, `graph/DOCS.md`).
 - 2026-12-01 — Step 6a row S: `consensus` removed (no routing by turns: the router runs the root's turns, every other edge is inside a unit's turn); one analyst role; `run_research(topology=)`; `InboxEntry.figures` and `add_steer(figures=)` (a child's report's figures travel with its delivery).
 - 2026-12-01 — Step 6a row S: preflight item `topology` (`graph.runtime.check_topology_file`, after `unit_definitions`); `config_paths.topology_yaml()`; `toolkit_grants`, `toolkit_stores`, `author_reviewer_decorrelation`, `pdf_pager`, `unit_definitions` and the unit runtimes check read the launch's seats beside the templates (`units.definitions.launch_definitions`).
+- 2026-12-01 — Row 6a D (docs): the run's state, the resume and `ResearchRun` described by the router (no graph nodes).

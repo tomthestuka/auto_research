@@ -67,7 +67,8 @@ text the model wrote.
   (`ResearchReport`: the filed report + the receipt closure) when `jsonl` is configured.
 - `writers.py` — `write_report_jsonl` and the TeX log reader `_errors_with_context`.
 
-The graph's `compose_report` node calls `publish_report`; the `.tex`/PDF already exist by then.
+The router (`graph.router.Router`) calls `publish_report` once the root's `turn_end` is accepted; the
+`.tex`/PDF already exist by then.
 
 ## Interfaces / Contracts
 - `render_report(report, lookup, report_dir, *, run_id, own_source="rev") -> RenderResult` —
@@ -124,8 +125,8 @@ The graph's `compose_report` node calls `publish_report`; the `.tex`/PDF already
 - Internal: `auto_research.provenance` (incl. `provenance.calls` for the ledger rebuild),
   `auto_research.schemas.{review,report,artifacts}`, `auto_research.env` (`env_lock_dir`, read for an
   environment's name).
-- Used by: `auto_research.agents.reviewer_tools` (render, compile), `auto_research.graph.builder`
-  (`compose_report` → `publish_report`).
+- Used by: `auto_research.agents.reviewer_tools` (render, compile), `auto_research.graph.router`
+  (`Router` → `publish_report`).
 
 ## Dictionary-level reference
 - The functions above — see Interfaces. `RenderResult`, `CompileResult`, `PublishResult` —
@@ -239,3 +240,4 @@ Compacted 2026-10-19 (every entry) and 2026-11-30 (by period); detail in git his
   table or figure computed only from chosen inputs is drawn in the choice box, its popover saying
   "computed by <tool> from chosen inputs" (`receipt_box`: "written/drawn by <tool> from chosen
   inputs").
+- 2026-12-01 — Row 6a D (docs): the body names a unit, a child or a holder, and the router, where it named the worker, the lead and the graph (step 6a row S).

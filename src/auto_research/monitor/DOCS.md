@@ -11,7 +11,7 @@ agent context.
 `events.py` provides a `RunMonitor` that stores sequence-numbered
 `MonitorEvent` rows in memory and can optionally stream JSONL rows to a file
 and compact progress lines to a terminal/notebook stream.
-Recording is protected by a lock so async graph nodes and agent calls do not
+Recording is protected by a lock so concurrent unit turns, the router and agent calls do not
 interleave writes. Markdown rendering groups events into logical team blocks in
 this order: run, reviewer, librarians, analysts, tools, orchestration.
 Live stream lines use the compact shape
@@ -123,10 +123,13 @@ files); the torn/NUL rule covers the lost tail itself; a resume re-runs from the
 ends its unfinished line with a newline (`_terminate_partial_line`), splitting that event into two
 torn lines; `ReceiptStore._load` in a process other than the run's would cut a receipt line the run
 is still writing (only the run's process opens its store today).
-`run.start` carries `ledger_format` (`LEDGER_FORMAT = 5`): the ledger is the run's checkpoint from
+`run.start` carries `ledger_format` (`LEDGER_FORMAT = 6`): the ledger is the run's checkpoint from
 format 1 on (CLAUDE.md §9.7, Resume); 2 (row BR) records briefs as reports of their own; 3 (row RC0)
 records each report class's jobs; 4 (2026-11-30) records an `author_chain` call's chain as one list,
-`links`; the refusal
+`links`; 5 (row 6a N) names a spawned unit by the name its parent gave it, keys its briefs `brief/<n>`
+and stamps each report with what it answers; 6 (step 6a row S) records the run's topology on
+`run.start` and the router's `route.turn`/`route.end` lines (no `orch.node.*`), one `analyst`
+definition and report class, no `follow_up` or `what_to_probe` brief; the refusal
 of a ledger without it, or with another format, belongs to the resume sequence (R2h).
 
 **JSONL vs human-visible split:** when a `jsonl_path` is set, ALL events (levels
@@ -152,7 +155,8 @@ instance opens on the ledger with one `unit.spawn` line (team `run`, level 3, ac
 name; data `{instance, definition, parent, call}`) and closes with one `unit.end` line (level 3,
 data `{instance, reason}`). Between them every event whose `actor` is that name carries
 `MonitorEvent.unit` = `UnitIdentity(instance, definition, parent, call)`. A starting unit is depth
-0: instance = its name (`agent_key`), no parent, no call. A spawned unit's instance is
+0: instance = its name (`agent_key`), no call; a starting seat under a parent in the topology names
+that parent (the human's spawn, step 6a row S), the root none. A spawned unit's instance is
 the name its parent gave it (`instance_id`, row 6a N), recorded with the spawning call, so a resume
 names the same instance. `unit.end`
 reasons written by `graph.runtime`: "the run ended" (`end_run`, the last `finally`), "the run's
@@ -161,7 +165,7 @@ fatal one). A monitor built over an existing ledger rebuilds its instances (`_le
 a resumed run spawns no open instance twice and reopens one that ended. Unstamped: events whose
 actor is not a unit's name — `run.*`, `preflight.*`, `store.*`, `env.*`, `cost.call` (actor = the
 model role; its data names the instance whose turn made the call since 2026-11-30, `instance`), the coding pipeline's
-`coder.*`/`gate.*`/`review.*` rows, and any graph or strategy event naming a unit by a literal
+`coder.*`/`gate.*`/`review.*` rows, and any router event naming a unit by a literal
 string that is not the seat's `agent_key`. The `unit` key is written only when set, so every other
 JSONL line is unchanged.
 
@@ -227,7 +231,7 @@ JSONL line is unchanged.
 
 ## Dictionary-level reference
 - `TEAM_ORDER` - canonical team grouping order for reports.
-- `LEDGER_FORMAT = 5` - the ledger format `run.start` carries (`data["ledger_format"]`); 2 since row BR, 3 since row RC0, 4 since 2026-11-30 (`author_chain` files `links`), 5 since row 6a N (children named by their parents, briefs keyed `brief/<n>`, `answers` stamps, the `brief` report class).
+- `LEDGER_FORMAT = 6` - the ledger format `run.start` carries (`data["ledger_format"]`); 2 since row BR, 3 since row RC0, 4 since 2026-11-30 (`author_chain` files `links`), 5 since row 6a N (children named by their parents, briefs keyed `brief/<n>`, `answers` stamps, the `brief` report class), 6 since step 6a row S (the topology on `run.start`, `route.*` lines, one `analyst` report class); what each changed, as a resume refusal says it: `graph.router.FORMAT_CHANGES`.
 - `TORN_EVENT = "run.resume.torn"` - the event recording skipped torn lines, `{file, lines}`.
 - `ledger_end(path) -> int` - the byte after the last newline (0 for an absent or line-less file):
   where a window over a growing ledger ends.
@@ -313,3 +317,5 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-12-01 — Row 6a A review: `run_metrics` gains `rebriefs.refused` (by rule), shown in `/status`.
 - 2026-12-01 — Step 6a row S: `LEDGER_FORMAT` 6 (the router's `route.*` lines, the topology on `run.start`, one analyst definition and report); `instance_id` admits a parent with no call (a starting seat under its parent, the human's spawn); the summary reads the root's report from `reviewer.route.filed` and counts `human_rounds` (the pass counters went with the graph); `history.team_of` is the seat's own.
 - 2026-12-01 — Step 6a row S review S1 9: the run summary's status falls back to the route's end (`finished (<reason>)`) when the root filed no reviewer verdict line; the dead `run.honest_failure` branch removed; `human_rounds` (from `run.finish`) counts the reports sent to the human.
+- 2026-12-01 — Row 6a D (docs): `LEDGER_FORMAT = 6` documented (step 6a row S: the topology on `run.start`,
+  `route.*` lines, one `analyst` report class); the lock's writers named as units and the router.

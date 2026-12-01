@@ -115,7 +115,7 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   **coding links** — everything with the coding pipeline folds here (the chain's calls, texts to
   the coder, waits while a link is open: `link_tools`, `_is_link_call`): a closed link is code facts
   (outcome, commit, submissions, the CI pipeline's last result and failing checks, the co-lead's
-  verdict and issues) and the summary the lead's own fork wrote when it closed; an OPEN link is a
+  verdict and issues) and the summary the holder's own fork wrote when it closed; an OPEN link is a
   fork of that link's conversation only (`ContextHost.link_fork`), replaced by the closed record
   when it closes; then the chain's state lines (`chain()`); B9 **where the work stands** (the
   fork's done, open, current work, next) and B10 **how you got here** (the fork's `trajectory`: one
@@ -128,8 +128,9 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   written; B14 the resume line naming the folder of the unit's report copies (`copies()`). Earlier
   rounds' briefings leave with the record (the fork writes what they decided); without a fork they
   are kept word for word. **Tags** (`Moment`, `tag`, `Timeline` from `ContextHost.timeline()`): `r`
-  is the pass and round (`r{pass}.{round}` for the analysts, `r{pass}` otherwise, `~` when inferred
-  from an older ledger), `t` the model call of the turn, `L` the coding link; local time `@HH:MM`;
+  is the seat's own turn (`r{seat turn}`; since step 6a row S nothing is routed by passes or rounds, and
+  an older ledger's `r{pass}.{round}` / `r{pass}` are read as recorded, `~` when inferred,
+  `agents.history.place_label`), `t` the model call of the turn, `L` the coding link; local time `@HH:MM`;
   the date only on round headers; never relative. Known headings (`==== … ====` / `---- … ----`)
   let the next compaction carry the previous record forward (`parse_compaction`); a line already
   carried is not written twice. **The fork** (`ContextHost.fork(messages, definitions, feedback,
@@ -301,7 +302,7 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   - `_request` returns at a cap before recording that request (no driven turn without a terminal
     tool exists).
 - **Live parts and the migration adapter.** `ToolSet.live(definitions, execute)` is a live part:
-  every view calls `definitions()`, because declarations change between model calls (the lead's
+  every view calls `definitions()`, because declarations change between model calls (a holder's
   authoring tools, the report surface, the channel's coder tools), and each tool's executor calls
   `execute(name, args)`. The guards compose their tool sets from it (`guard.report.compose`,
   `guard.channel.Channel.tool_set`). `ToolSet.from_provider` is `live` over a pre-harness
@@ -456,7 +457,7 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   `summary_message(summary, *, note=)`, `DEFAULT_SUMMARY_NOTE`, `KEEP_RECENT_TURNS` (4, old parts
   only), `is_discovery_turn`, `has_server_compaction`; `record_context_edits`, `drop_thinking`,
   `strip_thinking(messages)`, `THINKING_TYPES`; `RESTATED_MARK`, `RESTATED_END`, `restated(state)`,
-  `without_restated(text)` (the lead's coding-span cut).
+  `without_restated(text)` (a holder's coding-span cut).
 - Media and images: `media_trigger(member, messages, kept=()) -> "media" | None`,
   `MEDIA_IMAGES_FRACTION` (0.8), `MEDIA_BYTES_FRACTION` (0.7), `document_tokens(document)`,
   `PDF_PAGE_TOKENS` (3,000); `image_tokens(path)` (`⌈w/28⌉·⌈h/28⌉` after the downscale to
@@ -669,3 +670,4 @@ the body (fault routing and the cancel rule, compaction).
   is a `RunIncident`, such as a brief's record check finding the store silent, stops the run as an
   account-wide failure does; `units.unit.recorded_failure` keeps it from the record).
 - 2026-12-01 — Step 6a row S: `Injection.figures` (the figures an injected user message carries: a child's delivered report's, attached by `guard.channel.Inbox`); the loop and an SDK turn (`driven.py`: the opening `send` and each `steer`) put them on the message and on its ledger part (`_user_part`), so the turn's rebuild attaches them where they were shown; the runtime contract's `steer(text, *, figures=())` (Claude: the API's image blocks; Codex: image input items, each through the sanitiser and the adapters' media checks).
+- 2026-12-01 — Row 6a D (docs): the body names a unit, a child or a holder, and the router, where it named the worker, the lead and the graph (step 6a row S). The context tags read the seat's own turn (`r{seat turn}`), an older ledger's passes and rounds as recorded.

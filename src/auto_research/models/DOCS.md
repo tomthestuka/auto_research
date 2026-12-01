@@ -76,7 +76,7 @@ providers by editing YAML alone
 - **Figures carry pixels at the multimodal boundary, two ways.** A `FigureRef`'s
   bytes are loaded and base64'd into a native image block only inside the adapter —
   never elsewhere (figures otherwise travel as lightweight references). (1) **Cross-agent
-  figures** (a peer's plot, a worker's figures the reviewer must see) have no tool-turn
+  figures** (a peer's plot, a child's figures its parent must see) have no tool-turn
   in this conversation, so they ride the call-time `images=` channel, appended at the end.
   (2) **A tool's own figures** (`ToolResultPart.figures`, set by the ReAct loop) render
   **inline at their tool-result turn**, so they replay in place every round and fall inside the
@@ -511,7 +511,7 @@ turns on one distinction:
   Every call is wrapped in
   `retry.call_with_transient_retry`, so transient provider failures are waited out
   here — the single choke point all roles share — before the exception can reach
-  the graph.
+  the unit's turn.
 - `retry.is_transient_provider_error(exc) -> bool` — True for provider errors worth
   waiting out: HTTP 408/409/429/5xx (read from the SDK error's `status_code`,
   Anthropic/OpenAI, or `code`, Google genai) and connection/timeout drops
@@ -699,3 +699,4 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   `gpt-5.6-sol` ($4 / $20) differs from `models.yaml`'s `priceMTk` ($5 / $30); one of the two tables is stale,
   not decided here.
 - 2026-12-01 — Step 6a row S: one `analyst` model role replaces `analyst_lead` and `analyst_worker` in `REQUIRED_ROLES` (its members [claude_sonnet_5, gpt_5_6 terra, claude_opus_5]; the coordinating seat names `analyst/claude_opus_5`); `resolve`/`split_model` docstrings name it.
+- 2026-12-01 — Row 6a D (docs): the body names a unit, a child or a holder, and the router, where it named the worker, the lead and the graph (step 6a row S).

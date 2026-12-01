@@ -111,20 +111,21 @@ orchestration.yaml stores: ──► config.stores()  (bound once per process, l
   any key of the store's buckets (human ruling: products live at `<bucket>/<kind>/<subject>/<short
   hash>/`, no separate prefix); create-only is the toolkit helper's `If-None-Match:*`, not the policy's
   (ruling option A: a policy requiring it blocks multipart). Which role a unit holds: its unit definition's
-  `reach.stores` (Phase 3 step 3, L1a; workers `producer`, the lead `reader`), read by
+  `reach.stores` (Phase 3 step 3, L1a; the analyst template `producer`, the default topology's
+  coordinating seat `reader` by its edits), read by
   `units.wiring.issue_unit_keys`; the store's `roles` patterns are retired.
 - **Where the keys go.** `units.wiring.wire_unit` issues them (`RunKeys`, the run's from `graph.runtime`) and hands each unit's `env()` to its own
   jailed tool processes only: its REPLs (`PersistentSandbox(store_env=)`, pool REPLs included) and a
   one-shot jailed process that is given them (`runner.run_in_environment(store_env=)`, its jail home
-  and `/tmp` then the keys' own; no production caller passes keys yet). Keys are issued to the analyst workers,
-  the units with jailed tool processes today, and to the analyst lead, a `reader` by its definition's
-  `reach.stores` (S9 ruling 5): the runtime runs its catalog queries (`query`, below) on its login to the
+  and `/tmp` then the keys' own; no production caller passes keys yet). Keys are issued to every executing
+  analyst, the units with jailed tool processes today, and to a unit holding the `catalog` tool set (the
+  coordinating seat), a `reader` by its seat's `reach.stores` (S9 ruling 5): the runtime runs its catalog queries (`query`, below) on its login to the
   default store and hands its keys to no process. They travel in a mode-0600 file in the
   jail's private `/tmp` (`runner.write_store_env`), read and removed at the process's start, never on a
   command line (`/proc/*/cmdline` is world-readable) or through the launcher's clean start. Beside them
   each keyed process receives `AR_TOOLKIT_COMMIT` and `AR_ENV_FINGERPRINT`, the commit and environment
-  state its receipts are stamped with (`runner.keyed_env`), which the toolkit's store helper requires. The shared
-  shell server (`bash_exec`, one per run for every worker) gets none: all store I/O goes through toolkit
+  state its receipts are stamped with (`runner.keyed_env`), which the toolkit's store helper requires. The
+  shell server (`bash_exec`, one per executing unit since step 3 L1c) gets none: all store I/O goes through toolkit
   tools (ruling R2/R3). No key reaches the orchestrator's environment, a prompt or the ledger
   (`store.credentials.issue` records the role, principal and key id only).
 - **Run lifecycle** (coordinator rulings B, 1, 4). `graph.runtime.start_run_stores`, before the
@@ -380,7 +381,7 @@ recipe (its object rows name deleted versions).
 
 ## Catalog query (item S9)
 `query.py`: a unit's read-only query of a store's catalog, run by the runtime as the unit's own
-reader-class login (`keys.issue(..., "reader")`; the lead's `catalog_query` tool,
+reader-class login (`keys.issue(..., "reader")`; the `catalog_query` tool of a unit holding the `catalog` set,
 `agents.react.execute_catalog_query`). Domain-neutral: kind, subject, bucket and key are the
 toolkit's strings.
 ```
@@ -408,7 +409,7 @@ run(login.dsn(), asked, store=name)   one session: default_transaction_read_only
   argument and a brief's `validation_data` (`schemas.ValidationDataset`) name.
 - The answer is the receipt of a harness read (producer `catalog_query`): navigation, never evidence.
 - Residuals: a product's flags are its own live ones (`catalog.live_flag`); its ancestors' flags reach a
-  result through the receipts of the calls that read it. The lead's `reader` issue makes an S3 user
+  result through the receipts of the calls that read it. A catalog reader's issue makes an S3 user
   and access key it never uses (`keys.issue` makes both; the runtime uses the Postgres login only);
   revoked with the run's keys. Only the default store (`DEFAULT_STORE`) is issued; a configuration
   without a store named `db` is refused by `store_config` (ruling 6: never a silent absence). The answer is bounded by rows (at
@@ -805,7 +806,7 @@ produce --unit U --env E [--toolkit NAME] [--readonly DIR ...] [--timeout S] -- 
   driver running `heasarc_utils.acquire` with its download replaced by a copy of the old tree). Its keys
   live for the job: revoked at its end, on its timeout, an exception, and SIGTERM or SIGHUP to the CLI.
   Its jail (the probe policy, step 3 L1c) reads every configured root, the runs folder too, and writes
-  none of them (only its own home and `/tmp`), so every `--readonly` folder stays read-only and a worker's
+  none of them (only its own home and `/tmp`), so every `--readonly` folder stays read-only and an analyst's
   output under the runs folder can be produced from.
 - Interfaces (`store/ingest.py`): `TOOL = "auto_research.store.ingest"`, `ALGORITHM_VERSION = "1"`,
   `PROVENANCE = "human-ingest"`, `SHORT_HASH = 8`, `SINGLE_PUT_MAX` (5 GiB), `PART_SIZE` (256 MiB),
@@ -1035,3 +1036,5 @@ current behaviour; this list keeps each one-line.
 - 2026-11-30 — Main's layering ruling: `StoreUnreachable` (a `harness.loop.RunIncident`) lives in
   `store.records`, the store owning its outage error; `agents.react` imports it, and `store` imports
   nothing from `agents`.
+- 2026-12-01 — Row 6a D (docs): keys and the catalog login named by the seat that holds them (the analyst template
+  `producer`, the coordinating seat `reader`), no longer the worker and the lead; one shell server per executing unit.
