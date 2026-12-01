@@ -228,7 +228,7 @@ def test_a_holders_target_is_run_by_a_unit_it_starts_with_per_holder(tmp_path, m
     from auto_research.units.seats import SeatError
     from tests.test_toolkits_per_unit import BETA
 
-    refused = f"seat reviewer: grant.author_tools: {BETA} is run by none of this unit"
+    refused = f"seat reviewer: grant.author_tools: no unit could call a tool committed to {BETA}"
     with pytest.raises(SeatError, match=refused):
         _seats({"reviewer": _authors(BETA)}, workers=2)
     on_beta = {"reviewer": _authors(BETA), "analyst_worker_1": {"toolkits": [BETA]}}

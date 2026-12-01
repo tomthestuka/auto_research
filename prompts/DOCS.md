@@ -257,3 +257,4 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   children or a spawn list reads neither).
 - 2026-12-01 — Row 6a D (docs): `UNIT_ROLES` named as `reviewer`, `librarian_io`, `analyst`; the coder's `lead` address explained.
 - 2026-12-01 — Row 6a D2: `status_monitor.md` speaks of spawns and turns, the root's `route.*` lines and a unit's instance name (no graph node, no `analyst_lead.` prefix, no "two workers").
+- 2026-12-01 — Row 6a D2 review F3: `status_monitor.md`'s prefixes said precisely (`spawn.` the briefs and reports, `unit.spawn` a unit's start, `route.` the line opening each of the root's turns, `reviewer.` the reviewer's).

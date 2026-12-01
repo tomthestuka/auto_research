@@ -434,7 +434,9 @@ def _grant_properties(children: Sequence[str], author_tools: Sequence[str] = ())
         grant["author_tools"] = {
             "type": "array",
             "items": {"type": "string", "enum": list(author_tools)},
-            "description": "Toolkits the child may author tools into, from yours.",
+            "description": ("Toolkits the child may author tools into, from yours: each one the child, a "
+                            "definition in its spawn list or one of its children runs, so a unit can call "
+                            "the tools it adds."),
         }
     grant["max_agents"] = {
         "type": "integer", "minimum": 1,
@@ -4051,8 +4053,10 @@ class MonitorToolProvider:
                             "description": (
                                 "Keep events whose dotted name starts with any of these — event "
                                 "names are hierarchical (`analyst.brief.tool_result`), so a prefix "
-                                "selects one kind of activity: `analyst.` every analyst's, "
-                                "`spawn.` the spawns, `route.` the root's turns."
+                                "selects one kind of activity: `analyst.` every analyst's events, "
+                                "`reviewer.` the reviewer's, `spawn.` the briefs handed to children "
+                                "and their reports (a unit's start is its `unit.spawn` line), "
+                                "`route.` the line opening each of the root's turns."
                             ),
                         },
                         "actor": {

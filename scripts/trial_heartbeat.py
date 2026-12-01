@@ -42,7 +42,7 @@ def caps() -> dict[str, int]:
         config = load_orchestration_config()
     except Exception:  # noqa: BLE001 — a heartbeat outside the package's environment reads the defaults
         config = {}
-    return {key: int(config.get(key) or default) for key, default in CAP_DEFAULTS.items()}
+    return {key: int(default if config.get(key) is None else config[key]) for key, default in CAP_DEFAULTS.items()}
 
 
 CAPS = caps()
@@ -70,6 +70,7 @@ _PROVIDER_FAULT = re.compile(
 def summarise(ledger: Path) -> dict:
     """Everything worth knowing about a run, from its ledger alone."""
     events: Counter[str] = Counter()
+    latest: dict[str, int] = {}
     cost = 0.0
     tools: list[str] = []
     commits: list[str] = []
@@ -99,6 +100,7 @@ def summarise(ledger: Path) -> dict:
             event = row.get("event", "")
             data = row.get("data") or {}
             events[event] += 1
+            latest[event] = lines  # where each event last fired (the phase reads it)
             last_event = event or last_event
 
             if event == "cost.call":
@@ -164,7 +166,7 @@ def summarise(ledger: Path) -> dict:
         "briefs": briefs,
         "root_turns": events.get("route.turn", 0),
         "spawned": events.get("unit.spawn", 0),
-        "phase": _phase(events),
+        "phase": _phase(latest),
         "coder_turns": events.get("coder.turn_end", 0),
         "coder_calls": events.get("coder.tool_use", 0),
         "wanted_human": sum(
@@ -194,21 +196,26 @@ def summarise(ledger: Path) -> dict:
     }
 
 
-def _phase(events: Counter[str]) -> str:
-    """How far the run has come, inferred from what has fired at all (the latest stage reached)."""
-    for marker, phase in (
-        ("run.finish", "finished"),
-        ("route.end", "route ended (report to the human)"),
-        ("commit", "a tool committed"),
-        ("coder.session_start", "authoring"),
-        ("spawn.report", "children reporting"),
-        ("unit.spawn", "team working"),
-        ("route.turn", "the root's turn"),
-        ("run.start", "starting"),
-    ):
-        if events.get(marker):
-            return phase
-    return "unknown"
+#: The phase each marker event opens; a run that finished stays finished.
+_PHASES = {
+    "route.end": "route ended (report to the human)",
+    "commit": "a tool committed",
+    "coder.session_start": "authoring",
+    "spawn.report": "children reporting",
+    "spawn.task": "a child briefed",
+    "unit.spawn": "team working",
+    "route.turn": "the root's turn",
+    "run.start": "starting",
+}
+
+
+def _phase(latest: dict[str, int]) -> str:
+    """What the run is doing: the phase of the marker event that fired last (``latest``: each event's
+    last line number), ``finished`` once ``run.finish`` fired."""
+    if "run.finish" in latest:
+        return "finished"
+    fired = [(latest[marker], phase) for marker, phase in _PHASES.items() if marker in latest]
+    return max(fired)[1] if fired else "unknown"
 
 
 def acknowledged(notes: Path) -> list[str]:

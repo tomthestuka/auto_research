@@ -197,7 +197,8 @@ further (`units.seats`).
   child granted `author_tools`, a member off our loop or of a vendor no (coder, co-lead) pair passes against,
   each answered with the choices passing every one of these checks), then a grant that cannot work refused (`grant_problem`: `author_tools` on a report
   holding no briefs or naming more than one toolkit, a target neither the child nor a definition its grant
-  may spawn runs (`definitions.pipeline_target_problem`, row 6a D2; at a regrant with the new grant applied), a model member off our loop, no vendor pair passing
+  may spawn runs (`definitions.pipeline_target_problem`, row 6a D2; at a regrant with the new grant applied and
+  the child's live children counted, `Spawner.children_of`), a model member off our loop, no vendor pair passing
   against the child's own member, CLAUDE.md §9.7 Grants), then the brief judged by the `brief` class's
   jobs (`_judge_brief`: `TaskBrief`, both stages at the call; refused `rule: brief`, "spawn was not run:
   fix the brief and call spawn again." with the problems), then `Run.spawn` (the child's grant within the
@@ -1340,15 +1341,19 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   refuses for a starting unit under the topology's caps and the run's scope (its grant's caps, its reach,
   the seat count); no grant is compared with its parent seat's: the starting seats are the human's
   spawns, main's ruling); `read_seat(path, *, sha256=None) -> Seat` (refuses a changed
-  file when `sha256` is given); `pipeline_target(definitions, holders) -> str | None`.
+  file when `sha256` is given).
 - `resolve_problems(definition, toolkit_names=None) -> list[str]`: every name of a definition that
   does not resolve (the loader's checks without the stem check), the seat files' check.
 - `pipeline_target_problem(definition, *, children=(), templates=None) -> str | None` (row 6a D2): why a
   holder's `grant.author_tools` target serves no unit: none of the holder's own `toolkits`, those of its
-  `children` (definitions; at launch, its starting children's seats with their edits) and those of the
-  templates its `grant.spawn` names (`templates`, default `load_definitions()`) is the target. The refusal
-  names the toolkits reached and says to add to `grant.spawn` a definition running the target. Called by
-  the launch's seat checks (`seats._launch_problems`) and by `spawn.grant_problem` (a spawn and a regrant).
+  `children` (definitions as their seats hold them: its starting children at launch, its live children at a
+  regrant) and those of the templates its `grant.spawn` names (`templates`, default `load_definitions()`) is
+  the target. The refusal, read by the unit setting the grant, says what the holder, the definitions it may
+  spawn and its children run, and names the definitions running the target (or says none does). Called by
+  the launch's seat checks (`seats._launch_problems`) and by `spawn.grant_problem(definition, *, children=())`
+  (a spawn, no children yet; a regrant, `Spawner.children_of(child)`: every child under it, a starting seat
+  included, but one that failed or stopped, each by its seat's definition). The spawn tool's `author_tools`
+  description states the rule.
 - `definition_json_schema() -> dict`: `UnitDefinition.model_json_schema()` (`additionalProperties:
   false`, every field required but `source`). Name membership is the loader's, not the schema's.
 - Invariants: a definition's `name` equals its file stem; `reach.write` holds only `own`; `toolkits` non-empty requires
@@ -1890,3 +1895,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   regrant (`spawn.grant_problem`). The check it replaces read only executing starting seats and skipped when
   none ran (never firing for the default team). Main's ruling: the two old assertions accepting such a target
   rewritten to the rule (`tests/test_seats.py`, `tests/test_pipeline_holder.py`); new `tests/test_pipeline_target.py`.
+- 2026-12-01 — Row 6a D2 review (`tmp_review_6a_D2.md`): F1 (main's ruling) a regrant counts the child's live children (`Spawner.children_of`), so launch and regrant apply one rule; F2 the refusal says what the holder, its spawnable definitions and its children run and names the definitions running the target, the spawn tool's `author_tools` description states the rule; F5 the stale `seats.pipeline_target` clause removed. Residuals: a target reached only through a spawnable template passes even when caps or the overseer will never allow that spawn; a run launched before D2 resumes unchecked (resume takes no edits); grandchildren never count.

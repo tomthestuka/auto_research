@@ -27,10 +27,11 @@ Search the index, then open what you found. Four tools:
 
 - **`brief_history`** — one line per event, filtered. Start here. `max_lvl=4` shows the shape of
   the run; `event_prefix` narrows to one kind of activity (event names are dotted and
-  hierarchical: `analyst.` selects every analyst's events, `spawn.` the spawns and the reports
-  they deliver, `route.` the root's turns); `actor` narrows to one unit by its instance name (a
-  spawned unit's is the name its parent gave it, listed on its `unit.spawn` line); `contains`
-  matches summaries.
+  hierarchical: `analyst.` selects every analyst's events, `reviewer.` the reviewer's, `spawn.`
+  the briefs handed to children and the reports they deliver, `unit.spawn` each unit's start,
+  `route.` the line opening each of the root's turns); `actor` narrows to one unit by its instance
+  name (a spawned unit's is the name its parent gave it, listed on its `unit.spawn` line);
+  `contains` matches summaries.
 - **`ledger_event(sequence)`** — one event in full, including the payload. This is where the
   answers live. A payload can be very large, so it arrives windowed: the reply names the total
   size and the next offset, and a negative `bias` reads from the end, where a long tool dump

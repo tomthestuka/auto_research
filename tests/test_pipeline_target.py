@@ -21,7 +21,7 @@ import pytest
 from tests.test_toolkits_per_unit import BETA, WORKER_B, configure, two_toolkits  # noqa: F401 — fixtures
 
 SPAWN = ["analyst", "librarian_io", "reviewer"]
-REFUSED = f"grant.author_tools: {BETA} is run by none of this unit"
+REFUSED = f"grant.author_tools: no unit could call a tool committed to {BETA}: "
 
 
 def _check(*seats):
@@ -66,8 +66,9 @@ def test_the_default_team_and_the_reviewer_alone_pass_through_the_templates_they
 def test_a_target_no_unit_the_holder_reaches_runs_is_refused_at_launch(two_toolkits):
     from auto_research.units.seats import SeatError
 
-    with pytest.raises(SeatError, match=f"seat analyst_lead: {REFUSED}.*name a toolkit one of them runs "
-                                        f"\\(research_toolkit\\), or add to grant.spawn a definition that runs {BETA}"):
+    with pytest.raises(SeatError, match=f"seat analyst_lead: {REFUSED}the unit holding the grant runs no toolkit; "
+                                        "the definitions its grant may spawn \\(analyst\\) run research_toolkit; add "
+                                        f"to its grant.spawn a definition that runs {BETA} \\({WORKER_B}\\)"):
         _check(*_team(_coordinator()))
     # A grandchild on it does not count: the reviewer's own children run research_toolkit only.
     with pytest.raises(SeatError, match=f"seat reviewer: {REFUSED}"):
@@ -150,3 +151,42 @@ def test_a_regrant_whose_target_the_childs_new_grant_reaches_no_unit_of_is_refus
     outcome = asyncio.run(spawner.regrant("reviewer", "kid", {"spawn": [WORKER_B], "author_tools": [BETA]}))
     assert not outcome.is_error, outcome.text
     assert read_seat(seat.path).definition.grant.author_tools == (BETA,)
+
+
+def _family(tmp_path, monkeypatch, grandchild: str, status: str = "filed"):
+    """The reviewer's child ``kid`` (spawning ``analyst_worker_b``, authoring beta) with one child ``gk`` of
+    ``grandchild`` in state ``status``, each wired with its seat file as a spawn writes it."""
+    from auto_research.schemas.unit import Grant
+    from auto_research.units.definitions import definition_of
+    from auto_research.units.seats import add_seat
+    from auto_research.units.spawn import Child
+
+    spawner = _spawner(tmp_path, monkeypatch)
+    kid = definition_of("analyst").model_copy(update={"grant": Grant(spawn=(WORKER_B, "analyst"), author_tools=(BETA,))})
+    spawner.run.spawn("reviewer", kid, call="c1", name="kid")
+    gk = definition_of(grandchild).model_copy(update={"grant": Grant()})
+    spawner.run.spawn("kid", gk, call="c2", name="gk")
+    for name, parent, definition, state in (("kid", "reviewer", kid, "filed"), ("gk", "kid", gk, status)):
+        spawner.children[name] = Child(instance=name, parent=parent, definition=definition.name, source=name,
+                                       unit=SimpleNamespace(seat=add_seat("pt", name, definition)), status=state)
+    return spawner
+
+
+def test_a_regrant_counts_the_childs_live_children(tmp_path, monkeypatch, two_toolkits):
+    """Main's ruling on review F1: a regrant counts the children the child has, as launch counts starting
+    children; narrowing kid's spawn list keeps beta while its child gk runs beta."""
+    spawner = _family(tmp_path, monkeypatch, WORKER_B)
+    outcome = asyncio.run(spawner.regrant("reviewer", "kid", {"spawn": [], "author_tools": [BETA]}))
+    assert not outcome.is_error, outcome.text
+
+
+@pytest.mark.parametrize(("grandchild", "status", "says"), [
+    pytest.param("analyst", "filed", "its children run research_toolkit", id="child-on-another-toolkit"),
+    pytest.param(WORKER_B, "failed", "the definitions its grant may spawn (none) run no toolkit; add", id="ended-child"),
+])
+def test_a_regrant_whose_children_run_no_target_is_refused(grandchild, status, says, tmp_path, monkeypatch,
+                                                         two_toolkits):
+    spawner = _family(tmp_path, monkeypatch, grandchild, status)
+    outcome = asyncio.run(spawner.regrant("reviewer", "kid", {"spawn": [], "author_tools": [BETA]}))
+    assert outcome.is_error and outcome.text.startswith(f"regrant was refused: grant: {REFUSED}"), outcome.text
+    assert says in outcome.text, outcome.text

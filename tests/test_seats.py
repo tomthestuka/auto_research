@@ -376,7 +376,7 @@ def test_a_pipeline_target_no_unit_the_holder_reaches_runs_is_refused(tmp_path, 
     the analyst template it spawns nor its starting children run would commit tools no unit calls."""
     from tests.test_toolkits_per_unit import BETA
 
-    refused = f"seat analyst_lead: grant.author_tools: {BETA} is run by none of this unit"
+    refused = f"seat analyst_lead: grant.author_tools: no unit could call a tool committed to {BETA}"
     with pytest.raises(SeatError, match=refused):
         _topology("q2", {"analyst_lead": _authors(BETA)}, _units(2))
     _topology("q2", {"analyst_lead": _authors(BETA), "analyst_worker_1": {"toolkits": [BETA]}},
