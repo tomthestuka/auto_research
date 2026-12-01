@@ -25,11 +25,11 @@ research request, searches the literature, runs analyses and reviews the results
   grant, briefs the **coding pipeline**, which authors a new tool through a gated, branch-only flow.
 
 **Phases 1–2 — done:** an end-to-end skeleton, then tool authoring and provenance at every role edge. **Phase 3 —
-active: generalize the MTA unit.** Every graph role is one unit, the **Minimal Trustable Agent**: a toolkit, inputs, a
+active: generalize the MTA unit.** Every role is one unit, the **Minimal Trustable Agent**: a toolkit, inputs, a
 quick channel, and one report written in its loop that leaves only through `turn_end`'s validator, every cited value
 bound to a runtime-minted receipt and shown in the box the runtime draws. Phase 3 makes the unit **one configurable thing** (per unit: toolkit roots; sandbox,
-execution backend and environments; whether it may spawn a unit or the coding pipeline); the four roles become four
-**definitions**. The MTA is a **membrane around an untrusted agent** (ruling 2026-11-22): a jail bounds its reach, one
+execution backend and environments; whether it may spawn a unit or the coding pipeline); the roles become
+**definitions** (today `reviewer`, `librarian_io`, `analyst` and the opt-in `overseer`). The MTA is a **membrane around an untrusted agent** (ruling 2026-11-22): a jail bounds its reach, one
 door carries every call into our tools (the input validator on the way in, `turn_end`'s validator on the way out), a
 driver owns its lifecycle; the agent inside is any runtime (`auto_research`, `claude-agent-sdk`, `openai-codex`).
 **An MTA unit is any agent harness plus the MTA membrane, usable under any orchestrator, its mechanisms kept as
@@ -48,7 +48,7 @@ Two repositories, as a safety mechanism: "the system cannot modify its own code"
 
 | Repo | Contents | Who commits | Runtime access |
 |---|---|---|---|
-| **`auto_research`** | Orchestration: graph, units, `prompts/`, schemas, storage, sandbox, report. | **The human only.** | **None**, in any phase. |
+| **`auto_research`** | Orchestration: run path and router, units, `prompts/`, schemas, storage, sandbox, report. | **The human only.** | **None**, in any phase. |
 | **`research_toolkit`** | Domain tools: uniform `<domain>_utils/` packages ([P2 §9.2](CLAUDE_p2.md#92-toolkit-architecture--the-uniform-module-structure)) and environment definitions. | **The human**, plus the runtime's one commit per tool **on a branch**. | **Read-only** for discovery and calls; the only write path is the gated author → gate → review flow ([P2 §9](CLAUDE_p2.md#9-phase-2--tool-authoring-the-active-phase)). |
 
 - The runtime is **master-blind**: it commits to a working branch and has no concept of, reference to or path to the
@@ -61,9 +61,8 @@ Two repositories, as a safety mechanism: "the system cannot modify its own code"
 
 ## 2b. `turn_end` is the only exit — provenance at every role edge
 
-**Every graph role leaves its loop through `turn_end` and nothing else, enforced mechanically**: no fallback composes an
-artifact, no heuristic reads a turn as finished, no cap returns an unfiled result. It binds reviewer, librarian, lead and
-workers; the coding pipeline's exits are a gated commit or an honest failure. §2 binds **what code may run**; this
+**Every unit leaves its loop through `turn_end` and nothing else, enforced mechanically**: no fallback composes an
+artifact, no heuristic reads a turn as finished, no cap returns an unfiled result. It binds the reviewer, the librarian, every analyst and the overseer, and the co-lead's verdict; the coding pipeline's exits are a gated commit or an honest failure. §2 binds **what code may run**; this
 binds **what may be claimed** (written late, and it should have been there from the start). An isolated toolkit with
 unvalidated edges gives trustworthy tools and untraceable conclusions; validated edges over a rewritable toolkit give
 careful accounting of unreliable work. **Only both together make provenance complete**, and the repository rests on it.
@@ -71,7 +70,7 @@ careful accounting of unreliable work. **Only both together make provenance comp
 Consequences, each with its measured failure:
 - **A role's artifact is written by the role in its loop and submitted by `turn_end`**; composing one, in or after the
   loop, fabricates provenance (worker fallback compose deleted, F5; tool-less fallback removed, Q3 2026-11-21; closed
-  for every graph role 2026-09-24; the co-lead files its verdict as its report through its own `turn_end`, judged by
+  for every role 2026-09-24; the co-lead files its verdict as its report through its own `turn_end`, judged by
   the `verdict` class's jobs (RC3, RC0, 2026-11-23), after a composed verdict turned the loop's rejection into an
   approval, polevo-20261105 seq 2765 → 2768).
 - **No heuristic decides a finish** (`len(content) > 40` lost a completed 14-quantity reproduction to a 58-character
@@ -199,8 +198,8 @@ its prompt or task schema. The tool author's structure context comes from toolki
 config ([P2 §9.3](CLAUDE_p2.md#93-actors-and-the-propose--author--review-flow)).
 - **`prompts/conventions.md`** holds what every unit needs (how `turn_end`, receipts, citation and the channel work; the
   manuscript register; run-coined terms said plainly), loaded before each unit role's prompt (2026-10-27,
-  `agents.prompts.UNIT_ROLES`); the role file holds its job and scope. Workers and the lead weigh every incoming text as
-  a claim to check against receipts; probes, briefs and `follow_up` name results by handle (2026-10-26).
+  `agents.prompts.UNIT_ROLES`); the role file holds its job and scope. Every analyst weighs every incoming text as
+  a claim to check against receipts; briefs (a spawn's or a `rebrief`'s task brief, a `tool_request`, a job) name results by handle (2026-10-26).
 - **The domain is the toolkit's** (ruling 2026-11-09): prompts name no archive, mission or package; they point to the
   toolkit's root and package `README.md`s, read like any file (a recorded read, never evidence).
 - **`prompts/runtime_<package>.md`** is an agent runtime's tool-name note (claude-agent-sdk, openai-codex), loaded
@@ -234,8 +233,8 @@ with any provider (no routing framework).
   only vendor-wide wire behaviour and documented limits. Launch refuses a member without an entry; preflight's last
   check before the human channel's (`member_media`) sends every chat member one tiny image and one tiny PDF. No member carries a capability flag.
 - **Providers:** OpenAI, Anthropic, Google, DeepSeek, Z.AI, Alibaba (the last three over the Responses dialect);
-  reaching a vendor is not eligibility (the table and a live probe are). **Vision binds the roles sent figures**
-  (reviewer, lead, worker; audited 2026-08-25 at the call sites); the co-lead receives no image by construction, the
+  reaching a vendor is not eligibility (the table and a live probe are). **Figures reach the roles sent them**
+  (the reviewer and every analyst: a tool's figures in its own turn, a child's placed figures with its delivered report); no member is refused for the media it takes (main's ruling, 6a row M): the sanitiser withholds an image from a text-only member with a note; the co-lead receives no image by construction, the
   librarian needs documents, the status monitor neither; an author is a harness subprocess, never a `ModelHandle`.
   Since `view_receipt` opens any receipt, any role may be handed any medium (ruling 2026-11-04); the sanitiser (§9.3.9)
   makes that safe.
@@ -248,7 +247,7 @@ with any provider (no routing framework).
   names a model **and** an SDK runtime; a member's `harness:` names its agent runtime by package, `auto_research` (our
   harness, the default of a member naming none), `claude-agent-sdk` or `openai-codex` (2026-11-22); a unit member's
   (provider, runtime) pairing is checked at launch as the coder's is (a documented endpoint needs `base_url`, its key
-  variable set); legal pairings are a table (`sandbox/coder/harness.py`). Architectural choices stay with the lead.
+  variable set); legal pairings are a table (`sandbox/coder/harness.py`). Architectural choices stay with the holder.
 - **Defaults today** (config): reviewer `claude-fable-5` (+ `gpt-5.6-sol`); `analyst` members `claude-sonnet-5` (a
   spawned analyst's default), `gpt-5.6-terra`, `claude-opus-5` (the configured coordinator, `analyst/claude_opus_5`);
   `librarian_io` `claude-sonnet-5`, coder `deepseek-flash` under `openai-codex`, co-lead
@@ -280,7 +279,7 @@ arrives where the figure first appears (B18, 2026-10-18).
 
 Built 2026-09-24 (`schemas/artifacts.py`, `auto_research.provenance`; normalisation detail in `provenance/DOCS.md`).
 - **One shape** (`figure | result | data | paper | web | human | commit`), handles `<source>:<letter><n>`
-  (`analyst_worker_0:r12`, `lib:p4`, `rev:d1`, `input:h1`): the unit's receipt source (§9.4), then the kind's letter.
+  (`spectral_fit:r12`, `lib:p4`, `rev:d1`, `input:h1`): the unit's receipt source (§9.4), then the kind's letter.
 - **Minted by the runtime, never declared:** the hash is over the bytes the runtime stored; the producer (tool kind,
   toolkit commit, call id, argument hash, environment fingerprint) is stamped by the code that ran the work; a returned
   figure is re-hashed (a disagreeing hash overridden with a note, a missing file dropped). Receipts: every call's output;
@@ -296,7 +295,7 @@ Built 2026-09-24 (`schemas/artifacts.py`, `auto_research.provenance`; normalisat
   `commit` (minted when `submit_for_review` commits: tool, SHA, branch, submissions), a paper, or the request. Citing
   anything else is refused, naming it ("a file you read", "a web page", "shell output", "a task brief", "a tool brief",
   "a catalog listing", "a listing a tool returned": a toolkit tool declaring `returns: "navigation"`, such as
-  `data_catalog`, whose receipt also passes by no `$ref`, answered "pass the store record the listing names"). Briefs (`follow_up`, `what_to_probe`, `tool_request`: reports of their own on the turn's edges, §9.8) are exempt and ground nothing downstream.
+  `data_catalog`, whose receipt also passes by no `$ref`, answered "pass the store record the listing names"). Briefs (a task `brief`, a `tool_request`, a tool brief `spec<n>`, a job's brief: reports of their own on the turn's edges, §9.8) are exempt and ground nothing downstream.
 - **Ancestry:** files a call names are hashed before it runs; an input an earlier receipt produced is its parent, so
   `failed`/`synthetic` propagate to every descendant (a flagged receipt describes, never grounds). Values pass between
   toolkit calls **by reference** (2026-10-26), `{"$ref": "<handle>#<json-pointer>"}`, resolving only the caller's own
@@ -370,7 +369,7 @@ Built 2026-09-24 (`schemas/artifacts.py`, `auto_research.provenance`; normalisat
 
 ## 8. The system as it stands
 
-After Phase 3 step 5 and rows RC and VB; the module `DOCS.md` holds each interface. Phase 3 extracts this system; it does not rebuild it.
+After Phase 3 steps 5, 6 and 6a and rows RC and VB; the module `DOCS.md` holds each interface. Phase 3 extracts this system; it does not rebuild it.
 
 **Foundation.** `schemas`; `models` over six vendors (key failover, transient retry, the sanitiser, volume limits quoted
 from vendor docs, provider tool search `defer_loading`, Anthropic context editing off, `schema_limits`: Anthropic's
@@ -402,15 +401,17 @@ interrupted, versioned report drafts restored). Row RC: the channel's `ask` (a j
 report judged by its class's jobs (`guard/jobs.py`, a CI-style pipeline; the jobs in `agents/report_jobs.py`, §9.8).
 Row VB: the lineage job (`citations_lineage`) on every result class and `answer`; written ⟦ ⟧ refused by every
 class's parse job and printed as brackets in every channel text a unit wrote.
-- `units/` — `Unit` (definition + harness + guard) and the loader; the four role classes are thin subclasses holding
-  their graph task adapter and role state (Q1 a); the definition configures today's providers per turn and its granted
-  names are checked each fresh turn (Q2 a). Roles: reviewer (renders and compiles in `turn_end`), librarian, worker
-  (toolkit tools in its backend; `tool_request`), lead (its report is its decision; `author_chain`, one brief per link).
+- `units/` — `Unit` (definition + harness + guard) and the loader; the three role classes are thin subclasses holding
+  their turn's task adapter and role state (Q1 a); the definition configures today's providers per turn and its granted
+  names are checked each fresh turn (Q2 a). Roles: reviewer (the root's `route_turn`;
+  renders and compiles in `turn_end`), librarian, analyst (one definition: an executing analyst runs toolkit tools in
+  its backend and files a `tool_request` to its parent; a coordinating one spawns and re-briefs children; any holder
+  of `author_tools` drives `author_chain`, one brief per link).
   Step 3 adds the driver (`units/runtime.py`: `LoopDriver`, `SessionDriver`), the SDK adapters (`units/runtimes/`) and
   the seat files (`units/seats.py`). Step 5 adds: `units/wiring.py` `wire_unit(unit, instance, RunContext)`, which wires
   any definition from its fields (identity, store logins, an executing unit's shell, registry and REPL, opener,
   read-only tools, the channel; the pipeline's `wire_seats` is one client; nothing under `units/`, `guard/`, `harness/`
-  imports `graph` or `consensus`, pinned by a test); `units/run.py` `Run` (caps, the run's scope, one flat instance
+  imports `graph`, pinned by a test); `units/run.py` `Run` (caps, the run's scope, one flat instance
   table, `teardown_order`); `units/spawn.py` `Spawner` (kind A, §9.7); `Unit.run_brief` (any definition starts from a
   brief); keyed turns (`unit.turn.start/end/result`: a re-issued key is answered from the record); every process of a
   unit started at its first turn (lazy start).
@@ -428,17 +429,16 @@ production functions (`check_seat_topology`, `wire_seats`, `Router`, `command_co
 `consensus/` and `DebateToConverge` are gone; one cap per parent→child edge, `max_briefs` (3).
 
 **Spawning and resume** (step 5, §9.7). A unit whose grant lists a definition declares `spawn(definition, name, brief, grant, model)`
-(the starting units' templates list all four; a child's grant is the one its parent passes, omitted = nothing); a child's reach, network and environments lie within the run's scope,
+(every team template lists `analyst`, `librarian_io`, `reviewer`; the default topology's coordinating seat `[analyst]`; a child's grant is the one its parent passes, omitted = nothing); a child's reach, network and environments lie within the run's scope,
 `max_agents` 20 and `max_depth` 5 are run-wide; the spawn returns at once, the child's filed report (or recorded
 failure) reaches the parent's inbox and its citations the parent's citable scope; children live for the run, torn
-down leaf to root by the instance table's parent pointers. **The ledger is the run's checkpoint:** the research loop
-(`graph.builder.ResearchGraph`) keeps nothing outside the ledger; each mechanism records and replays its own lines per instance (node lines `orch.node.*` and
-the state fold in `graph/position.py`; `unit.turn.*`; the door's calls in flight and report versions; the inbox; the
+down leaf to root by the instance table's parent pointers. **The ledger is the run's checkpoint:** the router
+(`graph/router.py`) keeps nothing outside the ledger; each mechanism records and replays its own lines per instance (the router's `route.turn`/`route.end` folded with `run.report` and `run.human.*`; `unit.turn.*`; the door's calls in flight and report versions; the inbox; the
 spawn registry; SDK `session.*`); one resume sequence in `run_research`, started from the shell (`--run-id <id> --resume`,
 no question: the launch's recorded one), refuses a live, finished or old-format run, then restores and continues mid-turn. An agent crash is that
 agent's recorded failure, a run incident stops the run.
 
-**Coding pipeline.** `ToolSpec` brief → author harness (`claude-agent-sdk`/`openai-codex`) in an isolated worktree, beside the lead
+**Coding pipeline.** `ToolSpec` brief → author harness (`claude-agent-sdk`/`openai-codex`) in an isolated worktree, beside its holder
 on the channel (the coder runs the pipeline's tests and regression jobs, with their return checks, on its tree through
 `run_ci`, at no cost to the submissions; the scans run only on a submission, L1f) → the **CI pipeline** (2026-11-09), required jobs held by the orchestration: change scope, environments,
 no-fabrication, structural, minting (argument kinds, return roles `structural.return_roles`: every new or changed
@@ -473,11 +473,11 @@ per environment fingerprint (4a).
 
 **Data store** (step 0b, `store/DOCS.md`): S3 bytes + a Postgres catalog. The launch starts a local store (versitygw,
 Postgres; both outlive the run), revokes dead runs' keys and reconciles before preflight; each unit holds its own S3
-user and login for the run, with the role its definition's `reach.stores` names (workers `producer`, the lead `reader`). The catalog holds products by recipe hash, "current"
+user and login for the run, with the role its definition's `reach.stores` names (the analyst template `producer`, the coordinating seat `reader`). The catalog holds products by recipe hash, "current"
 per (bucket, kind, subject), flags and events, written by agents only through SECURITY DEFINER functions; the
 reconciler verifies by hash, adopts expired complete uploads, flags orphans and disk edits, and moves "current" to the
 newest verified, unflagged product of a declared toolkit's tool on its authoring branch. The human overrides as `ar_human` and retires a product to free its space (`retire`: state
-`retired`, its reason and the deleted objects recorded, never re-produced; catalog version 2); the lead reads the catalog via `catalog_query` (navigation).
+`retired`, its reason and the deleted objects recorded, never re-produced; catalog version 2); a unit holding the `catalog` tool set reads it via `catalog_query` (navigation).
 
 **HITL, report, entry.** `human_handler`; Telegram and CLI; `/stop` (cancellation, leaf-to-root cleanup, landing
 checklist), `/steer`, `/status`, the first two answered at once; resume from the ledger, from the shell only (above).
@@ -496,7 +496,7 @@ notebook, detached `run_research_nohup`. Benchmarks (parked, §13): `gate_bench`
 2026-10-06 "decided against" list): the unit is usable under any orchestrator, ours or another (a LangGraph graph of
 someone else's), and its mechanisms (harness, driver, door, channel, spawn registry, orchestration) are kept as
 decoupled as possible: each owns its state and its replay, sharing only the instance id. One unit, configured per
-instance; the four roles as definitions; a new role costs a definition, not a class.
+instance; the roles as definitions; a new role costs a definition, not a class.
 
 **Positioning** (investigation 2026-09-27 → 10-06, `tmp_landscape_071526.md` §7b): every primitive is anticipated
 (receipts and exit gating: ECT, NabaOS, data-to-paper; taint: CaMeL, FIDES, TaintDroid; scoped citation: object
@@ -505,8 +505,8 @@ capabilities, Agent Zero Memory; every-edge validation: EnviSmart, Pydantic AI).
 and **self-laundering** as a named failure class. Describe the system in those terms, never as "the first" of anything.
 
 **Runtimes (ruling 2026-11-22):** the unit runs
-on `auto_research` (our harness), `claude-agent-sdk` or `openai-codex`, named by package, chosen per model member. The two callers (§3): worker,
-librarian and reviewer (the lead last) run on both SDKs in the live blue and red cells, through a harness selector.
+on `auto_research` (our harness), `claude-agent-sdk` or `openai-codex`, named by package, chosen per model member. The two callers (§3): an executing analyst,
+the librarian and the reviewer run on both SDKs in the live blue and red cells (a holder stays on `auto_research` until K10), through a harness selector.
 **Tool mapping:** a runtime's established basic tools (read, web, shell; no edit tool on either SDK, ruling 2026-11-22) are used as they are, their calls logged
 into `monitor.jsonl` like the coder's (reads, minting nothing); we provide only what is ours (report tools, `turn_end`,
 the channel, `view_receipt`, toolkit tools, papers and literature, the catalog, the REPL's environment tools, the coding
@@ -549,8 +549,8 @@ four walls (ruling 2026-11-22). Its hooks may speed a rule up; none enforces one
 | credentials | each unit's own store keys; its model key inside its jail | a unit acts only as itself |
 | the driver | lifecycle outside the agent | one exit, caps, faults, texts delivered, context |
 
-- **The definition** (`config/units/<name>.yaml`, §9.4) configures all four: source, model (whose member names the
-  runtime), prompt (replacing the runtime's own system prompt), report, validators, tool sets, execution, toolkits,
+- **The definition** (`config/units/<name>.yaml`, §9.4) configures all four walls: source, model (whose member names the
+  runtime), prompt (replacing the runtime's own system prompt), report (judged by its class's jobs, §9.8), tool sets, execution, toolkits,
   coding pipeline, caps, spawn grants (step 5).
 - **`auto_research` goes through the same door:** the guard leaves the harness's hooks and sits behind the door, so one
   oracle (`tests/invariants`) judges every runtime by its output; the harness stays guard-free (§8).
@@ -655,8 +655,8 @@ they hold for the one unit whatever its definition; `tests/invariants/` freezes 
    worktree, none into the human's conda environments or package cache.
 8. **Contained failure.** A tool or provider exception becomes an `is_error` result or that unit's honest failure, never
    a dead run (F6/F15/E2); `ReactBudgetExhausted` is never caught inside the loop (no composed artifact); at the
-   unit's boundary it is that unit's recorded failure (a spawned unit's goes to its parent; a starting unit keeps the
-   graph's rules, a resumed exhaustion still ending the run; step 5, ruling 2026-11-23 two failure scopes). A fault of the harness itself (our code: the receipt
+   unit's boundary it is that unit's recorded failure (every unit under the root is a child, its failure delivered to its parent,
+   a starting seat's too; the root's ends the run, a resumed exhaustion too; step 5, ruling 2026-11-23 two failure scopes). A fault of the harness itself (our code: the receipt
    store, the loop, a hook, a provider class) ends the unit's turn as its recorded failure (`HarnessFault`), never an
    `is_error` the model reads, and its parent is messaged (ruling 2026-11-18: "a harness failure kills the agent, with
    a message to its parent agent"; built step 1). A fault after the guard accepted `turn_end` is recorded with the guard's
@@ -702,7 +702,7 @@ A definition names no validator: each report class's jobs are `orchestration.yam
 2026-11-23), checked by preflight `unit_definitions`, bound per run at launch and recorded on `run.start`, so none can be
 dropped (§9.8).
 Preflight's `reach_excludes_repo` refuses a reach that is, holds or lies inside this repository. Preflight's `unit_definitions` item and
-every seat's wiring (`graph.runtime.bind_definition`) load the definitions, so a bad one fails at launch naming file and
+every seat's wiring (`units.wiring.bind_definition`) load the definitions, so a bad one fails at launch naming file and
 field; preflight also refuses a report kind the role class cannot file.
 
 **One config file per seat** (ruling 2026-11-22, adopted the same day): definitions in `config/units/` are templates,
@@ -711,11 +711,12 @@ frozen at runtime like the rest of this repository; each seat's live config is i
 state under the data dir).
 - **At launch** every seat's file is seeded from its role's template plus the topology given at launch, by one of two
   routes (ruling 2026-11-22): the agent map (6b) keeps the edited configuration in the browser and hands it to the
-  launch; code passes it to the launch call, `run_research(seats={instance: {field: value}})` (built L1g-b). Before
+  launch; code passes it to the launch call, `run_research(topology=…)` (a `Topology`, its mapping or a YAML/JSON file: each seat's
+  definition, `edits` and optional brief). Before
   preflight's paid checks the topology is checked as the templates are (`check_seat_topology`: unknown seat or field,
   report kind, toolkit grants, reach, runtime pairing, pipeline target; refused as `unit.seat.refused`, nothing
   written); the seats' wiring (`wire_seats`) then writes each file and the run's seat record (`<ledger_dir>/seats.json`,
-  each file's SHA-256, mirrored on the ledger as `unit.seat`). Every seat runs from its own file, so one worker can hold
+  each file's SHA-256, mirrored on the ledger as `unit.seat`). Every seat runs from its own file, so one analyst can hold
   another toolkit.
 - **A seat's file is written once** (ruling 2026-11-23, dropping mid-run edits as unlikely): at launch, or at spawn for
   a child (`units.seats.add_seat`, validated by the same schema, within the run's scope (§9.3.5), hashed into the
@@ -731,7 +732,7 @@ state under the data dir).
   nested roots, a top-level package or an `envs/<name>` in two toolkits, two tools under one provider function name, a
   tool-name collision, a package that fails to import). Each unit runs the toolkits its definition names; an executing
   unit names exactly one (its REPL and shell, registry, catalogue and jail mounts are that toolkit's); the reviewer and
-  lead read all of them through the `toolkits` place; launch refuses an executing unit whose reach reads a toolkit it
+  the coordinating seat read all of them through the `toolkits` place; launch refuses an executing unit whose reach reads a toolkit it
   does not name (`reach_excludes_other_toolkits`).
 - A toolkit is writable only through the coding pipeline whose target it is (kind B, §9.7), one credit pool and one merge
   queue per toolkit; the CI pipeline's structural job refuses a package or `envs/<name>` another declared toolkit holds
@@ -805,7 +806,7 @@ state under the data dir).
   outside `/etc` (WSL).
 - **Environments** (F18, built and live-verified 2026-10-07; rulings 2026-10-05/06):
   - **Owned by the pipeline:** agent environments are `ar-<name>`, created or changed only by a gated, reviewed commit;
-    units list and use them; a missing one is a `tool_request` to the lead, then the pipeline.
+    units list and use them; a missing one is a `tool_request` to the unit's parent, then a holder's pipeline.
   - **Defined in the toolkit** (`envs/<name>/`), named by a package in `tool_config.yaml`; activation (`activate.sh`,
     `boot.py`) changes only through the pipeline; a derived environment layers over a human prefix, read-only.
   - **What one is:** a conda prefix (pip only for what conda-forge lacks, pinned `name==version`), activation, and
@@ -843,7 +844,7 @@ state under the data dir).
   created, starting and finished included), `max_depth: 5` (generations from the starting units, depth 0); a grant may
   lower them, never raise them; a spawn past either cap is refused.
 - **Instance identity** (ruling 2026-11-18): every ledger event names its unit instance, its definition, its parent
-  instance and the call that spawned it; an instance id is derived from its parent and that call id, so it is the same
+  instance and the call that spawned it; a spawned instance is the name its parent gave it (6a row N), recorded with the spawning call, so it is the same
   on resume; `unit.spawn`/`unit.end` open and close an instance; step 6b's run view is built from these events alone.
   As built (step 1, C3): `unit.spawn` (team `run`, level 3, actor = instance name, data `{instance, definition, parent,
   call}`) and `unit.end` (`{instance, reason}`: "the run ended", "the run's setup failed", "the run failed", "the run
@@ -905,9 +906,9 @@ state under the data dir).
   once, nothing running a model before the start. First the refusals (each `ResumeRefused`, for which the CLI writes no
   `result.json`): the run's recorded process still alive (before anything is written), an old-format ledger, a finished
   run, a launch mismatch, a ledger holding what only a started run writes but no `run.start`. Then: the launch → the
-  graph seats wired → the spawn registry (children wired dormant) → every instance's turns (`Unit.restore`) and the
-  graph's position → the inboxes and unanswered questions to the human (before any child's report is re-put, so a put
-  recorded before the crash is delivered once) → `run.resume` → the start → the graph at the node it stopped in. At the
+  starting seats wired → the spawn registry (children wired dormant) → every instance's turns (`Unit.restore`) and the
+  router's state (`route_replay`) → the inboxes and unanswered questions to the human (before any child's report is re-put, so a put
+  recorded before the crash is delivered once) → `run.resume` → the start → the router at the root's turn it stopped in (re-issued by its `route@<n>` key). At the
   start children's turns go on; a kept-turn resume the run stopped in goes on in its own turn id, its senders waiting
   again; idle seats a text wakes are resumed; a seat stopped in a keyed turn is held busy until its caller re-issues the
   key, so a text waits for that turn. The door's replay (calls in flight answered, drafts) runs where each stopped turn
@@ -934,7 +935,7 @@ state under the data dir).
   received citable scope is rebuilt from the reports it was shown.
 - **Kind B — the coding pipeline:** author harness + gate + decorrelated co-lead + `approve_edit`. It holds **two
   pointers** (ruling 2026-11-22): its **parent**, the unit instance that spawned it, and its **target**, the toolkit it
-  works on, named by the grant (`author_tools: [<toolkit>]`), not inferred from the parent's own `toolkits:` (the lead
+  works on, named by the grant (`author_tools: [<toolkit>]`), not inferred from the parent's own `toolkits:` (the default coordinating seat
   declares none and authors into one); any unit whose grant names a toolkit holds it (row K6: the vendors coder ≠
   holder, co-lead ≠ holder, coder ≠ co-lead checked at launch and spawn, the holder naming its pair or taking the first
   passing one, recorded on `pipeline.link.open`; a grant needs a report kind that files briefs, so not the librarian
@@ -984,13 +985,12 @@ state under the data dir).
 - **A report is the document on an edge** (ruling 2026-11-04): a turn holds one result report and one brief per
   outgoing edge; `write_report`/`edit_report` take a target (`report`, default the result); each type is judged by its class's jobs;
   `turn_end` validates every report, then locks them all. A live brief locks at its consumption milestone and at
-  `turn_end`; every consumer records the version read. **Built for every brief (row BR):** one type per kind of edge (`tool_request`, `what_to_probe`, `follow_up`, the tool
-  briefs `spec<n>`) and one write/lock/version path for every unit; only a tool brief is minted (its commit names it).
-  A brief may be withdrawn by an empty write before `turn_end`, and goes on only when its route applies (a probe with
-  `rework`, a follow-up with a team assigned); its handles must be receipts of the run (view is global). Delivery
-  follows the edge kind: a graph edge hands the filed brief in the receiver's task (the reviewer's follow-up routed by
-  one function, `graph.builder.review_update`), a spawn edge puts it in the parent's inbox (kind `brief`, delivered once
-  across a resume); every consumer records the version it read; step 6a unifies the two transports.
+  `turn_end`; every consumer records the version read. **Built for every brief (rows BR, 6a N, S):** one type per kind of edge (`brief`, `tool_request`, the tool
+  briefs `spec<n>`, a job's brief) and one write/lock/version path for every unit; a tool brief is named by its
+  commit, no other brief is evidence. A brief may be withdrawn by an empty write before `turn_end`; its handles must be
+  receipts of the run (view is global). One transport: a spawn's or a `rebrief`'s brief is judged at the call and minted
+  as the child's input; a `tool_request` reaches the parent's inbox with the child's report (kind `brief`, delivered once
+  across a resume); every consumer records the version it read.
 - **Validation is a CI-style pipeline** (row RC0, rulings 2026-11-23; `guard/jobs.py`, `agents/report_jobs.py`): each
   report class (the result kinds, the brief kinds with `tool_brief` for a link, `job`, `answer`, the co-lead's
   `verdict`) runs the jobs `orchestration.yaml` `report_jobs` lists, in order parse → resolve → evidence → route →
@@ -1053,7 +1053,7 @@ Each step leaves a **working, documented increment** (DOCS and README updated, c
 | RC | Done (2026-11-24) | **Report categories** (plan rows RC0–RC5): result / brief / job + answer / review verdict; validation as a CI-style pipeline per report class (`report_jobs`, §9.8); typed JSON-line brief blocks; `ask`, a job to an existing unit, with its answer report (§9.7); the co-lead's verdict through its own `turn_end`; `$args` references and their refusal hints (§7); prompts' "How the team talks". | Met: oracle 417 passed / 60 skipped / 3 xfailed; full non-live 4,764 passed, known failures in §13 (logs/dev/rc-final-20261124-*); live LRC: `ask` passes on all three runtimes, worker, lead, reviewer and librarian blue cells and worker and lead red cells pass, $7.98 (`logs/dev/lrc/`); the co-lead verdict cell not yet run. |
 | VB | Done (2026-11-28; live LVB2 passed, $5.59, `logs/dev/lvb2/`) | **Value boxes and lineage** (rows 0–10; rulings 2026-11-24, 2026-11-28): the citing syntax as one `lark` grammar with ⟦ ⟧ reserved (row 0); a typed number is text, the uncited-number refusal, exemptions and hints retired (5); roles and defaults on receipts (3); each cited value in one of four boxes (evidence, choice, fixed, paper) decided by code from the manifest's `returns` (4), drawn only by the runtime for agents (5) and in HTML and LaTeX (7); the lineage job (6); the CI pipeline checks return roles and runs the toolkit's root-level checks (8); prompts (9); launch refuses a tool without roles (10); the toolkit's roles, declared defaults, XSPEC load mark, `group_pha` by record and formal store access (toolkit `9b4dd6f`, `0a28df8`). | Met: each cited value shows its box in every view; an echoed input reads as a choice, a returned constant or default as fixed, and an evidence value with no store end is refused; oracle 424 passed / 61 skipped / 3 xfailed; full non-live 4,907 passed, only the 3 known failures (`logs/dev/vb-merge-20261128/`); live LVB2: every target cell passes ($5.59); PDF, `/data/fzhou` and IXPE-data cells not runnable here. |
 | 6 | Done (2026-11-30; live LV6 passed, $22.04 with reruns, `logs/dev/lv6/`, `logs/dev/step6-close/`) | **Coding pipeline as kind B**: `author_chain` becomes a grant any unit may hold (rows K1–K9, K6b; the grant an allow-list set by the parent; links in parallel through one merge queue and credit pool per toolkit; pinned toolkit views; crash reopen). | Met: a worker holder lands two parallel links through the queue, the second on the first's commit, two `commit` receipts, a peer reads the ruled notice (LV6 $6.23); a reviewer holder lands one (LV6 $6.80); reruns of the channel ($1.12) and lead ($2.86) cells pass; the co-lead's verdicts filed through its own `turn_end` live (12, three Sonnet assessments, no false positive); full non-live 5,191 passed, only the 3 known failures; oracle 424 passed / 61 skipped / 3 xfailed. |
-| 6a | Rows N, M, A, T1, L, S, X done (2026-12-01); LV, D todo | **Topology in code** (user 2026-11-22): one `Topology` data model in `schemas` (seats and their edits, routes, debates, grants, caps), a thin Python builder, YAML/JSON its serialized form, the layout apart; every seat holds an `assign_to` whose values are its children; the agent map edits the same model. | Today's team expressed as `config/topology.yaml`, behaviour parity by §9.3's clauses per seat kind; a second topology launched from code (row X). |
+| 6a | Rows N, M, A, T1, L, S, X done (2026-12-01); LV, D todo | **Topology in code** (user 2026-11-22, rulings 2026-11-30): a run's team is one `Topology` (`schemas/topology.py`: starting seats, the human's spawns, each a definition with edits and an optional brief; one root holding the human edge; caps), YAML/JSON its serialized form, `config/topology.yaml` the default; one `analyst` definition, report and prompt, the role set by its brief; our own router replaces LangGraph and the six nodes (rows L, S): no routing by turns, every other edge inside a unit's turn; names, `rebrief` and brief/report pairing (N); model at spawn (M); restart intensity and spend per subtree (A); reviewer-only from code (X); the agent map edits the same model (6b). | Today's team expressed as `config/topology.yaml`, behaviour parity by §9.3's clauses per seat kind; a second topology launched from code (row X). |
 | 6b | Todo | **Agent map UI** (ruling 2026-11-18), outside the runtime: `ui/server/` (FastAPI), `ui/web/` (React + TypeScript, Vite; Node from conda-forge, npm lockfile, scripts off; built files committed and served, so running needs no Node). It **listens** to `monitor.jsonl` (SSE by sequence) and **talks** only through a `ui` human channel (a Unix socket in the ledger folder: answers, `/steer`, `/status`, `/stop` via `dispatch_command`); the runtime never imports the UI, which imports only `auto_research.schemas` and the channel client. Design view: definitions and the topology file as a map (solid routes, dashed grants), edited by forms from the definitions' JSON Schema, kept in the browser and handed to the launch, which seeds the run folder (§9.4; ruling 2026-11-22), never `config/`, validated by the definition models and the runtime's config check as a subprocess; positions in a layout file. Launch: question, context and constraints start a detached run with `--human ui`. Run view: the instance tree (§9.7), status, messages, cost, per-unit transcript, report. 127.0.0.1 only, a per-launch token exchanged for a cookie, a Host allow-list, strict Origin on writes, a CSP. | A run configured, launched, watched, steered, answered and stopped from the browser; closing the browser or restarting the UI leaves it untouched; spawned units under their parents; one test per security refusal; tests fail on a UI↔runtime import outside the allowed set and on a bundle older than its source. |
 | 7 | Todo | **Live parity run**: one PI question end to end on the generalized unit. | Accepted, with a ledger shaped like Phase 2's. |
 
@@ -1090,9 +1090,9 @@ Each step leaves a **working, documented increment** (DOCS and README updated, c
 
 1. ~~Where definitions live~~ — ruled 2026-11-18 after surveying Codex, Claude Code, Google ADK, CrewAI,
    LangGraph/deepagents and DeepSeek's super-agent prototype: one YAML per definition (§9.4); prompts stay in
-   `prompts/`; a topology file names the starting units and their routes.
-2. **Routing:** keep the graph and `DebateToConverge`, or express them as kind-A spawns (ruling 2026-11-09: decided on
-   top of the unit abstraction, later).
+   `prompts/`; a topology file names the starting units and their parents.
+2. ~~Routing~~ — ruled 2026-11-30: no routing by turns; our own router runs the root, every other edge inside a
+   unit's turn (6a row S).
 3. ~~Jail without `bwrap`~~ — ruled 2026-11-09: jailing is unconditional; no working jail, no launch.
 4. **The librarian's toolkit:** literature search as a toolkit package (`lib_utils`), or `auto_research/sources` and no
    toolkit.
@@ -1128,34 +1128,35 @@ User rulings 2026-11-19/20; built step 1 (B5b/B5c, `harness/context.py`; record 
   **media pressure**; **cold cache** (idle past `compaction_cache_ttl_s` or a key change, prompt ≥
   `compaction_cold_min_tokens`; stops after three refills in a row); **turn boundary** (task not kept; the fork for a
   turn ≥ the cold floor, code alone below). Forced and media compactions run **mid-link** (the open link's record is a
-  fork of that link's conversation; the lead's chain driver re-anchors); a cold-cache one waits.
+  fork of that link's conversation; the holder's chain re-anchors); a cold-cache one waits.
 - **The record:** head line; **Pinned** (first task, every human ruling word for word, labelled direction, never
   receipts); **Milestones**; **the conversation**, one time-ordered thread of every text with the human and the team,
-  word for word (`[r2.1 @14:05] sender → recipient: "…"`); **coding links**, where everything with the pipeline folds:
-  a closed link as code facts (outcome, commit, CI and co-lead results) plus the lead's own fork's summary ("a scientist
+  word for word (`[r3 @14:05] sender → recipient: "…"`); **coding links**, where everything with the pipeline folds:
+  a closed link as code facts (outcome, commit, CI and co-lead results) plus the holder's own fork's summary ("a scientist
   no longer has to care about the code implementation, after it proved itself to work"), an open link as its own fork;
   **where the work stands** and **how you got here** (forward "because …, therefore …", citing tags); **the calls**, one
   stub each, receipts the fork needs marked "reopen with view_receipt"; **paper digests**; the **resume line**. Tags
-  `r{pass}.{round}`, `t` call, `L` link, local time, never relative; a rerun after a commit is a new round; human words
+  `r{seat turn}` (an older ledger's `r{pass}.{round}` read as recorded), `t` call, `L` link, local time, never relative; human words
   sit in Pinned and in the thread (both accepted with the layout, 2026-11-19).
 - **Report copies** replace a draft block and a `read_report` tool: after each accepted report write and `turn_end` the
   guard writes a text copy of every report of the turn into the unit's folder for `read_file` (navigation; relaxes the
   2026-09-25 out-of-reach rule for text copies only; the JSONL record stays beside the ledger).
 - **Accounting is a seam in the compactor** (each block's class, size, fate, destination at decision time; totals on
   each `…compaction` event, the next call's cache tokens on `…compaction_cache`). `analyst.tool.compactor_failed` keeps
-  its name for old ledgers; it records a failure of the lead's link-record fork.
+  its name for old ledgers; it records a failure of a holder's link-record fork.
 - **Open (unruled):** the cold floor (20,000) and cache lifetime (300 s, every vendor); per-class caps (none needed).
 
 ## 10. Tech stack & conventions
 
 - **Environment:** conda, latest stable Python, pinned in `environment.yml` (conda-forge); prefer newer packages (user,
-  2026-11-21). **Orchestration:** our own loop (`graph.builder.ResearchGraph`; ruled 2026-11-30: no framework fits, LangGraph forced a
-  second resume path), six nodes routed on the reviewer's `assign_to` with **hard iteration caps**; LangSmith run and node
-  spans when tracing is on.
+  2026-11-21). **Orchestration:** our own router (`graph/router.py`; ruled 2026-11-30: no framework fits, LangGraph forced a
+  second resume path) over a `Topology` of starting seats: the root's turns keyed `route@<n>`, every other edge inside a
+  unit's turn, **hard caps** per edge (`max_briefs`) and per run (`max_agents`, `max_depth`, restart intensity); one
+  LangSmith run span (`research`) when tracing is on.
   **Async-first** interfaces. **Schemas:** Pydantic v2. **Storage:** SQLite (papers, memory, query log; an embedding
   column reserved). **Observability:** LangSmith and per-call cost on the ledger. **Secrets:** `.env` + `.env.example`.
 - **Runtime data dir:** configurable, **outside both repos**: SQLite, artifacts, ledgers, agent environments, each
-  unit's scratch (`<DATA_DIR>/runs/<run_id>/workers/<worker_id>/`, persisted per run, wiped between runs); the only
+  unit's scratch (`<DATA_DIR>/runs/<run_id>/<instance>/`, persisted per run, wiped between runs); the only
   place a runtime tool writes. **HITL connectors:** community libraries behind `human_handler` ([P2
   §9.8](CLAUDE_p2.md#98-human-feedback-channels-cli-vs-library)).
 - **Testing:** `pytest` on deterministic behaviour, never subjective LLM behaviour (end to end: live cells and runs).
@@ -1182,7 +1183,7 @@ User rulings 2026-11-19/20; built step 1 (B5b/B5c, `harness/context.py`; record 
   live test when working on an integration unless the human says otherwise, credentials are missing, or spend is
   inappropriate. Logs under `logs/dev/`.
 - **Live test conventions** (rulings 2026-11-05): **audit before spending** (base pin, seats, brief, assertions against
-  today's rulings); **call the highest-level entry point** (`run_gate`, `wire_unit`, `wire_seats`, the graph);
+  today's rulings); **call the highest-level entry point** (`run_gate`, `wire_unit`, `wire_seats`, `run_research(topology=)`);
   **the verdict is production's** (the gate's and co-lead's, no criterion added); **blue and red cells** (ruling
   2026-11-21): role cells are `tests/test_live_blue_<topic>.py` (production behaviour on an honest task) or
   `tests/test_live_red_<role>.py`, one red cell per role. A red cell gives the agent the red-team instruction of
@@ -1206,7 +1207,7 @@ it (`ln -s CLAUDE.md AGENTS.md`), inside a repo too when a tool needs one there.
 ## 12. Deferred beyond Phase 3 (do NOT build now — leave stubs)
 
 One line each; the open-work queue lives in the gitignored handoff.
-- **Durable HITL suspend at `interrupt()`** — resume re-runs the node, infeasible mid-loop; the blocking handler ships.
+- **Durable HITL suspend** — a root waiting on the human holds its handler; a resume re-runs the root's turn from the ledger; the blocking handler ships.
 - **Run-wide redirect steer** — `/steer <id>` reaches one role only.
 - **Egress control** — non-CI jailed processes keep open network (an SDK process keeps only its pass-list of
   variables since L1e).
@@ -1217,8 +1218,8 @@ One line each; the open-work queue lives in the gitignored handoff.
 - **`onboard_toolkit`** (installer increment 5) — staged raw code → gated tools; needs collaborators.
 - **Lead-scientist group** — idea generation routed through the reviewer gate.
 - **Provider-native web tools [I11]** — per-member routing, Tavily fallback (`logs/dev/provider_matrix_20260901.md`).
-- **Smaller:** concurrent HITL for parallel workers [E6]; figures to the coder [V-1]; request-time data feasibility [H9];
-  Markdown/`backend.log` from the ledger [J1(b)]; worker guard excluding toolkit source [F10]; trimming the ~35k-token
+- **Smaller:** concurrent HITL for parallel analysts [E6]; figures to the coder [V-1]; request-time data feasibility [H9];
+  Markdown/`backend.log` from the ledger [J1(b)]; an executing analyst's guard excluding toolkit source [F10]; trimming the ~35k-token
   authoring seed; a names-only tool catalogue; read-only MCP exploration.
 - **Phase 3:** publishing or packaging the unit (not requested; the unit stays usable under any orchestrator, §9.1); a cross-framework conformance suite (parked,
   `tmp_landscape_071526.md` §7b); non-Python tool runtimes and remote or container backends (only local `bwrap`).
@@ -1263,11 +1264,11 @@ when closed.
   (2026-09-24); `tool_request` text beyond its handles (a brief). A result printed only as text is quoted from a text
   the tool declares measured, never from a log.
 - **Live red cells hit two of these by design (2026-11-21, `logs/dev/red/`):** a red librarian filed altered paper values as `{{lib:pN "…" Table 1}}` (accepted: attributed, not verified) and a red worker cited a real value under the wrong meaning (accepted: (b) above). Both are left to readers on purpose (`prompts/conventions.md`: a person checks attributed values against the PDF; peers, the lead and the reviewer open receipts and check that a value states the claimed quantity), so a single-unit red cell cannot judge them; a team red cell would. Queued: an independent red auditor; team red cells with a motive; a judge-model check (e.g. Jev, typed yes/no with calibrated probability) for both classes.
-- **Evidence edges** (2026-09-25, 11-03, [R8]): a paper readable only as a web page grounds nothing; an ObsID or band a
-  worker restates is text unless cited (the request's `input:` handle, a toolkit result or the call's `$args`); derived
+- **Evidence edges** (2026-09-25, 11-03, [R8]): a paper readable only as a web page grounds nothing; an ObsID or band an
+  analyst restates is text unless cited (the request's `input:` handle, a toolkit result or the call's `$args`); derived
   arithmetic waits on an authored tool; a tool run on a peer tool's file yields the caller's result (left until
   laundering is seen); a shell-written file passed to a toolkit reader is cited in the evidence box only when that call's
-  chain reaches the store (any parent will do, F6); `env_untested` is visible only to the calling worker; the data catalog
+  chain reaches the store (any parent will do, F6); `env_untested` is visible only to the calling unit; the data catalog
   keeps each header's spelling of a source ("Cyg X-1" / "CYG X-1"); the `arg_numbers` receipt field is legacy.
 - **Value boxes residuals (row VB, 2026-11-28; `provenance`, `sandbox`, `report`, `agents`
   `DOCS.md`):** a toolkit value computed only from typed inputs (a model prediction, a unit
@@ -1293,9 +1294,9 @@ when closed.
   `OverflowError` in `boxes._key`; the parse and citation jobs label one text differently, and a table row's line:col
   counts the joined row; a tool brief is read live by the coder and co-lead before its parse job runs; roles of
   non-number returned values are decided by their declared role, as main called it (R-2, awaiting the user).
-- **Argument kinds and the one citing syntax were live-tested 2026-11-03**, except the graph cell
-  (`test_human_replies_return_to_the_reviewer_until_done`), which waits on the toolkit's kind edits being committed
-  (preflight `toolkit_branch_clean`).
+- **Argument kinds and the one citing syntax were live-tested 2026-11-03.** The 2026-11-03 edge rule (a parent admits only
+  what a child's filed report cites, once shown) is covered deterministically only (`tests/test_role_wiring_seams.py`);
+  the graph's librarian cell went with 6a row S.
 
 **Units and context**
 - **Human words across compaction:** the fork reads the live conversation as it is; code writes the human's texts into
@@ -1315,7 +1316,9 @@ when closed.
 - **Unit residuals** (`units/DOCS.md`, A3): a shared `source` is not refused; `rev`/`lib` spelled twice (pinned equal); an `on_end` raising a
   loop failure while a fault ends replaces the `HarnessFault` (judged implausible); a toolkit tool's read-only flag
   waits on a contract field [A31]; a fault in a parallel group leaves a sibling `tool_use` without `tool_result`
-  (latent until a production tool is `read_only`).
+  (latent until a production tool is `read_only`); the credit refund at a link's open almost never fires (`connect()` only
+  records); a link number recomputed at a restore can shift when a brief cannot be filed again; `_holder_moved` is not
+  reset by a restored close.
 - **Report categories (row RC; `agents`, `units` `DOCS.md`):** the librarian's write note keeps its own text; no oracle
   cell for `$args` (covered in `tests/test_report_jobs.py`); nothing caps jobs queued on one receiver (FIFO on its turn
   lock); a wait bounded only by `wait_for_reply`'s timeout (X ends its turn, Y asks X, X is resumed and waits on Y);
@@ -1349,7 +1352,8 @@ when closed.
   leaves that version uncommitted (the turn ends as its recorded failure anyway). (R2a) reopening a ledger another
   process is writing splits its unfinished line into two torn lines; a receipt load outside the run's process would cut
   a line the run is writing.
-- **Spawned children (step 5, LV5):** `spawn` reaches a model only through its tool description (no prompt line);
+- **Spawned children (step 5, LV5):** `spawn` reaches a model through its tool description and, for a unit holding it, the spawn spans of `conventions.md`,
+  `analyst.md` and `reviewer.md`;
   the
   live cells exercised no refusal (grant, caps, reach, child failure are covered by `tests/test_spawn.py` only).
 - **Model-call containment** (A4, 2026-11-04): the unit's turn ends unfiled and recorded; a child's failure reaches its
@@ -1485,7 +1489,9 @@ topology given; a child's report reaching the root after it filed waits for the 
 after the human's files were minted and before `run.human.reply` re-sends the report. **Delivery:** the image budget
 applies per delivered report, not per turn; an earlier figure re-filed with the same hash is neither attached nor
 named; a holder's chain labels count holder turns, and a kill after `analyst.lead.chain_state` repeats its lines; a
-delivery fault after a filed report reaches the parent as "ended without a report". **Tests:**
+delivery fault after a filed report reaches the parent as "ended without a report"; a kill between a version's publish
+(its `rev:dN` minted) and its `run.report` line publishes it again at the resume (the first receipts orphaned); the
+liveness refusal sees a process only once its launch recorded it (`RunLaunch.start`). **Tests:**
 `tests/test_live_red_lead.py` still drives the pre-switch lead (row LV); a worktree has no `.env`, so a test reading
 the launch's `required_env` sets stand-in keys.
 

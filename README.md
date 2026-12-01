@@ -211,13 +211,14 @@ pipeline never touches the real store: each of its test runs gets a throwaway on
 ```bash
 python -m auto_research "your research question"
 # --context TEXT   --constraint TEXT (repeatable)   --report-format {jsonl,tex,html} (repeatable)
-# --human {auto,cli,none,slack,telegram}   --max-iterations N   --chatter 1..10
+# --human {auto,cli,none,slack,telegram}   --topology FILE   --overseer   --chatter 1..10
 # --run-id ID   --format {text,json}   --monitor-jsonl PATH   --monitor-md PATH
 python -m auto_research --run-id ID --resume   # resume a stopped or crashed run on its recorded question
 ```
 
 `--human auto` (the default) uses the terminal when it is interactive, else the configured
-connector; `none` runs without a human.
+connector; `none` runs without a human. `--topology FILE` runs another team (a YAML or JSON topology; default
+`config/topology.yaml`); a resume runs the team its launch recorded.
 
 **Python:**
 
@@ -225,7 +226,7 @@ connector; `none` runs without a human.
 from auto_research import run_research
 
 run = await run_research("your research question", chatter=10)
-run.verdict          # the reviewer's last report
+run.verdict          # the root's last report (the reviewer's, in the default team)
 run.report_html      # report paths (also report_pdf, report_latex, report_jsonl) per report_formats
 run.summary()        # the end-of-run digest
 ```
@@ -302,7 +303,7 @@ Every tool call's output, every product and figure it declares, every paper or p
 task handed in gets a **receipt**: hashed and stamped by the runtime (which tool, toolkit commit,
 software environment, inputs, parent receipts). Only what a toolkit tool produced, a committed
 tool, a paper (by attribution) and your question can be cited; what an agent only read is
-navigation. Agents cite a value by its reference, for example `{{analyst_worker_0:r12#/fit/kT}}`,
+navigation. Agents cite a value by its reference, for example `{{spectral_fit:r12#/fit/kT}}` (an agent's receipts carry its name),
 and the runtime, never the writer, decides which of four boxes it goes in:
 
 | Box | Letter | Meaning |
@@ -333,8 +334,9 @@ model's key and sends each chat model one tiny image and one tiny PDF (the only 
 Defaults: reviewer Claude Fable 5 (+ GPT-5.6 Sol); analysts Claude Sonnet 5 (+ GPT-5.6 Terra, Claude
 Opus 5), the coordinating analyst on Claude Opus 5; librarian Claude Sonnet 5; coder DeepSeek
 V4.1-Flash through Codex; co-lead GPT-5.6 Sol; status reporter GPT-5.6 Luna. The coder, the co-lead
-and the agent holding the coding work must be from different vendors (checked at launch). The
-reviewer and the analysts must accept images, since figures are sent to them.
+and the agent holding the coding work must be from different vendors (checked at launch). Figures are sent to
+the reviewer and the analysts; a model that takes no images gets a note in their place, so give those roles models
+that read images.
 
 ---
 
