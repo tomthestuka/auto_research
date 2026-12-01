@@ -45,10 +45,12 @@ WAIT_FOR_REPLY = "wait_for_reply"
 TURN_END = "turn_end"
 #: Start a child unit (step 5): declared beside the channel's tools to a seat holding a spawn right
 #: (``Seat.spawn``, the run's ``units.spawn.SpawnRight``), run by :class:`ChannelGuard`, which reads
-#: the call's id (a child is ``<parent>/<call id>``).
+#: the call's id (recorded on the child's ``unit.spawn``; the child is the name its parent gave it).
 SPAWN = "spawn"
 #: Change a child's grant (row K6b): declared with ``spawn``, run by :class:`ChannelGuard`.
 REGRANT_TOOL = "regrant"
+#: Hand a child its next brief (row 6a N): declared with ``spawn``, run by :class:`ChannelGuard`.
+REBRIEF_TOOL = "rebrief"
 #: Ask another unit of the run a job (row RC2): declared beside the channel's tools to a seat holding
 #: an ask right (``Seat.ask``, the run's ``units.spawn.AskRight``: every unit of a run), run by
 #: :class:`ChannelGuard` with the call's id (a job is ``<asker>/<call id>``).
@@ -210,12 +212,7 @@ class Channel:
         if WAIT_FOR_REPLY not in base:
             defs.append(wait_for_reply_tool_def(spawn=spawn))
         if self.seat.spawn is not None:
-            from auto_research.agents.react import spawn_tool_def
-
-            from auto_research.agents.react import regrant_tool_def
-
-            defs.append(spawn_tool_def(self.seat.spawn.children, self.seat.spawn.grant.author_tools))
-            defs.append(regrant_tool_def(self.seat.spawn.children, self.seat.spawn.grant.author_tools))
+            defs.extend(self.seat.spawn.tool_defs())  # spawn, regrant, rebrief
         if self.seat.ask is not None:
             from auto_research.agents.react import ask_tool_def
 
@@ -233,7 +230,7 @@ class Channel:
             return await self.list_peers(arguments)
         if name == VIEW_RECEIPT:
             return await self.view_receipt(arguments)
-        if name in (SPAWN, ASK, REGRANT_TOOL):  # every call passes ChannelGuard, which runs it with its call id
+        if name in (SPAWN, ASK, REGRANT_TOOL, REBRIEF_TOOL):  # every call passes ChannelGuard, with its call id
             return ToolOutcome(text=f"{name} was not run: it runs only as a call of your turn.", is_error=True)
         if self._coder_working() and self._fallback is not None:
             return await self._fallback(name, arguments)  # the coder is working: its wait
@@ -349,7 +346,8 @@ class Channel:
         with the run's refusal as an error."""
         definition = str(arguments.get("definition") or "")
         brief = str(arguments.get("brief") or "")
-        return await self.seat.spawn.spawn(definition, brief, call=call_id, grant=arguments.get("grant"))
+        return await self.seat.spawn.spawn(definition, str(arguments.get("name") or ""), brief, call=call_id,
+                                           grant=arguments.get("grant"))
 
     async def ask(self, arguments: Mapping[str, Any], call_id: str) -> ToolOutcome:
         """Ask another unit of the run a job (row RC2): answered at once with the job's id, or with
@@ -371,7 +369,7 @@ class ChannelGuard(Hook):
         if harness_answer(run) is not None:
             return await proceed(run)
         channel, name = self.channel, run.call.name
-        by = channel.seat.withdrawn().get(name) if name in (SPAWN, REGRANT_TOOL) else None
+        by = channel.seat.withdrawn().get(name) if name in (SPAWN, REGRANT_TOOL, REBRIEF_TOOL) else None
         if by is not None and channel.seat.spawn is None:
             # A kept turn still declares what a regrant withdrew (its declarations never shrink).
             return ToolOutcome(text=f"{name} was withdrawn by {by}; ask {by} if you need it", is_error=True)
@@ -382,6 +380,9 @@ class ChannelGuard(Hook):
         if name == REGRANT_TOOL and channel.seat.spawn is not None:
             return await channel.seat.spawn.regrant(str(run.arguments.get("child") or ""),
                                                     run.arguments.get("grant"))
+        if name == REBRIEF_TOOL and channel.seat.spawn is not None:
+            return await channel.seat.spawn.rebrief(str(run.arguments.get("child") or ""),
+                                                    str(run.arguments.get("brief") or ""), call=run.call.id)
         if name == WAIT_FOR_REPLY and not channel._coder_working():
             return await channel.wait_for_reply(run.arguments)
         if name == TURN_END:
@@ -683,19 +684,15 @@ async def _tell(role: Any, parent: str, unit: str, text: str) -> bool:
 def _interrupted_spawn(call: Any, rows: Sequence[Mapping[str, Any]]) -> str | None:
     """A ``spawn`` the run stopped during (ruling Q8, 2026-11-23), answered with what was done, read
     from the ledger (``guard.server.answer_interrupted``): the child its call opened (the last
-    ``unit.spawn`` of this parent naming the call's segment, ``units.spawn.call_segment``, or that
-    segment made unique with ``-<n>``), or none."""
+    ``unit.spawn`` of this parent naming the call's segment, ``units.spawn.call_segment``, recorded
+    after the call started), or none."""
     from auto_research.units.spawn import call_segment
 
     segment = call_segment(call.call_id)
-
-    def names_call(value: Any) -> bool:
-        value = str(value or "")
-        return value == segment or (value.startswith(f"{segment}-") and value[len(segment) + 1:].isdigit())
-
     opened = [(row.get("data") or {}).get("instance") for row in rows
               if row.get("event") == "unit.spawn" and (row.get("data") or {}).get("parent") == call.instance
-              and names_call((row.get("data") or {}).get("call"))]
+              and str((row.get("data") or {}).get("call") or "") == segment
+              and (call.sequence is None or (row.get("sequence") or 0) > call.sequence)]
     if opened:
         return (f"spawn was interrupted when the run stopped at {call.stopped_at}; child {opened[-1]} is "
                 "up and working on your brief.")
@@ -714,13 +711,32 @@ def _interrupted_regrant(call: Any, rows: Sequence[Mapping[str, Any]]) -> str | 
     done = [row for row in rows if row.get("event") == "unit.regrant"
             and (row.get("data") or {}).get("parent") == call.instance
             and (row.get("data") or {}).get("instance") == child
-            and (call.sequence is None or (row.get("seq") or 0) > call.sequence)]
+            and (call.sequence is None or (row.get("sequence") or 0) > call.sequence)]
     if done:
         grant = Grant.model_validate(done[-1]["data"].get("grant") or {})
         return (f"regrant was interrupted when the run stopped at {call.stopped_at}; {child}'s grant was "
                 f"changed to {_grant_text(grant)}; it applies from its next turn's start.")
     return (f"regrant was interrupted when the run stopped at {call.stopped_at}; {child}'s grant was not "
             "changed. Call regrant again if you still need it.")
+
+
+def _interrupted_rebrief(call: Any, rows: Sequence[Mapping[str, Any]]) -> str | None:
+    """A ``rebrief`` the run stopped during (row 6a N, as ruling Q8 for ``spawn``), answered with what was
+    done, read from the ledger: the ``spawn.task`` its call recorded for the child (this parent, the
+    call's segment, after the call started), or none."""
+    from auto_research.units.spawn import call_segment
+
+    segment = call_segment(call.call_id)
+    child = str((call.arguments or {}).get("child") or "")
+    handed = [row.get("data") or {} for row in rows
+              if row.get("event") == "spawn.task" and (row.get("data") or {}).get("parent") == call.instance
+              and str((row.get("data") or {}).get("call") or "") == segment
+              and (call.sequence is None or (row.get("sequence") or 0) > call.sequence)]
+    if handed:
+        return (f"rebrief was interrupted when the run stopped at {call.stopped_at}; {handed[-1].get('instance')} "
+                f"took your brief {handed[-1].get('key')}, and its report arrives in your inbox.")
+    return (f"rebrief was interrupted when the run stopped at {call.stopped_at}; {child or 'the child'} was not "
+            "handed the brief. Call rebrief again if you still need it.")
 
 
 def _interrupted_ask(call: Any, rows: Sequence[Mapping[str, Any]]) -> str | None:
@@ -751,6 +767,7 @@ def _register_interrupted_answer() -> None:
     answer_interrupted(SPAWN, _interrupted_spawn)
     answer_interrupted(ASK, _interrupted_ask)
     answer_interrupted(REGRANT_TOOL, _interrupted_regrant)
+    answer_interrupted(REBRIEF_TOOL, _interrupted_rebrief)
 
 
 _register_interrupted_answer()
@@ -758,5 +775,5 @@ _register_interrupted_answer()
 
 __all__ = [
     "ASK", "CHANNEL_NAMES", "SPAWN", "Channel", "ChannelGuard", "CoderEvent", "CoderLink", "FREE_NAMES", "Inbox",
-    "ParentNotice", "REGRANT_TOOL", "RESUMED_AUTHORING", "RESUME_CLOSED", "Seat", "coder_event", "coding_session",
+    "ParentNotice", "REBRIEF_TOOL", "REGRANT_TOOL", "RESUMED_AUTHORING", "RESUME_CLOSED", "Seat", "coder_event", "coding_session",
 ]

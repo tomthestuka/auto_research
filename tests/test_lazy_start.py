@@ -269,7 +269,7 @@ def test_a_unit_nothing_reaches_starts_no_process_and_a_spawned_one_starts_at_it
     reviewer_net, child_net, product, run_id = _research_run(tmp_path, monkeypatch)
     monkeypatch.setattr(wiring, "_LISTINGS", {})  # this run's launch probe runs (the process keeps listings)
     seen = _watch(monkeypatch, run_id)
-    child, source = "reviewer/c1_0", "analyst_worker-1"
+    child = source = "band_worker"
     ledger_at_start: list[list[str]] = []
     from auto_research.sandbox.mcp_client import MCPToolClient
 
@@ -282,7 +282,7 @@ def test_a_unit_nothing_reaches_starts_no_process_and_a_spawned_one_starts_at_it
 
     monkeypatch.setattr(MCPToolClient, "start", start_reads_the_ledger)
     reviewer_net.load([
-        ("spawn", {"definition": "analyst_worker", "brief": f"Run the band summary on {product}."}),
+        ("spawn", {"definition": "analyst_worker", "name": child, "brief": f"Run the band summary on {product}."}),
         ("wait_for_reply", {"timeout_s": 120}),
         lambda sent: ("write_report", {"content": report_content(
             "reviewer", assign_to="human",
@@ -348,7 +348,7 @@ def test_a_shell_that_cannot_start_is_the_childs_recorded_failure_told_to_its_pa
     from tests.test_spawn import _human_report, _ledger, _research_run
 
     reviewer_net, child_net, product, run_id = _research_run(tmp_path, monkeypatch)
-    child = "reviewer/c1_0"
+    child = "band_worker"
     real = MCPToolClient.start
 
     async def refuse_the_childs(self):
@@ -364,7 +364,7 @@ def test_a_shell_that_cannot_start_is_the_childs_recorded_failure_told_to_its_pa
         return ("write_report", {"content": _human_report(CLAIM)})
 
     reviewer_net.load([
-        ("spawn", {"definition": "analyst_worker", "brief": f"Run the band summary on {product}."}),
+        ("spawn", {"definition": "analyst_worker", "name": child, "brief": f"Run the band summary on {product}."}),
         ("wait_for_reply", {"timeout_s": 120}),
         write,
         ("turn_end", {"summary": "filed"}),

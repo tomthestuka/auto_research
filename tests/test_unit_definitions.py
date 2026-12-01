@@ -282,7 +282,7 @@ def test_the_tool_sets_execution_toolkits_and_pipeline_are_what_each_seat_offers
     assert ("spawn" in own) == (definition.grant is not None)
     # Row RC2: every unit of a run may ask another a job (no grant: no two roles differ).
     assert "ask" in own
-    own -= {"spawn", "regrant", "ask"}  # regrant comes with spawn (row K6b)
+    own -= {"spawn", "regrant", "rebrief", "ask"}  # regrant (row K6b) and rebrief (row 6a N) come with spawn
     toolkit_tools = {n for n in own if any(n.startswith(f"{t.name}_") for t in toolkits())}
     assert bool(toolkit_tools) == bool(definition.toolkits)
     assert all(any(n.startswith(f"{t}_") for t in definition.toolkits) for n in toolkit_tools)

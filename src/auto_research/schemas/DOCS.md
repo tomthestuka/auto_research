@@ -109,6 +109,8 @@ carried by **reference** (`FigureRef`), never embedded
 - `OverseerVerdict(approved: bool, reasons: str, min 1)` (`review.py`, 2026-11-30) — the overseer's verdict
   on a spawn (`units.overseer`), filed through its own `turn_end`; a rejection's reasons are the
   caller's answer. It cites nothing.
+- `TaskBrief(brief: str, min 1)` (`analysis.py`, row 6a N) — the whole task `spawn` or `rebrief` hands a
+  child, judged once at the call (class `brief`); grounds nothing.
 - `JobBrief(question, wanted: str, min 1; start_from: list[JobInput] = [])` (`analysis.py`, row RC2) — the
   brief of a job one unit asks another with `ask`, judged at the ask and minted as the asked unit's input
   receipt; it grounds nothing. `JobInput` (a `TypedItem`): `{"handle": ...}` (a receipt to open) or a whole
@@ -473,3 +475,5 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-11-30 — `OverseerVerdict` describes a verdict on a spawn (the overseer reviews `spawn` only, user ruling).
 - 2026-11-30 — `UnitDefinition.summary` (required, one line, min 1): what the unit is for, the one source the
   spawn tool, `list_peers`, the overseer's view, `/help` and the JSON Schema read (user ruling).
+- 2026-11-30 — Row 6a N: `TaskBrief` (`brief`), the task brief of `spawn` and `rebrief`, judged at the call by the
+  `brief` class's jobs.

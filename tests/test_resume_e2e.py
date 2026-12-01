@@ -285,12 +285,50 @@ def test_spawned_children_killed_before_their_brief_and_after_their_report_resum
     # not wired again (its failure is its parent's news).
     opened = [r["actor"] for r in _of(rows, "unit.spawn")]
     assert opened.count(first) == 1 and opened.count(second) == 2, opened
+    # Its name is stable across the stop and the resume (row 6a N): opened again as recorded, the same
+    # instance and spawning call, and its receipt source.
+    lines = [r["data"] for r in _of(rows, "unit.spawn") if r["actor"] == second]
+    assert lines[0] == lines[1] and lines[0]["instance"] == second and lines[0]["parent"] == "reviewer"
+    assert [r["data"]["source"] for r in _of(rows, "spawn.task") if r["data"]["instance"] == second] == [second]
     assert [r["actor"] for r in _of(run.rows(4), "unit.spawn")].count(second) == 1
     assert len(_of(rows, "unit.turn.start", second)) == 1
     # The reviewer's calls in flight were answered: its spawn at the first kill, its wait at the second.
     answered = [r["data"]["tool"] for r in _of(rows, "tool_result", "reviewer") if r["data"].get("interrupted")]
     assert answered == ["spawn", "wait_for_reply"], answered
     assert [r["event"] for r in rows].count("run.finish") == 1
+
+
+@pytest.mark.slow  # two detached backends, one spawned child
+def test_a_rebrief_killed_once_recorded_resumes_under_the_childs_name_and_pairs_once(tmp_path, monkeypatch):
+    """Row 6a N: the re-brief is recorded (``spawn.task`` ``brief/2``) and the process dies; the resumed
+    run restores the child under its name, answers the parent's rebrief from the ledger, runs the second
+    brief once, and its report, stamped with that brief, reaches the parent once."""
+    from tests.resume_backend import REBRIEF, child_name
+
+    run = _Run(tmp_path, monkeypatch, "rebrief")
+    child = child_name(1)
+    run.leg(1, resume=False, kill={"event": "spawn.task", "text": '"key": "brief/2"'})
+    assert _counts(run, 1) == {"rev": 3, "w0": 2}
+    done = run.leg(2)
+    assert done.verdict.assign_to == "human" and _counts(run, 2) == {"rev": 3, "w0": 2}
+    rows = run.rows()
+    tasks = [r["data"] for r in _of(rows, "spawn.task") if r["data"]["instance"] == child]
+    assert [t["key"] for t in tasks] == ["brief/1", "brief/2"] and {t["source"] for t in tasks} == {child}
+    reports = [r["data"] for r in _of(rows, "spawn.report") if r["data"]["instance"] == child]
+    assert [r["key"] for r in reports] == ["brief/1", "brief/2"]
+    for task, report in zip(tasks, reports, strict=True):
+        assert report["filed"] and report["answers"] == {"receipt": task["task_receipt"], "sha256": task["sha256"]}
+    msg_id = f"report/{child}/brief/2"
+    assert [r["data"]["msg_id"] for r in _of(rows, "inbox.put", "reviewer")].count(msg_id) == 1
+    starts = [r["data"]["key"] for r in _of(rows, "unit.turn.start", child) if r["data"]["action"] == "brief"]
+    assert starts == ["brief/1", "brief/2"], "each brief ran once"
+    # The same name across the kill: the child is restored under it (its ledger lines all name it).
+    lines = [r["data"] for r in _of(rows, "unit.spawn") if r["actor"] == child]
+    assert len(lines) == 1, "a kill leaves the child open: it goes on under its name, never opened anew"
+    # The rebrief in flight was answered with what was done.
+    (answer,) = [r["data"] for r in _of(rows, "tool_result", "reviewer") if r["data"].get("interrupted")]
+    assert answer["tool"] == "rebrief" and f"{child} took your brief brief/2" in answer["text"]
+    assert REBRIEF in run.called(2, "w0")[0]["text"]
 
 
 @pytest.mark.slow  # two detached backends, one spawned child
@@ -358,7 +396,7 @@ def test_a_job_killed_once_sent_mid_answer_and_before_its_delivery_is_answered_o
     assert [r["data"]["msg_id"] for r in _of(rows, "inbox.put", "reviewer")].count(msg_id) == 1
     assert sum(msg_id in r["data"]["msg_ids"] for r in _of(rows, "inbox.shown", "reviewer")) == 1
     starts = [(r["data"]["action"], r["data"].get("key")) for r in _of(rows, "unit.turn.start", child)]
-    assert starts == [("brief", "brief"), ("job", f"job/{job}")], "the answer turn went on, never started again"
+    assert starts == [("brief", "brief/1"), ("job", f"job/{job}")], "the answer turn went on, never started again"
     assert len(_of(rows, "restarted", child)) == 1
     cited = answered["data"]["handles"]
     assert cited and cited[0] in " ".join(done.verdict.key_findings)
@@ -546,7 +584,7 @@ def test_the_cli_keeps_a_finished_runs_result_when_its_resume_is_refused(tmp_pat
     monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
     ledger, result = resolve_record("r1", "monitor.jsonl"), resolve_record("r1", "result.json")
     ledger.parent.mkdir(parents=True)
-    rows = [{"event": "run.start", "data": {"run_id": "r1", "ledger_format": 4}},
+    rows = [{"event": "run.start", "data": {"run_id": "r1", "ledger_format": 5}},
             {"event": "run.finish", "data": {"run_id": "r1"}}]
     ledger.write_text("".join(json.dumps({"run_id": "r1", "sequence": i + 1, "team": "run", "level": 1,
                                           "summary": "s", **row}) + "\n" for i, row in enumerate(rows)))
@@ -575,12 +613,12 @@ def test_a_run_launched_before_report_jobs_were_recorded_is_refused_and_keeps_it
     seats_dir("r1").mkdir(parents=True)
     (seats_dir("r1") / "analyst_lead.yaml").write_text("name: analyst_lead\nvalidators: [lead_turn_problems]\n")
     result.write_text('{"status": "interrupted"}', encoding="utf-8")
-    with pytest.raises(ResumeRefused, match="recorded in ledger format 2, this runtime reads format 4"):
+    with pytest.raises(ResumeRefused, match="recorded in ledger format 2, this runtime reads format 5"):
         main(["--run-id", "r1", "--resume", "--human", "none"])
     assert result.read_text(encoding="utf-8") == '{"status": "interrupted"}'
     (refused,) = [json.loads(line) for line in ledger.read_text().splitlines()
                   if json.loads(line)["event"] == "run.resume.refused"]
-    assert "author_chain call files its chain as one list of links" in refused["data"]["error"]
+    assert "a spawned unit is the name its parent gave it" in refused["data"]["error"]
 
 
 def test_a_resume_of_a_run_whose_process_still_runs_is_refused_and_writes_nothing(tmp_path, monkeypatch):
@@ -598,7 +636,7 @@ def test_a_resume_of_a_run_whose_process_still_runs_is_refused_and_writes_nothin
     ledger = resolve_record("r1", "monitor.jsonl")
     ledger.parent.mkdir(parents=True)
     ledger.write_text(json.dumps({"run_id": "r1", "sequence": 1, "team": "run", "level": 1, "summary": "s",
-                                  "event": "run.start", "data": {"run_id": "r1", "ledger_format": 4}}) + "\n")
+                                  "event": "run.start", "data": {"run_id": "r1", "ledger_format": 5}}) + "\n")
     before = ledger.read_bytes()
     live = sp.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     try:

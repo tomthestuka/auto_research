@@ -416,8 +416,8 @@ def _group_table():
     lead = load_definitions()["analyst_lead"]
     table.start(lead, instance="analyst_lead")
     table.open_group("analyst_lead", "call_1")
-    table.spawn("analyst_lead", lead, call="call_2")
-    table.open_group("analyst_lead/call_2", "call_3")
+    table.spawn("analyst_lead", lead, call="call_2", name="judge")
+    table.open_group("judge", "call_3")
     return table
 
 
@@ -452,7 +452,7 @@ def test_a_stop_closes_every_open_session_leaf_to_root_after_the_units_processes
     control.request_stop("human /stop")
     # Opened shallow first; the stop closes the deeper group first.
     control.authoring_sessions = {"analyst_lead/call_1": Named("lead group"),
-                                  "analyst_lead/call_2/call_3": Named("child group")}
+                                  "judge/call_3": Named("child group")}
     handler = _Handler(order)
     asyncio.run(_interrupt_cleanup(control, sandboxes=[_Sandbox(order)], mcp_client=_Client(order),
                                    human_handler=handler, monitor=monitor, spawner=Spawner()))
@@ -460,7 +460,7 @@ def test_a_stop_closes_every_open_session_leaf_to_root_after_the_units_processes
                      "connector"]
     assert control.authoring_sessions == {}
     (checklist,) = handler.sent
-    assert "authoring branch reset (analyst_lead/call_2/call_3) ✓" in checklist
+    assert "authoring branch reset (judge/call_3) ✓" in checklist
     assert "authoring branch reset (analyst_lead/call_1) ✓" in checklist
 
 

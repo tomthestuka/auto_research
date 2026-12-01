@@ -289,22 +289,22 @@ def test_a_turns_links_are_named_by_brief_as_they_opened_and_closed(tmp_path, mo
 
 
 def test_a_spawned_holder_records_its_groups_and_a_closed_session_closes_nothing(tmp_path, monkeypatch):
-    """A holder whose own name holds "/" (a spawned instance) records each group under it; advancing
+    """A spawned holder (named by its parent, row 6a N) records each group under its name; advancing
     past a session no longer open closes no other group."""
     from auto_research.units import load_definitions
 
     table, (a, _b), _ = _holders(tmp_path, monkeypatch)
-    table.spawn("analyst_lead", load_definitions()["analyst_lead"], call="c9")
-    a.agent_key = "analyst_lead/c9"
+    table.spawn("analyst_lead", load_definitions()["analyst_lead"], call="c9", name="judge")
+    a.agent_key = "judge"
     built: list = []
     chain = _chain(a, built)
     asyncio.run(execute_author_chain(chain, _links("one", "two")))
-    assert set(chain.groups) == {"analyst_lead/c9/link1", "analyst_lead/c9/link2"}
-    assert table.instances["analyst_lead/c9/link1"].parent == "analyst_lead/c9"
+    assert set(chain.groups) == {"judge/link1", "judge/link2"}
+    assert table.instances["judge/link1"].parent == "judge"
     gone = built[0][2]
     asyncio.run(chain.advance(gone))
     asyncio.run(chain.advance(gone))  # its group is closed already: nothing else closes
-    assert set(chain.groups) == {"analyst_lead/c9/link2"}
+    assert set(chain.groups) == {"judge/link2"}
 
 
 # ── two groups in parallel, landing through the merge queue (slow) ─────────────────────────

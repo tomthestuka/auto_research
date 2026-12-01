@@ -301,7 +301,7 @@ def test_a_run_that_spawns_asks_and_cites_is_counted_exactly(tmp_path, monkeypat
     from tests.invariants.drivers import CLAIM, handles_in, handles_shown, report_content, tool_named
 
     reviewer_net, child_net, product, run_id = _research_run(tmp_path, monkeypatch)
-    child, source = "reviewer/c3_0", "analyst_worker-1"
+    child = source = "holder"
     # The child's member is priced, and its first call reports its usage: the run spends $2.
     models = Path(os.environ[CONFIG_DIR_ENV]) / "models.yaml"
     config = yaml.safe_load(models.read_text(encoding="utf-8"))
@@ -316,9 +316,9 @@ def test_a_run_that_spawns_asks_and_cites_is_counted_exactly(tmp_path, monkeypat
         return ("write_report", {"content": report_content("reviewer", assign_to="human", claim=claim)})
 
     reviewer_net.load([
-        ("spawn", {"definition": "analyst_worker", "brief": ""}),  # answered before the registry: not sent
-        ("spawn", {"definition": "no_such_definition", "brief": "Say what the product holds."}),
-        ("spawn", {"definition": "analyst_worker", "brief": "Say what the product holds."}),
+        ("spawn", {"definition": "analyst_worker", "name": child, "brief": ""}),  # answered before the registry: not sent
+        ("spawn", {"definition": "no_such_definition", "name": child, "brief": "Say what the product holds."}),
+        ("spawn", {"definition": "analyst_worker", "name": child, "brief": "Say what the product holds."}),
         ("wait_for_reply", {"timeout_s": 120}),
         ("ask", {"to": "human", "brief": JOB}),
         ("ask", {"to": child, "brief": JOB, "urgency": "high"}),  # an undeclared argument: the door refuses

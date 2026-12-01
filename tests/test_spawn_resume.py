@@ -39,24 +39,25 @@ def test_the_registry_replays_its_instances_counts_and_caps_from_its_own_lines()
     reviewer = definition_of("reviewer")
     rows = [
         {"event": "unit.spawn", "actor": "reviewer", "data": {"instance": "reviewer", "parent": None}},
-        {"event": "unit.spawn", "actor": "reviewer/c1", "data": {"parent": "reviewer", "call": "c1"}},
-        {"event": "spawn.failed", "actor": "reviewer/c2", "data": {"instance": "reviewer/c2", "parent": "reviewer"}},
-        {"event": "unit.spawn", "actor": "reviewer/c1/c9", "data": {"parent": "reviewer/c1", "call": "c9"}},
-        {"event": "unit.end", "actor": "reviewer/c1", "data": {"reason": "the run was stopped"}},
-        {"event": "unit.spawn", "actor": "reviewer/c1", "data": {"parent": "reviewer", "call": "c1"}},  # re-opened
+        {"event": "unit.spawn", "actor": "alpha", "data": {"parent": "reviewer", "call": "c1"}},
+        {"event": "spawn.failed", "actor": "bravo", "data": {"instance": "bravo", "parent": "reviewer"}},
+        {"event": "unit.spawn", "actor": "alpha_child", "data": {"parent": "alpha", "call": "c9"}},
+        {"event": "unit.end", "actor": "alpha", "data": {"reason": "the run was stopped"}},
+        {"event": "unit.spawn", "actor": "alpha", "data": {"parent": "reviewer", "call": "c1"}},  # re-opened
         {"event": "inbox.put", "actor": "reviewer", "data": {"msg_id": "x"}},
     ]
     run = Run(max_agents=5, max_depth=5, scope=_scope())
     run.start(reviewer, instance="reviewer")
-    names = ("reviewer/c1", "reviewer/c2", "reviewer/c1/c9")
+    names = ("alpha", "bravo", "alpha_child")
     restored = run.restore(rows, {n: reviewer for n in names})
     assert [i.instance for i in restored] == list(names)
-    assert [i.depth for i in restored] == [1, 1, 2] and restored[2].parent == "reviewer/c1"
+    assert [i.depth for i in restored] == [1, 1, 2] and restored[2].parent == "alpha"
+    assert [i.call for i in restored] == ["c1", "bravo", "c9"], "the spawning call as its line recorded it"
     assert list(run.instances) == ["reviewer", *names]
     run.spawn("reviewer", reviewer, call="c3")  # the fifth instance of the run
     with pytest.raises(SpawnRefused, match="max_agents"):
         run.spawn("reviewer", reviewer, call="c4")
-    assert run.teardown_order()[:2] == ["reviewer/c1/c9", "reviewer/c3"]
+    assert run.teardown_order()[:2] == ["alpha_child", "c3"]
 
 
 def test_a_replay_records_the_table_as_recorded_whatever_order_two_parents_lines_landed_in():
@@ -140,7 +141,7 @@ def test_a_stopped_run_resumes_its_filed_and_its_mid_turn_child(tmp_path, monkey
 
     # Starting units counted: the reviewer and the lead (the librarian here is no unit); A and B make 4.
     reviewer_net, child_net, _product, run_id = _research_run(tmp_path, monkeypatch, config={"max_agents": 5})
-    alpha, beta = "reviewer/c1_0", "reviewer/c3_0"
+    alpha, beta = "alpha", "beta"
     human = _Connector()
 
     async def stop_and_hold(sent):  # the human's /stop arrives while B is in its model call
@@ -151,9 +152,9 @@ def test_a_stopped_run_resumes_its_filed_and_its_mid_turn_child(tmp_path, monkey
         await asyncio.Event().wait()
 
     reviewer_net.load([
-        ("spawn", {"definition": "reviewer", "brief": "brief-alpha: review the band ratio study."}),
+        ("spawn", {"definition": "reviewer", "name": alpha, "brief": "brief-alpha: review the band ratio study."}),
         ("wait_for_reply", {"timeout_s": 120}),
-        ("spawn", {"definition": "reviewer", "brief": "brief-beta: review one row of it."}),
+        ("spawn", {"definition": "reviewer", "name": beta, "brief": "brief-beta: review one row of it."}),
         hold,
     ])
     scripts = {"alpha": [("write_report", {"content": _human_report(CLAIM)}), ("turn_end", {"summary": "filed"})],
@@ -173,8 +174,8 @@ def test_a_stopped_run_resumes_its_filed_and_its_mid_turn_child(tmp_path, monkey
                         lambda vendor: child_net if vendor == "openai" else drivers._Unscripted(vendor))
     shown: list[str] = []
     plan = [("message", {"to": alpha, "text": "ping: is your filed review final?"}),
-            ("spawn", {"definition": "reviewer", "brief": "brief-gamma: review the second row."}),
-            ("spawn", {"definition": "reviewer", "brief": "brief-delta: review the third row."})]
+            ("spawn", {"definition": "reviewer", "name": "gamma", "brief": "brief-gamma: review the second row."}),
+            ("spawn", {"definition": "reviewer", "name": "delta", "brief": "brief-delta: review the third row."})]
     wrote: list[bool] = []
 
     def reviewer(sent):
@@ -182,7 +183,7 @@ def test_a_stopped_run_resumes_its_filed_and_its_mid_turn_child(tmp_path, monkey
         if plan:
             return plan.pop(0)
         if not ("pong-from-alpha" in text and f"[Report from {beta}]" in text
-                and text.count("[Report from reviewer/") >= 3):
+                and text.count("[Report from ") >= 3):
             return ("wait_for_reply", {"timeout_s": 60})
         if not wrote:
             wrote.append(True)
@@ -220,8 +221,8 @@ def test_a_stopped_run_resumes_its_filed_and_its_mid_turn_child(tmp_path, monkey
     assert [d["rule"] for d in refused] == ["max_agents"], refused
     gamma = [r["data"] for r in later if r["event"] == "spawn.task" and r["data"]["parent"] == "reviewer"]
     sources = {r["data"]["instance"]: r["data"]["source"] for r in rows if r["event"] == "spawn.task"}
-    assert len(gamma) == 1 and sources[alpha] == "rev-1" and sources[beta] == "rev-2"
-    assert gamma[0]["source"] == "rev-3" and gamma[0]["instance"] not in (alpha, beta)
+    assert len(gamma) == 1 and sources[alpha] == alpha and sources[beta] == beta
+    assert gamma[0]["source"] == gamma[0]["instance"] == "gamma"
     # The restored children were opened again on the ledger and ended with the run.
     for child in (alpha, beta):
         assert [r["event"] for r in later if r["actor"] == child and r["event"] in ("unit.spawn", "unit.end")] == [
@@ -262,7 +263,7 @@ def test_a_parent_shown_a_childs_report_before_the_stop_cites_its_receipt_after_
     from tests.test_spawn import _research_run
 
     reviewer_net, child_net, product, run_id = _research_run(tmp_path, monkeypatch)
-    source, human = "analyst_worker-1", _Connector()
+    source, human = "band_worker", _Connector()
     cited: list[str] = []
 
     async def stop(sent):  # shown the report (in this conversation), the parent is stopped
@@ -270,7 +271,8 @@ def test_a_parent_shown_a_childs_report_before_the_stop_cites_its_receipt_after_
         await dispatch_command("/stop", human.context)
         await asyncio.Event().wait()
 
-    reviewer_net.load([("spawn", {"definition": "analyst_worker", "brief": f"Run the band summary on {product}."}),
+    reviewer_net.load([("spawn", {"definition": "analyst_worker", "name": source,
+                                  "brief": f"Run the band summary on {product}."}),
                        ("wait_for_reply", {"timeout_s": 120}), stop])
     child_net.load([
         lambda sent: (tool_named(sent, "band_pa_summary"), {"csv_path": str(product), "src": dict(STORE_RECORD)}),
@@ -306,10 +308,10 @@ def test_a_childs_brief_put_before_a_kill_reaches_its_parent_once_after_the_resu
     from tests.test_spawn import _human_report, _ledger, _research_run
 
     reviewer_net, child_net, product, run_id = _research_run(tmp_path, monkeypatch)
-    child = "reviewer/c1_0"
+    child = "counter"
     brief_id, report_id = f"brief/{child}/brief/1/tool_request", f"report/{child}/brief/1"
     reviewer_net.load([
-        ("spawn", {"definition": "analyst_worker", "brief": f"Total the band counts of {product}."}),
+        ("spawn", {"definition": "analyst_worker", "name": child, "brief": f"Total the band counts of {product}."}),
         ("wait_for_reply", {"timeout_s": 120}),
         ("write_report", {"content": _human_report(CLAIM)}),
         ("turn_end", {"summary": "filed"}),
@@ -361,11 +363,11 @@ def test_a_child_that_failed_is_never_run_again_and_a_never_briefed_one_is_told_
     from tests.test_spawn import _human_report, _ledger, _research_run
 
     reviewer_net, child_net, _product, run_id = _research_run(tmp_path, monkeypatch)
-    failed, unbriefed = "reviewer/c1_0", "reviewer/c3_0"
+    failed, unbriefed = "alpha", "beta"
     reviewer_net.load([
-        ("spawn", {"definition": "reviewer", "brief": "brief-alpha: review the study."}),
+        ("spawn", {"definition": "reviewer", "name": failed, "brief": "brief-alpha: review the study."}),
         ("wait_for_reply", {"timeout_s": 120}),
-        ("spawn", {"definition": "reviewer", "brief": "brief-beta: review one row."}),
+        ("spawn", {"definition": "reviewer", "name": unbriefed, "brief": "brief-beta: review one row."}),
         ("wait_for_reply", {"timeout_s": 120}),
         ("write_report", {"content": _human_report(CLAIM)}),
         ("turn_end", {"summary": "filed"}),
@@ -413,7 +415,7 @@ def test_a_brief_that_cannot_be_read_back_is_the_childs_failure_told_to_its_pare
     from tests.test_spawn import _human_report, _ledger, _research_run
 
     reviewer_net, child_net, _product, run_id = _research_run(tmp_path, monkeypatch)
-    child, human = "reviewer/c1_0", _Connector()
+    child, human = "beta", _Connector()
 
     async def stop_and_hold(sent):
         await dispatch_command("/stop", human.context)
@@ -422,7 +424,8 @@ def test_a_brief_that_cannot_be_read_back_is_the_childs_failure_told_to_its_pare
     async def hold(sent):
         await asyncio.Event().wait()
 
-    reviewer_net.load([("spawn", {"definition": "reviewer", "brief": "brief-beta: review one row."}), hold])
+    reviewer_net.load([("spawn", {"definition": "reviewer", "name": child, "brief": "brief-beta: review one row."}),
+                       hold])
     child_net.load([stop_and_hold])
     with pytest.raises(UserInterruptionError):
         asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path, human, resume=False), timeout=300))

@@ -75,10 +75,10 @@ def test_the_team_view_shows_each_unit_its_grant_state_and_the_open_jobs():
     reviewer = definition_of("reviewer")
     spawner.run.start(reviewer, instance="reviewer")
     child = reviewer.model_copy(update={"grant": Grant()})
-    spawner.run.spawn("reviewer", child, call="c1")
-    spawner.children["reviewer/c1"] = Child(instance="reviewer/c1", parent="reviewer", definition="reviewer",
-                                            source="rev-1", status="filed")
-    spawner.jobs["reviewer/c2"] = Job(id="reviewer/c2", requester="reviewer", receiver="reviewer/c1")
+    spawner.run.spawn("reviewer", child, call="c1", name="alpha")
+    spawner.children["alpha"] = Child(instance="alpha", parent="reviewer", definition="reviewer",
+                                            source="alpha", status="filed")
+    spawner.jobs["reviewer/c2"] = Job(id="reviewer/c2", requester="reviewer", receiver="alpha")
     view = team_view(spawner, [])
     summaries = {name: definition_of(name).summary for name in reviewer.grant.spawn}
     assert view.splitlines() == [
@@ -87,10 +87,10 @@ def test_the_team_view_shows_each_unit_its_grant_state_and_the_open_jobs():
         "Units:",
         "- reviewer — reviewer; starting unit, depth 0; not started",
         f"  grant: spawn [{', '.join(reviewer.grant.spawn)}], author_tools []",
-        "- reviewer/c1 — reviewer; child of reviewer, depth 1; filed its report",
+        "- alpha — reviewer; child of reviewer, depth 1; filed its report",
         "  grant: none (it spawns and authors nothing)",
         "Open jobs:",
-        "- job reviewer/c2: reviewer asked reviewer/c1",
+        "- job reviewer/c2: reviewer asked alpha",
     ]
     task = review_task(caller="reviewer", definition="analyst_worker", brief="Fit ⟦row⟧ 2.",
                        grant=Grant(), view=view)
@@ -187,13 +187,13 @@ def test_a_queued_review_sees_what_the_one_before_it_created_and_pays_only_its_o
         rows.append({"event": "cost.call", "data": {"role": "overseer", "total_cost_usd": 2.0}})
         await release.wait()
         # The first hand-out went: its child is in the table before the second review is built.
-        spawner.run.spawn("reviewer", definition_of("reviewer").model_copy(update={"grant": Grant()}), call="c1")
+        spawner.run.spawn("reviewer", definition_of("reviewer").model_copy(update={"grant": Grant()}), call="c1", name="alpha")
         return OverseerVerdict(approved=True, reasons="sound")
 
     async def second(key):
         rows.append({"event": "cost.call", "data": {"role": "overseer", "total_cost_usd": 0.5}})
         rows.append({"event": "cost.call", "data": {"role": "reviewer", "total_cost_usd": 9.0}})
-        return OverseerVerdict(approved=False, reasons="covered by reviewer/c1")
+        return OverseerVerdict(approved=False, reasons="covered by alpha")
 
     seat.answers = [first, second]
 
@@ -208,7 +208,7 @@ def test_a_queued_review_sees_what_the_one_before_it_created_and_pays_only_its_o
 
     one, two = asyncio.run(both())
     assert one.approved and not two.approved
-    assert "- reviewer/c1 — reviewer; child of reviewer, depth 1" in seat.tasks[1]
+    assert "- alpha — reviewer; child of reviewer, depth 1" in seat.tasks[1]
     reviews = [r["data"] for r in rows if r["event"] == "overseer.review"]
     assert [(d["key"], d["cost_usd"], d["compaction_cost_usd"]) for d in reviews] == [
         ("overseer/reviewer/c1", 3.0, 1.0), ("overseer/reviewer/c2", 0.5, 0.5)]
@@ -341,7 +341,7 @@ def test_an_approved_spawn_goes_and_its_review_is_on_the_ledger(tmp_path, monkey
 
     reviewer_net, child_net, overseer_net, run_id = _overseen(tmp_path, monkeypatch)
     reviewer_net.load([
-        ("spawn", {"definition": "reviewer", "brief": "brief-alpha: review the band ratio study."}),
+        ("spawn", {"definition": "reviewer", "name": "alpha", "brief": "brief-alpha: review the band ratio study."}),
         ("wait_for_reply", {"timeout_s": 120}),
         *_reviewer_files(),
     ])
@@ -370,7 +370,7 @@ def test_an_approved_spawn_goes_and_its_review_is_on_the_ledger(tmp_path, monkey
     assert set(overseer_net.sent[0].tools) == {"write_report", "edit_report", "turn_end"}
     # The review came before the child: the child spawned once, under the call's own name.
     order = [r["event"] for r in rows if (r["event"], r["actor"]) in (
-        ("overseer.review", "overseer"), ("unit.spawn", "reviewer/c1_0"))]
+        ("overseer.review", "overseer"), ("unit.spawn", "alpha"))]
     assert order == ["overseer.review", "unit.spawn"]
     seat = [r for r in rows if r["event"] == "unit.seat" and r["actor"] == "overseer"]
     assert seat and seat[0]["data"]["definition"] == "overseer"
@@ -384,9 +384,9 @@ def test_a_rejected_spawn_returns_its_reasons_and_the_revised_one_goes(tmp_path,
     reviewer_net, child_net, overseer_net, run_id = _overseen(tmp_path, monkeypatch)
     seen: list[str] = []
     reviewer_net.load([
-        ("spawn", {"definition": "reviewer", "brief": "brief-alpha: review everything."}),
+        ("spawn", {"definition": "reviewer", "name": "alpha", "brief": "brief-alpha: review everything."}),
         lambda sent: seen.append(sent.results_text()) or (
-            "spawn", {"definition": "reviewer", "brief": "brief-alpha: review row 2 of the study."}),
+            "spawn", {"definition": "reviewer", "name": "alpha", "brief": "brief-alpha: review row 2 of the study."}),
         ("wait_for_reply", {"timeout_s": 120}),
         *_reviewer_files(),
     ])
@@ -417,9 +417,9 @@ def test_an_ask_and_a_regrant_go_unreviewed(tmp_path, monkeypatch):
     from tests.test_spawn import _ledger
 
     reviewer_net, child_net, overseer_net, run_id = _overseen(tmp_path, monkeypatch)
-    child = "reviewer/c1_0"
+    child = "alpha"
     reviewer_net.load([
-        ("spawn", {"definition": "reviewer", "brief": "brief-alpha: review the band ratio study."}),
+        ("spawn", {"definition": "reviewer", "name": "alpha", "brief": "brief-alpha: review the band ratio study."}),
         ("wait_for_reply", {"timeout_s": 120}),
         ("ask", {"to": child, "brief": JOB}),
         ("regrant", {"child": child, "grant": {"spawn": ["reviewer"]}}),
@@ -449,7 +449,7 @@ def test_a_spawn_the_caps_refuse_is_never_reviewed(tmp_path, monkeypatch):
 
     reviewer_net, child_net, overseer_net, run_id = _overseen(tmp_path, monkeypatch, config={"max_agents": 2})
     reviewer_net.load([
-        ("spawn", {"definition": "reviewer", "brief": "brief-alpha: review the band ratio study."}),
+        ("spawn", {"definition": "reviewer", "name": "alpha", "brief": "brief-alpha: review the band ratio study."}),
         *_reviewer_files(),
     ])
 
@@ -471,7 +471,7 @@ def test_a_review_without_a_verdict_is_the_hand_outs_failure(tmp_path, monkeypat
     reviewer_net, child_net, overseer_net, run_id = _overseen(tmp_path, monkeypatch, config=caps)
     seen: list[str] = []
     reviewer_net.load([
-        ("spawn", {"definition": "reviewer", "brief": "brief-alpha: review the band ratio study."}),
+        ("spawn", {"definition": "reviewer", "name": "alpha", "brief": "brief-alpha: review the band ratio study."}),
         *_reviewer_files(seen),
     ])
     overseer_net.load([("view_receipt", {"handle": "overseer:h1"})] * 6)
@@ -493,7 +493,7 @@ def test_a_run_without_the_overseer_holds_no_seat_gate_or_line_of_it(tmp_path, m
 
     reviewer_net, child_net, overseer_net, run_id = _overseen(tmp_path, monkeypatch)
     reviewer_net.load([
-        ("spawn", {"definition": "reviewer", "brief": "brief-alpha: review the band ratio study."}),
+        ("spawn", {"definition": "reviewer", "name": "alpha", "brief": "brief-alpha: review the band ratio study."}),
         ("wait_for_reply", {"timeout_s": 120}),
         *_reviewer_files(),
     ])
@@ -525,7 +525,7 @@ def test_a_review_the_run_stopped_in_is_reissued_at_the_resume_and_performs_noth
         await dispatch_command("/stop", human.context)
         await asyncio.Event().wait()
 
-    reviewer_net.load([("spawn", {"definition": "reviewer", "brief": "brief-alpha: review the study."})])
+    reviewer_net.load([("spawn", {"definition": "reviewer", "name": "alpha", "brief": "brief-alpha: review the study."})])
     overseer_net.load([stop_and_hold])
     with pytest.raises(UserInterruptionError):
         _run(_launch(reviewer_net, run_id, tmp_path, human=human))
@@ -567,7 +567,7 @@ def test_a_review_whose_turn_never_began_is_closed_at_the_resume_without_a_model
 
     reviewer_net, child_net, overseer_net, run_id = _overseen(tmp_path, monkeypatch)
     reviewer_net.load([
-        ("spawn", {"definition": "reviewer", "brief": "brief-alpha: review the band ratio study."}),
+        ("spawn", {"definition": "reviewer", "name": "alpha", "brief": "brief-alpha: review the band ratio study."}),
         ("wait_for_reply", {"timeout_s": 120}),
         *_reviewer_files(),
     ])

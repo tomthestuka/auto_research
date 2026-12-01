@@ -30,9 +30,10 @@ def _lines(path) -> list[dict]:
 # ── the ledger writer ──────────────────────────────────────────────────────────────────────
 
 
-def test_an_instance_id_is_derived_from_its_parent_and_the_spawning_call():
+def test_an_instance_id_is_its_name_and_a_spawned_one_names_its_spawning_call():
+    """Row 6a N: a spawned instance is the name its parent gave it (one in the run, recorded with its call)."""
     assert instance_id("reviewer") == "reviewer"
-    assert instance_id("child", parent="analyst_lead", call="c3_0") == "analyst_lead/c3_0"
+    assert instance_id("band_worker", parent="analyst_lead", call="c3_0") == "band_worker"
     with pytest.raises(ValueError):
         instance_id("reviewer", call="c3_0")  # a starting unit has no spawning call
     with pytest.raises(ValueError):
@@ -75,9 +76,9 @@ def test_every_event_of_an_open_instance_names_it_and_no_other_event_carries_one
 
 def test_a_spawned_instance_names_its_parent_and_the_call(tmp_path):
     monitor = RunMonitor(chatter=10, jsonl_path=tmp_path / "monitor.jsonl", run_id="r")
-    identity = asyncio.run(monitor.open_instance("child", definition="analyst_worker",
+    identity = asyncio.run(monitor.open_instance("band_worker", definition="analyst_worker",
                                                  parent="analyst_lead", call="c7_1"))
-    assert (identity.instance, identity.parent, identity.call) == ("analyst_lead/c7_1", "analyst_lead", "c7_1")
+    assert (identity.instance, identity.parent, identity.call) == ("band_worker", "analyst_lead", "c7_1")
 
 
 # ── the run: production's wiring opens and ends every starting unit ───────────────────────

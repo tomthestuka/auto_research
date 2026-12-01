@@ -497,15 +497,12 @@ class Unit(AgentRole):
 
     def _granted_since(self, declared: list[dict]) -> list[dict]:
         """A kept turn's declared set with the channel tools a regrant has granted since it was kept
-        (``spawn`` and ``regrant`` with the spawn right), appended."""
+        (``spawn``, ``regrant`` and ``rebrief`` with the spawn right), appended."""
         right = self.spawn_right
         names = {d.get("name") for d in declared}
         if right is None or "spawn" in names:
             return declared
-        from auto_research.agents.react import regrant_tool_def, spawn_tool_def
-
-        return [*declared, spawn_tool_def(right.children, right.grant.author_tools),
-                regrant_tool_def(right.children, right.grant.author_tools)]
+        return [*declared, *right.tool_defs()]
 
     def _take_regrant(self) -> None:
         """Apply a regrant waiting for this turn's start (``units.spawn.Spawner._apply_grant``): the
@@ -776,7 +773,7 @@ class Unit(AgentRole):
             return
         outcome = (call.end or {}).get("outcome") or end_outcome(filed=False, error=raised)
         data: dict[str, Any] = {"key": call.key, "turn": call.turn, "entry": entry, "outcome": outcome,
-                                "state": self._turn_state()}
+                                "state": self._turn_state(), "answers": self._answers(call.turn)}
         admitted = getattr(call.scope, "_admitted", None)
         if outcome == "filed" and admitted is not None:
             data["admitted"] = sorted(admitted)
@@ -799,6 +796,26 @@ class Unit(AgentRole):
                 raised.add_note(f"recording its result then raised: {exc!r}")
                 return
             raise
+
+    def _answers(self, turn: str) -> dict[str, Any] | None:
+        """What turn ``turn``'s report answers (user ruling 10, row 6a N), written by the runtime: the
+        receipt its start names (``task_receipt``: a brief, a job, a graph task; the reviewer's is the
+        request) and its version (the receipt's sha256); a starting seat's first turn handed none answers
+        the run's request (a later one, such as the librarian's pass on a follow-up, names nothing).
+        ``None`` with no receipt store or nothing to name."""
+        from auto_research.provenance.store import INPUT_SOURCE, REQUEST_PRODUCER
+
+        record = self.turns.get(turn)
+        handle = (record.start.get("task_receipt") if record is not None else None) or None
+        store = self.receipts
+        if store is None:
+            return {"receipt": handle, "sha256": None} if handle else None
+        first = next(iter(self.turns), None) == turn and getattr(self, "parent_instance", None) is None
+        if handle is None and first:
+            handle = next((r.handle for r in store.receipts(source=INPUT_SOURCE)
+                           if r.produced_by == REQUEST_PRODUCER), None)
+        receipt = store.get(handle) if handle else None
+        return {"receipt": handle, "sha256": receipt.sha256 if receipt is not None else None} if handle else None
 
     def _from_result(self, data: Mapping[str, Any], kwargs: Mapping[str, Any]) -> Any:
         """A re-issued key's answer from its ``unit.turn.result``: the value rebuilt, or the
@@ -1598,9 +1615,9 @@ class Unit(AgentRole):
         if self.pipeline is not None:
             granted |= {*CODING_PIPELINE_TOOLS, WAIT_FOR_REPLY_TOOL}
         if definition.grant is not None and definition.grant.spawn:
-            from auto_research.guard.channel import REGRANT_TOOL, SPAWN
+            from auto_research.guard.channel import REBRIEF_TOOL, REGRANT_TOOL, SPAWN
 
-            granted |= {SPAWN, REGRANT_TOOL}
+            granted |= {SPAWN, REGRANT_TOOL, REBRIEF_TOOL}
         if self.ask_right is not None:  # every unit of a run may ask another (row RC2)
             from auto_research.guard.channel import ASK
 
@@ -1650,16 +1667,22 @@ class Unit(AgentRole):
         from auto_research.provenance.bindings import escape_reserved
 
         task_receipt = self.mint_brief(brief)
+        call = self._entry_call()
+        # A re-brief (row 6a N, ``brief/<n>`` past the spawn's ``brief/1``): the next piece of work.
+        again = call is not None and isinstance(call.key, str) and call.key.startswith("brief/") \
+            and call.key != "brief/1"
+        opening = (f"{sender} hands you this brief, your next piece of work. Do the work it asks with your "
+                   "tools, building on what you did before, write" if again else
+                   f"{sender} started you with this brief. Do the work it asks with your tools, write")
         payload: dict[str, Any] = {
             # A ⟦ ⟧ the parent wrote prints as a bracket: only the runtime draws a box (review F2, row 5).
             "brief": escape_reserved(brief),
             "brief_receipt": task_receipt,
             "from": sender,
             "your_turn": (
-                f"{sender} started you with this brief. Do the work it asks with your tools, write "
-                "your report with write_report and edit_report, then call turn_end: your filed report "
-                f"and the receipts it cites go to {sender}. Rest every value on a citation of a receipt "
-                "you produced or one a report you received cites."
+                f"{opening} your report with write_report and edit_report, then call turn_end: your filed "
+                f"report and the receipts it cites go to {sender}. Rest every value on a citation of a "
+                "receipt you produced or one a report you received cites."
             ),
         }
         history, base = await self._history_seed()

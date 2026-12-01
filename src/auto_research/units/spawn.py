@@ -3,27 +3,38 @@
 :class:`Spawner` holds the run's rules (``units.run.Run``: grants, caps, the run's scope, the flat
 instance table) and what the run gives every unit it wires (``units.wiring.RunContext``), and keeps
 its own table of the children it started. A unit whose definition holds a grant gets its
-:class:`SpawnRight`, with which the quick channel declares ``spawn`` (``guard.channel``). A spawn by
-``parent`` of definition ``name`` on a brief, by its call ``call``:
+:class:`SpawnRight`, with which the quick channel declares ``spawn``, ``regrant`` and ``rebrief``
+(``guard.channel``). A spawn by ``parent`` of a definition, named ``name``, on a brief, by its call
+``call``:
 
-1. the rules: the spawn door open (:meth:`Spawner.close` shuts it), the grant, the reach within the
-   run's scope, the caps (``Run.spawn``; a refusal is answered to the parent and recorded,
-   ``spawn.refused``); the instance ``<parent>/<call>`` from the call's id, made unique within the
-   run (a runtime reusing an id across turns, or none, still starts a new child);
+1. the rules: the spawn door open (:meth:`Spawner.close` shuts it), the grant, the name (made an
+   identifier, :func:`spawn_name`, and new in the run: :meth:`Spawner.name_holder`), the brief judged
+   by the ``brief`` class's jobs, the reach within the run's scope, the caps (``Run.spawn``; a refusal
+   is answered to the parent and recorded, ``spawn.refused``); the name is the child's instance and its
+   receipt source (row 6a N);
 2. the child's own run task, which owns its life: its seat file (``units.seats.add_seat``: its
    definition's template holding the grant its parent set at the spawn, within its own: the spawn's
    ``grant`` argument, omitted holding nothing, CLAUDE.md §9.7 Grants), hashed on the run's seat record and the
    ledger (``unit.seat``); its role class (``agents.roles.UNIT_CLASSES``, the one lookup), parent
-   pointer and receipt source (:meth:`Spawner._source`); its wiring (``units.wiring.wire_unit`` over
-   processes of its own, started in this task so they close in it); ``unit.spawn`` with parent and
-   call; its brief minted as its input receipt (``spawn.task``); its turn (``Unit.run_brief``); then
-   it waits for the run's end, when it closes its REPL, driver, shell, opener and ``/tmp``;
-3. the spawn returns the child's address once it is wired, or why it did not start (``spawn.failed``).
+   pointer and receipt source; its wiring (``units.wiring.wire_unit`` over processes of its own,
+   started in this task so they close in it); ``unit.spawn`` with parent and call; its first brief
+   handed (:meth:`Spawner.brief`); then it runs each brief it is handed, one turn each, until the run's
+   end, when it closes its REPL, driver, shell, opener and ``/tmp``;
+3. the spawn returns the child's name once it is wired, or why it did not start (``spawn.failed``).
 
-When the turn ends, its filed report and the receipts it cites, or its recorded failure (a crash, an
-unfiled end, an exhausted budget), reach the parent's inbox (kind ``report``, id
-``report/<child>/<key>``, ``spawn.report``) and wake it; shown the report, the parent may cite what it
-cites (``Unit.citable``). An account-wide model failure (``UnitTurnFailed.account_wide``) is the run's
+**One transport for every brief** (:meth:`Spawner.brief`): the spawn's and each ``rebrief``'s. A brief
+is minted as the child's input receipt and recorded (``spawn.task``: key ``brief/<n>``, its receipt and
+version), and the child's life task runs it as the keyed turn ``brief/<n>`` (``Unit.run_brief``), which
+opens with the child's history seed (its earlier turns from the ledger). A ``rebrief`` by the parent
+(:meth:`Spawner.rebrief`) is refused while the child's current brief has no report yet (user ruling 10:
+briefs and reports pair), past ``max_briefs`` (``Run.max_briefs``, the spawn's brief counted), and for a
+child that is not the caller's or has stopped; an overseen run's overseer is told of it, never asked.
+
+When a brief's turn ends, its filed report and the receipts it cites, or its recorded failure (a
+crash, an unfiled end, an exhausted budget), reach the parent's inbox (kind ``report``, id
+``report/<child>/<key>``, ``spawn.report``), stamped with what it answers (``answers``: the brief's
+receipt and version), and wake it; shown the report, the parent may cite what it cites
+(``Unit.citable``). An account-wide model failure (``UnitTurnFailed.account_wide``) is the run's
 incident, never the child's outcome (user ruling 2026-11-23): it ends the run (``RunControl.fail``). A
 child lives for the run: its parent's turn ending stops nothing; ``message`` to a child that filed
 resumes its kept turn.
@@ -42,8 +53,8 @@ judged by the ``job`` class's jobs (its write and ``turn_end`` stages at once: t
 consumption milestone); the job ``<requester>/<call>`` recorded (``job.task``, its brief minted as the
 receiver's input receipt); its own task runs ``Unit.run_job`` keyed ``job/<id>`` (after the receiver's
 current turn); the filed answer and the receipts it cites, or its recorded failure, reach the asker's
-inbox (kind ``answer``, id ``answer/<id>``, ``job.answer``, the commit point) and wake it; shown the
-answer, the asker may cite what it cites. An answer turn that spends its caps is that job's failure
+inbox (kind ``answer``, id ``answer/<id>``, ``job.answer``, the commit point; stamped with the job's
+receipt and version, ``answers``) and wake it; shown the answer, the asker may cite what it cites. An answer turn that spends its caps is that job's failure
 (user ruling Q1, 2026-11-24: :data:`OUT_OF_TURNS`), the run goes on; an account-wide failure is the
 run's incident. A resumed run re-issues every open job by its key (:meth:`resume_children`).
 
@@ -70,9 +81,34 @@ from typing import Any
 from auto_research.harness.tools import ToolOutcome
 from auto_research.units.run import Run, SpawnRefused
 
-#: The key of a child's one task, its brief (R1: ``spawn.task``'s ``key``; the report's inbox id
-#: ``report/<child>/<key>``).
+#: The keys of a child's briefs (row 6a N): ``brief/<n>``, the spawn's ``brief/1`` (``spawn.task``'s
+#: ``key``; the report's inbox id ``report/<child>/<key>``).
 BRIEF_KEY = "brief"
+#: A child's re-brief by its parent (row 6a N): ``rebrief.refused``, actor the parent.
+REBRIEF_REFUSED = "rebrief.refused"
+#: Names no child takes (row 6a N): the channel's addresses, the receipt sources the run reserves, and the
+#: run folder's own folders (a child's folder is ``runs/<run>/<name>``: the coding worktrees, the seat files).
+RESERVED_NAMES = frozenset({"human", "coder", "overseer", "input", "self", "authoring", "seats", "inputs"})
+#: A child's name at most (characters).
+NAME_MAX = 40
+_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
+
+
+def brief_key(n: int) -> str:
+    """The key of a child's ``n``-th brief (its spawn's is 1)."""
+    return f"{BRIEF_KEY}/{n}"
+
+
+def spawn_name(raw: Any) -> str:
+    """The name a parent gave its child, made an identifier (row 6a N): stripped and lowercased, each run
+    of characters outside ``a-z`` and ``0-9`` one ``_``, ``_`` trimmed from both ends; the result starts
+    with a letter and holds at most :data:`NAME_MAX` characters, else :class:`SpawnRefused` (rule
+    ``name``) states the rule."""
+    name = re.sub(r"[^a-z0-9]+", "_", str(raw or "").strip().lower()).strip("_")
+    if not _NAME.fullmatch(name) or len(name) > NAME_MAX:
+        raise SpawnRefused("name", f"give the child a name of letters, digits and underscores, starting with a "
+                                   f"letter, at most {NAME_MAX} characters ('Disk heating' gives 'disk_heating')")
+    return name
 
 #: The asker's inbox text when the asked unit's answer turn spent its caps and grace (user ruling Q1,
 #: 2026-11-24), word for word, ``{unit}`` its instance name; an asker holding no ``spawn`` reads it without
@@ -95,7 +131,7 @@ _SEGMENT_CHARS = re.compile(r"[^A-Za-z0-9_.\-]")
 
 
 def call_segment(call_id: str) -> str:
-    """``call_id`` as one path segment (an instance is ``<parent>/<call>``): kept when it is one,
+    """``call_id`` as one path segment (recorded on the child's ``unit.spawn``): kept when it is one,
     else its other characters as ``_``, cut to fit, with a short hash of the id (deterministic, so a
     replay of the same call names the same child); ``spawn`` for an empty id."""
     if not str(call_id or ""):
@@ -111,8 +147,10 @@ def call_segment(call_id: str) -> str:
 
 @dataclass
 class Child:
-    """One child unit the run started: its instance, parent, definition, receipt source, the unit
-    and its task, and its state (``starting``, ``working``, ``filed``, ``failed``, ``stopped``)."""
+    """One child unit the run started: its instance (the name its parent gave it), parent,
+    definition, receipt source, the unit and its task, its state (``starting``, ``working`` on a brief,
+    ``filed`` or ``failed`` on its current brief, ``stopped``), and its briefs: how many it was handed
+    (:attr:`briefs`), the current one's key and what its report answers (:attr:`answers`)."""
 
     instance: str
     parent: str
@@ -121,10 +159,13 @@ class Child:
     unit: Any = None
     status: str = "starting"
     task: asyncio.Task | None = field(default=None, repr=False)
-    #: Its deliveries to its parent so far (``spawn.report`` lines): the next one's ordinal is one
-    #: more, so each delivery has its own inbox id and a re-issue of the same one has the same id
-    #: (a resume restores it from the ``spawn.report`` lines, the delivery's commit point, R2g).
-    deliveries: int = 0
+    #: The briefs it was handed so far (``spawn.task`` lines; its spawn's brief is the first).
+    briefs: int = 0
+    #: Its current brief's key (``brief/<n>``) and the stamp its report carries: ``{receipt, sha256}``.
+    key: str | None = None
+    answers: dict[str, Any] | None = None
+    #: The briefs its life task runs next, one turn each: ``(text, key)``.
+    queue: asyncio.Queue = field(default_factory=asyncio.Queue, repr=False)
     #: A restored child's start (:meth:`Spawner.resume_children`), set when its turn goes on.
     go: asyncio.Event | None = field(default=None, repr=False)
 
@@ -139,6 +180,8 @@ class Job:
     receiver: str
     task_receipt: str | None = None
     status: str = "open"
+    #: The version of its brief (the sha256 of the document handed), stamped on its answer.
+    sha256: str | None = None
     task: asyncio.Task | None = field(default=None, repr=False)
 
     @property
@@ -190,11 +233,22 @@ class SpawnRight:
         """The definitions the unit may spawn (its grant's ``spawn``)."""
         return tuple(self.grant.spawn)
 
-    async def spawn(self, definition: str, brief: str, *, call: str, grant: Any = None) -> ToolOutcome:
-        return await self.spawner.spawn(self.instance, definition, brief, call=call, grant=grant)
+    async def spawn(self, definition: str, name: str, brief: str, *, call: str, grant: Any = None) -> ToolOutcome:
+        return await self.spawner.spawn(self.instance, definition, name, brief, call=call, grant=grant)
 
     async def regrant(self, child: str, grant: Any = None) -> ToolOutcome:
         return await self.spawner.regrant(self.instance, child, grant)
+
+    async def rebrief(self, child: str, brief: str, *, call: str) -> ToolOutcome:
+        return await self.spawner.rebrief(self.instance, child, brief, call=call)
+
+    def tool_defs(self) -> list[dict]:
+        """The tools the right declares: ``spawn``, ``regrant`` and ``rebrief``."""
+        from auto_research.agents.react import rebrief_tool_def, regrant_tool_def, spawn_tool_def
+
+        return [spawn_tool_def(self.children, self.grant.author_tools),
+                regrant_tool_def(self.children, self.grant.author_tools),
+                rebrief_tool_def(self.spawner.run.max_briefs)]
 
     def mine(self) -> list[Child]:
         return [c for c in self.spawner.children.values() if c.parent == self.instance]
@@ -204,8 +258,8 @@ class SpawnRight:
         return [c.instance for c in self.mine() if c.status in ("starting", "working")]
 
     def table(self) -> str:
-        """The children table, outside the conversation: each child, its definition, receipt source
-        and state."""
+        """The children table, outside the conversation: each child, its definition, receipt source,
+        briefs handed and state."""
         mine = self.mine()
         if not mine:
             return "Your child units: none yet; spawn starts one."
@@ -213,9 +267,10 @@ class SpawnRight:
                   "filed": "filed its report (in your inbox)",
                   "failed": "ended without a report (the notice is in your inbox)",
                   "stopped": "stopped with the run"}
+        cap = self.spawner.run.max_briefs
         return "Your child units:\n" + "\n".join(
-            f"- {c.instance} — {c.definition}, receipts {c.source}:…; {states.get(c.status, c.status)}."
-            for c in mine)
+            f"- {c.instance} — {c.definition}, receipts {c.source}:…; brief {c.briefs} of {cap}; "
+            f"{states.get(c.status, c.status)}." for c in mine)
 
 
 #: A child's grant changed by its parent (CLAUDE.md §9.7 Grants, row K6b): ``{instance, parent, grant, sha256,
@@ -244,6 +299,13 @@ def channel_tools(definition: Any) -> frozenset[str]:
     return frozenset({"spawn"}) if grant is not None and grant.spawn else frozenset()
 
 
+def _stamp_text(answers: Mapping[str, Any]) -> str:
+    """What a report answers, as its reader sees it (user ruling 10): the brief's receipt and version."""
+    receipt = answers.get("receipt")
+    version = str(answers.get("sha256") or "")[:12]
+    return ", ".join(filter(None, [f"receipt {receipt}" if receipt else "", f"version {version}" if version else ""]))
+
+
 def out_of_turns(unit: str, asker: Any) -> str:
     """The out-of-turns text for an asker (a unit, or anything holding a ``definition``) about ``unit``:
     the spawn option only for an asker holding ``spawn`` (:func:`channel_tools`)."""
@@ -252,14 +314,14 @@ def out_of_turns(unit: str, asker: Any) -> str:
 
 
 def withdrawn_names(before: Any, after: Any) -> list[str]:
-    """The tools a change from grant ``before`` to ``after`` withdraws: ``spawn`` (and ``regrant``)
+    """The tools a change from grant ``before`` to ``after`` withdraws: ``spawn`` (``regrant``, ``rebrief``)
     when no definition is left to spawn, ``author_chain`` when no toolkit is left to author into."""
     from auto_research.agents.react import AUTHOR_CHAIN_TOOL
-    from auto_research.guard.channel import REGRANT_TOOL, SPAWN
+    from auto_research.guard.channel import REBRIEF_TOOL, REGRANT_TOOL, SPAWN
 
     names = []
     if before.spawn and not after.spawn:
-        names += [SPAWN, REGRANT_TOOL]
+        names += [SPAWN, REGRANT_TOOL, REBRIEF_TOOL]
     if before.author_tools and not after.author_tools:
         names.append(AUTHOR_CHAIN_TOOL)
     return names
@@ -316,7 +378,8 @@ class Spawner:
         self.context = context
         self.children: dict[str, Child] = {}
         self.closed = False
-        self._sources: set[str] = set()
+        #: Every receipt source the run's units hold, by the instance holding it (a name no child takes).
+        self._sources: dict[str, str] = {}
         #: Every unit the registry started or wired, by instance (what a job may be asked of), and the
         #: run's jobs by id (row RC2).
         self.units: dict[str, Any] = {}
@@ -336,7 +399,7 @@ class Spawner:
         if not isinstance(unit, Unit):
             return
         self.run.start(unit.definition, instance=instance)
-        self._sources.add(unit.source)
+        self._sources[unit.source] = instance
         self._grant(unit, instance)
         self._admit(unit, instance)
 
@@ -351,28 +414,62 @@ class Spawner:
 
     # -- a spawn --------------------------------------------------------------------------------
 
-    async def spawn(self, parent: str, name: str, brief: str, *, call: str, grant: Any = None) -> ToolOutcome:
-        """Start a child of ``parent`` from definition ``name`` on ``brief`` (module docstring) holding
-        ``grant`` (CLAUDE.md §9.7 Grants: the allow-list its parent sets, within the parent's own; omitted, it
-        holds nothing); the answer the parent reads: the child's address once it is wired, or why it
-        did not start."""
+    def name_holder(self, name: str) -> str | None:
+        """Who holds ``name`` in the run, as a refusal names it, or ``None`` when it is free (row 6a N): an
+        instance of the run (a unit, a child, a coding group), a unit's receipt source, an address the run
+        reserves, or a source the run's receipt store holds (a resumed run's earlier life)."""
+        from auto_research.units.run import holder_text
+
+        held = self.run.instances.get(name)
+        if held is not None:
+            return holder_text(held)
+        if name in self._sources:
+            return f"it is {self._sources[name]}'s receipt source"
+        if name in RESERVED_NAMES:
+            return "the run reserves it"
+        run_id = getattr(self.context, "run_id", None)
+        if run_id:
+            from auto_research.provenance import ReceiptStore
+            from auto_research.sandbox.workspace import run_dir
+
+            if any(r.source == name for r in ReceiptStore.for_run(run_dir(run_id)).receipts()):
+                return "it is a receipt source of this run"
+            if (run_dir(run_id) / name).exists():  # the child's folder would be one the run already holds
+                return "the run's folder holds it"
+        return None
+
+    def _free_name(self, raw: Any) -> str:
+        """``raw`` as a child's name (:func:`spawn_name`), refused (rule ``name``) when the run holds it."""
+        name = spawn_name(raw)
+        holder = self.name_holder(name)
+        if holder is not None:
+            raise SpawnRefused("name", f"{name} is taken: {holder}; choose another name")
+        return name
+
+    async def spawn(self, parent: str, definition_name: str, name: str, brief: str, *, call: str,
+                    grant: Any = None) -> ToolOutcome:
+        """Start a child ``name`` of ``parent`` from definition ``definition_name`` on ``brief`` (module
+        docstring) holding ``grant`` (CLAUDE.md §9.7 Grants: the allow-list its parent sets, within the
+        parent's own; omitted, it holds nothing); the answer the parent reads: the child's name once it
+        is wired, or why it did not start."""
         from auto_research.units.definitions import DefinitionError, definition_of
 
         if not str(brief or "").strip():
             return ToolOutcome(text="spawn was not run: write the child's brief, its whole task.", is_error=True)
-        segment = self._segment(parent, call)
-        instance = f"{parent}/{segment}"
+        segment = call_segment(call)
         record = self.run.instances.get(parent)
         held = record.definition.grant if record is not None else None
         try:
             if self.closed:
                 raise SpawnRefused("stopping", "the run is ending, so no unit is started")
             self._not_withdrawn(parent, "spawn")
-            if held is None or name not in held.spawn:
+            if held is None or definition_name not in held.spawn:
                 named = ", ".join(held.spawn) if held is not None and held.spawn else "none"
-                raise SpawnRefused("grant", f"{parent} may spawn {named}; {name or '(no definition)'} is not among them")
+                raise SpawnRefused("grant", f"{parent} may spawn {named}; {definition_name or '(no definition)'} "
+                                            "is not among them")
+            name = self._free_name(name)
             try:
-                definition = definition_of(name).model_copy(update={"grant": child_grant(grant)})
+                definition = definition_of(definition_name).model_copy(update={"grant": child_grant(grant)})
             except DefinitionError as exc:
                 raise SpawnRefused("grant", str(exc)) from exc
             # A grant that cannot work is refused here as at launch (CLAUDE.md §9.7 Grants), before the run's
@@ -380,28 +477,31 @@ class Spawner:
             problem = grant_problem(definition)
             if problem is not None:
                 raise SpawnRefused("grant", problem)
+            problems = await self._judge_brief(parent, brief)
+            if problems:
+                return await self._refuse_brief("spawn", parent, name, segment, problems,
+                                                data={"definition": definition_name})
             if self.overseer is not None:
                 # An overseen run (units.overseer): a hand-out the run's rules let go waits for the
                 # overseer's verdict; a rejection, or a review without one, is the call's answer.
-                self.run.check_spawn(parent, definition, call=segment)
-                review = await self.overseer.review(parent, segment, definition=name, brief=brief,
-                                                    grant=definition.grant)
+                self.run.check_spawn(parent, definition, call=segment, name=name)
+                review = await self.overseer.review(parent, segment, definition=definition_name, brief=brief,
+                                                    grant=definition.grant, name=name)
                 if not review.approved:
                     return review.answer()
                 if self.closed:
                     raise SpawnRefused("stopping", "the run is ending, so no unit is started")
-                segment = self._segment(parent, call)  # another spawn may have taken it meanwhile
-                instance = f"{parent}/{segment}"
-            self.run.spawn(parent, definition, call=segment)
+                name = self._free_name(name)  # another spawn may have taken it meanwhile
+            self.run.spawn(parent, definition, call=segment, name=name)
         except SpawnRefused as exc:
             await self._record("spawn.refused", level=2, actor=parent,
-                               summary=f"{parent}'s spawn of {name} refused: {exc}",
-                               data={"parent": parent, "definition": name, "call": segment,
+                               summary=f"{parent}'s spawn of {definition_name} refused: {exc}",
+                               data={"parent": parent, "definition": definition_name, "call": segment,
                                      "rule": exc.rule, "error": str(exc)})
             return ToolOutcome(text=f"spawn was refused: {exc}", is_error=True)
-        child = Child(instance=instance, parent=parent, definition=definition.name,
-                      source=self._source(definition))
-        self.children[instance] = child
+        child = Child(instance=name, parent=parent, definition=definition.name, source=name)
+        self._sources[name] = name
+        self.children[name] = child
         ready: asyncio.Future = asyncio.get_running_loop().create_future()
         child.task = asyncio.create_task(self._life(child, definition, segment, brief, ready))
         control = self.context.run_control
@@ -409,43 +509,42 @@ class Spawner:
             control.register_background(child.task)  # a net under every teardown; `close` orders it
         failure = await asyncio.shield(ready)
         if failure is not None:
-            return ToolOutcome(text=(f"{instance} ({definition.name}) did not start: the runtime failed "
+            return ToolOutcome(text=(f"{name} ({definition.name}) did not start: the runtime failed "
                                      f"while wiring it ({type(failure).__name__}: {failure}). Carry on "
                                      "without it."), is_error=True)
         return ToolOutcome(text=(
-            f"Started {instance} ({definition.name}) on your brief; its receipts are {child.source}:…. Its "
+            f"Started {name} ({definition.name}) on your brief; its receipts are {name}:…. Its "
             "report arrives in your inbox when it files: call wait_for_reply when you need it before "
-            f"going on, and message(to=\"{instance}\") to reach it."))
+            f"going on, and message(to=\"{name}\") to reach it."))
 
-    def _segment(self, parent: str, call: str) -> str:
-        """The child's path segment: the call's id (:func:`call_segment`), with ``-<n>`` when the run
-        already holds ``<parent>/<segment>`` (a runtime reusing an id across turns, or none): every
-        spawn call starts its own child."""
-        base = call_segment(call)
-        segment, n = base, 1
-        while f"{parent}/{segment}" in self.run.instances:
-            n += 1
-            segment = f"{base}-{n}"
-        return segment
+    async def _judge_brief(self, parent: str, brief: str) -> str:
+        """The refusal's lines when ``brief`` cannot be handed (class ``brief``'s jobs, both stages, at
+        the call: its text holds no ⟦ ⟧ and the handles it names are receipts of the run), else ``""``."""
+        from types import SimpleNamespace
 
-    def _source(self, definition: Any) -> str:
-        """A spawned instance's receipt source: its definition's source (or name) and the first free
-        ``-<k>``, in spawn order (``rev-1``, ``analyst_worker-2``), free of every source the run's
-        units hold and every source its receipt store holds (a resumed run never reuses one)."""
-        from auto_research.provenance import ReceiptStore
-        from auto_research.sandbox.workspace import run_dir
+        from auto_research.agents.react import TASK_BRIEF_ID, BriefReport
+        from auto_research.agents.report_jobs import TASK_BRIEF_CLASS, class_jobs
+        from auto_research.guard.jobs import UnitTurn, arun, grouped, run
+        from auto_research.schemas import TaskBrief
 
-        base = definition.source or definition.name
-        taken = set(self._sources)
-        run_id = getattr(self.context, "run_id", None)
-        if run_id:
-            taken |= {r.source for r in ReceiptStore.for_run(run_dir(run_id)).receipts()}
-        k = 1
-        while f"{base}-{k}" in taken:
-            k += 1
-        source = f"{base}-{k}"
-        self._sources.add(source)
-        return source
+        unit = self.units.get(parent)
+        report = BriefReport(id=TASK_BRIEF_ID, value=TaskBrief(brief=brief))
+        turn = UnitTurn(report=SimpleNamespace(receipts=getattr(unit, "receipts", None), viewable=None),
+                        records=getattr(unit, "store_records", None))
+        reports = [(TASK_BRIEF_CLASS, report, class_jobs(TASK_BRIEF_CLASS))]
+        problems = run(reports, "write", turn) + await arun(reports, "turn_end", turn)
+        return "\n".join(grouped(problems)) if problems else ""
+
+    async def _refuse_brief(self, tool: str, parent: str, child: str, segment: str, problems: str, *,
+                            data: Mapping[str, Any]) -> ToolOutcome:
+        """A brief that cannot be handed: recorded (``spawn.refused``, ``rebrief.refused``; rule
+        ``brief``) and answered."""
+        event = "spawn.refused" if tool == "spawn" else REBRIEF_REFUSED
+        await self._record(event, level=2, actor=parent, summary=f"{parent}'s {tool} of {child} refused: brief",
+                           data={"parent": parent, "instance": child, "call": segment, **data, "rule": "brief",
+                                 "error": problems})
+        return ToolOutcome(text=f"{tool} was not run: fix the brief and call {tool} again.\n{problems}",
+                           is_error=True)
 
     # -- a regrant (CLAUDE.md §9.7 Grants, row K6b) -------------------------------------------------------
 
@@ -555,35 +654,106 @@ class Spawner:
             unit.pipeline = Pipeline(unit, queue=self.run.queue(target), run=self.run,
                                      worktree_base=run_dir(self.context.run_id) / "authoring")
 
+    # -- a re-brief (row 6a N) --------------------------------------------------------------------
+
+    async def rebrief(self, parent: str, child: str, brief: str, *, call: str) -> ToolOutcome:
+        """Hand ``child``, a direct child of ``parent``, its next brief (module docstring): its next key
+        ``brief/<n>``, through the one transport (:meth:`brief`). Refused (answered as an error,
+        ``rebrief.refused``) for a unit that is not ``parent``'s child, a child that has stopped or was
+        never wired, a child whose current brief has no report yet (user ruling 10), past
+        ``Run.max_briefs`` (the spawn's brief counted), and a brief its class's jobs refuse. An overseen
+        run's overseer is told (``units.overseer.Overseer.notice``), never asked (user ruling 7)."""
+        segment = call_segment(call)
+        held = self.children.get(child)
+        # Judged first: nothing is awaited between the checks below and the child taking the brief.
+        problems = await self._judge_brief(parent, brief) if str(brief or "").strip() else ""
+        try:
+            if self.closed:
+                raise SpawnRefused("stopping", "the run is ending, so no brief is handed")
+            self._not_withdrawn(parent, "rebrief")
+            if not str(brief or "").strip():
+                raise SpawnRefused("brief", "write the child's brief, its whole next task")
+            if held is None or held.parent != parent:
+                raise SpawnRefused("child", f"{child or '(no child)'} is not a child unit of {parent}; a unit "
+                                            "re-briefs only its own children")
+            if held.unit is None or held.status == "stopped" or held.task is None or held.task.done():
+                raise SpawnRefused("child", f"{child} has ended ({held.status}); spawn a new unit for this work")
+            if held.status in ("starting", "working"):
+                raise SpawnRefused("unpaired", f"{child} is still working on its brief {held.key}; its report "
+                                               "arrives in your inbox, and wait_for_reply waits for it, then call "
+                                               "rebrief again")
+            if held.briefs >= self.run.max_briefs:
+                raise SpawnRefused("max_briefs", f"{child} has had its {held.briefs} briefs from you, the run's "
+                                                 f"cap per child of {self.run.max_briefs}; spawn a new unit for "
+                                                 "further work")
+        except SpawnRefused as exc:
+            await self._record(REBRIEF_REFUSED, level=2, actor=parent,
+                               summary=f"{parent}'s rebrief of {child} refused: {exc}",
+                               data={"parent": parent, "instance": child, "call": segment, "rule": exc.rule,
+                                     "error": str(exc)})
+            return ToolOutcome(text=f"rebrief was refused: {exc}", is_error=True)
+        if problems:
+            return await self._refuse_brief("rebrief", parent, child, segment, problems, data={})
+        key = brief_key(held.briefs + 1)
+        await self.brief(parent, held, brief, key=key, call=segment)
+        if self.overseer is not None:
+            # The overseer's view of who does what stays current; it reads this at its next review.
+            await self.overseer.notice(parent, child, key=key, task_receipt=(held.answers or {}).get("receipt"))
+        return ToolOutcome(text=(
+            f"{child} took your brief {key} ({key.rsplit('/', 1)[1]} of {self.run.max_briefs}). Its report "
+            "arrives in your inbox when it files: call wait_for_reply when you need it before going on."))
+
+    # -- the one transport of every brief (row 6a N) ---------------------------------------------
+
+    async def brief(self, parent: str, child: Child, text: str, *, key: str, call: str | None = None) -> dict:
+        """Hand ``child`` the brief ``text`` under ``key`` (``brief/<n>``) for ``parent``: minted as the
+        child's input receipt, recorded (``spawn.task {instance, key, n, task_receipt, sha256, parent,
+        definition, source, call}``), the child ``working`` on it, and queued for its life task, which
+        runs it as the keyed turn ``key`` (:meth:`_turn`). Returns the stamp its report will carry,
+        ``{receipt, sha256}`` (the brief's receipt and version)."""
+        receipt = child.unit.mint_brief(text)
+        answers = {"receipt": receipt, "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}
+        n = int(key.rsplit("/", 1)[1])
+        # The child holds the brief before anything is awaited, so a second rebrief meanwhile is refused.
+        child.status, child.key, child.briefs, child.answers = "working", key, n, answers
+        await self._record("spawn.task", level=3, actor=child.instance,
+                           summary=f"{parent} handed {child.instance} ({child.definition}) its brief {key}",
+                           data={"instance": child.instance, "key": key, "n": n, "task_receipt": receipt,
+                                 "sha256": answers["sha256"], "parent": parent, "definition": child.definition,
+                                 "source": child.source, **({"call": call} if call is not None else {})})
+        child.queue.put_nowait((text, key))
+        return answers
+
+    async def _briefs(self, child: Child) -> None:
+        """The child's life after its wiring: each brief it is handed, one keyed turn each, in order, for
+        the run's life (a message resumes its kept turn between them)."""
+        while True:
+            text, key = await child.queue.get()
+            await self._turn(child, text, key)
+
     # -- the child's life, in its own task -------------------------------------------------------
 
     async def _life(self, child: Child, definition: Any, call: str, brief: str, ready: asyncio.Future) -> None:
-        """The child's run task: wired (in this task, over processes of its own), its turn from the
-        brief, its report delivered; then it waits for the run's end, when it closes what it started."""
+        """The child's run task: wired (in this task, over processes of its own), handed its first brief
+        (:meth:`brief`), then each brief's turn and report (:meth:`_briefs`) until the run's end, when it
+        closes what it started."""
         from auto_research.units.wiring import UnitProcesses
 
         context = dataclasses.replace(self.context, processes=UnitProcesses(), sandboxes=[])
         try:
             try:
-                unit = await self._wire(child, definition, call, context)
-                task_receipt = unit.mint_brief(brief)
+                await self._wire(child, definition, call, context)
+                await self.brief(child.parent, child, brief, key=brief_key(1), call=call)
             except Exception as exc:  # noqa: BLE001 — the child's failure to start, answered to its parent
                 child.status = "failed"
                 await self._record("spawn.failed", level=1, actor=child.instance,
                                    summary=f"{child.instance} ({definition.name}) did not start: {exc!r}",
-                                   data={"instance": child.instance, "parent": child.parent,
+                                   data={"instance": child.instance, "parent": child.parent, "call": call,
                                          "definition": definition.name, "error": repr(exc)})
                 ready.set_result(exc)
                 return
-            child.unit, child.status = unit, "working"
-            await self._record("spawn.task", level=3, actor=child.instance,
-                               summary=f"{child.parent} started {child.instance} ({definition.name}) on a brief",
-                               data={"instance": child.instance, "key": BRIEF_KEY, "task_receipt": task_receipt,
-                                     "parent": child.parent, "definition": definition.name,
-                                     "source": child.source})
             ready.set_result(None)
-            await self._turn(child, brief)
-            await asyncio.Event().wait()  # a child lives for the run: messages resume its kept turn
+            await self._briefs(child)
         except asyncio.CancelledError:
             if child.status in ("starting", "working"):
                 child.status = "stopped"
@@ -635,12 +805,14 @@ class Spawner:
                                summary=f"{child.instance}'s processes did not close cleanly: {exc!r}",
                                data={"instance": child.instance, "error": repr(exc)})
 
-    async def _turn(self, child: Child, brief: str) -> None:
+    async def _turn(self, child: Child, brief: str, key: str) -> None:
+        """One brief's turn on the child (``Unit.run_brief`` keyed ``key``: opening with its history seed),
+        then its report or recorded failure delivered (:meth:`_deliver`)."""
         from auto_research.harness.loop import UnitTurnFailed
 
         try:
             # Keyed (R2d), so a resumed run re-issues it and the child's own record answers it.
-            report = await child.unit.run_brief(brief, sender=child.parent, key=BRIEF_KEY)
+            report = await child.unit.run_brief(brief, sender=child.parent, key=key)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 — the child's recorded failure is its parent's news
@@ -650,31 +822,35 @@ class Spawner:
             if isinstance(exc, TurnNotResumable) or (isinstance(exc, UnitTurnFailed) and exc.account_wide):
                 # The account (or a runtime that cannot continue the turn the run stopped in), not
                 # the child: a run incident (user ruling 2026-11-23), resumable; nothing reaches the
-                # parent as the child's outcome.
+                # parent as the child's outcome, and its brief stays unpaired (no rebrief follows it).
+                child.status = "stopped"
                 control = self.context.run_control
                 if control is not None:
                     control.fail(exc)
                 return
-            await self._deliver(child, None, exc)
+            await self._deliver(child, None, exc, key=key)
         else:
             child.status = "filed"
-            await self._deliver(child, report, None)
+            await self._deliver(child, report, None, key=key)
 
-    async def _deliver(self, child: Child, report: Any, failure: BaseException | None) -> None:
-        """The child's filed report and the receipts it cites, or its failure, into its parent's
-        inbox (kind ``report``), recorded (``spawn.report``), the parent woken. A fault while reading
-        the report back is recorded (``spawn.failed``) and the parent still told.
+    async def _deliver(self, child: Child, report: Any, failure: BaseException | None, *, key: str) -> None:
+        """The child's filed report on its brief ``key`` and the receipts it cites, or its failure, into
+        its parent's inbox (kind ``report``, id ``report/<child>/<key>``: one report per brief), stamped
+        with the brief it answers (``answers``: its receipt and version, user ruling 10), recorded
+        (``spawn.report``), the parent woken. A fault while reading the report back is recorded
+        (``spawn.failed``) and the parent still told.
 
         Each brief its filed turn hands on (``Unit.filed_briefs``: a ``tool_request``, a
         ``what_to_probe``, a ``follow_up``; CLAUDE.md §9.8) goes to the parent first, the receiver of
         every brief of a spawned unit: kind ``brief``, which wakes nobody (the report's put after it
-        does, so both are shown together), id ``brief/<child>/<key>/<n>/<brief id>`` with the
-        delivery's ordinal, its document and version in the text, so a delivery re-issued on a resume
-        puts each once (``RunControl.add_steer``'s dedupe). A brief grounds nothing: no handle is
-        admitted for it."""
+        does, so both are shown together), id ``brief/<child>/<key>/<brief id>``, its document and
+        version in the text, so a delivery re-issued on a resume puts each once
+        (``RunControl.add_steer``'s dedupe). A brief grounds nothing: no handle is admitted for it."""
         from auto_research.harness.loop import safe_str
 
         store = getattr(child.unit, "receipts", None)
+        answers = child.answers if child.key == key else None
+        on = f"your brief ({key}" + (f"; {_stamp_text(answers)}" if answers else "") + ")"
         handles: list[str] = []
         text = ""
         if report is not None:
@@ -684,18 +860,17 @@ class Spawner:
                 handles = [h for h in cited_receipts(report, store=store, own_source=child.source)
                            if store is None or store.get(h) is not None]
                 body = json.dumps(_for_reader(report, store), ensure_ascii=False, indent=1)
-                text = (f"{child.instance} ({child.definition}) filed its report on your brief "
-                        f"(status {getattr(report, 'status', None)}):\n{body}")
+                text = (f"{child.instance} ({child.definition}) filed its report on {on}, "
+                        f"status {getattr(report, 'status', None)}:\n{body}")
             except Exception as exc:  # noqa: BLE001 — a delivery fault never vanishes
                 await self._record("spawn.failed", level=1, actor=child.instance,
                                    summary=f"{child.instance}'s report could not be delivered: {exc!r}",
                                    data={"instance": child.instance, "parent": child.parent, "error": repr(exc)})
                 report, failure, handles = None, exc, []
         if report is None:
-            text = (f"{child.instance} ({child.definition}) ended without a report on your brief "
+            text = (f"{child.instance} ({child.definition}) ended without a report on {on} "
                     f"({type(failure).__name__}: {safe_str(failure)[:300]}). Weigh its work as missing.")
-        # One id per delivery (R2c review): ``report/<child>/<key>/<n>``, the n-th delivery to the parent.
-        msg_id = f"report/{child.instance}/{BRIEF_KEY}/{child.deliveries + 1}"
+        msg_id = f"report/{child.instance}/{key}"
         control = self.context.run_control
         briefs = dict(getattr(child.unit, "filed_briefs", None) or {}) if report is not None else {}
         if control is not None:
@@ -707,18 +882,17 @@ class Spawner:
                     child.parent,
                     (f"{child.instance} ({child.definition}) filed its {brief_id} brief with its report "
                      f"(version {brief.sha256[:12]}):\n{brief.document().rstrip()}"),
-                    sender=child.instance, kind="brief",
-                    msg_id=f"brief/{child.instance}/{BRIEF_KEY}/{child.deliveries + 1}/{brief_id}")
+                    sender=child.instance, kind="brief", msg_id=f"brief/{child.instance}/{key}/{brief_id}")
             control.add_steer(child.parent, text, sender=child.instance, kind="report",
                               handles=tuple(handles), msg_id=msg_id)
         await self._record("spawn.report", level=3, actor=child.instance,
                            summary=(f"{child.instance} {'filed its report' if report is not None else 'failed'}"
-                                    f" → {child.parent}"),
-                           data={"instance": child.instance, "parent": child.parent, "key": BRIEF_KEY,
+                                    f" on {key} → {child.parent}"),
+                           data={"instance": child.instance, "parent": child.parent, "key": key,
                                  "msg_id": msg_id, "filed": report is not None, "handles": handles,
+                                 "answers": answers,
                                  "briefs": {b: brief.sha256 for b, brief in briefs.items()},
                                  **({"error": repr(failure)} if failure is not None else {})})
-        child.deliveries += 1
         router = self.context.router
         if router is not None and hasattr(router, "wake"):
             router.wake(child.parent, [(child.instance, "report")])
@@ -754,12 +928,12 @@ class Spawner:
                                           head="ask was not sent: fix the job brief and call ask again.\n")
         receiver = self.units[to]
         job = Job(id=f"{requester}/{segment}", requester=requester, receiver=to,
-                  task_receipt=receiver.mint_brief(document))
+                  task_receipt=receiver.mint_brief(document),
+                  sha256=hashlib.sha256(document.encode("utf-8")).hexdigest())
         self.jobs[job.id] = job
         await self._record(JOB_TASK, level=3, actor=requester, summary=f"{requester} asked {to} job {job.id}",
                            data={"job": job.id, "from": requester, "to": to, "call": segment, "key": job.key,
-                                 "task_receipt": job.task_receipt,
-                                 "sha256": hashlib.sha256(document.encode("utf-8")).hexdigest()})
+                                 "task_receipt": job.task_receipt, "sha256": job.sha256})
         self._start_job(job, document)
         return ToolOutcome(text=(
             f"Asked {to}: job {job.id}. {to} answers it in a turn of its own, after the turn it is in; the "
@@ -891,6 +1065,8 @@ class Spawner:
 
         unit = self.units.get(job.receiver)
         store = getattr(unit, "receipts", None)
+        answers = {"receipt": job.task_receipt, "sha256": job.sha256}
+        on = f"job {job.id} ({_stamp_text(answers)})"
         handles: list[str] = []
         if report is not None:
             try:
@@ -898,7 +1074,7 @@ class Spawner:
 
                 handles = [h for h in cited_receipts(report, store=store, own_source=getattr(unit, "source", None))
                            if store is None or store.get(h) is not None]
-                text = (f"{job.receiver} filed its answer (status {report.status}):\n"
+                text = (f"{job.receiver} filed its answer to {on}, status {report.status}:\n"
                         + json.dumps(_for_reader(report, store), ensure_ascii=False, indent=1))
             except Exception as exc:  # noqa: BLE001 — a delivery fault never vanishes
                 report, failure, handles = None, exc, []
@@ -906,7 +1082,7 @@ class Spawner:
             if isinstance(failure, ReactBudgetExhausted):
                 text = out_of_turns(job.receiver, self.units.get(job.requester))
             else:
-                text = (f"{job.receiver} ended without an answer ({type(failure).__name__}: "
+                text = (f"{job.receiver} ended without an answer to {on} ({type(failure).__name__}: "
                         f"{safe_str(failure)[:300]}). Weigh its answer as missing: ask another unit, or "
                         "answer from what you have.")
         msg_id = f"answer/{job.id}"
@@ -917,7 +1093,8 @@ class Spawner:
         await self._record(JOB_ANSWER, level=3, actor=job.receiver,
                            summary=f"{job.receiver} {'answered' if report is not None else 'failed'} job {job.id}",
                            data={"job": job.id, "to": job.requester, "msg_id": msg_id, "filed": report is not None,
-                                 "handles": handles, **({"error": repr(failure)} if failure is not None else {})})
+                                 "handles": handles, "answers": answers,
+                                 **({"error": repr(failure)} if failure is not None else {})})
         router = self.context.router
         if router is not None and hasattr(router, "wake"):
             router.wake(job.requester, [(job.receiver, "answer")])
@@ -931,9 +1108,10 @@ class Spawner:
 
         - the run's instance table and count (``Run.restore``: every instance ever created, parents,
           depths, caps), each child's definition from its seat file read against the run's record;
-        - each child's state from its own lines: ``spawn.task`` (briefed; its receipt source),
-          ``spawn.report`` (its deliveries, counted: the next one's id follows, R2c; filed or failed
-          by the last), ``spawn.failed`` without a turn (it never started); an instance whose last end
+        - each child's state from its own lines: its last ``spawn.task`` (its current brief: key, count,
+          receipt and version; its receipt source), the ``spawn.report`` of that key (filed or failed on
+          it; none: working on it, R2c), ``spawn.failed`` without a brief (it never started); an
+          instance whose last end
           is the run's (every ``unit.end`` today) is open again; a child that filed or failed stays so
           (user ruling: an agent's crash is not salvaged);
         - every briefed child wired in its own run task (its seat file read back, class, parent
@@ -953,9 +1131,9 @@ class Spawner:
             held = set(json.loads(record_path(run_id).read_text(encoding="utf-8")))
         except (OSError, ValueError):
             held = set()
-        seats = read_seats(run_id, [name for name, _parent in spawned if name in held])
+        seats = read_seats(run_id, [name for name, _parent, _call in spawned if name in held])
         tasks: dict[str, Mapping[str, Any]] = {}
-        reports: dict[str, list[Mapping[str, Any]]] = {}
+        reports: dict[str, dict[str, Mapping[str, Any]]] = {}
         failed: set[str] = set()
         self._withdrawn_by_regrant(rows)
         for row in rows:
@@ -963,11 +1141,11 @@ class Spawner:
             if event == "spawn.task":
                 tasks[str(data.get("instance"))] = data
             elif event == "spawn.report":
-                reports.setdefault(str(data.get("instance")), []).append(data)
+                reports.setdefault(str(data.get("instance")), {})[str(data.get("key"))] = data
             elif event == "spawn.failed":
                 failed.add(str(data.get("instance")))
         definitions = {}
-        for name, _parent in spawned:
+        for name, _parent, _call in spawned:
             if name in seats:
                 definitions[name] = seats[name].definition
             else:  # it failed before its seat file was written: counted under its definition's template
@@ -978,22 +1156,28 @@ class Spawner:
                 definitions[name] = definition_of(kind).model_copy(update={"grant": Grant()})
         self.run.restore(rows, definitions)
         restored: list[str] = []
-        for name, parent in spawned:
-            task, delivered = tasks.get(name), reports.get(name, [])
-            status = (("filed" if delivered[-1].get("filed") else "failed") if delivered
+        for name, parent, call in spawned:
+            task = tasks.get(name)
+            told = reports.get(name, {})
+            # Its current brief's report; a child never briefed was told failed under brief/1 once.
+            delivered = told.get(str(task.get("key"))) if task is not None else next(reversed(told.values()), None)
+            status = (("filed" if delivered.get("filed") else "failed") if delivered is not None
                       else "working" if task is not None else "failed" if name in failed else "unbriefed")
             source = str((task or {}).get("source") or "")
-            child = Child(instance=name, parent=parent, definition=definitions[name].name, source=source,
-                          status=status, deliveries=len(delivered))
+            child = Child(instance=name, parent=parent, definition=definitions[name].name, source=source or name,
+                          status=status)
+            if task is not None:
+                child.key, child.briefs = str(task.get("key")), int(task.get("n") or 1)
+                child.answers = {"receipt": task.get("task_receipt"), "sha256": task.get("sha256")}
             self.children[name] = child
+            self._sources[child.source] = name
             if task is None:
                 continue  # never briefed: told to its parent at resume_children, or failed already
             if not source:
                 raise ValueError(f"{name}: its spawn.task line names no receipt source; the run cannot resume it")
-            self._sources.add(source)
             ready: asyncio.Future = asyncio.get_running_loop().create_future()
             go = asyncio.Event()
-            child.task = asyncio.create_task(self._restored_life(child, seats[name], task, ready, go))
+            child.task = asyncio.create_task(self._restored_life(child, seats[name], task, ready, go, call))
             child.go = go
             control = self.context.run_control
             if control is not None:
@@ -1022,14 +1206,15 @@ class Spawner:
             job_id = str(data.get("job"))
             status = "open" if job_id not in answered else "answered" if answered[job_id] else "failed"
             self.jobs[job_id] = Job(id=job_id, requester=str(data.get("from")), receiver=str(data.get("to")),
-                                    task_receipt=data.get("task_receipt"), status=status)
+                                    task_receipt=data.get("task_receipt"), status=status,
+                                    sha256=data.get("sha256"))
 
     async def resume_children(self) -> None:
         """Start what the restored children left unfinished (R1 §2 step 8; the resume sequence calls it
-        after the door's, the drivers' and the channel's restores): each child whose turn from its
-        brief had not reported re-issues it under its ``spawn.task`` key (its own record answers a turn
-        that ended, or its turn goes on in its own id, R2d), and its report reaches its parent once
-        (its delivery's id, R2c); a child opened but never briefed is told to its parent as failed. An
+        after the door's, the drivers' and the channel's restores): each child whose current brief had
+        not reported re-issues its turn under that brief's key (its own record answers a turn that
+        ended, or its turn goes on in its own id, R2d), and its report reaches its parent once (its
+        delivery's id, R2c); a child opened but never briefed is told to its parent as failed. An
         overseen run's reviews the run stopped in are re-issued first (``units.overseer``)."""
         if self.overseer is not None:
             self.overseer.resume()
@@ -1037,7 +1222,8 @@ class Spawner:
             if child.status == "unbriefed":
                 child.status = "failed"
                 await self._deliver(child, None, RuntimeError(
-                    "the run stopped while it was being started, before it was handed its brief"))
+                    "the run stopped while it was being started, before it was handed its brief"),
+                    key=brief_key(1))
             elif child.go is not None:
                 child.go.set()
         for job in list(self.jobs.values()):
@@ -1056,30 +1242,30 @@ class Spawner:
             self._start_job(job, brief)
 
     async def _restored_life(self, child: Child, seat: Any, task: Mapping[str, Any],
-                             ready: asyncio.Future, go: asyncio.Event) -> None:
+                             ready: asyncio.Future, go: asyncio.Event, call: str) -> None:
         """A restored child's run task: wired again from its seat file (dormant; the run reads its turns
-        back, ``Unit.restore``), then, once the run resumes (:meth:`resume_children`), its turn from its brief
-        re-issued when it had not reported; then it lives for the run, as :meth:`_life`."""
+        back, ``Unit.restore``), then, once the run resumes (:meth:`resume_children`), its current brief's
+        turn re-issued when it had not reported; then each brief it is handed, as :meth:`_life`."""
         from auto_research.units.wiring import UnitProcesses
 
         context = dataclasses.replace(self.context, processes=UnitProcesses(), sandboxes=[])
         try:
             try:
-                await self._wire(child, seat.definition, child.instance.rsplit("/", 1)[1], context, seat=seat)
+                await self._wire(child, seat.definition, call, context, seat=seat)
             except Exception as exc:  # noqa: BLE001 — the resume's failure, raised by `restore`
                 ready.set_result(exc)
                 return
             ready.set_result(None)
+            await go.wait()
             if child.status == "working":
-                await go.wait()
                 try:
                     brief = self._brief_of(task)
                 except Exception as exc:  # noqa: BLE001 — its parent is told; nobody is left waiting
                     child.status = "failed"
-                    await self._deliver(child, None, exc)
+                    await self._deliver(child, None, exc, key=str(child.key))
                 else:
-                    await self._turn(child, brief)
-            await asyncio.Event().wait()  # a child lives for the run: messages resume its kept turn
+                    child.queue.put_nowait((brief, str(child.key)))
+            await self._briefs(child)
         except asyncio.CancelledError:
             if child.status in ("starting", "working"):
                 child.status = "stopped"
@@ -1146,5 +1332,5 @@ class Spawner:
             await monitor.record("run", event, level=level, actor=actor, summary=summary, data=data)
 
 
-__all__ = ["REGRANT", "REGRANT_REFUSED", "channel_tools", "withdrawn_names", "AskRight", "BRIEF_KEY", "Child", "JOB_ANSWER", "JOB_REFUSED", "JOB_TASK", "Job", "OUT_OF_TURNS", "OUT_OF_TURNS_NO_SPAWN", "out_of_turns",
+__all__ = ["REGRANT", "REGRANT_REFUSED", "channel_tools", "withdrawn_names", "AskRight", "BRIEF_KEY", "Child", "NAME_MAX", "REBRIEF_REFUSED", "RESERVED_NAMES", "brief_key", "spawn_name", "JOB_ANSWER", "JOB_REFUSED", "JOB_TASK", "Job", "OUT_OF_TURNS", "OUT_OF_TURNS_NO_SPAWN", "out_of_turns",
            "SpawnRight", "Spawner", "call_segment", "child_grant", "grant_problem"]

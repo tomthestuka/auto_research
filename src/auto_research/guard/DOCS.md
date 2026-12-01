@@ -129,9 +129,11 @@ ports the guard to other agent SDKs (the step-1 harness plan).
   ended. Your filed report stands as filed.", accepted); in a resumed turn a `RESUME_CLOSED` name is
   refused. **Spawn (step 5 S1):** a seat holding a spawn right (`Seat.spawn`, the run's
   `units.spawn.SpawnRight`, given when its definition's grant names any definition to spawn) declares
-  `spawn(definition, brief, grant?)` last (the child's allow-list, chosen from the seat's own grant;
-  omitted, nothing: CLAUDE.md §9.7 Grants), from the start of its conversation; `ChannelGuard` runs it with the call's id (a child
-  is `<parent>/<call id>`), answered at once with the child's address or the refusal as an error;
+  `spawn(definition, name, brief, grant?)`, `regrant(child, grant)` and `rebrief(child, brief)` last
+  (`SpawnRight.tool_defs()`; the child's allow-list chosen from the seat's own grant, omitted nothing:
+  CLAUDE.md §9.7 Grants; the child named by its parent, row 6a N), from the start of its conversation;
+  `ChannelGuard` runs each with the call's id (recorded on the child's `unit.spawn` or the re-brief's
+  `spawn.task`), answered at once with the child's name or the refusal as an error;
   `list_peers` adds the children table (`SpawnRight.table()`), and `wait_for_reply` counts working
   children as outstanding. **Ask (row RC2):** a seat holding an ask right (`Seat.ask`, the run's
   `units.spawn.AskRight`, every unit of a run) declares `ask(to, brief)` after `spawn`, its `to` the units
@@ -473,7 +475,7 @@ ports the guard to other agent SDKs (the step-1 harness plan).
   `async` check is passed over (a write's note);
   clears `turn.memo`; rules 1 (a `parse` problem stops the report's later jobs) and 2 (`render` after
   every other job of every report is clean).
-- `label(report_id)` — `result`, `answer` or `job` (`NAMED`, row RC2) or `brief <id>`; `grouped(problems) -> list[str]` — the refusal's
+- `label(report_id)` — `result`, `answer`, `job` or `brief` (`NAMED`, rows RC2 and 6a N) or `brief <id>`; `grouped(problems) -> list[str]` — the refusal's
   lines, each `<report> · <job>:` once with `  - <text>` under it (a plain string listed first, unheaded).
 
 `guard/inputs.py` (B23):
@@ -821,3 +823,10 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   edited at launch or spawn).
 - 2026-11-30 — Main's ruling F3: the channel passes whether its seat holds a spawn right to the `list_peers` and
   `wait_for_reply` descriptions and to its wait, so a seat that spawns nothing reads of no child unit.
+- 2026-11-30 — Row 6a N: `REBRIEF_TOOL` (`rebrief`), declared with `spawn` and `regrant` (`SpawnRight.tool_defs()`), run by
+  `ChannelGuard` with the call's id (`Seat.spawn.rebrief(child, brief, call=)`), refused "withdrawn by <parent>" like
+  them; `spawn` passes the child's `name`; an interrupted `rebrief` is answered from the ledger (`_interrupted_rebrief`:
+  the `spawn.task` its call recorded after it started), an interrupted `spawn` reads its child's `unit.spawn` by the
+  call recorded after the call started (a child is its name, no `<segment>-<n>`). Fixed: `_interrupted_regrant` read
+  the ledger rows' `seq`, which they never carry (`sequence`), so an interrupted regrant was always answered "not
+  changed". `guard.jobs.NAMED` holds `brief` (a task brief's problems are listed under `brief · <job>:`).

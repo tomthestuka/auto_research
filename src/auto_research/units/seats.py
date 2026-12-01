@@ -192,7 +192,7 @@ def seed(run_id: str, definitions: Mapping[str, UnitDefinition]) -> dict[str, Se
 
 def add_seat(run_id: str, instance: str, definition: UnitDefinition) -> Seat:
     """Write the file of a seat the runtime creates during the run (a spawned unit, CLAUDE.md §9.7:
-    ``<instance>.yaml`` in :func:`seats_dir`, nested as its instance ``<parent>/<call>`` is) and add its
+    ``<instance>.yaml`` in :func:`seats_dir`, its instance the name its parent gave it) and add its
     hash to the run's seat record; returns the seat. Refused (:class:`SeatError`) for an instance the
     record already holds: a seat's file is written once, and only by the runtime."""
     record = record_path(run_id)

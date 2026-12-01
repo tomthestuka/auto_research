@@ -174,7 +174,11 @@ def test_each_role_answers_a_job_in_a_turn_of_its_own_its_report_and_counters_un
     assert after == before and briefs_after == briefs, "the answer moves no counter, report or brief"
     assert kept_after is not kept and kept_after["turn_id"] != kept["turn_id"], "the filed answer is kept"
     (answer,) = [e for e in inbox if e.kind == "answer"]
-    assert answer.msg_id == f"answer/{job.id}" and "filed its answer (status succeeded)" in answer.text
+    assert answer.msg_id == f"answer/{job.id}" and "status succeeded:" in answer.text
+    # Stamped with the job it answers (row 6a N, user ruling 10): the job's receipt and version.
+    assert f"filed its answer to job {job.id} (receipt {job.task_receipt}, version {job.sha256[:12]})" in answer.text
+    (line,) = [r["data"] for r in rows if r["event"] == "job.answer"]
+    assert line["answers"] == {"receipt": job.task_receipt, "sha256": job.sha256}
     assert answer.render().startswith(f"[Answer from {job.receiver} to your job {job.id}]")
     starts = [r for r in rows if r["event"] == "unit.turn.start" and r["data"].get("key") == job.key]
     assert len(starts) == 1 and starts[0]["data"]["action"] == "job"
@@ -296,7 +300,8 @@ def test_a_failed_answer_that_is_not_exhaustion_reaches_the_asker_as_a_failure(t
     job, inbox, fatal, rows = _run(go())
     assert job.status == "failed" and fatal is None
     (entry,) = inbox
-    assert entry.text.startswith("analyst_lead ended without an answer (ModelCallFailed:")
+    assert entry.text.startswith(f"analyst_lead ended without an answer to job {job.id} (receipt ")
+    assert "(ModelCallFailed:" in entry.text
     assert "Weigh its answer as missing" in entry.text
     (line,) = [r for r in rows if r["event"] == "job.answer"]
     assert not line["data"]["filed"] and "ModelCallFailed" in line["data"]["error"]

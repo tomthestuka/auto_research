@@ -97,14 +97,14 @@ def test_every_shipped_definition_starts_and_spawns_each_of_the_four_up_to_the_c
     tops = [run.start(definitions[name], instance=name) for name in NAMES]
     # Each child holds the grant its parent sets (CLAUDE.md §9.7 Grants): here every definition to spawn, no toolkit.
     children = [run.spawn(top, definitions[child].model_copy(update={"grant": Grant(spawn=tuple(NAMES))}),
-                          call=f"c{i}")
+                          call=f"c{i}", name=f"{top.instance}_c{i}")
                 for top in tops for i, child in enumerate(NAMES)]
     assert len(run.instances) == 20  # four starting units and sixteen children: the cap
     first = children[0]
-    assert (first.instance, first.parent, first.call, first.depth) == ("analyst_lead/c0", "analyst_lead", "c0", 1)
+    assert (first.instance, first.parent, first.call, first.depth) == ("analyst_lead_c0", "analyst_lead", "c0", 1)
     assert all(run.instances[c.instance] is c and run.instances[c.parent].depth == 0 for c in children)
     # The table is flat: a grandchild points at its parent by name, and the count is the run's.
-    with pytest.raises(SpawnRefused, match="^max_agents: analyst_lead/c0/g0 would be unit 21"):
+    with pytest.raises(SpawnRefused, match="^max_agents: g0 would be unit 21"):
         run.spawn(first, definitions["reviewer"], call="g0")
     assert len(run.instances) == 20
 
@@ -117,11 +117,14 @@ def test_a_repeated_call_returns_its_instance_and_a_refused_one_records_nothing(
     worker = run.spawn(lead, definitions["analyst_worker"], call="toolu_01")
     # The same parent and call (a replayed unit.spawn line) is the same instance, counted once.
     assert run.spawn("analyst_lead", definitions["analyst_worker"], call="toolu_01") is worker
-    assert list(run.instances) == ["analyst_lead", "analyst_lead/toolu_01"]
+    assert list(run.instances) == ["analyst_lead", "toolu_01"]  # no name given: the call (direct callers)
+    # A name another instance holds is refused (row 6a N), naming its holder.
+    with pytest.raises(SpawnRefused, match="^name: toolu_01 is taken: it is analyst_lead's child toolu_01"):
+        run.spawn(lead, definitions["analyst_worker"], call="toolu_05", name="toolu_01")
     # A refusal leaves the table as it was; the parent's next spawn is judged on the same count.
     with pytest.raises(SpawnRefused, match="^max_depth"):
         run.spawn(worker, definitions["reviewer"], call="toolu_02")
-    assert list(run.instances) == ["analyst_lead", "analyst_lead/toolu_01"]
+    assert list(run.instances) == ["analyst_lead", "toolu_01"]
     assert run.spawn(lead, definitions["reviewer"], call="toolu_03").depth == 1
     # Another definition under a recorded name is the caller's error, as are a call that is not one
     # path segment and a parent this run does not hold.

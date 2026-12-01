@@ -169,9 +169,12 @@ tool. Choose it by what you need back.
   and you may then cite the receipts it cites, as it cites them. Reach the human with `message`.
 <?spawn - **A formal task: `spawn`.** A child unit for a self-contained piece of work with a report of its
   own. Its brief is its whole task: what to find, its inputs by handle or record, what to report.
-  It returns at once with the child's address. The child's filed report arrives in your inbox with
-  any brief it filed beside it, and you may cite the receipts that report cites. `list_peers`
-  lists your children and your open jobs; `message` reaches a child that has finished.
+  Name the child with a short identifier saying what it does: the name is its address and its
+  receipts' source. It returns at once with that name. The child's filed report arrives in your
+  inbox with any brief it filed beside it, and you may cite the receipts that report cites.
+  `rebrief` hands a child its next brief once its report, or its failure, is in your inbox: it works
+  on from what it did before, and its report arrives as the first did. `list_peers` lists your children and your open jobs;
+  `message` reaches a child that has finished.
 ?>- **A hand-off: a brief.** When your report tools offer a brief (their `report` argument lists
   them), direction for the team your report hands work to (a team's task, a probe, a tool request)
   is a brief of its own beside your report, written with `write_report` and `report` set to the

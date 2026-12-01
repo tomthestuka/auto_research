@@ -277,8 +277,11 @@ def spawn_problems(rows: list[dict], *, report: Any, store: Any, parent: str = "
     instances = starting | set(record["children"])
     if len(instances) > caps["max_agents"]:
         found.append(f"{len(instances)} unit instances exceed max_agents={caps['max_agents']}")
+    parents = {r["actor"]: (r.get("data") or {}).get("parent") for r in rows if r["event"] == "unit.spawn"}
     for child, data in record["children"].items():
-        depth = child.count("/")
+        depth, above = 0, child  # generations by parent pointers (a child's name holds no path, row 6a N)
+        while parents.get(above):
+            depth, above = depth + 1, parents[above]
         if depth > caps["max_depth"]:
             found.append(f"{child} is at depth {depth}, beyond max_depth={caps['max_depth']}")
         owner = data.get("parent")

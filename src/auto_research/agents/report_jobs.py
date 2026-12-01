@@ -5,7 +5,8 @@ report class's jobs are configuration, frozen at runtime; a unit definition name
 A class is a result report kind (``units.definitions.REPORTS``: ``reviewer_report``,
 ``literature_report``, ``worker_report``, ``lead_report``), a brief kind (``tool_request``,
 ``what_to_probe``, ``follow_up``, and ``tool_brief`` for a chain link ``spec<n>``), the co-lead's
-``verdict`` or the overseer's ``overseer_verdict`` on a hand-out. Every class is configured; a class lists only jobs of this registry, in pipeline order
+``verdict``, the overseer's ``overseer_verdict`` on a hand-out, a job (``job``) and its ``answer``, or a
+task brief (``brief``: what ``spawn`` and ``rebrief`` hand a child, row 6a N). Every class is configured; a class lists only jobs of this registry, in pipeline order
 (``guard.jobs.JOB_NAMES``). The write tools parse a document before any job runs (``parse`` at a
 write is the editor's own: blocks, lines, the report's model); the jobs here run on what parsed.
 """
@@ -26,13 +27,15 @@ TOOL_BRIEF_CLASS = "tool_brief"
 #: the report the asked unit files in a turn of its own. Each is listed under its own name in a refusal.
 JOB_CLASS = "job"
 ANSWER_CLASS = "answer"
+#: A task brief (row 6a N): the whole task ``spawn`` or ``rebrief`` hands a child, judged once at the call.
+TASK_BRIEF_CLASS = "brief"
 #: The overseer's verdict on a spawn (``units.overseer``).
 OVERSEER_CLASS = "overseer_verdict"
 #: Every report class the runtime files, each configured.
 REPORT_CLASSES: tuple[str, ...] = (
     "reviewer_report", "literature_report", "worker_report", "lead_report",
     "tool_request", "what_to_probe", "follow_up", TOOL_BRIEF_CLASS, "verdict", JOB_CLASS, ANSWER_CLASS,
-    OVERSEER_CLASS,
+    OVERSEER_CLASS, TASK_BRIEF_CLASS,
 )
 
 
@@ -78,7 +81,7 @@ ROLE_JOBS: Mapping[str, str] = {"reviewer_report": "reviewer_rules", "literature
 #: write jobs (the shared editor's: the worker's and the lead's result, the briefs).
 FITS: Mapping[str, frozenset[str]] = {
     # Every class but the verdict (its own parse job): a report is written, and holds no ⟦ ⟧ (row 5).
-    "report_written": frozenset({*RESULT_CLASSES, ANSWER_CLASS, *BRIEF_CLASSES, JOB_CLASS}),
+    "report_written": frozenset({*RESULT_CLASSES, ANSWER_CLASS, *BRIEF_CLASSES, JOB_CLASS, TASK_BRIEF_CLASS}),
     "figure_files": frozenset(RESULT_CLASSES),
     "citations_resolve": frozenset({*RESULT_CLASSES, ANSWER_CLASS}),
     "citations_evidence": frozenset({*RESULT_CLASSES, ANSWER_CLASS}), "answer_rules": frozenset({ANSWER_CLASS}),
@@ -86,7 +89,7 @@ FITS: Mapping[str, frozenset[str]] = {
     "figures_in_catalog": frozenset({"worker_report", "lead_report"}),
     **{job: frozenset({kind}) for kind, job in ROLE_JOBS.items()},
     "librarian_support": frozenset({"literature_report"}), "reviewer_render": frozenset({"reviewer_report"}),
-    "brief_handles": frozenset({*BRIEF_CLASSES, JOB_CLASS}),
+    "brief_handles": frozenset({*BRIEF_CLASSES, JOB_CLASS, TASK_BRIEF_CLASS}),
     "brief_records": frozenset({"tool_request", TOOL_BRIEF_CLASS, JOB_CLASS}),
     "depends_on_links": frozenset({TOOL_BRIEF_CLASS}), "depends_on_tools": frozenset({TOOL_BRIEF_CLASS}),
     "bound_name": frozenset({TOOL_BRIEF_CLASS}),
@@ -107,7 +110,7 @@ def required_jobs(class_name: str) -> frozenset[str]:
     if class_name == ANSWER_CLASS:
         return frozenset({"report_written", "citations_resolve", "citations_evidence", "citations_lineage",
                           "answer_rules"})
-    if class_name in BRIEF_CLASSES or class_name == JOB_CLASS:
+    if class_name in BRIEF_CLASSES or class_name in (JOB_CLASS, TASK_BRIEF_CLASS):
         return frozenset({"report_written", "brief_handles"})
     if class_name == OVERSEER_CLASS:
         return frozenset({"overseer_written", "overseer_rules"})
@@ -269,7 +272,7 @@ def texts(problems: list[Problem]) -> list[str]:
 
 __all__ = [
     "ANSWER_CLASS", "BRIEF_CLASSES", "FITS", "JOB_CLASS", "OVERSEER_CLASS", "report_label", "RESULT_CLASSES", "ROLE_JOBS", "bind", "bound_classes", "release", "required_jobs",
-    "CONFIG_KEY", "REPORT_CLASSES", "ReportJobsError", "TOOL_BRIEF_CLASS", "brief_class",
+    "CONFIG_KEY", "REPORT_CLASSES", "ReportJobsError", "TASK_BRIEF_CLASS", "TOOL_BRIEF_CLASS", "brief_class",
     "check_report_jobs", "class_jobs", "preview_problems", "resolve_classes", "texts", "turn_problems",
     "turn_reports", "write_problems",
 ]

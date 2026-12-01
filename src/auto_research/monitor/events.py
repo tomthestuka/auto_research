@@ -33,8 +33,11 @@ TEAM_LABELS = {
 #: ``what_to_probe`` or ``follow_up``. 3 (row RC0, 2026-11-24): ``run.start`` records each report
 #: class's jobs (``report_jobs``), which a resume binds, and the run's seat files name no
 #: ``validators``. 4 (2026-11-30): a recorded ``author_chain`` call files its chain as one list,
-#: ``links`` (the K8 crash reopen files the briefs again from it).
-LEDGER_FORMAT = 4
+#: ``links`` (the K8 crash reopen files the briefs again from it). 5 (row 6a N, 2026-11-30): a spawned
+#: unit's instance is the name its parent gave it, its receipt source too (no ``<parent>/<call>``, no
+#: ``-<k>``); a child's briefs are keyed ``brief/<n>`` (``spawn.task`` once per brief, ``rebrief``), each
+#: report stamped with what it answers (``answers``), and ``report_jobs`` holds the ``brief`` class.
+LEDGER_FORMAT = 5
 
 #: The event recording the torn lines a reopened ledger (or receipt store) skipped:
 #: ``{"file": <name>, "lines": [{"offset", "bytes", "after"}]}``, each line once.
@@ -234,15 +237,16 @@ class UnitIdentity(BaseModel):
 
 
 def instance_id(name: str, *, parent: str | None = None, call: str | None = None) -> str:
-    """A unit instance's id, derived from its parent and the call that spawned it, so the same
-    spawn names the same instance on resume. A starting unit (no parent) is named by ``name``."""
+    """A unit instance's id: its name, the configured one of a starting unit (no parent, no call) or
+    the one its parent gave it at the spawn (row 6a N: unique in the run, recorded on ``unit.spawn`` and
+    read back on resume), which names the call that spawned it."""
     if parent is None:
         if call is not None:
             raise ValueError("a starting unit has no spawning call")
         return name
     if not call:
         raise ValueError("a spawned unit names the call that spawned it")
-    return f"{parent}/{call}"
+    return name
 
 
 class MonitorEvent(BaseModel):

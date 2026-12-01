@@ -6,10 +6,12 @@ run creates, starting units counted; ``max_depth``: generations, starting units 
 scope (``units.reach.RunScope``) and one flat table of instances, each pointing at its parent. A caller
 asks :meth:`Run.start` for a starting unit and :meth:`Run.spawn` for a child; each returns the
 instance's record (:class:`Instance`) or raises :class:`SpawnRefused` naming the rule, and a refused
-request leaves the table as it was. Wiring a recorded instance (its seat file, processes, channel seat,
-``unit.spawn`` line) is the caller's, keyed by :attr:`Instance.instance`; a request repeating an
-instance already recorded (the same parent and call, or the same starting instance) returns that
-record, so a caller replaying the run's ``unit.spawn`` lines rebuilds the same table.
+request leaves the table as it was. A child's instance is the name its parent gave it (row 6a N; the
+spawn registry makes it an identifier, ``units.spawn.spawn_name``), one in the run: a name another
+instance holds is refused (rule ``name``). Wiring a recorded instance (its seat file, processes,
+channel seat, ``unit.spawn`` line) is the caller's, keyed by :attr:`Instance.instance`; a request
+repeating an instance already recorded (the same parent, call and name, or the same starting
+instance) returns that record.
 
 The rules of a spawn by ``parent`` of ``definition``:
 
@@ -20,7 +22,11 @@ The rules of a spawn by ``parent`` of ``definition``:
 * **reach**: the child's reach lies within the run's scope, not within its parent's (ruling
   2026-11-22, superseding "monotone down the tree" for reach);
 * **max_depth**: the child's generation at most the parent's depth cap;
-* **max_agents**: the run's count after it at most the parent's count cap.
+* **max_agents**: the run's count after it at most the parent's count cap;
+* **name**: no other instance of the run holds the child's name.
+
+The run also holds ``max_briefs``, the briefs a parent may hand one child (its spawn's brief and each
+re-brief; row 6a N), which the spawn registry counts (``units.spawn.Spawner.rebrief``).
 
 A unit's caps are the run's, lowered by its own grant and every ancestor's (a grant is refused above
 what its parent holds, so each instance's record carries the lowest).
@@ -49,15 +55,18 @@ DEFAULT_MAX_AGENTS = 20
 DEFAULT_MAX_DEPTH = 5
 #: A toolkit's author credits for the run when ``orchestration.yaml`` names no ``tool_author_cap``.
 DEFAULT_AUTHOR_CAP = 3
+#: The briefs a parent may hand one child when ``orchestration.yaml`` names no ``max_briefs`` (user
+#: ruling 3, 2026-11-30): its spawn's brief and each re-brief.
+DEFAULT_MAX_BRIEFS = 3
 
-#: A call id or starting instance's name: one path segment (an instance's folder is
-#: ``runs/<run>/<parent>/<call>``).
+#: A call id, starting instance's or child's name: one path segment (an instance's folder is
+#: ``runs/<run>/<name>``).
 _SEGMENT = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.\-]{0,127}$")
 
 
 class SpawnRefused(Exception):
     """A start or spawn the run refuses; :attr:`rule` names the rule (``grant``, ``reach``,
-    ``max_agents``, ``max_depth``) and the message starts with it."""
+    ``max_agents``, ``max_depth``, ``name``, ``max_briefs``) and the message starts with it."""
 
     def __init__(self, rule: str, message: str) -> None:
         super().__init__(f"{rule}: {message}")
@@ -66,7 +75,7 @@ class SpawnRefused(Exception):
 
 @dataclass(frozen=True)
 class Instance:
-    """One instance of the run: its name (``<parent>/<call>`` for a child), its definition, its
+    """One instance of the run: its name (a child's: the one its parent gave it), its definition, its
     parent's instance and the call that spawned it (``None`` for a starting unit), its generation, and
     the caps the spawns it makes are held to. ``kind`` is ``unit``, or ``group`` for a kind B group a
     holder's call opened (row K5), which has no definition of its own (``definition`` ``None``)."""
@@ -100,23 +109,27 @@ class Run:
     author_cap: int = DEFAULT_AUTHOR_CAP
     #: One queue per targeted toolkit, by toolkit name (:meth:`queue`).
     queues: dict[str, Any] = field(default_factory=dict)
+    #: The briefs a parent may hand one child (``max_briefs``, row 6a N).
+    max_briefs: int = DEFAULT_MAX_BRIEFS
 
     def __post_init__(self) -> None:
         _cap(self.max_agents, "max_agents", 1)
         _cap(self.max_depth, "max_depth", 0)
         _cap(self.author_cap, "tool_author_cap", 0)
+        _cap(self.max_briefs, "max_briefs", 1)
 
     @classmethod
     def from_config(cls, config: Mapping[str, Any] | None = None) -> "Run":
         """A run under ``config`` (``orchestration.yaml``, default the configured one): its
-        ``max_agents`` and ``max_depth`` (defaults :data:`DEFAULT_MAX_AGENTS`, :data:`DEFAULT_MAX_DEPTH`)
-        and its scope (``units.reach.run_scope``)."""
+        ``max_agents``, ``max_depth`` and ``max_briefs`` (defaults :data:`DEFAULT_MAX_AGENTS`,
+        :data:`DEFAULT_MAX_DEPTH`, :data:`DEFAULT_MAX_BRIEFS`) and its scope (``units.reach.run_scope``)."""
         from auto_research.env import _orch_config
 
         config = dict(config) if config is not None else _orch_config()
         return cls(max_agents=config.get("max_agents", DEFAULT_MAX_AGENTS),
                    max_depth=config.get("max_depth", DEFAULT_MAX_DEPTH), scope=run_scope(config),
-                   author_cap=config.get("tool_author_cap", DEFAULT_AUTHOR_CAP))
+                   author_cap=config.get("tool_author_cap", DEFAULT_AUTHOR_CAP),
+                   max_briefs=config.get("max_briefs", DEFAULT_MAX_BRIEFS))
 
     # -- the toolkits' queues (row K5) -----------------------------------------------------------
 
@@ -165,32 +178,40 @@ class Run:
         return self._record(definition, instance, parent=None, call=None, depth=0,
                             caps=(self.max_agents, self.max_depth))
 
-    def spawn(self, parent: Instance | str, definition: UnitDefinition, *, call: str) -> Instance:
-        """Record the child of ``parent`` (its record or name) that its call ``call`` spawns from
-        ``definition``, as ``<parent>/<call>``. Raises :class:`SpawnRefused` naming the rule it
-        breaks (module docstring), ``ValueError`` for a parent this run does not hold."""
-        parent, name, held = self._spawn_rules(parent, definition, call=call)
+    def spawn(self, parent: Instance | str, definition: UnitDefinition, *, call: str,
+              name: str | None = None) -> Instance:
+        """Record the child ``name`` of ``parent`` (its record or name) that its call ``call`` spawns
+        from ``definition``. The production spawn (``units.spawn.Spawner.spawn``) always passes the
+        name the parent gave; omitted, the name is the call, which serves direct callers of this API.
+        Raises :class:`SpawnRefused` naming the rule it breaks (module docstring), ``ValueError`` for a
+        parent this run does not hold."""
+        parent, name, held = self._spawn_rules(parent, definition, call=call, name=name)
         if held is not None:
             return held
         return self._record(definition, name, parent=parent.instance, call=call, depth=parent.depth + 1,
                             caps=(parent.max_agents, parent.max_depth))
 
-    def check_spawn(self, parent: Instance | str, definition: UnitDefinition, *, call: str) -> None:
+    def check_spawn(self, parent: Instance | str, definition: UnitDefinition, *, call: str,
+                    name: str | None = None) -> None:
         """The rules :meth:`spawn` holds a spawn to, checked without recording it: raises
         :class:`SpawnRefused` as :meth:`spawn` would now (the overseer reviews only a hand-out the
         rules let go; ``units.overseer``). The table is unchanged."""
-        self._spawn_rules(parent, definition, call=call)
+        self._spawn_rules(parent, definition, call=call, name=name)
 
-    def _spawn_rules(self, parent: Instance | str, definition: UnitDefinition, *, call: str
-                     ) -> tuple[Instance, str, Instance | None]:
+    def _spawn_rules(self, parent: Instance | str, definition: UnitDefinition, *, call: str,
+                     name: str | None = None) -> tuple[Instance, str, Instance | None]:
         """``(parent's record, the child's name, its record when this call already spawned it)``,
         once every rule of a spawn holds (module docstring), else :class:`SpawnRefused`."""
         _segment(call, "call")
+        name = call if name is None else name
+        _segment(name, "name")
         held_parent = self.instances.get(parent if isinstance(parent, str) else parent.instance)
         if held_parent is None or (not isinstance(parent, str) and held_parent is not parent):
             raise ValueError(f"{parent if isinstance(parent, str) else parent.instance}: not an instance of this run")
         parent = held_parent
-        name = f"{parent.instance}/{call}"
+        taken = self.instances.get(name)
+        if taken is not None and (taken.parent != parent.instance or taken.call != call):
+            raise SpawnRefused("name", f"{name} is taken: {holder_text(taken)}; choose another name")
         held = self._held(name, definition)
         if held is not None:
             return parent, name, held
@@ -263,7 +284,7 @@ class Run:
         for name in [*self.queues, *(n for n in queues_named(rows) if n not in self.queues)]:
             self.queue(name).replay(rows)
         restored: list[Instance] = []
-        for name, parent_name in spawned_instances(rows):
+        for name, parent_name, call in spawned_instances(rows):
             if name in self.instances:
                 continue
             parent = self.instances.get(parent_name)
@@ -272,7 +293,7 @@ class Run:
             if name not in definitions:
                 raise ValueError(f"{name}: a spawned instance of this run whose definition was not given")
             restored.append(self._record(definitions[name], name, parent=parent.instance,
-                                         call=name.rsplit("/", 1)[1], depth=parent.depth + 1,
+                                         call=call, depth=parent.depth + 1,
                                          caps=(parent.max_agents, parent.max_depth)))
         return restored
 
@@ -331,19 +352,30 @@ class Run:
         return record
 
 
-def spawned_instances(rows: Any) -> list[tuple[str, str]]:
-    """``(instance, parent)`` of every instance the run's spawn registry created, as its ledger rows
-    hold them, in creation order: each opened child (``unit.spawn`` with a parent) and each child that
-    failed while it was wired (``spawn.failed``, counted as the run counted it), each once."""
-    seen: dict[str, str] = {}
+def spawned_instances(rows: Any) -> list[tuple[str, str, str]]:
+    """``(instance, parent, call)`` of every instance the run's spawn registry created, as its ledger
+    rows hold them, in creation order: each opened child (``unit.spawn`` with a parent) and each child
+    that failed while it was wired (``spawn.failed``, counted as the run counted it), each once."""
+    seen: dict[str, tuple[str, str]] = {}
     for row in rows:
         event, data = row.get("event"), row.get("data") or {}
         if event not in ("unit.spawn", "spawn.failed") or not isinstance(data, Mapping) or not data.get("parent"):
             continue
         name = str(data.get("instance") or row.get("actor") or "") if event == "spawn.failed" else str(row.get("actor") or "")
         if name and name not in seen:
-            seen[name] = str(data["parent"])
-    return list(seen.items())
+            seen[name] = (str(data["parent"]), str(data.get("call") or name))
+    return [(name, parent, call) for name, (parent, call) in seen.items()]
+
+
+def holder_text(instance: Instance) -> str:
+    """Who holds an instance's name, as a refusal names it: a starting unit, a child and its parent, or
+    a kind B group and its holder."""
+    if instance.kind == "group":
+        return f"it is the coding group {instance.instance} of {instance.parent}"
+    what = instance.definition.name if instance.definition is not None else "unit"
+    if instance.parent is None:
+        return f"it is the starting unit {instance.instance} ({what})"
+    return f"it is {instance.parent}'s child {instance.instance} ({what})"
 
 
 def queues_named(rows: Any) -> list[str]:
@@ -363,5 +395,5 @@ def _segment(value: Any, what: str) -> None:
         raise ValueError(f"{what} {value!r}: give one path segment (letters, digits, '_', '.', '-'; at most 128)")
 
 
-__all__ = ["DEFAULT_AUTHOR_CAP", "DEFAULT_MAX_AGENTS", "DEFAULT_MAX_DEPTH", "Instance", "Run", "SpawnRefused",
-           "queues_named", "spawned_instances"]
+__all__ = ["DEFAULT_AUTHOR_CAP", "DEFAULT_MAX_AGENTS", "DEFAULT_MAX_BRIEFS", "DEFAULT_MAX_DEPTH", "Instance", "Run",
+           "SpawnRefused", "holder_text", "queues_named", "spawned_instances"]

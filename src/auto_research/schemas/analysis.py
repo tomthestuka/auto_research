@@ -141,6 +141,15 @@ class JobBrief(MessageModel):
     )
 
 
+class TaskBrief(MessageModel):
+    """A task brief (row 6a N; CLAUDE.md §9.8): the whole task a parent hands its child with ``spawn``
+    or ``rebrief``, judged once at the call (class ``brief``) and handed to the child as its turn's input
+    receipt. A brief prescribes; it makes no claim and grounds nothing: the handles it names are for the
+    child to open, never admitted to its citable scope."""
+
+    brief: NonEmptyStr = Field(description="The child's whole task: what to find, its inputs, what to report.")
+
+
 class AnswerReport(MessageModel):
     """The report a unit files on a job it was asked (row RC2): the job's answer, filed with
     ``write_report`` and ``turn_end`` in a turn of its own, beside its result report, which stands as

@@ -667,3 +667,5 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-30 — `check_seat_topology` and `wire_seat_files` refuse an overseer seat edit other than `model`
   and `caps` (`_refuse_overseer_edits`, main's ruling C4).
 - 2026-11-30 — `command_context`'s roster carries each seat's definition summary (`/help`).
+- 2026-11-30 — Row 6a N: `position.FORMAT_CHANGES[5]`: a format-4 ledger is refused at resume, saying that a spawned unit
+  is the name its parent gave it, its briefs are keyed `brief/<n>`, and each report is stamped with the brief it answers.

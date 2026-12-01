@@ -257,3 +257,6 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   `conventions.md` "How the team talks" (the `spawn` bullet; the choosing paragraph and the line on handing out a
   separable sub-question, one variant each with and without `spawn`). `ask` and `message` every unit holds (user
   ruling 2026-11-30), so their text stays. With `spawn` held, each prompt reads as before, byte for byte.
+- 2026-11-30 — Row 6a N (main's approval): `conventions.md`'s `spawn` bullet says to name the child (the name is its
+  address and its receipts' source) and that `rebrief` hands a child its next brief once its report, or its failure,
+  is in your inbox, which it works on from what it did before.
