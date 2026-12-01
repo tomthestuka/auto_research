@@ -172,8 +172,8 @@ tool. Choose it by what you need back.
   Name the child with a short identifier saying what it does: the name is its address and its
   receipts' source. It returns at once with that name. The child's filed report arrives in your
   inbox with any brief it filed beside it, and you may cite the receipts that report cites.
-  `rebrief` hands a child that has filed its next brief: it works on from what it did before, and
-  its report arrives as the first did. `list_peers` lists your children and your open jobs;
+  `rebrief` hands a child its next brief once its report, or its failure, is in your inbox: it works
+  on from what it did before, and its report arrives as the first did. `list_peers` lists your children and your open jobs;
   `message` reaches a child that has finished.
 ?>- **A hand-off: a brief.** When your report tools offer a brief (their `report` argument lists
   them), direction for the team your report hands work to (a team's task, a probe, a tool request)

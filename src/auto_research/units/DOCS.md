@@ -1840,3 +1840,6 @@ Compacted 2026-11-21 (D1); detail in git history.
   re-brief; B3 a run incident in a child's brief turn leaves it `stopped` (no re-brief follows an unpaired
   brief); B4 a turn naming no task receipt answers the run's request only as a starting seat's first turn
   (`Unit._answers`); `Unit.granted_tools` holds `rebrief` with `spawn`.
+- 2026-11-30 — Residual (main's ruling, temporary until row S): a starting seat's later turn that names no task
+  receipt (the librarian's pass on the reviewer's follow-up) is stamped with nothing; row S mints the routed brief
+  as a `brief`, so every turn then answers a receipt.
