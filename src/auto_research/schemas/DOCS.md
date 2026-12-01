@@ -172,7 +172,8 @@ carried by **reference** (`FigureRef`), never embedded
     `max_depth` ≥ 0, `max_briefs` ≥ 1) or null (the run's).
   - Checked by `units.seats.topology_definitions(topology, config)` (templates and configuration): a team
     definition of `config/units/` (not the run's own `overseer`); each cap at most the run's
-    `orchestration.yaml` value; no seat named as another seat's receipt source; each seat's `edits` as a
+    `orchestration.yaml` value (read by `Run.from_config`); each seat its own receipt source (its
+    definition's `source`, else its name; none of `RESERVED_NAMES`), so no two seats mint under one; each seat's `edits` as a
     launch seat edit (`seat_definitions`, the one validator); each seat started as `Run.start` starts a
     unit under the topology's caps (its grant's caps, its reach within the run's scope, the seat count).
   - Serialized form: the model's dump (`model_dump(mode="json")` as YAML or JSON, read back by

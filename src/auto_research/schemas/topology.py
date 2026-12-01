@@ -92,15 +92,10 @@ class SeatSpec(BaseModel):
                              f"{', '.join(sorted(RESERVED_NAMES))}")
         return name
 
-    @field_validator("brief")
-    @classmethod
-    def _a_brief(cls, brief: str | None) -> str | None:
-        if brief is not None and not brief.strip():
-            raise ValueError("brief: write the seat's first brief, or null for none")
-        return brief
-
     @model_validator(mode="after")
     def _human_on_the_root(self) -> "SeatSpec":
+        if self.brief is not None and not self.brief.strip():
+            raise ValueError(f"seat {self.name}: brief: write the seat's first brief, or null for none")
         if self.human and self.parent is not None:
             raise ValueError(f"seat {self.name}: human: the human edge belongs to the root (the seat with no "
                              f"parent); set human false here, or make {self.name} the root")

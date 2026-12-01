@@ -1298,7 +1298,7 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   members=None) -> {seat: UnitDefinition}` (row 6a T1; a `schemas.topology.Topology`'s starting seats in
   order; raises `SeatError` naming the seat and the field: a definition that is no team definition of
   `config/units/` (the run's own `overseer` included), a cap above the run's `orchestration.yaml` value, a
-  seat named as another seat's receipt source, an edit `seat_definitions` refuses, and what `Run.start`
+  receipt source (its `source`, else its name) another seat mints under or the run reserves, an edit `seat_definitions` refuses, and what `Run.start`
   refuses for a starting unit under the topology's caps and the run's scope (its grant's caps, its reach,
   the seat count); no grant is compared with its parent seat's: the starting seats are the human's
   spawns, main's ruling); `read_seat(path, *, sha256=None) -> Seat` (refuses a changed

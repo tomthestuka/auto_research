@@ -111,7 +111,7 @@ def test_another_schema_version_is_refused():
 
 
 def test_a_blank_brief_is_refused():
-    _refused(_topology(_seat("w", brief="  ")), "brief: write the seat's first brief, or null for none")
+    _refused(_topology(_seat("w", brief="  ")), "seat w: brief: write the seat's first brief, or null for none")
 
 
 @pytest.mark.parametrize("caps", [{"max_agents": 0}, {"max_briefs": 0}, {"max_depth": -1}, {"max_agents": "3"},
@@ -230,9 +230,19 @@ def test_more_seats_than_the_agent_cap_are_refused():
     _seat_refused(_topology(_seat("a"), _seat("b"), caps={"max_agents": 2}), "seat b: max_agents: b would be unit 3")
 
 
-def test_a_name_that_is_another_seats_receipt_source_is_refused():
-    _seat_refused(_topology(_seat("rev")), "seat rev: name: it is root's receipt source")
-    _seat_refused(_topology(_seat("w", edits={"source": "root"})), "seat root: name: it is w's receipt source")
+def test_a_receipt_source_two_seats_would_mint_under_is_refused():
+    _seat_refused(_topology(_seat("rev")), "seat rev: source: root mints receipts under rev already")
+    _seat_refused(_topology(_seat("w", edits={"source": "rev"})), "seat w: source: root mints receipts under rev already")
+    _seat_refused(_topology(_seat("lead", definition="analyst_lead"), _seat("w", edits={"source": "lead"})),
+                  "seat w: source: lead mints receipts under lead already")
+    _seat_refused(_topology(_seat("a", definition="librarian_io"), _seat("b", definition="librarian_io")),
+                  "seat b: source: a mints receipts under lib already")
+    assert list(_checked(_topology(_seat("a", definition="librarian_io"),
+                                   _seat("b", definition="librarian_io", edits={"source": "lib2"})))) == ["root", "a", "b"]
+
+
+def test_a_reserved_receipt_source_is_refused():
+    _seat_refused(_topology(_seat("w", edits={"source": "input"})), "seat w: source: the run reserves input")
 
 
 def test_a_grant_cap_above_the_topologys_is_refused():
@@ -248,7 +258,7 @@ def test_a_reach_beyond_the_runs_scope_is_refused():
     assert outside not in run_scope().environments
     _seat_refused(_topology(_seat("w", edits={"reach": {"read": ["runs"], "write": ["own"], "stores": {},
                                                         "network": True, "environments": [outside]}})),
-                  "seat w")
+                  "seat w: reach: w (analyst_worker): reach.environments")
 
 
 def test_a_starting_seats_grant_is_the_humans_not_its_parents():

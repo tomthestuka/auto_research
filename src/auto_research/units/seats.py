@@ -120,22 +120,22 @@ def topology_definitions(
     order, once what the topology's data alone cannot decide holds (``schemas.topology`` checks the rest):
     each seat names a definition of the configuration's ``units/`` other than the run's own
     (``RUN_ONLY_DEFINITIONS``); each cap is at most the run's (``config``: ``orchestration.yaml``, default
-    the configured one; ``max_agents``, ``max_depth``, ``max_briefs``); no seat's name is another seat's
-    receipt source; each seat's edits pass as a launch seat edit does (:func:`seat_definitions`, with
+    the configured one, read by ``Run.from_config``; ``max_agents``, ``max_depth``, ``max_briefs``); each
+    seat mints under a receipt source of its own (its definition's ``source``, else its name), none the run
+    reserves; each seat's edits pass as a launch seat edit does (:func:`seat_definitions`, with
     ``classes`` and ``members`` as it takes them); and each seat starts as a starting unit does
     (``units.run.Run.start`` under the topology's caps and the run's scope: its grant's caps, its reach,
     the seat count). A starting seat is the human's spawn, so no grant is compared with its parent's.
     Raises :class:`SeatError` naming the seat and the field."""
-    from auto_research.env import _orch_config
-    from auto_research.units.reach import run_scope
-    from auto_research.units.run import (DEFAULT_MAX_AGENTS, DEFAULT_MAX_BRIEFS, DEFAULT_MAX_DEPTH, Run,
-                                         SpawnRefused)
+    import dataclasses
 
-    config = dict(config) if config is not None else _orch_config()
+    from auto_research.schemas.topology import RESERVED_NAMES
+    from auto_research.units.run import Run, SpawnRefused
+
+    base = Run.from_config(config)
     caps: dict[str, int] = {}
-    for key, default in (("max_agents", DEFAULT_MAX_AGENTS), ("max_depth", DEFAULT_MAX_DEPTH),
-                         ("max_briefs", DEFAULT_MAX_BRIEFS)):
-        held, asked = config.get(key, default), getattr(topology.caps, key)
+    for key in ("max_agents", "max_depth", "max_briefs"):
+        held, asked = getattr(base, key), getattr(topology.caps, key)
         if asked is not None and asked > held:
             raise SeatError(f"topology: caps.{key}: give at most the run's {held} (orchestration.yaml {key}), "
                             f"or null for the run's; {asked} was given")
@@ -149,12 +149,16 @@ def topology_definitions(
     templates = {seat.name: known[seat.definition] for seat in topology.seats}
     seats = seat_definitions(templates, {seat.name: seat.edits for seat in topology.seats if seat.edits},
                              classes=classes, members=members)
-    sources = {d.source: name for name, d in seats.items() if d.source}
-    for name in seats:
-        if sources.get(name, name) != name:
-            raise SeatError(f"seat {name}: name: it is {sources[name]}'s receipt source; give the seat another name")
-    run = Run(max_agents=caps["max_agents"], max_depth=caps["max_depth"], max_briefs=caps["max_briefs"],
-              scope=run_scope(config))
+    held_by: dict[str, str] = {}  # receipt source -> the seat minting under it (a seat without one: its name)
+    for name, definition in seats.items():
+        source = definition.source or name
+        if source in RESERVED_NAMES:
+            raise SeatError(f"seat {name}: source: the run reserves {source}; give the seat another source")
+        if source in held_by:
+            raise SeatError(f"seat {name}: source: {held_by[source]} mints receipts under {source} already; give "
+                            f"seat {name} a source of its own (edits: source: <name>)")
+        held_by[source] = name
+    run = dataclasses.replace(base, **caps)
     for name, definition in seats.items():
         try:
             run.start(definition, instance=name)
