@@ -161,7 +161,8 @@ class Topology(BaseModel):
 
 #: The default topology's coordinating analyst (step 6a row S): the brief the human writes for it before
 #: the launch (it opens its first brief from the reviewer, main's ruling Q1), and its capabilities as seat
-#: edits over the analyst template, which holds a working analyst's values (user ruling 2026-11-30).
+#: edits over the analyst template, which holds a working analyst's values (user ruling 2026-11-30). No
+#: model: the configured topology (``config/topology.yaml``) names each seat's member (main's ruling S2-8).
 COORDINATOR_BRIEF = (
     "You coordinate the analysis. Cut the work your parent briefs you on into tasks, spawn analysts to run "
     "them on the data, weigh their reports, re-brief them where the evidence is thin, and file the analysis "
@@ -169,7 +170,6 @@ COORDINATOR_BRIEF = (
 )
 COORDINATOR_EDITS: dict[str, Any] = {
     "summary": "Coordinates the analysts: cuts the work into tasks, weighs their reports, and briefs new tools.",
-    "model": "analyst/claude_opus_5",
     "tool_sets": ["read_file", "list_dir", "web", "catalog"],
     "execution": False,
     "toolkits": [],
@@ -182,8 +182,9 @@ COORDINATOR_EDITS: dict[str, Any] = {
 def default_topology() -> Topology:
     """The default starting team (step 6a row S): the reviewer (the root, the human edge), the librarian
     under it, and the coordinating analyst ``analyst_lead`` under it (:data:`COORDINATOR_BRIEF`,
-    :data:`COORDINATOR_EDITS`), which spawns the working analysts. Config-free: the launch names each other
-    seat's model member (``graph.runtime.launch_topology``)."""
+    :data:`COORDINATOR_EDITS`), which spawns the working analysts. Config-free (no seat names a model:
+    the launch gives each its definition's role's first member, ``graph.runtime.launch_topology``); the
+    configured team is ``config/topology.yaml``, this shape with each seat's member named."""
     return Topology(name="default", seats=(
         SeatSpec(name="reviewer", definition="reviewer", human=True),
         SeatSpec(name="librarian_io", definition="librarian_io", parent="reviewer"),

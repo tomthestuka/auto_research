@@ -69,12 +69,23 @@ def _write(role: str, **kwargs: Any) -> tuple[str, dict]:
     return ("write_report", {"content": report_content(role, **kwargs)})
 
 
-def _brief(brief: str, text: str) -> tuple[str, dict]:
-    """The write of a brief of the turn (CLAUDE.md §9.8): a follow_up, a what_to_probe; batched with
-    its report's write in one model call, so each member's call count is what it was before row BR."""
-    from tests.invariants.drivers import brief_content
+WAIT = ("wait_for_reply", {"timeout_s": 300})
 
-    return ("write_report", {"report": brief, "content": brief_content(brief, text)})
+
+def until(marker: str, *then: Any, spare: int = 12) -> list[Any]:
+    """A parent's script that waits (``wait_for_reply``) until a call's text holds ``marker`` (a child's
+    report, say), then answers with ``then`` in order: a parent's calls interleave with its children's
+    work, so how many waits come first is the run's, never the script's. ``spare``: waits allowed."""
+    done: list[int] = [0]
+
+    def step(sent: Any) -> Any:
+        if not done[0] and marker not in sent.user_text():
+            return WAIT
+        item = then[done[0]]
+        done[0] += 1
+        return item(sent) if callable(item) else item
+
+    return [step] * (len(then) + spare)
 
 
 END = ("turn_end", {"summary": "filed"})
@@ -96,26 +107,32 @@ def child_name(leg: int, n: int = 1, member: str = "rev") -> str:
 # ── the scenarios: per leg, each member's script, the human's replies ──────────────────────────
 
 
-def debate(leg: int, product: Path, human: "Human") -> dict[str, Any]:
-    """The reviewer assigns the analysts; the worker (one) runs a two-call batch, files, revises on
-    the lead's probe; the lead files; the reviewer reports to the human."""
+#: The worker the coordinator spawns in :func:`coordinated` and :func:`pipeline` (its name and receipt source).
+WORKER = "analyst_worker_0"
+
+
+def coordinated(leg: int, product: Path, human: "Human") -> dict[str, Any]:
+    """The reviewer briefs the coordinator (``rebrief`` of its starting seat); the coordinator spawns a
+    worker, which runs a two-call batch (killed with the second call in flight), files (killed once its
+    turn_end was accepted); the coordinator re-briefs it on a probe (round 2; killed mid revision); the
+    revision files, the coordinator files, the reviewer reports to the human."""
     from tests.invariants.drivers import tool_named
 
+    rebrief = ("rebrief", {"child": "analyst_lead", "brief": "Tabulate the band ratios."})
+    spawn = ("spawn", {"definition": "analyst", "name": WORKER,
+                       "brief": f"Run the band position-angle summary on {product} and tabulate the band ratios."})
+    probe = ("rebrief", {"child": WORKER, "brief": PROBE})
     if leg == 1:
-        return {"rev": [[_write("reviewer", assign_to="analysts"), _brief("follow_up", "Tabulate the band ratios.")], END],
-                "w0": [lambda sent: [(tool_named(sent, "band_pa_summary"), {"csv_path": str(product), "src": dict(stored_record())}),
+        return {"rev": [rebrief, WAIT], "lead": [spawn, WAIT],
+                "w0": [lambda sent: [(tool_named(sent, "band_pa_summary"), {"csv_path": str(product),
+                                                                             "src": dict(stored_record())}),
                                      ("list_env", {})]]}
     if leg == 2:
-        return {"w0": [_write("worker"), END]}
+        return {"rev": [WAIT], "lead": [WAIT], "w0": [_write("worker"), END]}
     if leg == 3:
-        return {"lead": [[_write("lead", what_to_probe=PROBE), _brief("what_to_probe", PROBE)], END],
-                "w0": [_write("worker")]}
-    # The lead's second cycle opens over the cold-cache floor (it declares the coding pipeline's tools on
-    # every cycle, step 6 row K5): its earlier turn is compacted by a fork of its model first, which
-    # answers in prose twice (no structured record; the record is code alone).
-    fork = ["The earlier cycle asked for round 2.", "The earlier cycle asked for round 2."]
-    return {"w0": [END], "lead": [*fork, _write("lead"), END], "rev": [_write("reviewer"), END],
-            "human": ["done"]}
+        return {"rev": [WAIT, WAIT], "lead": until(f"[Report from {WORKER}]", probe), "w0": [_write("worker")]}
+    return {"w0": [END], "lead": until("(brief/2;", _write("lead"), END),
+            "rev": until("[Report from analyst_lead]", _write("reviewer"), END), "human": ["done"]}
 
 
 def spawn(leg: int, product: Path, human: "Human") -> dict[str, Any]:
@@ -159,21 +176,20 @@ def human_query(leg: int, product: Path, human: "Human") -> dict[str, Any]:
             "human": ["done"]}
 
 
-def stale_kept(leg: int, product: Path, human: "Human") -> dict[str, Any]:
-    """The reviewer files a turn (assigning the librarian), then in its next turn spawns a worker and
-    waits; the child files; the run dies with the child's report in the reviewer's inbox. The resumed
-    reviewer reads it in that next turn, never in a resume of the turn it filed before."""
-    from tests.invariants.drivers import handles_shown, report_content
+#: The human's reply to the reviewer's first report in :func:`stale_kept`: it starts the root's next turn.
+GO_ON = "Spawn an analyst to say in one line what band ratios are."
 
+
+def stale_kept(leg: int, product: Path, human: "Human") -> dict[str, Any]:
+    """The reviewer files its first turn (``route@0``) to the human, whose reply starts its next
+    (``route@1``); there it spawns a worker and waits; the child files; the run dies with the child's
+    report in the reviewer's inbox. The resumed reviewer reads it in ``route@1``, never in a resume of
+    the turn it filed before."""
     if leg == 1:
-        return {"rev": [[_write("reviewer", assign_to="librarian"), _brief("follow_up", "Find one paper on band ratios.")], END,
+        return {"rev": [_write("reviewer"), END,
                         ("spawn", {"definition": "analyst", "name": child_name(1, 3),
-                                   "brief": "Say in one line what band ratios are."}),
-                        ("wait_for_reply", {"timeout_s": 300})],
-                "lib": [("search_literature", {"source": "arxiv", "query": QUESTION}), ("read_paper", {"hit": 1}),
-                        lambda sent: ("write_report", {"content": report_content(
-                            "librarian", support=handles_shown(sent, "lib", "p")[-1:])}), END],
-                "w0": [_write("worker"), END]}
+                                   "brief": "Say in one line what band ratios are."}), WAIT],
+                "w0": [_write("worker"), END], "human": [GO_ON]}
     return {"rev": [_write("reviewer"), END], "human": ["done"]}
 
 
@@ -215,10 +231,10 @@ def job(leg: int, product: Path, human: "Human") -> dict[str, Any]:
 
 
 def job_queued(leg: int, product: Path, human: "Human") -> dict[str, Any]:
-    """Row RC2 review 3: the reviewer assigns the librarian (a starting unit), which files; in its next
-    turn the reviewer's message resumes the librarian's kept turn, and it asks the librarian a job, which
-    waits behind that resume; the run dies once the job is recorded. The resumed run goes on with the
-    stopped resume first, then answers the job (re-issued to the starting unit) in a turn of its own."""
+    """Row RC2 review 3: the reviewer briefs the librarian (a starting seat, by ``rebrief``), which files;
+    the reviewer's message resumes the librarian's kept turn, and it asks the librarian a job, which waits
+    behind that resume; the run dies once the job is recorded. The resumed run goes on with the stopped
+    resume first, then answers the job (re-issued to the starting unit) in a turn of its own."""
     from tests.invariants.drivers import handles_shown, report_content
 
     async def ask_after_the_resume_began(sent: Any) -> Any:
@@ -226,7 +242,7 @@ def job_queued(leg: int, product: Path, human: "Human") -> dict[str, Any]:
         return ("ask", {"to": "librarian_io", "brief": JOB})
 
     if leg == 1:
-        return {"rev": [[_write("reviewer", assign_to="librarian"), _brief("follow_up", "Find one paper on band ratios.")], END,
+        return {"rev": [("rebrief", {"child": "librarian_io", "brief": "Find one paper on band ratios."}), WAIT,
                         ("message", {"to": "librarian_io", "text": "Which band does the paper favour?"}),
                         ask_after_the_resume_began],
                 "lib": [("search_literature", {"source": "arxiv", "query": QUESTION}), ("read_paper", {"hit": 1}),
@@ -234,34 +250,31 @@ def job_queued(leg: int, product: Path, human: "Human") -> dict[str, Any]:
                             "librarian", support=handles_shown(sent, "lib", "p")[-1:])}), END, hold]}
     return {"lib": [END, ("write_report", {"content": "# status\nsucceeded\n# answer\nThe paper names no ratio.\n"}),
                     END],
-            "rev": [("wait_for_reply", {"timeout_s": 300}), ("wait_for_reply", {"timeout_s": 300}),
-                    _write("reviewer"), END],
+            "rev": [WAIT, WAIT, _write("reviewer"), END],
             "human": ["done"]}
 
 
 def pipeline(leg: int, product: Path, human: "Human") -> dict[str, Any]:
-    """Row K8: the lead (the holder, on its own vendor) briefs one coding link; the run dies as the link
-    opens (1); the restart reopens it at no credit, its coder writes the tool, the lead submits and the
-    co-lead rejects; the run dies after that submission (2); the restart reopens it from that submission,
-    the lead submits again, the co-lead approves; the run dies with the change in the merge queue (3);
-    the restart lands it again, and the run dies right after the fast-forward, before the commit is
-    recorded (4); the restart adopts the landed commit, the lead files, the workers rerun, the lead
-    files again and the reviewer reports to the human (5). ``coder``: the author process's turns."""
+    """Row K8: the reviewer briefs the coordinator (the holder, on its own vendor), which briefs one coding
+    link; the run dies as the link opens (1); the restart reopens it at no credit, its coder writes the
+    tool, the coordinator submits and the co-lead rejects; the run dies after that submission (2); the
+    restart reopens it from that submission, the coordinator submits again, the co-lead approves; the run
+    dies with the change in the merge queue (3); the restart lands it again, and the run dies right after
+    the fast-forward, before the commit is recorded (4); the restart adopts the landed commit, the
+    coordinator files and the reviewer reports to the human (5). ``coder``: the author process's turns."""
     from tests.invariants.drivers import brief_step, coder_edit, review_script, submit_step
 
-    wait = ("wait_for_reply", {"timeout_s": 300})
     if leg == 1:
-        return {"rev": [[_write("reviewer", assign_to="analysts"), _brief("follow_up", "Tabulate the band ratios.")], END],
-                "w0": [_write("worker"), END], "lead": [brief_step()]}
+        return {"rev": [("rebrief", {"child": "analyst_lead", "brief": "Tabulate the band ratios."}), WAIT],
+                "lead": [brief_step()]}
     if leg == 2:
-        return {"lead": [wait, submit_step()], "coder": [coder_edit()], "colead": review_script(False)}
+        return {"rev": [WAIT], "lead": [WAIT, submit_step()], "coder": [coder_edit()], "colead": review_script(False)}
     if leg == 3:
-        return {"lead": [wait, submit_step()], "coder": [{}], "colead": review_script(True)}
+        return {"rev": [WAIT], "lead": [WAIT, submit_step()], "coder": [{}], "colead": review_script(True)}
     if leg == 4:
-        return {}
-    fork = ["The earlier cycle authored band_totals.", "The earlier cycle authored band_totals."]
-    return {"lead": [_write("lead"), END, *fork, _write("lead"), END], "w0": [_write("worker"), END],
-            "rev": [_write("reviewer"), END], "human": ["done"]}
+        return {"rev": [WAIT]}  # its turn goes on at the start; the landing at the restart may come first
+    return {"lead": [_write("lead"), END], "rev": until("[Report from analyst_lead]", _write("reviewer"), END),
+            "human": ["done"]}
 
 
 #: The re-brief the reviewer hands its child in :func:`rebrief` (row 6a N).
@@ -286,7 +299,7 @@ def rebrief(leg: int, product: Path, human: "Human") -> dict[str, Any]:
 
 
 SCENARIOS: dict[str, Callable[[int, Path, "Human"], dict[str, Any]]] = {
-    "debate": debate, "spawn": spawn, "human_query": human_query, "stale_kept": stale_kept, "job": job,
+    "coordinated": coordinated, "spawn": spawn, "human_query": human_query, "stale_kept": stale_kept, "job": job,
     "job_queued": job_queued, "pipeline": pipeline, "rebrief": rebrief}
 
 

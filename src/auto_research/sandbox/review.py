@@ -123,35 +123,35 @@ def select_pipeline_pair(holder_provider: str, *, coder: str | None = None, cole
         f"{holder_provider}): {rules}. Add a member of another vendor to config/models.yaml")
 
 
-def holder_provider(definition: Any, index: int = 0) -> str:
-    """The vendor a seat of ``definition`` runs on: the provider of member ``index`` of its model role
-    (a seat runs its role's first member; worker seat ``i`` its ``i``-th, ``graph.runtime.default_workers``)."""
+def holder_provider(definition: Any) -> str:
+    """The vendor a unit of ``definition`` runs on: its ``model``'s member (``<role>/<member>``), else
+    its role's first member (step 6a row S: every seat names its member; no rule picks one by index)."""
     from auto_research.models import resolve
 
-    handles = resolve(definition.model).handles
-    return handles[min(index, len(handles) - 1)].config.provider
+    return resolve(definition.model).handles[0].config.provider
 
 
 def check_author_reviewer_decorrelation() -> None:
     """Launch-time preflight (CLAUDE.md §9.7 Kind B, row K6): every unit definition holding a coding pipeline
-    grant (``grant.author_tools``; every definition is a template a seat or a spawn runs) has at least
-    one (coder, co-lead) pair passing the three vendor rules against its model role's first member,
-    so a run cannot start with a grant it can never use; and the coder has a co-lead of another vendor
+    grant (``grant.author_tools``), each template a spawn runs and each starting seat of the launch with its
+    edits (``units.definitions.launch_definitions``: the default topology's coordinator holds its grant as
+    a seat edit), has at least one (coder, co-lead) pair passing the three vendor rules against the member
+    it runs on, so a run cannot start with a grant it can never use; and the coder has a co-lead of another vendor
     (the trust boundary of every pipeline, CLAUDE.md §9.3). A pure config check, registered in
     ``auto_research.preflight`` and run before any LLM is constructed. Resolving the roles also
     validates they are present and well-formed (registry ``REQUIRED_ROLES``). Each seat's own member
     is checked with the launch's seats (``units.seats.seat_definitions``)."""
     from auto_research.models import resolve
-    from auto_research.units.definitions import load_definitions, pipeline_grant_problem, units_dir
+    from auto_research.units.definitions import launch_definitions, pipeline_grant_problem, units_dir
 
     author_provider = resolve("coder").handles[0].config.provider
     select_decorrelated_member(resolve("analyst_colead"), author_provider)  # raises if none
     if not any(units_dir().glob("*.yaml")):
         return  # a configuration holding no definition grants no pipeline (preflight ``unit_definitions`` refuses it)
     # Definitions that do not load are refused here, naming them (``DefinitionError``), never read as none.
-    for definition in load_definitions().values():
+    for name, definition in launch_definitions().items():
         if definition.author_toolkit and pipeline_grant_problem(definition) is None:
-            select_pipeline_pair(holder_provider(definition), holder=definition.name)
+            select_pipeline_pair(holder_provider(definition), holder=name)
 
 
 # ----------------------------------------------------------------------------

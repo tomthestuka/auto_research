@@ -409,3 +409,65 @@ def test_every_live_lead_is_wired_by_wire_unit():
                              and t.value.id == "lead" and t.attr in _SEAM_FIELDS]
     assert seen >= 9, f"the guard found only {seen} lead builders: it no longer reads the live cells"
     assert not problems, problems
+
+
+def test_the_preflight_reads_each_seat_of_the_launchs_topology_beside_the_templates(monkeypatch, tmp_path):
+    """Main's ruling (row 6a S): the launch checks reading grants run over the topology's seats, their
+    edits included. ``run_research`` on the configured default topology holds its seats for the preflight
+    (``units.definitions.launch_seats``): the coordinator's coding pipeline grant, a seat edit no template
+    holds, is what the checks read, on the member its seat names."""
+    from auto_research import preflight
+    from auto_research.units.definitions import launch_definitions, load_definitions
+
+    monkeypatch.setenv("AUTO_RESEARCH_RUNTIME_DIR", str(tmp_path / "runtime"))
+
+    async def started(run_id, held, monitor):  # the store servers are not under test here
+        return None
+
+    monkeypatch.setattr(runtime, "start_run_stores", started)
+    read: list[dict] = []
+
+    async def refuse(**_):
+        read.append(launch_definitions())
+        raise preflight.PreflightError("refused for the test")
+
+    monkeypatch.setattr(runtime, "run_preflight", refuse)
+    with pytest.raises(preflight.PreflightError, match="refused for the test"):
+        asyncio.run(runtime.run_research("a question", run_id=RUN, human_channel="none"))
+    (definitions,) = read
+    assert not [d for d in load_definitions().values() if d.author_toolkit], "no template holds the grant"
+    lead = definitions["seat analyst_lead"]
+    assert lead.author_toolkit == "research_toolkit" and lead.model == "analyst/claude_opus_5"
+    assert {"seat reviewer", "seat librarian_io", "analyst", "reviewer"} <= set(definitions)
+    assert "seat analyst_lead" not in launch_definitions(), "held for the preflight only"
+
+
+def test_the_decorrelation_check_refuses_the_default_topologys_coordinator_on_its_co_leads_vendor(
+        monkeypatch, tmp_path):
+    """The default topology's coordinator holds the coding pipeline as a seat edit: over the templates
+    alone the decorrelation check would pass vacuously; over the launch's seats it refuses a co-lead of
+    the coordinator's own vendor (co-lead != holder, CLAUDE.md §9.7 Kind B)."""
+    import yaml
+
+    from auto_research.config_paths import CONFIG_DIR_ENV, repo_config_dir
+    from auto_research.graph.runtime import launch_topology
+    from auto_research.sandbox.review import PipelineVendorRefused, check_author_reviewer_decorrelation
+    from auto_research.schemas.topology import default_topology
+    from auto_research.schemas.unit import UnitDefinition
+    from auto_research.units.definitions import definition_of, launch_seats
+    from tests.fixtures.toolkit import copy_repo_config
+
+    config = copy_repo_config(tmp_path / "config")
+    (config / "orchestration.yaml").write_bytes((repo_config_dir() / "orchestration.yaml").read_bytes())
+    models = yaml.safe_load((config / "models.yaml").read_text(encoding="utf-8"))
+    holder = next(m for m in models["roles"]["analyst"]["members"])  # the coordinator's (its role's first)
+    models["roles"]["analyst_colead"]["members"] = [{**holder, "name": "same_vendor"}]
+    (config / "models.yaml").write_text(yaml.safe_dump(models, sort_keys=False), encoding="utf-8")
+    monkeypatch.setenv(CONFIG_DIR_ENV, str(config))
+
+    seats = {seat.name: UnitDefinition.model_validate({**definition_of(seat.definition).model_dump(mode="json"),
+                                                       **seat.edits})
+             for seat in launch_topology(default_topology()).seats}
+    check_author_reviewer_decorrelation()  # the templates alone: no grant, nothing refused
+    with launch_seats(seats), pytest.raises(PipelineVendorRefused, match="analyst_lead"):
+        check_author_reviewer_decorrelation()

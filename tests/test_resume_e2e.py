@@ -35,7 +35,12 @@ import yaml
 
 REPO = Path(__file__).resolve().parents[1]
 QUESTION = "Tabulate the band ratios of the reduced product and state what they show."
-MEMBERS = {"reviewer": "rev", "librarian_io": "lib", "analyst_lead": "lead", "analyst_worker": "w0"}
+#: Each role's members, named so the backend's scripted network answers each seat from its own script: the
+#: analysts a parent spawns run on the role's first member (``w0``); the coordinating seat names ``lead``.
+MEMBERS = {"reviewer": ["rev"], "librarian_io": ["lib"], "analyst": ["w0", "lead"]}
+#: The run's topology (``config/topology.yaml`` of the run's configuration): the default team, each seat
+#: naming its member.
+SEAT_MEMBERS = {"reviewer": "reviewer/rev", "librarian_io": "librarian_io/lib", "analyst_lead": "analyst/lead"}
 
 
 def _rows(path: Path) -> list[dict[str, Any]]:
@@ -81,19 +86,35 @@ class _Run:
         # The roles no seat of these runs calls keep the repository's first member (renamed), so the
         # launch checks that read them (the author/co-lead decorrelation, the coder's runtime) pass.
         repo = yaml.safe_load((repo_config_dir() / "models.yaml").read_text(encoding="utf-8"))["roles"]
-        roles = {role: {"members": [{"name": MEMBERS[role], "provider": "anthropic", "model": "claude-sonnet-5"}
-                                    if role in MEMBERS else {**repo[role]["members"][0], "name": f"unused_{role}"}]}
+        roles = {role: {"members": [{"name": name, "provider": "anthropic", "model": "claude-sonnet-5"}
+                                    for name in MEMBERS[role]]
+                        if role in MEMBERS else [{**repo[role]["members"][0], "name": f"unused_{role}"}]}
                  for role in sorted(registry.REQUIRED_ROLES)}
         if pipeline:
             # Three vendors (CLAUDE.md §9.7 Kind B): the coder (the scripted Claude SDK client), holder, co-lead.
             roles["coder"] = {"members": [{"name": "coder", "provider": "anthropic", "model": "claude-sonnet-5",
                                            "harness": "claude-agent-sdk"}]}
-            roles["analyst_lead"] = {"members": [{"name": "lead", "provider": "deepseek", "model": "deepseek-flash"}]}
+            roles["analyst"]["members"][1] = {"name": "lead", "provider": "deepseek", "model": "deepseek-flash"}
             roles["analyst_colead"] = {"members": [{"name": "colead", "provider": "openai", "model": "gpt-5.6-sol"}]}
             monkeypatch.setenv("DEEPSEEK_API_KEY", "freeze-deepseek_api_key")
         (config / "models.yaml").write_text(yaml.safe_dump({"roles": roles}, sort_keys=False), encoding="utf-8")
+        # The run's team: the configured default topology, each seat on its own scripted member.
+        from auto_research.graph.runtime import read_topology
+
+        team = read_topology(repo_config_dir() / "topology.yaml")
+        team = team.model_copy(update={"seats": tuple(
+            seat.model_copy(update={"edits": {**seat.edits, "model": SEAT_MEMBERS[seat.name]}}) for seat in team.seats)})
+        (config / "topology.yaml").write_text(yaml.safe_dump(team.model_dump(mode="json"), sort_keys=False),
+                                              encoding="utf-8")
         (config / "model_capabilities.yaml").write_bytes((repo_config_dir() / "model_capabilities.yaml").read_bytes())
         monkeypatch.setenv(CONFIG_DIR_ENV, str(config))
+        # Every key the launch's required_env asks of this configuration, a stand-in (the networks are
+        # faked), so the run reads no person's .env.
+        from auto_research import env as app_env
+
+        for group in (*app_env._REQUIRED, *app_env._model_key_groups()[0]):
+            if not any(os.environ.get(name) for name in group):
+                monkeypatch.setenv(group[0], f"freeze-{group[0].lower()}")
         product = run_dir(self.run_id) / "inputs" / "product.csv"
         product.parent.mkdir(parents=True, exist_ok=True)
         product.write_text(drivers._PRODUCT_CSV, encoding="utf-8")
@@ -181,16 +202,21 @@ def _counts(run: _Run, leg: int) -> dict[str, int]:
 
 
 @pytest.mark.slow  # four detached backends on the fixture toolkit (a jailed REPL and shell each)
-def test_a_debate_killed_mid_batch_after_its_acceptance_and_in_round_two_resumes_and_finishes(tmp_path,
-                                                                                             monkeypatch):
+def test_a_coordinated_analysis_killed_mid_batch_after_its_acceptance_and_in_round_two_resumes_and_finishes(
+        tmp_path, monkeypatch):
+    """The reviewer briefs the coordinator, which spawns a worker and re-briefs it once (round 2); the run
+    dies mid tool batch, after the worker's accepted turn_end, and mid revision, and each resume goes on
+    where it stopped: no model call repeats a turn that ended, a continued turn keeps its count, the call
+    in flight is answered as interrupted, and the run finishes once."""
     from auto_research.graph.runtime import run_process_record
     from auto_research.sandbox.workspace import resolve_record
+    from tests.resume_backend import WORKER
 
-    run = _Run(tmp_path, monkeypatch, "debate")
-    worker = "analyst_worker_0"
+    run = _Run(tmp_path, monkeypatch, "coordinated")
+    worker = WORKER
     # 1: killed mid tool batch (the first of two calls answered, the second in flight).
     run.leg(1, resume=False, kill={"event": "tool_result", "actor": worker, "text": "band_pa_summary"})
-    assert _counts(run, 1) == {"rev": 2, "w0": 1}
+    assert _counts(run, 1) == {"rev": 2, "lead": 2, "w0": 1}
     # Every launch records its process: the detached backend's, which a resume checks is gone.
     assert run_process_record(run.run_id)["pid"] == json.loads(
         resolve_record(run.run_id, "backend.pid").read_text(encoding="utf-8"))["pid"]
@@ -203,20 +229,19 @@ def test_a_debate_killed_mid_batch_after_its_acceptance_and_in_round_two_resumes
     orchestration.write_text(yaml.safe_dump({**config, "report_jobs": {}}, sort_keys=False), encoding="utf-8")
     # 2: the worker's turn goes on in its own id; killed after its turn_end was accepted, before its result.
     run.leg(2, kill={"event": "turn.accepted", "actor": worker})
-    assert _counts(run, 2) == {"w0": 2}, "the reviewer's filed turn and round 1's batch are not called again"
-    # 3: the accepted turn is answered from its record; the lead asks for round 2; killed mid revision.
+    assert run.called(2, "w0") and len(run.called(2, "w0")) == 2, "the batch is not called again"
+    # 3: the accepted turn is answered from its record; the coordinator re-briefs the worker (round 2);
+    # killed mid revision.
     run.leg(3, kill={"event": "tool_result", "actor": worker, "text": "write_report"})
-    assert _counts(run, 3) == {"lead": 2, "w0": 1}, "the filed round-1 turn made no model call"
-    # 4: the revision goes on, the lead files, the reviewer reports to the human: the run finishes.
+    assert len(run.called(3, "w0")) == 1, "the filed round-1 turn made no model call"
+    # 4: the revision goes on, the coordinator files, the reviewer reports to the human: the run finishes.
     done = run.leg(4)
-    assert done.verdict.assign_to == "human"
-    assert _counts(run, 4) == {"w0": 1, "lead": 4, "rev": 2}  # the lead's two include its compaction fork
+    assert done.verdict.title and len(run.called(4, "w0")) == 1
 
     rows = run.rows()
     starts = [(r["actor"], r["data"].get("key")) for r in _of(rows, "unit.turn.start")]
-    assert starts == [("reviewer", "review@0"), (worker, "analysis@1/r0/analyst_worker_0/initial"),
-                      ("analyst_lead", "analysis@1/lead/0"), (worker, "analysis@1/r1/analyst_worker_0/revision"),
-                      ("analyst_lead", "analysis@1/lead/1"), ("reviewer", "review@2")], starts
+    assert starts == [("reviewer", "route@0"), ("analyst_lead", "brief/1"), (worker, "brief/1"),
+                      (worker, "brief/2")], starts
     # The call in flight at the first kill was answered as interrupted, on the turn that went on.
     (interrupted,) = [r for r in _of(rows, "tool_result", worker) if r["data"].get("interrupted")]
     assert interrupted["data"]["tool"] == "list_env" and interrupted in run.rows(2)
@@ -230,10 +255,13 @@ def test_a_debate_killed_mid_batch_after_its_acceptance_and_in_round_two_resumes
     assert iterations == [("band_pa_summary", 1), ("write_report", 2), ("turn_end", 3)], iterations
     # Each turn ended once, the round-1 turn filed in leg 3 from its accepted turn_end.
     ends = [r["data"]["turn"] for r in _of(rows, "unit.turn.end")]
-    assert len(ends) == len(set(ends)) == 6
+    assert len(ends) == len(set(ends)) == 4
     assert [r["data"]["turn"] for r in _of(run.rows(3), "unit.turn.end", worker)][0] == r0
+    # Each brief paired with one report, the second stamped with the re-brief it answers.
+    reports = [r["data"] for r in _of(rows, "spawn.report") if r["data"]["instance"] == worker]
+    assert [(r["key"], r["filed"]) for r in reports] == [("brief/1", True), ("brief/2", True)]
     assert [r["event"] for r in rows].count("run.finish") == 1
-    assert len(_of(rows, "run.resume")) == 3 and not _of(rows, "orch.resume.diverged")
+    assert len(_of(rows, "run.resume")) == 3
 
     # A finished run: its resume is refused by the CLI and its result kept; the detached client reconnects.
     before = run.result.read_text(encoding="utf-8")
@@ -243,7 +271,7 @@ def test_a_debate_killed_mid_batch_after_its_acceptance_and_in_round_two_resumes
     assert run.result.read_text(encoding="utf-8") == before and json.loads(before)["status"] == "done"
     assert _of(_rows(run.ledger), "run.resume.refused")
     again = run.leg(5)
-    assert again.verdict.assign_to == "human" and not run.called(5, "rev")
+    assert again.verdict.title and not run.called(5, "rev")
 
 
 @pytest.mark.slow  # four detached backends, two spawned children
@@ -255,7 +283,7 @@ def test_spawned_children_killed_before_their_brief_and_after_their_report_resum
     run = _Run(tmp_path, monkeypatch, "spawn")
     first, second = child_name(1), child_name(2)
     # 1: killed after the child's opening, before its brief line.
-    run.leg(1, resume=False, kill={"event": "unit.spawn", "text": '"parent": "reviewer"'})
+    run.leg(1, resume=False, kill={"event": "unit.spawn", "text": f'"instance": "{first}"'})
     assert _counts(run, 1) == {"rev": 1}
     # 2: the first child is told failed; the reviewer spawns a second, which files; killed once its
     # report is in the reviewer's inbox, before the delivery's own line.
@@ -267,10 +295,10 @@ def test_spawned_children_killed_before_their_brief_and_after_their_report_resum
     assert json.loads(run.result.read_text(encoding="utf-8"))["status"] == "interrupted"
     assert _counts(run, 3) == {"rev": 1}, "the second child's filed turn made no model call"
     shown_to_reviewer = run.called(3, "rev")[0]["text"]
-    assert shown_to_reviewer.count(f"{second} (analyst_worker) filed its report") == 1
+    assert shown_to_reviewer.count(f"{second} (analyst) filed its report") == 1
     # 4: a stopped run resumes (the detached client re-launches it) and finishes.
     done = run.leg(4)
-    assert done.verdict.assign_to == "human" and _counts(run, 4) == {"rev": 2}
+    assert done.verdict.title and _counts(run, 4) == {"rev": 2}
 
     rows = run.rows()
     (failed,) = [r for r in _of(rows, "spawn.report") if r["data"]["instance"] == first]
@@ -310,7 +338,7 @@ def test_a_rebrief_killed_once_recorded_resumes_under_the_childs_name_and_pairs_
     run.leg(1, resume=False, kill={"event": "spawn.task", "text": '"key": "brief/2"'})
     assert _counts(run, 1) == {"rev": 3, "w0": 2}
     done = run.leg(2)
-    assert done.verdict.assign_to == "human" and _counts(run, 2) == {"rev": 3, "w0": 2}
+    assert done.verdict.title and _counts(run, 2) == {"rev": 3, "w0": 2}
     rows = run.rows()
     tasks = [r["data"] for r in _of(rows, "spawn.task") if r["data"]["instance"] == child]
     assert [t["key"] for t in tasks] == ["brief/1", "brief/2"] and {t["source"] for t in tasks} == {child}
@@ -349,7 +377,7 @@ def test_a_child_killed_mid_resume_while_the_human_is_asked_goes_on_in_that_resu
     # 3: the child's resume goes on in its own turn id, told once that its question went unanswered; it
     # tells the reviewer and files; the reviewer, waiting for it again, reports to the human.
     done = run.leg(3)
-    assert done.verdict.assign_to == "human" and _counts(run, 3) == {"w0": 2, "rev": 4}
+    assert done.verdict.title and _counts(run, 3) == {"w0": 2, "rev": 4}
     rows, later = run.rows(), run.rows(3)
     assert not _of(run.rows(2) + later, "unit.turn.start", child), "the resume went on; no turn started again"
     (end,) = [r for r in _of(later, "unit.turn.end", child)]
@@ -386,7 +414,7 @@ def test_a_job_killed_once_sent_mid_answer_and_before_its_delivery_is_answered_o
     assert _counts(run, 3) == {"rev": 1, "w0": 2}
     # 4: the job is answered from the child's record (no model call), its answer read once; the run finishes.
     done = run.leg(4)
-    assert done.verdict.assign_to == "human" and _counts(run, 4) == {"rev": 3}
+    assert done.verdict.title and _counts(run, 4) == {"rev": 3}
 
     rows = run.rows()
     assert [r["data"]["job"] for r in _of(rows, "job.task")] == [job]
@@ -415,7 +443,7 @@ def test_a_job_queued_behind_a_stopped_resume_runs_after_it_and_its_answer_is_th
     run.leg(1, resume=False, kill={"event": "job.task", "actor": "reviewer"})
     assert _counts(run, 1) == {"rev": 4, "lib": 5}
     done = run.leg(2)
-    assert done.verdict.assign_to == "human" and _counts(run, 2) == {"lib": 3, "rev": 4}
+    assert done.verdict.title and _counts(run, 2) == {"lib": 3, "rev": 4}
     rows = run.rows()
     turns = [(r["event"], r["data"]["action"], r["data"]["turn"]) for r in rows
              if r["event"] in ("unit.turn.start", "unit.turn.end") and r["actor"] == "librarian_io"]
@@ -456,7 +484,7 @@ def test_a_coding_link_killed_open_after_a_submission_in_the_queue_and_after_its
     assert landed != base
     # 5: the landing is adopted; the run finishes.
     done = run.leg(5)
-    assert done.verdict.assign_to == "human"
+    assert done.verdict.title
 
     rows = run.rows()
     (opened,) = _of(rows, "pipeline.link.open", lead)  # one credit, never spent again
@@ -549,30 +577,32 @@ def test_a_run_started_before_the_lineage_job_is_refused_at_resume(tmp_path, mon
         assert f"report_jobs.{name}: the class always holds citations_lineage" in refused["data"]["error"]
 
 
-@pytest.mark.slow  # two detached backends, one spawned child, the librarian
+@pytest.mark.slow  # two detached backends, one spawned child
 def test_a_report_put_before_the_kill_reaches_the_turn_it_was_sent_to_not_an_earlier_kept_one(
         tmp_path, monkeypatch):
-    """The reviewer filed ``review@0``, then spawned in ``review@2`` and waited; its child filed and the
-    run died with the report in the reviewer's inbox. On the resume the child's re-delivery wakes the
-    reviewer before the graph re-issues ``review@2``: the report waits for that turn (the seat is held
-    busy until its key is re-issued), never resuming the kept ``review@0``."""
-    from tests.resume_backend import child_name
+    """The reviewer filed ``route@0`` to the human, whose reply started ``route@1``; there it spawned and
+    waited; its child filed and the run died with the report in the reviewer's inbox. On the resume the
+    child's re-delivery wakes the reviewer before the router re-issues ``route@1``: the report waits for
+    that turn (the seat is held busy until its key is re-issued), never resuming the kept ``route@0``."""
+    from tests.resume_backend import GO_ON, child_name
 
     run = _Run(tmp_path, monkeypatch, "stale_kept")
     child = child_name(1, 3)
     run.leg(1, resume=False, kill={"event": "inbox.put", "actor": "reviewer", "text": "filed its report"})
-    assert _counts(run, 1) == {"rev": 4, "lib": 4, "w0": 2}
+    assert _counts(run, 1) == {"rev": 4, "w0": 2}
+    assert GO_ON in run.called(1, "rev")[2]["text"], "the human's reply opened the reviewer's next turn"
     done = run.leg(2)
-    assert done.verdict.assign_to == "human" and _counts(run, 2) == {"rev": 2}
+    assert done.verdict.title and _counts(run, 2) == {"rev": 2}
     rows = run.rows()
     turns = {r["data"]["key"]: r["data"]["turn"] for r in _of(rows, "unit.turn.start", "reviewer") if r["data"]["key"]}
-    assert list(turns) == ["review@0", "review@2"]
+    assert list(turns) == ["route@0", "route@1"]
     assert not [r for r in _of(rows, "unit.turn.start", "reviewer") if r["data"]["action"] == "resume"]
     msg_id = f"report/{child}/brief/1"
     (shown,) = [r for r in _of(rows, "inbox.shown", "reviewer") if msg_id in r["data"]["msg_ids"]]
-    assert shown["data"]["turn"] == turns["review@2"]
-    assert f"{child} (analyst_worker) filed its report" in run.called(2, "rev")[0]["text"]
+    assert shown["data"]["turn"] == turns["route@1"]
+    assert f"{child} (analyst) filed its report" in run.called(2, "rev")[0]["text"]
     assert [r["data"]["msg_id"] for r in _of(rows, "inbox.put", "reviewer")].count(msg_id) == 1
+    assert [r["data"]["n"] for r in _of(rows, "route.turn")] == [0, 1], "route@1 is re-issued, never written again"
 
 
 def test_the_cli_keeps_a_finished_runs_result_when_its_resume_is_refused(tmp_path, monkeypatch):

@@ -521,18 +521,20 @@ def check_toolkit_grants() -> None:
     ``check_toolkit_branch_clean``'s (preflight ``toolkit_branch_clean``), which runs on a checkout."""
     from auto_research.provenance.capture import toolkit_commit
     from auto_research.sandbox.registry import manifest_literal
-    from auto_research.units.definitions import load_definitions
+    from auto_research.units.definitions import launch_definitions
 
     named: dict[str, list[str]] = {}
     problems: list[str] = []
-    for definition in load_definitions().values():  # a name outside the contract fails the load
+    # Each template and each starting seat of the launch (its edits applied); a name outside the
+    # contract fails the load.
+    for label, definition in launch_definitions().items():
         if definition.execution:
             try:
                 unit_toolkit(definition)
             except ValueError as exc:
-                problems.append(str(exc))
+                problems.append(str(exc) if label == definition.name else f"{label}: {exc}")
         for name in definition.toolkits:
-            named.setdefault(name, []).append(definition.name)
+            named.setdefault(name, []).append(label)
     for contract in toolkits():
         units = named.get(contract.name)
         where = (f"unit {', '.join(units)}: " if units else "") + f"toolkit {contract.name} ({contract.root})"
@@ -569,10 +571,10 @@ def check_toolkit_stores() -> None:
     import yaml
 
     from auto_research.sandbox.registry import manifest_literal
-    from auto_research.units.definitions import load_definitions
+    from auto_research.units.definitions import launch_definitions
 
     problems: list[str] = []
-    for definition in load_definitions().values():
+    for label, definition in launch_definitions().items():  # each template and each starting seat
         run_stores = [name for name, _role in definition.reach.stores]
         for toolkit_name in definition.toolkits:
             if not run_stores:
@@ -591,7 +593,7 @@ def check_toolkit_stores() -> None:
                 missing = run_stores if _has_store_tools(contract, manifest_literal) else []
             for store in missing:
                 problems.append(
-                    f"unit {definition.name} holds keys to the store {store!r}, but toolkit {toolkit_name} "
+                    f"unit {label} holds keys to the store {store!r}, but toolkit {toolkit_name} "
                     f"({contract.root}) names stores {declared or 'none (file missing, unreadable or empty)'} (storelib/tool_config.yaml `stores:`); add "
                     f"{store!r} to that list, or point the unit's reach.stores at one of them")
     if problems:

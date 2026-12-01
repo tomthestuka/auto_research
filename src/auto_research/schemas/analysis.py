@@ -49,8 +49,8 @@ class AnalystReport(FiguredReport):
         description=(
             "Declare the outcome of YOUR work: 'succeeded' when you completed it and findings hold "
             "its results, 'failed' when you could not. An honest 'failed' is a correct, penalty-free answer — never "
-            "fabricate a result to force 'succeeded'. Say in the summary what blocked you and "
-            "what a person would need to do about it."
+            "fabricate a result to force 'succeeded'. For 'failed', say in the summary what you "
+            "attempted, what blocked you, and what a person would need to do about it."
         ),
     )
     """The terminal state, **declared by the agent** (F9, 2026-09-09): two values, default ``failed``,

@@ -1547,6 +1547,10 @@ NO_REPORT = (
 )
 #: The refusal of a report whose summary is empty (worker, librarian; the lead when it concludes).
 EMPTY_SUMMARY = "The report's summary is empty. Write a 3–5-sentence briefing under # summary."
+#: An analyst's failed report with an empty summary (main's ruling S2-11): it says what was attempted and
+#: what blocked it.
+EMPTY_FAILED_SUMMARY = ("The report declares status 'failed' and its summary is empty. Write under # summary "
+                        "what you attempted and what blocked it.")
 
 
 def written_texts(value: Any, label: str = "") -> Iterable[tuple[str, str]]:
@@ -1591,13 +1595,15 @@ def report_written(turn: Any, report: Any) -> list[str]:
 
 
 def analyst_rules(turn: Any, report: Any) -> list[str]:
-    """Job ``route`` of an analyst's report: a summary; ``succeeded`` lists findings; figures its own
-    tools produced (its catalog's ``self`` slot) place one (a child's figures may be placed, never
-    required: step 6a row S)."""
+    """Job ``route`` of an analyst's report: a summary (a ``failed`` one saying what was attempted and
+    what blocked it, main's ruling S2-11); ``succeeded`` lists findings; figures its own tools produced
+    (its catalog's ``self`` slot) place one (a child's figures may be placed, never required: step 6a
+    row S)."""
     workspace = turn.report
     problems: list[str] = []
     if not str(getattr(report, "summary", "") or "").strip():
-        problems.append(EMPTY_SUMMARY)
+        # A failed report still tells its parent what was tried and what stopped it (main's ruling S2-11).
+        problems.append(EMPTY_FAILED_SUMMARY if getattr(report, "status", None) == "failed" else EMPTY_SUMMARY)
     if getattr(report, "status", None) == "succeeded" and not _filled(getattr(report, "findings", None)):
         # A4: the same door the lead's conclusion already has. A worker's results live in
         # findings, one per item with its receipts; run 32814459 filed a 'succeeded' worker report

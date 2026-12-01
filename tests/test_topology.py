@@ -164,8 +164,9 @@ def test_the_default_topology_is_the_reviewer_its_librarian_and_a_coordinating_a
         ("reviewer", None, {}), ("librarian_io", None, {}), ("analyst_lead", COORDINATOR_BRIEF, COORDINATOR_EDITS)]
     seats = topology_definitions(topology)
     lead = coordinator_definition()
+    assert "model" not in COORDINATOR_EDITS  # no member named in code (main's ruling S2-8)
     assert seats == {"reviewer": definition_of("reviewer"), "librarian_io": definition_of("librarian_io"),
-                     "analyst_lead": lead.model_copy(update={"model": COORDINATOR_EDITS["model"]})}
+                     "analyst_lead": lead}
     assert lead.author_toolkit == "research_toolkit" and not lead.execution and "catalog" in lead.tool_sets
 
 

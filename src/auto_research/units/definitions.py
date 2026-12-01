@@ -8,7 +8,9 @@ definition yet (Phase 3 step 1, C2 switches the roles over).
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+import contextlib
+from collections.abc import Callable, Iterator, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, get_args
@@ -335,12 +337,41 @@ def load_definitions(directory: Path | None = None) -> dict[str, UnitDefinition]
     return {definition.name: definition for definition in definitions}
 
 
+#: The starting seats of the launch whose preflight runs (instance -> definition, its edits applied):
+#: set by :func:`launch_seats` around the run's preflight, read by :func:`launch_definitions`.
+_LAUNCH_SEATS: ContextVar[Mapping[str, UnitDefinition] | None] = ContextVar("launch_seats", default=None)
+
+
+@contextlib.contextmanager
+def launch_seats(seats: Mapping[str, UnitDefinition] | None) -> Iterator[None]:
+    """Hold ``seats`` (a launch's starting seats, instance -> definition as its seat file holds it) for
+    the launch checks run inside (``graph.runtime.run_research``, around its preflight)."""
+    token = _LAUNCH_SEATS.set(dict(seats) if seats else None)
+    try:
+        yield
+    finally:
+        _LAUNCH_SEATS.reset(token)
+
+
+def launch_definitions() -> dict[str, UnitDefinition]:
+    """The definitions a launch check reading grants, toolkits or stores runs over (main's ruling, step
+    6a row S): every definition of the configuration (each a template a spawn instantiates) by name,
+    and, inside :func:`launch_seats`, each starting seat of the launch with its edits applied, labelled
+    ``seat <instance>`` (a coordinating seat's grant is a seat edit, so a check over the templates alone
+    would never see it)."""
+    definitions = dict(load_definitions())
+    seats = _LAUNCH_SEATS.get()
+    definitions.update({f"seat {instance}": definition for instance, definition in (seats or {}).items()})
+    return definitions
+
+
 def check_unit_definitions() -> None:
     """Launch preflight ``unit_definitions``: every report class's jobs resolve
     (``agents.report_jobs.check_report_jobs``); every definition in the configuration's ``units/`` loads
     and resolves (:func:`load_definitions`), and each graph role the run builds has one, so a missing
     folder, a misnamed toolkit or a role without a definition fails at launch, before any seat spends;
-    likewise a grant naming a definition the folder lacks and an environment the run does not define."""
+    likewise a grant naming a definition the folder lacks and an environment the run does not define, in
+    every template and every starting seat of the launch (:func:`launch_definitions`)."""
     from auto_research.agents.roles import AnalystAgent, LibrarianIOAgent, ReviewerAgent
 
     from auto_research.agents.report_jobs import check_report_jobs
@@ -363,7 +394,7 @@ def check_unit_definitions() -> None:
     from auto_research.units.reach import run_scope
 
     scope = run_scope().environments
-    for name, definition in sorted(definitions.items()):
+    for name, definition in sorted(launch_definitions().items()):
         if definition.grant is not None:
             problems += [f"{name}: grant.spawn: no definition {child!r} in this folder"
                          for child in definition.grant.spawn if child not in definitions]
@@ -395,6 +426,8 @@ __all__ = [
     "check_unit_definitions",
     "definition_json_schema",
     "definition_of",
+    "launch_definitions",
+    "launch_seats",
     "load_definition",
     "load_definitions",
     "pipeline_grant_problem",

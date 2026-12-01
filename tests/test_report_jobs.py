@@ -102,6 +102,21 @@ def test_turn_end_lists_each_problem_under_its_report_and_job(tmp_path):
     assert "\nFix these with your tools, then call turn_end again." in text
 
 
+def test_a_failed_analyst_report_says_in_its_summary_what_was_attempted_and_what_blocked_it(tmp_path):
+    """Main's ruling S2-11: an analyst report filed ``failed`` with an empty summary is refused, the
+    refusal asking for what was attempted and what blocked it; written, it files."""
+    from auto_research.agents.react import EMPTY_FAILED_SUMMARY, EMPTY_SUMMARY
+
+    provider, workspace, cycle = _lead(tmp_path)
+    _run(provider.execute(WRITE_REPORT_TOOL, {"content": "# status\nfailed\n"}))
+    refused = _run(provider.execute("turn_end", {"summary": "s"}))
+    assert refused.is_error and EMPTY_FAILED_SUMMARY in refused.text and EMPTY_SUMMARY not in refused.text
+    _run(provider.execute(WRITE_REPORT_TOOL, {"content": (
+        "# summary\nI ran the band summary; the product holds no rows above the cut, so nothing could "
+        "be tabulated.\n# status\nfailed\n")}))
+    assert not _run(provider.execute("turn_end", {"summary": "s"})).is_error
+
+
 def test_a_write_names_what_turn_end_will_refuse_by_job(tmp_path):
     store = ReceiptStore(tmp_path / "receipts")
     provider, _, _ = _lead(tmp_path, store)

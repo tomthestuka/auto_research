@@ -425,19 +425,48 @@ class RunLaunch:
         await self.end()
 
 
+def read_topology(path: str | Path) -> Topology:
+    """The topology a YAML or JSON file holds (``Topology``'s serialized form), validated."""
+    import yaml
+
+    return Topology.model_validate(yaml.safe_load(Path(path).read_text(encoding="utf-8")))
+
+
+def configured_topology() -> Topology:
+    """The configuration's default team (main's ruling S2-8): ``config/topology.yaml``
+    (``config_paths.topology_yaml``), which names each seat's model member; a configuration holding no
+    such file runs ``schemas.topology.default_topology`` (each seat on its definition's role's first
+    member, :func:`launch_topology`)."""
+    path = config_paths.topology_yaml()
+    return read_topology(path) if path.is_file() else default_topology()
+
+
+def check_topology_file() -> None:
+    """Launch preflight ``topology``: the configuration's ``topology.yaml`` (:func:`configured_topology`),
+    when present, reads and passes the launch's seat checks (``units.seats.topology_definitions``:
+    definitions, edits and the members they name, caps, sources, reach, grants and their coding
+    pipeline's vendors), so a run launched with no topology cannot start on a team that does not
+    launch. Raises naming the file."""
+    path = config_paths.topology_yaml()
+    if not path.is_file():
+        return
+    try:
+        _seat_definitions(launch_topology(path), None)
+    except Exception as exc:
+        raise RuntimeError(f"{path}: {exc}") from exc
+
+
 def launch_topology(topology: Any = None) -> Topology:
     """The run's topology (step 6a row S): ``topology`` as given (a ``Topology``, its serialized mapping,
-    or a YAML/JSON file's path), else the default (``schemas.topology.default_topology``), each seat whose
+    or a YAML/JSON file's path), else the configuration's (:func:`configured_topology`), each seat whose
     edits name no model given its definition's model role's first member, ``<role>/<member>``
     (``units.spawn.default_model``): every seat names the member it runs, read where the configuration is."""
     from auto_research.units.spawn import default_model
 
     if topology is None:
-        topology = default_topology()
+        topology = configured_topology()
     elif isinstance(topology, (str, Path)):
-        import yaml
-
-        topology = Topology.model_validate(yaml.safe_load(Path(topology).read_text(encoding="utf-8")))
+        topology = read_topology(topology)
     elif not isinstance(topology, Topology):
         topology = Topology.model_validate(topology)
     seats = tuple(seat if "model" in seat.edits else
@@ -508,21 +537,24 @@ async def check_seat_topology(
     resume: bool,
     monitor: Any,
     overseer: Mapping[str, Any] | None = None,
-) -> None:
+) -> dict[str, Any]:
     """The launch's topology checked before the preflight's paid checks (``run_research``): a resume
     whose seat files exist reads them against the run's seat record; else every seat as the launch
     checks it (``units.seats.topology_definitions``: definitions, edits, caps, sources, reach, grants)
     and the overseer's seat (``overseer``: its edits, when the run is launched with it). Nothing is
-    written. A refusal is recorded on the ledger (``unit.seat.refused``) and raised as
-    ``units.seats.SeatError``."""
+    written. Returns each seat's definition (instance -> ``UnitDefinition``, its edits applied), which
+    the preflight's checks read beside the templates (``units.definitions.launch_seats``). A refusal is
+    recorded on the ledger (``unit.seat.refused``) and raised as ``units.seats.SeatError``."""
     from auto_research.units.overseer import OVERSEER
     from auto_research.units.seats import read_seats, seats_dir
 
     try:
         if resume and seats_dir(run_id).is_dir():
-            read_seats(run_id, [*(seat.name for seat in topology.seats), *([OVERSEER] if overseer is not None else [])])
+            read = read_seats(run_id, [*(seat.name for seat in topology.seats),
+                                       *([OVERSEER] if overseer is not None else [])])
+            definitions = {name: seat.definition for name, seat in read.items()}
         else:
-            _seat_definitions(topology, overseer)
+            definitions = _seat_definitions(topology, overseer)
             # The root holding the human edge runs the router's turns (``ReviewerAgent.route_turn``): only a
             # seat whose definition's class has them may (review S1 1; refused here, before any paid check).
             from auto_research.units.seats import SeatError
@@ -538,6 +570,7 @@ async def check_seat_topology(
             await monitor.record("run", "unit.seat.refused", level=1, summary=f"Seats refused: {exc}",
                                  data={"error": str(exc)})
         raise
+    return definitions
 
 
 async def wire_seat_files(
@@ -613,7 +646,7 @@ def _resumed_pipelines(run_id: str, topology: Topology | None = None) -> list[st
     """The toolkits a resumed run's coding pipelines author into (row K8): every grant's
     ``author_tools`` in every seat file the run wrote (its starting seats and its spawned children),
     each read against the run's seat record; the starting templates' when the launch wrote no seat
-    files (the resume seeds them from ``topology``'s, default the default topology's). Raises ``SeatError``
+    files (the resume seeds them from ``topology``'s, default the configuration's). Raises ``SeatError``
     for a file that does not read: a changed file, or one written before row K6 (``grant.children``)."""
     import json
 
@@ -625,7 +658,7 @@ def _resumed_pipelines(run_id: str, topology: Topology | None = None) -> list[st
 
         definitions = [definition_of(seat.definition).model_copy(update={"grant": Grant.model_validate(
             seat.edits["grant"])}) if seat.edits.get("grant") else definition_of(seat.definition)
-            for seat in (topology or default_topology()).seats]
+            for seat in (topology or configured_topology()).seats]
     else:
         try:
             recorded = json.loads(record_path(run_id).read_text(encoding="utf-8"))
@@ -1176,7 +1209,8 @@ async def run_research(
     """Run ``request`` on ``topology`` and return the root's last report, the final state and the monitor.
 
     ``topology`` is the run's team (step 6a row S; ``schemas.topology.Topology``, its serialized mapping
-    or a YAML/JSON file's path; default the default topology): the starting seats, the human's spawns
+    or a YAML/JSON file's path; default the configuration's ``topology.yaml``, :func:`configured_topology`):
+    the starting seats, the human's spawns
     made before launch, each its definition with its edits and the brief the human wrote for it; one
     root, which holds the human edge. Each seat runs from its own file under ``runs/<run_id>/seats/``
     (:func:`wire_seat_files`); the topology is checked at launch before any model call
@@ -1199,8 +1233,9 @@ async def run_research(
     format, a finished run, or a ledger holding what only a started run writes but no ``run.start`` is
     refused before the launch (:class:`ResumeRefused`); a stopped run resumes; a ledger where nothing
     ran starts fresh. A resume runs on the request, topology and report formats its first
-    ``run.start`` recorded: give ``request=None`` and no topology (a value that differs is refused,
-    naming it). A stable ``run_id`` is required for resume to find its ledger.
+    ``run.start`` recorded: give ``request=None`` and no topology, or the same ones (a value that differs
+    is refused, naming it; a topology is compared by canonical hash as the launch reads it). A stable
+    ``run_id`` is required for resume to find its ledger.
 
     ``overseer`` launches the run with the overseer (``units.overseer``; off by default): a seat of its
     own that reviews every ``spawn`` before it goes; a mapping launches it with those edits to its seat
@@ -1250,7 +1285,13 @@ async def run_research(
         refusal = resume_refusal(rows, run_id)
         if refusal is None:
             launched = recorded_launch(rows)
-            refusal = launch_mismatch(launched, request=request, topology=topology,
+            given: Topology | None = None
+            if topology is not None:
+                try:
+                    given = launch_topology(topology)  # as the launch reads it (its members named)
+                except Exception as exc:  # noqa: BLE001 — a topology that does not read is the refusal
+                    refusal = f"the topology this resume gives does not read ({exc})"
+            refusal = refusal or launch_mismatch(launched, request=request, topology=given,
                                       report_formats=None if report_formats is None
                                       else _normalize_report_formats(report_formats, []))
             if launched is not None and refusal is None and launched.get("report_jobs") is not None:
@@ -1353,8 +1394,13 @@ async def run_research(
                                      data={"error": str(exc)})
             raise
         overseer_edits = (None if not overseer else dict(overseer) if isinstance(overseer, Mapping) else {})
-        await check_seat_topology(run_id, topology, resume=resume, monitor=run_monitor, overseer=overseer_edits)
-        await run_preflight(human_handler=human_handler, monitor=run_monitor)
+        seat_definitions = await check_seat_topology(run_id, topology, resume=resume, monitor=run_monitor,
+                                                     overseer=overseer_edits)
+        # The checks reading grants, toolkits and stores read each seat beside the templates (main's ruling).
+        from auto_research.units.definitions import launch_seats
+
+        with launch_seats(seat_definitions):
+            await run_preflight(human_handler=human_handler, monitor=run_monitor)
     except BaseException:
         await launch.end()
         # A failed launch closes the channel the ping opened (D1c): it is all that runs yet.

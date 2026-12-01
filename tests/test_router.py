@@ -6,6 +6,8 @@ ledger are production's."""
 from __future__ import annotations
 
 import asyncio
+import json
+from pathlib import Path
 
 import pytest
 
@@ -24,6 +26,8 @@ from auto_research.monitor.events import LEDGER_FORMAT, read_rows
 from auto_research.provenance import ReceiptStore
 from auto_research.schemas import HumanResponse, ResearchRequest
 from auto_research.schemas.review import ReviewerReport, ReviewerSection
+
+REPO = Path(__file__).resolve().parents[1]
 
 
 def _report(n: int) -> ReviewerReport:
@@ -156,15 +160,77 @@ def test_a_resume_refuses_another_format_a_finished_run_and_a_passed_topology():
     assert "finished" in resume_refusal([{"event": "run.finish"}], "r1")
     assert "no run.start" in resume_refusal([{"event": ROUTE_TURN}], "r1")
     assert resume_refusal([{"event": "run.start", "data": {"ledger_format": LEDGER_FORMAT}}], "r1") is None
-    assert "topology" in launch_mismatch({"request": {"question": "Q?"}}, topology=object())
+
+
+def test_a_resume_given_its_recorded_topology_proceeds_and_another_is_refused_naming_the_difference():
+    """Main's ruling S1-6: a topology identical to the recorded one (by canonical hash, as the launch reads
+    it) proceeds; another is refused, naming each difference."""
+    from auto_research.graph.router import topology_sha256
+    from auto_research.graph.runtime import launch_topology
+    from auto_research.schemas.topology import SeatSpec, default_topology
+
+    recorded = launch_topology(default_topology())
+    launched = {"request": {"question": "Q?"}, "topology": recorded.model_dump(mode="json")}
+    # The same team in another serialized order of its keys hashes the same, so it proceeds.
+    again = launch_topology(json.loads(json.dumps(recorded.model_dump(mode="json"), sort_keys=True)))
+    assert topology_sha256(again) == topology_sha256(launched["topology"])
+    assert launch_mismatch(launched, topology=again) is None
+    assert launch_mismatch(launched, topology=None) is None
+    seats = list(recorded.seats)
+    seats[1] = seats[1].model_copy(update={"brief": "Find the papers."})
+    seats[2] = seats[2].model_copy(update={"edits": {**seats[2].edits, "model": "analyst/gpt_5_6"}})
+    other = recorded.model_copy(update={"seats": (*seats, SeatSpec(name="extra", definition="analyst",
+                                                                  parent="reviewer"))})
+    said = launch_mismatch(launched, topology=other)
+    assert said is not None and said.startswith("the run was launched on another topology than this resume gives")
+    assert "seat librarian_io with other brief" in said and "seat analyst_lead with other edits.model" in said
+    assert "no seat extra (the given topology adds them)" in said
 
 
 @pytest.mark.parametrize("given", [None, "dict"])
 def test_the_launch_topology_names_every_seats_member(given):
+    """Main's ruling S2-8: no member is named in code. The configuration's ``topology.yaml`` names each
+    seat's member (the coordinator's ``analyst/claude_opus_5``); a topology naming none (the config-free
+    ``default_topology``) runs each seat on its definition's role's first member."""
     from auto_research.graph.runtime import launch_topology
     from auto_research.schemas.topology import default_topology
 
     topology = launch_topology(None if given is None else default_topology().model_dump(mode="json"))
     models = {seat.name: seat.edits["model"] for seat in topology.seats}
-    assert models["analyst_lead"] == "analyst/claude_opus_5"  # its edit, as the default topology names it
+    assert models["analyst_lead"] == ("analyst/claude_opus_5" if given is None else "analyst/claude_sonnet_5")
     assert all("/" in model for model in models.values())  # every seat names the member it runs
+
+
+def test_the_configured_topology_is_the_default_topology_with_each_seats_member_named():
+    """``config/topology.yaml`` and its ``.example`` hold the default team (``schemas.default_topology``)
+    with each seat's member named, and pass the preflight item that reads them."""
+    from auto_research.config_paths import repo_config_dir
+    from auto_research.graph.runtime import check_topology_file, read_topology
+    from auto_research.preflight import build_default_preflight
+    from auto_research.schemas.topology import default_topology
+
+    for name in ("topology.yaml", "topology.yaml.example"):
+        configured = read_topology(repo_config_dir() / name)
+        unnamed = configured.model_copy(update={"seats": tuple(
+            seat.model_copy(update={"edits": {k: v for k, v in seat.edits.items() if k != "model"}})
+            for seat in configured.seats)})
+        assert unnamed == default_topology(), name
+        assert all("/" in seat.edits["model"] for seat in configured.seats), name
+    assert "topology" in build_default_preflight().names()
+    check_topology_file()
+
+
+def test_the_topology_preflight_item_refuses_a_file_naming_an_unknown_member(tmp_path, monkeypatch):
+    from auto_research.config_paths import CONFIG_DIR_ENV
+    from auto_research.graph.runtime import check_topology_file
+    from tests.fixtures.toolkit import copy_repo_config
+
+    config = copy_repo_config(tmp_path / "config")
+    (config / "orchestration.yaml").write_bytes((REPO / "config" / "orchestration.yaml").read_bytes())
+    text = (REPO / "config" / "topology.yaml").read_text(encoding="utf-8")
+    (config / "topology.yaml").write_text(text.replace("analyst/claude_opus_5", "analyst/no_such_member"))
+    monkeypatch.setenv(CONFIG_DIR_ENV, str(config))
+    with pytest.raises(RuntimeError, match="no_such_member"):
+        check_topology_file()
+    (config / "topology.yaml").unlink()
+    check_topology_file()  # no file: the config-free default runs, nothing to check

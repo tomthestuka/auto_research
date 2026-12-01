@@ -1256,13 +1256,13 @@ def check_pdf_pager() -> None:
     (a member of its model role, or any member a spawn may choose, ``units.spawn.choosable_members``: a
     parent picks a child's model at spawn, row 6a M) and the jail finds no ``pdftoppm``."""
     from auto_research.models import load_registry
-    from auto_research.units.definitions import TOOL_SETS, load_definitions
+    from auto_research.units.definitions import TOOL_SETS, launch_definitions
     from auto_research.units.spawn import choosable_members
 
     registry = load_registry()
     chosen = any(member.runtime == ClaudeAgentRuntime.name for _name, member in choosable_members())
     readers = sorted(
-        definition.name for definition in load_definitions().values()
+        label for label, definition in launch_definitions().items()  # each template and each starting seat
         if PAPER_TOOL in {tool for name in definition.tool_sets for tool in TOOL_SETS.get(name, ())}
         and registry.problem(definition.model) is None
         and (chosen or any(handle.config.runtime == ClaudeAgentRuntime.name

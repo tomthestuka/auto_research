@@ -1,0 +1,35 @@
+# The run's default team (schemas.topology.Topology): a run launched with no topology runs these seats.
+schema_version: 1
+name: default
+seats:
+  - name: reviewer                 # the root: the human edge
+    definition: reviewer
+    human: true
+    edits:
+      model: reviewer/claude_fable_5
+  - name: librarian_io
+    definition: librarian_io
+    parent: reviewer
+    edits:
+      model: librarian_io/claude_sonnet_5
+  - name: analyst_lead             # the coordinating analyst: spawns the working analysts
+    definition: analyst
+    parent: reviewer
+    brief: >-
+      You coordinate the analysis. Cut the work your parent briefs you on into tasks, spawn analysts to run
+      them on the data, weigh their reports, re-brief them where the evidence is thin, and file the analysis
+      that answers the brief.
+    edits:
+      summary: "Coordinates the analysts: cuts the work into tasks, weighs their reports, and briefs new tools."
+      model: analyst/claude_opus_5
+      tool_sets: [read_file, list_dir, web, catalog]
+      execution: false
+      toolkits: []
+      grant: {spawn: [analyst], author_tools: [research_toolkit]}
+      reach:
+        read: [run, papers, toolkits]
+        write: []
+        stores: {db: reader}
+        network: true
+        environments: []
+caps: {max_agents: null, max_depth: null, max_briefs: null}   # null: orchestration.yaml's

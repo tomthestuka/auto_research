@@ -441,11 +441,49 @@ def recorded_launch(rows: Iterable[Mapping[str, Any]]) -> dict[str, Any] | None:
     return None
 
 
+def topology_sha256(topology: Any) -> str:
+    """The canonical hash of a topology (its serialized mapping, keys sorted), as a resume compares it."""
+    import hashlib
+    import json
+
+    data = topology.model_dump(mode="json") if hasattr(topology, "model_dump") else topology
+    return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def topology_difference(recorded: Mapping[str, Any], given: Any) -> str | None:
+    """How ``given`` (a ``Topology`` as the launch reads it) differs from the ``recorded`` one (its
+    ``run.start`` mapping), or ``None`` when their canonical hashes agree (main's ruling S1-6): the seats
+    one holds and the other lacks, each seat's differing fields (its edits by field), the caps, the name."""
+    data = given.model_dump(mode="json")
+    if topology_sha256(recorded) == topology_sha256(data):
+        return None
+    said: list[str] = []
+    if recorded.get("name") != data.get("name"):
+        said.append(f"name {recorded.get('name')!r} (given {data.get('name')!r})")
+    then = {seat.get("name"): seat for seat in recorded.get("seats") or ()}
+    now = {seat.get("name"): seat for seat in data.get("seats") or ()}
+    if lacking := [name for name in then if name not in now]:
+        said.append(f"seat(s) {', '.join(lacking)} (the given topology lacks them)")
+    if added := [name for name in now if name not in then]:
+        said.append(f"no seat {', '.join(added)} (the given topology adds them)")
+    for name in (n for n in then if n in now):
+        fields = sorted({*then[name], *now[name]} - {"edits"})
+        changed = [f for f in fields if then[name].get(f) != now[name].get(f)]
+        edits_then, edits_now = then[name].get("edits") or {}, now[name].get("edits") or {}
+        changed += [f"edits.{f}" for f in sorted({*edits_then, *edits_now}) if edits_then.get(f) != edits_now.get(f)]
+        if changed:
+            said.append(f"seat {name} with other {', '.join(changed)}")
+    if recorded.get("caps") != data.get("caps"):
+        said.append(f"caps {recorded.get('caps')} (given {data.get('caps')})")
+    return "; ".join(said) or "another serialized form"
+
+
 def launch_mismatch(launched: Mapping[str, Any] | None, *, request: Any = None, topology: Any = None,
                     report_formats: list[str] | None = None) -> str | None:
     """Why a resume's given values cannot run (each that differs from what the run's launch recorded,
-    ``launched``), or ``None``. A value not given (``None``) is the recorded one; a resume takes no
-    topology (it runs the seats its launch wrote)."""
+    ``launched``), or ``None``. A value not given (``None``) is the recorded one; a ``topology`` (a
+    ``Topology`` as the launch reads it, ``graph.runtime.launch_topology``) identical to the recorded one
+    by canonical hash proceeds, another is refused naming the difference (main's ruling S1-6)."""
     if launched is None:
         return None
     from auto_research.schemas import ResearchRequest
@@ -455,8 +493,10 @@ def launch_mismatch(launched: Mapping[str, Any] | None, *, request: Any = None, 
         recorded = ResearchRequest.model_validate(launched["request"])
         if ResearchRequest.model_validate(request) != recorded:
             said.append(f"its request ({recorded.question!r}; this resume gives {request.question!r})")
-    if topology is not None:
-        said.append("its topology (a resume runs the seats its launch wrote, and takes none)")
+    if topology is not None and "topology" in launched:
+        difference = topology_difference(launched["topology"], topology)
+        if difference is not None:
+            said.append(f"another topology than this resume gives: the recorded one has {difference}")
     if report_formats is not None and "report_formats" in launched and launched["report_formats"] != report_formats:
         said.append(f"report formats {launched['report_formats']} (this resume gives {report_formats})")
     if not said:
@@ -467,5 +507,5 @@ def launch_mismatch(launched: Mapping[str, Any] | None, *, request: Any = None, 
 __all__ = [
     "END_REPLY", "FORMAT_CHANGES", "RAN_PREFIXES", "ROUTE_END", "ROUTE_EVENTS", "ROUTE_TURN", "RouteResult",
     "RouteState", "Router", "launch_mismatch", "recorded_launch", "report_message", "resume_refusal",
-    "route_key", "route_replay", "version_dir",
+    "route_key", "route_replay", "topology_difference", "topology_sha256", "version_dir",
 ]
