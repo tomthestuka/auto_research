@@ -525,7 +525,18 @@ def test_a_review_the_run_stopped_in_is_reissued_at_the_resume_and_performs_noth
     vendors = {"openai": child_net, "google": overseer_net}
     monkeypatch.setattr(registry, "provider_for", lambda vendor: vendors.get(vendor) or drivers._Unscripted(vendor))
     seen: list[str] = []
-    reviewer_net.load(_reviewer_files(seen))
+    write, end = _reviewer_files(seen)
+
+    async def after_the_review(sent):
+        # The root's model answers once the re-issued review recorded its verdict: a root filing first
+        # ends the run, whose teardown cancels a review still in flight.
+        for _ in range(1200):
+            if any(r["event"] == "overseer.review" for r in _ledger(tmp_path)[len(first):]):
+                break
+            await asyncio.sleep(0.05)
+        return write(sent)
+
+    reviewer_net.load([after_the_review, end])
     overseer_net.load(_verdict(APPROVE))
     result = _run(_launch(reviewer_net, run_id, tmp_path, human=_Connector(), resume=True))
 

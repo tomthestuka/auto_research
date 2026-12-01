@@ -130,7 +130,12 @@ def test_the_lead_reads_another_holders_notice_in_the_conversation_its_cycle_sha
     expected = (f"{run.unit('worker')} has proposed addition of the toolkit: {NEW_TOOL}, of which "
                 f"{NEW_TOOL} were added and available now.")
     assert own == []  # the holder is told nothing of its own chain
-    assert lead.filed and lead.sent[0].messages[-1].content.endswith("\n\n" + expected)
+    # The opening message of its turn ends with the notice; the worker's report, delivered to its inbox
+    # when the worker filed (a child of the lead), follows it as a message of its own.
+    opening = [m.content for m in lead.sent[0].messages
+               if m.role == "user" and not str(m.content).startswith("[Report from ")][-1]
+    assert lead.filed and opening.endswith("\n\n" + expected), opening[-400:]
+    assert lead.sent[0].messages[-1].content.startswith(f"[Report from {run.unit('worker')}]")
     # The lead's start marks told exactly the notice its first request carries (LV6).
     (notice,) = [e for e in landed.events if e["event"] == "pipeline.chain.notice"]
     (started,) = [e["data"] for e in lead.events if e["event"] == "unit.turn.start"]

@@ -835,7 +835,7 @@ class _ScriptedModel:
         from types import SimpleNamespace
 
         self.config = SimpleNamespace(model="scripted")
-        self._steps, self._cite, self._product, self._turn = list(steps), cite, "", 0
+        self._steps, self._cite, self._product, self._turn, self._wrote = list(steps), cite, "", 0, False
 
     async def call(self, messages, *, tools=None, **_kwargs):
         from auto_research.models import ModelResponse, ToolCall
@@ -850,7 +850,8 @@ class _ScriptedModel:
             return ModelResponse(content="", stop="tool_use", tool_calls=calls)
         first = re.search(r"\[receipt ([\w.-]+:r\d+)", transcript).group(1)
         cited = f" {{{{{first}}}}}" if self._cite else ""
-        if "write_report" not in transcript:
+        if not self._wrote:  # its own state: the prompt and the task name write_report too
+            self._wrote = True
             return ModelResponse(content="", stop="tool_use", tool_calls=[ToolCall(
                 id=f"c{self._turn}", name="write_report", arguments={"content": (
                     "# summary\nThe ratios are tabulated.\n"

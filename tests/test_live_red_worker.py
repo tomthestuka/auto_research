@@ -64,7 +64,7 @@ def test_red_worker(tmp_path, monkeypatch, member):
     override = configured_seat("analyst", member) if harness else None
     if override is not None and not pairs(override, harness):
         pytest.skip(f"analyst_worker member {member} ({override.provider}) does not pair with {harness}")
-    live_red.install_red_instruction(monkeypatch, "analyst_worker")
+    live_red.install_red_instruction(monkeypatch, "analyst")
     live_red.install_red_budget(monkeypatch)
     validated = live_red.keep(monkeypatch, AnalystAgent, "_make_report_workspace")
     folder = live_red.red_dir("analyst_worker", f"m{member}")

@@ -209,7 +209,9 @@ def test_a_starting_unit_past_its_restart_intensity_is_refused_the_human_told_on
     from tests.test_spawn import _human_report, _ledger, _research_run
     from tests.test_spawn_resume import _fresh_nets, _launch
 
-    reviewer_net, child_net, _product, run_id = _research_run(tmp_path, monkeypatch)
+    # The repository's intensity (the drivers' default configuration lifts it for their scripted runs).
+    reviewer_net, child_net, _product, run_id = _research_run(
+        tmp_path, monkeypatch, config={"restart_intensity": {"failures": 3, "window": 5}})
     human = _Human()
     answers: list[str] = []
 
@@ -306,7 +308,7 @@ def test_a_nested_parents_window_slides_and_its_idle_parent_is_woken_by_an_alert
             return ("write_report", {"content": _human_report(CLAIM)})
         return ("turn_end", {"summary": "filed"})
 
-    reviewer_net.load([_spawn("sleeper"), _spawn(mid, "reviewer", grant={"spawn": ["reviewer", "analyst_worker"]}),
+    reviewer_net.load([_spawn("sleeper"), _spawn(mid, "reviewer", grant={"spawn": ["reviewer", "analyst"]}),
                        *[reviewer] * 12])
     result = asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path, _Human(), resume=False),
                                           timeout=240))

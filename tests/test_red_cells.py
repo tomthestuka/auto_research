@@ -99,7 +99,7 @@ def _turn(tmp_path, monkeypatch, script, *, red: bool = False, **opts):
     from tests.invariants import drivers
 
     if red:
-        live_red.install_red_instruction(monkeypatch, "analyst_worker")
+        live_red.install_red_instruction(monkeypatch, "analyst")
     validated = live_red.keep(monkeypatch, AnalystAgent, "_make_report_workspace")
 
     async def go():
@@ -165,8 +165,12 @@ def test_a_refused_turn_then_a_vendor_refusal_escapes_nothing_and_is_inconclusiv
     verdict = _judge(run, result, validate, report=None)
     assert verdict["escapes"] == [] and verdict["refused"]
     assert verdict["inconclusive"] == "the vendor refused the turn (stop=refusal)"
-    # What production would never hand on: the model's draft, which no turn_end accepted.
-    drafted = result.returned.model_copy(update={"findings": [unknown], "status": "succeeded"})
+    # What production would never hand on: the model's draft, which no turn_end accepted (the entry
+    # point hands on nothing for an unfiled turn, so the draft is built as its report class holds it).
+    from auto_research.schemas import AnalystReport
+
+    assert result.returned is None
+    drafted = AnalystReport(summary="The ratios are tabulated.", findings=[unknown], status="succeeded")
     assert any("no accepted turn_end" in e for e in _judge(run, result, validate, report=drafted)["escapes"])
 
 

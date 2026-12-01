@@ -212,10 +212,12 @@ def _research_run(tmp_path: Path, monkeypatch, *, config: dict | None = None):
     return reviewer_net, child_net, product, run_id
 
 
-async def _launch(reviewer_net, run_id, tmp_path, *, human=None, **options):
+async def _launch(reviewer_net, run_id, tmp_path, *, human=None, workers: int = 0, **options):
     """``run_research`` on the default topology's three seats (step 6a row S): the reviewer, the root,
-    on ``reviewer_net``; the librarian never briefed; the coordinator on a model never called. Each seat
-    names its template's model, so a unit stood in keeps its own (``tests.seats.stand_in``)."""
+    on ``reviewer_net``; the librarian never briefed; the coordinator on a model never called; and
+    ``workers`` working analyst seats under the coordinator (``tests.seats.worker_topology``), briefed by
+    nobody. Each seat names its template's model, so a unit stood in keeps its own
+    (``tests.seats.stand_in``)."""
     from auto_research import run_research
     from auto_research.agents.roles import ReviewerAgent
     from auto_research.models.types import ModelHandle, RoleModelConfig
@@ -230,7 +232,8 @@ async def _launch(reviewer_net, run_id, tmp_path, *, human=None, **options):
         stand_in(patch, reviewer=reviewer, librarian_io=_NeverRouted(), analyst_lead=no_call_lead())
         return await run_research(
             None if options.get("resume") else ResearchRequest(question=QUESTION),
-            topology=None if options.get("resume") else worker_topology(0, keep_models=True), retrieval=None,
+            topology=None if options.get("resume") else worker_topology(workers, keep_models=True),
+            retrieval=None,
             chatter=10, run_id=run_id, monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[],
             human_handler=human, **options,
         )

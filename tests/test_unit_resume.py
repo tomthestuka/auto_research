@@ -224,13 +224,14 @@ def test_a_second_caller_of_a_running_key_awaits_the_same_turn(tmp_path):
 def test_a_call_without_a_key_runs_as_before_and_records_its_turn(tmp_path):
     async def scenario() -> None:
         async with open_run(tmp_path) as run:
-            turn = await run.turn("worker", run.file_script("worker"))
-            assert turn.filed
+            worker, model = run.seats["worker"], run._model("worker")
+            model.load(run.file_script("worker"))
+            await worker.run_brief(_task(), sender="analyst_lead")
             rows = _rows(run.ledger)
-            name = run.unit("worker")
+            name = worker.agent_key
             [start], [end], [result] = (_of(rows, name, e) for e in
                                         ("unit.turn.start", "unit.turn.end", "unit.turn.result"))
-            assert start["data"]["key"] is None and start["data"]["action"] == "analyze"
+            assert start["data"]["key"] is None and start["data"]["action"] == "brief"
             assert end["data"]["turn"] == start["data"]["turn"] == result["data"]["turn"]
             assert (end["data"]["outcome"], result["data"]["outcome"]) == ("filed", "filed")
             # Every unit line names its turn's id in its history: start before the history's own.

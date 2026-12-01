@@ -692,7 +692,7 @@ def test_a_compaction_due_on_the_rebuilt_context_runs_before_the_first_request_a
             model.load(_batch_script(run))
             await worker.run_brief(_task(), sender="analyst_lead", key="k")
             worker, turn, cut, index = _killed_mid_batch(run, tmp_path, factory)
-            _window(worker, tokens=20_000, max_tokens=1_000)  # forced line 20k - 1k - 13k = 6k; C5 ~19.3k fits (rows RC2, RC5, 6a N: the ask and rebrief tools, longer prompts)
+            _window(worker, tokens=24_000, max_tokens=1_000)  # forced line 24k - 1k - 13k = 10k; C5 ~20.5k fits (6a S: one analyst prompt with its coordination section)
             _, _, end = report_tools("worker")
             model.load([ModelResponse(stop="end_turn", parsed=_sections()), (end, {"summary": "filed"})])
             await worker.run_brief(_task(), sender="analyst_lead", key="k")

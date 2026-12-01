@@ -126,8 +126,9 @@ def test_a_stopped_run_resumes_its_filed_and_its_mid_turn_child(tmp_path, monkey
     from tests.test_spawn import _DoneConnector as _Connector  # takes the run's commands, answers the report "done"
     from tests.test_spawn import _human_report, _ledger, _research_run
 
-    # Starting units counted: the reviewer and the lead (the librarian here is no unit); A and B make 4.
-    reviewer_net, child_net, _product, run_id = _research_run(tmp_path, monkeypatch, config={"max_agents": 5})
+    # Starting units counted: the topology's three seats (a seat counts whatever stands in it); A and B
+    # make 5, gamma the sixth, delta refused.
+    reviewer_net, child_net, _product, run_id = _research_run(tmp_path, monkeypatch, config={"max_agents": 6})
     alpha, beta = "alpha", "beta"
     human = _Connector()
 
@@ -203,7 +204,7 @@ def test_a_stopped_run_resumes_its_filed_and_its_mid_turn_child(tmp_path, monkey
     puts = [r["data"]["msg_id"] for r in rows if r["event"] == "inbox.put"]
     assert puts.count(f"report/{beta}/brief/1") == 1
     assert shown[0].count(f"[Report from {beta}]") == 1
-    # The count held every earlier instance: the fifth was started, the sixth refused.
+    # The count held every earlier instance: the sixth was started, the seventh refused.
     refused = [r["data"] for r in later if r["event"] == "spawn.refused"]
     assert [d["rule"] for d in refused] == ["max_agents"], refused
     gamma = [r["data"] for r in later if r["event"] == "spawn.task" and r["data"]["parent"] == "reviewer"]
