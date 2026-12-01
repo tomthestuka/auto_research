@@ -79,12 +79,16 @@ def _normalize_request(request: ResearchRequest | str) -> ResearchRequest:
     return ResearchRequest(question=request) if isinstance(request, str) else request
 
 
-def resolve_run_id(request: ResearchRequest | str, run_id: str = "auto") -> str:
-    """``'auto'`` → ``sha256`` of the normalized request (deterministic, so re-running the
-    same call reconnects); any other string → a path-safe named run (validated — it becomes
-    a directory name)."""
+def resolve_run_id(request: ResearchRequest | str, run_id: str = "auto", *, topology: Any = None) -> str:
+    """``'auto'`` → ``sha256`` of the normalized request and the run's topology as the launch reads it
+    (its canonical hash, ``graph.router.topology_sha256``; ``None``: the configuration's), so re-running
+    the same call reconnects and another team starts its own run (main's ruling S1-8); any other string
+    → a path-safe named run (validated — it becomes a directory name)."""
     if run_id == "auto":
-        key = _normalize_request(request).model_dump_json()
+        from auto_research.graph.router import topology_sha256
+        from auto_research.graph.runtime import launch_topology
+
+        key = _normalize_request(request).model_dump_json() + "\n" + topology_sha256(launch_topology(topology))
         return hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]
     if not _RUN_ID_RE.fullmatch(run_id):
         raise ValueError(f"run_id must be 'auto' or path-safe [A-Za-z0-9_-]+, got {run_id!r}")
@@ -393,7 +397,7 @@ async def run_research_nohup(
         raise ValueError("overwrite=True and resume=True are mutually exclusive: overwrite "
                          "wipes the run dir (and its ledger), leaving nothing to resume.")
     formats = [report_formats] if isinstance(report_formats, str) else report_formats
-    rid = resolve_run_id(request, run_id)
+    rid = resolve_run_id(request, run_id, topology=topology)
     rdir = run_dir(rid)
 
     if overwrite:

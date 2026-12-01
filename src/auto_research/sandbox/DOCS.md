@@ -2373,8 +2373,9 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
     the three vendor rules of CLAUDE.md §9.7 Kind B, coder first in member order),
     `review.select_pipeline_pair(holder_provider, *, coder=None, colead=None, holder=) -> PipelinePair`
     (the first pair the named members allow; refused naming the broken rule and every passing pair, or
-    a member outside its role), `review.holder_provider(definition, index=0) -> str` (the provider a
-    seat of the definition runs on: member `index` of its model role) — row K6.
+    a member outside its role), `review.holder_provider(definition) -> str` (the provider a unit of
+    the definition runs on: the member its `model` names, else its role's first; no index rule, step 6a
+    row S) — row K6.
   - `review.make_review_hook(..., colead_member=None)` routes to that named co-lead member (still
     asserted decorrelated from the author); `merge_flow.build_authoring_session(..., colead_member=None)`
     passes it (a holder's chosen layout).
@@ -2387,7 +2388,11 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
     member) and by a spawn's model check (row 6a M).
   - `review.check_author_reviewer_decorrelation()` — launch-time preflight assertion (no LLM)
     that the `coder` author and `analyst_colead` reviewer are provider-decorrelated; raises
-    via `select_decorrelated_member`. Registered in `auto_research.preflight`.
+    via `select_decorrelated_member`; and that every definition holding `author_tools`, each template
+    and each starting seat of the launch with its edits (`units.definitions.launch_definitions`; the
+    default topology's coordinator holds its grant as a seat edit), has a pair passing the three vendor
+    rules against its member. Registered in `auto_research.preflight`. `coder.harness.check_unit_runtimes()`
+    (no argument) reads the same set.
 
 ## Changelog
 Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history. Every ruling below is still in force unless it
@@ -2587,3 +2592,4 @@ says otherwise.
   load (it had read them as none, so a granting template went unchecked; main's ruling).
 - 2026-11-30 — Row 6a M: `member_runtime_problem` extracted from `check_unit_runtimes`; both and `pipeline_runtime_problem` resolve `<role>/<member>`.
 - 2026-12-01 — Step 6a row S: docs name the one analyst and the holder (no debate, no consensus package); behaviour unchanged.
+- 2026-12-01 — Step 6a row S (main's ruling): `check_author_reviewer_decorrelation` and `check_unit_runtimes` run over the launch's seats beside the templates (`launch_definitions`), so the coordinator's grant (a seat edit) is checked; `holder_provider` loses its `index` (the member-by-index rule).

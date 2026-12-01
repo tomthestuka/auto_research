@@ -258,3 +258,16 @@ def test_a_version_published_before_a_kill_is_read_back_whole_and_an_ended_lone_
     lone, monitor = _router(tmp_path, monkeypatch, _Lone(), human=False)
     ended = asyncio.run(lone.run(RouteState(n=0, started=True, ended="filed")))
     assert ended.reason == "filed" and _events(monitor) == []
+
+
+def test_a_human_channel_for_a_root_without_the_human_edge_is_refused():
+    """Main's ruling S1-R1: a run given a human channel whose root holds no human edge would never reach
+    that human; the launch refuses it before anything is written."""
+    from auto_research.graph.runtime import check_seat_topology, launch_topology
+    from auto_research.schemas.topology import SeatSpec, Topology
+    from auto_research.units.seats import SeatError
+
+    lone = launch_topology(Topology(name="lone", seats=(SeatSpec(name="reviewer", definition="reviewer"),)))
+    with pytest.raises(SeatError, match="the root holds no human edge"):
+        asyncio.run(check_seat_topology("r1", lone, resume=False, monitor=None, human_attended=True))
+    asyncio.run(check_seat_topology("r1", lone, resume=False, monitor=None, human_attended=False))

@@ -11,8 +11,10 @@ root's turns and the human edge (`router.py`), unit instance identity on the led
 **No unit routes by turns** (step 6a row S; user rulings 2026-11-30). The run's team is a topology
 (`schemas.topology.Topology`): its starting seats are the human's spawns made before the launch, each
 its definition, its seat edits and an optional brief; one root holds the human edge. The default
-topology (`schemas.topology.default_topology`, built where config is read: `launch_topology` names
-each seat's member) is the reviewer at the root, the librarian and the coordinating analyst
+topology is the configuration's `config/topology.yaml` (`configured_topology`; main's ruling S2-8: no
+member is named in code), which names each seat's member; a configuration without the file runs the
+config-free `schemas.topology.default_topology` (each seat on its definition's role's first member,
+`launch_topology`). Either is the reviewer at the root, the librarian and the coordinating analyst
 `analyst_lead` under it, the coordinator briefed to coordinate (`COORDINATOR_BRIEF`) and edited to hold
 the catalog and the coding pipeline (`COORDINATOR_EDITS`). Every other edge is inside a unit's own turn:
 `spawn`, `rebrief`, `wait_for_reply`, `ask`, `message` (`units.spawn`, `guard.channel`). A non-root
@@ -64,8 +66,10 @@ nothing re-spawns recursively.
   monitor_jsonl=None, report_formats=None, human_handler=None, human_channel=None, run_id=None,
   resume=False, install_signal_handlers=False, overseer=False) -> ResearchRun` — the monitored
   entry. `topology`: a `Topology`, its serialized mapping, or a YAML/JSON file's path (default the
-  default topology), filled by `launch_topology`; checked at launch before any model call
-  (`check_seat_topology`, recorded `unit.seat.refused`), recorded on `run.start` (`topology`,
+  configuration's, `configured_topology`), filled by `launch_topology`; checked at launch before any
+  model call (`check_seat_topology`, recorded `unit.seat.refused`), its seats held for the preflight
+  (`units.definitions.launch_seats`: the checks reading grants, toolkits and stores read each seat with
+  its edits beside the templates), recorded on `run.start` (`topology`,
   `request`, `report_formats`, `report_jobs`, `ledger_format`). Resolves the human channel
   (`hitl.resolve_handler`), builds the `RunMonitor` before the preflight (each check lands as
   `preflight.<name>`), installs the run's cost meter, binds the toolkit contract, the stores and the
@@ -90,7 +94,9 @@ nothing re-spawns recursively.
   still runs, another `ledger_format` (`router.resume_refusal`, naming what changed:
   `router.FORMAT_CHANGES`), a finished run, a ledger holding what only a started run writes
   (`router.RAN_PREFIXES`) but no `run.start`, a request, topology or report formats that differ from
-  the recorded launch (`router.launch_mismatch`), recorded report jobs this runtime cannot bind, a
+  the recorded launch (`router.launch_mismatch`; a given topology is read as the launch reads it and
+  compared by canonical hash: identical proceeds, another is refused naming each difference,
+  `router.topology_difference`; main's ruling S1-6), recorded report jobs this runtime cannot bind, a
   changed toolkit CI file, a toolkit the receipts recorded that the contract no longer declares, a
   dirty checkout a seat authors into or a git lock file (`_pipeline_refusal`). Then: the launch; the
   seats wired dormant from their recorded files; `_restore_run` (the spawn registry, every instance's
@@ -106,8 +112,12 @@ nothing re-spawns recursively.
   under `--resume` (its argv names no request, topology or format); `RunDied` when it died without a
   result. Liveness is process existence (`backend.pid`, PID-reuse-safe), never log freshness.
 - `Router(*, root, request, human, brief, human_handler, monitor, receipts, run_id, formats)` —
-  `await run(state=None) -> RouteResult` (`.verdict`, `.verdicts`, `.reason`, `.human_rounds`,
-  `.state()`); `await turn(state)` runs one root turn.
+  `await run(state=None) -> RouteResult` (`.verdict`, `.verdicts`, `.reason`, `.human_rounds`: the
+  reports sent to the human, none when unattended or without the human edge; `.state()`); `await
+  turn(state)` runs one root turn. A version the ledger shows published is read back whole (its
+  research report from its JSONL); a root without the human edge whose route ended records no second
+  `route.end`, and a resume of an ended route starts no seat (`_start_resumed` skipped); the root's
+  `self:` citations publish under its own source.
 - Monitor events written here: `run.start`, `run.resume`, `run.resume.refused`, `route.turn`,
   `route.end`, `run.report`, `run.human.*`, `run.finish`, `run.error`, `run.interrupted`,
   `run.interrupt.step*`, `run.teardown.*`, `run.summary`, `run.metrics`, `unit.spawn`/`unit.end` for
@@ -129,13 +139,20 @@ nothing re-spawns recursively.
 - `router.py`: `ROUTE_TURN`/`ROUTE_END`/`ROUTE_EVENTS` (`route.turn`/`route.end`), `RUN_START`,
   `RUN_FINISH`, `RAN_PREFIXES`, `END_REPLY = "done"`, `HUMAN_SENT`, `HUMAN_REPLY`, `HUMAN_ENDS`;
   `route_key(n)` (`route@<n>`); `RouteState` (`n`, `started`, `reply`, `files`, `replies`,
-  `published`, `ended`) and `route_replay(rows) -> RouteState`; `RouteResult`; `Router`;
+  `published`, `ended`, `sent`, `human_end`) and `route_replay(rows) -> RouteState`; `RouteResult`; `Router`;
   `version_dir(run_id, k)` (`report/v<k>/` with `figures/`); `report_message(report, *, attached)`;
   `FORMAT_CHANGES`; `resume_refusal(rows, run_id)`; `recorded_launch(rows)`;
-  `launch_mismatch(launched, *, request, topology, report_formats)`.
-- `launch_topology(topology=None) -> Topology` — the run's topology, each seat naming the member it
-  runs (`units.spawn.default_model`) unless its edits name one.
-- `async check_seat_topology(run_id, topology, *, resume, monitor, overseer=None)` — the topology
+  `launch_mismatch(launched, *, request, topology, report_formats)`; `topology_sha256(topology)` (the
+  canonical hash: the serialized mapping, keys sorted); `topology_difference(recorded, given) -> str |
+  None`.
+- `launch_topology(topology=None) -> Topology` — the run's topology (default `configured_topology()`),
+  each seat naming the member it runs (`units.spawn.default_model`) unless its edits name one.
+- `configured_topology() -> Topology` — `config/topology.yaml` (`config_paths.topology_yaml`) when the
+  configuration holds it, else `schemas.topology.default_topology()`; `read_topology(path)`.
+- `check_topology_file()` — preflight `topology`: the configuration's `topology.yaml`, when present,
+  passes the launch's seat checks (`_seat_definitions`), refused naming the file.
+- `async check_seat_topology(run_id, topology, *, resume, monitor, overseer=None) -> {instance:
+  UnitDefinition}` — the topology
   checked against the templates and the run's configuration (`units.seats.topology_definitions`:
   definitions, fields, report kinds, toolkits, reach, grants, caps, receipt sources, runtime pairing,
   pipeline vendors) before any file is written; refused as `SeatError`, recorded `unit.seat.refused`.
@@ -275,3 +292,12 @@ Compacted 2026-11-21 (D1); detail in git history.
   human's spawns, each with an optional brief; `launch_topology`); `max_briefs` replaces `max_iterations` and
   `debate_max_rounds`; `LEDGER_FORMAT` 6 (`route.*` lines; the topology on `run.start`); `--topology` replaces
   `--max-iterations` in the CLI and the detached launcher.
+- 2026-12-01 — Step 6a row S (rulings S2-8, S1-6, the grant checks; review S1 2-5, 9, 10): the default team
+  is `config/topology.yaml` (`configured_topology`, `read_topology`, preflight `check_topology_file`), no
+  member named in code; a resume given its recorded topology (canonical hash) proceeds, another is refused
+  naming the difference (`router.topology_sha256`, `topology_difference`); `check_seat_topology` returns the
+  seats' definitions, held for the preflight (`units.definitions.launch_seats`); the detached reconnect
+  reads the verdict as the recorded root's report kind and takes a `Topology` object (written beside the
+  run's records); a resume of an ended route starts no seat; `human_rounds` counts reports sent; the root
+  publishes under its own source; a published version read back returns its research report.
+- 2026-12-01 — Step 6a row S (main's rulings S1-7, S1-8, S1-R1): `run.start` records `human_attended` and `human_channel` (the handler's class), and a resume attended otherwise is refused naming the channel (`_attendance_refusal`); the detached auto `run_id` hashes the request and the topology's canonical hash (`resolve_run_id(topology=)`); `check_seat_topology(human_attended=)` refuses a human channel for a root without the human edge.

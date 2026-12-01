@@ -10,7 +10,7 @@ A `__main__.py` delegates to `cli.main`. The CLI parses args and calls
 keys, author↔reviewer decorrelation, and the human-channel ping), writes the full monitor
 JSONL plus a
 grouped Markdown report, streams compact monitor progress lines to stderr during
-the run, and prints the final `ReviewVerdict`.
+the run, and prints the root's last report (its title and rationale, or its summary).
 
 ## Interfaces / Contracts
 - Command: `python -m auto_research "your question here"`.
@@ -74,3 +74,4 @@ the run, and prints the final `ReviewVerdict`.
 - 2026-11-30 — `--overseer`: launch the run with the overseer (`run_research(overseer=True)`).
 - 2026-11-30 — `--overseer` help: the overseer reviews each spawn (an ask is not reviewed).
 - 2026-12-01 — Step 6a row S: `--topology FILE` (a YAML/JSON topology) replaces `--max-iterations`; a resume names neither.
+- 2026-12-01 — Docs: the CLI prints the root's last report (review S1 10); a run launched with no `--topology` runs `config/topology.yaml`.

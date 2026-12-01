@@ -332,3 +332,14 @@ def test_stream_relays_events_during_run(rundir):
     assert run.verdict.accepted
     out = buf.getvalue()
     assert "lvl3_event" in out and "lvl8_event" not in out   # streamed live, chatter-filtered
+
+
+def test_the_auto_run_id_keys_on_the_request_and_the_topology():
+    """Main's ruling S1-8: the same question on another team starts its own run (the topology's canonical
+    hash is in the key, as the launch reads it); the same call reconnects."""
+    from auto_research.schemas.topology import reviewer_only
+
+    configured = resolve_run_id("q")
+    assert configured == resolve_run_id("q", topology=None)
+    assert resolve_run_id("q", topology=reviewer_only()) == resolve_run_id("q", topology=reviewer_only())
+    assert resolve_run_id("q", topology=reviewer_only()) != configured

@@ -766,6 +766,10 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
     (`provenance.bindings.render_values`: each cited value in its box, `⟦evidence 2.72 h#/k⟧`, a typed
     number as text, a written `⟦`/`⟧` as a bracket); a child's delivered report the same way.
   - `last_tool_results` → `list[ToolResult]` — populated by the latest ReAct loop.
+  - `_restore_received(rows)` (an `AnalystAgent` override): after the unit's own, every child report
+    delivered to it (`inbox.put` kind `report` with `figures`) folded into the catalog again in put
+    order, append-only and deduped, so a label a delivered text names resolves after a resume
+    (review S2 4).
   - `receive_child_report(child, report) -> list[str]` — a child's placed figures folded into its
     catalog slot (append-only, deduped by file and hash), returned as `[<child>:k] caption` labels.
   - `drive_authoring(...)` (one standalone authoring attempt, `author_bench`'s instrument); a coder's
@@ -1239,3 +1243,5 @@ Rulings in force (detail in the body where it states current behaviour):
 - 2026-11-30 — Row 6a M (main's ruling): `sent_media` removed again; no member is refused for the media it takes (the sanitiser withholds it, user ruling 2026-11-04).
 - 2026-12-01 — Docs drift fixed against code: the lead's report is used only after an accepted `turn_end`.
 - 2026-12-01 — Step 6a row S: one `AnalystAgent` (worker and lead merged; `analyst.md`, one `analyst_report` class, `analyst_rules`), every turn from a minted brief (`run_brief`); the reviewer's `route_turn` (the router's, keyed `route@<n>`; `admitted_receipts` a property) replaces `review`; `LibrarianIOAgent.research`, `LeadCycle`, `LeadCycleOutcome`, `lead_turn_problems`, `reviewer_admitted_receipts`, the `what_to_probe`/`follow_up` briefs and `assign_to` removed; `receive_child_report`; a holder's chain lines kept per turn for every holder (`Unit._close_holder_turn`, "Your briefs of earlier turns"); R7 moved onto the delivery path (`Unit.attach_figures`, main's ruling (b)); `_task_figures` removed.
+- 2026-12-01 — Step 6a row S: `analyst_rules` refuses a `failed` report with an empty summary with `EMPTY_FAILED_SUMMARY` (what was attempted, what blocked it; main's ruling S2-11); `AnalystAgent._restore_received` folds delivered child figures back (review S2 4).
+- 2026-12-01 — Step 6a row S (main's ruling S1-R2): `ReviewerAgent.route_turn` renders its accepted report again when the turn was answered from its end record (a kill between its end and result lines, `render.attempts` 0), so the published version keeps its tex/pdf/html files.

@@ -422,8 +422,9 @@ carried by **reference** (`FigureRef`), never embedded
 - `default_topology()` — the default starting team (step 6a row S): `reviewer` (root, human) →
   `librarian_io`, and `analyst_lead` (definition `analyst`, brief `COORDINATOR_BRIEF`, edits
   `COORDINATOR_EDITS`: read tools and the catalog, no execution, `grant {spawn: [analyst], author_tools:
-  [research_toolkit]}`, the `db` reader store, model `analyst/claude_opus_5`); its working analysts are
+  [research_toolkit]}`, the `db` reader store; no model, main's ruling S2-8); its working analysts are
   its own spawns. Config-free: the launch names each seat's member where the configuration is read
+  (`config/topology.yaml` names each; without it, each seat's definition's role's first member)
   (`graph.runtime.launch_topology`). A root without the human edge is valid (main's ruling).
   `reviewer_only()` — the reviewer alone.
 - `instance_name(raw) -> str | None` — `raw` made an instance's name (stripped, lowercased, each run of
@@ -523,3 +524,4 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   here, template and configuration checks in `units.seats.topology_definitions`; no grant subset
   between starting seats (the human's spawns).
 - 2026-12-01 — Step 6a row S: one `AnalystReport` (no `rework`/`rationale`, status succeeded|failed); `ProbeBrief`, `FollowUpBrief`, `Assignee` and `ReviewerReport.assign_to` removed; `COORDINATOR_BRIEF`/`COORDINATOR_EDITS` and the default topology's coordinating seat; `ToolCallRequest.requested_by` defaults to `analyst`.
+- 2026-12-01 — Step 6a row S (main's ruling S2-8): `COORDINATOR_EDITS` names no model; `config/topology.yaml` names each seat's member. `AnalystReport.status`: a failed report says what was attempted and what blocked it (ruling S2-11).

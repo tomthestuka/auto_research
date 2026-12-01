@@ -130,7 +130,8 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   named by a job),
   `units.definitions.check_unit_definitions` (`unit_definitions`: every `units/<name>.yaml` loads and
   each graph role has a definition, so a bad one fails at launch rather than at a seat's first turn),
-  `toolkit_contract.check_toolkit_grants` (`toolkit_grants`, after it: every declared toolkit is a
+  `graph.runtime.check_topology_file` (`topology`: the configuration's `topology.yaml`, when present,
+  passes the launch's seat checks), `toolkit_contract.check_toolkit_grants` (`toolkit_grants`, after it: every declared toolkit is a
   git checkout whose HEAD commit reads, with a package holding a non-empty `TOOL_MANIFEST`, and every
   executing definition names exactly one toolkit; the failure names the units naming the toolkit, the
   toolkit and what is wrong; branch and clean tree are `toolkit_branch_clean`'s),
@@ -475,3 +476,4 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   `config_keys`; `run_control.WAKING_KINDS` gains `alert` (a runtime notice that wakes, rendered `[Notice]`).
 - 2026-12-01 — Row 6a L: `langgraph` no longer a dependency (the research loop is our own, `graph/DOCS.md`).
 - 2026-12-01 — Step 6a row S: `consensus` removed (no routing by turns: the router runs the root's turns, every other edge is inside a unit's turn); one analyst role; `run_research(topology=)`; `InboxEntry.figures` and `add_steer(figures=)` (a child's report's figures travel with its delivery).
+- 2026-12-01 — Step 6a row S: preflight item `topology` (`graph.runtime.check_topology_file`, after `unit_definitions`); `config_paths.topology_yaml()`; `toolkit_grants`, `toolkit_stores`, `author_reviewer_decorrelation`, `pdf_pager`, `unit_definitions` and the unit runtimes check read the launch's seats beside the templates (`units.definitions.launch_definitions`).

@@ -1191,10 +1191,9 @@ class Spawner:
                 if control is not None:
                     control.fail(exc)
                 return
-            child.last_report, child.last_failure = None, exc
             await self._deliver(child, None, exc, key=key)
         else:
-            child.status, child.last_report, child.last_failure = "filed", report, None
+            child.status = "filed"
             await self._deliver(child, report, None, key=key)
 
     async def _deliver(self, child: Child, report: Any, failure: BaseException | None, *, key: str,
@@ -1218,6 +1217,8 @@ class Spawner:
         (``RunControl.add_steer``'s dedupe). A brief grounds nothing: no handle is admitted for it."""
         from auto_research.harness.loop import safe_str
 
+        # What its last brief came to, on every delivery path (main's ruling S2-7): read by the oracle.
+        child.last_report, child.last_failure = report, failure
         store = getattr(child.unit, "receipts", None)
         turn = TURN_FILED if report is not None else TURN_FAILED if ran else TURN_NOT_RUN
         answers = child.answers if child.key == key else None

@@ -312,3 +312,4 @@ Compacted 2026-11-21 (D1); detail in git history.
   `cost_usd`), shown in `/status` as `subtrees   <root> $… · outside any unit $…`.
 - 2026-12-01 — Row 6a A review: `run_metrics` gains `rebriefs.refused` (by rule), shown in `/status`.
 - 2026-12-01 — Step 6a row S: `LEDGER_FORMAT` 6 (the router's `route.*` lines, the topology on `run.start`, one analyst definition and report); `instance_id` admits a parent with no call (a starting seat under its parent, the human's spawn); the summary reads the root's report from `reviewer.route.filed` and counts `human_rounds` (the pass counters went with the graph); `history.team_of` is the seat's own.
+- 2026-12-01 — Step 6a row S review S1 9: the run summary's status falls back to the route's end (`finished (<reason>)`) when the root filed no reviewer verdict line; the dead `run.honest_failure` branch removed; `human_rounds` (from `run.finish`) counts the reports sent to the human.

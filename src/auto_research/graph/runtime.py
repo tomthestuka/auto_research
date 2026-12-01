@@ -537,18 +537,27 @@ async def check_seat_topology(
     resume: bool,
     monitor: Any,
     overseer: Mapping[str, Any] | None = None,
+    human_attended: bool = False,
 ) -> dict[str, Any]:
     """The launch's topology checked before the preflight's paid checks (``run_research``): a resume
     whose seat files exist reads them against the run's seat record; else every seat as the launch
     checks it (``units.seats.topology_definitions``: definitions, edits, caps, sources, reach, grants)
     and the overseer's seat (``overseer``: its edits, when the run is launched with it). Nothing is
-    written. Returns each seat's definition (instance -> ``UnitDefinition``, its edits applied), which
+    written. A human channel given to a run whose root holds no human edge is refused
+    (``human_attended``; main's ruling: nothing would ever reach that human). Returns each seat's definition (instance -> ``UnitDefinition``, its edits applied), which
     the preflight's checks read beside the templates (``units.definitions.launch_seats``). A refusal is
     recorded on the ledger (``unit.seat.refused``) and raised as ``units.seats.SeatError``."""
     from auto_research.units.overseer import OVERSEER
     from auto_research.units.seats import read_seats, seats_dir
 
     try:
+        root = next(seat for seat in topology.seats if seat.parent is None)
+        if human_attended and not root.human:
+            from auto_research.units.seats import SeatError
+
+            raise SeatError(f"seat {root.name}: human: a human channel is given, and the root holds no human "
+                            "edge, so no report would ever reach that human; set human: true on the root, or "
+                            "launch with no human channel (--human none)")
         if resume and seats_dir(run_id).is_dir():
             read = read_seats(run_id, [*(seat.name for seat in topology.seats),
                                        *([OVERSEER] if overseer is not None else [])])
@@ -1304,6 +1313,10 @@ async def run_research(
                 except ReportJobsError as exc:
                     refusal = (f"the run recorded report jobs this runtime cannot bind ({exc}); start it "
                                "again as a new run")
+            if launched is not None and refusal is None and "human_attended" in launched:
+                # The root's route turns are keyed on whether a human attends (main's ruling S1-7): a
+                # resume with another attendance would diverge from every recorded turn, so it is refused.
+                refusal = _attendance_refusal(launched, human_handler)
             if launched is not None and refusal is None:
                 # The toolkits' own CI (step 6 K3): a resume runs on the ci.yaml its launch recorded.
                 refusal = _toolkit_ci_refusal(launched.get("toolkit_ci"))
@@ -1395,7 +1408,8 @@ async def run_research(
             raise
         overseer_edits = (None if not overseer else dict(overseer) if isinstance(overseer, Mapping) else {})
         seat_definitions = await check_seat_topology(run_id, topology, resume=resume, monitor=run_monitor,
-                                                     overseer=overseer_edits)
+                                                     overseer=overseer_edits,
+                                                     human_attended=human_handler is not None)
         # The checks reading grants, toolkits and stores read each seat beside the templates (main's ruling).
         from auto_research.units.definitions import launch_seats
 
@@ -1468,6 +1482,10 @@ async def run_research(
                 # Each toolkit's own CI jobs (its ci.yaml at the launch commit, step 6 K3), with the
                 # file's SHA-256; a resume whose toolkit's file changed is refused.
                 "toolkit_ci": _bound_toolkit_ci(),
+                # Whether a human attends, and through which channel (main's ruling S1-7): a resume
+                # attended otherwise is refused.
+                "human_attended": human_handler is not None,
+                "human_channel": _channel_name(human_handler),
                 # The run was launched with the overseer (recorded only then); a resume runs as recorded.
                 **({"overseer": True} if overseer else {}),
             },
@@ -1706,6 +1724,24 @@ async def _refuse_resume(run_id: str, monitor: Any, refusal: str, human_handler:
                   data={"run_id": run_id, "error": refusal})
     await _close_connector(human_handler, monitor)
     raise ResumeRefused(f"Resume refused: {refusal}")
+
+
+def _channel_name(handler: Any) -> str | None:
+    """The human channel a handler is, as a refusal names it (its class), or ``None`` (nobody attends)."""
+    return type(handler).__name__ if handler is not None else None
+
+
+def _attendance_refusal(launched: Mapping[str, Any], handler: Any) -> str | None:
+    """Why a resume attended by ``handler`` cannot go on a run whose launch recorded another attendance
+    (``run.start`` ``human_attended``, ``human_channel``), or ``None`` (main's ruling S1-7)."""
+    attended = handler is not None
+    if bool(launched.get("human_attended")) == attended:
+        return None
+    if launched.get("human_attended"):
+        return (f"the run was launched with a human attending (channel {launched.get('human_channel')}), and "
+                "this resume has no human channel; resume it with the same channel (--human <channel>)")
+    return (f"the run was launched with no human attending, and this resume has one "
+            f"({_channel_name(handler)}); resume it with --human none")
 
 
 def _recorded_topology(launched: Mapping[str, Any] | None) -> Topology | None:

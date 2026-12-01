@@ -726,3 +726,42 @@ def test_a_resumed_runs_start_resumes_what_each_seat_was_doing_and_wakes_only_an
 
     seen = asyncio.run(scenario())
     assert seen == {"resumed": ["idle", "mid_resume"], "waits": ["mid_resume"]}
+
+
+@pytest.mark.parametrize("launched, given, said", [
+    (True, None, "launched with a human attending (channel TelegramConnector), and this resume has no human channel"),
+    (False, "handler", "launched with no human attending, and this resume has one"),
+])
+def test_a_resume_attended_otherwise_than_its_launch_is_refused_naming_the_channel(tmp_path, monkeypatch, launched,
+                                                                                given, said):
+    """Main's ruling S1-7: the root's route turns are keyed on whether a human attends, so a resume
+    attended otherwise than its launch recorded (``run.start`` ``human_attended``, ``human_channel``) is
+    refused before anything is written, naming the channel, its result.json untouched."""
+    from auto_research.env import RUNTIME_DIR_ENV
+    from auto_research.graph.runtime import ResumeRefused, run_research
+    from auto_research.monitor.events import LEDGER_FORMAT
+    from auto_research.sandbox.workspace import resolve_record
+
+    class Handler:
+        async def __call__(self, query):
+            raise AssertionError("never asked")
+
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    ledger, result = resolve_record("r1", "monitor.jsonl"), resolve_record("r1", "result.json")
+    ledger.parent.mkdir(parents=True)
+    rows = [{"event": "run.start", "data": {"run_id": "r1", "ledger_format": LEDGER_FORMAT, "request": {"question": QUESTION},
+                                            "report_formats": ["jsonl"], "human_attended": launched,
+                                            "human_channel": "TelegramConnector" if launched else None}},
+            {"event": "run.interrupted", "data": {"run_id": "r1"}}]
+    ledger.write_text("".join(json.dumps({"run_id": "r1", "sequence": i + 1, "team": "run", "level": 1,
+                                          "summary": "s", **row}) + "\n" for i, row in enumerate(rows)))
+    result.write_text('{"status": "interrupted"}', encoding="utf-8")
+    before = ledger.read_text()
+    with pytest.raises(ResumeRefused, match="attending|human attending"):
+        asyncio.run(run_research(None, run_id="r1", resume=True, monitor_jsonl=ledger,
+                                 human_handler=Handler() if given else None,
+                                 human_channel=None if given else "none"))
+    assert result.read_text(encoding="utf-8") == '{"status": "interrupted"}'
+    (refused,) = [json.loads(line) for line in ledger.read_text().splitlines()[len(before.splitlines()):]
+                  if json.loads(line)["event"] == "run.resume.refused"]
+    assert said in refused["data"]["error"]

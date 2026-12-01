@@ -1232,6 +1232,13 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   `summary`; the prompt names none.
 
 ## Interfaces / Contracts
+- `launch_seats(seats)` (a context manager) and `launch_definitions() -> dict[str, UnitDefinition]`
+  (step 6a row S, main's ruling): `run_research` holds the launch's starting seats (instance ->
+  definition, edits applied; `graph.runtime.check_seat_topology`'s answer) around its preflight, in a
+  context variable; `launch_definitions` is every template by name and, inside, each seat as `seat
+  <instance>`. Read by the launch checks reading grants, toolkits and stores: `unit_definitions`'
+  grant and environment names, `author_reviewer_decorrelation`, `toolkit_grants`, `toolkit_stores`,
+  `pdf_pager` and `check_unit_runtimes` (`coder_harness_supported`).
 - `load_definitions(directory=None) -> dict[str, UnitDefinition]`: every `*.yaml` in `directory`
   (default `units_dir()`), keyed by name. Raises `DefinitionError` for an empty folder or any file
   that fails; the message starts with the file's path and names each failing field
@@ -1947,3 +1954,5 @@ Compacted 2026-11-21 (D1); detail in git history.
   templates and the run's configuration, reusing `seat_definitions` and `Run.start`); `spawn_name` calls
   `schemas.topology.instance_name`, `NAME_MAX` and `RESERVED_NAMES` moved there (re-exported here).
 - 2026-12-01 — Step 6a row S: one `analyst` definition and report kind; every unit under the root a child of the spawn registry (`Spawner.seat`: a starting seat is the human's spawn, idle until its parent briefs it, its human brief prefixed to the first; `Child.status` `idle`, `standing`, `last_report`, `last_failure`); a failure delivered as the runtime's record (`failure_record`); the delivery's text names each placed figure's label and its put carries the figures (main's ruling (b)); `Unit.attach_figures` (R7), `Unit._close_holder_turn` (a holder's chain lines for every holder, `analyst.lead.chain_state`), `Unit.report_briefs`; `Run.start(parent=)`; keyed turns on `run_brief` and `route_turn`.
+- 2026-12-01 — Step 6a row S (main's ruling): `launch_seats`/`launch_definitions`, the launch's seats read by the checks reading grants, toolkits and stores.
+- 2026-12-01 — Step 6a row S (main's ruling S2-7): `Child.last_report`/`last_failure` set in one site, `Spawner._deliver`, on every delivery path (a resume's never-briefed child included).

@@ -737,3 +737,38 @@ def test_a_rebuilt_tool_result_is_its_stored_bytes(tmp_path):
         ToolResult(tool_name="kit.pkg.tool", stdout="partial\r\n", stderr="boom\r\n", exit_code=2,
                    elapsed_s=0.0),
     ]
+
+
+@pytest.mark.slow  # a driver run: a jailed shell server
+def test_a_route_turn_ended_before_its_result_publishes_its_files_again(tmp_path):
+    """Main's ruling S1-R2: a kill between the root's route turn's end and its result line answers the
+    re-issued key from its end, without a model call; its accepted report is rendered again into the
+    version's folder in the run's formats (here the page), so the published report keeps its files."""
+    async def scenario() -> None:
+        from auto_research.agents.reviewer_tools import ReviewerRender
+        from auto_research.graph.router import route_key
+        from auto_research.schemas import ResearchRequest
+        from tests.invariants.drivers import QUESTION
+
+        async with open_run(tmp_path) as run:
+            reviewer, model = run.seats["reviewer"], run._model("reviewer")
+            model.load(run.file_script("reviewer"))
+
+            def render(folder: str) -> ReviewerRender:
+                return ReviewerRender(report_dir=tmp_path / folder, run_id=run.run_id, formats=("html",),
+                                      ledger=run.ledger)
+
+            request, live = ResearchRequest(question=QUESTION), render("v1")
+            filed = await reviewer.route_turn(request, render=live, key=route_key(0))
+            assert live.attempts and live.html.html_path is not None
+            rows = _rows(run.ledger)
+            index = next(i for i, r in enumerate(rows) if r["event"] == "unit.turn.end" and r["actor"] == "reviewer")
+            cut = _cut(run, tmp_path, index)
+            _onto(reviewer, run, cut)
+            _fresh_process(reviewer, _rows(cut))
+            calls, again = len(model.sent), render("v1_again")
+            report = await reviewer.route_turn(request, render=again, key=route_key(0))
+            assert len(model.sent) == calls and report.model_dump() == filed.model_dump()
+            assert again.attempts == 1 and again.html.html_path is not None and again.html.html_path.is_file()
+
+    asyncio.run(scenario())
