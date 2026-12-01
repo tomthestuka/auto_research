@@ -736,8 +736,11 @@ state under the data dir).
   does not name (`reach_excludes_other_toolkits`).
 - A toolkit is writable only through the coding pipeline whose target it is (kind B, §9.7), one credit pool and one merge
   queue per toolkit; the CI pipeline's structural job refuses a package or `envs/<name>` another declared toolkit holds
-  (`structural.toolkits_apart`); authoring is offered only on a request from a worker on the target, a committed tool
-  is announced only to those workers, and launch refuses a target no executing seat runs.
+  (`structural.toolkits_apart`); a committed tool is announced to the units running the target; a holder's target is a
+  toolkit the holder runs, one a definition its grant may spawn runs (that definition's template), or one its children
+  run (its starting children at launch, its live children at a regrant): refused otherwise at launch, at a spawn and at
+  a regrant (`units.definitions.pipeline_target_problem`, restored at step 6a row D2), since a committed tool serves
+  only the units on its toolkit.
 - **Evidence is earned by being in a registered, versioned toolkit:** the producer stamp names toolkit and commit; the
   predicate asks whether that toolkit is declared in the run's contract and the receipt stamps a commit (run-wide, step 2);
   a toolkit with uncommitted changes refuses at launch, because a receipt stamps a commit. Launch preflight
@@ -1503,6 +1506,9 @@ starting children down to nothing (one call can strip the coordinator's spawn li
 narrowing its child is legitimate). **Flaky under load:** `test_one_exit.py::test_a_resumed_turn_that_spends_its_grace_ends_the_run[auto_research-reviewer]`
 (a `CancelledError` from `Spawner.close` inside `end_run`; passes 8 of 8 alone on an idle machine).
 
+**Pipeline target (6a row D2):** a target reached only through a spawnable template passes even when caps or the
+overseer would block that spawn; grandchildren never count; a run launched before D2 resumes unchecked.
+
 **Invariant freeze** (`tests/invariants/`): the report lock is not separately observable (the batch or resume guard
 refuses first; only its minting of a brief no link closed is frozen); not frozen: `synthetic` propagation,
 `catalog_query` as "a catalog listing"; observed: `search_literature` and `text_search` mint no receipt though
@@ -1741,3 +1747,7 @@ one clause per ruling; detail in git history.
   RC (R + the overseer), every request carrying the plan's context line; `blind()` learns child names from the ledger.
   Main's ruling (a): `rebrief` and `regrant` follow having children, `spawn` the grant; `prompts.CHANNEL_TOOLS` gains
   `rebrief`.
+- 2026-12-01 — 6a row D (docs after the switch, every module `DOCS.md`; a "nothing lost" review: 21 retired by
+  ruling, 12 gaps restored, 2 lost behaviours) and row D2: the pipeline target check restored (lost at row S: it read
+  only executing starting seats), counting the holder, the definitions it may spawn and its children (main's rulings);
+  stale model-read texts fixed (`FigureCitation.source`, `status_monitor.md`, `brief_history`).
