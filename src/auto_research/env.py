@@ -439,7 +439,7 @@ class CompactionConfig(NamedTuple):
     ``recent_team_messages`` texts with the team word for word, and is at most
     ``record_cap_tokens`` tokens; it lists the newest ``texts_lines`` texts shown and closed coding
     links one line each. ``view_receipt`` shows the newest ``provenance_lines`` calls of a result's
-    provenance.
+    provenance, then the first ``provenance_origins`` of its origins.
     """
 
     enabled: bool
@@ -450,6 +450,7 @@ class CompactionConfig(NamedTuple):
     recent_team_messages: int = 20
     texts_lines: int = 50
     provenance_lines: int = 30
+    provenance_origins: int = 30
 
 
 _COMPACTION_DEFAULTS = CompactionConfig(enabled=False)
@@ -463,7 +464,7 @@ def compaction_config() -> CompactionConfig:
     provider), ``compaction_cold_min_tokens`` (default 20,000), ``compaction_record_cap_tokens``
     (default 40,000), ``compaction_index_entries`` (default 200), ``compaction_recent_team_messages``
     (default 20), ``compaction_texts_lines`` (default 50), ``view_receipt_provenance_lines`` (default
-    30); a value that does not read as a whole number takes its default.
+    30), ``view_receipt_provenance_origins`` (default 30); a value that does not read as a whole number takes its default.
     """
     cfg = _orch_config()
     enabled = cfg.get("compaction_enabled")
@@ -495,6 +496,7 @@ def compaction_config() -> CompactionConfig:
         recent_team_messages=whole("compaction_recent_team_messages", d.recent_team_messages),
         texts_lines=whole("compaction_texts_lines", d.texts_lines),
         provenance_lines=whole("view_receipt_provenance_lines", d.provenance_lines),
+        provenance_origins=whole("view_receipt_provenance_origins", d.provenance_origins),
     )
 
 

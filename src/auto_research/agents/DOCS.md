@@ -265,7 +265,7 @@ written, files as `name (handle)` or `name (no receipt)`, store objects as `stor
 a product or figure a later call read is named on its own call's line; newest first by the store's
 minting order, the oldest line the origin; past `view_receipt_provenance_lines` (30) calls the older ones fold into
 `… N earlier calls; view_receipt <each folded call a shown call took> continues the chain`, then the
-origins, the calls that took no earlier receipt and named no reference); a paged view shows the arguments and the provenance on its first
+first `view_receipt_provenance_origins` (30) origins, the calls that took no earlier receipt and named no reference, in the same newest-first order, then `… N more origins (calls that took no earlier receipt)`; a paged view shows the arguments and the provenance on its first
 window only. The human's text is a nudge (never a
 receipt); the files the human sends are the sender's receipts (`hitl.attachments`). The channel's
 hook (`guard.channel.ChannelGuard`, by tool name) also holds `turn_end` while a seat this one resumed is still in its turn, and in a resumed turn
@@ -1125,3 +1125,4 @@ Rulings in force (detail in the body where it states current behaviour):
   the facts' only; every role's `tools_sha256` moved (a resumed SDK session restarts from the ledger). User rulings
   2026-12-01 and 2026-12-02 (C1 rounds 1–3). Residual (deferred by the user): the provenance lists every origin after
   its fold line, unbounded (200 origin inputs gave 403 lines).
+- 2026-12-02 — P1: `view_receipt` provenance lists only the first `view_receipt_provenance_origins` (30, `env.compaction_config`) origins, in the walk's newest-first order like the fold, then one `… N more origins` line; the unbounded-origins residual closes.

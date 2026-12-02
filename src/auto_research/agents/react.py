@@ -838,7 +838,7 @@ def _provenance_view(store: Any, receipt: Any) -> str:
     own line under the first input's arrow; references as written (``h#/pointer``), files as ``name
     (handle)`` or ``name (no receipt)``, store objects as ``store:bucket/key@version``. Past
     ``view_receipt_provenance_lines`` calls (``env.compaction_config``) the older ones fold into one line naming the receipt whose own
-    view continues the chain, then the origins (calls that took no earlier receipt). Empty for any
+    view continues the chain, then the first ``view_receipt_provenance_origins`` origins (calls that took no earlier receipt, in the same newest-first order) and one count line for the rest. Empty for any
     other receipt."""
     from auto_research.env import compaction_config
     from auto_research.provenance.boxes import provenance
@@ -855,7 +855,9 @@ def _provenance_view(store: Any, receipt: Any) -> str:
             return f"{source.key} ({source.target or 'no receipt'})"
         return str(source.target)
 
-    calls_shown = max(1, compaction_config().provenance_lines)
+    config = compaction_config()
+    calls_shown = max(1, config.provenance_lines)
+    origins_shown = config.provenance_origins
     steps = provenance(store, receipt.handle)
     shown = {s.handle for s in steps if s.receipt is not None and s.receipt.kind == "result"}
     entries: list[tuple[str, list[str], bool, list[str]]] = []  # (handle, lines, an origin, receipts it took)
@@ -892,8 +894,10 @@ def _provenance_view(store: Any, receipt: Any) -> str:
             if folded else []
         if folded:
             lines.append(f"… {len(folded):,} earlier calls; view_receipt {', '.join(frontier)} continues the chain")
-        for entry in origins:
+        for entry in origins[:origins_shown]:
             lines += entry[1]
+        if len(origins) > origins_shown:  # the same newest-first order as the fold
+            lines.append(f"… {len(origins) - origins_shown:,} more origins (calls that took no earlier receipt)")
     return "\n\n" + "\n".join(lines)
 
 async def execute_wait_for_reply(

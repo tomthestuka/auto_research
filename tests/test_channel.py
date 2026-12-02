@@ -647,3 +647,30 @@ def test_a_pdf_the_human_sent_is_handed_on_like_a_paper(tmp_path):
     assert opened.text.startswith(f"[{paper.handle}] ") and opened.text.endswith("the paper follows.")
     named = _run(execute_view_receipt(store, {"handle": data.handle}))
     assert not named.documents and "not text to show here" in named.text
+
+
+def test_many_origins_list_the_first_n_then_one_count_line(tmp_path, monkeypatch):
+    """P1: a result built from many inputs lists the first ``provenance_origins`` origins (newest first,
+    the fold's order), then one count line, never one entry per input."""
+    from auto_research.env import CompactionConfig
+    from auto_research.provenance.calls import canonical_args
+    from auto_research.schemas.artifacts import InputFile, StoreObject
+
+    monkeypatch.setattr("auto_research.env.compaction_config",
+                        lambda: CompactionConfig(enabled=True, provenance_lines=2, provenance_origins=3))
+    store = ReceiptStore(tmp_path / "receipts")
+    obj = StoreObject(store="db", bucket="b", key="k", version_id="v1", size=1, sha256="3" * 64)
+
+    def mint(args, *, read=False):
+        receipt = store.mint(source="w", kind="result", produced_by="research_toolkit.tk.step", data="x",
+                             args=args, inputs=[InputFile(object=obj, sha256="3" * 64, basis="object")] if read else [])
+        store.put_blob(canonical_args(args))
+        return receipt
+
+    origins = [mint({"n": i}, read=True) for i in range(7)]
+    mid = mint({f"o{i}": {"$ref": f"{o.handle}#/x"} for i, o in enumerate(origins)})
+    top = mint({"a": {"$ref": f"{mid.handle}#/x"}})
+    text = _run(execute_view_receipt(store, {"handle": top.handle})).text
+    lines = text.split("Full provenance, newest first (outputs ← tool ← inputs):\n", 1)[1].split("\n")
+    assert [line.split("  ←")[0] for line in lines[-4:-1]] == [o.handle for o in origins[:-4:-1]]
+    assert lines[-1] == "… 4 more origins (calls that took no earlier receipt)"
