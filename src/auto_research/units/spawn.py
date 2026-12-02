@@ -87,6 +87,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import functools
 import hashlib
 import json
 import re
@@ -492,8 +493,8 @@ def choosable_members() -> list[tuple[str, Any]]:
 @dataclass(frozen=True)
 class ModelChoice:
     """One model a parent may choose at spawn (row 6a M): its name ``<role>/<member>``, the member, its
-    price per million input and output tokens (``observability.costs.token_rates_for``, the meter's
-    table) and whether it takes images (``config/model_capabilities.yaml``)."""
+    price per million input and output tokens as litellm prices it (``observability.prices.per_million``;
+    ``None`` when litellm cannot) and whether it takes images (``config/model_capabilities.yaml``)."""
 
     name: str
     member: Any
@@ -512,18 +513,28 @@ class ModelChoice:
 def model_choices() -> tuple[ModelChoice, ...]:
     """Every model a spawn may choose (:func:`choosable_members`), priced and with its image support."""
     from auto_research.models.capabilities import capability_for
-    from auto_research.observability.costs import token_rates_for
 
     choices = []
     for name, member in choosable_members():
-        rates = token_rates_for(member)
-        # Neither litellm's map nor the member's priceMTk prices it: shown as unknown, never as free.
-        priced = rates.source != "config" or bool(member.priceMTk)
+        price = _listed_price(member.provider, member.model)
         choices.append(ModelChoice(name=name, member=member,
-                                   input_usd=round(rates.input * 1_000_000, 4) if priced else None,
-                                   output_usd=round(rates.output * 1_000_000, 4) if priced else None,
+                                   input_usd=None if price is None else round(price[0], 4),
+                                   output_usd=None if price is None else round(price[1], 4),
                                    images=capability_for(member.provider, member.model).images))
     return tuple(choices)
+
+
+@functools.lru_cache(maxsize=None)
+def _listed_price(provider: str, model: str) -> tuple[float, float] | None:
+    """litellm's price of the model per million input and output tokens, read once per process so
+    the spawn tool's description holds still within it (a provider priced by time of day would
+    move it hourly); ``None`` when litellm cannot price it (shown as unknown, never as free)."""
+    from auto_research.observability.prices import per_million
+
+    try:
+        return per_million(provider, model)
+    except Exception:  # noqa: BLE001 — litellm refused: the price is unknown
+        return None
 
 
 def default_model(definition_name: str) -> str:

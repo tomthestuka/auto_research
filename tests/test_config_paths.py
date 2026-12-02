@@ -181,13 +181,6 @@ def test_the_model_registry_reads_it(elsewhere):
     assert registry.resolve("analyst").handles[0].config.model == "m-analyst"
 
 
-def test_the_cost_plotter_reads_it(elsewhere):
-    from auto_research.observability import plot_run
-
-    (elsewhere / "models.yaml").write_text("roles: {}\n", encoding="utf-8")
-    assert plot_run._load_models_yaml() == {"roles": {}}
-
-
 # ── the caches key on the path they read ────────────────────────────────────
 
 

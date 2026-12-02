@@ -995,8 +995,18 @@ a fresh home.
   result `Failed` (`ClaudeTurnError`; the member's provider named when the API answered with a status,
   so a 401 is the unit's account-wide `ModelCallFailed`; else the unit's `HarnessFault`); the stream
   ending inside a session is `Failed`.
-- **Cost.** Each `ResultMessage`'s cumulative `total_cost_usd` goes to the run's meter as a delta
-  (`record_session_total`, one key per session process).
+- **Cost.** Each `ResultMessage`'s cumulative `total_cost_usd` (Claude Code prices every request
+  itself, its side requests and cache lifetimes included) goes to the run's meter as a delta
+  (`record_session_total`, one key per session process). Requests a process streamed and no result
+  reported (a process that died, a close mid-turn, a dead process's transcript) are priced by litellm
+  from their usage (`models.providers.anthropic._anthropic_usage`), one `cost.call` each.
+- **Size** (U1, user ruling 2026-12-02: the unit reads its runtime's own figure). `context_size()` asks
+  the CLI for its own context figure (`get_context_usage`, a control request it answers while a call is
+  held at `PreToolUse` or inside the door's handler: probe 2026-12-02, `totalTokens` 3,950 = the
+  request's `message_start` input + cache read + cache write), within `CONTEXT_USAGE_TIMEOUT_S`
+  (10 s); the driver asks it as it reads each request. Without an answer the request's own reading
+  stands: `ModelResponse.prompt_tokens` from its `message_start` usage (never the final usage, which
+  sums every pass of a server-side loop).
 - **Compaction (row CX).** The CLI's own is off; ours (`units.runtime.session_context`) takes its
   sections from `fork(instruction, schema)`: a CLI process of its own on the session's options with
   `resume=<session_id>` (from `init`) and `fork_session` (the session itself untouched; the CLI reads
@@ -1061,9 +1071,9 @@ and documents sent with the next opening message through the sanitiser (`_media`
   output kept only for a call that returned and was not interrupted; the texts shown after it), else
   the door's interrupted answer for each call the rollout shows without its output; injected with
   `thread/inject_items`; the old thread is left as it ended. With `unfinished`, the responses past
-  `booked_through` (the usage reports its close booked) are booked from the rollout's
-  `token_usage_record`, else each response whose calls never drained (Codex reports its usage only
-  then). A missing rollout or refused items is
+  `booked_through` (the responses its close booked) are booked from the rollout's
+  `token_usage_record` (one per response); with no count recorded none are, since each response was
+  booked as it ended. A missing rollout or refused items is
   `SessionNotResumable`. Measured: the items read as the same conversation, framing intact, the first
   resumed request a cache miss (Codex keys the cache by thread), later ones hits. `close` keeps the
   home (the launcher's folder goes); each start prunes it to the rollouts (`rollouts`), so an
@@ -1127,7 +1137,7 @@ and documents sent with the next opening message through the sanitiser (`_media`
   That end comes before the response's calls drain, while `thread/tokenUsage/updated` comes only
   after they ran and a call's item may start on either side of it (measured on 0.171), so neither
   frames a request. A runtime call's result that completes before its `Request` is out waits for it.
-  The usage update books the cost and reports the window. A call's output item
+  The response's end also books its cost, once (below); the usage update only reports the window. A call's output item
   (`function_call_output`) is the runtime call's result and marks the call recorded. A door call
   whose item started with no end of its response within `RESPONSE_GRACE_S` (5 s; a provider stream
   that dropped after the call: Codex sends no end for that attempt and runs the call before it
@@ -1156,15 +1166,25 @@ and documents sent with the next opening message through the sanitiser (`_media`
   the error kind, its `httpStatusCode` or `unexpected status NNN`, or the provider's JSON error body;
   Codex forwards no status for a 400), else the unit's `HarnessFault`. The notification stream
   ending or raising inside a turn is `Failed` with no provider.
-- **Cost.** Each usage update's `last` token counts are priced on the run's meter under the unit's
-  model role (`record_call`), as a chat call is.
+- **Cost and size** (U1, user rulings 2026-12-02). Each response is booked once, at its
+  `rawResponse/completed`, from OpenAI's own usage object Codex carries there
+  (`usageMetadata.metadata`, its cache-write lifetimes included; probe 2026-12-02), priced by litellm
+  under the unit's model role (`record_call`; `models.providers._responses.codex_response_usage`, the
+  one Responses mapping); never from `thread/tokenUsage/updated`, a snapshot Codex also sends after a
+  compaction, an overflow and a usage-limit error. The `Request`'s size is that response's
+  `input_tokens`, cached and written tokens inside it, counted once (`ModelResponse.prompt_size` over the one
+  mapping); the trigger
+  adds its estimate of what was appended since. Codex's own compaction figure is only partly exposed
+  (`last.totalTokens`, output included), so it is not read.
 - **Compaction (row CX).** Ours runs in Codex's own order (LV2 ruling 2): the driver hands back the
   counted request's held results (`harness.driven.DrivenTurn._compact`), `settle(call_ids)` waits
   until Codex recorded each output of the calls that record one (its function calls, the door's
   included; a hosted web search records none) (`SETTLE_TIMEOUT_S`, a give-up recorded as
   `<role>.session.outputs_not_recorded`), then the interrupt, so the fork reads the real results, never
   an interrupt's "aborted"; a request Codex starts meanwhile counts for nothing (`compaction_dropped`).
-  The fork's requests are priced from their usage updates as the session's are (LV2 ruling 3).
+  A fork's thread carries no raw events (Codex 0.171 takes them only on `thread/start`; probe
+  2026-12-02), so the fork's responses are booked from its usage updates' `last`
+  (`codex_breakdown_usage`; LV2 ruling 3).
   Codex's own cannot be switched off: `compacts_at` is
   `OWN_COMPACTION_SHARE` (0.9) of the window Codex last reported (`modelContextWindow`), where ours
   (`units.runtime.session_context`) ends the unit's window, so our forced trigger fires below it.
@@ -1522,8 +1542,9 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   before the interrupt (accepted trade-off of the "mimic Codex" ruling; measured: none reached the
   scripted provider, none was priced in the live cell's six compactions, 13 priced requests = 7 model
   turns + 6 forks; one interrupted mid-stream reports no usage and is not priced);
-  a `Request` emitted at its call's start carries no usage (the usage update prices it on the meter;
-  row CX's context bookkeeping reads usage); the MCP resource listers stay on the model's surface
+  a `Request` framed at its call (`_frame_late`) carries no usage and books nothing (Codex sends no
+  end for that attempt); a fork's response repeated in a usage update (a usage-limit error) is booked
+  twice; the MCP resource listers stay on the model's surface
   (logged); a provider reporting no usage leaves request boundaries to the calls (text-only requests
   before a call join its `Request`); the app-server's own environment (and so `/proc` of it, same uid
   in the jail) still holds the door's token and the key; the per-steer `keeps_unsampled` contract is
@@ -1672,8 +1693,9 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   roles: those `config/units/` runs on, less `RUN_ONLY_DEFINITIONS`', in `models.yaml`'s order);
   `ModelChoice(name, member, input_usd, output_usd, images)` with `line()` (the spawn tool's line:
   "- <role>/<member>: <provider> <model id> on <runtime>, $<in> / $<out> per million input / output tokens | price unknown,
-  takes images | text only, no images"); `model_choices()` (prices from `observability.costs.token_rates_for`, the
-  meter's table, `None` when neither litellm nor `priceMTk` prices it; images from `config/model_capabilities.yaml`;
+  takes images | text only, no images"); `model_choices()` (prices litellm's, `observability.prices.per_million`,
+  read once per process so the description holds still; `None` when litellm cannot price it; images from
+  `config/model_capabilities.yaml`;
   read once per run at the first unit granted `spawn`); `default_model(definition_name) -> <role>/<member>`
   (`Spawner.default_model` caches it per definition);
   `model_problem(definition, choice, choices) -> str | None`. `SpawnRight.tool_defs` renders the choices and
@@ -1905,3 +1927,10 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   as the unit's recorded failure (`unit.turn.end`, outcome `fault`), no model call, its caller told.
 - 2026-12-02 — Review C1-2: `_react` clears a held seed overflow on every turn and raises it only for a
   fresh turn (a resumed one never seeded).
+- 2026-12-02 — Row U1 (user rulings: billing external, litellm alone; context size from each runtime): Codex units
+  book each response once at `rawResponse/completed` from OpenAI's own usage object, never from
+  `thread/tokenUsage/updated` (a fork's, without raw events, from its `last`), the request's size its input once;
+  `_usage` and `_breakdown` deleted for `_responses.codex_response_usage`/`codex_breakdown_usage`; a dead thread's
+  rollout books only past its recorded count. Claude units: `context_size()` (Claude Code's `get_context_usage`),
+  `prompt_tokens` from `message_start` otherwise, unreported requests booked one row each (`_usage` deleted for
+  `anthropic._anthropic_usage`). The spawn tool's model prices from litellm (`spawn._listed_price`).

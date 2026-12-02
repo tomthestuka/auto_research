@@ -543,7 +543,7 @@ def test_the_anthropic_client_leaves_every_retry_to_the_retry_policy(monkeypatch
 @pytest.mark.slow
 def test_importing_litellm_loads_no_env_file(tmp_path):
     """litellm's import loads a `.env` unless its mode is PRODUCTION; production sets the mode
-    before its first import (``observability.costs``), so only ``env.py`` loads our keys."""
+    before its first import (``observability.prices.litellm``), so only ``env.py`` loads our keys."""
     from tests.fresh_interpreter import run_blocks
 
     block = """
@@ -552,8 +552,8 @@ import dotenv
 os.environ.pop("LITELLM_MODE", None)
 loads = []
 dotenv.load_dotenv = lambda *a, **k: loads.append(1) or False
-from auto_research.observability import costs
-costs._litellm_model_cost()
+from auto_research.observability import prices
+prices.litellm()
 out = {"loads": len(loads), "mode": os.environ.get("LITELLM_MODE")}
 """
     (result,) = run_blocks([block], cwd=tmp_path)

@@ -729,9 +729,9 @@ def test_a_turn_that_stops_calling_tools_is_compacted_before_it_goes_on(tmp_path
 
 
 def test_a_usage_reported_after_its_request_is_what_the_trigger_reads(tmp_path, monkeypatch):
-    """A runtime that emits a request before its usage (Codex, at its call's start) reports the usage
-    afterwards (``Usage``): it is recorded (``request_usage``) and the trigger reads it, so a large
-    prompt compacts though every request arrived with no usage."""
+    """A runtime that emits a request before its usage reports the usage afterwards (``Usage``) with
+    the request's size as it reads it: recorded (``request_usage``), and the size is what the trigger
+    reads, so a large prompt compacts though every request arrived with no usage."""
     from auto_research.harness.driven import REQUEST_USAGE_EVENT
     from auto_research.harness.runtime import Usage
     from tests.doubles import ScriptedRuntime
@@ -749,7 +749,7 @@ def test_a_usage_reported_after_its_request_is_what_the_trigger_reads(tmp_path, 
         async def _settled(self) -> None:
             if self.late is not None:
                 usage, self.late = self.late, None
-                self._emit(Usage(usage))
+                self._emit(Usage(usage, size=usage.input_tokens))
             await super()._settled()
 
     _compaction(monkeypatch)
@@ -767,8 +767,42 @@ def test_a_usage_reported_after_its_request_is_what_the_trigger_reads(tmp_path, 
 
     turn = asyncio.run(go())
     assert turn.filed, turn.error
-    assert _lines(turn, REQUEST_USAGE_EVENT)[0]["usage"]["input_tokens"] == 90_000
+    line = _lines(turn, REQUEST_USAGE_EVENT)[0]
+    assert line["usage"]["input_tokens"] == 90_000 and line["size"] == 90_000
     assert [d["trigger"] for d in _compactions(turn)] == ["forced"]
+
+
+def test_the_runtime_s_own_context_figure_is_the_size_the_trigger_reads(tmp_path, monkeypatch):
+    """A runtime that computes its own context size (Claude Code's ``get_context_usage``) is asked it
+    as each request is read: a request whose usage reads small compacts on the runtime's figure (user
+    ruling 2026-12-02: an SDK runtime's unit reads the size its runtime computes)."""
+    from tests.doubles import ScriptedRuntime
+
+    class OwnFigure(ScriptedRuntime):
+        asked = 0
+
+        async def context_size(self) -> int | None:
+            self.asked += 1
+            return 90_000 if self.asked == 1 else None  # the first request's; the record's is small
+
+    _compaction(monkeypatch)
+
+    async def go():
+        async with open_run(tmp_path) as run:
+            factory = scripted(OwnFigure)
+            unit = run.seats["worker"]
+            unit.driver = SessionDriver(unit, factory)
+            _window(unit)
+            first = ModelResponse(stop="tool_use", tool_calls=[
+                ToolCall(id="c1", name="list_peers", arguments={})], usage=ModelUsage(input_tokens=1_000))
+            fork = ModelResponse(stop="end_turn", parsed=_sections())
+            turn = await run.turn("worker", [first, fork, *run.file_script("worker")])
+            return turn, factory.sessions
+
+    turn, sessions = asyncio.run(go())
+    assert turn.filed, turn.error
+    assert [d["trigger"] for d in _compactions(turn)] == ["forced"]
+    assert sessions[0].asked >= 2  # each request read is asked
 
 
 def test_codex_requests_carry_their_responses_usage():

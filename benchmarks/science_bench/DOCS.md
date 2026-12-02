@@ -357,7 +357,7 @@ This was found by an audit of the first live ledger, not by design review: the p
 | Symbol | Meaning |
 |---|---|
 | `Seat` | One model in one role: vendor, model, its adapter's media capability (`capability()`), vendor ceiling, and why the level is on its axis. |
-| `Seat.price()` / `Seat.parameters()` | Its per-million-token rate when the maintained map lacks one, and its pinned maximum-effort settings. |
+| `Seat.parameters()` | Its pinned maximum-effort settings. |
 | `WorkerPair` | The two analyst workers of one arm; `providers()` is what the decorrelation test reads. |
 | `Arm` | One seat combination — lead, reviewer, worker pair — plus the two pinned seats. |
 | `Arm.slug` | Readable identity, for the report and figure only. Never a path, a directory, a branch or an id. |
@@ -368,7 +368,6 @@ This was found by an audit of the first live ledger, not by design review: the p
 | `CODER` / `COLEAD` | The two pinned seats, identical in all fourteen runs. |
 | `CODER_HARNESS` / `CODER_KEY_ENV` / `CODER_BASE_URL` | What drives the pinned author and where it authenticates. |
 | `PINNED_EFFORT` | The effort level every Responses-dialect seat is pinned to (`high`). One constant, so a probe that verifies a higher level changes one line. |
-| `PRICES_UNREAD` | Models on an axis whose rate has not been read from the vendor's own page. |
 | `run_id(arm, replicate) -> str` | The opaque 32-hex identifier for one (arm, repetition) pair. |
 | `RunSlot` | One scheduled run: its campaign position, arm, repetition, block, and whether it records verbatim prompts. |
 | `BLOCK1` | The eleven-slot screening array. |
@@ -539,8 +538,6 @@ Nothing depends on this package.
   (ruling 2026-09-01), since an unaccepted effort string rejects every call rather than degrading
   it. A single constant, so a future probe that establishes the higher level changes one line
   rather than four.
-- **`PRICES_UNREAD`** — resolve before the first batch, or that member's spend is silently absent
-  from the totals.
 - **`RunSlot.verbatim_recording`** — set only on block 0. Instrumentation on the harness side of the
   boundary: it changes what is written down, never what any actor is sent.
 - **`RAW_EVENT_LIST`** — the archive's own naming for an event list, and the only thing copied out
@@ -591,3 +588,4 @@ Compacted 2026-09-24, 2026-10-19 (every entry) and 2026-11-30 (by period); detai
   the vendor's rates); `test_prices_are_read_or_declared_unread_never_invented` reads each seat's
   rate through `observability.costs.token_rates_for`.
 - 2026-11-10 — PARKED (human ruling, Phase 3 step 0b): the benchmark's tests are not collected (`benchmarks/conftest.py` `collect_ignore_glob`) until its briefs move from the retired observation fields and `config/observations.yaml` to store records, at the next rerun (a new baseline, not comparable with the published numbers).
+- 2026-12-02 — Row U1 (user ruling: pricing relies on litellm alone): `Seat.price()`, `_PRICES` and `PRICES_UNREAD` deleted; `test_every_seat_is_priced_by_litellm` replaces the price tests (`environment.py` writes no `priceMTk`).

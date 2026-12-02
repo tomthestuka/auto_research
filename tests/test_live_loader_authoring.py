@@ -229,7 +229,6 @@ def _coder_seat() -> SeatOverride:
         provider=configured["provider"],
         model=configured["model"],
         parameters=dict(configured.get("parameters") or {}),
-        priceMTk=dict(configured.get("priceMTk") or {}),
         harness=configured.get("harness"),
         base_url=configured.get("base_url"),
         key_env=configured.get("key_env"),

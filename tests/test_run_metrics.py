@@ -11,6 +11,7 @@ driver run's message to the human.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from pathlib import Path
 
@@ -19,8 +20,32 @@ import pytest
 from auto_research.models.types import ModelUsage, RoleModelConfig
 from tests.test_toolkits_per_unit import configure, two_toolkits  # noqa: F401 — the configured toolkit
 
-PRICED = RoleModelConfig(name="priced", provider="anthropic", model="metrics-test-model",
-                         priceMTk={"input": 1_000_000.0, "output": 2_000_000.0})
+PRICED = RoleModelConfig(name="priced", provider="anthropic", model="metrics-test-model")
+
+
+@contextlib.contextmanager
+def priced_at(model: str, *, input_usd: float, output_usd: float):
+    """``model`` priced at ``input_usd`` an input token and ``output_usd`` an output token while the
+    block runs, its litellm entry registered through production's binding (``prices.bind``, a resume's
+    path), and its earlier entry registered back after."""
+    from auto_research.observability import prices
+
+    lite = prices.litellm()
+    earlier = dict(lite.model_cost.get(model) or {})
+    entry = {**earlier, "input_cost_per_token": input_usd, "output_cost_per_token": output_usd,
+             "litellm_provider": "anthropic", "mode": "chat"}
+    prices.bind(prices.PriceMap(litellm_version="test", source="test", entries={model: entry}))
+    try:
+        yield
+    finally:
+        if earlier:
+            lite.register_model({model: earlier})
+
+
+@pytest.fixture(autouse=True)
+def _metrics_model():
+    with priced_at(PRICED.model, input_usd=1.0, output_usd=2.0):
+        yield
 
 
 async def _priced_call(meter, role: str, *, inputs: int, outputs: int) -> None:
@@ -56,7 +81,8 @@ def _write_ledger(path: Path) -> None:
         await Seat("reviewer/c1/c2", meter).turn([("analyst_worker", 5, 5)])
         await _priced_call(meter, "reviewer", inputs=7, outputs=0)  # outside every turn: no instance
 
-    asyncio.run(go())
+    with priced_at(PRICED.model, input_usd=1.0, output_usd=2.0):  # also when another module calls it
+        asyncio.run(go())
 
 
 def test_spend_per_instance_and_subtree_from_production_writers(tmp_path):
@@ -302,11 +328,12 @@ def test_a_run_that_spawns_asks_and_cites_is_counted_exactly(tmp_path, monkeypat
 
     reviewer_net, child_net, product, run_id = _research_run(tmp_path, monkeypatch)
     child = source = "holder"
-    # The child's member is priced, and its first call reports its usage: the run spends $2.
+    # The child's member is priced at $1 an input token, and its first call reports its usage: the
+    # run spends $2.
     models = Path(os.environ[CONFIG_DIR_ENV]) / "models.yaml"
-    config = yaml.safe_load(models.read_text(encoding="utf-8"))
-    config["roles"]["analyst"]["members"][0]["priceMTk"] = {"input": 1_000_000.0, "output": 0.0}
-    models.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+    member = yaml.safe_load(models.read_text(encoding="utf-8"))["roles"]["analyst"]["members"][0]
+    priced = priced_at(member["model"], input_usd=1.0, output_usd=0.0)
+    priced.__enter__()  # exited once the run below ends
     first = ModelResponse(content="", stop="tool_use", usage=ModelUsage(input_tokens=2), tool_calls=[
         ToolCall(id="u0", name="write_report", arguments={"content": report_content("worker", claim=CLAIM)})])
 
@@ -336,7 +363,10 @@ def test_a_run_that_spawns_asks_and_cites_is_counted_exactly(tmp_path, monkeypat
         ("turn_end", {"summary": "answered"}),
     ])
 
-    asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path), timeout=300))
+    try:
+        asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path), timeout=300))
+    finally:
+        priced.__exit__(None, None, None)
 
     assert not reviewer_net.errors and not child_net.errors and not reviewer_net.script and not child_net.script
     rows = _ledger(tmp_path)

@@ -88,11 +88,11 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `check_required_env`, which is what loads `.env`),
   `models.capabilities.check_member_capabilities` (every configured member's model has an entry in
   `config/model_capabilities.yaml`, Z1d),
-  `observability.prices.check_model_prices` (after it: every configured member's rates from
-  models.dev, then litellm's live map, then `priceMTk`, fetched over the network, recorded on the
-  ledger as `cost.prices` and bound to the run's cost meter; a resume binds what its launch recorded
-  and fetches nothing; a failed fetch, a member priced from config or sources disagreeing by more
-  than 5% is a warning),
+  `observability.prices.check_model_prices` (after it: the price map litellm loaded, its version,
+  source and revision and every configured model's entries, bound to the run's cost meter and recorded
+  on `run.start`; a member litellm cannot price is refused, naming it and litellm's version; a resume
+  registers the recorded entries; a map litellm fell back to, or a resume whose launch recorded none,
+  is a warning),
   `models.media_probe.check_member_media` (registered last: every distinct configured chat
   member answers one tiny image and one tiny PDF through the real call; paid, its cost on the
   ledger; Z1e),
@@ -457,3 +457,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   `InboxEntry.figures` and `add_steer(figures=)`; preflight `topology` (`check_topology_file`),
   `config_paths.topology_yaml()`, the definition checks reading the launch's seats beside the templates; docs describe
   the run's state, the resume and `ResearchRun` by the router; `env.model_call_timeouts`.
+- 2026-12-02 — Row U1: preflight `model_prices` reads litellm's loaded map (recorded on `run.start`), refuses a member litellm cannot price; `cost.prices` retired.

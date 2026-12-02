@@ -65,6 +65,9 @@ os.environ.update(TRACING_OFF)
 #: found from the cwd in an xdist worker (whose ``__main__`` has no file): the checkout's real keys would
 #: enter whichever test first imports it. Tests read no ``.env`` but a live test's (``_dotenv_for_live_tests``).
 os.environ["LITELLM_MODE"] = "PRODUCTION"
+#: litellm's import fetches its live price map unless told to read the one bundled with the pinned
+#: version: tests price at that bundled map (deterministic, no network at import; user ruling 2026-12-02).
+os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
 
 from auto_research.config_paths import CONFIG_DIR_ENV  # noqa: E402 — after the tracing switch
 from tests.seats import SEATS_ENV, parse_seats, write_config_dir  # noqa: E402

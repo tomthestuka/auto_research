@@ -15,7 +15,7 @@ dependencies:
   - google-genai>=0.3
   # orchestration + observability
   - langsmith>=0.1.130
-  - litellm>=1.93   # community per-model price map (incl. cache/reasoning tokens); used for cost only, lazy-imported
+  - litellm=1.110.2  # pinned: prices every call (observability.costs) through usage transformers litellm does not document
   # literature sources
   - arxiv>=2.1
   - ads>=0.12

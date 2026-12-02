@@ -62,12 +62,14 @@ class ModelUsage(BaseModel):
     - ``cache_read_tokens`` — prompt tokens served from the provider cache
       (billed ~0.1x input).
     - ``cache_write_tokens`` — prompt tokens written to the cache (Anthropic
-      cache-creation, billed ~1.25x input; 0 where the provider caches
-      implicitly with no write premium).
+      cache creation; OpenAI's ``input_tokens_details.cache_write_tokens``, a subset of its
+      ``input_tokens`` taken out of ``input_tokens`` here; 0 where the provider reports none).
     - ``output_tokens`` — all generated tokens, **including** reasoning/thinking
       (providers bill thinking as output and count it here).
-    - ``reasoning_tokens`` — the reasoning/thinking subset of ``output_tokens``,
-      informational only (already priced within ``output_tokens``).
+    - ``reasoning_tokens`` — the reasoning/thinking subset of ``output_tokens``.
+
+    The counts are for display, metrics and the ledger; dollars come from ``vendor`` (user ruling
+    2026-12-02: billing is litellm's, ``observability.costs``).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -77,6 +79,11 @@ class ModelUsage(BaseModel):
     cache_read_tokens: int = Field(default=0, ge=0)
     cache_write_tokens: int = Field(default=0, ge=0)
     reasoning_tokens: int = Field(default=0, ge=0)
+    vendor: dict[str, Any] | None = None
+    """The vendor's own usage object, as JSON, as the adapter or runtime received it (Anthropic's
+    ``usage``, an OpenAI-dialect Responses ``usage``, Gemini's ``usageMetadata``): what litellm
+    prices, its cache lifetimes and tiers included. ``None`` for a usage known only by its counts
+    (a test double), which ``observability.costs`` prices from the counts and marks so."""
 
 
 class ToolCall(BaseModel):
@@ -418,7 +425,6 @@ class RoleModelConfig(BaseModel):
     (``models.registry.resolve``)."""
     provider: ProviderName
     model: str = Field(min_length=1)
-    priceMTk: dict[str, float] = Field(default_factory=dict)
     parameters: dict[str, Any] = Field(default_factory=dict)
     context_tokens: int | None = Field(default=None, ge=1)
     """An override of the member's input limit in tokens. Unset, the limit is litellm's

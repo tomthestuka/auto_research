@@ -188,6 +188,15 @@ def _toolkit_ci_refusal(recorded: Any) -> str | None:
     return toolkit_contract.ci_resume_problem(recorded, contracts)
 
 
+def _recorded_prices() -> dict[str, Any]:
+    """``{"prices": …}``: the price map the run's meter was bound to at the launch, else nothing."""
+    from auto_research.observability.costs import current_cost_meter
+
+    meter = current_cost_meter()
+    prices = meter.prices if meter is not None else None
+    return {"prices": prices.model_dump(mode="json")} if prices is not None else {}
+
+
 def _bound_report_jobs() -> dict[str, list[str]] | None:
     from auto_research.agents import report_jobs
 
@@ -1488,6 +1497,9 @@ async def run_research(
                 "human_channel": _channel_name(human_handler),
                 # The run was launched with the overseer (recorded only then); a resume runs as recorded.
                 **({"overseer": True} if overseer else {}),
+                # The litellm price map the run is priced at (preflight `model_prices`); a resume
+                # re-registers its entries (user ruling 2026-12-02).
+                **_recorded_prices(),
             },
         )
         started = True

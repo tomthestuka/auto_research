@@ -458,7 +458,7 @@ class DrivenTurn(TurnRun):
                 if event.token in self._steered and self._steered[event.token][1] is None:
                     self._steered[event.token][1] = self._requests + 1
             elif isinstance(event, Usage):
-                await self._late_usage(event.usage)
+                await self._late_usage(event)
             elif isinstance(event, Stopped):
                 self._in_flight = False
                 await self._door_check()
@@ -509,6 +509,7 @@ class DrivenTurn(TurnRun):
         if self._past_acceptance():
             await self._after_accept(response)
             return False
+        response = await self._sized(response)
         # The runtime's own calls are logged first: they are already running, so a caps check that
         # ends the turn here must not leave them out of the ledger.
         snapshot = self.tools.snapshot()
@@ -695,19 +696,27 @@ class DrivenTurn(TurnRun):
                 entry[1] = self._requests + 1
         return True
 
-    async def _late_usage(self, usage: Any) -> None:
+    async def _late_usage(self, event: Usage) -> None:
         """The usage of the latest request, reported after it: recorded (its ``model_turn`` line
-        went out with none), and it is the prompt size the compaction trigger reads from then on,
-        with the conversation as it stood at that request. Only Codex reports late; the size is the
-        usage's prompt classes as its runtime maps them (``openai_codex._usage``)."""
-        tokens = usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens
+        went out with none), and its size (the runtime's reading, ``Usage.size``) is the prompt size
+        the compaction trigger reads from then on, with the conversation as it stood at that
+        request."""
+        tokens = event.size
         if self._request_sent is not None and tokens:
             self._reported = (tokens, self._request_sent)
             self.ctx.session["prompt_tokens"], self.ctx.session["sent_len"] = self._reported
         await self._record(
             REQUEST_USAGE_EVENT, 7, f"{self.host.label} request {self._requests} used {tokens:,} prompt tokens",
             {"request": self._requests, "iteration": self.ctx.iteration,
-             "usage": usage.model_dump() if hasattr(usage, "model_dump") else dict(vars(usage))})
+             "usage": event.usage.model_dump(), "size": tokens})
+
+    async def _sized(self, response: ModelResponse) -> ModelResponse:
+        """``response`` with the size the runtime computes for its own compaction
+        (``Runtime.context_size``), when it has one and answers: the size the compaction trigger
+        reads (user ruling 2026-12-02: an SDK runtime's unit reads its runtime's own figure)."""
+        reader = getattr(self.runtime, "context_size", None)
+        size = await reader() if reader is not None else None
+        return response.model_copy(update={"prompt_tokens": size}) if size else response
 
     def _due(self) -> tuple[list[dict], tuple[str | None, int]]:
         """The tools the agent is offered (the door's less those the runtime omits, plus the
@@ -739,7 +748,7 @@ class DrivenTurn(TurnRun):
                     elif isinstance(event, ToolResult):
                         await self._native_result(event)
                     elif isinstance(event, Usage):
-                        await self._late_usage(event.usage)
+                        await self._late_usage(event)
                     elif isinstance(event, TextSampled):
                         if event.token in self._steered and self._steered[event.token][1] is None:
                             self._steered[event.token][1] = self._requests + 1

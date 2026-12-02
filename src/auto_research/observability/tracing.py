@@ -1,58 +1,45 @@
 """LangSmith tracing wrapper for provider calls.
 
-Every model call funnels through here, so this is where per-call cost is recorded — into the run's
-:class:`~auto_research.observability.costs.CostMeter`, which accumulates the run total and writes
-one ``cost.call`` event into the monitor JSONL (the run's single source of truth), and — when
-tracing is on — onto the LangSmith run as ``usage_metadata`` + cost metadata so the LangSmith
-dashboard shows spend without a provider admin panel ([I5]).
+Every model call of our own harness funnels through here, so this is where its cost is priced
+(``observability.costs.cost_for_call``: litellm over the vendor's usage object) and recorded into the
+run's :class:`~auto_research.observability.costs.CostMeter`, which writes one ``cost.call`` event
+into the monitor JSONL (the run's single source of truth); when tracing is on, the same dollars go
+onto the LangSmith run through its documented path, ``run.set(usage_metadata=…)`` with the token
+counts and ``input_cost``/``output_cost``/``total_cost``
+(docs.langchain.com/langsmith/log-llm-trace, "Provide token and cost information").
 """
 
 from collections.abc import Awaitable, Callable
 import os
 
 from auto_research.models.types import ModelResponse, RoleModelConfig
-from auto_research.observability.costs import cost_for_call, current_cost_meter
+from auto_research.observability.costs import CallCost, cost_for_call, current_cost_meter
 
 
-def _annotate_langsmith_usage(role: str, config: RoleModelConfig, response: ModelResponse) -> None:
-    """Attach token usage + cost to the current LangSmith run (best-effort, never fatal).
+def usage_metadata(cost: CallCost) -> dict:
+    """LangSmith's ``usage_metadata`` for a priced call: ``input_tokens`` is the whole prompt, the
+    cached and written subsets in ``input_token_details``, and the call's dollars as priced."""
+    total_input = cost.input_tokens + cost.cache_read_tokens + cost.cache_write_tokens
+    return {
+        "input_tokens": total_input,
+        "output_tokens": cost.output_tokens,
+        "total_tokens": total_input + cost.output_tokens,
+        "input_token_details": {"cache_read": cost.cache_read_tokens, "cache_creation": cost.cache_write_tokens},
+        "output_token_details": {"reasoning": cost.reasoning_tokens},
+        "input_cost": cost.input_cost_usd,
+        "output_cost": cost.output_cost_usd,
+        "total_cost": cost.total_cost_usd,
+    }
 
-    Reports the LangSmith-standard ``usage_metadata`` (``input_tokens`` is the TOTAL prompt incl.
-    cache; the cached/created subsets go in ``input_token_details`` so LangSmith's native cost can
-    key off ``ls_model_name``/``ls_provider``), plus our own computed ``cost_usd`` so spend is
-    visible/filterable even for models LangSmith's price map doesn't know.
-    """
+
+def _annotate_langsmith(cost: CallCost) -> None:
+    """Set the call's usage and dollars on the current LangSmith run (best-effort, never fatal)."""
     try:
         from langsmith import get_current_run_tree
 
         run = get_current_run_tree()
-        if run is None:
-            return
-        usage = response.usage
-        entry = cost_for_call(role, config, usage)
-        total_input = usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens
-        run.add_metadata(
-            {
-                "usage_metadata": {
-                    "input_tokens": total_input,
-                    "output_tokens": usage.output_tokens,
-                    "total_tokens": total_input + usage.output_tokens,
-                    "input_token_details": {
-                        "cache_read": usage.cache_read_tokens,
-                        "cache_creation": usage.cache_write_tokens,
-                    },
-                    "output_token_details": {"reasoning": usage.reasoning_tokens},
-                },
-                "cost_usd": entry.total_cost_usd,
-                "cost_breakdown_usd": {
-                    "input": entry.input_cost_usd,
-                    "output": entry.output_cost_usd,
-                    "cache_read": entry.cache_read_cost_usd,
-                    "cache_write": entry.cache_write_cost_usd,
-                },
-                "price_source": entry.price_source,
-            }
-        )
+        if run is not None:
+            run.set(usage_metadata=usage_metadata(cost))
     except Exception:  # noqa: BLE001 — observability must never break a real model call
         pass
 
@@ -63,16 +50,25 @@ async def traced_model_call(
     config: RoleModelConfig,
     provider_call: Callable[[], Awaitable[ModelResponse]],
 ) -> ModelResponse:
-    """Run a provider call under LangSmith tracing and record its cost on the run's meter.
+    """Run a provider call under LangSmith tracing, price it once and record it on the run's meter.
 
     With no meter installed (a bare probe, an isolated unit/live test), the call runs unchanged and
-    is simply not accumulated — there is no cost log outside a run's monitor ledger.
+    is not accumulated: there is no cost log outside a run's monitor ledger.
     """
+
+    priced: list[CallCost] = []
+
+    async def _priced() -> ModelResponse:
+        response = await provider_call()
+        cost = cost_for_call(role, config, response.usage)
+        priced.append(cost)
+        _annotate_langsmith(cost)  # inside the traced span, so it reaches its run
+        return response
 
     if os.getenv("LANGCHAIN_TRACING_V2", "").lower() == "true":
         from langsmith import traceable
 
-        @traceable(
+        runner = traceable(
             name="llm_call",
             run_type="llm",
             metadata={
@@ -80,19 +76,12 @@ async def traced_model_call(
                 "member": config.name,
                 "provider": config.provider,
                 "model": config.model,
-                # LangSmith keys its native cost computation off these two.
                 "ls_provider": config.provider,
                 "ls_model_name": config.model,
             },
-        )
-        async def _call() -> ModelResponse:
-            response = await provider_call()
-            _annotate_langsmith_usage(role, config, response)
-            return response
-
-        runner = _call
+        )(_priced)
     else:
-        runner = provider_call
+        runner = _priced
 
     try:
         response = await runner()
@@ -114,6 +103,6 @@ async def traced_model_call(
         raise
 
     meter = current_cost_meter()
-    if meter is not None:
-        await meter.record_call(role, config, response.usage)
+    if meter is not None and priced:
+        await meter.record(priced[0])
     return response

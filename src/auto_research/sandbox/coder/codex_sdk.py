@@ -17,9 +17,10 @@ Where the two harnesses genuinely differ, and how each difference is handled her
   elicitation; our own escalation server's tools are accepted, any other server's declined.
 * **Git.** ``.git`` is read-only inside every writable root of the jail, so the coder cannot
   commit. The §9.9 backstops (gate-entry auto-revert, per-attempt base-ref reset) are unchanged.
-* **Cost.** Codex reports token counts per turn (``ThreadTokenUsage.last``), which map onto our
-  own usage classes, so its spend is priced through the same path as every chat role rather than
-  arriving as an opaque session dollar figure.
+* **Cost.** The thread is started with raw events, so each model response's end
+  (``rawResponse/completed``) carries OpenAI's own usage object; each response is booked there,
+  once, priced by litellm as every chat call is (``observability.costs``), never from the thread's
+  usage report (a snapshot Codex also repeats).
 * **Escalation.** The coder's ``message`` tool (to the lead or the human) is served over a Streamable-HTTP MCP endpoint
   running in this process, so their handlers still reach the live lead object and the real HITL
   connector. See :mod:`auto_research.sandbox.coder.escalation_server`.
@@ -370,6 +371,8 @@ class CodexBackend(CodingPipeline):
             # honoured (2026-08-19).
             "developerInstructions": self._system_prompt,
             "ephemeral": True,
+            # Each model response's end, with its usage (``rawResponse/completed``): what is booked.
+            "experimentalRawEvents": True,
         }
         if self._provider != "openai":
             params["modelProvider"] = self._provider
@@ -607,9 +610,8 @@ class CodexBackend(CodingPipeline):
             elif kind in _TOOL_ITEM_TYPES:
                 await self._record_tool_item(root, kind)
 
-        usage = getattr(payload, "token_usage", None)
-        if usage is not None:
-            await self._record_usage(usage)
+        if method == "rawResponse/completed":
+            await self._record_usage(payload)
 
         if method == "turn/completed":
             turn = getattr(payload, "turn", None)
@@ -655,35 +657,22 @@ class CodexBackend(CodingPipeline):
             summary = f"coder → web_search: {cap_text(data['input'], 60)}"
         await emit(self._monitor, "coder.tool_use", level=7, summary=summary, data=data)
 
-    async def _record_usage(self, usage: Any) -> Any:
-        """Book this turn's tokens on the run's cost meter.
-
-        Codex reports real token counts, so unlike the Claude harness's session dollar figure this
-        spend is priced by the same code that prices every chat role, from the coder member's own
-        entry in ``config/models.yaml``.
-        """
-        from auto_research.models.types import ModelUsage
+    async def _record_usage(self, payload: Any) -> Any:
+        """Book one model response on the run's cost meter, from the usage its
+        ``rawResponse/completed`` carries (``_responses.codex_response_usage``), priced by litellm
+        from the coder member's model."""
+        from auto_research.models.providers._responses import codex_response_usage
         from auto_research.observability import current_cost_meter
 
         meter = current_cost_meter()
-        last = getattr(usage, "last", None)
-        if meter is None or last is None:
+        params = getattr(payload, "params", None)
+        if not isinstance(params, dict):
+            dumped = payload.model_dump(mode="json", by_alias=True) if hasattr(payload, "model_dump") else None
+            params = dumped if isinstance(dumped, dict) else {}
+        usage = codex_response_usage(params)
+        if meter is None or usage is None:
             return None
-        cached = int(getattr(last, "cached_input_tokens", 0) or 0)
-        total_input = int(getattr(last, "input_tokens", 0) or 0)
         try:
-            return await meter.record_call(
-                "coder",
-                self._member,
-                ModelUsage(
-                    # Codex reports total input with the cached part called out, so uncached
-                    # input is the difference (the same normalization the OpenAI chat adapter does).
-                    input_tokens=max(total_input - cached, 0),
-                    cache_read_tokens=cached,
-                    cache_write_tokens=int(getattr(last, "cache_write_input_tokens", 0) or 0),
-                    output_tokens=int(getattr(last, "output_tokens", 0) or 0),
-                    reasoning_tokens=int(getattr(last, "reasoning_output_tokens", 0) or 0),
-                ),
-            )
+            return await meter.record_call("coder", self._member, usage)
         except Exception:  # noqa: BLE001 — cost accounting never breaks an authoring turn
             return None

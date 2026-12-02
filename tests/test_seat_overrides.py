@@ -139,12 +139,11 @@ def test_an_explicit_parameters_argument_wins_over_the_pin():
     assert member.parameters == {"reasoning": {"effort": "low"}}
 
 
-def test_a_sweep_seat_round_trips_with_its_price():
+def test_a_sweep_seat_round_trips():
     arms = pytest.importorskip("benchmarks.science_bench.arms")
     override = from_seat(arms.COLEAD)
     assert (override.provider, override.model) == (arms.COLEAD.provider, arms.COLEAD.model)
     assert override.parameters == arms.COLEAD.parameters()
-    assert override.priceMTk == arms.COLEAD.price()
 
 
 def test_coder_harness_fields_reach_the_member():
@@ -203,13 +202,12 @@ def test_a_temporary_directory_is_removed_and_a_given_one_is_kept(tmp_path):
 
 
 def test_a_configured_seat_reads_the_member_through_the_configuration_pointer():
-    """Inside an override it returns the overriding member, settings and prices included."""
-    second = seat("dashscope", "qwen3.7-plus", parameters={"reasoning": {"effort": "low"}},
-                  priceMTk={"input": 0.4, "output": 1.2})
+    """Inside an override it returns the overriding member, its settings included."""
+    second = seat("dashscope", "qwen3.7-plus", parameters={"reasoning": {"effort": "low"}})
     with seated(analyst=[seat("anthropic", "claude-sonnet-5"), second]):
         got = configured_seat("analyst", 1)
-    assert (got.provider, got.model, got.parameters, got.priceMTk) == (
-        "dashscope", "qwen3.7-plus", {"reasoning": {"effort": "low"}}, {"input": 0.4, "output": 1.2})
+    assert (got.provider, got.model, got.parameters) == (
+        "dashscope", "qwen3.7-plus", {"reasoning": {"effort": "low"}})
 
 
 def test_a_configured_seat_seats_another_role_as_the_registry_resolves_its_own():
@@ -220,7 +218,6 @@ def test_a_configured_seat_seats_another_role_as_the_registry_resolves_its_own()
     assert lead.role == "librarian_io"
     assert (lead.config.provider, lead.config.model, lead.config.parameters) == (
         worker.provider, worker.model, worker.parameters)
-    assert lead.config.priceMTk == worker.priceMTk
 
 
 def test_a_configured_coder_seat_keeps_its_harness_fields():

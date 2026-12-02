@@ -76,10 +76,12 @@ class ToolResult:
 
 @dataclass(frozen=True)
 class Usage:
-    """The usage of the runtime's latest :class:`Request`, reported only after it was emitted
-    (Codex emits a request at its call's start and reports its usage once the call ran)."""
+    """The usage of the runtime's latest :class:`Request`, reported only after it was emitted (a
+    runtime that emits a request before its usage arrives), with that request's size in tokens as
+    the runtime reads it (``ModelResponse.prompt_size``): what the compaction trigger reads."""
 
     usage: ModelUsage
+    size: int
 
 
 @dataclass(frozen=True)
@@ -162,6 +164,12 @@ class Runtime(Protocol):
     async def close(self) -> None:
         """Take the session down, its process tree with it; idempotent. The session's home is kept
         (step 5 R2e: a later process may reopen it)."""
+
+    # Optional (U1, user ruling 2026-12-02): a runtime without it is read by its requests' sizes.
+    async def context_size(self) -> int | None:
+        """The size in tokens of the session's latest request as the runtime itself computes it for
+        its own compaction, asked when the driver reads that request (its calls still held); ``None``
+        when the runtime does not answer."""
 
     # Optional (step 5 R2e): a runtime without it is reseeded from the ledger instead.
     async def resume(self, spec: Any, session: Mapping[str, Any]) -> None:

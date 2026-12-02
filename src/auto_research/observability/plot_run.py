@@ -14,10 +14,9 @@ time. That matters because the two things this file used to do both under-report
   GPT co-lead's spend and a GPT analyst worker's were added together under "analyst /
   gpt-5.6-terra", hiding the provider-decorrelated reviewer's real cost.
 
-Both now key on **role**, so a role is never folded into another's slice and never missing.
-
-For logs written before `cost.call` existed, the old pair-matching estimate is still used as a
-fallback, priced through `token_rates_for` outside a run (the cached source copies, then `priceMTk`).
+Both now key on **role**, so a role is never folded into another's slice and never missing. A log
+written before `cost.call` existed (2026-07-29) has nothing to chart: no price arithmetic is ours
+(user ruling 2026-12-02).
 """
 
 from __future__ import annotations
@@ -29,9 +28,7 @@ from pathlib import Path
 
 import matplotlib.patches as mpatches
 import matplotlib.pyplot as plt
-import yaml
 
-from auto_research.config_paths import models_yaml
 from auto_research.monitor.events import read_rows
 
 
@@ -86,39 +83,6 @@ _ROLE_ORDER = [
 ]
 
 
-def _load_models_yaml(path: Path | None = None) -> dict:
-    path = Path(path) if path is not None else models_yaml()
-    with path.open("r", encoding="utf-8") as f:
-        return yaml.safe_load(f) or {}
-
-
-def _build_rates(roles: dict) -> dict:
-    """{model_id: TokenRates} — `token_rates_for` outside a run: the cached source copies, then `priceMTk`.
-
-    Only needed for the pre-`cost.call` fallback path; a modern log carries its own prices.
-    """
-    from auto_research.models.types import RoleModelConfig
-    from auto_research.observability.costs import token_rates_for
-
-    rates: dict = {}
-    for group in roles.values():
-        for member in group.get("members", []):
-            model = member.get("model", "")
-            if not model or model in rates:
-                continue
-            try:
-                cfg = RoleModelConfig(
-                    name=member.get("name", model),
-                    provider=member["provider"],
-                    model=model,
-                    priceMTk=member.get("priceMTk", {}),
-                )
-                rates[model] = token_rates_for(cfg)
-            except Exception:  # noqa: BLE001 — a malformed member just drops out of the chart
-                continue
-    return rates
-
-
 def _calls_from_cost_events(events: list[dict], to_min) -> list[dict]:
     """One record per priced call, from the run's own ledger. Complete by construction."""
     calls = []
@@ -140,55 +104,6 @@ def _calls_from_cost_events(events: list[dict], to_min) -> list[dict]:
                 "source": data.get("price_source") or "?",
             }
         )
-    return calls
-
-
-def _calls_from_pairs(events: list[dict], rates: dict, roles_cfg: dict, to_min) -> list[dict]:
-    """Fallback for logs predating `cost.call`: match `.input` → `.output` and price it."""
-    model_for_role: dict[str, str] = {}
-    for role, group in roles_cfg.items():
-        members = group.get("members", [])
-        if members:
-            model_for_role[role] = members[0]["model"]
-
-    calls: list[dict] = []
-    used: set[int] = set()
-    for start in events:
-        name = start.get("event", "")
-        if not name.endswith(".input"):
-            continue
-        base, role = name[:-6], name.split(".")[0]
-        for end in events:
-            if (
-                end.get("event") == base + ".output"
-                and end["sequence"] > start["sequence"]
-                and end["sequence"] not in used
-                and "usage" in (end.get("data") or {})
-            ):
-                used.add(end["sequence"])
-                usage = end["data"]["usage"]
-                model = model_for_role.get(role, "?")
-                rate = rates.get(model)
-                cost = (
-                    usage.get("input_tokens", 0) * rate.input
-                    + usage.get("output_tokens", 0) * rate.output
-                    + usage.get("cache_read_tokens", 0) * rate.cache_read
-                    + usage.get("cache_write_tokens", 0) * rate.cache_write
-                ) if rate else 0.0
-                calls.append(
-                    {
-                        "role": role,
-                        "member": "",
-                        "model": model,
-                        "at": to_min(end["created_at"]),
-                        "cost": cost,
-                        "in_tok": usage.get("input_tokens", 0),
-                        "out_tok": usage.get("output_tokens", 0),
-                        "cache_read": usage.get("cache_read_tokens", 0),
-                        "source": "estimated",
-                    }
-                )
-                break
     return calls
 
 
@@ -221,12 +136,7 @@ def main() -> None:  # noqa: C901
         ).total_seconds() / 60
 
     calls = _calls_from_cost_events(events, to_min)
-    if calls:
-        print(f"Read {len(calls)} priced calls from the run's cost ledger.")
-    else:
-        roles_cfg = _load_models_yaml().get("roles", {})
-        calls = _calls_from_pairs(events, _build_rates(roles_cfg), roles_cfg, to_min)
-        print(f"No cost.call events; estimated {len(calls)} calls from .input/.output pairs.")
+    print(f"Read {len(calls)} priced calls from the run's cost ledger.")
     if not calls:
         sys.exit("No priced calls found in this log.")
 
