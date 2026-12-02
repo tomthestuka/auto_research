@@ -23,6 +23,7 @@ LIVE = ("test_live_", "live_")
 #: Classes defined outside ``tests/doubles.py`` that another test file imports, none of them a double:
 #: each with what it is. A new entry here is a decision: a double belongs in ``tests/doubles.py``.
 HELPERS = {
+    "tests.vendor_wire.Wire": "the vendor's HTTP service answered from scripted events (outside the code under test, faked at the wire; the vendor SDK client stays real)",
     "tests.invariants.drivers.Reply": "one scripted human answer (data)",
     "tests.invariants.drivers.Sent": "what one scripted model call was sent (data)",
     "tests.invariants.drivers.ScriptError": "the test's script went wrong (an exception)",
@@ -47,6 +48,9 @@ HELPERS = {
 #: Classes a live cell (``test_live_*.py``, ``live_*.py``) may define: data records, the shared harness,
 #: and a production class subclassed only to record what it returns (it cannot drift from itself).
 LIVE_CLASSES = {
+    "tests.test_live_streaming._Timed": "the real transport, each chunk timestamped (instruments, fakes nothing)",
+    "tests.test_live_streaming._Stream": "the real response stream, each chunk timestamped",
+    "tests.test_live_streaming._Client": "the real vendor client built on the timed transport",
     "tests.live_dry.FirstRequest": "the dry run's refusal (an exception)",
     "tests.live_team.Team": "the shared live harness",
     "tests.live_team.TeamRun": "the shared live harness",
