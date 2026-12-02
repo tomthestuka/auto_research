@@ -2399,7 +2399,7 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
     (no argument) reads the same set.
 
 ## Changelog
-Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history. Every ruling below is still in force unless it
+Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git history. Every ruling below is still in force unless it
 says otherwise.
 - 2026-05-26 -> 2026-09-25 — Phases 1–2: the tool registry, the persistent per-worker sandbox and
   the run workspace; the authoring flow (`propose_and_pr`, `AuthoringSession`, `approve_edit`), the
@@ -2529,80 +2529,39 @@ says otherwise.
   exec as Codex ships it (user ruling S2, LV2). Not ruled (LV2, open question): the coder's Codex sessions
   keep `danger-full-access` and their network (the units' network-off permission profile is not applied
   to the coder).
-- 2026-11-22 — Phase 3 step 5 rows G1 and W1: `jail.unit_policy(network=True)`, a unit's REPL and shell
-  jailed without the network when its reach says so (`--unshare-net`), an agent process keeping it (its
-  model API), the opener never having it; `PersistentSandbox` jails its REPL (and pool REPLs) with
-  `reach.network` and filters its environment catalogue to `reach.environments`. W1:
-  `_builtin_server_config`, `UnitProcesses`, `unit_tmp` and `SandboxSettings` moved from `graph.runtime`
-  to `units.wiring`, the shell's `unit_policy(kind="shell")` passing `network=reach.network` (G1's open
-  item).
-- 2026-11-23 — G1b: the shell server binds only the environments its unit's reach names
-  (`units.wiring.environment_binds`; `_builtin_server_config(catalogue=)`), `all` the whole build
-  folders as before; `PersistentSandbox.reach` (read-only property).
-- 2026-11-23 — R2g (units/wiring): a unit's shell server is held unstarted and starts at its unit's first
-  turn, in a host task of its own; the tools it declares come from a launch probe of the real server
-  (`units.wiring.shell_listing`, preflight `shell_server`); `builtin_server` unchanged; openers start at
-  their first call only (`start_openers` removed).
-- 2026-11-23 — Row BR: `builtin_server`'s `bash_exec` description says "in a `tool_request` brief".
-- 2026-11-23 — RC3: the co-lead's verdict is filed in its loop through `turn_end`; the review hook
-  is unchanged, and an unfiled review reaches the lead as a counted co-lead failure.
-- 2026-11-23 — Row RC0 (ruling 6): a link whose brief's `depends_on` names earlier links shows each one's
-  state (`spec1: committed` / `spec1: not committed`, `agents.react.dependency_states`) to its coder in
-  the seed (`_initial_message`, "The links this one builds on, as they stand") and to the co-lead
-  (`run_review(dependencies=)` → `review_tool`'s payload `links_this_builds_on`);
-  `AuthoringSession.dependencies` / `dependency_states()`, set by the lead's chain driver; control flow
-  unchanged.
-- 2026-11-28 — Value boxes row 3: `ToolSpec.returns` (optional), `ToolkitRegistry.returns(name)`; a
-  malformed `returns` is a `manifest_errors` entry (via `spec_problems`) and `check_toolkit_manifests`'
-  refusal names it; `SandboxToolProvider.tool_entry` (in `agents.react`) passes it to the guard. A tool
-  declaring no `returns` still loads (launch requires roles only from row 10).
-- 2026-11-28 — Value boxes row 8 (the CI pipeline checks roles): `structural.return_roles` (minting
-  job) asks every new or changed tool for `returns` with `$stdout` (and `$products` with an output
-  argument), or `"navigation"`; the recorder writes each call's arguments (outputs left out) and
-  `layer_b.returns.roles` judges each watched tool's returns against its declared roles (uncovered
-  value, an echo declared measured, a constant that varies; two findings for the co-lead); a tool
-  whose manifest entry alone changed is watched; `watch_entries` carries the roles and input
-  arguments (`manifest_roles`); the regression job also runs the toolkit's root-level checks (every
-  top-level folder's `tests/`, a root `tests/`), so the store helper's store-access check judges the
-  change.
-- 2026-11-28 — Row 10 (value boxes, launch requires roles): `ToolkitRegistry.returns_errors` (every tool
-  without `returns`, or with a malformed one, from `provenance.inputs.required_returns_problems`, which
-  shares `returns_problems`); `check_toolkit_returns(root=None)` is preflight's own item
-  `toolkit_returns`, registered before `toolkit_manifests`, which refuses the same problems; each names
-  the tool (`<toolkit>.<package>.<tool>`), the toolkit's root and what to declare. The shared test
-  fixture toolkit (`tests/fixtures/toolkit.py`) and the registry fixtures declare `returns`.
-- 2026-11-28 — `env_build.CONDA_FORGE_ONLY` (`--override-channels -c conda-forge`) on every conda command the
-  builder runs (`build`'s and `replay`'s `conda create --file`, the solve dry-run), so a host `.condarc` listing
-  `defaults` no longer trips Anaconda's Terms-of-Service check (user ruling, option c; conda docs: `--override-channels`
-  "Do not search default or .condarc channels"; `CONDA_CHANNELS` alone only adds, which is why it did not help). The
-  user's conda configuration is untouched. Measured: a dry-run of an explicit conda-forge lock stops on the ToS without
-  the flags and passes with them. Test: `test_a_build_and_a_replay_create_from_conda_forge_alone_...`.
-- 2026-11-28 — Phase 3 step 6 row K1: the one-target-per-process global is gone. `AuthoringSession.target` (a `ToolkitContract`), set by `build_authoring_session(target=…)` (the lead's chain passes its seat's grant), reaches every gate, CI-test, review and commit site explicitly: `gate.run_gate(target=)`, `gate.run_tests_job(target=)`, `review.make_review_hook(target=)`, `approve_edit(target=)`, `committed_environments(..., target)`, `_build_structure_context(workdir, target)`, `_author_env(target=)`, `_build_backend(target=)`; every gate helper takes it (`_in_package`, `_gated`, `_touched_packages`, ...). `toolkit_contract.pipeline_toolkit()` survives only as the unbound default of a function run by hand. Test: `tests/test_pipeline_targets.py` (two sessions on two toolkits in one process each gate and commit into their own).
-- 2026-11-28 — Phase 3 step 6 row K9: the coding-pipeline contract. `coder/backend.py` is now the definition (`CodingPipeline` ABC: `build`, `start`, `send`, `steer`, `stop`, `reopen`, `probe`; `PipelineServices` and `HOST_SERVICES`; `PipelineLaunch`; `PipelineProbe`; `conformance_problems`; `run_version`), importing no implementation; `CoderBackend` retired. `ClaudeSdkBackend` and `CodexBackend` are its two instances, each declaring its services (all four) and its `build` and `probe`; the methods renamed `connect`→`start`, `drive`→`send`, `disconnect`→`stop` (the session's calls follow). `CodexBackend.stop` keeps its escalation endpoint object so `reopen` serves it again. `coder.harness.PIPELINES`/`pipeline_class` select by `harness:`; `merge_flow._build_backend` builds through the contract, refusing a non-conforming implementation or an unoffered service, and grants only the declared services; `merge_flow` re-exports only `_default_sdk_client_factory`, `_drive_author`, `_with_live_anthropic_key`. New launch check `pipeline_conformance` (`check_pipeline_conformance`, items 1–4 of design K §9; `coder_pairing_problem` shared with `check_coder_harness_supported`). New section "The coding pipeline as built", moved from `CLAUDE_p2.md` §9. Tests: `tests/test_pipeline_contract.py` (parametrized over `PIPELINES`, scripted vendor programs; real probes `slow`) and `tests/pipeline_fixtures.py` (one non-conforming fixture per item).
-- 2026-11-28 — Phase 3 step 6 row K3: the toolkit's own CI jobs. The gate runs each job of the toolkit's `ci.yaml` as the launch bound it (`toolkit_contract.declared_ci(target)`) after our seven, as `toolkit.<name>`, in submissions and the coder's `run_ci` (`run_tests_job`), from the judged export; `_pipeline`/`_passed` take the declared names, `GateReport.declared` carries them; `_earlier_tests` returns each package's tests only (folder discovery of root-level checks retired); the regression loop and the declared jobs share one local `once`. Tests: `tests/test_toolkit_ci.py`, `tests/test_gate_returns.py` (a declared job judges a change, runs in `run_ci`, read from the binding not the tree).
-- 2026-11-28 — Phase 3 step 6 row K2: a worktree per link and the merge queue; direct-branch mode retired. `build_authoring_session(direct_branch=<authoring branch>, link=)` makes `<worktree_base>/<toolkit>/<link>/tree` on branch `ar/<run>/<link>` off the branch's tip (`merge_queue.open_session_tree`); snapshots, candidate environments, failure patches and the Claude author's artifacts live in the link folder; the base ref is per link beside the ledger (`_base_ref_path(worktree_base, toolkit, link)`, `_read_persisted_base_ref(run, toolkit, link)`); the author's shell imports its tree, never the root. New `merge_queue.py`: `land` (per-toolkit `flock` on `<DATA_DIR>/locks/toolkit-<name>.lock`, `rebase_change` by `git apply --3way` onto a moved tip, the CI pipeline again there, the co-lead again only when the patch id changed, `commit_on_branch` with `landing_trailers`, `pipeline.land.intent` then `fast_forward` (`merge --ff-only`) then `pipeline.land`), `LandingReturned` (a conflict, a failing CI, a rejected changed patch, an unclean root: the submission refunded, the coder handed its next turn), `prune_dead_sessions` (the launch removes sessions of runs no longer running, `graph.runtime._prune_dead_sessions`). `approve_edit(trailers=)`. `review.bind_review` binds a verdict to the changeset manifest and its patch id (`ReviewBinding`); the default hook records its member on `run_review.reviewer`. `jail.coder_policy` binds a linked worktree's git dir and the repository's common dir read-only (`_worktree_git_dirs`). `aclose` removes the session's worktree and branch, landed or not. Tests: `tests/test_merge_queue.py`.
-- 2026-11-28 — Row K2 review fixes (stateless review findings 1-4): a patch `git apply --3way` refuses whole is saved in the link folder and applied again with `--reject` (no part of the change lost; the coder told the refused files and the saved patch; `Rebased`); an account-wide co-lead failure during a landing's re-review is raised by `react._commit_and_advance` as the run incident it is; a verdict is bound only once it is in; a CI pipeline that could not judge the change at the moved base is `LandingReturned("infrastructure")`, no coder turn promised. Residuals (K8: landing CI runs look like submissions, a withdrawn intent after a failed fast-forward, the prune of a committed-but-unlanded branch; K4/K6: two links with one name; others) are in CLAUDE.md §13 "Merge queue and parallel groups".
-- 2026-11-28 — Phase 3 step 6 follow-ups K3f and K9f. K3f (ruling C1): `gate.check_toolkit_ci_base`, launch preflight `toolkit_ci_base` (after `analysis_probe`): each job of each toolkit's `ci.yaml` runs once on an export of the launch commit (`_export_judged` with nothing judged, the live checkout masked), through `_default_test_runner` (`on_base=True`: failures worded for the toolkit's keeper) in the job's environment built by `_gate_environment`; a job failing there, selecting no test, or whose environment does not build refuses the launch naming the toolkit, the job and its failing tests (`_declared_jobs_on_base`). K9f (contract ruling): `CodingPipeline.start(brief) -> str` and `reopen(brief, restored_note) -> str` take the task at launch and run the first turn; `PipelineStartFailed`; both instances wrap their bring-up; `AuthoringSession._turn` dispatches the first turn to `start` (or `reopen` with `restored_note` when a submission was restored), `initial_message` is the task alone, `restored_note` new, `connect` records only; a start failure is recorded `coder.start_failed`, kept on `start_failed`, and closes the link as `start_failed` (no submission). Tests: `test_gate_returns.py` (three launch cells), `test_pipeline_contract.py` (cells on the new endpoints, a start-failure cell, `TasklessStart`/`NotelessReopen` fixtures), `test_merge_flow.py`, `test_chain_advance.py` (the two C2d cells rewritten for a start failure).
-- 2026-11-29 — K3f+K9f review rulings: a toolkit-declared CI job fails unless one of its tests passed (every selected test skipped is a failure, at launch in `toolkit_ci_base` and in every submission; C1; the real research_toolkit's `storelib` job passes on this machine); `backend.bring_up`/`settle_bring_up`, both instances' `stop` waits for a start in flight and closes what it built (R1); `AuthoringSession.start_failed_undelivered`, the holder's messages that reached no program, listed word for word in its notice (R3). Residual (R2): the brief read is recorded (`coder.toolspec.read`) when the seed is composed, before the program starts, so a link whose program never started shows the coder read its brief.
-- 2026-11-29 — Phase 3 step 6 row K6: the three-pair vendor check (`pipeline_pairs`, `select_pipeline_pair`, `holder_provider`, `PipelineVendorRefused`), run at launch for every seat and template holding `author_tools`, at a spawn and when a chain opens; `make_review_hook(colead_member=)`, `build_authoring_session(colead_member=)`; `pipeline_runtime_problem` (the own-loop rule is the pipeline's own, its texts no longer "until step 6"). Residual (main's ruling Q7): several coder members (per-member pairing at preflight, jail, backend) not built; a holder sharing the only coder's vendor cannot author.
-- 2026-11-29 — Phase 3 step 6 row K7: the pinned toolkit view. New `toolkit_view.py` (a commit's tracked files exported once per data dir, owner marks, `release_views`, `prune_views`); `JailPolicy.views` and `unit_policy(views=)` bind a view at its checkout's path (`_view_mount_points` makes the mount point of an entry nested inside a viewed checkout); `PersistentSandbox.pinned_commit`, `view_owner=`, `move_to` (start reads the pin, restarts keep it, the pool takes its parent's); `ToolkitRegistry.pin`, `pinned`, `refresh` (a pinned registry reads its commit's view; an unpinned one reloads when a checkout's HEAD moved); `AuthoringSession._refresh_onto_tip` (each coder turn starts on its tree moved onto a moved authoring tip, event `coder.refreshed`, a conflict marked at no credit or submission).
-- 2026-11-29 — Row K7 review fix F3: `jail_argv` refuses a pinned view that is missing at the bind (it bound nothing there before, leaving the checkout unmounted).
-- 2026-11-29 — Row K7 ruling R1: the views' lock (`toolkit_view._views_lock`, a `flock` on `toolkit_views/.lock`) around each pin's create-and-mark and each sweep's check-and-delete.
-- 2026-11-29 — Phase 3 step 6 row K8: `build_authoring_session(reopen=Reopen(base_ref, patch, entry))` reopens a link the run stopped in at its recorded base with the submission the ledger names (a patch that no longer applies is named in `_restored_note`); `AuthoringSession.adopt(sha)` records a landing cut after its fast-forward, environments built from the commit's diff; `AuthoringSession.send` hands a program not yet started its task first. `merge_queue`: `pipeline.land.queue` at `land`'s entry (`queued_acceptance`, `manifest_sha256`), `on_branch`, `commit_manifest`, `QUEUE_EVENT`/`INTENT_EVENT`/`LAND_EVENT`. `heal_toolkit_branch_if_dirty` and `BranchHealResult` retired (main's ruling Q2); `check_toolkit_branch_clean`'s text no longer offers a resume heal.
-- 2026-11-29 — Row K8 review rulings: `merge_queue.land` writes `pipeline.land.failed` (`FAILED_EVENT`) on every exit that neither lands nor gives the change back (a cancel writes nothing: still queued); `landed_by_trailers(root, branch, *, run, link, since)` finds a landing by its `AR-Run`/`AR-Link` trailers; `_restored_note` names the prune's patch of the tree (`entry["pruned"]`, also for a link with no submission).
-- 2026-11-29 — Row K8 re-review ruling 1: `authoring.snapshot.saved` carries the base the snapshot was taken at (`base`), where a resume reopens the link.
-- 2026-11-29 — Row K8: `coder.session_start` carries the base the session's tree opened on (`base`), which a resume searches the authoring branch past.
-- 2026-11-30 — `review.check_author_reviewer_decorrelation` raises the `DefinitionError` of definitions that do not
-  load (it had read them as none, so a granting template went unchecked; main's ruling).
-- 2026-11-30 — Row 6a M: `member_runtime_problem` extracted from `check_unit_runtimes`; both and `pipeline_runtime_problem` resolve `<role>/<member>`.
-- 2026-12-01 — Step 6a row S: docs name the one analyst and the holder (no debate, no consensus package); behaviour unchanged.
-- 2026-12-01 — Step 6a row S (main's ruling): `check_author_reviewer_decorrelation` and `check_unit_runtimes` run over the launch's seats beside the templates (`launch_definitions`), so the coordinator's grant (a seat edit) is checked; `holder_provider` loses its `index` (the member-by-index rule).
-- 2026-12-01 — Row 6a D (docs): the body names the executing unit, the holder and a unit's parent where it named
-  the worker, the lead and the debate (registry, sandbox, opener, the authoring flow, `AuthoringSession`); the
-  coder's `to="lead"` kept as its literal address for its holder; `round_report_path`'s `n` is the unit's turn count.
-- 2026-12-02 — Row T2: the CI pipeline's nested pytest runs set `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` (kept
-  through the environment's activation): only the plugins the gate names with `-p` load (the return
-  recorder, the test-class labels, the CI store relay), so a plugin installed in the environment (a
-  reordering or rerun plugin) cannot change what the gate judges. Test:
-  `test_toolkit_contract.py::test_the_gate_runs_the_change_s_tests_with_no_plugin_autoloaded` (slow).
-
+- 2026-11-22 → 11-23 — Phase 3 step 5 (G1, W1, G1b, R2g) and rows BR, RC0, RC3. A unit's REPL and shell jailed without
+  the network when its reach says so (`jail.unit_policy(network=)`, `--unshare-net`), an agent process keeping it, the
+  opener never; `PersistentSandbox` filters its environment catalogue to `reach.environments` and exposes `reach`; the
+  shell server binds only the environments its reach names (`units.wiring.environment_binds`); `_builtin_server_config`,
+  `UnitProcesses`, `unit_tmp`, `SandboxSettings` moved to `units.wiring` (W1); the shell server starts at its unit's
+  first turn, its tools from a launch probe (preflight `shell_server`), openers at their first call (`start_openers`
+  removed); `bash_exec`'s description names the `tool_request` brief; the co-lead's verdict filed through `turn_end`, an
+  unfiled review a counted co-lead failure (RC3); a link's `depends_on` links shown with their state to its coder and
+  co-lead, control flow unchanged (RC0 ruling 6).
+- 2026-11-28 — Value boxes rows 3, 8, 10: `ToolSpec.returns`, `ToolkitRegistry.returns`/`returns_errors`; the CI
+  pipeline's `structural.return_roles` and `layer_b.returns.roles` (recorded call arguments, watched entries carrying
+  roles); preflight `toolkit_returns` before `toolkit_manifests`. `env_build.CONDA_FORGE_ONLY`
+  (`--override-channels -c conda-forge`) on every conda command the builder runs (user ruling, option c; the user's
+  conda configuration untouched).
+- 2026-11-28 → 11-30 — **Phase 3 step 6** (rows K1, K9, K3, K2, K3f, K9f, K6, K7, K8): the session's target passed to
+  every gate, CI, review and commit site (K1); the coding-pipeline contract `CodingPipeline` with two instances and
+  launch check `pipeline_conformance` (K9; "The coding pipeline as built" moved here from `CLAUDE_p2.md` §9); the
+  toolkit's own `ci.yaml` jobs as `toolkit.<name>` (K3) and their launch base check `toolkit_ci_base` (K3f, ruling C1);
+  a worktree per link and `merge_queue.py`, direct-branch mode retired (K2); `start`/`reopen` taking the task,
+  `start_failed` links (K9f); the three-pair vendor check (K6); pinned toolkit views (`toolkit_view.py`, K7); crash
+  reopen and landing adoption (K8). Rulings: K2 review fixes (a refused `--3way` patch saved and applied with
+  `--reject`, an account-wide co-lead failure in a re-review a run incident, a verdict bound only once in, a moved-base
+  CI that cannot judge `LandingReturned("infrastructure")`; residuals in CLAUDE.md §13); a toolkit-declared CI job
+  fails unless one test passed (C1), `stop` waits for a start in flight (R1), undelivered holder messages listed in the
+  start-failed notice (R3; residual R2: the brief read recorded before the program starts) (K3f+K9f, 11-29); several
+  coder members not built, a holder sharing the only coder's vendor cannot author (main's ruling Q7, K6); `jail_argv`
+  refuses a missing pinned view (K7 F3); the views' lock around pin and sweep (K7 R1); `heal_toolkit_branch_if_dirty`
+  retired (main's ruling Q2, K8); `pipeline.land.failed` on every exit that neither lands nor gives back, landings found
+  by trailers, `_restored_note` names the prune's patch (K8 review); `authoring.snapshot.saved` and
+  `coder.session_start` carry their `base` (K8 re-review ruling 1); `check_author_reviewer_decorrelation` raises the
+  `DefinitionError` of definitions that do not load (main's ruling, 11-30).
+- 2026-11-30 → 12-02 — Step 6a rows M, S, D and row T2: `member_runtime_problem` extracted, `<role>/<member>` resolved
+  (M); the decorrelation and unit-runtime checks run over the launch's seats beside the templates, `holder_provider`
+  without `index` (S, main's ruling); docs name the one analyst, the holder and a unit's parent (the coder's
+  `to="lead"` kept as its literal address; D); the CI pipeline's nested pytest runs set
+  `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`, only the plugins the gate names loading (T2).

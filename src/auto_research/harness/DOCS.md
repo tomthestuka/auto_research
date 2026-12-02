@@ -638,7 +638,7 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   `SILENT_TURN_EVENT` (`data.stop` names the stop, e.g. `refusal`).
 
 ## Changelog
-Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history. The rulings behind current behaviour are stated in
+Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git history. The rulings behind current behaviour are stated in
 the body (fault routing and the cancel rule, compaction).
 - 2026-11-18 -> 2026-11-19 — Phase 3 step 1: package created. A1: `Tool`, `ToolSet` (live parts,
   one snapshot per model call), `ToolOutcome` moved from `agents/react.py`; the import boundary and
@@ -703,42 +703,24 @@ the body (fault routing and the cancel rule, compaction).
   window after any result; R2 (CX), our compaction for SDK units; LV2 ruling 2 (subagent up),
   `DrivenTurn._compact` hands back the counted request's held results and awaits the runtime's
   optional `settle(call_ids)` before its interrupt (Codex).
-- 2026-11-23 — Step 5 R2d: `TurnCounters`, `replay_counters`, `run_loop(counters=)`: a turn the run
-  stopped in goes on with the counters its record left (no budget granted by a crash).
-- 2026-11-23 — Step 5 R2e: `Runtime.resume` (optional) and `SessionNotResumable`; `close` keeps the
-  home. `DrivenTurn` records each placed batch (`_record_placed`: placed `tool_result` lines for a
-  call that never returned, `results_end` on a `tools` line) and the runtime's own placed results
-  carry their history part: before, an SDK turn's ledger rebuilt with no tool result at all (a step-3
-  gap: the kept turn's rebuild, the SDK turn-boundary record, R2d's continuation).
-- 2026-11-23 — Row RC0: `RunIncident`; `HarnessFault.incident` and `account_wide` (a fault whose cause
-  is a `RunIncident`, such as a brief's record check finding the store silent, stops the run as an
-  account-wide failure does; `units.unit.recorded_failure` keeps it from the record).
-- 2026-12-01 — Step 6a row S: `Injection.figures` (the figures an injected user message carries: a child's delivered report's, attached by `guard.channel.Inbox`); the loop and an SDK turn (`driven.py`: the opening `send` and each `steer`) put them on the message and on its ledger part (`_user_part`), so the turn's rebuild attaches them where they were shown; the runtime contract's `steer(text, *, figures=())` (Claude: the API's image blocks; Codex: image input items, each through the sanitiser and the adapters' media checks).
-- 2026-12-01 — Row 6a D (docs): the body names a unit, a child or a holder, and the router, where it named the worker, the lead and the graph (step 6a row S). The context tags read the seat's own turn (`r{seat turn}`), an older ledger's passes and rounds as recorded.
-- 2026-12-02 — Terse compaction record (user rulings 2026-12-01; plan `tmp_fix_plan_lv6a2.md` row C1): every
-  call in the record is one index line (`index_entry`: tag, tool, receipt), full stubs only in the fork's
-  view (`fork_view`), the repeated-failure and short-output exceptions gone; a carried full stub shortened to
-  its line (`_terse_lines`); the index bounded (`_bound_index`: last `compaction_index_entries`, needed and
-  cited lines kept, one count line); team texts past the last `compaction_recent_team_messages` one line each
-  (`_fold_team`); the record capped (`compaction_record_cap_tokens`, measured by `_chars_per_token` /
-  `_record_tokens`): a shorter fork answer, then a halving bound, then `ContextTooLarge` from `compact`. An
-  old record's calls are listed by their outputs' lines only (`_old_record_lines` returns the thread).
-- 2026-12-02 — Row C1 review (`tmp_review_terse_record.md`): the reading of characters per token on the
-  provider's text (`_read_text`), both sides; `record_tokens` and `chars_per_token` on the compaction line;
-  the shorter answer taken only when smaller; the trace written once; unmarked `needed` handles noted;
-  `stub()` loses `verbatim_error` and `moment`; the figure and document fate reads `dropped (view_receipt
-  reopens it)`.
-- 2026-12-02 — Row C1 rounds 2-3 (user rulings 2026-12-02): the texts shown one line each (`H_SHOWN`,
-  `_shown_line`, `ContextHost.keep_shown`), a closed coding link one line (`_link_line`,
-  `_carried_link_line`), one paper digest per paper, the count line's wording, a `view_receipt` line naming
-  the receipt it opened (`ContextHost.opened`); a turn-boundary overflow is the opening turn's recorded
-  failure (held by the unit).
-- 2026-12-02 — Review C1-2 fixes: a shown text's status from the delivery's words only (a failed delivery
-  says so); a closed link keyed by its number (the newest line wins), "no reason recorded" when none was; the
-  needed mark on the first line naming a receipt; a failed `view_receipt` names nothing.
-- 2026-12-02 — User rulings 2026-12-02 (main's (8), (12)): the texts shown and the closed coding links past the
-  newest 50 fold into one count line each (`compaction_texts_lines`, `_fold_older`); `_link_block` is the open link's
-  only (a closed link is one line, no fork writes its summary).
-- 2026-12-02 — Review C1-3: a closed link's line names its round (link numbers restart each holder turn); with
-  the unit's ledger links (its whole session) carried closed lines and counts are not re-read; a brief has no
-  status and the unfiled words count only in a delivery's first line.
+- 2026-11-23 — Step 5 R2d, R2e and row RC0: `TurnCounters`, `replay_counters`, `run_loop(counters=)` (a turn the run
+  stopped in goes on with the counters its record left, no budget granted by a crash); `Runtime.resume` (optional),
+  `SessionNotResumable`, `close` keeping the home; `DrivenTurn` records each placed batch (`_record_placed`) and the
+  runtime's own placed results carry their history part (closing a step-3 gap: an SDK turn's ledger rebuilt with no
+  tool result); `RunIncident`, `HarnessFault.incident`/`account_wide` (a fault caused by a run incident stops the run
+  as an account-wide failure does).
+- 2026-12-01 — Step 6a rows S and D: `Injection.figures` (a child's delivered report's figures on the injected message
+  and its ledger part, so the rebuild attaches them where shown; `steer(text, *, figures=())` on both SDKs, through the
+  sanitiser and the adapters' media checks); docs name a unit, a child, a holder and the router; the context tags read
+  the seat's own turn (`r{seat turn}`), an older ledger's passes and rounds as recorded.
+- 2026-12-01 → 12-02 — **Terse compaction record** (row C1, its rounds 2–3 and reviews C1, C1-2, C1-3; user rulings
+  2026-12-01 and 2026-12-02, main's (8), (12)): every call one index line (`index_entry`; full stubs only in the fork's
+  view, `fork_view`), the index bounded (`_bound_index`, `compaction_index_entries`, needed and cited lines kept, one
+  count line); team texts past the last `compaction_recent_team_messages` one line each (`_fold_team`); the texts shown
+  one line each (`H_SHOWN`, `keep_shown`) and a closed coding link one line keyed by its number and naming its round,
+  both folding past the newest 50 (`compaction_texts_lines`, `_fold_older`); `_link_block` the open link's only (no
+  fork writes a closed link's summary); one paper digest per paper; a `view_receipt` line naming the receipt it opened
+  (nothing for a failed view); the record capped (`compaction_record_cap_tokens`, characters per token read on the
+  provider's text both sides): a shorter fork answer (taken only when smaller), a halving bound, then `ContextTooLarge`;
+  a turn-boundary overflow the opening turn's recorded failure (held by the unit); a shown text's status from the
+  delivery's words only; a brief has no status.

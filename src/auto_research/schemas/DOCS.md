@@ -451,7 +451,7 @@ carried by **reference** (`FigureRef`), never embedded
   dumped as a mapping, and described as an object in the JSON Schema.
 
 ## Changelog
-Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
+Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git history.
 - 2026-05-26 -> 2026-09-25 — the Pydantic v2 protocol (messages, `FigureRef`/`DocumentRef`, tool
   envelopes, sandbox results); Phase 2's `ToolSpec`, `GateReport`, `ToolReviewVerdict`,
   `MergeFlowResult`, `HumanQuery`/`HumanResponse`; `Field(description=...)` on every model-filled
@@ -473,61 +473,31 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   `ReachSpec` and `UnitDefinition.reach` (required), exported; `UnitDefinition.coding_pipeline` is the
   toolkit the unit's coding pipeline authors into (`str | None`, kind B's target, ruling 2026-11-22),
   replacing the bool.
-- 2026-11-22 — Step 5 row G1: `ReachSpec.network` and `ReachSpec.environments` (user rulings 2026-11-22:
-  role config items on the reach), `Grant` and `UnitDefinition.grant` (any unit may spawn any unit),
+- 2026-11-22 — Step 5 row G1: `ReachSpec.network` and `ReachSpec.environments` (user rulings 2026-11-22: role config
+  items on the reach), `Grant` and `UnitDefinition.grant` (any unit may spawn any unit, later an allow-list),
   `ENVIRONMENT_PATTERN`; a non-empty `environments` requires `execution`.
-- 2026-11-23 — Row BR (briefs on edges, CLAUDE.md §9.8, ruling 2026-11-04): `AnalystReport.tool_request`,
-  `AnalystReport.what_to_probe` and `ReviewerReport.follow_up` removed; new `ProbeBrief`, `FollowUpBrief`
-  (exported); `AnalystToolRequest` is the worker's `tool_request` brief.
-- 2026-11-23 — Row RC1 (typed blocks): new `ToolArgument`, `ToolReturn`, `Dependency` (exported),
-  `ArgumentKind`, `JsonScalar`; `ToolSpec` gains `arguments`, `returns`, `depends_on`;
-  `AnalystToolRequest` gains optional `arguments`, `returns`, and its `validation_data` may be empty
-  (the lead completes it from the catalog; the lead's `ToolSpec` keeps ≥1).
-- 2026-11-23 — Row RC1 review fixes: `TypedItem` (written vs unset fields in every dump, blank optional
-  text unwritten), `Word`, `RecordPart`, `Finite`; `ValidationDataset` refuses a blank part;
-  `ProposedCheck`, `ToolArgument`, `ToolReturn`, `Dependency` are `TypedItem`s.
-- 2026-11-23 — Row RC0: `UnitDefinition.validators` removed (user ruling 3: each report class's jobs are
-  `orchestration.yaml`'s `report_jobs`; a definition naming `validators` is refused as an extra
-  input); `ToolSpec` and `AnalystToolRequest` require `arguments` and `returns`, at least one each
-  (ruling 1), their descriptions saying so.
-- 2026-11-24 — Row RC0 review: `ToolReviewVerdict.checks_adequate: bool | None` (a rejection's unset
-  judgement is filed as `None`, never as true); `toolspec.MIN_SIGNATURE` (1) sets the fewest `arguments`
-  and `returns` entries, kept flippable pending the user's ruling on a tool taking no argument (F9a).
-- 2026-11-24 — F9a (user ruling): `MIN_SIGNATURE = 0`; `arguments` and `returns` stay required (no default) and
-  may be an explicit empty list.
-- 2026-11-24 — Row RC2: `JobInput` (a `start_from` line: a receipt handle, or a whole store record),
-  `JobBrief` (`question`, `wanted`, `start_from`: a job one unit asks another; grounds nothing) and
-  `AnswerReport` (`status` succeeded|failed, default failed; `answer`; `findings`), in `schemas/analysis.py`,
-  exported.
-- 2026-11-28 — Value boxes row 3: `Receipt.returns` (`dict[str, ReturnRole]`, default `{}`) and
-  `Receipt.defaulted` (`list[str]`, default `[]`); `NAVIGATION = "navigation"`; `ReturnRole` (one
-  recorded role). Older receipt lines load with both empty.
-- 2026-11-28 — Value boxes row 8: `ToolReturn.role` (`BriefReturnRole`: measured, echo, constant;
-  optional), so a brief can state each returned value's role; `GATE_JOBS`' minting comment names the
-  return roles.
-- 2026-11-28 — Value boxes row 9: field descriptions a model reads say each value a claim rests on is a
-  citation (`AnalystReport.findings`, `AnswerReport.answer`, `ReviewerReport.abstract`,
-  `LiteratureFinding.claim`), replacing "every number its own citation".
-- 2026-11-28 — Phase 3 step 6 row K3: `required_jobs(declared)`, `jobs_pass(jobs, declared)` and `GateReport.declared`: our seven jobs, then every job the toolkit declares (`toolkit.<name>`), each required.
-- 2026-11-29 — Phase 3 step 6 row K5: `ToolSpec.depends_on`'s description says a link naming an earlier link opens once that link has ended, and one naming none opens at once.
-- 2026-11-28 — Phase 3 step 6 K9 follow-up: `MergeFlowResult.cause` (`"start_failed"` or `None`), the machine-readable cause of a link whose coding program did not start.
-- 2026-11-29 — Phase 3 step 6 row K6 (CLAUDE.md §9.7 Grants): `Grant.children` renamed `spawn` (default `()`, an empty list allowed), `UnitDefinition.coding_pipeline` folded into `Grant.author_tools` (read through the `author_toolkit` property); a seat file of the old shape is refused at its read (`units.seats.read_seat`).
-- 2026-11-30 — `OverseerVerdict` (`schemas.review`): `approved` and `reasons` (non-empty), the overseer's verdict on
-  a spawn, filed through its own `turn_end` (`units.overseer`; an ask unreviewed since the same day's ruling).
-- 2026-11-30 — `OverseerVerdict` describes a verdict on a spawn (the overseer reviews `spawn` only, user ruling).
-- 2026-11-30 — `UnitDefinition.summary` (required, one line, min 1): what the unit is for, the one source the
-  spawn tool, `list_peers`, the overseer's view, `/help` and the JSON Schema read (user ruling).
-- 2026-11-30 — Row 6a N: `TaskBrief` (`brief`), the task brief of `spawn` and `rebrief`, judged at the call by the
-  `brief` class's jobs.
-- 2026-11-30 — Row 6a M: `UnitDefinition.model` names a role or one member of it, `<role>/<member>` (pattern; resolved by `models.resolve`).
-- 2026-12-01 — Row 6a T1: `topology.py` (`SeatSpec`, `TopologyCaps`, `Topology`, `default_topology`,
-  `reviewer_only`), exported; the instance-name rule (`instance_name`, `NAME_MAX`, `NAME_RULE`) and
-  `RESERVED_NAMES` moved here from `units.spawn`, which calls them. Rulings (main): structural checks
-  here, template and configuration checks in `units.seats.topology_definitions`; no grant subset
-  between starting seats (the human's spawns).
-- 2026-12-01 — Step 6a row S: one `AnalystReport` (no `rework`/`rationale`, status succeeded|failed); `ProbeBrief`, `FollowUpBrief`, `Assignee` and `ReviewerReport.assign_to` removed; `COORDINATOR_BRIEF`/`COORDINATOR_EDITS` and the default topology's coordinating seat; `ToolCallRequest.requested_by` defaults to `analyst`.
-- 2026-12-01 — Step 6a row S (main's ruling S2-8): `COORDINATOR_EDITS` names no model; `config/topology.yaml` names each seat's member. `AnalystReport.status`: a failed report says what was attempted and what blocked it (ruling S2-11).
-- 2026-12-01 — Step 6a row X: `reviewer_only()` launched from code and tested end to end (no schema change).
-- 2026-12-01 — Row 6a D (docs): the lead/worker wording replaced by the holder and the analyst's parent (`AnalystToolRequest`, `ToolSpec`, `FigureCitation`'s child source); the stale `AnalystReport.status` line (`ok`/`needs_human`) removed; `AnalysisTask`, `ToolCallReview` documented as exported without a production caller; `topology.py` is the launch's input.
-- 2026-12-01 — Row 6a D2: `FigureCitation.source`'s description (model-read) names `'self'` and a child's name (its `[<child>:index]` label), no longer `analyst_worker_0` and the analyst lead.
-- 2026-12-01 — Row 6a P: `UnitDefinition.source`'s description gives `spectral_fit` as the instance-name example, no longer `analyst_worker_0`.
+- 2026-11-23 → 11-24 — Rows BR, RC0, RC1, RC2: the worker's `tool_request`, the lead's `what_to_probe` and the
+  reviewer's `follow_up` as briefs of their own (`AnalystToolRequest`, `ProbeBrief`, `FollowUpBrief`); typed blocks
+  (`ToolArgument`, `ToolReturn`, `Dependency`, `ArgumentKind`, `JsonScalar`; `ToolSpec` gains `arguments`, `returns`,
+  `depends_on`; `TypedItem`, `Word`, `RecordPart`, `Finite` from the RC1 review, `ValidationDataset` refusing a blank
+  part); `UnitDefinition.validators` removed (user ruling 3); `arguments` and `returns` required (ruling 1), may be an
+  explicit empty list (`MIN_SIGNATURE = 0`, user ruling F9a); `ToolReviewVerdict.checks_adequate: bool | None` (a
+  rejection's unset judgement filed as `None`); `JobInput`, `JobBrief`, `AnswerReport` (RC2).
+- 2026-11-28 → 11-29 — Value boxes rows 3, 8, 9 and **Phase 3 step 6** (K3, K5, K6, K9): `Receipt.returns`,
+  `Receipt.defaulted`, `NAVIGATION`, `ReturnRole` (older lines load both empty); `ToolReturn.role`
+  (`BriefReturnRole`); model-read descriptions say each value a claim rests on is a citation; `required_jobs`,
+  `jobs_pass`, `GateReport.declared` (our seven jobs, then each toolkit-declared job, required); `ToolSpec.depends_on`
+  describes parallel links; `MergeFlowResult.cause` (`"start_failed"`); `Grant.children` renamed `spawn`,
+  `UnitDefinition.coding_pipeline` folded into `Grant.author_tools` (an old-shape seat file refused at its read).
+- 2026-11-30 — The overseer and summaries: `OverseerVerdict` (`approved`, non-empty `reasons`), a verdict on a spawn,
+  the overseer reviewing `spawn` only (user ruling); `UnitDefinition.summary`, required, the one source the spawn tool,
+  `list_peers`, the overseer's view, `/help` and the JSON Schema read (user ruling).
+- 2026-11-30 → 12-01 — **Step 6a** rows N, M, T1, S, X, D, D2, P: `TaskBrief` (`brief`); `UnitDefinition.model` a
+  role or `<role>/<member>`; `topology.py` (`SeatSpec`, `TopologyCaps`, `Topology`, `default_topology`,
+  `reviewer_only`; the instance-name rule and `RESERVED_NAMES` moved here), with main's rulings: structural checks
+  here, template and configuration checks in `units.seats.topology_definitions`, no grant subset between starting
+  seats (T1); one `AnalystReport` (status succeeded|failed; a failed report says what was attempted and what blocked
+  it, ruling S2-11), `ProbeBrief`, `FollowUpBrief`, `Assignee`, `ReviewerReport.assign_to` removed,
+  `COORDINATOR_EDITS` naming no model (main's ruling S2-8: `config/topology.yaml` names each seat's member);
+  `reviewer_only()` launched and tested end to end (X); docs and model-read descriptions name the holder, the
+  analyst's parent, `'self'`, a child's name and `spectral_fit` (D, D2, P).

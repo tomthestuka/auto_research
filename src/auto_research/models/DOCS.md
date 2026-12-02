@@ -702,7 +702,7 @@ turns on one distinction:
   verified.
 
 ## Changelog
-Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
+Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git history.
 - 2026-05-26 -> 2026-09-25 — the provider abstraction over six vendors (native OpenAI / Anthropic /
   Google; DeepSeek, Z.AI, Alibaba over the Responses dialect), structured output, function calling,
   native image blocks, usage token classes, Anthropic context editing, the response as the assistant
@@ -730,50 +730,33 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-11-22 — Phase 3 step 3 (row CF, docs review): `HarnessName` = `auto_research | claude-agent-sdk |
   openai-codex` (ruling: runtimes by package name); `RoleModelConfig.runtime`; `media_probe` and
   `_doc_parse` test the runtime, not `harness is None`; the unit runtime pairing worded.
-- 2026-11-30 — `schema_limits` (Anthropic's documented strict-schema limits, counted over what the adapter
-  sends) and `anthropic.tool_entry` / `output_schema` / `request_schemas` (the adapter's tool entry and
-  output schema, one function each, the call and the count sharing them), after a live worker's first
-  call was refused (LV6: 26 union-typed parameters, limit 16). Residuals: OpenAI documents per-schema
-  limits (5000 properties, 10 nesting levels, 120,000 characters of names and enum values, 1000 enum
-  values) without saying how a level is counted, and our schemas sit two orders of magnitude under
-  them, so they are not encoded; DeepSeek, Z.AI and DashScope document none; Anthropic's internal
-  grammar-size limit and its 180 s compile timeout have no documented count; an SDK runtime's door
-  tools reach their model over MCP, which carries no `strict`, so only its fork's output schema is
-  counted; a reviewer seat holding the coding pipeline is covered by the test's worst case only (the
-  drivers' reviewer cannot run a pipeline turn, and `author_chain_tool_def` takes no argument, so it
-  declares the definition the lead and worker holders send) (main's rulings 2026-11-30).
-- 2026-11-30 — Row SL review: a property that is a `$ref` counts as its target (a union behind it counts);
-  the GUARD scan also finds `strict=`, `setdefault("strict")`, `output_config` and Gemini's
-  `response_schema`. Residuals (main's rulings): a schema handed on in `**kwargs` is not scanned; a union
-  as an array's `items` and a `$def` used twice have no documented count (counted: not as a parameter,
-  and once per use); the optional-parameter count was never checked against a live refusal (every
-  strict schema here makes every property required); the live probe sent no output schema (the fork's
-  count 0 on every limit); `author_chain` holds 14 of Anthropic's 16 union-typed parameters, so two more
-  nullable link fields fail the quick tier.
-- 2026-11-30 — `REQUIRED_ROLES` holds `overseer` (main's ruling D1): its template loads with every unit definition,
-  so its role resolves in every configuration, used or not.
-- 2026-11-30 — Row 6a M: `ModelRegistry.resolve` takes a role or `<role>/<member>`; `problem`, `split_model`, `model_role`; member names unique in a role, no `/` or space.
-- 2026-11-30 — Residual (row 6a M, main's ruling): the spawn tool lists each member's price from the meter's own
-  source (`observability.costs.token_rates_for`, litellm first), which for `gpt-5.6-terra` ($2 / $12) and
-  `gpt-5.6-sol` ($4 / $20) differs from `models.yaml`'s `priceMTk` ($5 / $30); one of the two tables is stale,
-  not decided here.
-- 2026-12-01 — Step 6a row S: one `analyst` model role replaces `analyst_lead` and `analyst_worker` in `REQUIRED_ROLES` (its members [claude_sonnet_5, gpt_5_6 terra, claude_opus_5]; the coordinating seat names `analyst/claude_opus_5`); `resolve`/`split_model` docstrings name it.
-- 2026-12-01 — Row 6a D (docs): the body names a unit, a child or a holder, and the router, where it named the worker, the lead and the graph (step 6a row S).
-- 2026-12-01 — Row M1 (streaming, F3): every chat adapter but Google's streams (Anthropic through
-  `messages.stream`, the Responses dialect through `responses.create(stream=True)`), returning the
-  same `ModelResponse`; the non-streamed paths and the Responses `_REQUEST_TIMEOUT_S` (a per-read
-  300 s, never a wall-clock ceiling) deleted; the silence limit and the attempt backstop
-  (`model_silence_timeout_s`, `model_attempt_timeout_s`); mid-stream errors, a stream without its
-  terminal event and `httpx2` transport errors classified for `retry.py`; every SDK client closed
-  after its call; `anthropic.MAX_TOKENS` replaces the members' `max_tokens` and the adapter's 1024
-  fallback; `providers.output_limit`; a member's `stream` / `max_tokens` / `max_output_tokens`
-  refused at config load; tests fake only the vendor's HTTP transport (`tests/vendor_wire.py`).
-- 2026-12-02 — Row M1 round 2 (user rulings): backstop 900 s, retried at most once; a failed attempt's streamed usage booked as a `failed_attempt` `cost.call`; Anthropic `max_retries=0`; replayed Responses items serialised with `to_dict(mode="json")`, the top-level null strip dropped.
-- 2026-12-02 — Row M1 round 2 review: the Anthropic schema rides as `output_config.format`
-  (`anthropic.output_format`) and is parsed after `message_stop` (`anthropic._parsed`, the SDK's
-  parse rule), so an answer that does not parse is billed its whole usage as a failed attempt (the
-  SDK's stream parse raised before the final `message_delta`). Residuals: a Responses attempt that
-  fails mid-stream books nothing (usage arrives on the terminal event only); an Anthropic attempt
-  cut mid-stream books the output counted so far (often 1, the `message_start` count); a call
-  cancelled from outside books nothing; failed attempts count in `llm_calls`.
-- 2026-12-02 — Row M1 round 3 (main's rulings): a backstop cut named as its limit and counted (never refunded, never a passing fault); `retry.retry_after_s` honoured as the cooldown, capped; a hosted tool search's null `call_id` replayed absent.
+- 2026-11-30 — **Strict-schema limits** (row SL and its review; main's rulings 2026-11-30): `schema_limits`
+  (Anthropic's documented strict-schema limits, counted over what the adapter sends) and `anthropic.tool_entry` /
+  `output_schema` / `request_schemas` (one function each, shared by the call and the count), after a live worker's
+  first call was refused (LV6: 26 union-typed parameters, limit 16); a `$ref` property counts as its target; the GUARD
+  scan also finds `strict=`, `setdefault("strict")`, `output_config` and Gemini's `response_schema`. Residuals:
+  OpenAI's per-schema limits are not encoded (two orders of magnitude under, the level count undocumented); DeepSeek,
+  Z.AI and DashScope document none; Anthropic's grammar-size limit and 180 s compile timeout have no documented count;
+  an SDK runtime's door tools carry no `strict` over MCP (only its fork's output schema counted); a reviewer holder is
+  covered by the worst case only; a schema handed on in `**kwargs` is not scanned; a union as an array's `items` and a
+  `$def` used twice have no documented count; the optional-parameter count never checked against a live refusal; the
+  live probe sent no output schema; `author_chain` holds 14 of 16 union slots.
+- 2026-11-30 → 12-01 — `REQUIRED_ROLES` holds `overseer` (main's ruling D1); row 6a M: `ModelRegistry.resolve` takes a
+  role or `<role>/<member>` (`problem`, `split_model`, `model_role`; member names unique in a role, no `/` or space),
+  residual (main's ruling): the spawn tool's prices come from the meter's source, which differed from `models.yaml`'s
+  `priceMTk` for `gpt-5.6-terra` and `gpt-5.6-sol`; row 6a S: one `analyst` model role in `REQUIRED_ROLES`; row 6a D:
+  docs name a unit, a child, a holder and the router.
+- 2026-12-01 → 12-02 — **Streaming** (row M1, rounds 2–3, its review): every chat adapter but Google's streams,
+  returning the same `ModelResponse`; the non-streamed paths and `_REQUEST_TIMEOUT_S` deleted; the silence limit and
+  the attempt backstop (`model_silence_timeout_s`, `model_attempt_timeout_s`); mid-stream errors, a stream without its
+  terminal event and transport errors classified for `retry.py`; every SDK client closed after its call;
+  `anthropic.MAX_TOKENS` and `providers.output_limit` replace the members' `max_tokens`; a member's `stream` /
+  `max_tokens` / `max_output_tokens` refused at config load; tests fake only the vendor's HTTP transport
+  (`tests/vendor_wire.py`). User rulings (round 2): backstop 900 s, retried at most once; a failed attempt's streamed
+  usage booked as a `failed_attempt` `cost.call`; Anthropic `max_retries=0`; replayed Responses items via
+  `to_dict(mode="json")`, the top-level null strip dropped. Review: the Anthropic schema rides as
+  `output_config.format`, parsed after `message_stop`, so an answer that does not parse is billed whole as a failed
+  attempt; residuals: a Responses attempt failing mid-stream books nothing, an Anthropic one cut mid-stream books the
+  output counted so far, a call cancelled from outside books nothing, failed attempts count in `llm_calls`. Main's
+  rulings (round 3): a backstop cut named as its limit and counted (never refunded, never a passing fault);
+  `retry.retry_after_s` honoured as the cooldown, capped; a hosted tool search's null `call_id` replayed absent.

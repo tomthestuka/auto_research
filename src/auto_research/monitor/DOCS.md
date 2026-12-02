@@ -265,7 +265,7 @@ JSONL line is unchanged.
   recorded, so consumers render what the run computed instead of recomputing it.
 
 ## Changelog
-Compacted 2026-11-21 (D1); detail in git history.
+Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
 - 2026-05-28 -> 2026-09-25 — `RunMonitor` (JSONL streaming, grouped Markdown, offline
   reconstruction, progress lines, paired `*.tool_call`/`*.tool_result`); the ledger as the single
   source of truth for spend ([J1]: `cost.call`, `cost_usd_total`, `run.summary`); [R1] the verdict line
@@ -275,47 +275,28 @@ Compacted 2026-11-21 (D1); detail in git history.
   the context events (`*.compaction` and its kin, `*.history.unreadable` / `.unavailable`).
 - 2026-11-21 — Phase 3 step 1 C3: unit instance identity (`UnitIdentity`, `instance_id`,
   `open_instance`, `close_instances`, `MonitorEvent.unit`), rebuilt from an existing ledger on resume.
-- 2026-11-22 — Phase 3 step 5 R2a: one row reader `read_rows` for every ledger reader (torn and NUL
-  lines skipped, counted; a cut UTF-8 tail no longer breaks a reopening; `from_jsonl` no longer raises
-  on a torn line); `run.resume.torn` recorded once per torn line; no fsync (measured +17 % on the
-  quick tier; residual recorded, Q6 open); `run.start` carries `ledger_format: 1`; `_last_sequence`/`_ledger_instances` merged
-  into `_ledger_state`.
-- 2026-11-23 — R2a review: windows over a growing ledger end at `ledger_end` (`_ledger_mark`,
-  `_ledger_since`, the detached follower); `run.resume.torn` checked against the file when recorded
-  (two monitors over one ledger record a torn line once); residuals recorded (reopening a live
-  ledger, the receipt cut outside the run's process).
-- 2026-11-23 — S1 (R2a informed via main): `RunMonitor.close_instances(*, reason, order=())` ends the names
-  in `order` first (the run's leaf-to-root order), the rest in the order they opened.
-- 2026-11-23 — R2c (main informed): `RunMonitor.record_now`, the synchronous body of `record`, for the
-  inbox's lines written in step with a put.
-- 2026-11-23 — DOC5: no fsync is the user's ruling (2026-11-23, Q5), no longer pending.
-- 2026-11-23 — Row BR: `LEDGER_FORMAT = 2` (briefs are reports of their own; a format-1 ledger, recorded
-  between step 5's commit and BR with the old report fields, is refused at resume, never read).
-- 2026-11-24 — Row RC0 review: `LEDGER_FORMAT = 3` (`run.start` records each report class's jobs, which a resume binds; a run's seat files name no `validators`); a format-2 ledger is refused at resume as an old format, before anything is read or written.
-- 2026-11-30 — `LEDGER_FORMAT = 4` (main's ruling): a recorded `author_chain` call files its chain as one list,
-  `links`, and the crash reopen (row K8) files its briefs again from it, so a format-3 run is refused at
-  resume as an old format.
-- 2026-11-30 — Run metrics (user ruling: compare team shapes by accepted evidence per dollar):
-  `metrics.py` (`run_metrics` over ledger rows; `run.metrics` at the run's end, in `result.json`, at the
-  head of `/status`; `python -m auto_research.monitor metrics`), `CURRENT_INSTANCE` stamped on every
-  `cost.call` (main's ruling; closes `cost.call`'s instance-identity gap), the result class read from
-  `turn.accepted`'s `class` (main's ruling: a seat's kind can be edited, so templates are only the
-  past-ledger fallback, counted).
-- 2026-11-30 — Run metrics review (stateless review; main's rulings R1, R2): distinct citations
-  (`distinct_citations`, keyed on handle, pointer and quote) and cost per distinct evidence citation;
-  `report_status`; spawns' and jobs' `not_sent`, spawns' `open`; coder ↔ human texts by asker; an
-  `error` box and `citation_errors`; `receipts_error`; the role fallback only on a ledger with no
-  stamped `cost.call`; the block shows `reports_unread`, `attributed_by_role` and every error.
-- 2026-11-30 — Row 6a N: `LEDGER_FORMAT = 5` (a spawned instance is the name its parent gave it, its receipt source
-  too; a child's briefs keyed `brief/<n>`, one `spawn.task` per brief; `spawn.report`, `job.answer` and
-  `unit.turn.result` carry `answers {receipt, sha256}`; `report_jobs` holds the `brief` class); a format-4 ledger is
-  refused at resume. `instance_id` returns the name for a spawned unit too (its call still required).
-- 2026-11-30 — Row 6a M: `open_instance(model=)`, recorded on `unit.spawn`.
-- 2026-11-30 — Row 6a M (main's ruling D2): a `cost.call` keeps the billed model role and member beside `instance`; what groups by it says so: the run summary's `cost_by_role` is `cost_by_model_role` (printed "by model role:"), the metrics' per-instance `by_role` is `by_model_role`; a per-unit figure reads the instance.
-- 2026-12-01 — Row 6a A: `run_metrics` gains `roots` (each root's subtree cost; with `unattributed` they sum to
-  `cost_usd`), shown in `/status` as `subtrees   <root> $… · outside any unit $…`.
-- 2026-12-01 — Row 6a A review: `run_metrics` gains `rebriefs.refused` (by rule), shown in `/status`.
-- 2026-12-01 — Step 6a row S: `LEDGER_FORMAT` 6 (the router's `route.*` lines, the topology on `run.start`, one analyst definition and report); `instance_id` admits a parent with no call (a starting seat under its parent, the human's spawn); the summary reads the root's report from `reviewer.route.filed` and counts `human_rounds` (the pass counters went with the graph); `history.team_of` is the seat's own.
-- 2026-12-01 — Step 6a row S review S1 9: the run summary's status falls back to the route's end (`finished (<reason>)`) when the root filed no reviewer verdict line; the dead `run.honest_failure` branch removed; `human_rounds` (from `run.finish`) counts the reports sent to the human.
-- 2026-12-01 — Row 6a D (docs): `LEDGER_FORMAT = 6` documented (step 6a row S: the topology on `run.start`,
-  `route.*` lines, one `analyst` report class); the lock's writers named as units and the router.
+- 2026-11-22 → 11-24 — **Phase 3 step 5** (R2a, R2c, S1, DOC5) and rows BR, RC0: one row reader `read_rows` for every
+  ledger reader (torn and NUL lines skipped and counted, a cut UTF-8 tail no longer breaking a reopening);
+  `run.resume.torn` recorded once per torn line, checked against the file; windows over a growing ledger end at
+  `ledger_end`; `run.start` carries `ledger_format`; residuals recorded (reopening a live ledger, the receipt cut
+  outside the run's process); no fsync (user ruling Q5, 2026-11-23; measured +17 % on the quick tier);
+  `close_instances(order=)` ends names leaf to root first (S1); `record_now` for the inbox's lines (R2c);
+  `LEDGER_FORMAT` 2 (briefs are reports of their own, BR) and 3 (`run.start` records each report class's jobs, RC0
+  review), each older format refused at resume before anything is read or written.
+- 2026-11-30 — `LEDGER_FORMAT` 4 (main's ruling: `author_chain` files one `links` list, the crash reopen (row K8) files its
+  briefs again from it). **Run metrics** (user ruling: compare team shapes by accepted evidence per dollar):
+  `metrics.py` (`run_metrics`, `run.metrics` at the run's end, in `result.json`, at the head of `/status`, `python -m
+  auto_research.monitor metrics`); `CURRENT_INSTANCE` stamped on every `cost.call` (main's ruling; closes its
+  instance-identity gap); the result class read from `turn.accepted`'s `class` (main's ruling, templates only the
+  past-ledger fallback); review (main's rulings R1, R2): distinct citations and cost per distinct evidence citation,
+  `report_status`, `not_sent` and `open` counts, coder ↔ human texts by asker, error boxes, the role fallback only on a
+  ledger with no stamped `cost.call`.
+- 2026-11-30 → 12-01 — **Step 6a** rows N, M, A, S, D: `LEDGER_FORMAT` 5 (names at spawn, `brief/<n>` keys, `answers
+  {receipt, sha256}`, the `brief` class; `instance_id` returns the name) and 6 (the router's `route.*` lines, the
+  topology on `run.start`, one analyst definition and report; `instance_id` admits a parent with no call), each older
+  format refused at resume; `open_instance(model=)`; a `cost.call` keeps the billed model role and member beside
+  `instance`, `cost_by_role` renamed `cost_by_model_role` and the metrics' `by_role` `by_model_role` (main's ruling D2);
+  `run_metrics` gains `roots` (each root's subtree cost) and `rebriefs.refused`, both in `/status`; the summary reads
+  the root's report from `reviewer.route.filed`, counts `human_rounds` from `run.finish`, and falls back to the route's
+  end for its status (S review S1 9); `history.team_of` is the seat's own; the lock's writers named as units and the
+  router.

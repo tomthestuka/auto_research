@@ -148,7 +148,7 @@ The router (`graph.router.Router`) calls `publish_report` once the root's `turn_
   `JSONL_NAME` (`report.jsonl`).
 
 ## Changelog
-Compacted 2026-10-19 (every entry) and 2026-11-30 (by period); detail in git history.
+Compacted 2026-10-19 (every entry), 2026-11-30 and 2026-12-02 (by period); detail in git history.
 
 - 2026-06-03 -> 2026-08-10 — pdflatex report: references, figure staging, JSONL/LaTeX writers, compile
   loop, `\href` paper links, [D1] `_sanitize_href_display`, `_errors_with_context`, [D6] preamble.
@@ -213,31 +213,20 @@ Compacted 2026-10-19 (every entry) and 2026-11-30 (by period); detail in git his
   given to call h: in the LaTeX the value, then "(given to call [ref])" (`render._value_latex`); on the
   page its popover opens "Given to call [h]: argument …" and says it describes the call and no result
   rests on it (`html._value_pop`).
-- 2026-11-28 — Report-text parser (value boxes row 0): `render._inline`, `render._unbalanced` and
-  `html._Prose.segments`/`_render_range` read the parsed tree (`provenance.syntax.parse`), each view
-  printing through `syntax.print_text` with its own escape; the citation regexes and the NUL slot
-  markers are gone. Output byte-identical on the suites' reports.
-- 2026-11-28 — Value boxes row 7 (rulings 2026-11-28): every value and quote
-  printed in its box (`provenance.boxes.box_of`) in both views — HTML `class="num box box-<box>"`
-  with `data-box`, `aria-label`, a popover naming the box and why, a legend, colour tokens for
-  light and both dark selectors, a border style per box; LaTeX one `xcolor` macro per box and a
-  legend; a whole cite unboxed; a number outside a citation is text (the page's uncited-number
-  refusal, `check_page`'s loose-number scan and `render_html`'s `numbers` are gone; `check_page`
-  refuses a box the renderer never draws); a quote of a declared log refused in both views;
-  `check_table` asks `is_evidence` and `is_toolkit_receipt` (main's call on row 3's residual 1).
-  `agents/reviewer_tools.ReviewerRender.__call__` takes `(report, lookup)` (no scope or numbers).
-  Stateless review: fixed — a table cited by a declared log refused
-  (F1), the legend names the prose only (F3), the box meanings cover the request, commit records and
-  an unverified paper value (F4), the skipped compile cell holds boxes in the title, a heading, a
-  table caption and cell (F5), reference chips and unboxed values drawn neutral so no reference
-  reads as a choice box (D3 b).
-- 2026-11-28 — Main's calls on review 7: a quote typeset as coloured text after its box letter,
-  never framed, so it breaks at any length (F2); every box carries its letter in both views, E, C,
-  F, P (D1); a table or figure shown from its receipt carries its box like a value (`receipt_box`;
-  its lineage is row 6's) (D2).
-- 2026-11-28 — Value boxes row 12, user ruling 6: `BOX_MEANING[CHOICE]` reads "not from data: a value
-  someone chose (…), or one a tool computed only from choices" (both legends, the popovers); a value,
-  table or figure computed only from chosen inputs is drawn in the choice box, its popover saying
-  "computed by <tool> from chosen inputs" (`receipt_box`: "written/drawn by <tool> from chosen
-  inputs").
-- 2026-12-01 — Row 6a D (docs): the body names a unit, a child or a holder, and the router, where it named the worker, the lead and the graph (step 6a row S).
+- 2026-11-28 — **Value boxes** (rows 0, 7, 12; rulings 2026-11-28): both views read the parsed tree
+  (`provenance.syntax.parse`, `syntax.print_text` with each view's escape; the citation regexes and NUL slot markers
+  gone; output byte-identical); every value and quote printed in its box (`provenance.boxes.box_of`): HTML classes,
+  `data-box`, `aria-label`, a popover naming the box and why, a legend, colour tokens for light and both dark selectors,
+  a border style per box; LaTeX one `xcolor` macro per box and a legend; a whole cite unboxed; a number outside a
+  citation is text (the page's uncited-number refusal and loose-number scan gone, `check_page` refusing a box the
+  renderer never draws); a quote of a declared log refused in both views; `ReviewerRender.__call__` takes `(report,
+  lookup)`. Rulings and calls: `check_table` asks `is_evidence` and `is_toolkit_receipt` (main's call on row 3's
+  residual 1); review 7 fixes (a table cited by a declared log refused F1, the legend names the prose only F3, box
+  meanings cover the request, commit records and an unverified paper value F4, the compile cell holds boxes everywhere
+  F5, references and unboxed values drawn neutral D3 b); a quote typeset as coloured text after its box letter, never
+  framed (F2); every box carries its letter, E, C, F, P (D1); a table or figure shown from its receipt carries its box
+  (`receipt_box`, D2) (main's calls on review 7); a value, table or figure computed only from chosen inputs drawn in the
+  choice box, `BOX_MEANING[CHOICE]` reading "not from data: a value someone chose (…), or one a tool computed only from
+  choices" (user ruling 6, row 12).
+- 2026-12-01 — Row 6a D (docs): the body names a unit, a child or a holder, and the router, where it named the worker,
+  the lead and the graph (step 6a row S).

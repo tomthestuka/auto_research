@@ -162,7 +162,7 @@ logic here.
 - `session_compactor.md` — the compaction fork's instruction (a prompt, not a model role).
 
 ## Changelog
-Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
+Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git history.
 - 2026-05-26 -> 2026-09-25 — the prompt set (reviewer, librarian, worker, lead, `coder`,
   `analyst_colead`, `status_monitor`); §9.6 failure classification; the librarian's research loop
   with paper values attributed; a receipt for every number; `coder.md`'s return contract [G15]; the
@@ -193,78 +193,46 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   any is kept) kept only for a unit holding that tool (`agents.prompts.render_note`,
   `units.runtimes.note_tools`), untagged lines always; the Claude note's `[read_paper]` line (its own
   paragraph): the paper's PDF in the unit's `/tmp`, read with `Read`, cited by its handle (LV2 item 1).
-- 2026-11-23 — Row BR (briefs on edges, CLAUDE.md §9.8): the worker's `tool_request`, the lead's
-  `what_to_probe` and the reviewer's `follow_up` are briefs of their own (`write_report` with `report`
-  set to the brief's id), in `analyst_worker.md`, `analyst_lead.md` (tool requests arrive as
-  `tool_requests` with their versions), `reviewer.md`; `librarian_io.md` names `follow_up_version`;
-  `conventions.md`: a child's briefs arrive with its report, direction to act on.
-- 2026-11-24 — Row RC5 (user ruling: units are prompted on every channel): `conventions.md`'s "The
-  team channel" becomes "How the team talks" (`message`, `ask` with its job brief and the answer's
-  citable receipts, `spawn`, a brief on the route, the report and `turn_end` naming each problem
-  under its check; which to use; an asked unit out of turns; answering a job); a value a call was
-  given (`{{h#/$args/<name>}}`, any argument) states what the call worked on, the result is a value a
-  tool returned (ruling 4, 2026-11-23); the worker's `tool_request` and the lead's spec name their
-  typed blocks (`arguments`, `returns` with `[]` for none, `depends_on`, `validation_data`,
-  `proposed_checks`); the reviewer, lead and worker `ask` for what they will cite; the co-lead writes
-  `checks_adequate` true on approval, reads `links_this_builds_on`, and is sectioned (it passed 12,000
-  characters).
-- 2026-11-24 — Review RC5 fixes: `conventions.md` sends a missing derivation to the analysts' tool
-  request (a member without a toolkit names it in the work it hands them, or records it as open),
-  says `view_receipt` shows a given value's reason, names each member a unit of the run, and offers a
-  brief only where the report tools list one; `analyst_lead.md`: a tool request's records when it has
-  them, and an answer's receipts among what it may cite; `coder.md`: the brief's `arguments`/`returns`
-  are the interface, and a link marked `not committed` is built as briefed with the lead told.
-- 2026-11-28 — Value boxes row 8: `coder.md` teaches `returns` on every manifest entry (each returned
-  key's role as a JSON pointer pattern: measured, echo with `of`, constant; `$stdout` and `$products`
-  measured or log; `"navigation"` for a listing), constants that shape a result as declared defaults,
-  return rule 6 (what the minting job checks of the roles) and the regression job's root-level checks;
-  tests call each tool on two inputs that differ.
-- 2026-11-28 — Value boxes row 9: `conventions.md` "Evidence" and "Writing a number" rewritten for
-  the rules as built (a typed number is text; a cited value is shown in its box, drawn only by the
-  runtime from a citation it resolved; a result rests on evidence boxes; a peer's finding resting on
-  plain numbers or only on choice, fixed or paper boxes is asked for its evidence and treated as
-  unsupported until it is shown; the `[roles: …]` line; a log is cited through the tool's returned
-  values); "How the team talks" says values are cited. `analyst_worker.md`, `analyst_lead.md`,
-  `reviewer.md`, `librarian_io.md` drop the old number rule (every number its own citation, the
-  brief "exempt from grounding", `edit_report` placing numbers) and carry the evidence-box rule;
-  `session_compactor.md` says a typed number is plain text (the record no longer notes them).
-  Kept to its earlier length (the drivers' worker turn sits about 900 tokens under the cold-cache
-  floor, `compaction_cold_min_tokens`, so a longer `conventions.md` makes the turn-boundary
-  compaction fork in scripted tests).
-- 2026-11-28 — Value boxes row 12, user ruling 6: `conventions.md`'s choice line reads "not from data: what
-  a call was given, a value computed only from choices, or the request's words" (about four tokens
-  longer).
-- 2026-11-28 — Phase 3 step 6 row K3: `coder.md` and `analyst_colead.md` name the toolkit's own CI jobs
-  (`toolkit.<name>`, declared in its `ci.yaml`, run after `regression` and in `run_ci`); the regression
-  job no longer runs the checks outside the packages, the toolkit's jobs do.
-- 2026-11-28 — Phase 3 step 6 row K4: `coding_pipeline.md` (new) holds the authoring guidance moved word for word out of `analyst_lead.md` (its four chain paragraphs and the sections Planning the chain … Driving the coder); a unit granted the coding pipeline reads it after its role's file (`load_prompt(..., pipeline=True)`), so the lead's whole prompt keeps its text (same paragraphs, same length), reordered.
-- 2026-11-29 — Phase 3 step 6 row K5: `coding_pipeline.md` says every link whose `depends_on` links have ended opens at once, each with its own coder in its own tree, a link needing an earlier link's code names it in `depends_on`, and a session is named by its address as `coder` while several are open (the sequential "back-to-back" wording retired); the `author_chain` tool description and the `depends_on` field description say the same; `message` holds an optional `coder` argument for a holder's coder.
-- 2026-11-29 — Phase 3 step 6 row K6 (main's ruling B2): `coding_pipeline.md` opens with the holder's choice (ruling 9): a small tool through its own `author_chain`, one in the team's wider plan through a `tool_request` to its coordinator.
-- 2026-11-30 — Main's ruling C3 (topology experiment): a prompt describes only the channel tools its unit
-  holds. The text about `spawn` sits in spans `<?<condition> <text>?>` (`agents.prompts.render_channel`):
-  `conventions.md` "How the team talks" (the `spawn` bullet; the choosing paragraph and the line on handing out a
-  separable sub-question, one variant each with and without `spawn`). `ask` and `message` every unit holds (user
-  ruling 2026-11-30), so their text stays. With `spawn` held, each prompt reads as before, byte for byte.
-- 2026-11-30 — Row 6a N (main's approval): `conventions.md`'s `spawn` bullet says to name the child (the name is its
-  address and its receipts' source) and that `rebrief` hands a child its next brief once its report, or its failure,
-  is in your inbox, which it works on from what it did before.
-- 2026-12-01 — Step 6a row S: `analyst.md` replaces `analyst_worker.md` and `analyst_lead.md` (spans on `spawn`, `execution`, `author_tools`; a coordination section for a unit holding `spawn`); `reviewer.md` hands work to its children inside its turn (no `assign_to`), its `spawn` sentence in a span; `conventions.md` names `rebrief` and the one brief; `coder.md` and `analyst_colead.md` name the holder "the unit that briefed you" (main's ruling: any unit may hold the pipeline).
-- 2026-12-01 — Step 6a row X (main's ruling a): `conventions.md`'s rebrief guidance moved out of the `spawn` span into
-  a `rebrief` span of its own ("Your child units: `rebrief`"), read by every unit holding `rebrief`: one whose
-  grant lists a definition to spawn, or one with children (a reviewer whose spawn list is empty still re-briefs
-  its starting seats).
-- 2026-12-01 — Step 6a row X review F5: `reviewer.md`'s two rebrief sentences in `rebrief` spans (a reviewer without
-  children or a spawn list reads neither).
-- 2026-12-01 — Row 6a D (docs): `UNIT_ROLES` named as `reviewer`, `librarian_io`, `analyst`; the coder's `lead` address explained.
-- 2026-12-01 — Row 6a D2: `status_monitor.md` speaks of spawns and turns, the root's `route.*` lines and a unit's instance name (no graph node, no `analyst_lead.` prefix, no "two workers").
-- 2026-12-01 — Row 6a D2 review F3: `status_monitor.md`'s prefixes said precisely (`spawn.` the briefs and reports, `unit.spawn` a unit's start, `route.` the line opening each of the root's turns, `reviewer.` the reviewer's).
-- 2026-12-01 — Row 6a P: example handles in `conventions.md`, `analyst.md` and `reviewer.md` use `spectral_fit` (the README's), no longer the retired `analyst_worker_0`; `analyst.md`'s "rebrief the analysts whose results it changes" sits in an `author_tools&rebrief` span (a holder without children reads none of it; with both held the text reads as before).
-- 2026-12-02 — `session_compactor.md` (row C1, user rulings 2026-12-01): the runtime's part of the record named as
-  it now is (the latest texts with members word for word, earlier ones a line naming their receipts; an index
-  of calls, one line each, view_receipt opening each with its arguments; the index keeps the calls the
-  sections cite by tag); `needed` marks index lines; a result known only by its index line is said so.
-- 2026-12-02 — `session_compactor.md` (row C1 rounds 2-3): the texts shown and closed coding links are one line
-  each in the record, older calls counted not listed; the sections carry what each report, answer and link
-  found and delivered.
-- 2026-12-02 — `session_compactor.md`: the closed coding link's section removed (no fork summarises a closed
-  link, user ruling 2026-12-02); the open link's section stays.
+- 2026-11-23 → 11-24 — Rows BR and RC5: briefs of their own (`write_report` with `report` set to the brief's id) in
+  the role files, a child's briefs arriving with its report as direction to act on; `conventions.md`'s "The team
+  channel" becomes "How the team talks" (user ruling: units are prompted on every channel): `message`, `ask` with its
+  job brief and the answer's citable receipts, `spawn`, a brief on the route, the report and `turn_end` naming each
+  problem under its check, an asked unit out of turns, answering a job; a value a call was given
+  (`{{h#/$args/<name>}}`) states what the call worked on (ruling 4, 2026-11-23); the typed blocks named (`arguments`,
+  `returns` with `[]` for none, `depends_on`, `validation_data`, `proposed_checks`); the co-lead writes
+  `checks_adequate` true on approval, reads `links_this_builds_on`, and is sectioned; review RC5 fixes (a missing
+  derivation sent to the analysts' tool request; `view_receipt` shows a given value's reason; a brief offered only
+  where the report tools list one; `coder.md`: the brief's `arguments`/`returns` are the interface, a link marked
+  `not committed` built as briefed with the holder told).
+- 2026-11-28 — Value boxes rows 8, 9, 12: `coder.md` teaches `returns` on every manifest entry, constants that shape a
+  result as declared defaults, return rule 6 and tests calling each tool on two differing inputs; `conventions.md`
+  "Evidence" and "Writing a number" rewritten as built (a typed number is text; a cited value shown in its box, drawn
+  only by the runtime; a result rests on evidence boxes; a peer's finding on plain numbers or only on choice, fixed or
+  paper boxes is asked for its evidence and treated as unsupported until shown; the `[roles: …]` line; a log cited
+  through the tool's returned values), every role file carrying the evidence-box rule, `session_compactor.md` saying a
+  typed number is plain text; kept to its earlier length (the drivers' worker turn sits near the cold-cache floor); the
+  choice line reads "not from data: what a call was given, a value computed only from choices, or the request's words"
+  (user ruling 6).
+- 2026-11-28 → 11-30 — **Phase 3 step 6** (K3, K4, K5, K6): `coder.md` and `analyst_colead.md` name the toolkit's own
+  CI jobs (`toolkit.<name>`); `coding_pipeline.md` (new) holds the authoring guidance moved word for word out of the
+  lead's prompt, read after the role's file by a unit granted the pipeline (`load_prompt(..., pipeline=True)`); links
+  open at once when their `depends_on` links have ended, each with its own coder, a session named by its address
+  (the "back-to-back" wording retired; `message`'s optional `coder`); `coding_pipeline.md` opens with the holder's
+  choice: a small tool through its own `author_chain`, one in the team's wider plan through a `tool_request` to its
+  coordinator (main's ruling B2, ruling 9). Main's ruling C3 (11-30): a prompt describes only the channel tools its
+  unit holds, the `spawn` text in spans `<?<condition> <text>?>` (`agents.prompts.render_channel`), byte for byte as
+  before with `spawn` held; `ask` and `message` every unit holds (user ruling 2026-11-30).
+- 2026-11-30 → 12-01 — **Step 6a** rows N, S, X, D, D2, P: the `spawn` bullet says to name the child and that
+  `rebrief` hands a child its next brief once its report or failure is in (N, main's approval); `analyst.md` replaces
+  `analyst_worker.md` and `analyst_lead.md` (spans on `spawn`, `execution`, `author_tools`), `reviewer.md` hands work
+  to its children inside its turn, `coder.md` and `analyst_colead.md` name the holder "the unit that briefed you"
+  (main's ruling: any unit may hold the pipeline; S); the rebrief guidance in a `rebrief` span of its own, read by
+  every unit holding `rebrief` (main's ruling a, X), `reviewer.md`'s rebrief sentences too (X review F5); `UNIT_ROLES`
+  and the coder's `lead` address explained (D); `status_monitor.md` speaks of spawns, turns, the `route.`/`spawn.`/
+  `unit.spawn`/`reviewer.` lines and instance names (D2 and review F3); example handles `spectral_fit`, `analyst.md`'s
+  holder rebrief line in an `author_tools&rebrief` span (P).
+- 2026-12-02 — `session_compactor.md` (row C1 and rounds 2–3, user rulings 2026-12-01 and 2026-12-02): the record
+  described as it now is (the latest texts word for word, earlier ones a line naming their receipts; an index of
+  calls, one line each, opened by `view_receipt`; texts shown and closed coding links one line each, older calls
+  counted); `needed` marks index lines; the sections carry what each report, answer and link found; the closed coding
+  link's section removed (no fork summarises a closed link), the open link's stays.

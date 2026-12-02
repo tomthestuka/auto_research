@@ -963,7 +963,7 @@ python -m auto_research.store retire --store S --recipe HASH --reason TEXT   (as
   role and a server that does not answer are named apart) and `catalog.check_schema(dsn)` passes.
 
 ## Changelog
-Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history. The rulings are stated in the body where they set
+Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git history. The rulings are stated in the body where they set
 current behaviour; this list keeps each one-line.
 - 2026-11-10 -> 2026-11-12 — Phase 3 step 0b, S1–S13: the package (the `stores:` block, the local
   server set under one `server.lock`, versitygw + IAM + Postgres), the catalog (`catalog.sql`,
@@ -1003,38 +1003,24 @@ current behaviour; this list keeps each one-line.
   review); the L1g-b review settled `produce --toolkit NAME` (default the
   only declared toolkit; several and none named exits naming them), `produce` no longer reading the
   pipeline's target; the docs review added `--toolkit` to its synopsis.
-- 2026-11-22 — Phase 3 step 5 row W1: a unit's keys are issued by `units.wiring.wire_unit`
-  (`issue_unit_keys(..., stores=)`, `store_records`, `run_reconciler` moved from `graph.runtime`).
-- 2026-11-23 — Row BR: `records`' refusal of a store-folder path names "a tool_request brief".
-- 2026-11-24 — Row RC (docs only, RC6): `records.StoreRecords.version_problem` is read by the brief-record job
-  (`agents.react.brief_records`: a brief's `validation_data`, a job's `start_from`); no store code changed.
-- 2026-11-28 — Phase 3 step 6 row K1: `ci.store_tools(root, target=None)` reads the packages of the toolkit it is given (the gate's target) in place of the process-wide pipeline target.
-- 2026-11-30 — Store retire (user ruling 2026-11-30; main's rulings 1–4): `python -m auto_research.store retire`, the
-  human's act (`catalog.retire`, `retire_done`; product state `retired`, final, claim answers `retired`); catalog
-  schema 2 (`catalog_2.sql`, `UPGRADES`, an in-place upgrade under an advisory lock, also on a running set at
-  `launch.start`); the reconciler logs no flag about a retired product; `records` refuses a retired product's
-  object in the store's words (`retired`, `RetiredText`, `RetiredRecord`); `query.STATES` gains `retired`.
-- 2026-11-30 — Store retire review fixes: the deletion searches every declared bucket (a failed product that
-  recorded nothing has its bytes freed); an unreadable or undeletable version is named and leaves the deletion
-  unrecorded for a rerun; a replacement refused meanwhile is decided again; UTC dates; the catalog read for a
-  retired record carries a 10 s statement timeout.
-- 2026-11-30 — Main's ruling Q4: `catalog.retire` accepts an expired claim (an abandoned production).
-- 2026-11-30 — `tests/test_toolkit_store.py` runs the toolkit's store tests with `-m "not live"` (main's ruling): a live
-  test is deselected, never skipped; every other skip still fails it.
-- 2026-11-30 — Recency by sequence (user ruling 2026-11-30, main approving the sites and the mechanism):
-  promotion's newest qualifying product, forward-only and the human override compare claim and move event
-  ids (`catalog.claim_seq_sql`, `claim_seq`, `move_seq`, `PRODUCTION_ACTIONS`); the reconciler's and the
-  integrity item's snapshot is an object id (`_last_object`, `_clock` removed); a call's window is a range
-  of event ids (`CallIO.window`; a catalog silent before the call refuses it); `query`'s products view
-  lists by claim event id; `catalog.products(state)` removed (no caller). No schema change.
-- 2026-11-30 — Recency review fixes: a window the catalog did not close is searched for nothing (objects
-  only); the window finds every claim kind (`records.WINDOW_ACTIONS`), not only a first claim; `move_seq`
-  compares the event's seq as JSON.
-- 2026-11-30 — Main's rulings on the recency review: `catalog.move_seq` raises naming the pointer when no
-  event records it; a catalog silent before a call is retried (`records.CATALOG_ATTEMPTS`) then a run
-  incident (`StoreUnreachable`), no longer the call's refusal.
-- 2026-11-30 — Main's layering ruling: `StoreUnreachable` (a `harness.loop.RunIncident`) lives in
-  `store.records`, the store owning its outage error; `agents.react` imports it, and `store` imports
-  nothing from `agents`.
+- 2026-11-22 → 11-28 — Step 5 W1, rows BR, RC6 and step 6 K1: a unit's keys issued by `units.wiring.wire_unit`
+  (`issue_unit_keys(..., stores=)`, `store_records`, `run_reconciler` moved from `graph.runtime`); `records`' refusal of
+  a store-folder path names "a tool_request brief"; `StoreRecords.version_problem` read by the brief-record job (docs
+  only); `ci.store_tools(root, target=None)` reads the gate's target toolkit.
+- 2026-11-30 — **Store retire and recency by sequence**. Retire (user ruling 2026-11-30; main's rulings 1–4):
+  `python -m auto_research.store retire`, the human's act (`catalog.retire`, `retire_done`; state `retired`, final);
+  catalog schema 2 (`catalog_2.sql`, `UPGRADES`, an in-place upgrade under an advisory lock); the reconciler logs no
+  flag about a retired product; `records` refuses a retired product's object in the store's words (`RetiredText`,
+  `RetiredRecord`); `query.STATES` gains `retired`; review fixes (every declared bucket searched, an unreadable or
+  undeletable version named and the deletion left unrecorded for a rerun, a refused replacement decided again, UTC
+  dates, a 10 s statement timeout); `catalog.retire` accepts an expired claim (main's ruling Q4). Recency by sequence
+  (user ruling 2026-11-30, main approving the sites and the mechanism): promotion, forward-only and the human override
+  compare claim and move event ids (`claim_seq_sql`, `claim_seq`, `move_seq`, `PRODUCTION_ACTIONS`); snapshots are
+  object ids (`_clock` removed); a call's window a range of event ids (`CallIO.window`, `WINDOW_ACTIONS`); `query`
+  lists by claim event id; `catalog.products(state)` removed; no schema change. Main's rulings on the recency review:
+  `move_seq` raises naming the pointer when no event records it; a catalog silent before a call retried
+  (`CATALOG_ATTEMPTS`) then a run incident (`StoreUnreachable`). Main's layering ruling: `StoreUnreachable` lives in
+  `store.records`, `store` importing nothing from `agents`. Main's ruling: `tests/test_toolkit_store.py` runs the
+  toolkit's store tests with `-m "not live"` (a live test deselected, never skipped).
 - 2026-12-01 — Row 6a D (docs): keys and the catalog login named by the seat that holds them (the analyst template
-  `producer`, the coordinating seat `reader`), no longer the worker and the lead; one shell server per executing unit.
+  `producer`, the coordinating seat `reader`); one shell server per executing unit.

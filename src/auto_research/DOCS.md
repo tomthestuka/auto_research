@@ -401,7 +401,7 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   definitions are in scope).
 
 ## Changelog
-Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
+Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git history.
 - 2026-05-26 -> 2026-09-25 — Phase 1 complete; Phase 2: `check_required_env` (model keys derived from
   `models.yaml`), `preflight.py`, `hitl`, the installer (increments 0–4), `ProviderRetryPolicy`,
   `/stop` and Ctrl-C as one interrupt (`UserInterruptionError`), `RunControl` inboxes [E12].
@@ -434,54 +434,26 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   leaves out another declared toolkit's environments), `check_human_envs`, `check_private_variables` and
   the probe loop over the toolkits; `shared_folders` public for the gate's
   `structural.toolkits_apart`; L1g-a).
-- 2026-11-22 — Phase 3 step 5 row W1 (review): `load_orchestration_config` moved from `graph.runtime` to
-  `config_paths`; the package's run entry points load `graph` lazily (PEP 562), so a unit's packages import no pipeline.
-- 2026-11-23 — Preflight `pdf_pager` (row AC; user ruling: the host's `poppler-utils`): refused when a unit
-  holding `read_paper` on claude-agent-sdk finds no `pdftoppm` inside an agent jail.
-- 2026-11-23 — Step 5 S1: `run_control` inbox kind `report` (waking; a child's report, its cited receipts
-  admitted to the parent's citable scope when shown) and `InboxEntry.msg_id` / `add_steer(msg_id=)`.
-- 2026-11-23 — Step 5 S1: `RunControl.add_stop_step(step)`: awaited, in order, before a stop or a channel
-  failure cancels the run task (the spawn registry's close: children end before the starting units'
-  turns, user ruling 2026-11-23); with none registered the cancel is scheduled as before.
-- 2026-11-23 — Step 5 R2c: the inbox on the ledger (`inbox.put` / `inbox.shown` / `inbox.cleared`,
-  `bind_ledger`, `shown`, `clear_inbox`), dedupe by `msg_id` (every put has one), the replay
-  `inbox_state` / `InboxState` and `restore_inbox`; `add_steer` returns whether it queued.
-- 2026-11-23 — R2c review: the run binds its ledger where it builds its run control
-  (`RunControl(ledger=)`, strict `bind_ledger`, `ledger`); `requeue(key, entries)` hands back the
-  drained objects (a hand-back is never detected by id); a cleared id is forgotten; ids are per
-  delivery; residuals recorded (replayed hand-back order; the inbox is event-loop-thread only).
-- 2026-11-23 — R2g: preflight `shell_server` (`units.wiring.check_shell_servers`), an environment check
-  after `analysis_probe`.
-- 2026-11-23 — Row BR: `run_control` inbox kind `brief` (a spawned unit's brief to its parent, CLAUDE.md
-  §9.8; not waking, its report's put wakes; `InboxEntry.render` `[Brief from <child>]`); `cli/main.py`
-  no longer prints a follow-up (the reviewer's report carries none).
-- 2026-11-23 — Row RC0: `toolkit_contract.committed_tools` (a link's `depends_on` tool is checked
-  against the target toolkit's authoring branch).
-- 2026-11-24 — Row RC0 review: `committed_tools` reads once per authoring-branch tip (cached by root and
-  commit) and raises `ToolkitUnreadable` when git cannot read the branch (never "not committed").
-- 2026-11-24 — Row RC2: `run_control` inbox kind `answer` (waking; `InboxEntry.render` `[Answer from <unit> to
-  your job <job>]` with the cited receipts named as citable).
-- 2026-11-28 — Value boxes row 5 (main's call F2): `InboxEntry.render` prints each ⟦ or ⟧ of a written
-  text (a message, a reply, a steer, a brief, the coder's question) as [ or ], so only the runtime
-  draws a value's box; a child's report and an answer keep the boxes `_for_reader` drew; the entry's
-  `text` keeps what was written.
-- 2026-11-28 — Row 10 (value boxes): preflight item `toolkit_returns` (`sandbox.registry.check_toolkit_returns`),
-  registered before `toolkit_manifests`: a declared toolkit tool with no `returns` (or a malformed one)
-  refuses the launch, before any model call.
-- 2026-11-28 — Preflight item `toolkit_stores` (`toolkit_contract.check_toolkit_stores`), registered after
-  `toolkit_grants` and before the store servers: a store a unit holds keys to (`reach.stores`) must be in
-  `stores:` of each toolkit the unit names (`storelib/tool_config.yaml`, read as data; a toolkit naming none with
-  no store tool passes). The fixture toolkit now carries `storelib/tool_config.yaml`.
-- 2026-11-28 — Phase 3 step 6 row K1: `_PIPELINE`, `check_pipeline`, `bind_pipeline` and `unbind_pipeline` deleted (the one-target-per-process global); `pipeline_toolkit()` kept only as the unbound default of a pipeline function run by hand (one declared toolkit; several: `ValueError` naming them); `reset()` no longer touches a target.
-- 2026-11-28 — Phase 3 step 6 row K3: the toolkit's own CI jobs (`ci.yaml`): `CiJob`, `ToolkitCi`, `read_ci` (from the checkout's HEAD), `bind()` reads each toolkit's declaration, `declared_ci`, `bound_ci`, `ci_record`, `ci_resume_problem`; launch preflight item `toolkit_ci` (`check_toolkit_ci`), registered after `toolkit_branch_clean`. research_toolkit's `ci.yaml` names `storelib/tests` in `envs/archive` (toolkit `be85dd9`, user-approved).
-- 2026-11-29 — Phase 3 step 6 row K5: `RunControl.authoring_session` (one slot) became `authoring_sessions`, a dict by kind B group, so several coding sessions may be open at once.
-- 2026-11-28 — Phase 3 step 6 K3 follow-up (ruling C1): launch preflight item `toolkit_ci_base` (`sandbox.gate.check_toolkit_ci_base`), after `analysis_probe`: each declared CI job runs once on the launch commit; a failing one refuses the launch.
-- 2026-11-29 — Phase 3 step 6 row K6: the preflight item `author_reviewer_decorrelation` also checks that every unit definition whose grant names `author_tools` has a (coder, co-lead) pair passing the three vendor rules against its model role's first member (`sandbox.review.check_author_reviewer_decorrelation`).
-- 2026-11-30 — Launch preflight item `model_prices` (`observability.prices.check_model_prices`), after `member_capabilities`: model prices from aggregated online sources (user ruling 2026-11-30).
-- 2026-12-01 — Row 6a A: launch preflight item `restart_intensity` (`units.run.check_restart_intensity`), after
-  `config_keys`; `run_control.WAKING_KINDS` gains `alert` (a runtime notice that wakes, rendered `[Notice]`).
-- 2026-12-01 — Row 6a L: `langgraph` no longer a dependency (the research loop is our own, `graph/DOCS.md`).
-- 2026-12-01 — Step 6a row S: `consensus` removed (no routing by turns: the router runs the root's turns, every other edge is inside a unit's turn); one analyst role; `run_research(topology=)`; `InboxEntry.figures` and `add_steer(figures=)` (a child's report's figures travel with its delivery).
-- 2026-12-01 — Step 6a row S: preflight item `topology` (`graph.runtime.check_topology_file`, after `unit_definitions`); `config_paths.topology_yaml()`; `toolkit_grants`, `toolkit_stores`, `author_reviewer_decorrelation`, `pdf_pager`, `unit_definitions` and the unit runtimes check read the launch's seats beside the templates (`units.definitions.launch_definitions`).
-- 2026-12-01 — Row 6a D (docs): the run's state, the resume and `ResearchRun` described by the router (no graph nodes).
-- 2026-12-01 — Row M1: `env.model_call_timeouts` (the streamed model call's silence limit and attempt backstop).
+- 2026-11-22 → 11-23 — **Phase 3 step 5** (W1, S1, R2c, R2g) and row AC: `load_orchestration_config` moved to
+  `config_paths`, the run entry points loading `graph` lazily (PEP 562); preflight `pdf_pager` (user ruling: the host's
+  `poppler-utils`); inbox kind `report` (waking; a child's cited receipts admitted to the parent's scope when shown),
+  `InboxEntry.msg_id`; `RunControl.add_stop_step` (children end before the starting units' turns, user ruling
+  2026-11-23); the inbox on the ledger (`inbox.put`/`shown`/`cleared`, dedupe by per-delivery `msg_id`, `inbox_state`,
+  `restore_inbox`), the ledger bound where the run control is built, `requeue` handing back the drained objects (R2c
+  review; residuals: replayed hand-back order, the inbox event-loop-thread only); preflight `shell_server` (R2g).
+- 2026-11-23 → 11-24 — Rows BR, RC0, RC2: inbox kind `brief` (not waking, `[Brief from <child>]`), the CLI printing no
+  follow-up; `toolkit_contract.committed_tools`, read once per authoring-branch tip, raising `ToolkitUnreadable` when
+  git cannot read the branch (RC0 review); inbox kind `answer` (waking, the cited receipts named as citable).
+- 2026-11-28 → 11-30 — Value boxes and **Phase 3 step 6**: `InboxEntry.render` prints a written ⟦ or ⟧ as [ or ],
+  a child's report and an answer keeping the boxes `_for_reader` drew (main's call F2); preflight `toolkit_returns`
+  before `toolkit_manifests` (row 10); preflight `toolkit_stores` (a store a unit holds keys to named in each of its
+  toolkits' `stores:`); the one-target-per-process global deleted, `pipeline_toolkit()` only the unbound default (K1);
+  the toolkit's own CI (`CiJob`, `ToolkitCi`, `read_ci`, `declared_ci`, `ci_record`, `ci_resume_problem`, preflight
+  `toolkit_ci`; research_toolkit's `ci.yaml` names `storelib/tests`, toolkit `be85dd9`, user-approved; K3) and
+  `toolkit_ci_base` (ruling C1); `RunControl.authoring_sessions` by kind B group (K5); `author_reviewer_decorrelation`
+  checks every definition granting `author_tools` (K6); preflight `model_prices` (user ruling 2026-11-30).
+- 2026-12-01 — **Step 6a** rows A, L, S, D and M1: preflight `restart_intensity`, `WAKING_KINDS` gains `alert`;
+  `langgraph` no longer a dependency; `consensus` removed, one analyst role, `run_research(topology=)`,
+  `InboxEntry.figures` and `add_steer(figures=)`; preflight `topology` (`check_topology_file`),
+  `config_paths.topology_yaml()`, the definition checks reading the launch's seats beside the templates; docs describe
+  the run's state, the resume and `ResearchRun` by the router; `env.model_call_timeouts`.

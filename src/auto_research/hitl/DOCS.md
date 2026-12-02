@@ -287,7 +287,7 @@ protocol, §7).
   noticed once (`_unrouted_albums`).
 
 ## Changelog
-Compacted 2026-11-21 (D1); detail in git history.
+Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
 - 2026-06-15 -> 2026-07-31 — the package (Phase 2 step 5): `HumanQuery`/`HumanResponse`,
   `HumanHandler`, `resolve_handler`, CLI/Slack/WhatsApp connectors (WhatsApp/Twilio deprecated), the
   launch ping; Telegram recommended [E4]; `commands.py` (`/help`, `/status`, `/steer`, `/stop`).
@@ -305,38 +305,21 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-18 -> 2026-11-21 — Phase 3 step 1: `_resume`'s end notice skips a recipient a
   `HarnessFault` already told and adds the parent of one nobody was told of (A2, A3); a seat reaches
   the router through `guard.channel.Channel` (B4); `SeatRouter.deliver_reply` (C3).
-- 2026-11-22 — Phase 3 step 5 row W1: the run's `SeatRouter` is built by `units.wiring.channel_router` and
-  each unit joins it as it is wired (`join_channel`); `attach_channel` moved to `units.wiring`.
-- 2026-11-23 — Step 5 S1: `SeatRouter._resume` asks `guard.channel._parent_of(seat)` (a spawned
-  instance's parent pointer first); a child's `report` inbox entry wakes its parent through `wake`.
-- 2026-11-23 — S1 review: `SeatRouter._resume`: a spawned unit's exhausted resumed turn is its failure,
-  told to its parent (never `RunControl.fail`, which stays for a starting unit's, D6); its kept turn cleared.
-- 2026-11-23 — Step 5 R2c: `open_queries` / `OpenQuery` / `QUERY_CLOSED` and `SeatRouter.tell_unanswered`
-  (an open question told to its asker at a resume, `channel.reply.unanswered`; never re-posted); the
-  router binds its monitor to the run control's inbox record; the exhausted-resume drain is
-  `clear_inbox`; `TelegramHandler.start` drops held updates on a resumed run too (ruling 2026-11-23).
-- 2026-11-23 — R2c review: the answer (or notice) is put before the closing `channel.reply*` line, its
-  id `answer/<query id>` closing the query on the ledger; `SeatRouter` refuses an unbound run control
-  over a ledger instead of binding it.
-- 2026-11-23 — Step 5 R2h: `SeatRouter.restart(key)`, called once per instance at a resumed run's
-  start (`graph.runtime._start_resumed`): a resume the run stopped in goes on, its senders waiting
-  again; an idle seat with a kept turn and a waking text is resumed; a seat in a keyed turn is left.
-- 2026-11-23 — R2h review: `_busy` also holds a seat stopped in a keyed turn its caller has yet to
-  re-issue (`Unit.unfinished_turn`), so a wake in the resume's start gap waits for that turn.
-- 2026-11-24 — Row RC2 review 6: `SeatRouter._resume` reads `seat.kept_answer()` before the resume; a
-  resumed turn of a filed answer to a job that spends its caps is that job's failure (ruling Q1, user
-  2026-11-24): no D6 run end, the sender told `units.spawn.OUT_OF_TURNS` with the seat's name.
-- 2026-11-30 — `/status` leads the monitor's answer with the run's counters (`monitor.metrics`, rendered by
-  code from the ledger and the run's receipt store, never by the model) when the run keeps a ledger; a
-  failure to compute them is said in their place.
-- 2026-11-30 — Run metrics review: `dispatch_command` computes the counters before the monitor is asked,
-  and leads the reply with them whatever the monitor answers, its failure included.
-- 2026-11-30 — Main's ruling F1: a resumed answer turn out of turns tells its asker `units.spawn.out_of_turns`
-  (the spawn option only for an asker holding `spawn`).
-- 2026-11-30 — `RosterEntry` is `(team, agent_key, model, summary)`; `/help` prints each seat's line with its
-  definition's summary.
-- 2026-12-01 — Row 6a A: `wake` also resumes a seat for an `alert` (`run_control.WAKING_KINDS`): the runtime's
-  notice that a child's spawn or rebrief was refused by its restart intensity.
-- 2026-12-01 — Step 6a row S: the human edge is the router's (`graph.router`: the root's report sent, the reply starting its next turn); a child's report reaches its parent's inbox with the figures it placed (`InboxEntry.figures`, recorded on `inbox.put` and restored by `inbox_state`), attached as images where it is shown.
-- 2026-12-01 — Row 6a D (docs): every unit reaches the human through the channel; the attachments' callers are
-  the seat router and the run's router (the graph's human node went with step 6a row S); a holder's text to its coder.
+- 2026-11-22 → 11-23 — **Phase 3 step 5** (W1, S1, R2c, R2h and their reviews): the run's `SeatRouter` built by
+  `units.wiring.channel_router`, each unit joining as it is wired; `_resume` asks the instance's parent pointer first, a
+  child's `report` entry waking its parent; a spawned unit's exhausted resumed turn is its failure told to its parent
+  (`RunControl.fail` stays for a starting unit's, D6); `open_queries`, `SeatRouter.tell_unanswered` (an open question
+  told to its asker at a resume, never re-posted), the answer put before its closing `channel.reply*` line, an unbound
+  run control over a ledger refused; `TelegramHandler.start` drops held updates on a resumed run too (ruling
+  2026-11-23); `SeatRouter.restart(key)` at a resumed run's start, `_busy` holding a seat stopped in a keyed turn
+  until its caller re-issues it.
+- 2026-11-24 — Row RC2 review 6: a resumed turn of a filed answer to a job that spends its caps is that job's failure
+  (ruling Q1, user 2026-11-24): no D6 run end, the sender told `OUT_OF_TURNS` with the seat's name.
+- 2026-11-30 — `/status` leads with the run's counters (`monitor.metrics`, by code from the ledger and receipts,
+  computed before the monitor is asked and shown whatever it answers, a failure said in their place); a resumed answer
+  turn out of turns tells its asker `units.spawn.out_of_turns`, the spawn option only for an asker holding `spawn`
+  (main's ruling F1); `RosterEntry` carries `summary`, `/help` printing it.
+- 2026-12-01 — Step 6a rows A, S, D: `wake` resumes a seat for an `alert` (a child's spawn or rebrief refused by
+  restart intensity); the human edge is the router's; a child's report reaches its parent's inbox with its placed
+  figures (`InboxEntry.figures`, recorded and restored), attached as images where shown; every unit reaches the human
+  through the channel.

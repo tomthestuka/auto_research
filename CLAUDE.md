@@ -1572,8 +1572,8 @@ leak stands as ruled.
 
 ## Changelog
 
-Phases 1–2: `CLAUDE_p1.md`, `CLAUDE_p2.md` (last entry 2026-09-25). Compacted 2026-11-21 and 2026-11-30: periods,
-one clause per ruling; detail in git history.
+Phases 1–2: `CLAUDE_p1.md`, `CLAUDE_p2.md` (last entry 2026-09-25). Compacted 2026-11-21, 2026-11-30 and 2026-12-02:
+periods, one clause per ruling; detail in git history.
 
 - 2026-09-27 → 10-06 — **Phase 3 opened, rescoped** (ruling 10-06: generalize the unit, no SDK); build order 0–7.
 - 2026-10-06 — Rulings: stateless review after every module; every test drives the module API.
@@ -1712,92 +1712,64 @@ one clause per ruling; detail in git history.
   session, never by the coding agent. Main's calls: resumed (message) turns stay read-only, a holder authors in a fresh
   or job turn; the oracle edits in `test_commit_and_roots.py` (a link's worktree) and `test_reach.py` (`children` →
   `spawn`) accepted.
-- 2026-11-30 — Rulings (user): `acquire` stores only IXPE level-2 events, attitude,
-  orbit and auxiliary files (toolkit `382f882`); `envs/xspec` re-locked for HEASoft 6.37.1 and xspec_utils' Cyg X-1
-  refusal test marked `slow`; relxill blocks no live test (parked); a human-only `retire` of a store product (catalog
-  state `retired`, its reason, an append-only trail; a retired recipe is never re-produced), built (catalog v2) and the
-  old 01002901 copy retired; the reviewer may retire too, within the run's evidence and re-producible products, after
-  LV6 and before step 7; `author_chain` files one strict `links` list (the look-alike `first_link` +
-  `additional_links` pair retired: one concept, one field), `LEDGER_FORMAT` 4, no launch-time schema check, the quick
-  test `tests/test_schema_limits.py` collecting every structured output instead (LV6's first call refused by
-  Anthropic's 16-union limit, $0); `structured_retry_cap` and the dead structured-output path removed; recency by
-  sequence, never the clock (WSL's clock stepped back under load); every coding subagent follows §3 "Coding
-  subagents" (memory and the step-6 brief merged into it); the README is for users (what the system does, install,
-  configure, run, what works today), no dev material (step codes, test tiers, roadmap, agent rules), which lives here
-  and in module `DOCS.md`; every changelog compacted by period before step 6 closes.
-- 2026-11-30 — Rulings (user): tests depend on production code only (no `sys.path` change, no import of a dev tool or
-  scratch file; guard `tests/test_suite_imports.py`); the dev tools still in use move to a tracked `scripts/`
-  (`run_monitor.py`, `trial_heartbeat.py`, `check_qwen_entitlement.py`, `compaction_replay.py`, `compaction_audit.py`);
-  root `tmp*` files kept only for the two handoffs and unbuilt-upon research, the finished plans, boards and reviews
-  deleted after their open content moved here (§9.10 notes: LV6, DOC6, K10, 6a, 6b, 7; §9.5 the toolkit CI's walls;
-  §13 the merge queue's residuals and the strict-schema budget) and into the handoff ([H19]).
-- 2026-11-30 — **Step 6 Done.** Main's calls told the user: the oracle edit in `test_one_exit.py` (`links`); `benchmarks`
-  importable by tests (tracked code); F7 closed by the 11-28 ruling. Rulings (user): tests import production code only
-  (`tests/test_suite_imports.py`), dev tools in tracked `scripts/`; tmp files kept only for the handoffs and unbuilt
-  research; co-lead improvement deferred to the alternative-pipeline work; push both repositories.
-- 2026-11-30 — Per-run counters built (`monitor/metrics.py`: `run.metrics` at run end, `result.json`, `/status`, the
-  `metrics` CLI; cost per distinct evidence citation, reports by class and status); `cost.call` names its instance;
-  `turn.accepted` names its report class; an effort-scaling line in `conventions.md` (user rulings: measure before
-  building more dynamic features; the overseer, opt-in, is the one exception).
-- 2026-11-30 — The overseer built (opt-in gate on every spawn, `ask` ungated (user: `ask` is like `message`, anywhere to
-  anywhere, never in a grant); named by the user, its own model role, no vendor
-  decorrelation, no cap on resubmissions, `ask` gated and `regrant` not; main's calls: caps checked before the review,
-  3 failed reviews a run incident, seat edits only to model and caps, a definitions-load failure in the decorrelation
-  check made loud).
-- 2026-11-30 — Definition summaries built (`summary` on every template; `react._PEER_ROLES` retired); prompts describe only
-  the channel tools a unit holds (the out-of-turns notice without the spawn option for a unit without `spawn`); the
-  topology experiment's harness (`scripts/experiment_topology.py`). Rulings (user): parents name their children at
-  spawn and the name is the receipt source (6a, replacing `<definition>_<k>`); the analyst merge first in 6a.
-- 2026-11-30 — 6a row N built (names at spawn, `rebrief`, briefs and reports paired, ledger format 5). Rulings (user):
-  starting agents are the human's spawns made before launch, with optional first briefs; no routing by turns
-  (`assign_to` goes in 6a); one analyst definition, report and prompt, the role set by the brief; a parent picks a
-  child's model at spawn; a re-spawn limit and spend per subtree in code; the overseer notified of re-briefs.
-  Toolkit: every mission's download trimmed and streamed; NICER background SCORPEON (`nicer_spect`); XSPEC 13.0.1's
-  analytic gradients switched off in the xspec boot (a parameter-aliasing bug, absent in 12.15).
-- 2026-12-01 — 6a row M built: a parent picks a child's model at spawn (any member of the unit-facing roles, listed with
-  vendor, runtime, price and image support; refused only for runtime pairing and the pipeline's vendor rules). Main's
-  calls: no image refusal anywhere (the 2026-11-04 ruling: any role may be handed any medium, the sanitiser makes it
-  safe); cost summaries keyed by billed model role (`cost_by_model_role`), per-unit spend by instance.
-- 2026-12-01 — Prices from aggregated online sources (user): models.dev, then litellm's live map, `priceMTk` last,
-  fetched at launch, recorded, reused on resume, a >5% disagreement warned; DeepSeek booked at peak (main's call); the
-  stale config prices for gpt-5.6-terra and luna corrected (the cheaper prices were current).
-- 2026-12-01 — 6a row A built: restart intensity (3 of a parent's last 5 child turns in its current piece of work ended
-  without a filed report → its next `spawn`, `rebrief` or spawn-widening `regrant` refused, its own parent alerted, or the
-  human for a starting unit; a fresh turn starts a clean window; `ask` stays open by ruling, a known route around it);
-  spend per subtree in `/status` and `result.json`. Main's calls: an honestly filed failure is not a failure.
-- 2026-12-01 — 6a row L built: our own loop (`graph.builder.ResearchGraph`) replaces LangGraph, same nodes, routing, caps
-  and resume; `langgraph`, `graph/serve.py` (`langgraph dev`) and `langgraph.json` removed; LangSmith run and node spans kept.
-- 2026-12-01 — 6a row S built (the switch): one `analyst` definition, report and prompt (`prompts/analyst.md`), the
-  role set by the brief; `consensus/`, `assign_to`, `what_to_probe`, `follow_up`, `rework`, `needs_human` gone; launch
-  takes a `Topology` (default `config/topology.yaml`, each seat naming its member, none in code); the router runs the
-  root's turns over `route.*`; `max_briefs` per edge; `LEDGER_FORMAT` 6. Main's calls: resume by canonical topology
-  hash; attendance recorded and checked at resume; the auto run id keyed on the topology; a failed analyst report must
-  say what blocked it; preflight checks the configured topology file even when a topology is passed; the oracle's two
-  ruled edits (`test_receipts.py`, `test_reach.py`) plus `test_one_exit`, `test_containment_inputs`, `test_citation`
-  adapted to the analyst names, no xfail added or removed (oracle 458 passed / 26 skipped / 4 xfailed: the session leg
-  now runs lead clauses, one more case of its existing unknown-tool xfail).
-- 2026-12-01 — 6a row X built: a second topology launched from code (`schemas.topology.reviewer_only()` end to end:
-  launch checks, preflight, wiring, router, human edge, resume; nothing in production assumed the default team's
-  seats); the experiment's arms as topologies F (the configured team, only the coordinator spawning: reviewer's and
-  librarian's spawn lists empty, `max_depth` 1), R (the reviewer alone holding `author_tools: [research_toolkit]`) and
-  RC (R + the overseer), every request carrying the plan's context line; `blind()` learns child names from the ledger.
-  Main's ruling (a): `rebrief` and `regrant` follow having children, `spawn` the grant; `prompts.CHANNEL_TOOLS` gains
-  `rebrief`.
-- 2026-12-01 — 6a row D (docs after the switch, every module `DOCS.md`; a "nothing lost" review: 21 retired by
-  ruling, 12 gaps restored, 2 lost behaviours) and row D2: the pipeline target check restored (lost at row S: it read
-  only executing starting seats), counting the holder, the definitions it may spawn and its children (main's rulings);
-  stale model-read texts fixed (`FigureCitation.source`, `status_monitor.md`, `brief_history`).
-- 2026-12-01 — **Step 6a Done.** Rows LV (9 role cells live, $10.09; the shared live harness `tests/live_team.py`) and
-  LV2 (the remaining live cells ported, dry runs only; `seat_probe` cells 2 and 4 retired; `--seats` re-pins the
-  configured team and refuses a role no unit reads; the oracle driver's child turn holds its parent's turn lock, a
-  `drivers.py`/`test_drivers.py` edit). Main's calls: the per-vendor coordinator cell pins only the coordinator. WSL's
-  memory set to 20 GB + 16 GB swap after a host-side crash (Windows ran out at 28 GB).
-- 2026-12-01 — 6a row P (found auditing the experiment's captured prompts): the root's turn text, `rebrief`'s and the
-  grant fields' descriptions and the `rebrief` refusals name only the tools a unit holds; `read_file` names the PDF
-  reader the turn has; example handles read `spectral_fit:` (the retired `analyst_worker_0` gone from model-read text);
-  every role's `tools_sha256` moved (a resumed SDK session restarts from the ledger).
-- 2026-12-02 — Ruling (user): a stateless review is written to `logs/dev/reviews/<row>.md`, never a root `tmp_*`
-  file (§3 Coding subagents).
+- 2026-11-30 — **Step 6 Done**; close and housekeeping. Rulings (user): `acquire` stores only IXPE level-2 events,
+  attitude, orbit and auxiliary files (toolkit `382f882`); `envs/xspec` re-locked for HEASoft 6.37.1 and xspec_utils'
+  Cyg X-1 refusal test marked `slow`; relxill blocks no live test (parked); a human-only `retire` of a store product
+  (catalog state `retired`, its reason, an append-only trail; a retired recipe never re-produced; built, catalog v2, the
+  old 01002901 copy retired); the reviewer may retire too, within the run's evidence and re-producible products, after
+  LV6 and before step 7; `author_chain` files one strict `links` list (the `first_link` + `additional_links` pair
+  retired: one concept, one field; `LEDGER_FORMAT` 4), no launch-time schema check, the quick test
+  `tests/test_schema_limits.py` instead (LV6's first call refused by Anthropic's 16-union limit, $0);
+  `structured_retry_cap` and the dead structured-output path removed; recency by sequence, never the clock (WSL's clock
+  stepped back under load); every coding subagent follows §3 "Coding subagents"; the README is for users, no dev
+  material; every changelog compacted by period before step 6 closes; tests depend on production code only (no
+  `sys.path` change, no import of a dev tool or scratch file; guard `tests/test_suite_imports.py`); the dev tools in use
+  move to a tracked `scripts/` (`run_monitor.py`, `trial_heartbeat.py`, `check_qwen_entitlement.py`,
+  `compaction_replay.py`, `compaction_audit.py`); root `tmp*` files kept only for the two handoffs and unbuilt-upon
+  research, the finished plans, boards and reviews deleted after their open content moved here (§9.10 notes, §9.5 the
+  toolkit CI's walls, §13 the merge queue's residuals and the strict-schema budget) and into the handoff ([H19]);
+  co-lead improvement deferred to the alternative-pipeline work; push both repositories. Main's calls told the user: the
+  oracle edit in `test_one_exit.py` (`links`); `benchmarks` importable by tests (tracked code); F7 closed by the 11-28
+  ruling.
+- 2026-11-30 — **Measurement, the overseer, summaries** (before 6a). Built: per-run counters (`monitor/metrics.py`,
+  `run.metrics`, `result.json`, `/status`, the `metrics` CLI; `cost.call` names its instance, `turn.accepted` its report
+  class); an effort-scaling line in `conventions.md`; the opt-in overseer; `summary` on every template
+  (`react._PEER_ROLES` retired), prompts describing only the channel tools a unit holds; the topology experiment's
+  harness (`scripts/experiment_topology.py`). Rulings (user): measure before building more dynamic features, the
+  opt-in overseer the one exception; the overseer named by the user, its own model role, no vendor decorrelation, no cap
+  on resubmissions; it gates `spawn` only: `ask` is like `message`, anywhere to anywhere, never in a grant, ungated (an
+  earlier gated `ask` reversed), `regrant` ungated; parents name their children at spawn and the name is the receipt
+  source (6a, replacing `<definition>_<k>`); the analyst merge first in 6a. Main's calls: caps checked before the
+  review; 3 failed reviews a run incident; seat edits to the overseer only to model and caps; a definitions-load failure
+  in the decorrelation check made loud.
+- 2026-11-30 → 12-01 — **Step 6a Done** (rows N, M, A, L, S, X, D, D2, LV, LV2, P; live: 9 role cells pass, $10.09).
+  Built: names at spawn, `rebrief`, briefs paired with their reports (`LEDGER_FORMAT` 5); a child's model chosen at
+  spawn; restart intensity and spend per subtree; our own loop in place of LangGraph (`langgraph`, `graph/serve.py`,
+  `langgraph.json` removed), then the router over a `Topology` (one `analyst` definition, `consensus/`, `assign_to`,
+  `what_to_probe`, `follow_up`, `rework`, `needs_human` gone; `LEDGER_FORMAT` 6); a second topology from code
+  (`reviewer_only()`) and the experiment's arms F, R, RC; docs after the switch (a "nothing lost" review: 21 retired by
+  ruling, 12 gaps restored, 2 lost behaviours); the shared live harness `tests/live_team.py`; the remaining live cells
+  ported (dry runs only; `seat_probe` cells 2 and 4 retired); model-read texts naming only the tools a unit holds (every
+  role's `tools_sha256` moved, so a resumed SDK session restarts from the ledger). Toolkit: every mission's download
+  trimmed and streamed; NICER background SCORPEON (`nicer_spect`); XSPEC 13.0.1's analytic gradients off in the xspec
+  boot (a parameter-aliasing bug). Rulings (user, 11-30): starting agents are the human's spawns made before launch,
+  with optional first briefs; no routing by turns (`assign_to` gone); one analyst definition, report and prompt, the
+  role set by the brief; a parent picks a child's model at spawn; a re-spawn limit and spend per subtree in code; the
+  overseer notified of re-briefs. Rulings (user, 12-01): prices from aggregated online sources (models.dev, then
+  litellm's live map, `priceMTk` last; fetched at launch, recorded, reused on resume, a >5% disagreement warned; the
+  stale gpt-5.6-terra and luna config prices corrected); `ask` stays open under restart intensity (a known route
+  around it). Main's calls (12-01): a child's model refused only for runtime pairing and the pipeline's vendor rules,
+  no image refusal anywhere (the 2026-11-04 ruling); cost summaries keyed by billed model role
+  (`cost_by_model_role`), per-unit spend by instance; DeepSeek booked at peak; an honestly filed failure is not a
+  failure; resume by canonical topology hash; attendance recorded and checked at resume; the auto run id keyed on the
+  topology; a failed analyst report must say what blocked it; preflight checks the configured topology file even when a
+  topology is passed; the oracle's two ruled edits (`test_receipts.py`, `test_reach.py`) plus `test_one_exit`,
+  `test_containment_inputs`, `test_citation` adapted to the analyst names, no xfail added or removed; ruling (a):
+  `rebrief` and `regrant` follow having children, `spawn` the grant (`prompts.CHANNEL_TOOLS` gains `rebrief`); the
+  pipeline target check restored (D2), counting the holder, the definitions it may spawn and its children; `--seats`
+  re-pins the configured team and refuses a role no unit reads; the oracle driver's child turn holds its parent's turn
+  lock (a `drivers.py`/`test_drivers.py` edit); the per-vendor coordinator cell pins only the coordinator. WSL's memory
+  set to 20 GB + 16 GB swap after a host-side crash.
 - 2026-12-01 → 12-02 — **Live-cell failures fixed** (rows C1, M1, T1, T2; the ported cells' run, $64.5 over a $60 cap).
   Rulings (user): the compaction record bounded: every call a terse index line, texts shown and closed coding links one
   line each, team texts recent 20, one digest per paper, a 40k cap with a shorter fork, further folding, then a
@@ -1807,6 +1779,8 @@ one clause per ruling; detail in git history.
   retries off, `retry-after` honoured, a failed attempt booked, replayed OpenAI items as `to_dict`, `litellm` loads no
   `.env`; small tuning numbers are settings; test doubles one closed list checked against production, contract tests,
   one writer per name, process state through `monkeypatch`, live cells fake only the coder's SDK client, the vendor cell
-  reacts (no `"null"` patch), Gemini out of the live grid; a parent's subtree `stop` ruled for later. Main's calls
+  reacts (no `"null"` patch), Gemini out of the live grid; a parent's subtree `stop` ruled for later; a stateless review
+  is written to `logs/dev/reviews/<row>.md`, never a root `tmp_*` file (12-02, §3 Coding subagents). Main's calls
   (told): the doubles rule scoped to shared and live doubles; a `tool_author_submit_cap: 0` chain cell; one real
   authoring cycle kept; the null `call_id` strip kept until a live replay.
+- 2026-12-02 — Changelogs compacted by period (this file's 2026-11-30 → 12-02 entries and the grown module `DOCS.md`).

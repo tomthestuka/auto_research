@@ -973,7 +973,7 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   alone waits for the next turn.
 
 ## Changelog
-Compacted 2026-11-21 (Phase 3 step 1, D1), 2026-11-30 and 2026-12-01 (row 6a D): each period is one line; the
+Compacted 2026-11-21 (Phase 3 step 1, D1), 2026-11-30, 2026-12-01 (row 6a D) and 2026-12-02: each period is one line; the
 rulings still in force are listed one per line at the end. Detail in git history.
 
 - 2026-05-26 -> 2026-09-26 — Phases 1–2: the role wrappers and their providers
@@ -1105,34 +1105,23 @@ Rulings in force (detail in the body where it states current behaviour):
 - 2026-12-01 — Step 6a row S (main): a `failed` analyst report says what was attempted and what blocked
   it (S2-11); a reviewer turn answered from its end record renders again (S1-R2); a delivered report's
   figures attach once per session (main's (b)).
-- 2026-12-01 — Row 6a D2: the status monitor's `brief_history` descriptions (`max_lvl`, `event_prefix`, `actor`) name spawns and turns, `analyst.brief.tool_result` and the `analyst.`/`spawn.`/`route.` prefixes, and a unit's instance name, no longer graph nodes, `analyst_lead.drive_authoring.*` and `analyst_worker_<n>`.
-- 2026-12-01 — Row 6a D2 review: the spawn and regrant tools' `author_tools` description states the target rule (a toolkit the child, a definition in its spawn list or one of its children runs); `event_prefix` names `reviewer.`, `spawn.` as the briefs and reports, `unit.spawn` as a unit's start and `route.` as the line opening each of the root's turns.
-- 2026-12-01 — Row 6a P (model-read texts): the root's `your_turn` (`_route_instruction`, now taking `channel`) names `rebrief` and `spawn` only when held (`held_channel`), the child-units sentence only with either; `read_file`'s description names the PDF reader the turn declares (`open_paper`, else `read_paper`, else none); `rebrief`'s description and `rebrief`/`regrant`'s `child` name no `spawn` ("as its first one did", "as list_peers names it"), nor do a grant's nested `author_tools`, `max_agents` and `max_depth` descriptions (review 6a P F1: "a definition its grant lists", "units started in"); example handles `spectral_fit:…` (`view_receipt`, the job brief's `start_from`), no longer `analyst_worker_0`; `tests/fixtures/report_tool_definitions.json` regenerated (every role's `tools_sha256`).
-- 2026-12-01 — Row M1: `context_host`'s output limit is the member's adapter's (`models.providers.output_limit`), no longer read from the member's parameters.
-- 2026-12-02 — Row M1 round 3: a co-lead review cut by the model call's backstop (`AttemptTimeout`) is counted against the holder's budget with its limit named, never refunded as a passing failure (main's ruling D1).
-- 2026-12-02 — Terse compaction record + view_receipt (user rulings 2026-12-01, row C1): `view_receipt`'s
-  description and output name a toolkit result's call (`_call_view` replaces `_made_from`: arguments as
-  recorded with defaults marked, linked calls as `tool → handle`, unreceipted inputs, then the result; the
-  call on a paged view's first window only); `CompactionSections.needed` names index lines; the record's
-  calls are index lines (harness/DOCS.md). Every role's `tools_sha256` moved (the view_receipt
-  description): a resumed SDK session restarts from the ledger.
-- 2026-12-02 — Row C1 review: `view_receipt` names what the call made (figures, products: the index line of
-  a compacted record names only the result), tells "no arguments" and "no longer read back" from "not
-  recorded", and prints a written ⟦ ⟧ in an argument as a bracket.
-- 2026-12-02 — Row C1 rounds 2-3 (user rulings 2026-12-02): `view_receipt` shows "Arguments:", the result and
-  "Full provenance, most recent first" (`_arguments_view`, `_provenance_view`; `_call_view` and `_linked`
-  retired); `compaction.opened_receipt` (a `view_receipt` index line names what it opened), `keep_shown` and
-  `SHOWN_FOLDER` (the texts a unit was shown, as files under its report copies' `shown/`).
-- 2026-12-02 — Row C1 (user rulings 2026-12-02): the provenance reads as a lineage, left arrows only
-  (`PROVENANCE_HEAD`); arguments show a reference as written. Review C1-2: `opened_receipt` names nothing
-  for a failed view.
-- 2026-12-02 — User ruling 2026-12-02: the closed-link summary fork is gone (`compaction.link_narrative`,
-  `CLOSED_LINK_ASK`, `_ChainDriver._narrative_for` removed); a closed link's outcome and its
-  `analyst.tool.link_record` row hold code facts only; the open link's fork (`open_link_record`) stays.
-- 2026-12-02 — User ruling 2026-12-02 (main's (4)): the provenance shows the newest 30 calls, a line naming the
-  receipt whose view continues the chain, then the origins (`view_receipt_provenance_lines`); `seat_links` reads no
-  `summary` and no `analyst.tool.compacted` row (a closed link is code facts).
-- 2026-12-02 — Review C1-3: the provenance's fold line names the frontier (the folded calls the shown ones
-  took, a product by its call); a call naming only an `$args` reference is no origin. `LinkSummary` and
-  `seat_links` are the open link's and the facts' only.
-- 2026-12-02 — Residual (deferred by the user): `view_receipt`'s provenance lists every origin after its fold line, unbounded (200 origin inputs gave 403 lines).
+- 2026-12-01 — Rows 6a D2 and P (model-read texts): the status monitor's `brief_history` descriptions name spawns,
+  turns, the `analyst.`/`spawn.`/`route.`/`reviewer.` prefixes and a unit's instance name, no longer graph nodes; the
+  spawn and regrant tools' `author_tools` description states the target rule (D2 review); the root's `your_turn` names
+  `rebrief` and `spawn` only when held (`held_channel`); `read_file` names the PDF reader the turn declares;
+  `rebrief`'s and a grant's descriptions name no tool the unit may lack (review 6a P F1); example handles
+  `spectral_fit:…`; `tests/fixtures/report_tool_definitions.json` regenerated (every role's `tools_sha256`).
+- 2026-12-01 → 12-02 — Rows M1 and C1 (terse compaction record, `view_receipt`): `context_host`'s output limit is the
+  member's adapter's (`models.providers.output_limit`); a co-lead review cut by the model call's backstop
+  (`AttemptTimeout`) is counted against the holder's budget, never refunded (main's ruling D1); `view_receipt` shows
+  "Arguments:" (a reference as written), the result, what the call made, and "Full provenance, most recent first" as a
+  lineage with left arrows only (`_arguments_view`, `_provenance_view`, `PROVENANCE_HEAD`,
+  `view_receipt_provenance_lines`; `_made_from`, `_call_view`, `_linked` retired), telling "no arguments" and "no
+  longer read back" from "not recorded", printing a written ⟦ ⟧ as a bracket; the provenance shows the newest 30 calls,
+  a fold line naming the frontier, then the origins (main's (4)), a call naming only an `$args` reference no origin;
+  `compaction.opened_receipt` (nothing for a failed view), `keep_shown`, `SHOWN_FOLDER`; the record's calls are index
+  lines (`CompactionSections.needed`); the closed-link summary fork removed (`link_narrative`, `CLOSED_LINK_ASK`,
+  `_ChainDriver._narrative_for`): a closed link is code facts only, `seat_links` and `LinkSummary` the open link's and
+  the facts' only; every role's `tools_sha256` moved (a resumed SDK session restarts from the ledger). User rulings
+  2026-12-01 and 2026-12-02 (C1 rounds 1–3). Residual (deferred by the user): the provenance lists every origin after
+  its fold line, unbounded (200 origin inputs gave 403 lines).

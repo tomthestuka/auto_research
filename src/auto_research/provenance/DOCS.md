@@ -528,7 +528,7 @@ report renderer.
   `ReceiptStore.blob_path(sha256)`; `receipt_call(returned=)` sets `returned_sha256`.
 
 ## Changelog
-Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history. Rulings in force are listed one per line.
+Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git history. Rulings in force are listed one per line.
 - 2026-09-24 -> 2026-10-07 — created: `Receipt`, the run store, grounding (normalisation, boundary
   rule, exemptions); `is_evidence` [R7]; only allow-listed, non-link files receipted [F22][F26];
   `Receipt.env` and environment stamps (env plan B1–B3b); input hashing never ends a call.
@@ -575,132 +575,47 @@ Rulings in force:
   F8); the product note reads "could not be read inside your reach"; the listing change for a link
   leaving the reach recorded as a ruled diff (F4); residuals recorded (L1d).
 - 2026-11-22 — Ruling (main, S2): close every commit gap at its root, then require the commit.
-- 2026-11-22 — Phase 3 step 5 R2a: the load reads through `monitor.events.read_rows`; a torn last
-  line goes to `receipts.torn` and is cut off (`ReceiptStore.torn`, recorded on resume), a damaged
-  earlier line refuses; no fsync (measured, residual in `monitor/DOCS.md`); `calls.ledger_calls`
-  reads through `read_rows`.
-- 2026-11-23 — R2a review: residual recorded (the load's cut outside the run's process).
-- 2026-11-23 — DOC5: the torn-lines note cites the no-fsync ruling.
-- 2026-11-23 — Row BR: a brief's handles are checked by the briefs' validator (`turn_brief_problems`)
-  for every brief type; the refusal texts of `capture`/`inputs` name "a tool_request brief".
-- 2026-11-23 — Row RC4: the uncited-number refusal names a typed value's `{{h#/$args/<name>}}`
-  citation when a call the unit may cite was given it (`_Resolved.arguments`, `_given_as`; any
-  digit count, integers and strings included); a setting holds none (`refs.argument_value`).
-- 2026-11-23 — RC4 review: a short number's hint only from the receipts the text rests on; every
-  argument of a call holding the value, the band edge beside a typed neighbour first; the scope scan
-  skips non-toolkit receipts, reads each arguments blob once, skips file and `$args` references and
-  oversized results, confirms a match by `argument_value` (300 receipts: 118 → 40 ms per check);
-  `given` restored as it was (no `OSError` caught).
-- 2026-11-23 — Row RC0: `BindingResult.jobs`/`add`/`by_job` (each problem tagged `resolve` or
-  `evidence`, texts unchanged); a cited handle that is no receipt of the run reads "which is not a
-  receipt of this run" (resolve), apart from one outside the citable scope (evidence, wording kept);
-  `{{h#/$args/<name>}}` reads any argument the call was given (user ruling 4; `argument_value(given=)`,
-  `_Resolved.given`/`arguments` include settings, so a typed setting is offered its `$args`
-  citation), is not refused for a flag on the call, and renders "[given to call h: …]" for a model;
-  a `$ref` into another call still reaches only a chosen or passed value; `referenced_value` reads a
-  `$args` reference without the call's returned value.
-- 2026-11-24 — Row RC0 review: a `{{h#/$args/<name>}}` whose argument was passed in by `$ref` keeps the flag
-  rule (the call or the receipt it was read from flagged: refused under evidence; `_carried`), so a
-  flagged result is not laundered through a later call's arguments; `ARGS_HINT_EVERY_KIND` says
-  whether a refusal's hint offers `$args` for a setting too (False since the F2 ruling, 2026-11-24).
-- 2026-11-24 — Review RC5 (wording only): the echo refusal shows the call's argument as a value given
-  to that call (with its reason when one was typed); the uncited-number refusal says a `$args`
-  citation describes the call, a result being the value a tool returned. `_given_as` unchanged
-  (awaits the F2 ruling).
-- 2026-11-24 — F2 ruled (user): the refusal hint offers `{{h#/$args/<name>}}` only for a parameter typed
-  with its reason or a value passed by reference, never for a setting; `ARGS_HINT_EVERY_KIND = False`.
-- 2026-11-28 — en-dash fix (value boxes row 1): the source-designation exemption in `bindings._EXEMPT_RES` accepts U+2013 as the sign ("Swift J1727.8–1613", "4U 1630–47", "GX 339–4"); `NUMBER_RE` unchanged, so "2–8 keV" and "PD 2–8" stay refused. Residual: "ABC 1000–2000" now exempt in the en-dash spelling too, as it already was with hyphen and U+2212.
-- 2026-11-28 — Value boxes row 3 (roles on receipts): a manifest entry's `returns` (`inputs.RETURNS_KEY`)
-  is shape-checked by `returns_problems` inside `spec_problems` (launch, CI pipeline, call) and
-  recorded flattened on every receipt the call mints (`flat_returns`, `receipt_call(returns=,
-  defaulted=)`, `Receipt.returns`/`defaulted`); a toolkit call's header gains a roles line
-  (`capture.roles_line`); `declared_defaults` fills settings' declared defaults too (no shipped
-  manifest declared one); a listing tool's receipts are no evidence (`store.is_navigation`), refused
-  as "a listing a tool returned" in a citation and a `$ref` (`store.not_evidence_name`, used by
-  `bindings._Resolved.entry` and `refs.resolve_one`). Equal-depth overlapping patterns with different
-  roles are refused outright (the plan's precedence tie-break then only orders equal roles).
-- 2026-11-28 — Row 3 review (stateless review): `"navigation"` refused beside an `output`
-  argument (a listing's product read by a later call would ground it, navigation being no flag);
-  an echo of the same arguments in another order is not a conflict; the conflict hint names the fix
-  that always applies (replace the `*` pattern by its keys). Its rulings are in CLAUDE.md §7, its residuals in CLAUDE.md §13 "Value boxes residuals".
-- 2026-11-28 — Report-text parser (value boxes row 0, rulings 2026-11-28: `lark`, one versioned
-  grammar, `⟦ ⟧` reserved): new `syntax.py` + `citation.lark` (lex → parse → `Doc[Text | Number |
-  Cite]` with diagnostics as data, all in one pass); `CITE_RE`, `QUOTE_RE`, `VALUE_RE`, `_MARKUP_LEFT`
-  and `_H` deleted, `parse_bindings`, `check_bindings` (markup, numbers), `render_bindings`,
-  `render_values` read the tree (`bind_cite`, `typed_numbers`); `NUMBER_RE` moved to `syntax` (the
-  parser's number pass, unchanged; `_EXEMPT_RES` unchanged). Parity: every refusal and view
-  byte-identical on the suites' reports; a written `⟦`/`⟧` is refused (`resolve`) by its line:col,
-  and the agent view prints one as a bracket. Deviation from the regexes (differential fuzz, 600k
-  texts): a quote citation following an unclosed quote and a value reference on one line, which the
-  regexes lost to their value-first scan, is read (the stray `{{` before it still refused).
-- 2026-11-28 — Row 0 review (stateless review): `reserved_problems` shared by the citation
-  pass and every brief and job (`agents.react.brief_problems`); the grammar's hand-copied handle patterns pinned by a test.
-- 2026-11-28 — Value boxes row 4 (box decision and lineage walk): new `boxes.py` (`Box`, `Boxed`,
-  `role_at`, `box_of`, `store_end`), read by nothing yet (rows 5–7 print and check boxes through it).
-  Decided on the plan's §2.3 cases from the receipt alone; a returned value equal to a defaulted
-  argument reads fixed (main's call on row 3); every quote from a text declared a log is refused
-  (main's brief; user ruling 1 names a number). The walk also follows a product's or figure's call
-  result (same source and call id), since a call's writes are named on its result receipt only.
-- 2026-11-28 — Row 4 review (stateless review): the walk does not follow a parent named
-  only by a `$args` reference (F2); a product's log-quote refusal names the call's result receipt (F3); a
-  `$args` citation that does not read has no box (F4); a quoted number held whole by a string
-  argument reads as given (F5). Design questions C1–C7 were ruled (CLAUDE.md §7, changelog 2026-11-24 → 11-28); residuals in CLAUDE.md §13 "Value boxes residuals".
-- 2026-11-28 — Main's calls on the row 4 review: every toolkit call's arguments blob is stored, also
-  for a tool that returned no keys (`capture.receipt_call`, F1); a citation of a flagged receipt is
-  refused whatever its form, `$args` included (`bindings._reference_problem`: one rule for every flag),
-  which keeps the frozen cell's refusal of a failed call's `$args`; an echo of a value that came in by
-  `$ref` takes the box and lineage of its source (C1); a quote of the JSON shown for a tool that
-  printed nothing is refused, and quote demotion reads only what the caller typed (C2/C5); every
-  log quote refused (C3); a write ends the walk (C4); an echo of an argument the call was not given
-  is fixed (C6); a folder input is a residual (C7).
-- 2026-11-28 — Value boxes row 5 (boxes in citation checks and model text; user rulings §6, main's
-  calls D2, D3, F2, F5): a typed number is text — the uncited-number refusal, its hints (`_given_as`,
-  `_rounded_from`, `_quotable`, `_Resolved.given`/`arguments`/`_dereferenced`, `ARGS_HINT_EVERY_KIND`)
-  and the number sources for the page (`NumberSource`, `number_sources`, `sources=`,
-  `BindingResult.numbers`, `scope`/`support`/`exempt_spans`/`itemised`) deleted; the echo refusal
-  removed (a returned value equal to an argument reads as a choice, or fixed when defaulted);
-  `check_bindings` refuses a quote from a declared log or of the returned values shown as text
-  (`boxes.quote_refusal`), accepts `{{h#/$args/…}}` on a listing call (D2), and names each problem's
-  line:col (`syntax.Doc.at`); `refs.resolve_one` answers a `$ref` to a listing with "pass the store
-  record the listing names" (D3); `render_values` prints each citation in its box
-  (`boxed_citation`, `escape_reserved`); grammar version 2: a quote's span may hold ⟦ ⟧ (F5); the
-  reserved-delimiter refusal moved to each report class's parse job. `_EXEMPT_RES`, `typed_numbers`,
-  `ungrounded_numbers` stay for the CI pipeline's returned-value check and the compaction note.
-- 2026-11-28 — Row 5 review (stateless review): `boxed_citation` draws a box only for a
-  citation that stands (the same `check_bindings` over it, in the reader's scope), so a brief's misquote
-  reads as written (F1); its fallback catches read errors only (n5); `refs.brief_handle_problems` names
-  the line:col of the first unknown handle (n3); `ungrounded_numbers` keeps one table-driven test (n4).
-- 2026-11-28 — Row 6 review F5 (main's call): `boxed_citation` draws the evidence box only for a value
-  whose chain reaches a store object (`boxes.store_end`, as the lineage job requires); one that reaches
-  none reads as written.
-- 2026-11-28 — Row 10: `inputs.required_returns_problems(tool, spec)`: launch's rule that a declared
-  toolkit tool declares `returns` (absent, or `returns_problems` of it); read by the registry.
-- 2026-11-28 — Value boxes row 9 (N1): `bindings.typed_numbers` deleted with its one reader, the
-  compaction record's note of typed numbers; `_EXEMPT_RES`, `_scanned_numbers` and
-  `ungrounded_numbers` stay for the CI pipeline's returned-value check (`sandbox.returns`).
-- 2026-11-28 — Value boxes row 12, user ruling 6: `boxes.lineage` / `Lineage` (the walk tells "only
-  choices" from unknown; `store_end` reads it); `box_of` boxes a value computed only from chosen inputs
-  as a choice ("computed by <tool> from chosen inputs", `CHOSEN_CHAIN`: every argument on the chain a
-  typed parameter, a declared default, a `$ref` or the placed output folder; a setting or path as
-  written, or any file, keeps it evidence); `bindings.boxed_citation` draws it `⟦choice …⟧`.
-- 2026-11-28 — Value boxes row 12, main's call on review F4: a file a call read whose bytes a receipt
-  of the run holds is followed like a `$ref` (`boxes._linked_file`): a chosen-only product passed on
-  as a file stays a choice; only an untracked file makes a chain unknown.
-- 2026-11-30 — Store retire row: `inputs.RetiredRecord` (a `NoSuchRecord`); `record_pins` passes its text (the
-  store's: retired by the human on <date>: <reason>) to the model; every other refusal unchanged.
-- 2026-11-30 — `ReceiptStore.at(root, *, read_only=False)`: the process's one store over a receipts folder
-  (`for_run` calls it); `read_only` when this process holds none returns an unregistered store whose load
-  skips a torn last line without cutting it and which mints and stores nothing (`ReceiptStore.read_only`), so
-  `python -m auto_research.monitor metrics` over a live run's ledger never cuts a line the run is writing
-  (main's condition, CLAUDE.md §13 R2a).
-- 2026-11-30 — Run metrics review: a read-only store reads the record's whole lines as they stand
-  (`ledger_end`), skips a torn line that ends it and refuses one a whole line follows (damage), as the
-  writer refuses it.
-- 2026-12-01 — Docs drift fixed: a typed number is text (2026-11-28); `COPY_MIN_DIGITS` gates only quote copies and bare-number quotes.
-- 2026-12-01 — Step 6a row S: a brief is an analyst's `tool_request` or a tool brief (`refs.unviewable_handles` docstring).
-- 2026-12-01 — Row 6a D (docs): a unit's claims, an executing unit's calls and REPL, where the body named a
-  graph role and a worker.
-- 2026-12-02 — `boxes.provenance(lookup, handle) -> list[Step]` (`Step`, `Source`, `object_key`): every
-  receipt a result rests on, most recent first, over the edges `lineage` walks (never stopping at the first
-  store object), then the store objects reached; read by `view_receipt`'s "Full provenance" (user ruling
-  2026-12-02).
+- 2026-11-22 → 11-23 — Step 5 R2a and row BR: the load reads through `monitor.events.read_rows`; a torn last line
+  goes to `receipts.torn` and is cut off (`ReceiptStore.torn`, recorded on resume), a damaged earlier line refuses;
+  no fsync (ruling, cited in the torn-lines note, DOC5; residuals: in `monitor/DOCS.md`, and the load's cut outside the
+  run's process); `calls.ledger_calls` reads through `read_rows`; a brief's handles are checked for every brief type
+  (`turn_brief_problems`), the `capture`/`inputs` refusals naming "a tool_request brief".
+- 2026-11-23 → 11-24 — Rows RC0, RC4, RC5: `BindingResult.jobs`/`add`/`by_job` (each problem tagged `resolve` or
+  `evidence`); a handle that is no receipt of the run reads "which is not a receipt of this run" (resolve), one outside
+  the citable scope keeps its evidence wording; `{{h#/$args/<name>}}` reads any argument the call was given (user ruling
+  4), not refused for a flag on the call, while an argument passed in by `$ref` keeps the flag rule (RC0 review: no
+  flagged result laundered through a later call's arguments); a `$ref` into another call still reaches only a chosen or
+  passed value. The uncited-number refusal's `$args` hints (RC4, its review, RC5's wording) were offered only for a
+  parameter typed with its reason or a value passed by reference, never a setting (F2, user ruling 11-24); retired with
+  the refusal at row VB 5.
+- 2026-11-28 — **Row VB** (value boxes and lineage; rows 0, 1, 3, 4, 5, 6, 9, 10, 12; rulings in CLAUDE.md §7,
+  residuals in CLAUDE.md §13 "Value boxes residuals"). Built: `syntax.py` + `citation.lark` (one versioned `lark`
+  grammar, ⟦ ⟧ reserved, user ruling; every check and view reads the tree, parity byte-identical on the suites'
+  reports; `reserved_problems` shared with every brief and job); roles and defaults on receipts (`returns_problems` in
+  `spec_problems`, `flat_returns`, `Receipt.returns`/`defaulted`, `capture.roles_line`, settings' declared defaults);
+  `boxes.py` (`box_of`, `store_end`, `lineage`/`Lineage`); boxes in citation checks and model text (`boxed_citation`,
+  `escape_reserved`, grammar version 2); launch's `inputs.required_returns_problems` (row 10). Rulings and calls: the
+  source-designation exemption accepts an en dash (row 1; residual: "ABC 1000–2000" exempt too); a listing tool's
+  receipts are no evidence, refused as "a listing a tool returned"; equal-depth overlapping patterns with different
+  roles refused outright (D1); `"navigation"` refused beside an `output` argument (row 3 review); a returned value equal
+  to a defaulted argument reads fixed (main's call on row 3); every quote from a text declared a log refused (user
+  ruling 1, main's C3); the walk follows a product's or figure's call result, never a parent named only by a `$args`
+  reference (row 4 review F2); every toolkit call's arguments stored (F1); a citation of a flagged receipt refused
+  whatever its form, `$args` included; a `$ref` echo takes its source's box and lineage (C1); a quote of the JSON shown
+  for a tool that printed nothing refused, quote demotion reading only what the caller typed (C2/C5); a write ends the
+  walk (C4); an echo of an argument the call was not given is fixed (C6); a folder input a residual (C7); a typed number
+  is text (user ruling): the uncited-number refusal, its hints, the echo refusal and the page's number sources deleted
+  (row 5); `$args` on a listing call citable (D2); a `$ref` to a listing answered "pass the store record the listing
+  names" (D3); a quote's span may hold ⟦ ⟧ (F5); every problem names its line:col; a box drawn only for a citation that
+  stands (row 5 review F1); the evidence box only for a value whose chain reaches a store object (row 6 F5, main's
+  call); `typed_numbers` deleted with the compaction note (row 9 N1), `_EXEMPT_RES` and `ungrounded_numbers` kept for
+  the CI pipeline's returned-value check; a value computed only from chosen inputs is a choice (user ruling 6, row 12);
+  a file whose bytes a receipt of the run holds is followed like a `$ref`, only an untracked file making a chain
+  unknown (main's call on row 12 review F4).
+- 2026-11-30 → 12-02 — `inputs.RetiredRecord` (the store's retire text passed to the model); `ReceiptStore.at(root,
+  read_only=)`, a read-only store that skips a torn last line without cutting it and refuses one a whole line follows,
+  so the `metrics` CLI never cuts a line a live run is writing (main's condition, CLAUDE.md §13 R2a; run metrics
+  review); docs drift (a typed number is text; `COPY_MIN_DIGITS` gates only quote copies and bare-number quotes); step
+  6a rows S and D (docs: a brief is an analyst's `tool_request` or a tool brief; a unit's claims, an executing unit's
+  calls); `boxes.provenance` (`Step`, `Source`, `object_key`): every receipt a result rests on, then the store objects
+  reached, read by `view_receipt`'s "Full provenance" (user ruling 2026-12-02).

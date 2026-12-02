@@ -715,7 +715,7 @@ ports the guard to other agent SDKs (the step-1 harness plan).
   run's channel (`router.directory`) or the human's `notify`.
 
 ## Changelog
-Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
+Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git history.
 - 2026-11-18 -> 2026-11-19 — Phase 3 step 1: the package opened. B1: the exit guard (`exit.py`) and
   the report tool set (`report.py`) moved out of the loop and the providers, definitions
   byte-identical per role; `turn_end` fails closed without a validator (ruling by main). B4: the
@@ -758,90 +758,39 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   B23 and B1 parity.
 - 2026-11-22 — Ruling (main, TS): a `turn_end` arriving while another guarded call is in flight is
   refused at once (`STILL_RUNNING`, naming the running calls) instead of waiting.
-- 2026-11-23 — S1 (step 5): `spawn` in the quick channel (declared with `Seat.spawn`, run by
-  `ChannelGuard` with the call id), the children table in `list_peers`, working children outstanding for
-  `wait_for_reply`; `_parent_of(seat)` reads the instance's parent pointer first.
-- 2026-11-23 — R2b (step 5): the door's replay at a resume. `open_calls` / `record_interrupted`
-  answer a turn's open calls as interrupted (or not started) through `result_line`, the door's
-  `tool_result` writer made a module function, `interrupted: true`; a per-tool answer seam
-  (`answer_interrupted`; the report tools say a saved write was saved; spawn's is S1's). Report
-  versions: each accepted write saves create-once `<stem>.v<k>.json` files, committed by the door's
-  `<role>.<action>.report.saved` line; `report_drafts` / `restore_reports` replay them and a filed
-  turn. `TurnState.saved`/`versions`, `DoorContext.host`/`turn_id`.
-- 2026-11-23 — S1 review: `spawned_parent(seat)` (a failure's scope: a spawned unit's go to its parent);
-  `ParentNotice` silent for a spawned unit's fresh turn (its spawner reports once); `spawn`'s answer to
-  an interrupted call registered (`answer_interrupted`, ruling Q8).
-- 2026-11-23 — R2b review fixes: briefs re-created at restore (value, lock, receipt, stranded, the
-  cycle's queue; `RestoreError` for a target the surface cannot take, never skipped); the accepted
-  `turn_end` committed by its own `turn.accepted` line (read as filed, answered as accepted);
-  version lines tagged with their call (`guard.turn.CALL`) and written by that call alone; the
-  residual of a chain fault between a save and its line recorded.
-- 2026-11-23 — Step 5 R2c: `Inbox.delivered` records the texts shown (`inbox.shown`, through
-  `RunControl.shown`) before noting them.
-- 2026-11-23 — R2c review: `Inbox.requeue` hands the drained entry objects back (`RunControl.requeue`), replacing `Unit._requeue_unread`.
-- 2026-11-23 — Step 5 R2d: `call_record` adds `stdout` to a failed call's ledger line when its text holds
-  its stderr (the worker's `ToolResult` rebuilt from the record, `agents.roles.recorded_tool_results`).
-- 2026-11-23 — Step 5 R2e: `open_calls` counts a runtime tool's call started by its `runtime_tool_call`
-  line and answered by its `runtime_tool_result` line (was: answered by its call line), so an SDK
-  call still running at a kill gets an interrupted answer on our record and the rebuilt batch closes.
-- 2026-11-23 — DOC5: the import-footprint note says `auto_research/__init__` loads the graph lazily (step 5 W1).
-- 2026-11-23 — Row BR (briefs on edges, CLAUDE.md §9.8): the edit pair declares the `report` target
-  for every surface whose report kind writes briefs (`workspace.brief_ids`: the worker's
-  `tool_request`, the lead's `what_to_probe`, the reviewer's `follow_up`), each brief's layout on the
-  argument; `_workspace_definitions(workspace, specs)` (was `briefs`); `lock_turn_reports` mints only a
-  tool brief; `restore_reports` validates a brief by its type (`react.brief_type`).
-- 2026-11-23 — Row BR review: an empty write withdraws an open brief (not a tool brief): `save_versions`
-  records `report.saved {target, version: 0, withdrawn: true}` and `report_drafts` drops the target, so a
-  resume restores no withdrawn brief; `_interrupted_write` answers a withdrawal; the copies folder drops
-  a withdrawn brief's copy; the door's summary says "withdrew".
-- 2026-11-23 — Row RC0 (report validation as a CI-style pipeline): new `jobs.py` (`Job`, `Problem`,
-  `UnitTurn` moved here with `records` and `memo`, `run` with its two rules, `grouped`); `execute_turn_end`
-  and the write refusals list problems under `<report> · <job>:`; the write path runs the class's
-  write-stage jobs after the parse and notes its turn-end `resolve`/`evidence` jobs ("turn_end will
-  refuse until these are fixed:", replacing "Provenance —"); the surfaces' fallback validators run the
-  class pipeline; a read-only surface's `turn_end_validator` is followed by every open brief's jobs.
-- 2026-11-24 — Row RC0 review: `jobs.arun` (every job, an async one awaited) beside `run` (a job doing I/O
-  is passed over: a write's note); `execute_turn_end` awaits a validator that returns an awaitable; the
-  read-only surface's fallback and `_open_brief_problems` are async.
-- 2026-11-24 — Row RC2 (a job to an existing unit): `guard/channel.py` `ASK`, `Seat.ask`, `Channel.ask`, the ask
-  definition after `spawn`, `ChannelGuard` running it with the call id, open jobs in `list_peers` and
-  `wait_for_reply`, `ParentNotice` silent for a `job` turn, `_interrupted_ask` registered with
-  `answer_interrupted`; `guard/report.py` serves a job's answer workspace first (`_answer_surface`, placed as
-  the provider kind places its report tools; `report_holder(provider)` for the saved versions, the restore
-  and the text copies), and lists a write's problems under the class's label (`answer · <job>`);
-  `guard/jobs.py` `NAMED` (`result`, `answer`, `job` named by their id) and `UnitTurn.report_class` (the
-  result report's class when it is not the unit's kind); `guard/exit.py` reads the answer's draft for
-  `unfiled_draft`.
-- 2026-11-28 — Value boxes row 3: `ToolEntry.returns`; `validated` refuses a tool whose `returns` cannot
-  be recorded before it runs ("This tool cannot run …", nothing minted); `guard_toolkit_call` passes
-  `receipt_call(returns=flat_returns(entry.returns), defaulted=…)` (no roles for an MCP tool), so every
-  receipt records the roles and the arguments a declared default filled, and the result's header gains
-  the roles line; `call_context`'s `defaults` include settings' declared defaults.
-- 2026-11-28 — Phase 3 step 6 row K1: `UnitTurn.pipeline_target`: the toolkit the unit's coding pipeline authors into, read by a tool brief's `depends_on_tools` job (was the process-wide target).
-- 2026-11-28 — Phase 3 step 6 row K4: `CoderLink` is built from the unit's coding pipeline (`units.pipeline`); `coding_session(tools)` replaces the readers' `provider.authoring_session` (`coder_event`, `link_tags`); `report._read_only_surface` and `restore_reports`/the saved brief state read the holder's chain (`provider.pipeline.chain`) for spec briefs and the link queue; `report._extra_names` leaves out the pipeline's tools, which the report tools follow.
-- 2026-11-29 — Phase 3 step 6 row K5: several kind B groups may be open at once: `CoderLink.sessions`, a `message` to a group's address, `coder` refused while several are open, `coding_sessions`, `coder_event` over every open coder, `link_tags(provider, address)`; the coder message's ledger recipient is the address used.
-- 2026-11-29 — Row K5 review fixes: `message(to="coder", coder=<address>)` reaches the named group's coder (an unknown address refused naming the open ones); `coder_event` names the stopped coder's address while several are open.
-- 2026-11-29 — Phase 3 step 6 row K6: `spawn` takes the child's `grant` (from the seat's own: `spawn`, `author_tools`, caps; omitted, nothing) and declares it from `SpawnRight.grant`; the worker's and an answer's report surfaces carry a holder's tool briefs (`specs` while the pipeline is declared, the pipeline's tools placed among the extra tools: `_all_extra_names`) and mint receipted briefs at the lock with the provider's store and source (`_pipeline_declared`).
-- 2026-11-29 — Row K6 (main's ruling B1): in a resumed turn `author_chain` is answered `RESUMED_AUTHORING` ("author_chain runs in a fresh turn: a job sent to you with ask, or your next task, opens one; reply with what you need."), an error; `RESUME_CLOSED` unchanged for every unit.
-- 2026-11-29 — Row K6b: `REGRANT_TOOL` (`regrant`), declared after `spawn` to a seat holding a spawn right and run by `ChannelGuard` (`Seat.spawn.regrant(child, grant)`).
-- 2026-11-29 — Row K6b review: `Seat.withdrawn` (the unit's withdrawn tools): a kept turn still declaring a withdrawn `spawn` or `regrant` answers it "withdrawn by <parent>"; an interrupted `regrant` is answered from the ledger (`_interrupted_regrant`: the child's `unit.regrant` after the call started, else not changed).
-- 2026-11-30 — `TurnState.report_class` (the turn's result report class), set by `report.save_versions`
-  through `report.result_class(provider)` (the report holder's `report_class`, `answer` for a job's answer,
-  `literature_report` for the librarian's own editor); the door writes it as `class` on `turn.accepted`
-  (main's ruling: `monitor.metrics` reads a report's class where it was accepted, since a seat's kind can be
-  edited at launch or spawn).
-- 2026-11-30 — Main's ruling F3: the channel passes whether its seat holds a spawn right to the `list_peers` and
-  `wait_for_reply` descriptions and to its wait, so a seat that spawns nothing reads of no child unit.
-- 2026-11-30 — Row 6a N: `REBRIEF_TOOL` (`rebrief`), declared with `spawn` and `regrant` (`SpawnRight.tool_defs()`), run by
-  `ChannelGuard` with the call's id (`Seat.spawn.rebrief(child, brief, call=)`), refused "withdrawn by <parent>" like
-  them; `spawn` passes the child's `name`; an interrupted `rebrief` is answered from the ledger (`_interrupted_rebrief`:
-  the `spawn.task` its call recorded after it started), an interrupted `spawn` reads its child's `unit.spawn` by the
-  call recorded after the call started (a child is its name, no `<segment>-<n>`). Fixed: `_interrupted_regrant` read
-  the ledger rows' `seq`, which they never carry (`sequence`), so an interrupted regrant was always answered "not
-  changed". `guard.jobs.NAMED` holds `brief` (a task brief's problems are listed under `brief · <job>:`).
-- 2026-12-01 — Step 6a row S: `_parent_of` is the unit's pointer else the human (no role map); a spawned unit's fresh-turn fault is its spawner's to deliver; `Inbox` attaches a delivered report's figures (main's ruling (b): R7 on the delivery path).
-- 2026-12-01 — Step 6a row X (main's ruling a): a seat with children holds `rebrief` and `regrant` whatever its spawn
-  list (`SpawnRight.tool_defs` declares `spawn` only for a grant listing a definition).
-- 2026-12-01 — Row 6a D (docs): the report tools' places and surfaces named by provider (an executing analyst's,
-  an analyst's without execution) and the holder where the body named the worker and the lead; the B1 fixture's
-  pre-6a keys explained.
+- 2026-11-23 — **Phase 3 step 5** (S1, R2b–R2e, DOC5 and their reviews): `spawn` in the quick channel, the children
+  table in `list_peers`, working children outstanding for `wait_for_reply`; `_parent_of` reads the instance's parent
+  pointer first, `spawned_parent` (a spawned unit's failure goes to its parent), `ParentNotice` silent for a spawned
+  unit's fresh turn; the door's replay at a resume (`open_calls`, `record_interrupted`, `interrupted: true`, the
+  `answer_interrupted` seam, spawn's interrupted answer per ruling Q8); report versions as create-once
+  `<stem>.v<k>.json` files committed by the door's `report.saved` line (`report_drafts`, `restore_reports`), briefs
+  re-created at restore (`RestoreError`, never skipped), the accepted `turn_end` committed by its own `turn.accepted`
+  line, version lines tagged with their call (R2b review; residual: a chain fault between a save and its line);
+  `Inbox.delivered` records the texts shown (`inbox.shown`), `Inbox.requeue` hands the drained entries back (R2c);
+  `call_record` adds `stdout` to a failed call's line holding its stderr (R2d); `open_calls` counts a runtime tool's
+  call open until its `runtime_tool_result` line (R2e); the import note says `auto_research/__init__` loads the graph
+  lazily (DOC5).
+- 2026-11-23 → 11-24 — Rows BR, RC0, RC2: the edit pair declares the `report` target for every surface whose kind
+  writes briefs, each brief's layout on the argument; `lock_turn_reports` mints only a tool brief; an empty write
+  withdraws an open brief (not a tool brief), recorded `version: 0, withdrawn: true`, never restored (BR review); new
+  `jobs.py` (`Job`, `Problem`, `UnitTurn`, `run`, `arun`, `grouped`, `NAMED`), problems listed under
+  `<report> · <job>:`, the write path running the class's write-stage jobs and noting the turn-end ones ("turn_end will
+  refuse until these are fixed:"), async validators awaited (RC0 review); `ask` (`ASK`, `Seat.ask`, `Channel.ask`) with
+  open jobs in `list_peers` and `wait_for_reply`, a job's answer workspace served first (`_answer_surface`,
+  `report_holder`), `UnitTurn.report_class`, `_interrupted_ask` (RC2).
+- 2026-11-28 → 11-30 — Value boxes row 3 and **Phase 3 step 6** (K1, K4, K5, K6, K6b): `ToolEntry.returns`, a tool
+  whose `returns` cannot be recorded refused before it runs, every receipt recording roles and declared defaults, the
+  roles line on the result's header; `UnitTurn.pipeline_target` (K1); `CoderLink` built from the unit's coding pipeline,
+  `coding_session(tools)` (K4); several kind B groups open at once, `message(to="coder", coder=<address>)`, `coder`
+  refused while several are open (K5 and its review); `spawn` takes the child's `grant`, the report surfaces carrying a
+  holder's tool briefs (K6); `regrant` (`REGRANT_TOOL`), `Seat.withdrawn` answering a withdrawn tool "withdrawn by
+  <parent>", `_interrupted_regrant` (K6b and its review). Rulings: in a resumed turn `author_chain` is answered
+  `RESUMED_AUTHORING`, `RESUME_CLOSED` unchanged (main's ruling B1, K6); `TurnState.report_class`, written as `class` on
+  `turn.accepted`, so `monitor.metrics` reads a report's class where it was accepted (main's ruling, 11-30); the channel
+  passes whether its seat holds a spawn right to `list_peers`, `wait_for_reply` and its wait (main's ruling F3, 11-30).
+- 2026-11-30 → 12-01 — Step 6a rows N, S, X, D: `rebrief` (`REBRIEF_TOOL`, `_interrupted_rebrief`), `spawn` passing the
+  child's `name`, an interrupted `spawn` read by its child's `unit.spawn` (N; fixed: `_interrupted_regrant` read a
+  `seq` the rows never carry); `guard.jobs.NAMED` holds `brief`; `_parent_of` is the unit's pointer else the human, a
+  spawned unit's fresh-turn fault its spawner's to deliver, `Inbox` attaching a delivered report's figures (main's
+  ruling (b): R7 on the delivery path; S); a seat with children holds `rebrief` and `regrant` whatever its spawn list
+  (main's ruling a, X); docs name surfaces by provider and the holder, the B1 fixture's pre-6a keys explained (D).

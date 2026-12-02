@@ -456,7 +456,7 @@ native PDF input; a Responses vendor whose dialect takes no inline document (`ac
 | dashscope / qwen4-max | yes | no | help.aliyun.com/en/model-studio/qwen4-max (read 2026-12-01): input modalities "Text, image, video", output "Text"; the Responses API "Supported"; no file input listed. Reached on the configured `dashscope-intl` host and key (live probe 2026-12-01, row M1) |
 
 ## Changelog
-Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
+Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git history.
 - 2026-05-26 -> 2026-09-25 — the configuration surface: model groups and prices, `runtime_dir`,
   caps, report formats, the `coder` and co-lead members, adaptive thinking on Anthropic members,
   `*.example` templates, `context_mgmt_*`, `tool_search_enabled`, the coder wait limits.
@@ -494,47 +494,30 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   running the ones its definition names; `units/*.yaml` `coding_pipeline` is a `toolkits:` name or null (the
   lead's `research_toolkit`: the toolkit its coding pipeline authors into); a run's live per-seat
   files are written under `<DATA_DIR>/runs/<run_id>/seats/` from these templates (`units/seats.py`).
-- 2026-11-22 — Step 5 row G1: `orchestration.yaml{,.example}` `max_agents: 20`, `max_depth: 5`; every
-  `units/*.yaml` gains `grant` (all four definitions) and `reach.network` (true), `reach.environments`
-  (the worker `all`, the others `[]`), today's behaviour.
-- 2026-11-23 — Row RC0: `orchestration.yaml(.example)` `report_jobs` (each report class's jobs, frozen
-  for the run); `units/*.yaml` drop `validators` (ruling 3: a definition names no validation job).
-- 2026-11-24 — Row RC0 review: `report_jobs` is bound to each run at its launch and recorded on
-  `run.start` (a resume binds the recorded lists); launch refuses a class without its required jobs or
-  with a job written for another kind.
-- 2026-11-24 — Row RC2: `report_jobs` gains `job: [brief_handles, brief_records]` (a job one unit asks
-  another, judged at the ask) and `answer: [report_written, citations_resolve, citations_evidence,
-  answer_rules]` (the asked unit's answer); launch refuses a configuration missing either class, or an
-  `answer` without its required jobs.
-- 2026-11-28 — Value boxes row 6: `report_jobs` lists `citations_lineage` after `citations_evidence` for every result class and `answer` (both `orchestration.yaml` and `.example`); it is required, so a run launched before it is refused at resume.
-- 2026-11-29 — Phase 3 step 6 row K5: `tool_author_cap` reads per toolkit per run (one pool every holder draws from), no longer per analysis.
-- 2026-11-29 — Phase 3 step 6 row K6 (CLAUDE.md §9.7 Grants): `units/*.yaml` `coding_pipeline` folded into `grant.author_tools` and `grant.children` renamed `grant.spawn`; the lead's template authors into `[research_toolkit]`, the other three `[]`.
-- 2026-11-30 — `structured_retry_cap` retired (its only reader, `AgentRole._call`, had no caller); preflight
-  `config_keys` names it with "delete the key".
-- 2026-11-30 — The overseer: `units/overseer.yaml` (model `overseer`, prompt `overseer.md`, report
-  `overseer_verdict`, no tool sets, no grant, an empty reach); `models.yaml` role `overseer`
-  (`claude-opus-5`, a required role); `orchestration.yaml` and `.example` `report_jobs.overseer_verdict:
-  [overseer_written, overseer_rules]`. A run launched before the class is refused at resume (its
-  recorded `report_jobs` lack it; main's D2).
-- 2026-11-30 — The overseer reviews `spawn` only (user ruling): the comments of `units/overseer.yaml`,
-  `models.yaml` and `report_jobs.overseer_verdict` say so.
-- 2026-11-30 — Every `units/*.yaml` holds `summary:`, one plain line saying what the unit is for (user ruling).
-- 2026-11-30 — Row 6a N: `orchestration.yaml(.example)` `max_briefs: 3`; `report_jobs.brief: [report_written,
-  brief_handles]` (a task brief, judged at `spawn` and `rebrief`; both jobs required).
-- 2026-11-30 — Row 6a M: a member's `name` is unique in its role (a seat or a spawn names it as `<role>/<name>`).
-- 2026-11-30 — Prices from aggregated online sources (user ruling): `priceMTk` is the last fallback after models.dev
-  and litellm's live map; `gpt-5.6-terra` 2/12 and `gpt-5.6-luna` 0.2/1.2 (OpenAI's page, 2026-11-30); DeepSeek
-  booked at its peak rate (main's ruling); "Published token rates" replaced by "Model prices".
-- 2026-12-01 — Row 6a A: `orchestration.yaml(.example)` `restart_intensity: {failures: 3, window: 5}`.
-- 2026-12-01 — Step 6a row S: `units/analyst.yaml` replaces `analyst_worker.yaml` and `analyst_lead.yaml`; one `analyst` model role; `max_briefs` replaces `max_iterations` and `debate_max_rounds`; `report_jobs.analyst_report` replaces `worker_report` and `lead_report`, `brief` replaces `what_to_probe` and `follow_up`; the coding pipeline grant is the coordinating seat's edit, no template's.
-- 2026-12-01 — Step 6a row S (main's ruling S2-8): `topology.yaml` and `topology.yaml.example`, the default team with each seat's member named; no member named in code.
-- 2026-12-01 — Row 6a D (docs): the worker and lead wording of the cap, the coder-wait and the loader entries replaced; `max_briefs` described once; `overseer_verdict` listed among the report classes.
-- 2026-12-01 — Row M1 (streaming): `model_silence_timeout_s` and `model_attempt_timeout_s` in the
-  "Internet stability" section; `models.yaml` drops the five `max_tokens: 21000` lines (the adapter's
-  constant) and the status monitor's `max_output_tokens: 2048`; a member naming `stream`,
-  `max_tokens` or `max_output_tokens` is refused at load. `model_capabilities.yaml` gains `dashscope / qwen4-max` (images, no documents; reachable on the configured host, probed live).
-- 2026-12-02 — Row M1 round 2: `model_attempt_timeout_s` 900 (was 1800), its attempt retried at most once.
-- 2026-12-02 — `orchestration.yaml`: `compaction_record_cap_tokens`, `compaction_index_entries`,
-  `compaction_recent_team_messages` (user rulings 2026-12-01, row C1), read by `env.compaction_config`.
-- 2026-12-02 — `orchestration.yaml`: `compaction_texts_lines` (50) and `view_receipt_provenance_lines` (30),
-  read by `env.compaction_config` (user rulings 2026-12-02).
+- 2026-11-22 → 11-28 — Step 5 row G1 and rows RC0, RC2, VB 6: `max_agents: 20`, `max_depth: 5`; every `units/*.yaml`
+  gains `grant`, `reach.network` (true) and `reach.environments` (the worker `all`, the others `[]`); `report_jobs`
+  (each report class's jobs, bound at launch and recorded on `run.start`, a resume binding the recorded lists; launch
+  refuses a class without its required jobs or with a job written for another kind); `units/*.yaml` drop `validators`
+  (ruling 3: a definition names no validation job); `report_jobs` gains `job` and `answer` (RC2); `citations_lineage`
+  after `citations_evidence` for every result class and `answer`, required, so a run launched before it is refused at
+  resume (VB 6).
+- 2026-11-29 → 11-30 — Phase 3 step 6 and the overseer: `tool_author_cap` per toolkit per run, one pool (K5);
+  `coding_pipeline` folded into `grant.author_tools`, `grant.children` renamed `grant.spawn` (K6); `structured_retry_cap`
+  retired (preflight `config_keys` says "delete the key"); `units/overseer.yaml` (model `overseer`, prompt
+  `overseer.md`, report `overseer_verdict`, no tool sets, no grant, an empty reach), the required role `overseer`
+  (`claude-opus-5`), `report_jobs.overseer_verdict` (a run launched before it refused at resume, main's D2), its
+  comments saying it reviews `spawn` only (user ruling); every `units/*.yaml` holds `summary:` (user ruling).
+- 2026-11-30 → 12-01 — **Step 6a** rows N, M, A, S, D and prices: `max_briefs: 3`, `report_jobs.brief`; a member's
+  `name` unique in its role (`<role>/<name>`); prices from aggregated online sources (user ruling: `priceMTk` the last
+  fallback after models.dev and litellm's live map; `gpt-5.6-terra` 2/12 and `gpt-5.6-luna` 0.2/1.2; DeepSeek at its
+  peak rate, main's ruling; "Model prices" section); `restart_intensity: {failures: 3, window: 5}`; `units/analyst.yaml`
+  replaces the worker and lead templates, one `analyst` model role, `max_briefs` replaces `max_iterations` and
+  `debate_max_rounds`, `report_jobs.analyst_report` and `brief` replace the old classes, the pipeline grant the
+  coordinating seat's edit (S); `topology.yaml` and `.example`, the default team with each seat's member named, none in
+  code (main's ruling S2-8); docs wording (D).
+- 2026-12-01 → 12-02 — Rows M1 and C1: `model_silence_timeout_s` and `model_attempt_timeout_s` (900, retried at most
+  once) in "Internet stability"; `models.yaml` drops the `max_tokens` and `max_output_tokens` lines, a member naming
+  `stream`, `max_tokens` or `max_output_tokens` refused at load; `model_capabilities.yaml` gains `dashscope /
+  qwen4-max` (images, no documents, probed live); `orchestration.yaml` `compaction_record_cap_tokens`,
+  `compaction_index_entries`, `compaction_recent_team_messages` (user rulings 2026-12-01), `compaction_texts_lines`
+  (50) and `view_receipt_provenance_lines` (30) (user rulings 2026-12-02), read by `env.compaction_config`.
