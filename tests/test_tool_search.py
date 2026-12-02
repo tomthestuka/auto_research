@@ -17,6 +17,8 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
+import json
+
 import pytest
 
 from auto_research.env import ToolSearchConfig, tool_search_config
@@ -449,10 +451,9 @@ def test_openai_capture_translates_discovery_items_to_their_input_shape(monkeypa
         assert "created_by" not in block, f"output-only field survived into {block['type']}"
     call, output = response.provider_parts
     assert call["arguments"] == {"query": "pcube"}, "the search query is preserved"
-    # The loaded tool definitions are preserved — they are why the item is replayed at all. Read
-    # by name: the SDK parses each definition into its own type, as it does a real response.
-    assert [tool.get("tool_name") for tool in output["tools"]] == [
-        "research_toolkit_xspec_utils_ixpe_pcube"]
+    assert output["tools"] == [{"tool_name": "research_toolkit_xspec_utils_ixpe_pcube"}], (
+        "the loaded tool definitions are preserved — they are why the item is replayed at all"
+    )
 
 
 def test_openai_input_fields_are_read_from_the_sdk_not_hand_listed():
@@ -593,23 +594,43 @@ def test_openai_carries_reasoning_items_alongside_discovery():
     )
 
 
+def _parsed(item: dict):
+    """An output item as the SDK parses it off the wire (lenient, as it parses a response)."""
+    from openai._models import construct_type
+    from openai.types.responses import ResponseOutputItem
+
+    return construct_type(type_=ResponseOutputItem, value=item)
+
+
 def test_openai_drops_fabricated_nulls():
     """`model_dump()` invents absent optionals as null; the API rejects a null it never sent.
 
     Live: `Unknown parameter: 'input[2].status'` — on a field the input type *does* declare, so
-    filtering by name alone is not enough (openai-python #3008). Both filters run once at capture,
-    so the stored item is fixed and replays as identical bytes on every turn.
-    """
+    filtering by name alone is not enough (openai-python #3008). The item is serialised as the
+    wire carried it (`to_dict`), once at capture, so the stored item replays as identical bytes."""
     from auto_research.models.providers.openai import _as_input_item
 
-    class _Item:
-        type = "reasoning"
+    sent = {"type": "reasoning", "id": "rs_1", "summary": []}
+    out = _as_input_item(_parsed(sent))
 
-        def model_dump(self, mode=None):
-            return {"type": "reasoning", "id": "rs_1", "summary": [],
-                    "status": None, "encrypted_content": None, "content": None}
-
-    out = _as_input_item(_Item())
-
-    assert out == {"type": "reasoning", "id": "rs_1", "summary": []}
+    assert out == sent
     assert "status" not in out and "encrypted_content" not in out
+
+
+def test_an_item_parsed_from_the_wire_goes_back_unchanged():
+    """A captured `tool_search_output` replays exactly as it arrived, at every depth: its loaded
+    tool keeps its wire name `async` (never the SDK's attribute `async_`), gains no SDK-filled null
+    (`allowed_callers`, `output_schema`, …), keeps the null the API did send (`call_id` in hosted
+    mode), and loses only the output-only `created_by` (`tmp_probe_m1.md`; openai-python #3008:
+    "use `item.to_dict(mode="json")` … without adding unset defaults")."""
+    from auto_research.models.providers.openai import _as_input_item
+
+    tool = {"type": "function", "name": "fit_spectrum", "description": "Fit a spectrum.",
+            "parameters": {"type": "object", "properties": {}}, "strict": False,
+            "defer_loading": True, "async": True}
+    sent = {"type": "tool_search_output", "id": "tso_1", "call_id": None, "execution": "server",
+            "status": "completed", "tools": [tool]}
+    out = _as_input_item(_parsed({**sent, "created_by": "assistant"}))
+
+    assert out == sent
+    assert "async_" not in json.dumps(out) and "null" not in json.dumps(out["tools"])

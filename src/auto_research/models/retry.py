@@ -45,6 +45,10 @@ transient_errors: ContextVar[list[BaseException] | None] = ContextVar("transient
 
 _TRANSIENT_STATUS = (408, 409, 429)
 
+#: How many times a call is retried after an attempt cut by its backstop
+#: (``model_attempt_timeout_s``); every other transient failure keeps ``provider_retry_max``.
+_BACKSTOP_RETRIES = 1
+
 @dataclass(frozen=True)
 class _KeyErrorRules:
     """How one provider reports a quota of the **key**, in that provider's own vocabulary.
@@ -357,12 +361,22 @@ async def call_with_transient_retry(
     ``on_key_rotation`` observes each switch (label, the error that caused it) for the run
     ledger; it never affects control flow.
     """
+    from auto_research.models.providers._streaming import AttemptTimeout
+
     active = policy or provider_retry_policy()
     attempt = 0
+    backstops = 0
     while True:
         try:
             return await provider_call()
         except Exception as exc:
+            if isinstance(exc, AttemptTimeout):
+                # An attempt past its backstop is retried at most once (user ruling 2026-12-02):
+                # a call that ran 15 minutes once is unlikely to finish the next time, and eight
+                # retries would hold one call for hours.
+                backstops += 1
+                if backstops > _BACKSTOP_RETRIES:
+                    raise
             exhausted = is_exhausted_key_error(exc, provider)
             if rotate_key is not None and is_key_scoped_provider_error(exc, provider):
                 # A spent balance retires the key it came from; a rate limit never does.

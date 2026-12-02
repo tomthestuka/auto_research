@@ -30,6 +30,7 @@ from auto_research.models.providers.openai import OpenAIProvider
 from auto_research.models.retry import is_transient_provider_error
 from auto_research.models.types import ModelMessage, RoleModelConfig
 from tests.vendor_wire import (
+    sse,
     anthropic_events,
     anthropic_message,
     openai_client,
@@ -205,14 +206,14 @@ def test_an_attempt_past_its_backstop_ends_with_a_transient_timeout(monkeypatch)
     _limits(monkeypatch, silence_s=30.0, attempt_s=0.2)
 
     async def slow(body):
-        await asyncio.sleep(2)
+        await asyncio.sleep(20)
         return _TEXT
 
     patch_anthropic(monkeypatch, slow)
     started = time.monotonic()
     with pytest.raises(AttemptTimeout) as caught:
         _anthropic()
-    assert time.monotonic() - started < 1.5
+    assert time.monotonic() - started < 8  # the reply it cut takes 20 s
     assert is_transient_provider_error(caught.value, "anthropic")
 
 
@@ -339,3 +340,162 @@ def test_a_member_cannot_set_a_parameter_the_adapter_owns(name):
 def test_the_output_cap_is_the_adapters():
     assert output_limit(_ANTHROPIC) == MAX_TOKENS == 21000
     assert output_limit(_OPENAI) is None
+
+
+# ── round 2 (rulings 2026-12-02) ─────────────────────────────────────────────────────────────
+
+
+def test_an_attempt_cut_by_the_backstop_is_retried_at_most_once():
+    """A call that ran past its backstop once is retried once, never ``provider_retry_max`` times;
+    a silence timeout keeps the normal policy."""
+    from auto_research.env import ProviderRetryPolicy
+    from auto_research.models.retry import call_with_transient_retry
+
+    policy = ProviderRetryPolicy(max_retries=5, base_cooldown_s=1.0, max_cooldown_s=1.0)
+
+    async def no_sleep(_seconds: float) -> None:
+        return None
+
+    def calls_until_raise(error: BaseException) -> int:
+        made = 0
+
+        async def attempt():
+            nonlocal made
+            made += 1
+            raise error
+
+        with pytest.raises(type(error)):
+            asyncio.run(call_with_transient_retry(attempt, describe="t", policy=policy,
+                                                  sleep=no_sleep))
+        return made
+
+    request = httpx2.Request("POST", "https://example.invalid")
+    assert calls_until_raise(AttemptTimeout("cut")) == 2
+    assert calls_until_raise(httpx2.ReadTimeout("silent", request=request)) == 6
+
+
+class _Ledger:
+    """The run's monitor, as the cost meter writes to it."""
+
+    def __init__(self) -> None:
+        self.rows: list[dict] = []
+
+    async def record(self, team, event, *, level, summary, data=None):
+        self.rows.append({"event": event, "summary": summary, "data": data})
+
+
+def _metered(call):
+    """Run ``call`` with a cost meter installed, as a run does; its ``cost.call`` rows."""
+    from auto_research.observability.costs import install_cost_meter
+
+    ledger = _Ledger()
+
+    async def go():
+        install_cost_meter(run_id="r", monitor=ledger)
+        try:
+            await call()
+        except Exception as exc:  # noqa: BLE001 — the failure is the case under test
+            return exc
+        return None
+
+    return asyncio.run(go()), [row["data"] for row in ledger.rows if row["event"] == "cost.call"]
+
+
+def _handle(config):
+    from auto_research.models.providers import provider_for
+    from auto_research.models.types import ModelHandle
+
+    return ModelHandle(role="analyst", config=config, provider=provider_for(config.provider))
+
+
+def _no_retry(monkeypatch):
+    from auto_research.env import ProviderRetryPolicy
+
+    monkeypatch.setattr("auto_research.models.retry.provider_retry_policy",
+                        lambda: ProviderRetryPolicy(max_retries=0, base_cooldown_s=0.0,
+                                                    max_cooldown_s=0.0))
+
+
+def test_a_stream_that_fails_after_it_started_books_what_it_reported(monkeypatch):
+    """An error event after ``message_start``: the input the stream reported is booked on the
+    ledger, marked as a failed attempt."""
+    _no_retry(monkeypatch)
+    patch_anthropic(monkeypatch, _anthropic_error("overloaded_error"))
+    error, rows = _metered(lambda: _handle(_ANTHROPIC).call(_MESSAGES))
+    assert isinstance(error, StreamErrorEvent)
+    (row,) = rows
+    assert row["failed_attempt"] is True and row["input_tokens"] == 11
+
+
+def test_an_attempt_cut_by_the_backstop_books_what_its_stream_reported(monkeypatch):
+    """The stream starts, then goes quiet past the backstop (silence limit not reached): the
+    attempt is cut and billed what ``message_start`` reported."""
+    _no_retry(monkeypatch)
+    _limits(monkeypatch, silence_s=30.0, attempt_s=0.3)
+    start = sse(anthropic_events(_TEXT)[:2])
+
+    async def body():
+        yield start
+        await asyncio.sleep(5)
+
+    patch_anthropic(monkeypatch, httpx2.Response(
+        200, headers={"content-type": "text/event-stream"}, content=body()))
+    error, rows = _metered(lambda: _handle(_ANTHROPIC).call(_MESSAGES))
+    assert isinstance(error, AttemptTimeout)
+    (row,) = rows
+    assert row["failed_attempt"] is True and row["input_tokens"] == 11
+
+
+def test_a_responses_stream_that_fails_books_the_usage_it_reported(monkeypatch):
+    """A Responses stream whose events carried usage before an error event: booked, marked."""
+    _no_retry(monkeypatch)
+    error = {"type": "error", "sequence_number": 1, "code": "server_error", "message": "nope",
+             "param": None}
+    started = {**_RESPONSE, "usage": {"input_tokens": 11, "output_tokens": 0, "total_tokens": 11,
+                                      "input_tokens_details": {"cached_tokens": 0},
+                                      "output_tokens_details": {"reasoning_tokens": 0}}}
+    patch_openai(monkeypatch, [*responses_events(started)[:1], ("error", error)])
+    raised, rows = _metered(lambda: _handle(_OPENAI).call(_MESSAGES))
+    assert isinstance(raised, StreamErrorEvent)
+    (row,) = rows
+    assert row["failed_attempt"] is True and row["input_tokens"] == 11
+
+
+def test_a_request_refused_before_its_stream_books_nothing(monkeypatch):
+    _no_retry(monkeypatch)
+    patch_anthropic(monkeypatch, httpx2.Response(400, json={"type": "error", "error": {
+        "type": "invalid_request_error", "message": "no"}}))
+    error, rows = _metered(lambda: _handle(_ANTHROPIC).call(_MESSAGES))
+    assert error is not None and rows == []
+
+
+def test_a_completed_call_is_booked_as_no_failed_attempt(monkeypatch):
+    patch_anthropic(monkeypatch, _TEXT)
+    error, rows = _metered(lambda: _handle(_ANTHROPIC).call(_MESSAGES))
+    assert error is None and [row["failed_attempt"] for row in rows] == [False]
+
+
+def test_the_anthropic_client_leaves_every_retry_to_the_retry_policy(monkeypatch):
+    wire = patch_anthropic(monkeypatch, _TEXT)
+    _anthropic()
+    assert wire.inits[-1]["max_retries"] == 0
+
+
+def test_importing_litellm_loads_no_env_file(tmp_path):
+    """litellm's import loads a `.env` unless its mode is PRODUCTION; production sets the mode
+    before its first import (``observability.costs``), so only ``env.py`` loads our keys."""
+    from tests.fresh_interpreter import run_blocks
+
+    block = """
+import os
+import dotenv
+os.environ.pop("LITELLM_MODE", None)
+loads = []
+dotenv.load_dotenv = lambda *a, **k: loads.append(1) or False
+from auto_research.observability import costs
+costs._litellm_model_cost()
+out = {"loads": len(loads), "mode": os.environ.get("LITELLM_MODE")}
+"""
+    (result,) = run_blocks([block], cwd=tmp_path)
+    assert result == {"loads": 0, "mode": "PRODUCTION"}
+

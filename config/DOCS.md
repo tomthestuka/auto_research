@@ -157,14 +157,16 @@ uninstalled configuration rather than silently falling back here.
   declared variable the toolkit's default environment's activation leaves unset or sets without the
   separator. The
   `.example` ships the `heasoft` line commented.
-- `orchestration.yaml.model_silence_timeout_s` (120) and `model_attempt_timeout_s` (1800) — the
+- `orchestration.yaml.model_silence_timeout_s` (120) and `model_attempt_timeout_s` (900) — the
   two limits on one streamed model call attempt (`env.model_call_timeouts`, read per call; row M1,
   2026-12-01). Silence is the SDK client's timeout on every phase: a stream that sends no byte for
   that long is a dead connection (a thinking model streams events, Anthropic adds `ping`s, so a
-  live answer never goes quiet that long). The attempt limit is a backstop on the whole attempt,
-  above the longest answer seen (a Qwen call ran 36 min across retries of 300 s non-streamed
-  attempts, F3). Both end the attempt with a transient error, so `provider_retry_*` decides what
-  follows. They replace the Responses client's 300 s per-read timeout.
+  live answer never goes quiet that long; measured gaps: OpenAI 5 s, Anthropic 30 s). The attempt
+  limit is a backstop on the whole attempt (15 min, user ruling 2026-12-02). Both end the attempt
+  with a transient error; `provider_retry_*` decides what follows, except that an attempt cut by the
+  backstop is retried at most once (a call that ran 15 minutes is unlikely to finish next time, and
+  eight retries would hold it for hours). They replace the Responses client's 300 s per-read
+  timeout.
 - `orchestration.yaml.runtime_dir` — writable runtime data directory outside both repos.
   Holds SQLite, run workspaces, figures/artifacts, report outputs, logs, and cost ledgers.
 - `orchestration.yaml.tool_retry_cap` — legacy accepted cap for old tool-execution
@@ -515,3 +517,4 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   "Internet stability" section; `models.yaml` drops the five `max_tokens: 21000` lines (the adapter's
   constant) and the status monitor's `max_output_tokens: 2048`; a member naming `stream`,
   `max_tokens` or `max_output_tokens` is refused at load. `model_capabilities.yaml` gains `dashscope / qwen4-max` (images, no documents; reachable on the configured host, probed live).
+- 2026-12-02 — Row M1 round 2: `model_attempt_timeout_s` 900 (was 1800), its attempt retried at most once.

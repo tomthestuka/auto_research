@@ -23,10 +23,14 @@ providers by editing YAML alone
   connection shows as silence, never as a cut-off request. Each attempt has two limits, both in
   `orchestration.yaml` (`env.model_call_timeouts`): **silence** (`model_silence_timeout_s`, 120 s,
   the client's timeout on every phase: no byte for that long raises the SDK's timeout) and a
-  **backstop** (`model_attempt_timeout_s`, 1800 s, on the whole attempt). Both are transient for
-  `retry.py`, as is a stream that closes before its terminal event; the Responses client keeps the
-  SDK's two hidden retries off, so the outer `retry.py` policy owns subsequent attempts and records
-  their cooldowns. Each SDK client is closed when its call ends (`async with`).
+  **backstop** (`model_attempt_timeout_s`, 900 s, on the whole attempt). Both are transient for
+  `retry.py`, as is a stream that closes before its terminal event, but an attempt cut by the
+  backstop is retried at most once (`retry._BACKSTOP_RETRIES`; user ruling 2026-12-02). Both
+  clients keep the SDK's own retries off (`max_retries=0`, Anthropic's since 2026-12-02), so the
+  outer `retry.py` policy is the only owner of retries and records their cooldowns. An attempt that
+  fails after its stream started (silence, backstop, an error event) carries the usage the stream
+  reported as `billed_usage` (`_streaming.bill_partial`), booked by `traced_model_call` as a
+  `cost.call` marked `failed_attempt`. Each SDK client is closed when its call ends (`async with`).
   Alibaba's Responses session cache is enabled on every Qwen request through its documented
   `x-dashscope-session-cache: enable` header; live schema tests also mark their stable prefixes.
 - `keys.py` — the per-provider API-key pool, its rotation rule (Anthropic and OpenAI), and
@@ -528,6 +532,11 @@ turns on one distinction:
   the silence limit's `ReadTimeout` among them — the SDKs' `APIConnectionError`, a stream closed
   before its terminal event `StreamInterrupted`, an attempt past its backstop `AttemptTimeout`).
   Auth/bad-request/other exceptions are not transient.
+- `providers._responses._as_input_item(item)` / `_item_to_dict(item)` — a captured output item as
+  the input item that replays it: serialised as the wire carried it (the SDK object's
+  `to_dict(mode="json")`: API names, only the fields the response set, at every depth; no
+  `async_`, no SDK-filled nulls; openai-python #3008, `tmp_probe_m1.md`), then kept to the keys the
+  input type declares (drops output-only `created_by`); a null the API sent goes back as sent.
 - `providers._streaming` — the shared streaming mechanics. `StreamErrorEvent(message, *,
   status_code, type=None, code=None)`: a vendor's error event (or failed terminal event) inside a
   stream that opened with 200, `status_code` the status its type stands for in that vendor's
@@ -535,7 +544,8 @@ turns on one distinction:
   stream ended before the vendor's terminal event. `AttemptTimeout(TimeoutError)`: an attempt past
   `model_attempt_timeout_s`. `timeouts() -> (silence_s, attempt_s)`, read per call.
   `within_attempt(attempt_s, run)` awaits `run()` under the backstop (a `TimeoutError` raised
-  inside `run` that is not the backstop's passes as it is).
+  inside `run` that is not the backstop's passes as it is). `bill_partial(exc, usage)` puts a failed
+  attempt's reported usage on `exc` as `billed_usage` (an existing one is kept).
 - `providers.anthropic.MAX_TOKENS = 21000` — the output cap every Anthropic request carries (the
   Messages API requires `max_tokens`); read by the adapter, the claude-agent-sdk runtime
   (`CLAUDE_CODE_MAX_OUTPUT_TOKENS`) and compaction's output reserve. `_stream(messages_api,
@@ -752,3 +762,4 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   after its call; `anthropic.MAX_TOKENS` replaces the members' `max_tokens` and the adapter's 1024
   fallback; `providers.output_limit`; a member's `stream` / `max_tokens` / `max_output_tokens`
   refused at config load; tests fake only the vendor's HTTP transport (`tests/vendor_wire.py`).
+- 2026-12-02 — Row M1 round 2 (user rulings): backstop 900 s, retried at most once; a failed attempt's streamed usage booked as a `failed_attempt` `cost.call`; Anthropic `max_retries=0`; replayed Responses items serialised with `to_dict(mode="json")`, the top-level null strip dropped.

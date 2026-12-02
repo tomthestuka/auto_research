@@ -280,7 +280,7 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   fallback on missing/malformed values). Consumed by `models.retry` at the
   `ModelHandle.call` choke point.
 - `ModelCallTimeouts(silence_s, attempt_s)` / `model_call_timeouts() -> ModelCallTimeouts` — the
-  streamed model call's two limits (`model_silence_timeout_s` 120, `model_attempt_timeout_s` 1800;
+  streamed model call's two limits (`model_silence_timeout_s` 120, `model_attempt_timeout_s` 900;
   per-field fallback on a missing, malformed or non-positive value), read per call by
   `models.providers._streaming.timeouts`.
 - `preflight.Preflight` — an ordered registry of launch-time checks. `.register(name, fn)`

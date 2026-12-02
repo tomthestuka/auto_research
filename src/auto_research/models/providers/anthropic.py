@@ -31,6 +31,7 @@ from auto_research.models.types import (
 from auto_research.models.providers._streaming import (
     StreamErrorEvent,
     StreamInterrupted,
+    bill_partial,
     timeouts,
     within_attempt,
 )
@@ -383,9 +384,11 @@ class AnthropicProvider:
         # key mid-run and the SDK resolves `ANTHROPIC_API_KEY` once per client. `None` means
         # no key is configured here, which hands resolution back to the SDK unchanged.
         # `timeout` is the silence limit: the SDK applies it to every phase, so a stream that
-        # sends nothing for that long (no event, no `ping`) raises a transient timeout. The
-        # client is closed when the call ends.
-        async with AsyncAnthropic(api_key=active_key(ANTHROPIC), timeout=silence_s) as client:
+        # sends nothing for that long (no event, no `ping`) raises a transient timeout. The SDK's
+        # own retries are off (`max_retries=0`), so `models.retry` is the only owner of retries
+        # (user ruling 2026-12-02). The client is closed when the call ends.
+        async with AsyncAnthropic(api_key=active_key(ANTHROPIC), timeout=silence_s,
+                                  max_retries=0) as client:
             # beta.messages accepts betas + context_management; its stream accumulates the same
             # content/usage shape, and ParsedBetaMessage.parsed_output mirrors the non-beta parse,
             # so the extraction below is identical on either namespace.
@@ -393,8 +396,15 @@ class AnthropicProvider:
             parse = {"output_format": schema} if schema is not None else {}
 
             async def send() -> Any:
-                return await within_attempt(
-                    attempt_s, lambda: _stream(messages_api, {**request, **ctx_extra, **parse}))
+                seen: dict[str, Any] = {}
+                try:
+                    return await within_attempt(attempt_s, lambda: _stream(
+                        messages_api, {**request, **ctx_extra, **parse}, seen))
+                except Exception as exc:
+                    # A stream that started bills what it reported, booked as a failed attempt.
+                    if "usage" in seen:
+                        bill_partial(exc, _anthropic_usage(seen["usage"]))
+                    raise
 
             dropped_from: int | None = None
             try:
@@ -452,7 +462,7 @@ class AnthropicProvider:
         )
 
 
-async def _stream(messages_api: Any, request: dict[str, Any]) -> Any:
+async def _stream(messages_api: Any, request: dict[str, Any], seen: dict[str, Any]) -> Any:
     """Send ``request`` as a stream and return the message the SDK accumulated from its events.
 
     The SDK's own helper (``messages.stream``; with ``output_format`` it parses the answer as
@@ -467,7 +477,9 @@ async def _stream(messages_api: Any, request: dict[str, Any]) -> Any:
       (``_ERROR_STATUS``), so the retry policy reads it as the same error before the stream;
     - ``usage.iterations`` (per-pass usage of a server-side tool loop), when ``message_delta``
       carries it, is kept on the final usage: the non-beta accumulator copies only the usage
-      fields it types.
+      fields it types;
+    - ``seen["usage"]`` holds the usage the stream has reported so far (the accumulator's own,
+      updated in place by each ``message_delta``), so a failed attempt is billed what it used.
     """
     from anthropic import APIStatusError
 
@@ -477,7 +489,9 @@ async def _stream(messages_api: Any, request: dict[str, Any]) -> Any:
         async with messages_api.stream(**request) as stream:
             async for event in stream:
                 etype = getattr(event, "type", None)
-                if etype == "message_delta":
+                if etype == "message_start":
+                    seen["usage"] = stream.current_message_snapshot.usage
+                elif etype == "message_delta":
                     found = _field(getattr(event, "usage", None), "iterations")
                     if found is not None:
                         iterations = found

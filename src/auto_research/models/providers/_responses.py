@@ -41,6 +41,7 @@ from auto_research.models.providers._json import loads_first_json_object
 from auto_research.models.providers._streaming import (
     StreamErrorEvent,
     StreamInterrupted,
+    bill_partial,
     timeouts,
     within_attempt,
 )
@@ -210,11 +211,15 @@ def _as_input_item(item: Any) -> dict[str, Any]:
     where the missing piece is described as an ``.as_input()`` helper). This is that helper, kept
     deliberately narrow: only the items we actually replay.
 
-    Two filters, both needed. **By name:** keep only what the input type declares, which drops
-    output-only bookkeeping. **By value:** drop keys whose value is ``None``, because
-    ``model_dump()`` fabricates absent optional fields as null and the API rejects a null it did
-    not send — even for a field its own input type declares (``Unknown parameter:
-    'input[2].status'``, openai-python #3008, reproduced live 2026-08-03).
+    Two steps. **Serialise as the wire carried it** (:func:`_item_to_dict`: the SDK object's
+    ``to_dict(mode="json")``, its API names and only the fields the response set), so nothing
+    the API did not send is sent back, at any depth: ``model_dump()`` fabricates absent optional
+    fields as null (``Unknown parameter: 'input[2].status'``, openai-python #3008, reproduced live
+    2026-08-03) and writes an aliased field under its Python name (a loaded tool's ``async`` as
+    ``async_``, ``tmp_probe_m1.md``). **Keep only what the input type declares**, which drops
+    output-only bookkeeping (``created_by``). A null the API sent (a hosted call's ``call_id``)
+    goes back as it came: "use `item.to_dict(mode="json")` … These preserve the returned fields
+    without adding unset defaults" (openai-python #3008, maintainer, 2026-09-10).
 
     Both run **once, here at capture**, so the stored item is fixed for the life of the
     conversation and replays as identical bytes on every turn. That is what protects the cached
@@ -226,16 +231,18 @@ def _as_input_item(item: Any) -> dict[str, Any]:
     allowed = _input_fields(str(raw.get("type") or ""))
     if allowed:
         raw = {key: value for key, value in raw.items() if key in allowed}
-    return {key: value for key, value in raw.items() if value is not None}
+    return raw
 
 
 def _item_to_dict(item: Any) -> dict[str, Any]:
-    """Best-effort plain-dict view of a Responses output item (for verbatim replay)."""
-    for attr in ("model_dump", "to_dict", "dict"):
+    """A Responses output item as the wire carried it, for verbatim replay: the SDK object's
+    ``to_dict(mode="json")`` ("keys will match the API response", only the fields it set), else
+    a best-effort dump of whatever else the item is."""
+    for attr in ("to_dict", "model_dump", "dict"):
         dumper = getattr(item, attr, None)
         if callable(dumper):
             try:
-                return dict(dumper(mode="json") if attr == "model_dump" else dumper())
+                return dict(dumper(mode="json") if attr in ("to_dict", "model_dump") else dumper())
             except TypeError:
                 try:
                     return dict(dumper())
@@ -663,7 +670,16 @@ class ResponsesProvider:
             max_retries=0,
             default_headers=dict(vendor.cache_headers) or None,
         ) as client:
-            response = await within_attempt(attempt_s, lambda: _stream_response(client, request))
+            seen: dict[str, Any] = {}
+            try:
+                response = await within_attempt(
+                    attempt_s, lambda: _stream_response(client, request, seen))
+            except Exception as exc:
+                # Whatever usage the stream reported before it failed is billed, as a failed
+                # attempt (this dialect reports usage on its terminal event, so usually none).
+                if seen.get("usage") is not None:
+                    bill_partial(exc, _responses_usage(seen["usage"]))
+                raise
 
         # ONE extraction pass: the response carries what it carries, and the caller reads the
         # view it needs. Structured output and tool calls are not alternatives here — a request
@@ -811,7 +827,7 @@ class ResponsesProvider:
         )
 
 
-async def _stream_response(client: Any, request: dict[str, Any]) -> Any:
+async def _stream_response(client: Any, request: dict[str, Any], seen: dict[str, Any]) -> Any:
     """Send ``request`` as a stream and return the response its terminal event carries.
 
     The dialect's stream ends with an event holding the whole response, ``response.completed``,
@@ -833,6 +849,9 @@ async def _stream_response(client: Any, request: dict[str, Any]) -> Any:
         try:
             async for event in stream:
                 etype = getattr(event, "type", None)
+                usage = getattr(getattr(event, "response", None), "usage", None)
+                if usage is not None:
+                    seen["usage"] = usage  # the latest the stream reported (a failed attempt's bill)
                 if etype == "response.output_item.done":
                     done[int(getattr(event, "output_index", len(done)))] = event.item
                 elif etype in _TERMINAL_EVENTS:
@@ -1225,7 +1244,7 @@ def _has_unresolved_server_tool(raw: Any, vendor: "ResponsesVendor") -> bool:
 
     * **Separate result item** — only ``tool_search_call``/``tool_search_output``, and only in
       *client* execution mode. **Paired by count and order, never by id**: hosted mode sets
-      ``call_id`` to ``null`` on *both* items and ``_as_input_item`` drops ``None`` values, so an
+      ``call_id`` to ``null`` on *both* items, so an
       id-matching predicate finds no pairs and would read ``True`` on every real discovery turn —
       measured across 27 distinct pairs in the production dumps, all of them hosted.
     * **Result folded into the call item** — everything else in ``_INLINE_SERVER_TOOL_ITEMS``, plus

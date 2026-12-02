@@ -110,7 +110,7 @@ async def traced_model_call(
         if usage is not None:
             meter = current_cost_meter()
             if meter is not None:
-                await meter.record_call(role, config, usage)
+                await meter.record_call(role, config, usage, failed_attempt=True)
         raise
 
     meter = current_cost_meter()
