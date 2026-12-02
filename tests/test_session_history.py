@@ -125,8 +125,9 @@ def test_the_second_turn_opens_with_one_compaction_of_the_first(tmp_path):
     assert "fit it" in transcript.content and "fit it again" in task.content
     assert '"memory"' not in task.content, "no seed inlines memory.md"
     handle = next(r.handle for r in store.receipts(kind="result") if r.call_id)
-    index_lines = [ln for ln in transcript.content.splitlines() if "] tk_fit {" in ln]
-    assert len(index_lines) == 1 and handle in index_lines[0] and "tbabs*po" in index_lines[0]
+    index_lines = [ln for ln in transcript.content.splitlines() if "] tk_fit → " in ln]
+    assert len(index_lines) == 1 and index_lines[0].endswith(f"tk_fit → {handle}")
+    assert "tbabs*po" not in transcript.content, "an index line names no argument"
     assert "row 2499" not in transcript.content, "the 90k output is one line, not the output"
     # An order of magnitude: the verbatim first turn against its transcript.
     turns = list(history.turns_for(monitor.jsonl_path, KEY).values())

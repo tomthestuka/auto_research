@@ -258,3 +258,7 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-12-01 — Row 6a D (docs): `UNIT_ROLES` named as `reviewer`, `librarian_io`, `analyst`; the coder's `lead` address explained.
 - 2026-12-01 — Row 6a D2: `status_monitor.md` speaks of spawns and turns, the root's `route.*` lines and a unit's instance name (no graph node, no `analyst_lead.` prefix, no "two workers").
 - 2026-12-01 — Row 6a D2 review F3: `status_monitor.md`'s prefixes said precisely (`spawn.` the briefs and reports, `unit.spawn` a unit's start, `route.` the line opening each of the root's turns, `reviewer.` the reviewer's).
+- 2026-12-02 — `session_compactor.md` (row C1, user rulings 2026-12-01): the runtime's part of the record named as
+  it now is (the latest texts with members word for word, earlier ones a line naming their receipts; an index
+  of calls, one line each, view_receipt opening each with its arguments; the index keeps the calls the
+  sections cite by tag); `needed` marks index lines; a result known only by its index line is said so.

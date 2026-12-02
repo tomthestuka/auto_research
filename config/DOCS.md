@@ -135,7 +135,16 @@ uninstalled configuration rather than silently falling back here.
   in-memory prompt cache 5 to 10 minutes of inactivity) — idle past it, a provider's cache counts
   as cold; `compaction_cold_min_tokens` (default 20,000, Claude Code's microcompact floor; the user
   has not ruled the value) — a cold cache compacts only a prompt at least this large, and a
-  turn-boundary compaction calls the fork only for an earlier turn at least this large.
+  turn-boundary compaction calls the fork only for an earlier turn at least this large;
+  `compaction_record_cap_tokens` (40,000), `compaction_index_entries` (200),
+  `compaction_recent_team_messages` (20) (user rulings 2026-12-01) — the compaction record's bounds:
+  the last 200 calls listed one line each (older ones fold into one count line, but those the fork
+  needs or cites), the last 20 texts with the team word for word (older ones one line each; the
+  human's always whole), and the record at most 40,000 tokens measured at the unit's own characters
+  per token. 40,000 fits a long-lived production unit's record with 20 team texts and the human's
+  words written twice (measured 2026-12-01: 4 production runs, 41 real records); over it the fork
+  is asked for shorter sections, then index lines fold, then the unit fails (`ContextTooLarge`). A
+  value that does not read as a whole number takes its default.
 - `models.yaml.roles.<role>.members[].priceMTk` — optional USD rates per
   million tokens (`input`, `output`, optional `cache_read`, `cache_write`): the **last fallback** for
   a member neither online price source prices (`observability.prices`, below).
@@ -497,3 +506,5 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-12-01 — Step 6a row S: `units/analyst.yaml` replaces `analyst_worker.yaml` and `analyst_lead.yaml`; one `analyst` model role; `max_briefs` replaces `max_iterations` and `debate_max_rounds`; `report_jobs.analyst_report` replaces `worker_report` and `lead_report`, `brief` replaces `what_to_probe` and `follow_up`; the coding pipeline grant is the coordinating seat's edit, no template's.
 - 2026-12-01 — Step 6a row S (main's ruling S2-8): `topology.yaml` and `topology.yaml.example`, the default team with each seat's member named; no member named in code.
 - 2026-12-01 — Row 6a D (docs): the worker and lead wording of the cap, the coder-wait and the loader entries replaced; `max_briefs` described once; `overseer_verdict` listed among the report classes.
+- 2026-12-02 — `orchestration.yaml`: `compaction_record_cap_tokens`, `compaction_index_entries`,
+  `compaction_recent_team_messages` (user rulings 2026-12-01, row C1), read by `env.compaction_config`.

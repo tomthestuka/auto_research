@@ -250,7 +250,14 @@ started it waits; to the human the router awaits the handler in the background a
 to the sender's inbox. **Texts are informal**: none mints a receipt or widens a citable scope. Each
 text renders as `[Message from X]` / `[Human steer]` / `[Reply from the human]` / `[Notice]`, the
 receipts it names, and the address that answers its sender (`InboxEntry.render`). `view_receipt`
-opens any receipt of the run (view is global, user ruling 2026-10-27), a paper as its PDF. The human's text is a nudge (never a
+opens any receipt of the run (view is global, user ruling 2026-10-27), a paper as its PDF; a toolkit
+result comes with its call (user ruling 2026-12-01, `_call_view`): the arguments it ran with as
+recorded (`provenance.refs.call_arguments`; each one `Receipt.defaulted` names marked "the manifest's
+default"; "not recorded" for a receipt minted before arguments were stored), the calls it is linked to
+as `tool → handle` items (the earlier results it took by reference, the receipts behind the inputs it
+read, the tool being the one that produced the receipt), the files and store object versions it read
+with no receipt behind them, then "Its result:" and the text as before; a paged view shows the call
+on its first window only. The human's text is a nudge (never a
 receipt); the files the human sends are the sender's receipts (`hitl.attachments`). The channel's
 hook (`guard.channel.ChannelGuard`, by tool name) also holds `turn_end` while a seat this one resumed is still in its turn, and in a resumed turn
 declares exactly the finished turn's tool set, refuses the tools that would re-file
@@ -378,8 +385,8 @@ and tool list fixed. **At a turn boundary** the earlier turn is compacted by the
 run's rows only; `compaction.earlier_turns`, with the tools its last call declared) becomes ONE
 compaction message — the first task word for word, the exchange with the human, other members'
 texts, what the runtime holds, the fork's progress and reasoning (the fork reads an earlier turn of
-at least `compaction_cold_min_tokens`; a smaller one is compacted by code alone) and a stub of every
-tool output naming its receipt — carrying the newest figure sets within the image budget (B4). No
+at least `compaction_cold_min_tokens`; a smaller one is compacted by code alone) and an index line
+per call naming its receipt — carrying the newest figure sets within the image budget (B4). No
 earlier assistant turn is replayed, so no earlier thinking, reasoning item or tool-use block is sent
 again on any provider, and the tool list may change between turns. The seed is
 `[system, compaction message, task]`; the new turn records `base` (`view: "compacted"`, count 0,
@@ -392,7 +399,7 @@ an agent's folder never reaches a prompt. The co-lead, the status monitor and th
 `drive_authoring` stay single-turn.
 
 **Earlier tool outputs (B3).** A turn boundary carries earlier tool outputs as the compaction
-record's call stubs (`harness/DOCS.md`). The older index view (`history.index_outputs`, one line per
+record's index lines (`harness/DOCS.md`), each output one `view_receipt` away. The older index view (`history.index_outputs`, one line per
 output naming its receipt; `INDEX_KEEP_CHARS` 300, `INDEX_HEAD_CHARS` 1,500) remains for rebuilding an
 older ledger's turn whose base was recorded with `view: "indexed"`. `view_receipt` takes
 `offset`/`limit`: a text receipt longer than `_VIEW_TEXT_CAP` (20,000 characters), or any read
@@ -429,7 +436,8 @@ Milestones, ONE time-ordered conversation thread with the human and the team, th
 `review.result`, `commit`, `analyst.tool.link_record`; an older ledger's from `analyst.tool.authored`
 and the cut's outcome, marked inferred) with the holder's own summary; open: `open_link_record`, a fork
 of that link's conversation only), where the work stands and how the work got here (the fork's),
-the call stubs tagged `[r t @time]`, the paper digests, and the resume line naming the report
+the index of calls tagged `[r t @time]` (one line each, bounded, harness/DOCS.md), the paper digests,
+and the resume line naming the report
 copies' folder; the conversation becomes `[system, task, record]`, ending on a user turn. Tags come
 from the seat's ledger (`seat_timeline`: each turn's recorded place, each call, result and text
 shown). **The fork** is the seat's own model over its unchanged live conversation (`fork_call`: the
@@ -484,7 +492,7 @@ process restores the exchange from the ledger — what the seat sent the human
 and a holder its earlier turns' chain lines (`analyst.lead.chain_state`, recorded as each turn's
 chain closes; `history.chain_states`); `_chain_driver` is released even when the driver's close raises. A record is a message, never a
 receipt, so it grounds nothing; a paper or figure leaves with the round that opened it and is named
-by its receipt in the call stubs, to reopen with `view_receipt` or `read_paper`. The media trigger
+by its receipt in the index of calls, to reopen with `view_receipt` or `read_paper`. The media trigger
 fires only when what a compaction keeps is below the line (`media_trigger(kept=)`); the token
 estimate counts an opened PDF at 3,000 tokens a page. Safety net (ruling B6.5): a provider 400 "bound to a different conversation" makes the
 Anthropic adapter strip thinking from the named message to the end and retry once
@@ -747,7 +755,8 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   label)`, `execute_coder_message(session, text, *, mid_turn=False)`, `view_receipt_tool_def()`,
   `wait_for_reply_tool_def()`; `execute_view_receipt(store, arguments)` (any receipt
   of the run: a figure as its image with its handle on the ref, a paper as its PDF document ("— the
-  paper follows"), text paged; mints and admits nothing; what the model receives is the model-input
+  paper follows"), text paged, a toolkit result after its call (`_call_view`: arguments, defaults
+  marked, linked calls as `tool → handle`); mints and admits nothing; what the model receives is the model-input
   sanitiser's decision, A3); `execute_wait_for_reply(run_control, agent_key,
   arguments, *, outstanding)` (a seat with no coder; `execute_wait_coder` serves a holder's coder).
 - `ReviewerAgent` — the reviewer as a unit. Method: `route_turn(...)` (see Interfaces); attributes
@@ -1091,3 +1100,9 @@ Rulings in force (detail in the body where it states current behaviour):
   figures attach once per session (main's (b)).
 - 2026-12-01 — Row 6a D2: the status monitor's `brief_history` descriptions (`max_lvl`, `event_prefix`, `actor`) name spawns and turns, `analyst.brief.tool_result` and the `analyst.`/`spawn.`/`route.` prefixes, and a unit's instance name, no longer graph nodes, `analyst_lead.drive_authoring.*` and `analyst_worker_<n>`.
 - 2026-12-01 — Row 6a D2 review: the spawn and regrant tools' `author_tools` description states the target rule (a toolkit the child, a definition in its spawn list or one of its children runs); `event_prefix` names `reviewer.`, `spawn.` as the briefs and reports, `unit.spawn` as a unit's start and `route.` as the line opening each of the root's turns.
+- 2026-12-02 — Terse compaction record + view_receipt (user rulings 2026-12-01, row C1): `view_receipt`'s
+  description and output name a toolkit result's call (`_call_view` replaces `_made_from`: arguments as
+  recorded with defaults marked, linked calls as `tool → handle`, unreceipted inputs, then the result; the
+  call on a paged view's first window only); `CompactionSections.needed` names index lines; the record's
+  calls are index lines (harness/DOCS.md). Every role's `tools_sha256` moved (the view_receipt
+  description): a resumed SDK session restarts from the ledger.

@@ -133,7 +133,7 @@ def test_a_forced_compaction_restarts_the_session_on_the_record(tmp_path, monkey
     assert context.H_PINNED in text and RULING in text.split(context.H_PINNED, 1)[1]
     assert context.H_THREAD in text and PEER in text.split(context.H_THREAD, 1)[1]
     calls = text.split(context.H_CALLS, 1)[1]
-    assert "list_peers" in calls and f"→ {handle} (evidence)" in calls  # the stub names its receipt
+    assert "] list_peers → no receipt\n" in calls and f"→ {handle}\n" in calls  # each names its receipt
     assert DONE in text.split(context.H_STANDS, 1)[1]
     assert context.RESUME_LINE in text.rsplit("\n\n", 1)[1]
     # Nothing of the earlier rounds is carried: no assistant turn, no tool round.
@@ -199,8 +199,8 @@ def test_the_trigger_reads_the_round_the_next_request_would_carry(tmp_path, monk
     assert [d["trigger"] for d in _compactions(turn)] == (["forced"] if compacts else [])
     if compacts:
         assert [m.role for m in sent[2].messages] == ["system", "user", "user"]
-        carried = json.dumps([getattr(m, "content", "") for m in sent[2].messages])
-        assert "x" * 2_000 not in carried  # a stub keeps the first 1,500 characters of its output
+        record = sent[2].messages[2].content
+        assert "x" * 1_000 not in record and "Bash → no receipt" in record  # an index line, no output
 
 
 def test_a_request_the_runtime_makes_while_stopping_counts_for_nothing_and_is_recorded(tmp_path, monkeypatch):

@@ -49,6 +49,22 @@ def test_compaction_config_reads_its_keys(monkeypatch):
     assert cfg.cache_ttl_s == {"default": 300.0, "anthropic": 60.0}
     monkeypatch.setattr("auto_research.env._orch_config", lambda: {"compaction_enabled": "yes"})
     assert compaction_config().enabled is False and compaction_config().cold_min_tokens == 20_000
+    # The record's bounds (user rulings 2026-12-01): read, defaulted when absent or unreadable.
+    assert compaction_config()[-3:] == (40_000, 200, 20)
+    monkeypatch.setattr("auto_research.env._orch_config", lambda: {
+        "compaction_record_cap_tokens": 9_000, "compaction_index_entries": "x",
+        "compaction_recent_team_messages": 5})
+    assert compaction_config()[-3:] == (9_000, 200, 5)
+
+
+def test_the_shipped_config_sets_the_records_bounds():
+    import yaml
+
+    from auto_research.config_paths import config_dir
+
+    cfg = yaml.safe_load((config_dir() / "orchestration.yaml").read_text())
+    assert (cfg["compaction_record_cap_tokens"], cfg["compaction_index_entries"],
+            cfg["compaction_recent_team_messages"]) == (40_000, 200, 20)
 
 
 def test_the_shipped_config_compacts_with_our_mechanism_only():

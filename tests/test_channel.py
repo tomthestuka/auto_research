@@ -415,23 +415,60 @@ def test_seat_to_seat_texts_are_mirrored_to_the_human_and_human_texts_are_not():
 
 
 def test_a_viewed_result_says_what_its_call_was_given(tmp_path):
-    """User rule 2026-11-03: a reader holding a handle can see whether a result's values were passed
-    by reference; only a toolkit result carries the line, and it states what the runtime recorded."""
-    from auto_research.schemas.artifacts import InputFile
+    """User rules 2026-11-03 and 2026-12-01: a reader holding a handle sees a toolkit result's call
+    (its arguments as recorded, a defaulted one marked; the calls it is linked to as `tool → handle`;
+    what it read with no receipt behind it) before the result; any other receipt is its text."""
+    from auto_research.provenance.calls import canonical_args
+    from auto_research.schemas.artifacts import InputFile, StoreObject
 
     store = ReceiptStore(tmp_path / "receipts")
-    tool = "research_toolkit.tk.fit"
+    tool, load = "research_toolkit.tk.fit", "research_toolkit.tk.load"
     typed = store.mint(source="analyst_worker_1", kind="result", produced_by=tool, data="x = 1.2345")
-    data = store.mint(source="analyst_worker_1", kind="data", produced_by=tool, data="E,q")
+    data = store.mint(source="analyst_worker_1", kind="data", produced_by=load, data="E,q")
+    args = {"bins": {"$ref": f"{typed.handle}#/x"}, "band": {"value": [2, 8], "reason": "the request"},
+            "iterations": 100}
     chained = store.mint(source="analyst_worker_1", kind="result", produced_by=tool, data="y = 2.5",
-                         parents=[typed.handle, data.handle],
-                         inputs=[InputFile(path=tmp_path / "bands.csv", sha256="0" * 64, receipt=data.handle)])
+                         parents=[typed.handle, data.handle], args=args, defaulted=["iterations"],
+                         inputs=[InputFile(path=tmp_path / "bands.csv", sha256="0" * 64, receipt=data.handle),
+                                 InputFile(path=tmp_path / "notes.txt", sha256="1" * 64),
+                                 InputFile(object=StoreObject(store="db", bucket="b", key="k/e.fits",
+                                                              version_id="v1", size=3, sha256="2" * 64),
+                                           sha256="2" * 64, basis="object")])
+    store.put_blob(canonical_args(args))  # as the tool boundary stores a call's arguments
     shell = store.mint(source="analyst_worker_1", kind="result", produced_by="mcp.builtin.bash_exec", data="ls")
-    first = lambda h: _run(execute_view_receipt(store, {"handle": h})).text.splitlines()[0]
-    assert first(typed.handle) == (f"{typed.handle} ({tool}; its call took no earlier result by "
-                                   "reference and read no recorded file):")
-    assert first(chained.handle) == f"{chained.handle} ({tool}; its call took {typed.handle} by reference and read bands.csv):"
-    assert first(shell.handle) == f"{shell.handle} (mcp.builtin.bash_exec):"
+    view = lambda h: _run(execute_view_receipt(store, {"handle": h})).text
+    assert view(typed.handle).splitlines() == [
+        f"{typed.handle} ({tool}):",
+        "Its call's arguments were not recorded (a receipt minted before they were).",
+        "Its call took no earlier result by reference and read no recorded file.",
+        "Its result:", "x = 1.2345"]
+    assert view(chained.handle).splitlines() == [
+        f"{chained.handle} ({tool}):",
+        "Its call's arguments, as recorded:",
+        '- band: {"reason": "the request", "value": [2, 8]}',
+        f'- bins: {{"$ref": "{typed.handle}#/x"}}',
+        "- iterations: 100 (the manifest's default)",
+        "Its call took by reference:",
+        f"- {tool} → {typed.handle}",
+        "Its call read:",
+        f"- {load} → {data.handle} (bands.csv)",
+        "- notes.txt",
+        "- b/k/e.fits (version v1)",
+        "Its result:", "y = 2.5"]
+    assert view(shell.handle) == f"{shell.handle} (mcp.builtin.bash_exec):\nls"
+
+
+def test_a_paged_result_shows_its_call_on_the_first_window_only(tmp_path):
+    from auto_research.provenance.calls import canonical_args
+
+    store = ReceiptStore(tmp_path / "receipts")
+    long = store.mint(source="analyst_worker_1", kind="result", produced_by="research_toolkit.tk.fit",
+                      data="\n".join(f"row {i}" for i in range(50)), args={"n": 50})
+    store.put_blob(canonical_args({"n": 50}))
+    first = _run(execute_view_receipt(store, {"handle": long.handle, "limit": 10})).text
+    later = _run(execute_view_receipt(store, {"handle": long.handle, "offset": 20, "limit": 10})).text
+    assert "- n: 50" in first and first.index("Its result:") < first.index("row 0")
+    assert "Its call" not in later and "row 19" in later
 
 
 def test_view_receipt_hands_every_seat_the_figure_with_its_handle(tmp_path):

@@ -400,12 +400,18 @@ class CompactionConfig(NamedTuple):
     the forced trigger (window less the output reserve less a margin) and the turn boundary, a
     compaction runs when the cache is already cold: idle longer than ``cache_ttl_s`` of the member's
     provider (``default`` for one not listed), or a key rotation, and a prompt of at least
-    ``cold_min_tokens``.
+    ``cold_min_tokens``. The record a compaction builds (user rulings 2026-12-01) keeps the last
+    ``index_entries`` calls as index lines (older ones fold into one count line) and the last
+    ``recent_team_messages`` texts with the team word for word, and is at most
+    ``record_cap_tokens`` tokens.
     """
 
     enabled: bool
     cache_ttl_s: dict[str, float] = {"default": 300.0}
     cold_min_tokens: int = 20_000
+    record_cap_tokens: int = 40_000
+    index_entries: int = 200
+    recent_team_messages: int = 20
 
 
 _COMPACTION_DEFAULTS = CompactionConfig(enabled=False)
@@ -416,7 +422,9 @@ def compaction_config() -> CompactionConfig:
 
     Keys: ``compaction_enabled`` (a boolean, default False — a config lacking it compacts nothing),
     ``compaction_cache_ttl_s`` (seconds by provider, with ``default``; default 300 for every
-    provider), ``compaction_cold_min_tokens`` (default 20,000).
+    provider), ``compaction_cold_min_tokens`` (default 20,000), ``compaction_record_cap_tokens``
+    (default 40,000), ``compaction_index_entries`` (default 200), ``compaction_recent_team_messages``
+    (default 20); a value that does not read as a whole number takes its default.
     """
     cfg = _orch_config()
     enabled = cfg.get("compaction_enabled")
@@ -428,14 +436,21 @@ def compaction_config() -> CompactionConfig:
                 ttl[str(key)] = float(value)
             except (TypeError, ValueError):
                 continue
-    try:
-        floor = int(cfg.get("compaction_cold_min_tokens", _COMPACTION_DEFAULTS.cold_min_tokens))
-    except (TypeError, ValueError):
-        floor = _COMPACTION_DEFAULTS.cold_min_tokens
+
+    def whole(key: str, default: int) -> int:
+        try:
+            return max(0, int(cfg.get(key, default)))
+        except (TypeError, ValueError):
+            return default
+
+    d = _COMPACTION_DEFAULTS
     return CompactionConfig(
-        enabled=enabled if isinstance(enabled, bool) else _COMPACTION_DEFAULTS.enabled,
+        enabled=enabled if isinstance(enabled, bool) else d.enabled,
         cache_ttl_s=ttl,
-        cold_min_tokens=max(0, floor),
+        cold_min_tokens=whole("compaction_cold_min_tokens", d.cold_min_tokens),
+        record_cap_tokens=whole("compaction_record_cap_tokens", d.record_cap_tokens),
+        index_entries=whole("compaction_index_entries", d.index_entries),
+        recent_team_messages=whole("compaction_recent_team_messages", d.recent_team_messages),
     )
 
 

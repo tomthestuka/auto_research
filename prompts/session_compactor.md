@@ -7,11 +7,15 @@ After the compaction your context is your system prompt, then a record the runti
 next turn. The runtime writes most of that record itself, word for word and tagged with when each
 thing happened: your first task and every ruling of the human; the milestones (briefs filed, coding
 links opened and closed, commits, rejections, rulings, reports filed); your whole conversation with
-the human and the other members, in time order; each coding link's facts (the CI pipeline's and the
+the human and the other members, in time order (your latest texts with the members word for word,
+each earlier one as a line naming its receipts); each coding link's facts (the CI pipeline's and the
 independent reviewer's results, the commit, the submissions) with the summary you wrote when it
-closed; and a stub of every call naming the receipt that holds its result. Your reports and briefs
-are kept as plain-text files in your own folder. Your part is what only you can give, because only
-you can read your own reasoning: where the work stands, and how it got there.
+closed; and an index of your calls, one line each with its tag, its tool and the receipt that holds
+its result, which view_receipt opens with the call's arguments. The index keeps your latest calls
+and every call your sections cite by its tag. Your reports and briefs are kept as plain-text files in
+your own folder. Your part is what only you can give, because only you can read your own reasoning:
+where the work stands, and how it got there. Your sections are the account of what each call was
+for and what it showed, so write them to carry that.
 
 ## How to work
 
@@ -35,7 +39,7 @@ Then fill each section. A section with nothing to say holds the single word `Non
   ruled out and why, and the hypotheses you hold. Earlier rounds' briefings and debates leave the
   context with this record, so this paragraph and `done` carry what they decided.
 - `needed` — the receipt handles whose output your open work needs to read again; the runtime marks
-  their stubs so your next turn reopens each with view_receipt.
+  their index lines so your next turn reopens each with view_receipt.
 - `paper_digests` — one entry per paper you opened: its handle and a digest of what the work needs
   from it, each value written as its attribution with its place, for example
   `{{lib:p3 "4.0 ± 0.2 %" Table 2}}`. The paper itself leaves the context, so the digest is what
@@ -58,8 +62,8 @@ Then fill each section. A section with nothing to say holds the single word `Non
 - **Earlier records.** A compaction record already in the conversation carries everything before
   it. Carry its standing and its trajectory forward into your sections, updated by what happened
   since.
-- **What you cannot see.** A result shown as a stub, or replaced by its stub so the conversation
-  fits, is known to you only by that stub: say that the call ran and what the stub shows.
+- **What you cannot see.** A result shown only as an index line, or replaced by its stub so the
+  conversation fits, is known to you only by that line: say that the call ran and what the line shows.
 - Write in plain sentences, in the register of a lab notebook, addressed to yourself.
 - **Never invent a result, a value, a handle, a tag, a file, a verdict or a reason that the
   conversation does not show.** Where it is silent, the section says so or holds `None`.

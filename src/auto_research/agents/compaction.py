@@ -156,8 +156,8 @@ class CompactionSections(BaseModel):
         "therefore ..., each citing the tag of its moment from the tag index or a receipt handle; "
         "the paths ruled out and why; the hypotheses you hold."))
     needed: list[str] = Field(description=(
-        "Receipt handles whose output your open work needs to read again; their stubs are marked "
-        "to reopen with view_receipt."))
+        "Receipt handles whose output your open work needs to read again; their index lines are "
+        "marked to reopen with view_receipt."))
     paper_digests: list[PaperDigest] = Field(description="One digest per paper you opened.")
 
 

@@ -639,10 +639,12 @@ def view_receipt_tool_def() -> dict:
         "description": (
             "Show one receipt by its handle: a figure as an image, a paper as your model reads it "
             "(the PDF, or its text with a note), a text receipt (a tool output, a page) as its "
-            "text, a long one page by page. Opens any receipt of this run, "
-            "whoever made it; an earlier output shown as one line names the handle that reads it "
-            "back in full. Viewing shows you the content; your report cites the evidence in your "
-            "own scope."
+            "text, a long one page by page. A toolkit tool's result comes with its call: the "
+            "arguments it ran with (those its manifest's default filled marked), and the calls it "
+            "is linked to, each as `tool → handle` (the earlier results it took by reference, the "
+            "inputs it read). Opens any receipt of this run, whoever made it; an earlier call shown "
+            "as one line names the handle that reads it back in full. Viewing shows you the "
+            "content; your report cites the evidence in your own scope."
         ),
         "input_schema": {
             "type": "object",
@@ -724,10 +726,11 @@ async def execute_view_receipt(store: Any | None, arguments: Mapping[str, Any]) 
         )
     text, changed = store.text_with_note(handle) if hasattr(store, "text_with_note") else (store.text(handle), None)
     text = text or ""
-    head = f"{handle} ({receipt.produced_by}{_made_from(receipt)}):\n" + (f"{changed}\n" if changed else "")
+    call = _call_view(store, receipt)
+    head = f"{handle} ({receipt.produced_by}):\n" + (f"{changed}\n" if changed else "")
     paged = "offset" in arguments or "limit" in arguments or len(text) > _VIEW_TEXT_CAP
     if not paged:
-        return ToolOutcome(text=f"{head}{text}")
+        return ToolOutcome(text=f"{head}{call}{text}")
     try:
         offset = _int_arg(arguments, "offset", 1)
         limit = _int_arg(arguments, "limit", _DEFAULT_LINE_LIMIT)
@@ -751,27 +754,54 @@ async def execute_view_receipt(store: Any | None, arguments: Mapping[str, Any]) 
     note = ""
     if window["start_line"] < max(1, offset):
         note = f"[the receipt has {len(rows)} lines; here is the last]\n"
-    return ToolOutcome(text=f"{head}{note}{window['content']}")
+    # The call shows on the first window; a later one is the result alone.
+    return ToolOutcome(text=f"{head}{call if window['start_line'] <= 1 else ''}{note}{window['content']}")
 
 
-def _made_from(receipt: Any) -> str:
-    """What a toolkit result's call was given, as the runtime recorded it: the earlier results it
-    took by reference and the inputs it read (files its arguments named, and the store object
-    versions it read, from the store's records). Other receipts carry no such line."""
+def _linked(store: Any, handle: str) -> str:
+    """A receipt as a linked call: ``tool → handle``, the tool the one that produced it."""
+    receipt = store.get(handle)
+    return f"{getattr(receipt, 'produced_by', None) or 'an unknown call'} → {handle}"
+
+
+def _call_view(store: Any, receipt: Any) -> str:
+    """What a toolkit result's call was, as the runtime recorded it (user ruling 2026-12-01): the
+    arguments it ran with, those the manifest's default filled marked (``provenance.refs.
+    call_arguments``, ``Receipt.defaulted``); the calls it is linked to, each ``tool → handle``:
+    the earlier results it took by reference and the receipts of the inputs it read; the files and
+    store object versions it read with no receipt behind them; then the line opening the result.
+    Empty for any other receipt."""
+    from auto_research.provenance.refs import call_arguments
     from auto_research.toolkit_contract import is_toolkit_producer
 
     if getattr(receipt, "kind", None) != "result" or not is_toolkit_producer(str(getattr(receipt, "produced_by", ""))):
         return ""
+    lines: list[str] = []
+    args = call_arguments(store, receipt.handle) if hasattr(store, "blob_path") else {}
+    defaulted = set(getattr(receipt, "defaulted", None) or ())
+    if isinstance(args, Mapping) and args:
+        lines.append("Its call's arguments, as recorded:")
+        for name, value in args.items():
+            lines.append(f"- {name}: {json.dumps(value, ensure_ascii=False, default=str)}"
+                         + (" (the manifest's default)" if name in defaulted else ""))
+    else:
+        lines.append("Its call's arguments were not recorded (a receipt minted before they were).")
     inputs = list(getattr(receipt, "inputs", None) or [])
     from_files = {item.receipt for item in inputs if getattr(item, "receipt", None)}
     by_ref = [p for p in (getattr(receipt, "parents", None) or []) if p not in from_files]
-    files = [Path(str(item.path)).name if item.object is None
-             else f"{item.object.bucket}/{item.object.key} (version {item.object.version_id})" for item in inputs]
-    shown = lambda names: ", ".join(names[:6]) + (f" and {len(names) - 6} more" if len(names) > 6 else "")
-    if not by_ref and not files:
-        return "; its call took no earlier result by reference and read no recorded file"
-    parts = ([f"took {shown(by_ref)} by reference"] if by_ref else []) + ([f"read {shown(files)}"] if files else [])
-    return "; its call " + " and ".join(parts)
+    read = []
+    for item in inputs:
+        where = (Path(str(item.path)).name if item.object is None else
+                 f"{item.object.bucket}/{item.object.key} (version {item.object.version_id})")
+        read.append(f"- {_linked(store, item.receipt)} ({where})" if item.receipt else f"- {where}")
+    if by_ref:
+        lines += ["Its call took by reference:"] + [f"- {_linked(store, h)}" for h in by_ref]
+    if read:
+        lines += ["Its call read:"] + read
+    if not by_ref and not read:
+        lines.append("Its call took no earlier result by reference and read no recorded file.")
+    lines.append("Its result:")
+    return "\n".join(lines) + "\n"
 
 
 async def execute_wait_for_reply(
