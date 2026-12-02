@@ -263,8 +263,8 @@ first input>`, each further input on its own line under the first input's arrow;
 written, files as `name (handle)` or `name (no receipt)`, store objects as `store:bucket/key@version`;
 a product or figure a later call read is named on its own call's line; newest first by the store's
 minting order, the oldest line the origin; past `view_receipt_provenance_lines` (30) calls the older ones fold into
-`… N earlier calls; view_receipt <the oldest handle shown> continues the chain`, then the origins, the
-calls that took no earlier receipt); a paged view shows the arguments and the provenance on its first
+`… N earlier calls; view_receipt <each folded call a shown call took> continues the chain`, then the
+origins, the calls that took no earlier receipt and named no reference); a paged view shows the arguments and the provenance on its first
 window only. The human's text is a nudge (never a
 receipt); the files the human sends are the sender's receipts (`hitl.attachments`). The channel's
 hook (`guard.channel.ChannelGuard`, by tool name) also holds `turn_end` while a seat this one resumed is still in its turn, and in a resumed turn
@@ -842,7 +842,7 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   `is_discovery_turn`, `has_server_compaction`; its own: `CompactionSections` (the fork's schema:
   `analysis` (discarded), `done`, `open_items`, `current_work`, `next_steps`, `trajectory`,
   `needed: list[str]`, `paper_digests: list[PaperDigest]`; asserted equal to the harness's section
-  names), `PaperDigest(handle, digest)`, `LinkSummary(analysis, summary)`, `CLOSED_LINK_ASK`,
+  names), `PaperDigest(handle, digest)`, `LinkSummary(analysis, summary)` (an open link's),
   `OPEN_LINK_ASK`, `fork_call(role, messages, definitions, feedback, *, schema=CompactionSections,
   ask=None, guide=None)` (the seat's model, `tool_choice="none"`, `cache_prefix=True`,
   `_image_viewers`), `fork_instruction(guide=None, ask=None) -> str` (the message a fork reads after
@@ -1127,3 +1127,6 @@ Rulings in force (detail in the body where it states current behaviour):
 - 2026-12-02 — User ruling 2026-12-02 (main's (4)): the provenance shows the newest 30 calls, a line naming the
   receipt whose view continues the chain, then the origins (`view_receipt_provenance_lines`); `seat_links` reads no
   `summary` and no `analyst.tool.compacted` row (a closed link is code facts).
+- 2026-12-02 — Review C1-3: the provenance's fold line names the frontier (the folded calls the shown ones
+  took, a product by its call); a call naming only an `$args` reference is no origin. `LinkSummary` and
+  `seat_links` are the open link's and the facts' only.

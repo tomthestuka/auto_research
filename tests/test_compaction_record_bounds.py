@@ -306,6 +306,8 @@ def test_a_text_shown_is_one_line_and_its_words_stay_readable(tmp_path, monkeypa
            "- [Brief from lead] fit the soft state\n    with the second model\n\n" + context.RESUME_LINE)
     messages = [*_seed(), ModelMessage(role="user", content=old), *_calls(1),
                 ModelMessage(role="user", content=REPORT), ModelMessage(role="user", content=NO_REPORT),
+                ModelMessage(role="user", content="[Brief from lead] Your last turn ended without a report; "
+                                                  "redo the fit."),
                 *_calls(1)]
     events: list[dict] = []
     text = _compact(host, messages, use_fork=False, trace=events.append).text
@@ -315,7 +317,8 @@ def test_a_text_shown_is_one_line_and_its_words_stay_readable(tmp_path, monkeypa
         "- [~r?] brief from lead: names no receipt; its words: <file>",
         "- [~r?] report from child_a: status succeeded; cites input:r2, w:r1; its words: <file>",
         "- [~r?] report from child_b: status failed (ended without a report); names no receipt; "
-        "its words: <file>"]
+        "its words: <file>",
+        "- [~r?] brief from lead: names no receipt; its words: <file>"]
     kept = lines[1].rsplit("its words: ", 1)[1]
     assert open(kept).read().rstrip("\n") == REPORT and "/shown/" in kept
     assert open(lines[0].rsplit("its words: ", 1)[1]).read().startswith("[Brief from lead] fit the soft")
@@ -344,11 +347,18 @@ def test_a_closed_link_is_one_line_and_one_digest_per_paper(monkeypatch):
                     [*_seed(), ModelMessage(role="user", content=old), *_calls(1)]).text
     blocks = context.parse_compaction(text)
     assert blocks[context.H_LINKS][None].split("\n") == [
-        "- [L7 coding of old_tool ended uncommitted: the coder stopped; CI failed]",
-        "- [L1 coding of fit_tool finished: committed 4f2a9c1abc; CI passed; co-lead approved]",
-        "- [L2 coding of bad_tool ended uncommitted (abandoned): The CI pipeline failed three times on the same test; "
+        "- [r0 L7 coding of old_tool ended uncommitted: the coder stopped; CI failed]",
+        "- [r1 L1 coding of fit_tool finished: committed 4f2a9c1abc; CI passed; co-lead approved]",
+        "- [r1 L2 coding of bad_tool ended uncommitted (abandoned): The CI pipeline failed three times on the same test; "
         "CI failed; co-lead requested changes]",
-        "- [L3 coding of stopped_tool ended uncommitted (stopped): no reason recorded]"]
+        "- [r1 L3 coding of stopped_tool ended uncommitted (stopped): no reason recorded]"]
+    # Link numbers restart each holder turn: the same tool as L1 in two turns stays two lines.
+    two = [{"link": 1, "round": "r2", "tool": "fit_x", "status": "committed", "commit_sha": "a" * 10},
+           {"link": 1, "round": "r4", "tool": "fit_x", "status": "abandoned", "reason": "It failed."}]
+    lines = context.parse_compaction(_compact(dataclasses.replace(_host(), links=lambda: two),
+                                              [*_seed(), *_calls(1)], use_fork=False).text)[context.H_LINKS][None]
+    assert lines.split("\n") == ["- [r2 L1 coding of fit_x finished: committed aaaaaaaaaa]",
+                                  "- [r4 L1 coding of fit_x ended uncommitted (abandoned): It failed]"]
     assert "a long summary" not in text
     assert blocks[context.H_DIGESTS][None].split("\n") == [
         "- lib:p2: kept as it was", "- lib:p3: kept too", "- lib:p1: the new digest"]
@@ -367,17 +377,20 @@ def test_texts_shown_and_closed_links_past_fifty_fold_into_a_count_line(monkeypa
     text = _compact(host, [*_seed(), *reports, *_calls(1)], use_fork=False).text
     blocks = context.parse_compaction(text)
     shown = blocks[context.H_SHOWN][None].split("\n")
-    assert shown[0] == ("- 3 earlier texts you were shown (~r?): not listed; each one's words stay in its "
-                        "file under shown/") and len(shown) == keep + 1
+    assert shown[0] == ("- 3 earlier texts you were shown (~r?): not listed; the words of each kept as a "
+                        "file stay under shown/") and len(shown) == keep + 1
     assert "report from c3:" in shown[1] and "report from c52:" in shown[-1]
     closed = blocks[context.H_LINKS][None].split("\n")
     assert closed[0] == ("- 2 earlier coding links: not listed; the ones that matter are named in your "
-                         "account above") and len(closed) == keep + 1 and "[L3 coding of t3 " in closed[1]
+                         "account above") and len(closed) == keep + 1 and "[r1 L3 coding of t3 " in closed[1]
     # Carried, with two more texts: one count line, the counts merged.
     more = [ModelMessage(role="user", content=f"[Report from d{i}] d{i} (analyst) filed its report on your "
                          f"brief (brief/1), status failed:\n{{}}") for i in range(2)]
     again = _compact(host, [*_seed(), ModelMessage(role="user", content=text), *more, *_calls(1)],
                      use_fork=False).text
-    shown = context.parse_compaction(again)[context.H_SHOWN][None].split("\n")
+    blocks = context.parse_compaction(again)
+    shown = blocks[context.H_SHOWN][None].split("\n")
     assert shown[0].startswith("- 5 earlier texts you were shown (~r?): not listed;") and len(shown) == keep + 1
+    # The links come again from the unit's ledger, the whole session: counted once, never re-folded.
+    assert blocks[context.H_LINKS][None].split("\n")[0].startswith("- 2 earlier coding links: not listed;")
     assert "report from d1: status failed;" in shown[-1]

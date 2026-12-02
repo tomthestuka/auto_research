@@ -924,8 +924,8 @@ _LINKS_COUNT = re.compile(r"^- ([\d,]+) earlier coding links: not listed; ")
 
 def _shown_count(n: int, rounds: Sequence[str]) -> str:
     span = rounds[0] if rounds[0] == rounds[-1] else f"{rounds[0]}–{rounds[-1]}"
-    return (f"- {n:,} earlier texts you were shown ({span}): not listed; each one's words stay in its "
-            "file under shown/")
+    return (f"- {n:,} earlier texts you were shown ({span}): not listed; the words of each kept as a file "
+            "stay under shown/")
 
 
 def _links_count(n: int, rounds: Sequence[str]) -> str:
@@ -2041,7 +2041,9 @@ def _shown_line(host: ContextHost, entry: _Entry) -> str:
     what = (f"{head.group(1).lower()} from {head.group(2)}"
             + (f" (job {head.group(3)})" if head.group(3) else "")) if head else "a text"
     filed = _FILED.search(text) if head and head.group(1) != "Brief" else None
-    unfiled = next((words for words in _UNFILED if words in text), None) if head and not filed else None
+    first = text.split("\n", 1)[0]
+    unfiled = (next((words for words in _UNFILED if words in first), None)
+               if head and head.group(1) != "Brief" and not filed else None)
     handles = list(dict.fromkeys(_HANDLE_IN_TEXT.findall(text)))
     facts = ([f"status {filed.group(1).lower()}"] if filed
              else [f"status failed ({unfiled})"] if unfiled else [])
@@ -2068,7 +2070,7 @@ def _link_line(link: Mapping[str, Any]) -> str:
         words.append("CI " + ("passed" if gate.get("passed") else "failed"))
     if review:
         words.append("co-lead " + ("approved" if review.get("approved") else "requested changes"))
-    return f"- [L{n} coding of {tool} {'; '.join(words)}]"
+    return f"- [{link.get('round') or 'r?'} L{n} coding of {tool} {'; '.join(words)}]"
 
 
 def _carried_link_line(heading: str, body: str) -> str:
@@ -2076,6 +2078,7 @@ def _carried_link_line(heading: str, body: str) -> str:
     ----``), as one line."""
     parts = heading.strip("- ").split(" · ")
     n = parts[0].lstrip("L") if parts else "?"
+    round_ = parts[1] if len(parts) > 1 else "r?"
     tool = parts[2].split(" (brief", 1)[0] if len(parts) > 2 else "?"
     outcome = parts[-1] if parts else ""
     if outcome.startswith("committed"):
@@ -2090,7 +2093,7 @@ def _carried_link_line(heading: str, body: str) -> str:
         elif line.startswith("- co-lead, last verdict: "):
             verdict = line.split(": ", 1)[1].split(";", 1)[0]
             words.append("co-lead " + ("approved" if verdict == "approved" else "requested changes"))
-    return f"- [L{n} coding of {tool} {'; '.join(words)}]"
+    return f"- [{round_} L{n} coding of {tool} {'; '.join(words)}]"
 
 
 def _few_words(text: str, limit: int = 80) -> str:
@@ -2194,7 +2197,9 @@ def _render(
             link_blocks.append(_link_block(link, open_links.get(int(link.get("link") or 0))))
         else:
             closed.append(_link_line(link))
-    carried_closed = (carried.get(H_LINKS) or {}).get(None)
+    # The unit's links (its ledger's) are its whole session: a carried line or count only stands
+    # when the unit holds none (review C1-3: re-folding them double-counted).
+    carried_closed = None if g.links else (carried.get(H_LINKS) or {}).get(None)
     for heading, body in (carried.get(H_LINKS) or {}).items():
         if heading in (None, S_CHAIN):
             continue
@@ -2205,18 +2210,12 @@ def _render(
             link_blocks.insert(0, (heading, body))
         else:
             closed.insert(0, _carried_link_line(heading, body))
-    by_link: dict[str, str] = {}
-    for line in [*(carried_closed or "").split("\n"), *closed]:
-        if line.strip():
-            key = re.match(r"- \[L\S+ coding of \S+", line)
-            by_link.pop(key.group(0) if key else line, None)
-            by_link[key.group(0) if key else line] = line
-    link_blocks.insert(0, (None, "\n".join(_fold_older(list(by_link.values()), _LINKS_COUNT, _links_count,
-                                                        texts_lines))))
+    lines = [*(carried_closed or "").split("\n"), *closed]
+    link_blocks.insert(0, (None, "\n".join(_fold_older(lines, _LINKS_COUNT, _links_count, texts_lines))))
     chain = host.chain()
     if chain:
         link_blocks.append((S_CHAIN, chain))
-    blocks.append((H_LINKS, link_blocks, "by code; summaries by the fork"))
+    blocks.append((H_LINKS, link_blocks, "by code; an open link's state by its fork"))
 
     # B9 Where the work stands; B10 How you got here (the fork, or carried without one).
     if forked:

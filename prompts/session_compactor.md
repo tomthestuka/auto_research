@@ -15,7 +15,7 @@ one line (its outcome, the CI pipeline's and the independent reviewer's results)
 its facts and where it stands; and an index of your calls, one line each with its tag, its tool and
 the receipt that holds its result, which view_receipt opens (a toolkit result with its call's
 arguments and its full provenance). The index keeps your latest calls and every call your sections
-cite by its tag; older calls are counted, not listed. Your reports and briefs are kept as plain-text
+cite by its tag; older calls, and the oldest texts and links past the newest ones, are counted, not listed. Your reports and briefs are kept as plain-text
 files in your own folder. Your part is what only you can give, because only you can read your own
 reasoning: where the work stands, and how it got there. Your sections are the account of what each
 call was for and what it showed, what each report and answer you were shown found and decided, and

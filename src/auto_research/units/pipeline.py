@@ -56,7 +56,7 @@ from auto_research.agents.react import (
 )
 from auto_research.agents.react import _close_unstarted, _coder_clock, _fmt_s, _read_coder_news, _wait_timeout
 from auto_research.guard.receipts import guard_commit
-from auto_research.models import ModelMessage, ModelResponse, ToolResultMessage
+from auto_research.models import ModelMessage, ToolResultMessage
 from auto_research.schemas import AuthoringDecision, MergeFlowResult
 
 #: The tools a holder's turn declares while its pipeline is enabled, in declaration order.
@@ -1375,7 +1375,7 @@ class Chain:
                   "commit_sha": getattr(result, "commit_sha", None),
                   "submissions_used": used, "submission_cap": cap,
                   "author_credits_left": self.credits_left(),
-                  "gate": plain(gate), "review": plain(review), **({"summary": fact} if fact else {})},
+                  "gate": plain(gate), "review": plain(review), **({"fact": fact} if fact else {})},
         )
 
     def rebase(self, index: int) -> None:

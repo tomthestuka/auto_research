@@ -126,9 +126,9 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   `S_BRIEFINGS` only when no fork summarised them; B7′
   **coding links** — everything with the coding pipeline folds here (the chain's calls, texts to
   the coder, waits while a link is open: `link_tools`, `_is_link_call`): a closed link is one line
-  (`_link_line`, user ruling 2026-12-02: `[L3 coding of <tool> finished: committed <sha>; CI passed;
-  co-lead approved]`, an uncommitted one its status and its reason in a few words, "no reason
-  recorded" when none was; one line per link, the newest replacing a carried one; past the newest 50
+  (`_link_line`, user ruling 2026-12-02: `[r2 L3 coding of <tool> finished: committed <sha>; CI passed;
+  co-lead approved]`, the round naming which holder turn's L3 it is, an uncommitted one its status and its reason in a few words, "no reason
+  recorded" when none was; one line per link of the session (its ledger's links; a carried line stands only without them); past the newest 50
   the older ones fold into `- N earlier coding links: not listed; …` (`_fold_older`); no fork
   summarises a closed link (user ruling 2026-12-02); a closed link an older record
   wrote as a block shortened the same way, `_carried_link_line`); an OPEN link is its facts and a
@@ -739,3 +739,6 @@ the body (fault routing and the cancel rule, compaction).
 - 2026-12-02 — User rulings 2026-12-02 (main's (8), (12)): the texts shown and the closed coding links past the
   newest 50 fold into one count line each (`compaction_texts_lines`, `_fold_older`); `_link_block` is the open link's
   only (a closed link is one line, no fork writes its summary).
+- 2026-12-02 — Review C1-3: a closed link's line names its round (link numbers restart each holder turn); with
+  the unit's ledger links (its whole session) carried closed lines and counts are not re-read; a brief has no
+  status and the unfiled words count only in a delivery's first line.

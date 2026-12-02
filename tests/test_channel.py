@@ -526,8 +526,39 @@ def test_a_long_provenance_shows_the_newest_thirty_calls_then_where_it_continues
     assert lines[0] == f"{chain[-1].handle}  ← step ← {chain[-2].handle}#/x"
     oldest_shown = chain[-PROVENANCE_CALLS].handle
     assert lines[PROVENANCE_CALLS - 1].startswith(f"{oldest_shown}  ← step")
-    assert lines[PROVENANCE_CALLS] == f"… 4 earlier calls; view_receipt {oldest_shown} continues the chain"
+    assert lines[PROVENANCE_CALLS] == (f"… 4 earlier calls; view_receipt {chain[-PROVENANCE_CALLS - 1].handle} "
+                                       "continues the chain")  # the folded call the oldest shown one took
     assert lines[-1] == f"{chain[0].handle}  ← step ← db:b/k@v1"
+
+
+def test_the_fold_names_the_calls_a_shown_call_took_never_a_shown_origin(tmp_path, monkeypatch):
+    """Review C1-3: a provenance is a graph; the fold line names the folded calls the shown calls took
+    (where the walk goes on), not the oldest shown entry, which may be an origin."""
+    from auto_research.env import CompactionConfig
+    from auto_research.provenance.calls import canonical_args
+    from auto_research.schemas.artifacts import InputFile, StoreObject
+
+    monkeypatch.setattr("auto_research.env.compaction_config",
+                        lambda: CompactionConfig(enabled=True, provenance_lines=3))
+    store = ReceiptStore(tmp_path / "receipts")
+    obj = StoreObject(store="db", bucket="b", key="k", version_id="v1", size=1, sha256="3" * 64)
+
+    def mint(args, *, read=False):
+        receipt = store.mint(source="w", kind="result", produced_by="research_toolkit.tk.step", data="x",
+                             args=args, inputs=[InputFile(object=obj, sha256="3" * 64, basis="object")] if read else [])
+        store.put_blob(canonical_args(args))
+        return receipt
+
+    a1 = mint({}, read=True)
+    a2 = mint({"x": {"$ref": f"{a1.handle}#/x"}})
+    a3 = mint({"x": {"$ref": f"{a2.handle}#/x"}})
+    origins = [mint({"n": i}, read=True) for i in range(2)]  # newer than the chain, origins themselves
+    top = mint({"a": {"$ref": f"{a3.handle}#/x"}, **{f"o{i}": {"$ref": f"{o.handle}#/x"} for i, o in enumerate(origins)}})
+    text = _run(execute_view_receipt(store, {"handle": top.handle})).text
+    lines = text.split("Full provenance, newest first (outputs ← tool ← inputs):\n", 1)[1].split("\n")
+    fold = next(line for line in lines if line.startswith("…"))
+    assert fold == f"… 2 earlier calls; view_receipt {a3.handle} continues the chain"
+    assert lines[-1] == f"{a1.handle}  ← step ← db:b/k@v1"
 
 
 def test_a_viewed_result_with_no_arguments_and_written_brackets(tmp_path):

@@ -858,35 +858,42 @@ def _provenance_view(store: Any, receipt: Any) -> str:
     calls_shown = max(1, compaction_config().provenance_lines)
     steps = provenance(store, receipt.handle)
     shown = {s.handle for s in steps if s.receipt is not None and s.receipt.kind == "result"}
-    entries: list[tuple[str, list[str], bool]] = []  # (first handle, lines, an origin)
+    entries: list[tuple[str, list[str], bool, list[str]]] = []  # (handle, lines, an origin, receipts it took)
+    made_by: dict[str, str] = {}  # a product or figure: its call's result, whose line names it
     for step in steps:
         if step.store_object is not None:
             continue  # named as an input of the step that read it
         if step.receipt is None:
-            entries.append((step.handle, [f"{step.handle}  ← (no receipt of this run holds it)"], True))
+            entries.append((step.handle, [f"{step.handle}  ← (no receipt of this run holds it)"], True, []))
             continue
         calls = [s for s in step.sources if s.kind == "call"]
         if calls and all(s.target in shown for s in calls):
+            made_by[step.handle] = calls[0].target
             continue  # a product or figure: produced on its call's line
         outputs = [step.handle] + [r.handle for r in step.made] + [
             f"{w.store}:{w.bucket}/{w.key}@{w.version_id}" for w in step.receipt.writes if not w.delete_marker]
         inputs = list(dict.fromkeys(taken(s) for s in step.sources if s.kind != "call")) or ["no recorded input"]
         head = f"{', '.join(outputs)}  ← {_tool_name(step.receipt.produced_by)} "
-        origin = not any(s.target for s in step.sources if s.kind != "object")  # took no earlier receipt
+        took = [s.target for s in step.sources if s.target and s.kind != "object"]
+        # An origin took no earlier receipt (a reference whose value was typed still names one).
+        origin = not took and not any(s.kind == "args" for s in step.sources)
         entries.append((step.handle, [f"{head}← {inputs[0]}"] + [" " * len(head) + f"← {item}"
-                                                                  for item in inputs[1:]], origin))
+                                                                  for item in inputs[1:]], origin, took))
     lines = [PROVENANCE_HEAD]
-    for _, block, _ in entries[:calls_shown]:
-        lines += block
+    for entry in entries[:calls_shown]:
+        lines += entry[1]
     older = entries[calls_shown:]
     if older:
         origins = [e for e in older if e[2]]
-        folded = len(older) - len(origins)
+        folded = {e[0] for e in older if not e[2]}
+        # Where the walk goes on: each folded call a shown call took (a product by its call).
+        frontier = list(dict.fromkeys(made_by.get(h, h) for e in entries[:calls_shown] for h in e[3]
+                                      if made_by.get(h, h) in folded)) or [next(e[0] for e in older if not e[2])] \
+            if folded else []
         if folded:
-            lines.append(f"… {folded:,} earlier calls; view_receipt {entries[calls_shown - 1][0]} "
-                         "continues the chain")
-        for _, block, _ in origins:
-            lines += block
+            lines.append(f"… {len(folded):,} earlier calls; view_receipt {', '.join(frontier)} continues the chain")
+        for entry in origins:
+            lines += entry[1]
     return "\n\n" + "\n".join(lines)
 
 async def execute_wait_for_reply(

@@ -12,8 +12,8 @@ or the human channel, handed to the harness through :func:`context_host`:
 * the **check** of the fork's answer (:func:`check_sections`): every handle a receipt of this run,
   an unknown one marked in place (a number typed outside a citation is text, value boxes 2026-11-28);
 * the seat's **moments** (:func:`seat_timeline`: each turn's pass and round, each call, result and
-  text shown, from the run ledger) and its **coding links** (:func:`seat_links`: each link's facts
-  and the lead's own summary, from the ledger's rows), both read up to a replay's bound;
+  text shown, from the run ledger) and its **coding links** (:func:`seat_links`: each link's facts,
+  from the ledger's rows), both read up to a replay's bound;
 * an **open link's record** (:func:`open_link_record`): a fork of that link's conversation only;
   a closed link is its code facts (user ruling 2026-12-02: no fork summarises it);
 * who sent a text (:func:`speaker`), the seat's exchange with the human and the folder of its report
@@ -162,8 +162,7 @@ class CompactionSections(BaseModel):
 
 
 class LinkSummary(BaseModel):
-    """The fork's record of one coding link: a closed link's (the lead's own fork) or where an open
-    link stands (a fork of that link's conversation)."""
+    """The fork's record of where an open coding link stands (a fork of that link's conversation)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -536,9 +535,8 @@ def seat_links(role: Any) -> list[dict[str, Any]]:
     """Every coding link of the lead's session, read from the ledger (up to a replay's bound): each
     one's number (recorded on its rows since B5c, else counted within its lead turn and marked
     inferred), its round, brief and tool, when it opened and closed, the CI pipeline's and the
-    co-lead's last results and each rejection, the commit, the submissions, and the summary the
-    lead's own fork wrote at its close (an older ledger's from the cut it recorded). ``[]`` for a
-    seat that runs no coding chain or has no ledger."""
+    co-lead's last results and each rejection, the commit and the submissions. ``[]`` for a seat
+    that runs no coding chain or has no ledger."""
     from auto_research.agents import history
 
     if getattr(role, "pipeline", None) is None:
