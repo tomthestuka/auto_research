@@ -65,7 +65,6 @@ from auto_research.models.types import (
 from auto_research.schemas import DocumentRef, FigureRef
 
 
-_DISCOVERY_ITEM_TYPES = frozenset({"tool_search_call", "tool_search_output"})
 """Tool-search items: the reason any of this exists. A tool discovered once stays callable only
 while these survive replay."""
 
@@ -219,7 +218,8 @@ def _as_input_item(item: Any) -> dict[str, Any]:
     ``async_``, ``tmp_probe_m1.md``). **Keep only what the input type declares**, which drops
     output-only bookkeeping (``created_by``). A null the API sent (a hosted call's ``call_id``)
     goes back as it came: "use `item.to_dict(mode="json")` … These preserve the returned fields
-    without adding unset defaults" (openai-python #3008, maintainer, 2026-09-10).
+    without adding unset defaults" (openai-python #3008, maintainer, 2026-09-10); a replay keeping
+    the null was accepted live (gpt-5.6-terra, 2026-12-02, ``logs/dev/c2-probe-20261202/null_call_id/``).
 
     Both run **once, here at capture**, so the stored item is fixed for the life of the
     conversation and replays as identical bytes on every turn. That is what protects the cached
@@ -231,10 +231,6 @@ def _as_input_item(item: Any) -> dict[str, Any]:
     allowed = _input_fields(str(raw.get("type") or ""))
     if allowed:
         raw = {key: value for key, value in raw.items() if key in allowed}
-    if raw.get("type") in _DISCOVERY_ITEM_TYPES and raw.get("call_id", "") is None:
-        # A hosted search's null `call_id` goes back absent, the form replayed live 27 times;
-        # whether the API takes the null itself is untried (main's ruling F3, 2026-12-02).
-        del raw["call_id"]
     return raw
 
 

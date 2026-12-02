@@ -185,9 +185,10 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   `ContextTooLarge` from the hook. **The record's cap** (user rulings 2026-12-01): the built
   record is measured in tokens (`_record_tokens`: its encoded message at the characters per token
   the unit's own latest request showed, `_chars_per_token`: the encoded messages before the latest
-  response reporting usage, plus the tools declared resident, over its prompt tokens less its
-  media's estimate; a response that ran a tool search, or reads outside `MEASURED_CHARS_PER_TOKEN`
-  (1.5–6), is passed over for the one before; none: the 3.5 estimate). Over
+  response reporting a size, plus the tools declared resident, over its size
+  (`ModelResponse.prompt_size()`, the adapter's one-pass reading, a tool search's included) less its
+  media's estimate; a response reading outside `MEASURED_CHARS_PER_TOKEN` (1.5–6) is passed over
+  for the one before; none: the 3.5 estimate). Over
   `compaction_record_cap_tokens` (40,000): the fork is asked once more for shorter sections (the
   feedback names the size, the cap and a target; an answer missing a section is not taken), then
   the index bound halves until the record fits or nothing foldable is left; still over raises
@@ -401,7 +402,8 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   `<label>.history.compaction (3, the same data and through)`. `apply_compaction(messages, part,
   note=)` replays both shapes: version 2, and a retired segment boundary's part (under
   `part["note"]`, else `note`).
-- The session dict a context hook reads holds `task_index`, `since`, `prompt_tokens`, `sent_len`
+- The session dict a context hook reads holds `task_index`, `since`, `prompt_tokens` (the last
+  response's `prompt_size()`, never its billed usage), `sent_len`
   (`open_session`; kept keys survive a resume, `sent_len` is reset), `last_call_at`, `key_label`,
   `compactions`, `refills` and `cache_pending`.
 - **Compaction record residuals** (accepted, B5c review 2026-11-20):
@@ -499,7 +501,7 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   `REFILL_CALLS` (3), `REFILLS_TO_STOP` (3). `Compaction.record_tokens`, `Compaction.chars_per_token`.
 - Replay and old shapes: `apply_compaction(messages, part, *, note=DEFAULT_SUMMARY_NOTE)`,
   `summary_message(summary, *, note=)`, `DEFAULT_SUMMARY_NOTE`, `KEEP_RECENT_TURNS` (4, old parts
-  only), `is_discovery_turn`, `has_server_compaction`; `record_context_edits`, `drop_thinking`,
+  only), `has_server_compaction`; `record_context_edits`, `drop_thinking`,
   `strip_thinking(messages)`, `THINKING_TYPES`; `RESTATED_MARK`, `RESTATED_END`, `restated(state)`,
   `without_restated(text)` (a holder's coding-span cut).
 - Media and images: `media_trigger(member, messages, kept=()) -> "media" | None`,
@@ -724,3 +726,6 @@ the body (fault routing and the cancel rule, compaction).
   provider's text both sides): a shorter fork answer (taken only when smaller), a halving bound, then `ContextTooLarge`;
   a turn-boundary overflow the opening turn's recorded failure (held by the unit); a shown text's status from the
   delivery's words only; a brief has no status.
+- 2026-12-02 — Row C2 (user ruling): compaction reads each response's size (`ModelResponse.prompt_size()`: Anthropic's
+  `message_start`, else the one-pass usage) in `ContextBookkeeping`, `_chars_per_token` and the driver's late-usage
+  check, never the billed usage; `is_discovery_turn` and its skip removed (no adapter's size sums passes).

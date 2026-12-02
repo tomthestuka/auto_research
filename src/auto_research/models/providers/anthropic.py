@@ -400,11 +400,12 @@ class AnthropicProvider:
                                         "format": dict(output_format(schema))}}
                      if schema is not None else {})
 
-            async def send() -> Any:
+            async def send() -> tuple[Any, int | None]:
                 seen: dict[str, Any] = {}
                 try:
-                    return await within_attempt(attempt_s, lambda: _stream(
+                    message = await within_attempt(attempt_s, lambda: _stream(
                         messages_api, {**request, **ctx_extra, **parse}, seen))
+                    return message, seen.get("prompt_tokens")
                 except Exception as exc:
                     # A stream that started bills what it reported, booked as a failed attempt.
                     if "usage" in seen:
@@ -413,7 +414,7 @@ class AnthropicProvider:
 
             dropped_from: int | None = None
             try:
-                response = await send()
+                response, prompt_tokens = await send()
             except Exception as exc:  # noqa: BLE001 — only the binding refusal is handled here
                 dropped_from = _thinking_binding_refusal(exc)
                 if dropped_from is None:
@@ -426,7 +427,7 @@ class AnthropicProvider:
                 # (platform.claude.com/docs/en/build-with-claude/preserved-thinking). Reported on
                 # `context_edits` so the role records it.
                 _strip_thinking(provider_messages, dropped_from)
-                response = await send()
+                response, prompt_tokens = await send()
         if schema is not None:
             try:
                 parsed = _parsed(response, schema)
@@ -460,6 +461,7 @@ class AnthropicProvider:
             parsed=parsed,
             tool_calls=tool_calls,
             usage=_anthropic_usage(usage),
+            prompt_tokens=prompt_tokens,
             stop=stop_from_anthropic(response),
             has_unresolved_server_tool=_has_unresolved_server_tool(provider_parts),
             context_edits=_context_edits(response) + (
@@ -476,7 +478,7 @@ async def _stream(messages_api: Any, request: dict[str, Any], seen: dict[str, An
 
     The SDK's own helper (``messages.stream``) builds the final ``Message``, "identical to what
     `client.messages.create()` returns" (platform.claude.com/docs/en/build-with-claude/streaming).
-    Three things are ours:
+    What is ours:
 
     - a stream that ends without ``message_stop`` is a dropped connection, never a short answer
       ("If the server closes the connection in mid-stream, the stream ends with no error. Check
@@ -487,7 +489,14 @@ async def _stream(messages_api: Any, request: dict[str, Any], seen: dict[str, An
       carries it, is kept on the final usage: the non-beta accumulator copies only the usage
       fields it types;
     - ``seen["usage"]`` holds the usage the stream has reported so far (the accumulator's own,
-      updated in place by each ``message_delta``), so a failed attempt is billed what it used.
+      updated in place by each ``message_delta``), so a failed attempt is billed what it used;
+    - ``seen["prompt_tokens"]`` is the request's size, ``message_start``'s usage (input + cache
+      read + cache write), read before any ``message_delta`` updates it in place: the final usage
+      sums every pass of a server-side tool loop and stays for billing only (measured, Sonnet 5 with
+      tool search, 2026-12-02: ``message_start`` 7,164 = ``count_tokens`` exactly, final 14,752;
+      ``logs/dev/c2-probe-20261202/``). "The token counts shown in the `usage` field of the
+      `message_delta` event are *cumulative*" (.../build-with-claude/streaming, "Event types";
+      its web search sample: 2,679 input at ``message_start``, 10,682 at ``message_delta``).
     """
     from anthropic import APIStatusError
 
@@ -498,7 +507,9 @@ async def _stream(messages_api: Any, request: dict[str, Any], seen: dict[str, An
             async for event in stream:
                 etype = getattr(event, "type", None)
                 if etype == "message_start":
-                    seen["usage"] = stream.current_message_snapshot.usage
+                    seen["usage"] = usage = stream.current_message_snapshot.usage
+                    seen["prompt_tokens"] = sum(int(_field(usage, key) or 0) for key in (
+                        "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
                 elif etype == "message_delta":
                     found = _field(getattr(event, "usage", None), "iterations")
                     if found is not None:

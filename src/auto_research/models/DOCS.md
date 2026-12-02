@@ -464,8 +464,13 @@ turns on one distinction:
   `call(messages=…)` accepts the union.
 - `ModelResponse(role="assistant", content: str = "", parsed: Any | None = None,
   tool_calls: list[ToolCall] = [], provider_parts: list[dict] = [],
-  usage: ModelUsage = ModelUsage(), context_edits: list[dict] = [], raw: Any = None)` — one
-  provider-authored assistant turn, used as both the return value and the replayed input turn.
+  usage: ModelUsage = ModelUsage(), prompt_tokens: int | None = None, context_edits: list[dict] = [],
+  raw: Any = None)` — one provider-authored assistant turn, used as both the return value and the
+  replayed input turn. `usage` is what the call is billed; `prompt_tokens` the request's size as the
+  vendor read it, set by an adapter whose usage is not that size (Anthropic: `message_start`'s input +
+  cache read + cache write, since the final usage sums every pass of a server-side tool loop);
+  `prompt_size()` is the size compaction reads (`prompt_tokens`, else the usage's prompt classes:
+  one pass on every other adapter, OpenAI's hosted tool search included, measured 2026-12-02).
   `parsed` carries native structured output; `tool_calls` native function calls;
   `provider_parts` every part we do not interpret (Anthropic/Google carry the **whole** array —
   see the replay rules below); `context_edits` the provider-native context-management edits
@@ -541,8 +546,7 @@ turns on one distinction:
   `to_dict(mode="json")`: API names, only the fields the response set, at every depth; no
   `async_`, no SDK-filled nulls; openai-python #3008, `tmp_probe_m1.md`), then kept to the keys the
   input type declares (drops output-only `created_by`); a null the API sent goes back as sent,
-  except a hosted tool search's null `call_id`, which goes back absent, the form replayed live 27
-  times (main's ruling F3, 2026-12-02; the post-merge live replay decides whether it is needed).
+  a hosted tool search's null `call_id` included (accepted live, 2026-12-02).
 - `providers._streaming` — the shared streaming mechanics. `StreamErrorEvent(message, *,
   status_code, type=None, code=None)`: a vendor's error event (or failed terminal event) inside a
   stream that opened with 200, `status_code` the status its type stands for in that vendor's
@@ -558,7 +562,9 @@ turns on one distinction:
   request, seen)` sends one request through the SDK's `messages.stream`
   and returns the accumulated message: no `message_stop` → `StreamInterrupted`; an `error` event →
   `StreamErrorEvent` with `_ERROR_STATUS[type]` (the errors page's type → status table);
-  `usage.iterations` on `message_delta` kept on the final usage (the non-beta accumulator drops it).
+  `usage.iterations` on `message_delta` kept on the final usage (the non-beta accumulator drops it);
+  `seen["prompt_tokens"]` the request's size from `message_start` (the adapter's
+  `ModelResponse.prompt_tokens`), `message_delta`'s cumulative usage billing only.
 - `providers._responses._stream_response(client, request)` — one Responses request with
   `stream=True`; returns the response its terminal event carries (`response.completed`,
   `response.incomplete` or `response.failed`, each keeping its status as the unstreamed call
@@ -760,3 +766,8 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   output counted so far, a call cancelled from outside books nothing, failed attempts count in `llm_calls`. Main's
   rulings (round 3): a backstop cut named as its limit and counted (never refunded, never a passing fault);
   `retry.retry_after_s` honoured as the cooldown, capped; a hosted tool search's null `call_id` replayed absent.
+- 2026-12-02 — Row R1 (ruling: the strip kept until a live replay shows it unneeded): `_as_input_item` replays a hosted
+  search's null `call_id` as sent, accepted live (gpt-5.6-terra, `logs/dev/c2-probe-20261202/null_call_id/`).
+- 2026-12-02 — Row C2 (user rulings 12-01/12-02): `ModelResponse.prompt_tokens` and `prompt_size()`; the Anthropic
+  adapter reads the request's size from `message_start` (live: 7,164 = `count_tokens`, final usage 14,752 under tool
+  search), the final usage billing only.

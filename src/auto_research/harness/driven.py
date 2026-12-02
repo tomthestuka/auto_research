@@ -544,9 +544,7 @@ class DrivenTurn(TurnRun):
         for hook in self.hooks:
             await hook.after_model(ctx, response)
         self._request_sent = ctx.session.get("sent_len")
-        usage = response.usage
-        if self._reported is not None and not (
-                usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens):
+        if self._reported is not None and not response.prompt_size():
             # A request whose usage comes later (``Usage``): the trigger reads the last prompt the
             # runtime reported and estimates what was added since it (row CX).
             ctx.session["prompt_tokens"], ctx.session["sent_len"] = self._reported
@@ -700,7 +698,8 @@ class DrivenTurn(TurnRun):
     async def _late_usage(self, usage: Any) -> None:
         """The usage of the latest request, reported after it: recorded (its ``model_turn`` line
         went out with none), and it is the prompt size the compaction trigger reads from then on,
-        with the conversation as it stood at that request."""
+        with the conversation as it stood at that request. Only Codex reports late; the size is the
+        usage's prompt classes as its runtime maps them (``openai_codex._usage``)."""
         tokens = usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens
         if self._request_sent is not None and tokens:
             self._reported = (tokens, self._request_sent)

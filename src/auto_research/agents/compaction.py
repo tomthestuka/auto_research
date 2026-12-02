@@ -42,7 +42,6 @@ from auto_research.harness.context import (  # noqa: F401 — re-exported under 
     RESTATED_END,
     RESTATED_MARK,
     has_server_compaction,
-    is_discovery_turn,
     restated,
     without_restated,
 )
@@ -942,7 +941,6 @@ __all__ = [
     "fork_instruction",
     "has_server_compaction",
     "human_exchange_text",
-    "is_discovery_turn",
     "open_link_record",
     "seat_links",
     "seat_timeline",
