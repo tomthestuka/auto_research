@@ -428,7 +428,7 @@ class ContextHost:
       fork of that link's conversation only (``None``: no fork); ``links()`` every coding link of
       the session, closed and open (``link``, ``round``, ``brief_id``, ``tool``, ``status``,
       ``opened``, ``closed``, ``commit_sha``, ``reason``, ``submissions_used``,
-      ``submission_cap``, ``gate``, ``review``, ``summary``, ``events``, ``inferred``); ``chain()`` the chain's state lines as the runtime holds them.
+      ``submission_cap``, ``gate``, ``review``, ``events``, ``inferred``); ``chain()`` the chain's state lines as the runtime holds them.
     * ``timeline()`` the seat's moments from its ledger (:class:`Timeline`; ``None``: untagged);
       ``exchange()`` its exchange with the human (``("to"|"from", text)``), so every human text
       is pinned; ``copies()`` the folder holding its reports' plain-text copies.
@@ -916,6 +916,45 @@ def _count_line(first: str, last: str, n: int) -> str:
     """The line older index lines fold into (user ruling 2026-12-02): their count and rounds."""
     rounds = first if first == last else f"{first}–{last}"
     return f"- {n:,} earlier calls ({rounds}): not listed; the ones that matter are named in your account above"
+
+
+#: How many texts shown and closed coding links the record lists one line each (user ruling
+#: 2026-12-02); older ones fold into one count line, as the index does.
+LINES_KEPT = 50
+_SHOWN_COUNT = re.compile(r"^- ([\d,]+) earlier texts you were shown \(([^)]*)\): not listed; ")
+_LINKS_COUNT = re.compile(r"^- ([\d,]+) earlier coding links: not listed; ")
+
+
+def _shown_count(n: int, rounds: Sequence[str]) -> str:
+    span = rounds[0] if rounds[0] == rounds[-1] else f"{rounds[0]}–{rounds[-1]}"
+    return (f"- {n:,} earlier texts you were shown ({span}): not listed; each one's words stay in its "
+            "file under shown/")
+
+
+def _links_count(n: int, rounds: Sequence[str]) -> str:
+    return f"- {n:,} earlier coding links: not listed; the ones that matter are named in your account above"
+
+
+def _fold_older(lines: Sequence[str], pattern: re.Pattern, count_line: Callable[[int, Sequence[str]], str],
+                keep: int = LINES_KEPT) -> list[str]:
+    """``lines`` (one entry each) with every entry older than the newest ``keep`` folded into one count
+    line at the top, merged with a carried one (``pattern`` reads it: its count, and its rounds)."""
+    count, rounds, items = 0, [], []
+    for line in lines:
+        if not line.strip():
+            continue
+        m = pattern.match(line)
+        if m:
+            count += int(m.group(1).replace(",", ""))
+            if m.lastindex and m.lastindex >= 2:
+                rounds += m.group(2).split("–")
+        else:
+            items.append(line)
+    folded = items[:max(0, len(items) - keep)]
+    if not folded and not count:
+        return items
+    rounds += [_round_of(line) for line in folded]
+    return [count_line(count + len(folded), rounds or ["~r?"])] + items[len(folded):]
 
 
 def _round_of(line: str) -> str:
@@ -1944,23 +1983,14 @@ def _said(line: str) -> str:
     return " ".join(words.split())
 
 
-def _link_block(host: ContextHost, link: Mapping[str, Any], open_summary: str | None) -> tuple[str, str]:
-    """One coding link's record: its facts by code (outcome, commit, submissions, the CI pipeline's
-    last result and failing checks, the co-lead's verdict and issues) and the summary — the lead's
-    own fork for a closed link, a fork of the link's conversation for an open one."""
+def _link_block(link: Mapping[str, Any], open_summary: str | None) -> tuple[str, str]:
+    """An open coding link's record: its facts by code (submissions, the CI pipeline's last result
+    and failing checks, the co-lead's verdict and issues) and where it stands, a fork of the link's
+    conversation (a closed link is one line, :func:`_link_line`)."""
     n, round_ = link.get("link"), link.get("round") or "r?"
-    status = link.get("status") or "open"
-    outcome = (f"committed {str(link.get('commit_sha') or '')[:10]}" if status == "committed"
-               else "open" if status == "open" else "ended uncommitted")
     heading = (f"---- L{n} · {round_} · {link.get('tool') or '?'} (brief {link.get('brief_id') or '?'})"
-               f" · {outcome} ----")
-    lines = []
-    span = tag(_link_moment(link, "opened"), link=True) + " opened"
-    if link.get("closed") is not None:
-        span += f"; {tag(_link_moment(link, 'closed'), link=True)} closed"
-    lines.append(f"- {span}")
-    if status not in ("committed", "open") and link.get("reason"):
-        lines.append(f"- why it ended: {_indent(str(link['reason']))}")
+               " · open ----")
+    lines = [f"- {tag(_link_moment(link, 'opened'), link=True)} opened"]
     gate = link.get("gate") or {}
     if gate:
         failing = [str(c) for c in gate.get("failing_checks") or ()]
@@ -1975,12 +2005,9 @@ def _link_block(host: ContextHost, link: Mapping[str, Any], open_summary: str | 
     if link.get("submissions_used") is not None:
         cap = link.get("submission_cap")
         lines.append(f"- submissions used: {link['submissions_used']}" + (f" of {cap}" if cap else ""))
-    summary = open_summary if status == "open" else link.get("summary")
-    if summary:
-        who = ("where it stands (a fork of this link's conversation)" if status == "open"
-               else "your summary of the link")
-        lines.append(f"- {who}: {_indent(str(summary).strip())}")
-    elif status == "open":
+    if open_summary:
+        lines.append(f"- where it stands (a fork of this link's conversation): {_indent(str(open_summary).strip())}")
+    else:
         lines.append("- where it stands: the link is still open; its conversation so far is in "
                      "the ledger")
     if link.get("inferred"):
@@ -2152,8 +2179,8 @@ def _render(
     # word when no fork summarised them.
     carried_shown = (carried.get(H_SHOWN) or {}).get(None)
     old_items = [_Entry(None, item) for item in _items(_block_text(carried.get(H_OTHER)))]
-    shown = _join(carried_shown, *_new_lines(carried_shown, [
-        _shown_line(host, e) for e in [*old_items, *g.others]]))
+    shown = "\n".join(_fold_older(_join(carried_shown, *_new_lines(carried_shown, [
+        _shown_line(host, e) for e in [*old_items, *g.others]])).split("\n"), _SHOWN_COUNT, _shown_count))
     briefings = "" if forked else _join((carried.get(H_SHOWN) or {}).get(S_BRIEFINGS),
                                          *["- " + _indent(prose(t).strip()) for t in g.briefings])
     blocks.append((H_SHOWN, [(None, shown), (S_BRIEFINGS, briefings)], "by code, one line each"))
@@ -2163,10 +2190,9 @@ def _render(
     link_blocks: list[tuple[str | None, str]] = []
     rendered, closed = set(), []
     for link in g.links:
-        heading, body = _link_block(host, link, open_links.get(int(link.get("link") or 0)))
-        rendered.add(heading.split(" · ", 2)[0] + " · " + str(link.get("round") or "r?"))
+        rendered.add(f"---- L{link.get('link')} · {link.get('round') or 'r?'}")
         if (link.get("status") or "open") == "open":
-            link_blocks.append((heading, body))
+            link_blocks.append(_link_block(link, open_links.get(int(link.get("link") or 0))))
         else:
             closed.append(_link_line(link))
     carried_closed = (carried.get(H_LINKS) or {}).get(None)
@@ -2186,7 +2212,7 @@ def _render(
             key = re.match(r"- \[L\S+ coding of \S+", line)
             by_link.pop(key.group(0) if key else line, None)
             by_link[key.group(0) if key else line] = line
-    link_blocks.insert(0, (None, "\n".join(by_link.values())))
+    link_blocks.insert(0, (None, "\n".join(_fold_older(list(by_link.values()), _LINKS_COUNT, _links_count))))
     chain = host.chain()
     if chain:
         link_blocks.append((S_CHAIN, chain))

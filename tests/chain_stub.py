@@ -68,7 +68,6 @@ def stub_chain_driver(
     *,
     status: str = "committed",
     sha: str = "0123456789ab",
-    narrative: str | None = "The coder built it and the reviewer agreed.",
 ) -> list:
     """Replace the driver's session builder; return the specs it was asked to author.
 
@@ -88,27 +87,8 @@ def stub_chain_driver(
         return StubSession(spec, status=status, sha=sha)
 
     monkeypatch.setattr(_ChainDriver, "_build_session", _fake_build)
-    # The link now closes through the real `_close_current`, whose record is the lead's own fork.
-    # There is no span worth recording behind a stubbed session, so the narrative is canned by
-    # default rather than spending a model call on nothing. Pass ``narrative=None`` to exercise
-    # the real fork.
-    if narrative is not None:
-        stub_link_narrative(monkeypatch, narrative)
+    # The link closes through the real `_close_current`: its outcome is code's facts alone.
     return driven
-
-
-def stub_link_narrative(monkeypatch, text: str = "It built the thing and the reviewer agreed.") -> None:
-    """Answer the lead's link-record fork without a model call.
-
-    Patched at the driver's own narrative method (``_ChainDriver._narrative_for``), so a test that
-    wants the real fork simply does not call this.
-    """
-    from auto_research.agents.roles import _ChainDriver
-
-    async def _fake_narrative(self, span, group=None):
-        return text
-
-    monkeypatch.setattr(_ChainDriver, "_narrative_for", _fake_narrative)
 
 
 def holder_source(roots: Any = (), *, authoring: bool = True, author_budget: int = 3,

@@ -25,8 +25,7 @@ from tests.invariants.drivers import (
 
 pytestmark = pytest.mark.slow
 
-_SCRIPTS = dict(coder=[coder_edit()], colead=review_script(True),
-                compactor=["The coder added the tool and its test."])
+_SCRIPTS = dict(coder=[coder_edit()], colead=review_script(True))
 
 
 def _commits(turn) -> list[str | None]:

@@ -72,18 +72,6 @@ Then fill each section. A section with nothing to say holds the single word `Non
 - **Never invent a result, a value, a handle, a tag, a file, a verdict or a reason that the
   conversation does not show.** Where it is silent, the section says so or holds `None`.
 
-## When the runtime asks for a coding link's record
-
-When the last line of this message asks for the record of a coding link that just closed, fill
-`analysis` with your pass over that coding session, and `summary` with one paragraph addressed to
-yourself: the approach the coder took, in a scientist's terms; each objection the CI pipeline and the
-independent reviewer raised, and whether it was addressed; what changed between submissions, so a
-repeated objection shows as repeated; what remains unresolved or untested; and the choices the coder
-made that your brief left open, with its reasons. The runtime attaches the outcome, the commit, the
-submissions used and the credits left beside your paragraph, so the paragraph covers the session
-itself. A link that produced no mergeable tool is a correct outcome; name its failure modes plainly
-and what would have to differ. The same rules hold: every value a citation, and nothing invented.
-
 ## When the runtime asks where an open coding link stands
 
 When the last line asks where an open coding link stands, the conversation above is that link's

@@ -657,8 +657,7 @@ def test_a_lead_cycle_from_its_record_keeps_its_spent_credits_and_closed_links(c
             lead.pipeline.open_turn = kept
             worker = await run.turn("worker", run.file_script("worker", tool_request=NEW_TOOL))
             turn = await run.turn("lead", [brief_step(), submit_step(), *run.file_script("lead")],
-                                  handed=[worker], coder=[coder_edit()], colead=review_script(True),
-                                  compactor=["The coder added the tool and its test."])
+                                  handed=[worker], coder=[coder_edit()], colead=review_script(True))
             assert turn.filed, turn.error
             live = chains[-1].outcome
             left = lead.pipeline.queue.left()
@@ -680,8 +679,7 @@ def test_a_lead_cycle_from_its_record_keeps_its_spent_credits_and_closed_links(c
                 authoring = run_dir(run.run_id) / "authoring"
                 _base_ref_path(authoring, opened["data"]["toolkit"], link_name(opened["data"]["group"])).write_text(
                     base, encoding="utf-8")
-                run._load_aux(coder=[coder_edit()], colead=review_script(True),
-                              compactor=["The coder wrote the tool again and it landed."])
+                run._load_aux(coder=[coder_edit()], colead=review_script(True))
             briefs_before = len(run.coder.briefs)
             cut = _cut(run, tmp_path, index)
             _onto(lead, run, cut)

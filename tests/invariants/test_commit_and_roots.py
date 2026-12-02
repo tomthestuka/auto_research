@@ -133,7 +133,6 @@ def test_a_tree_changed_between_the_gate_and_the_review_is_not_committed(tmp_pat
             lead = await run.turn(
                 "lead", [brief_step(), submit_step(), submit_step(), *run.file_script("lead")],
                 handed=[worker], coder=[coder_edit(passing=True)], colead=colead,
-                compactor=["The coder added the tool and its test."],
             )
             return run, lead, head
 

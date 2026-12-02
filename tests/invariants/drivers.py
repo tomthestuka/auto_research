@@ -451,8 +451,8 @@ class ScriptedProvider:
     async def call(self, messages, config, *, schema=None, tools=None, tool_choice="auto",
                    images=(), documents=(), cache_prefix=False) -> ModelResponse:
         if self.link_records is not None and getattr(schema, "__name__", "") == "LinkSummary":
-            # The lead's fork for a closed link's record: answered by the compactor script, its
-            # text item read as the record's summary.
+            # The holder's fork for an open link's record at a compaction (a closed link has none
+            # since 2026-12-02): answered by the compactor script, its text item read as the summary.
             answer = await self.link_records.call(messages, config, schema=schema, tools=tools,
                                                   tool_choice=tool_choice, cache_prefix=cache_prefix)
             return ModelResponse(stop="end_turn", parsed={"analysis": "", "summary": answer.content})
@@ -1112,8 +1112,8 @@ class Run:
         #: run's ``models.yaml``), the holder's link-record fork, and the author process.
         self.aux = {"colead": ScriptedProvider(), "compactor": ScriptedProvider()} if pipeline else {}
         if pipeline:
-            # B5b: a closed link's record is the holder's own fork (its model, structured output);
-            # the ``compactor=`` script answers it.
+            # B5b: an open link's record at a compaction is the holder's own fork (its model,
+            # structured output); the ``compactor=`` script answers it.
             self.models[self.holder].link_records = self.aux["compactor"]
         self.coder = _CoderScript() if pipeline else None
         self.router: Any = None
@@ -2423,7 +2423,6 @@ async def run_chain(tmp_path: Path, *, passing: bool = True, approved: bool | No
         scripts = dict(
             coder=[coder_edit(passing=passing)],
             colead=colead if colead is not None else (review_script(bool(approved)) if passing else []),
-            compactor=["The coder added the tool and its test."],
         )
         if run.holder == "lead":
             worker = await run.turn("worker", run.file_script("worker", tool_request=NEW_TOOL))

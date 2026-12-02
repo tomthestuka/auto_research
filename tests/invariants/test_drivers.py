@@ -399,8 +399,7 @@ def test_a_failed_coder_script_stops_the_coder_at_once_and_fails_the_turn(tmp_pa
     async def go():
         async with open_run(tmp_path, pipeline=True) as run:
             worker = await run.turn("worker", run.file_script("worker", tool_request=NEW_TOOL))
-            await run.turn("lead", [brief_step(), submit_step(), STOP, STOP], handed=[worker], coder=[],
-                           compactor=["The coder stopped."])
+            await run.turn("lead", [brief_step(), submit_step(), STOP, STOP], handed=[worker], coder=[])
 
     with pytest.raises(ScriptError, match="past the end of the coder's script"):
         asyncio.run(asyncio.wait_for(go(), timeout=180))

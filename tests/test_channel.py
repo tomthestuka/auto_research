@@ -502,6 +502,32 @@ def test_a_provenance_names_an_argument_passed_on_and_orders_by_the_store(tmp_pa
                      f"{first.handle}  ← fit ← no recorded input"]
 
 
+def test_a_long_provenance_shows_the_newest_thirty_calls_then_where_it_continues_and_the_origin(tmp_path):
+    """User ruling 2026-12-02: past 30 calls the older ones fold into one line naming the receipt whose
+    own view continues the chain, then the origins (calls that took no earlier receipt)."""
+    from auto_research.agents.react import PROVENANCE_CALLS
+    from auto_research.provenance.calls import canonical_args
+    from auto_research.schemas.artifacts import InputFile, StoreObject
+
+    store = ReceiptStore(tmp_path / "receipts")
+    obj = StoreObject(store="db", bucket="b", key="k", version_id="v1", size=1, sha256="3" * 64)
+    chain = []
+    for i in range(PROVENANCE_CALLS + 5):
+        args = {"x": {"$ref": f"{chain[-1].handle}#/x"}} if chain else {"src": {"store": "db", "bucket": "b", "key": "k"}}
+        receipt = store.mint(source="w", kind="result", produced_by="research_toolkit.tk.step", data=f"x = {i}",
+                             args=args, inputs=[] if chain else [InputFile(object=obj, sha256="3" * 64, basis="object")])
+        store.put_blob(canonical_args(args))
+        chain.append(receipt)
+    text = _run(execute_view_receipt(store, {"handle": chain[-1].handle})).text
+    lines = text.split("Full provenance, newest first (outputs ← tool ← inputs):\n", 1)[1].split("\n")
+    assert len(lines) == PROVENANCE_CALLS + 2
+    assert lines[0] == f"{chain[-1].handle}  ← step ← {chain[-2].handle}#/x"
+    oldest_shown = chain[-PROVENANCE_CALLS].handle
+    assert lines[PROVENANCE_CALLS - 1].startswith(f"{oldest_shown}  ← step")
+    assert lines[PROVENANCE_CALLS] == f"… 4 earlier calls; view_receipt {oldest_shown} continues the chain"
+    assert lines[-1] == f"{chain[0].handle}  ← step ← db:b/k@v1"
+
+
 def test_a_viewed_result_with_no_arguments_and_written_brackets(tmp_path):
     """A call given no argument says so, a receipt minted before arguments were stored says that, and
     a written ⟦ ⟧ in an argument prints as a bracket."""

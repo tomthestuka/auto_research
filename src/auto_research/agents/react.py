@@ -829,15 +829,20 @@ def _arguments_view(store: Any, receipt: Any) -> str:
 
 #: The heading of a toolkit result's provenance in ``view_receipt``.
 PROVENANCE_HEAD = "Full provenance, newest first (outputs ← tool ← inputs):"
+#: How many calls a provenance shows before it folds the older ones (user ruling 2026-12-02): the
+#: rest are counted, the oldest shown call names where the walk continues, and the origins follow.
+PROVENANCE_CALLS = 30
 
 
 def _provenance_view(store: Any, receipt: Any) -> str:
     """A toolkit result's full provenance, newest first (user rulings 2026-12-02;
     ``provenance.boxes.provenance``, over the edges the lineage check walks), read as a lineage: one
-    line per call, ``<what it produced>  ← <tool> ← <its first input>``, each further input on its own
-    line under the first input's arrow; references as written (``h#/pointer``), files as ``name
-    (handle)`` or ``name (no receipt)``, store objects as ``store:bucket/key@version``; the oldest line
-    is where the data came from. Empty for any other receipt."""
+    entry per call, ``<what it produced>  ← <tool> ← <its first input>``, each further input on its
+    own line under the first input's arrow; references as written (``h#/pointer``), files as ``name
+    (handle)`` or ``name (no receipt)``, store objects as ``store:bucket/key@version``. Past
+    :data:`PROVENANCE_CALLS` calls the older ones fold into one line naming the receipt whose own
+    view continues the chain, then the origins (calls that took no earlier receipt). Empty for any
+    other receipt."""
     from auto_research.provenance.boxes import provenance
     from auto_research.toolkit_contract import is_toolkit_producer
 
@@ -854,12 +859,12 @@ def _provenance_view(store: Any, receipt: Any) -> str:
 
     steps = provenance(store, receipt.handle)
     shown = {s.handle for s in steps if s.receipt is not None and s.receipt.kind == "result"}
-    lines = [PROVENANCE_HEAD]
+    entries: list[tuple[str, list[str], bool]] = []  # (first handle, lines, an origin)
     for step in steps:
         if step.store_object is not None:
             continue  # named as an input of the step that read it
         if step.receipt is None:
-            lines.append(f"{step.handle}  ← (no receipt of this run holds it)")
+            entries.append((step.handle, [f"{step.handle}  ← (no receipt of this run holds it)"], True))
             continue
         calls = [s for s in step.sources if s.kind == "call"]
         if calls and all(s.target in shown for s in calls):
@@ -868,8 +873,21 @@ def _provenance_view(store: Any, receipt: Any) -> str:
             f"{w.store}:{w.bucket}/{w.key}@{w.version_id}" for w in step.receipt.writes if not w.delete_marker]
         inputs = list(dict.fromkeys(taken(s) for s in step.sources if s.kind != "call")) or ["no recorded input"]
         head = f"{', '.join(outputs)}  ← {_tool_name(step.receipt.produced_by)} "
-        lines.append(f"{head}← {inputs[0]}")
-        lines += [" " * len(head) + f"← {item}" for item in inputs[1:]]
+        origin = not any(s.target for s in step.sources if s.kind != "object")  # took no earlier receipt
+        entries.append((step.handle, [f"{head}← {inputs[0]}"] + [" " * len(head) + f"← {item}"
+                                                                  for item in inputs[1:]], origin))
+    lines = [PROVENANCE_HEAD]
+    for _, block, _ in entries[:PROVENANCE_CALLS]:
+        lines += block
+    older = entries[PROVENANCE_CALLS:]
+    if older:
+        origins = [e for e in older if e[2]]
+        folded = len(older) - len(origins)
+        if folded:
+            lines.append(f"… {folded:,} earlier calls; view_receipt {entries[PROVENANCE_CALLS - 1][0]} "
+                         "continues the chain")
+        for _, block, _ in origins:
+            lines += block
     return "\n\n" + "\n".join(lines)
 
 async def execute_wait_for_reply(

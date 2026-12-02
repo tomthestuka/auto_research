@@ -352,3 +352,32 @@ def test_a_closed_link_is_one_line_and_one_digest_per_paper(monkeypatch):
     assert "a long summary" not in text
     assert blocks[context.H_DIGESTS][None].split("\n") == [
         "- lib:p2: kept as it was", "- lib:p3: kept too", "- lib:p1: the new digest"]
+
+
+def test_texts_shown_and_closed_links_past_fifty_fold_into_a_count_line(monkeypatch):
+    """User ruling 2026-12-02: the record lists the newest 50 texts shown and the newest 50 closed coding
+    links one line each; older ones fold into one count line (merged with a carried one)."""
+    _config(monkeypatch)
+    keep = context.LINES_KEPT
+    reports = [ModelMessage(role="user", content=f"[Report from c{i}] c{i} (analyst) filed its report on your "
+                            f"brief (brief/1), status succeeded:\n{{}}") for i in range(keep + 3)]
+    links = [{"link": i, "round": "r1", "tool": f"t{i}", "status": "committed", "commit_sha": "0" * 10}
+             for i in range(1, keep + 3)]
+    host = dataclasses.replace(_host(), links=lambda: links)
+    text = _compact(host, [*_seed(), *reports, *_calls(1)], use_fork=False).text
+    blocks = context.parse_compaction(text)
+    shown = blocks[context.H_SHOWN][None].split("\n")
+    assert shown[0] == ("- 3 earlier texts you were shown (~r?): not listed; each one's words stay in its "
+                        "file under shown/") and len(shown) == keep + 1
+    assert "report from c3:" in shown[1] and "report from c52:" in shown[-1]
+    closed = blocks[context.H_LINKS][None].split("\n")
+    assert closed[0] == ("- 2 earlier coding links: not listed; the ones that matter are named in your "
+                         "account above") and len(closed) == keep + 1 and "[L3 coding of t3 " in closed[1]
+    # Carried, with two more texts: one count line, the counts merged.
+    more = [ModelMessage(role="user", content=f"[Report from d{i}] d{i} (analyst) filed its report on your "
+                         f"brief (brief/1), status failed:\n{{}}") for i in range(2)]
+    again = _compact(host, [*_seed(), ModelMessage(role="user", content=text), *more, *_calls(1)],
+                     use_fork=False).text
+    shown = context.parse_compaction(again)[context.H_SHOWN][None].split("\n")
+    assert shown[0].startswith("- 5 earlier texts you were shown (~r?): not listed;") and len(shown) == keep + 1
+    assert "report from d1: status failed;" in shown[-1]

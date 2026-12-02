@@ -200,7 +200,6 @@ SITES: dict[str, str] = {
     "agents/react.py::author_chain_tool_def::key:strict": "BUILD: author_chain in each holder's requests",
     "agents/compaction.py::fork_call::kw:schema": "BUILD: the fork's record (CompactionSections, its default)",
     "agents/compaction.py::open_link_record::kw:schema": "BUILD: LinkSummary, a holder's link record",
-    "agents/compaction.py::link_narrative::kw:schema": "BUILD: LinkSummary, a holder's link record",
     "agents/react.py::SandboxToolProvider.tool_entry::kw:schema":
         "no provider schema: a toolkit tool's argument schema for our input validator",
     "models/types.py::ModelHandle.call::kw:schema": "passes on its caller's schema (the sites above)",

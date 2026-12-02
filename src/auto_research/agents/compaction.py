@@ -15,7 +15,7 @@ or the human channel, handed to the harness through :func:`context_host`:
   text shown, from the run ledger) and its **coding links** (:func:`seat_links`: each link's facts
   and the lead's own summary, from the ledger's rows), both read up to a replay's bound;
 * an **open link's record** (:func:`open_link_record`): a fork of that link's conversation only;
-  a closed link's (:func:`link_narrative`): the lead's own fork at the link's close;
+  a closed link is its code facts (user ruling 2026-12-02: no fork summarises it);
 * who sent a text (:func:`speaker`), the seat's exchange with the human and the folder of its report
   copies (:func:`report_copies_folder`);
 * a tool output's receipt (:func:`receipt_label`), a paper's, and whether a receipt grounds a number;
@@ -171,9 +171,6 @@ class LinkSummary(BaseModel):
     summary: str = Field(description="One paragraph on the link, addressed to yourself.")
 
 
-#: How a closed link's record is asked for (the lead's own fork, at the link's close).
-CLOSED_LINK_ASK = ("Write the record of the coding link that just closed (the link section of these "
-                   "instructions).")
 #: How an open link's record is asked for (a fork of that link's conversation, at a compaction).
 OPEN_LINK_ASK = ("Write where the coding link above stands now (the open link section of these "
                  "instructions).")
@@ -531,7 +528,7 @@ def seat_timeline(role: Any) -> context.Timeline | None:
 
 #: The ledger rows a coding link's record is rebuilt from.
 _LINK_EVENTS = ("coder.session_start", "gate.result", "review.result", "commit",
-                "analyst.tool.link_record", "analyst.tool.authored", "analyst.tool.compacted",
+                "analyst.tool.link_record", "analyst.tool.authored",
                 "turn_start")
 
 
@@ -618,7 +615,7 @@ def seat_links(role: Any) -> list[dict[str, Any]]:
             link = find(data)
             if link is not None:
                 link.update({k: data.get(k) for k in ("status", "reason", "commit_sha",
-                                                     "submissions_used", "submission_cap", "summary")
+                                                     "submissions_used", "submission_cap")
                              if data.get(k) is not None})
                 for key in ("gate", "review"):
                     value = data.get(key)
@@ -633,16 +630,6 @@ def seat_links(role: Any) -> list[dict[str, Any]]:
                 current["commit_sha"] = current.get("commit_sha") or result.get("commit_sha")
                 current["closed"] = current.get("closed") or at
             current = None
-        elif event == "analyst.tool.compacted" and row.get("actor") == actor:
-            outcome = without_restated(str(data.get("outcome") or ""))
-            for link in links:
-                if link.get("summary") or link["round"] != label:
-                    continue
-                head = f"You dispatched {link.get('tool')}."
-                if head in outcome:
-                    piece = outcome.split(head, 1)[1].split("You dispatched ", 1)[0]
-                    link["summary"] = " ".join((head + piece).split())
-                    link["inferred"] = True
     return links
 
 
@@ -888,23 +875,6 @@ def context_host(role: Any, provider: Any = None) -> context.ContextHost:
     )
 
 
-async def link_narrative(lead: Any, messages: Sequence[Any], definitions: Sequence[Any]) -> str:
-    """The lead's own record of a closed coding link: its fork over ``messages`` (every call of the
-    last turn answered), its citation problems marked in place (never discarded); "" only when no
-    summary came back (asked twice)."""
-    feedback = None
-    for _ in range(2):
-        response = await fork_call(lead, messages, definitions, feedback, schema=LinkSummary,
-                                   ask=CLOSED_LINK_ASK)
-        parsed = getattr(response, "parsed", None) or {}
-        summary = str(parsed.get("summary") or "").strip() if isinstance(parsed, Mapping) else ""
-        if summary:
-            marked, _notes = mark_text(lead, summary)
-            return " ".join(marked.split())
-        feedback = "No summary came back. Write the summary field of the schema."
-    return ""
-
-
 # ── the turn boundary ────────────────────────────────────────────────────────────────────────
 
 
@@ -975,7 +945,6 @@ __all__ = [
     "has_server_compaction",
     "human_exchange_text",
     "is_discovery_turn",
-    "link_narrative",
     "open_link_record",
     "seat_links",
     "seat_timeline",

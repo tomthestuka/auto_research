@@ -271,12 +271,11 @@ def test_a_resumed_turn_continues_its_kept_turn_in_the_ledger(tmp_path, media):
 
 def _lead_turn(tmp_path, monkeypatch, script, links=1):
     """Drive the real lead loop and chain driver over a scripted model (batches of calls)."""
-    from tests.chain_stub import StubSession, stub_link_narrative
+    from tests.chain_stub import StubSession
     from tests.test_lead_forms import GOOD_LINK
     from auto_research.agents.roles import _ChainDriver
     from auto_research.schemas import AuthoringDecision, ToolSpec
 
-    stub_link_narrative(monkeypatch)
 
     async def _build(self, spec):
         return StubSession(spec, status="committed", sha="0123456789ab")

@@ -262,8 +262,10 @@ the result rests on, `<what it produced: its result, then its figures and produc
 first input>`, each further input on its own line under the first input's arrow; references as
 written, files as `name (handle)` or `name (no receipt)`, store objects as `store:bucket/key@version`;
 a product or figure a later call read is named on its own call's line; newest first by the store's
-minting order, the oldest line the origin); a paged view shows the arguments and the provenance on its
-first window only. The human's text is a nudge (never a
+minting order, the oldest line the origin; past `PROVENANCE_CALLS` (30) calls the older ones fold into
+`… N earlier calls; view_receipt <the oldest handle shown> continues the chain`, then the origins, the
+calls that took no earlier receipt); a paged view shows the arguments and the provenance on its first
+window only. The human's text is a nudge (never a
 receipt); the files the human sends are the sender's receipts (`hitl.attachments`). The channel's
 hook (`guard.channel.ChannelGuard`, by tool name) also holds `turn_end` while a seat this one resumed is still in its turn, and in a resumed turn
 declares exactly the finished turn's tool set, refuses the tools that would re-file
@@ -440,7 +442,7 @@ compaction is off (`models/DOCS.md`). It compacts ALL rounds, the latest include
 Milestones, ONE time-ordered conversation thread with the human and the team, the coding links
 (closed: code facts from the ledger's rows (`seat_links`: `coder.session_start`, `gate.result`,
 `review.result`, `commit`, `analyst.tool.link_record`; an older ledger's from `analyst.tool.authored`
-and the cut's outcome, marked inferred) with the holder's own summary; open: `open_link_record`, a fork
+and the cut's outcome, marked inferred), one line each; open: `open_link_record`, a fork
 of that link's conversation only), where the work stands and how the work got here (the fork's),
 the index of calls tagged `[r t @time]` (one line each, bounded, harness/DOCS.md), the paper digests,
 and the resume line naming the report
@@ -480,10 +482,8 @@ next complete tool round `_ChainDriver.apply_cut` keeps the conversation up to t
 word for word, rewrites its answer to the outcome — every link closed this turn, one record each,
 oldest first (B5b: a later cut no longer overwrites an earlier link's record), plus what the closing
 call answered, then what code restates — and removes the link from the end; `close()` applies the
-last one after the loop. A link's narrative is the holder's own fork (`_narrative_for` →
-`compaction.link_narrative`, `LinkSummary`: its live conversation with the closing call answered by
-a placeholder, the tools its last call declared, checked like a compaction's); the facts beside it
-are code's (`_outcome_for`). **What code restates (C4):** the seat's exchange with the human word for word
+last one after the loop. The outcome is code's facts alone (`_outcome_for`; user ruling 2026-12-02:
+no fork summarises a closed link). **What code restates (C4):** the seat's exchange with the human word for word
 (`AgentRole.human_exchange`: every text it sent the human and every human text it was shown,
 recorded at the inbox drain and by the channel's `message` to the human (the seat hands it
 `_note_human`), started from the ledger's `channel.message`/`channel.reply` events by
@@ -851,8 +851,7 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   citation is text, left as written and unnoted), `mark_text(role, text)`, `chain_block(role)`, `peer_text(message)`,
   `speaker(message) -> (sender, words) | None`, `seat_timeline(role) -> harness.context.Timeline |
   None`, `seat_links(role) -> list[dict]`, `open_link_record(role, messages, definitions, link) ->
-  str | None`, `report_copies_folder(role) -> str | None`, `link_narrative(lead, messages,
-  definitions)`, `context_host(role, provider=None) -> harness.context.ContextHost` (ledger lines
+  str | None`, `report_copies_folder(role) -> str | None`, `context_host(role, provider=None) -> harness.context.ContextHost` (ledger lines
   through `_record`, member, `context_window_for`, output limit from
   `max_tokens`/`max_output_tokens`, `history.encode_message`, history parts with figure handles, the
   fork and its check, the open link's fork, `links`, `chain` (the driver's state lines and the
@@ -869,8 +868,8 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   `history.PASS_EVENTS`, `history.ROUND_EVENTS`; `loop_hooks.turn_place(role, action,
   history_base)`; `AgentRole.human_exchange`, `_note_human`, `_note_inbox`, `_pin_state` (a
   holder's adds `compaction.chain_block`), `_history_turn_start(..., place=None)`.
-  `_ChainDriver.apply_cut(messages)` (stacks `link_records`), `_ChainDriver._narrative_for(span)`,
-  `_ChainDriver._record_link(spec, result, session, narrative)` (the `analyst.tool.link_record` row),
+  `_ChainDriver.apply_cut(messages)` (stacks `link_records`),
+  `_ChainDriver._record_link(group, result)` (the `analyst.tool.link_record` row, facts only),
   `_ChainDriver.pending_cut`; `_compact_coding_span(messages, mark, summary)`.
 - **The loop is the harness's** (Phase 3 step 1, A2). `AgentRole._react_loop` keeps its signature and
   runs `harness.loop.run_loop` (`harness/DOCS.md`) over `guard.report.compose(tools, free=,
@@ -1122,3 +1121,9 @@ Rulings in force (detail in the body where it states current behaviour):
 - 2026-12-02 — Row C1 (user rulings 2026-12-02): the provenance reads as a lineage, left arrows only
   (`PROVENANCE_HEAD`); arguments show a reference as written. Review C1-2: `opened_receipt` names nothing
   for a failed view.
+- 2026-12-02 — User ruling 2026-12-02: the closed-link summary fork is gone (`compaction.link_narrative`,
+  `CLOSED_LINK_ASK`, `_ChainDriver._narrative_for` removed); a closed link's outcome and its
+  `analyst.tool.link_record` row hold code facts only; the open link's fork (`open_link_record`) stays.
+- 2026-12-02 — User ruling 2026-12-02 (main's (4)): the provenance shows the newest 30 calls, a line naming the
+  receipt whose view continues the chain, then the origins (`PROVENANCE_CALLS`); `seat_links` reads no
+  `summary` and no `analyst.tool.compacted` row (a closed link is code facts).

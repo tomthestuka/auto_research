@@ -144,7 +144,6 @@ def test_a_resumed_lead_turn_cannot_change_a_filed_report_or_a_brief(tmp_path):
             lead = await run.turn(
                 "lead", [brief_step(), submit_step(), *run.file_script("lead")],
                 coder=[coder_edit()], colead=review_script(True),
-                compactor=["The coder added the tool and its test."],
             )
             assert lead.filed, [(r.name, r.text) for r in lead.tool_results]
             resumed = await run.resume("lead", [_edit_brief(_BRIEFED, _BRIEF_EDITED), _edit(CLAIM, _EDITED),
@@ -192,7 +191,6 @@ def test_turn_end_records_a_brief_no_link_closed_as_filed(tmp_path):
                  _noting(seen, "before_end", briefs, run.file_script("lead")[0]),
                  *run.file_script("lead")[1:]],
                 coder=[coder_edit()], colead=review_script(True),
-                compactor=["The coder added the tool and its test."],
             )
             return lead, briefs()
 

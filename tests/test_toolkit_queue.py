@@ -368,7 +368,6 @@ def test_a_chain_of_two_independent_links_runs_two_groups_that_land_in_order(tmp
                  (d.submit_step()[0], {"coder": "analyst_lead/c1_0.2"}),
                  *run.file_script("lead")],
                 coder=[coder, coder], colead=[*d.review_script(True), *d.review_script(True)],
-                compactor=["The coder added the first tool.", "The coder added the second tool."],
             )
             return lead, run.toolkit_root, run.spawner.run, run.ledger_events(), len(run.colead_calls())
 

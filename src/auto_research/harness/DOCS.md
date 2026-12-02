@@ -120,13 +120,17 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   runtime's delivery words only (`filed its report …, status <s>:`; "ended without a report", "ended
   without an answer" and "out of turns" read `status failed (…)`), the receipts it names, and the file
   holding its words, written by `ContextHost.keep_shown`; an older record's
-  word-for-word `H_OTHER` items folded the same way), earlier briefings word for word under
+  word-for-word `H_OTHER` items folded the same way; past the newest `LINES_KEPT` (50) the older
+  lines fold into one count line, `- N earlier texts you were shown (r1–r3): not listed; each one's
+  words stay in its file under shown/`, `_fold_older`), earlier briefings word for word under
   `S_BRIEFINGS` only when no fork summarised them; B7′
   **coding links** — everything with the coding pipeline folds here (the chain's calls, texts to
   the coder, waits while a link is open: `link_tools`, `_is_link_call`): a closed link is one line
   (`_link_line`, user ruling 2026-12-02: `[L3 coding of <tool> finished: committed <sha>; CI passed;
   co-lead approved]`, an uncommitted one its status and its reason in a few words, "no reason
-  recorded" when none was; one line per link, the newest replacing a carried one; a closed link an older record
+  recorded" when none was; one line per link, the newest replacing a carried one; past the newest 50
+  the older ones fold into `- N earlier coding links: not listed; …` (`_fold_older`); no fork
+  summarises a closed link (user ruling 2026-12-02); a closed link an older record
   wrote as a block shortened the same way, `_carried_link_line`); an OPEN link is its facts and a
   fork of that link's conversation only (`ContextHost.link_fork`), replaced by the closed line
   when it closes; then the chain's state lines (`chain()`); B9 **where the work stands** (the
@@ -732,3 +736,6 @@ the body (fault routing and the cancel rule, compaction).
 - 2026-12-02 — Review C1-2 fixes: a shown text's status from the delivery's words only (a failed delivery
   says so); a closed link keyed by its number (the newest line wins), "no reason recorded" when none was; the
   needed mark on the first line naming a receipt; a failed `view_receipt` names nothing.
+- 2026-12-02 — User rulings 2026-12-02 (main's (8), (12)): the texts shown and the closed coding links past the
+  newest 50 fold into one count line each (`LINES_KEPT`, `_fold_older`); `_link_block` is the open link's
+  only (a closed link is one line, no fork writes its summary).

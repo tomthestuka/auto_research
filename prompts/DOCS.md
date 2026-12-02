@@ -265,3 +265,5 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-12-02 — `session_compactor.md` (row C1 rounds 2-3): the texts shown and closed coding links are one line
   each in the record, older calls counted not listed; the sections carry what each report, answer and link
   found and delivered.
+- 2026-12-02 — `session_compactor.md`: the closed coding link's section removed (no fork summarises a closed
+  link, user ruling 2026-12-02); the open link's section stays.

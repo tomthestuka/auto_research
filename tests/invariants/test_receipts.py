@@ -502,8 +502,7 @@ def test_a_tool_request_and_the_tool_brief_it_leads_to_ground_nothing_in_the_lea
                 d.brief_step(), d.submit_step(),
                 _write(run, "lead", lambda sent: f"The brief is {{{{{toolspec(sent)}}}}}."), _end("lead"),
                 _write(run, "lead", d.CLAIM), _end("lead"),
-            ], handed=[worker], coder=[d.coder_edit()], colead=d.review_script(approved=True),
-                compactor=["The coder added the tool and its test."])
+            ], handed=[worker], coder=[d.coder_edit()], colead=d.review_script(approved=True))
             return run, worker, lead
 
     run, worker, lead = asyncio.run(go())

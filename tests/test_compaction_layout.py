@@ -111,7 +111,7 @@ def test_every_coding_row_names_its_link_and_the_record_restates_each_closed_lin
                and r["data"]["tool"] in ("author_chain", "submit_for_review")]
     assert driving == [("author_chain", 1, "spec1"), ("submit_for_review", 1, "spec1"),
                        ("submit_for_review", 2, "spec2")]
-    # Each closed link's record, by code beside the lead's own summary.
+    # Each closed link's record, by code (user ruling 2026-12-02: no fork summarises it).
     records = [r["data"] for r in rows if r["event"] == "analyst.tool.link_record"]
     assert [(d["link"], d["status"], d["gate"]["passed"]) for d in records] == [
         (1, "committed", True), (2, "committed", True)]
@@ -119,7 +119,7 @@ def test_every_coding_row_names_its_link_and_the_record_restates_each_closed_lin
     links = compaction.seat_links(lead)
     assert [(k["link"], k["status"], k["inferred"]) for k in links] == [
         (1, "committed", False), (2, "committed", False)]
-    assert all(k["summary"] == "It built the thing and the reviewer agreed." for k in links)
+    assert not any("summary" in d for d in records), "a closed link's record is code facts only"
 
     host = compaction.context_host(lead)
     result = asyncio.run(context.compact(host, list(model.last_messages)[:-1], task_index=None,
