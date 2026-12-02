@@ -375,6 +375,23 @@ class ModelResponse(BaseModel):
     "no server tools", which is the honest answer for a turn no adapter captured."""
 
     usage: ModelUsage = Field(default_factory=ModelUsage)
+    """What the call is billed (every pass of a server-side tool loop included); never its size,
+    which :meth:`prompt_size` reads."""
+    prompt_tokens: int | None = Field(default=None, ge=0)
+    """The size in tokens of the request this turn answers, as the vendor read it, set by an
+    adapter whose usage is not that size: Anthropic's ``message_start`` usage (input + cache read +
+    cache write), since its final usage sums every pass of a server-side tool loop (Sonnet 5 with
+    tool search, 2026-12-02: ``message_start`` 7,164 = ``count_tokens``, final usage 14,752).
+    ``None``: the usage is one pass, and is the size."""
+
+    def prompt_size(self) -> int:
+        """The request's size in tokens, what compaction reads: :attr:`prompt_tokens` when the
+        adapter set it, else the usage's prompt classes."""
+        if self.prompt_tokens is not None:
+            return self.prompt_tokens
+        usage = self.usage
+        return usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens
+
     context_edits: list[dict[str, Any]] = Field(default_factory=list)
     """Provider-native context-management edits applied to THIS call (Anthropic context
     editing ``applied_edits``: each a plain dict with e.g. ``cleared_tool_uses`` /

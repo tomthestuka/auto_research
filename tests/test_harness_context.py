@@ -276,6 +276,25 @@ def test_a_cut_resets_the_size_the_trigger_reads(monkeypatch):
     assert unit.named("unit.act.compaction") == [], "the trigger read the conversation the cut left"
 
 
+def test_the_trigger_reads_the_adapters_size_never_the_billed_usage(monkeypatch):
+    """C2 (user ruling 2026-12-02): a tool search's billed usage sums its passes; the size the
+    forced trigger reads is the one the adapter set (Anthropic's ``message_start``)."""
+    _on(monkeypatch)
+
+    def script(size: int) -> list[ModelResponse]:
+        return [*(ModelResponse(stop="tool_use", tool_calls=[ToolCall(id=f"f{i}", name="fit", arguments={"i": i})],
+                                usage=ModelUsage(input_tokens=4, cache_read_tokens=90_000),
+                                prompt_tokens=size) for i in range(2)),
+                ModelResponse(stop="tool_use", tool_calls=[ToolCall(id="end", name="finish")])]
+
+    small = _Unit()
+    _run(small, script(2_000), hooks=[context.ContextBookkeeping(small.host), context.ContextCompaction(small.host)])
+    assert small.named("unit.act.compaction") == [], "the summed usage (90,004) is past the line"
+    large = _Unit()
+    _run(large, script(95_000), hooks=[context.ContextBookkeeping(large.host), context.ContextCompaction(large.host)])
+    assert large.named("unit.act.compaction")[0]["trigger"] == "forced"
+
+
 def test_a_fork_that_raises_leaves_a_code_only_compaction(monkeypatch):
     _on(monkeypatch)
     unit = _Unit(fork=_Fork(RuntimeError("fork down")))

@@ -137,6 +137,34 @@ def test_anthropic_iterations_on_message_delta_are_kept_on_the_final_usage(monke
             for step in kept] == [3, 9]
 
 
+def test_anthropic_size_is_message_starts_usage_and_the_final_usage_is_billed(monkeypatch):
+    """A server-side tool loop (tool search) makes ``message_delta``'s cumulative usage sum every
+    pass: the request's size is ``message_start``'s (input + cache read + cache write), the final
+    usage billing only. The numbers are the live probe's (Sonnet 5, 2026-12-02)."""
+    message = anthropic_message([{"type": "text", "text": "ok"}], usage={
+        "input_tokens": 4, "output_tokens": 203, "cache_read_input_tokens": 12_804,
+        "cache_creation_input_tokens": 1_944})
+    events = anthropic_events(message)
+    events[0][1]["message"]["usage"] = {"input_tokens": 2, "output_tokens": 8,
+                                        "cache_read_input_tokens": 5_642,
+                                        "cache_creation_input_tokens": 1_520}
+    patch_anthropic(monkeypatch, events)
+    response = _anthropic()
+    assert response.prompt_tokens == response.prompt_size() == 7_164
+    assert (response.usage.input_tokens, response.usage.cache_read_tokens,
+            response.usage.cache_write_tokens, response.usage.output_tokens) == (4, 12_804, 1_944, 203)
+
+
+def test_a_responses_size_is_its_one_pass_usage(monkeypatch):
+    """No Responses adapter sets ``prompt_tokens``: the size is the usage's prompt classes, which sum
+    back to the total ``input_tokens`` (one pass, measured with hosted tool search, 2026-12-02)."""
+    patch_openai(monkeypatch, responses_response(_RESPONSE["output"], usage={
+        "input_tokens": 5_584, "output_tokens": 163,
+        "input_tokens_details": {"cached_tokens": 5_244}}))
+    response = _openai()
+    assert response.prompt_tokens is None and response.prompt_size() == 5_584
+
+
 # ── an error inside the stream ───────────────────────────────────────────────────────────────
 
 

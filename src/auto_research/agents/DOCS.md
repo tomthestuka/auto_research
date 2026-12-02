@@ -841,7 +841,7 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
 - `agents/compaction.py` (B6/B13/B14; the roles' side since B5; class-based B5b; layout B5c):
   re-exports `harness.context`'s `KEEP_RECENT_TURNS`, `MEDIA_IMAGES_FRACTION`,
   `MEDIA_BYTES_FRACTION`, `RESTATED_MARK`/`RESTATED_END`/`restated`/`without_restated`,
-  `is_discovery_turn`, `has_server_compaction`; its own: `CompactionSections` (the fork's schema:
+  `has_server_compaction`; its own: `CompactionSections` (the fork's schema:
   `analysis` (discarded), `done`, `open_items`, `current_work`, `next_steps`, `trajectory`,
   `needed: list[str]`, `paper_digests: list[PaperDigest]`; asserted equal to the harness's section
   names), `PaperDigest(handle, digest)`, `LinkSummary(analysis, summary)` (an open link's),
@@ -1125,3 +1125,4 @@ Rulings in force (detail in the body where it states current behaviour):
   the facts' only; every role's `tools_sha256` moved (a resumed SDK session restarts from the ledger). User rulings
   2026-12-01 and 2026-12-02 (C1 rounds 1–3). Residual (deferred by the user): the provenance lists every origin after
   its fold line, unbounded (200 origin inputs gave 403 lines).
+- 2026-12-02 — Row C2: `compaction` no longer re-exports `is_discovery_turn` (removed from `harness.context`: no adapter's size sums passes).

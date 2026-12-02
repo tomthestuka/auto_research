@@ -99,8 +99,6 @@ def without_restated(text: str) -> str:
 
 #: Assistant turns the retired segment boundary kept (read only by old ledgers' parts).
 KEEP_RECENT_TURNS = 4
-#: Provider part types that record a tool-search discovery (OpenAI items; Anthropic blocks).
-_DISCOVERY_TYPES = frozenset({"tool_search_call", "tool_search_output", "tool_search_tool_result"})
 #: A segment boundary's media trigger (R3): this share of the provider's image-block limit ...
 MEDIA_IMAGES_FRACTION = 0.8
 #: ... or this share of its request-size limit (media bytes, base64).
@@ -111,19 +109,6 @@ DEFAULT_SUMMARY_NOTE = (
     "[The middle of this turn, condensed by the runtime's summariser. It is a guide to what "
     "happened and where.]"
 )
-
-
-def is_discovery_turn(message: Any) -> bool:
-    """Does this assistant turn carry a tool-search discovery?"""
-    if not isinstance(message, ModelResponse):
-        return False
-    for part in message.provider_parts:
-        kind = part.get("type") if isinstance(part, dict) else None
-        if kind in _DISCOVERY_TYPES:
-            return True
-        if kind == "server_tool_use" and str(part.get("name", "")).startswith("tool_search"):
-            return True
-    return False
 
 
 def has_server_compaction(response: Any) -> bool:
@@ -1213,8 +1198,8 @@ def _chars_per_token(host: ContextHost, messages: Sequence[Any],
     before the latest response whose usage is a measurement (:func:`_read_text`: what the provider
     reads, never the ledger's form, whose provider parts repeat an assistant turn), with the tools
     declared resident (a deferred tool is not in the prompt), over that response's prompt tokens
-    less its media's estimate. A
-    response that ran a tool search (its usage sums several passes) or reads outside
+    less its media's estimate. The size is the adapter's reading (:meth:`ModelResponse.prompt_size`:
+    one pass, a tool search's included). A response that reads outside
     :data:`MEASURED_CHARS_PER_TOKEN` is passed over for the one before it; ``None`` without any."""
     chars, media = [0], [0.0]  # before each message: its text's characters, its media's tokens
     for m in messages:
@@ -1225,9 +1210,8 @@ def _chars_per_token(host: ContextHost, messages: Sequence[Any],
     low, high = MEASURED_CHARS_PER_TOKEN
     for i in range(len(messages) - 1, -1, -1):
         response = messages[i]
-        usage = getattr(response, "usage", None) if isinstance(response, ModelResponse) else None
-        prompt = (usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens) if usage else 0
-        if not prompt or is_discovery_turn(response) or prompt - media[i] <= 0:
+        prompt = response.prompt_size() if isinstance(response, ModelResponse) else 0
+        if not prompt or prompt - media[i] <= 0:
             continue
         ratio = (chars[i] + tools) / (prompt - media[i])
         if low <= ratio <= high:
@@ -2585,11 +2569,7 @@ class ContextBookkeeping(Hook):
             await drop_thinking(self.host, ctx.action, ctx.turn_id, ctx.messages)
         session = _opened(ctx)
         session["sent_len"] = len(ctx.messages)
-        usage = getattr(response, "usage", None)
-        session["prompt_tokens"] = (
-            (usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens)
-            if usage is not None else 0
-        )
+        session["prompt_tokens"] = response.prompt_size()  # the adapter's reading, never summed passes
         session["since"] = session.get("since", 0) + 1
         session["last_call_at"] = time.time()
         member = self.host.member()
@@ -2687,7 +2667,6 @@ __all__ = [
     "image_tokens",
     "index_entry",
     "is_compaction_message",
-    "is_discovery_turn",
     "keep_newest",
     "mark_tags",
     "media_trigger",
