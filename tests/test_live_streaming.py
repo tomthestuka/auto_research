@@ -7,8 +7,11 @@ each chunk of bytes as it arrives. Each cell asserts:
 - events arrive while the model thinks: the longest gap between chunks stays under the silence
   limit (``model_silence_timeout_s``), so a long-thinking answer never reads as a dead connection;
 - the assembled ``ModelResponse`` has the shape the non-streamed call had: the same request body,
-  sent once more without ``stream`` (a plain HTTP post), parsed by the SDK's own types, carries
-  the same provider-part types and keys, and both answers are non-empty.
+  sent once more without ``stream`` (a plain HTTP post, answered 200), parsed by the SDK's own
+  types, carries the same keys on every provider-part type both answers hold (adaptive thinking
+  may think in one and not the other), and the streamed answer is non-empty.
+
+A long-reasoning cell measures the longest silence on the wire while a model reasons at length.
 
 The Anthropic tool-search cell also records the raw ``usage`` JSON of its call (``message_start``
 and ``message_delta``) and whether ``usage.iterations`` is present (row C2's question).
@@ -196,6 +199,43 @@ def test_live_a_thinking_call_streams(monkeypatch, provider_name, model, paramet
     streamed, unstreamed = dict(record["streamed_shape"]), dict(record["unstreamed_shape"])
     common = set(streamed) & set(unstreamed)
     assert {t: streamed[t] for t in common} == {t: unstreamed[t] for t in common}, record
+
+
+LONG_PROMPT = ("Compute the sum of the decimal digits of 3**400 by hand, no tools: carry out the "
+               "full multiplication, verify it twice, then reply with the number alone.")
+
+
+@pytest.mark.parametrize("provider_name,model,parameters", [
+    ("openai", "gpt-5.6-terra", {"reasoning": {"effort": "high"}}),
+    ("anthropic", "claude-sonnet-5", {"thinking": {"type": "adaptive"}}),
+], ids=["openai:gpt-5.6-terra", "anthropic:claude-sonnet-5"])
+def test_live_a_long_reasoning_call_keeps_its_stream_alive(monkeypatch, provider_name, model,
+                                                           parameters):
+    """A call that reasons for a long time: the longest silence on the wire stays under the
+    silence limit (does the vendor send anything while it reasons?). One attempt only, so a
+    silence past the limit is reported, never retried."""
+    from auto_research.env import ProviderRetryPolicy, model_call_timeouts
+    from auto_research.models.types import ModelMessage
+
+    monkeypatch.setattr("auto_research.models.retry.provider_retry_policy",
+                        lambda: ProviderRetryPolicy(max_retries=0, base_cooldown_s=1.0,
+                                                    max_cooldown_s=1.0))
+    log: list[dict[str, Any]] = []
+    _patch_clients(monkeypatch, log)
+    error = None
+    try:
+        response = asyncio.run(_handle(provider_name, model, parameters).call(
+            [ModelMessage(role="user", content=LONG_PROMPT)]))
+    except Exception as exc:  # noqa: BLE001 — the timing is the record either way
+        response, error = None, f"{type(exc).__name__}: {exc}"[:500]
+    entry = log[-1]
+    record = {"provider": provider_name, "model": model, "timing": _gaps(entry),
+              "event_types": sorted({str(e.get("type")) for e in _sse_events(entry)}),
+              "error": error, "content": response.content if response else None,
+              "usage": response.usage.model_dump() if response else None}
+    _record(f"long_{provider_name}_{model}", record)
+    assert error is None, record
+    assert record["timing"]["max_gap_s"] < model_call_timeouts().silence_s, record
 
 
 def test_live_anthropic_tool_search_usage(monkeypatch):

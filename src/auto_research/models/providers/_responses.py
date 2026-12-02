@@ -308,19 +308,20 @@ _NO_TOOL_SEARCH = ToolSearchConfig(enabled=False, anthropic_tool="", openai_tool
 """Stand-in for a vendor that runs no server-side tool-search tool. Every tool is then declared
 resident, which is what ``defer_loading`` costs when nobody can resolve a deferred reference."""
 
-#: The HTTP status a failed response's error code stands for, so a failure reported inside a
-#: stream that opened with 200 (a ``response.failed`` event or an ``error`` event) is classified as
-#: the same error before the stream would be. The codes are the dialect's own (`ResponseError.code`
-#: in the official SDK, generated from OpenAI's API spec); the statuses are OpenAI's error-code
-#: guide's: 429 "Rate limit reached for requests", 500 "The server had an error while processing
-#: your request" (developers.openai.com/api/docs/guides/error-codes). Every other code (a refused
-#: prompt or image, a policy block) has no transient status and ends the call.
+#: The HTTP status an ``error`` event's code stands for, so an error reported inside a stream that
+#: opened with 200 is classified as the same error before the stream would be. The codes are the
+#: dialect's own (`ResponseError.code` in the official SDK, generated from OpenAI's API spec); the
+#: statuses are OpenAI's error-code guide's: 429 "Rate limit reached for requests", 500 "The server
+#: had an error while processing your request" (developers.openai.com/api/docs/guides/error-codes).
+#: Every other code (a refused prompt or image, a policy block) has no transient status and ends
+#: the call.
 _STREAM_ERROR_STATUS = {"rate_limit_exceeded": 429, "server_error": 500}
 
 #: The events that end a response; each carries the whole response, as the non-streamed call
-#: returns it (`ResponseCompletedEvent` / `ResponseIncompleteEvent`: "Properties of the
-#: completed response").
-_TERMINAL_EVENTS = frozenset({"response.completed", "response.incomplete"})
+#: returned it (`ResponseCompletedEvent` / `ResponseIncompleteEvent` / `ResponseFailedEvent`). A
+#: failed response is returned like the others: its ``status`` reads as a ``transient`` stop
+#: (`stop_from_openai_responses`), which its callers already handle.
+_TERMINAL_EVENTS = frozenset({"response.completed", "response.incomplete", "response.failed"})
 
 
 @dataclass(frozen=True)
@@ -813,39 +814,51 @@ class ResponsesProvider:
 async def _stream_response(client: Any, request: dict[str, Any]) -> Any:
     """Send ``request`` as a stream and return the response its terminal event carries.
 
-    The dialect's stream ends with an event holding the whole response, ``response.completed`` or
-    ``response.incomplete`` (an output cap or a content filter: returned, as the non-streamed call
-    returned it, so the caller reports its status), or fails with ``response.failed`` or an
-    ``error`` event, raised as :class:`StreamErrorEvent` with the code's status
-    (``_STREAM_ERROR_STATUS``). A stream that ends with none of them is a dropped connection
+    The dialect's stream ends with an event holding the whole response, ``response.completed``,
+    ``response.incomplete`` (an output cap or a content filter) or ``response.failed``, each
+    returned as the non-streamed call returned it, so the caller reads its status. An ``error``
+    event is raised as :class:`StreamErrorEvent` with its code's status (``_STREAM_ERROR_STATUS``),
+    in either shape: the event itself, or the SDK's ``APIError`` for an event whose data nests an
+    ``error`` object. A stream that ends with none of them is a dropped connection
     (:class:`StreamInterrupted`). Reading stops at the terminal event, so a vendor that keeps the
     connection open after it costs nothing. A terminal response that arrives without its
     ``output`` is given the items its ``response.output_item.done`` events delivered (the SDK's own
     accumulator does the same: "Recover finalized items").
     """
+    from openai import APIConnectionError, APIError, APIStatusError
+
     done: dict[int, Any] = {}
     final: Any = None
     async with await client.responses.create(**request, stream=True) as stream:
-        async for event in stream:
-            etype = getattr(event, "type", None)
-            if etype == "response.output_item.done":
-                done[int(getattr(event, "output_index", len(done)))] = event.item
-            elif etype in _TERMINAL_EVENTS:
-                final = event.response
-                break
-            elif etype in ("response.failed", "error"):
-                error = getattr(getattr(event, "response", None), "error", None) or event
-                code = getattr(error, "code", None)
-                message = getattr(error, "message", None) or "the response failed"
-                raise StreamErrorEvent(
-                    f"{etype}: {code}: {message}",
-                    status_code=_STREAM_ERROR_STATUS.get(code or ""), code=code,
-                )
+        try:
+            async for event in stream:
+                etype = getattr(event, "type", None)
+                if etype == "response.output_item.done":
+                    done[int(getattr(event, "output_index", len(done)))] = event.item
+                elif etype in _TERMINAL_EVENTS:
+                    final = event.response
+                    break
+                elif etype == "error":
+                    raise _stream_error(getattr(event, "code", None), getattr(event, "message", None))
+        except (APIStatusError, APIConnectionError):
+            raise
+        except APIError as exc:
+            # An `error` event whose data nests an `error` object: the SDK raises it itself, with
+            # the stream's 200 nowhere on it, before this loop reads the event.
+            body = exc.body if isinstance(exc.body, dict) else {}
+            raise _stream_error(getattr(exc, "code", None) or body.get("code"),
+                                body.get("message") or str(exc)) from exc
     if final is None:
         raise StreamInterrupted("the Responses stream closed before its terminal event")
     if not getattr(final, "output", None) and done:
         final.output = [done[index] for index in sorted(done)]
     return final
+
+
+def _stream_error(code: Any, message: Any) -> StreamErrorEvent:
+    code = code if isinstance(code, str) else None
+    return StreamErrorEvent(f"error: {code}: {message or 'the response failed'}",
+                            status_code=_STREAM_ERROR_STATUS.get(code or ""), code=code)
 
 
 def _document_items(document: DocumentRef, plan: MediaPlan | None) -> list[dict]:

@@ -168,27 +168,34 @@ def test_an_anthropic_rate_limit_event_is_key_scoped(monkeypatch):
     assert is_key_scoped_provider_error(caught.value, "anthropic")
 
 
-@pytest.mark.parametrize("event,code,status,transient", [
-    ("response.failed", "server_error", 500, True),
-    ("error", "rate_limit_exceeded", 429, True),
-    ("response.failed", "invalid_prompt", None, False),
+@pytest.mark.parametrize("nested", [False, True], ids=["flat", "nested"])
+@pytest.mark.parametrize("code,status,transient", [
+    ("server_error", 500, True), ("rate_limit_exceeded", 429, True), ("invalid_prompt", None, False),
 ])
-def test_a_responses_failure_inside_the_stream_carries_its_codes_status(
-        monkeypatch, event, code, status, transient):
-    events = responses_events(_RESPONSE)[:1]
-    if event == "error":
-        events.append(("error", {"type": "error", "sequence_number": 1, "code": code,
-                                 "message": "nope", "param": None}))
-    else:
-        failed = {**_RESPONSE, "status": "failed", "output": [],
-                  "error": {"code": code, "message": "nope"}}
-        events.append(("response.failed", {"type": "response.failed", "sequence_number": 1,
-                                           "response": failed}))
-    patch_openai(monkeypatch, events)
+def test_a_responses_error_event_carries_its_codes_status(monkeypatch, nested, code, status, transient):
+    """An ``error`` event inside the stream, flat or with its data nesting an ``error`` object
+    (which the SDK raises as a bare ``APIError`` before the adapter reads it): both carry the
+    status its code stands for."""
+    error = ({"type": "error", "sequence_number": 1, "error": {"code": code, "message": "nope"}}
+             if nested else
+             {"type": "error", "sequence_number": 1, "code": code, "message": "nope", "param": None})
+    patch_openai(monkeypatch, [*responses_events(_RESPONSE)[:1], ("error", error)])
     with pytest.raises(StreamErrorEvent) as caught:
         _openai()
     assert caught.value.status_code == status and caught.value.code == code
     assert is_transient_provider_error(caught.value, "openai") is transient
+
+
+def test_a_failed_response_is_returned_as_the_unstreamed_call_returned_it(monkeypatch):
+    """``response.failed`` holds the whole response: returned, its status read as a ``transient``
+    stop by its callers, whatever code the vendor put on it (Alibaba's throttle among them)."""
+    failed = {**_RESPONSE, "status": "failed", "output": [], "error": {
+        "code": "ServiceUnavailable", "message": "<503> Too many requests, throttled"}}
+    events = responses_events(_RESPONSE)[:1]
+    events.append(("response.failed", {"type": "response.failed", "sequence_number": 1,
+                                       "response": failed}))
+    patch_openai(monkeypatch, events)
+    assert _openai().stop == "transient"
 
 
 # ── time limits ──────────────────────────────────────────────────────────────────────────────

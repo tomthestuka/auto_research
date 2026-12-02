@@ -544,11 +544,15 @@ turns on one distinction:
   `StreamErrorEvent` with `_ERROR_STATUS[type]` (the errors page's type → status table);
   `usage.iterations` on `message_delta` kept on the final usage (the non-beta accumulator drops it).
 - `providers._responses._stream_response(client, request)` — one Responses request with
-  `stream=True`; returns the response its terminal event carries (`response.completed` or
-  `response.incomplete`, which keeps its status), the items of `response.output_item.done` when
-  that response has no `output`; `response.failed` / `error` → `StreamErrorEvent` with
-  `_STREAM_ERROR_STATUS[code]` (`rate_limit_exceeded` 429, `server_error` 500); no terminal event
-  → `StreamInterrupted`. Reading stops at the terminal event.
+  `stream=True`; returns the response its terminal event carries (`response.completed`,
+  `response.incomplete` or `response.failed`, each keeping its status as the unstreamed call
+  returned it: a failed one reads as a `transient` stop), the items of `response.output_item.done`
+  when that response has no `output`; an `error` event (flat, or nesting an `error` object, which
+  the SDK raises as a bare `APIError`) → `StreamErrorEvent` with `_STREAM_ERROR_STATUS[code]`
+  (`rate_limit_exceeded` 429, `server_error` 500); no terminal event → `StreamInterrupted`.
+  Reading stops at the terminal event. Measured live 2026-12-01 (row M1): OpenAI sends bytes at
+  most 5 s apart through 94 s of reasoning, Anthropic at most 30 s apart (its `ping`s) through
+  163 s, Qwen streams its reasoning text; all far under the 120 s silence limit.
 - `providers.output_limit(config) -> int | None` — the output cap the member's adapter sends:
   `MAX_TOKENS` for Anthropic, `None` elsewhere (compaction's output reserve then takes its 20k
   default).
