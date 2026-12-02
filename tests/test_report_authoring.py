@@ -25,6 +25,7 @@ from auto_research.agents.react import (
 )
 from auto_research.sandbox.workspace import round_report_path
 from auto_research.schemas import AnalystReport, FigureCitation, FigureRef
+from tests.doubles import DefinitionsOnlyRegistry as _StubRegistry
 
 
 def _fig(name: str, caption: str, produced_by: str = "xspec_utils.lib.plot.plot_x") -> FigureRef:
@@ -173,10 +174,6 @@ def test_write_report_files_a_tool_request_brief_beside_the_report(tmp_path):
 
 # ── provider wiring ────────────────────────────────────────────────────────────
 
-
-class _StubRegistry:
-    def tool_definitions(self):
-        return []
 
 
 def test_sandbox_provider_exposes_report_tools_only_with_workspace(tmp_path):

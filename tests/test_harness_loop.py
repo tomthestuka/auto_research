@@ -30,6 +30,7 @@ from auto_research.models.types import (
     ToolCall,
     ToolResultMessage,
 )
+from tests.doubles import RecordingLoopHost as _Host
 
 END = "finish"
 
@@ -63,28 +64,6 @@ def _calls(*calls) -> ModelResponse:
         ToolCall(id=f"c{i}-{name}", name=name, arguments=dict(args)) for i, (name, args) in enumerate(calls)
     ])
 
-
-class _Host:
-    label = "tester"
-    agent = "tester_0"
-
-    def __init__(self):
-        self.events: list[tuple[str, int, dict]] = []
-
-    async def record(self, kind, *, level, summary, data=None):
-        self.events.append((kind, level, dict(data or {})))
-
-    def part(self, kind, **extra):
-        return {"history": {"part": kind, **{k: v for k, v in extra.items() if k not in ("figures", "documents")}}}
-
-    async def model_turn(self, response, iteration, *, in_history, definitions):
-        self.events.append(("model_turn", 9, {"in_history": in_history, "tools": [d["name"] for d in definitions]}))
-
-    def kinds(self):
-        return [k for k, _, _ in self.events]
-
-    def named(self, kind):
-        return [d for k, _, d in self.events if k == kind]
 
 
 def _tool(name, run=None, *, properties=None, **flags) -> Tool:

@@ -63,6 +63,10 @@ _NEVER_ENFORCED = frozenset({"minLength", "maxLength", "minimum", "maximum", "mu
                             "maxProperties"})
 
 
+#: Wired vendors out of the live grid, each with its reason (a dropped vendor is named, never just absent).
+DROPPED_FROM_LIVE_GRID = {"google": "dropped 2026-12-01: its adapter is stale against Google's current API"}
+
+
 def _providers_named_in(path: Path) -> set[str]:
     """Vendor names a live test parametrizes over, read from its source.
 
@@ -97,7 +101,7 @@ def test_every_wired_chat_vendor_appears_in_the_live_schema_matrix():
     member, and in neither live matrix. Whether a vendor's cells *pass* is the live half's
     business — a documented limitation is a legitimate answer. Being absent is not an answer.
     """
-    missing = CHAT_PROVIDERS - _providers_named_in(LIVE_MATRIX)
+    missing = CHAT_PROVIDERS - _providers_named_in(LIVE_MATRIX) - set(DROPPED_FROM_LIVE_GRID)
     assert not missing, (
         f"wired chat vendors absent from the live schema matrix: {sorted(missing)}. A vendor that "
         "can hold a graph role must have its adapter measured, even if the measurement records a "
@@ -105,9 +109,15 @@ def test_every_wired_chat_vendor_appears_in_the_live_schema_matrix():
     )
 
 
+def test_a_vendor_dropped_from_the_live_grid_is_in_neither_matrix():
+    """A dropped vendor leaves its entry here when it returns to the grid (the list stays exact)."""
+    back = set(DROPPED_FROM_LIVE_GRID) & (_providers_named_in(LIVE_MATRIX) | _providers_named_in(LIVE_FORMS))
+    assert not back, f"back in the live grid, still listed as dropped: {sorted(back)}"
+
+
 def test_every_wired_chat_vendor_appears_in_the_live_form_probe():
     """Same argument for the form tools: a graph role that files a form needs its vendor measured."""
-    missing = CHAT_PROVIDERS - _providers_named_in(LIVE_FORMS)
+    missing = CHAT_PROVIDERS - _providers_named_in(LIVE_FORMS) - set(DROPPED_FROM_LIVE_GRID)
     assert not missing, (
         f"wired chat vendors absent from the live form probe: {sorted(missing)}"
     )

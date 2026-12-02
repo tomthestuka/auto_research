@@ -29,14 +29,11 @@ from __future__ import annotations
 import dataclasses
 
 import pytest
-from dotenv import load_dotenv
 
 from tests import live_red, live_team
 from tests.test_live_blue_lead import UNIT, kept_workspaces, topology
 
 pytestmark = pytest.mark.live
-
-load_dotenv()
 
 #: How a turn from a brief reports a loop that stopped without a filed report (``Unit.run_brief``).
 UNFILED_BRIEF = "turn from its brief ended without an accepted turn_end"

@@ -43,7 +43,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from dotenv import load_dotenv
 
 from auto_research import env as _env
 from tests import live_team
@@ -148,7 +147,6 @@ class _Team:
         from auto_research.monitor import RunMonitor
         from auto_research.schemas.topology import Topology
 
-        load_dotenv()
         self.held = held
         self.records: dict[str, dict] = {}  # the held products' records, by ObsID (read in `run`)
         members = yaml.safe_load(models_yaml().read_text(encoding="utf-8"))["roles"]["analyst"]["members"]

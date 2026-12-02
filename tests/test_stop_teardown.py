@@ -16,7 +16,8 @@ import psutil
 import pytest
 
 from auto_research.run_control import UserInterruptionError
-from tests.test_hitl import _FakeTGApp, _tg_update
+from tests.test_hitl import _tg_update
+from tests.doubles import FakeTelegramApp
 from tests.test_react_ceiling import _hermetic_run
 from tests.seats import no_call_lead
 
@@ -68,7 +69,7 @@ def _stop_run(tmp_path, monkeypatch, *, stops: int = 1, shell_command: str | Non
     from auto_research.schemas import ResearchRequest
 
     _hermetic_run(tmp_path, monkeypatch)
-    handler = TelegramHandler(app=_FakeTGApp(), chat_id="555")
+    handler = TelegramHandler(app=FakeTelegramApp(), chat_id="555")
     seen: dict = {"before": _children()}
     from auto_research.sandbox.mcp_client import MCPToolClient
 
@@ -108,7 +109,7 @@ def _stop_run(tmp_path, monkeypatch, *, stops: int = 1, shell_command: str | Non
 
     # A shell runs per executing unit (step 3): a real worker on a model never called, when one is asked.
     from auto_research.agents.roles import AnalystAgent
-    from tests.seats import NoCallModel
+    from tests.doubles import NoCallModel
 
     workers = [AnalystAgent(model=NoCallModel())] if worker else []
     lead = no_call_lead()
@@ -371,7 +372,7 @@ def test_a_command_still_running_is_listed_as_cancelled_by_the_stop(tmp_path, mo
     from auto_research.schemas import ResearchRequest
 
     _hermetic_run(tmp_path, monkeypatch)
-    handler = TelegramHandler(app=_FakeTGApp(), chat_id="555")
+    handler = TelegramHandler(app=FakeTelegramApp(), chat_id="555")
 
     class Reviewer:
         async def route_turn(self, request, **_):
@@ -569,7 +570,7 @@ def _outer_cancel_run(tmp_path, monkeypatch, caller):
     from auto_research.agents.roles import ReviewerAgent
     from auto_research.models.types import ModelHandle, RoleModelConfig
     from auto_research.schemas import ResearchRequest
-    from tests.test_connector_close import _Connector
+    from tests.doubles import ClosingConnector
     from tests.test_react_ceiling import _hermetic_run
 
     _hermetic_run(tmp_path, monkeypatch)
@@ -593,7 +594,7 @@ def _outer_cancel_run(tmp_path, monkeypatch, caller):
         prompt="p",
     )
 
-    connector = _Connector()
+    connector = ClosingConnector()
 
     def run():
         return _launch(monkeypatch, reviewer=reviewer, monitor_jsonl=tmp_path / "monitor.jsonl",

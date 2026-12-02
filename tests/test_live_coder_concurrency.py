@@ -42,13 +42,11 @@ from tempfile import mkdtemp
 from typing import Any
 
 import pytest
-from dotenv import load_dotenv
 
 from tests.dev_logs import dev_log_path
+from tests.doubles import BackendEventLedger as _Ledger
 
 pytestmark = pytest.mark.live
-
-load_dotenv()
 
 #: Concurrent author sessions to open. Five is what the science demonstration asks for if all five
 #: remaining trials run in one batch, and one more than `author_bench` has ever run.
@@ -98,18 +96,6 @@ def _world(index: int) -> Path:
     _mini_toolkit(root)
     return root
 
-
-class _Ledger:
-    """Collects the events the backend records, so a refusal is read rather than inferred."""
-
-    def __init__(self) -> None:
-        self.events: list[tuple[str, dict]] = []
-
-    async def record(self, actor: str, event: str, **kwargs: Any) -> None:
-        self.events.append((event, kwargs.get("data") or {}))
-
-    def named(self, needle: str) -> list[dict]:
-        return [data for event, data in self.events if needle in event]
 
 
 async def _one_session(index: int) -> dict[str, Any]:

@@ -96,7 +96,8 @@ def team_run(monkeypatch: Any, cell: str, *, caps: dict[str, int] = CAPS, folder
     from auto_research.graph.runtime import configured_topology
     from auto_research.sandbox.workspace import run_dir
     from tests.fixtures import toolkit as fixture
-    from tests.fixtures.store_records import StoreRecordsStandIn, stand_in_every_unit
+    from tests.fixtures.store_records import stand_in_every_unit
+    from tests.doubles import StoreRecordsStandIn
     from tests.invariants import drivers
 
     source = config_dir()  # the configuration in force (a session's `--seats` included)

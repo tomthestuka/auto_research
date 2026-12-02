@@ -1600,6 +1600,9 @@ async def _default_test_runner(
         (plugin_dir / f"{_CLASSES_PLUGIN}.py").write_text(_CLASSES_SOURCE, encoding="utf-8")
         (plugin_dir / f"{ci.PLUGIN_NAME}.py").write_text(ci.PLUGIN_SOURCE, encoding="utf-8")
         run_env["AR_DATA_MARKER"] = classes.data
+        # Only the plugins named here load (``-p``): one installed in the environment and loaded by its
+        # entry point (pytest-randomly reordering, a rerun plugin) would change what the gate judges.
+        run_env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
         # The change's own tests: every class but live (no network here); `paths` brings its own selection.
         argv = [python_exec, "-m", "pytest", "-p", "no:cacheprovider", *plugin_args, "-p", _CLASSES_PLUGIN,
                 "-p", ci.PLUGIN_NAME, "-q", f"--junitxml={junit_path}",
@@ -1611,7 +1614,7 @@ async def _default_test_runner(
 
         script = in_environment(environment, f'{shlex.quote(python_exec)} "$@"', worktree, pass_args=True,
                                 keep=("AR_RETURNS_OUT", "AR_RETURNS_TOOLS", "AR_RETURNS_COPY_CAP", "PYTHONPATH",
-                                      "AR_DATA_MARKER", *data_env, *store_env))
+                                      "AR_DATA_MARKER", "PYTEST_DISABLE_PLUGIN_AUTOLOAD", *data_env, *store_env))
         argv = ["/bin/bash", "--noprofile", "--norc", "-c", script, "_", *argv[1:]]
         # The OS jail, with **no network** (§12): a mergeability verdict that can reach the network
         # is a verdict that depends on something other than the data on disk, and §9.4's premise is

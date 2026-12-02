@@ -23,6 +23,8 @@ import pytest
 import yaml
 
 from tests.fixtures.store_records import RECORD as STORE_RECORD
+from tests.doubles import CommandsConnector as _Connector
+from tests.doubles import NeverBriefedUnit as _NeverRouted
 
 
 # ── quick: the registry's pieces ──────────────────────────────────────────────────────────────
@@ -110,42 +112,6 @@ def test_an_interrupted_spawn_is_answered_with_what_was_done():
 # ── slow: production's run_research ───────────────────────────────────────────────────────────
 
 
-class _NeverRouted:
-    """The starting librarian: wired, never briefed by these runs."""
-
-    last_receipts: dict = {}
-
-    async def run_brief(self, brief, **_):
-        raise AssertionError("never briefed")
-
-
-class _DoneConnector:
-    """The human channel: takes the run's commands (as Telegram does) and answers the report "done"."""
-
-    def __init__(self) -> None:
-        self.context = None
-
-    async def __call__(self, query):
-        from auto_research.schemas.hitl import HumanResponse
-
-        return HumanResponse(query_id=query.id, answer="done")
-
-    def attach_commands(self, context) -> None:
-        self.context = context
-
-
-class _Connector:
-    """A human channel that takes the run's commands (as Telegram does) and is never asked."""
-
-    def __init__(self) -> None:
-        self.context = None
-
-    async def __call__(self, query):
-        raise AssertionError("never asked")
-
-    def attach_commands(self, context) -> None:
-        self.context = context
-
 
 def _research_run(tmp_path: Path, monkeypatch, *, config: dict | None = None):
     """The fixture toolkit and a configuration as the oracle's runs read them, a ``models.yaml`` whose
@@ -172,7 +138,8 @@ def _research_run(tmp_path: Path, monkeypatch, *, config: dict | None = None):
     # of the store's records is the stand-in (the run binds no store; tests.fixtures.store_records), so
     # a child's value is evidence whose chain reaches the store (the lineage job, value boxes row 6).
     drivers._read_a_record(toolkit_root)
-    from tests.fixtures.store_records import StoreRecordsStandIn, stand_in_every_unit
+    from tests.fixtures.store_records import stand_in_every_unit
+    from tests.doubles import StoreRecordsStandIn
 
     stand_in_every_unit(monkeypatch.setattr, StoreRecordsStandIn(held=(drivers.STORE_RECORD, drivers.VALIDATION_RECORD)))
     config_dir = fixture.write_config(tmp_path / "config", toolkit_root, analysis_prefix=prefix,

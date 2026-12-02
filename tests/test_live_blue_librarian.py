@@ -35,11 +35,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from dotenv import load_dotenv
 
 pytestmark = pytest.mark.live
-
-load_dotenv()
 
 QUESTION = (
     "What X-ray polarization degree and angle has IXPE reported for the black-hole X-ray binary "

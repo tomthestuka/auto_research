@@ -7,7 +7,7 @@ with its own link record; ``turn_end`` is refused while any group is open, whate
 report class (``Unit.validate``); the channel's ``coder`` address is built from the pipeline. Driven
 through the production entry points (``wire_unit``, ``Pipeline.begin``, ``Chain.advance``, the
 unit's validator, ``seat_channel``'s coder link); only the coding session is a double
-(``tests.chain_stub.StubSession``), the one part that costs a model.
+(``tests.doubles.StubSession``), the one part that costs a model.
 """
 
 from __future__ import annotations
@@ -19,8 +19,11 @@ from auto_research.units.pipeline import TurnChainOutcome
 from auto_research.guard.jobs import UnitTurn
 from auto_research.guard.turn import CALL
 from auto_research.units.pipeline import OPEN_GROUP, Pipeline
-from tests.chain_stub import StubSession, holder_source, stub_link_narrative
-from tests.seats import NoCallModel, no_call_lead
+from tests.doubles import stub_link_narrative
+from tests.seats import holder_source
+from tests.doubles import StubSession
+from tests.seats import no_call_lead
+from tests.doubles import NoCallModel
 from tests.test_lead_forms import GOOD_LINK
 
 

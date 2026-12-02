@@ -33,8 +33,10 @@ from auto_research.models.types import ModelHandle, ModelResponse, RoleModelConf
 from auto_research.monitor import RunMonitor
 from auto_research.run_control import RunControl
 from auto_research.schemas import AnalysisTask, AnalystReport, ResearchRequest
-from tests.test_sandbox import _FakeRegistry, _FakeSandbox
+from tests.doubles import FakeRegistry
+from tests.doubles import FakeSandbox
 from tests.seats import no_call_lead
+from tests.doubles import BrokenProvider as _BrokenAdapter
 
 _REQUEST = httpx.Request("POST", "https://api.anthropic.test/v1/messages")
 
@@ -141,17 +143,6 @@ def _fresh_turn_payload(messages) -> str | None:
     return None
 
 
-class _BrokenAdapter:
-    """Raises the same exception on every call."""
-
-    def __init__(self, exc: BaseException):
-        self.exc = exc
-        self.calls = 0
-
-    async def call(self, messages, config, **kwargs):
-        self.calls += 1
-        raise self.exc
-
 
 def _worker(tmp_path, adapter, index: int, monitor: RunMonitor, *,
             provider: str = "anthropic") -> AnalystAgent:
@@ -171,9 +162,9 @@ def _worker(tmp_path, adapter, index: int, monitor: RunMonitor, *,
     worker = AnalystAgent(
         model=handle,
         prompt="p",
-        sandbox=_FakeSandbox(tool_fn=lambda m, f, a: {
+        sandbox=FakeSandbox(tool_fn=lambda m, f, a: {
             "exit_code": 0, "stdout": "loaded", "figures": [fig]}),
-        registry=_FakeRegistry(known={"tk_load"}, mcp=set()),
+        registry=FakeRegistry(known={"tk_load"}, mcp=set()),
         monitor=monitor,
     )
     worker.agent_key = f"analyst_worker_{index}"
@@ -435,7 +426,7 @@ def test_a_google_error_records_its_status_from_code(tmp_path):
 
 def test_the_librarians_failed_model_call_ends_its_pass_recorded(tmp_path):
     from auto_research.agents.roles import LibrarianIOAgent
-    from tests.test_librarian import FakeStorage
+    from tests.doubles import FakeStorage
 
     monitor = _monitor(tmp_path)
     adapter = _BrokenAdapter(ValueError("takes no document input"))

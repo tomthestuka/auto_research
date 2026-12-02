@@ -24,7 +24,6 @@ import asyncio
 import json
 
 import pytest
-from dotenv import load_dotenv
 
 from tests.dev_logs import dev_log_path
 
@@ -62,7 +61,6 @@ def test_live_openai_inline_compaction_on_a_tool_call_only_turn(role, draw):
     from auto_research.models import resolve
     from auto_research.models.keys import resolve_key
 
-    load_dotenv()
     member = next(h.config for h in resolve(role).handles if h.config.provider == "openai")
     from auto_research.models.keys import key_pool, make_rotator
 

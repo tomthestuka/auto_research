@@ -38,39 +38,18 @@ from auto_research.harness.runtime import (
 )
 from auto_research.harness.tools import Tool, ToolOutcome, ToolSet
 from auto_research.models.types import ModelMessage, ModelResponse, ToolCall
-from tests.test_harness_loop import _Host
+from tests.doubles import RecordingLoopHost
+from tests.doubles import DoorScriptRuntime as _Runtime
+from tests.doubles import Stop
+from tests.doubles import Fail
+from tests.doubles import Calls
+from tests.doubles import LONG_ANSWER  # noqa: F401
 
 END = "turn_end"
 WORK = "work"
 FREE = "peek"
 READ = "read"
-LONG_ANSWER = "I have looked at everything and I am confident in the result I found."
 
-
-@dataclass
-class Stop:
-    """A request with no tool call, then the runtime's stop."""
-
-    stop: str = "end_turn"
-    content: str = LONG_ANSWER
-    sample: bool = True
-
-
-@dataclass
-class Fail:
-    cause: BaseException
-    provider: str | None = None
-
-
-@dataclass
-class Calls:
-    """One request with these calls (``(name, arguments)``; a name the door does not serve is the
-    runtime's own tool); ``sample`` emits ``TextSampled`` for every pending steer before it."""
-
-    calls: list[tuple[str, dict]] = field(default_factory=list)
-    sample: bool = True
-    #: The door calls run together, as a runtime runs read-only tools in parallel.
-    parallel: bool = False
 
 
 class _Door:
@@ -98,102 +77,6 @@ class _Door:
             self.driven.poke()
         return outcome
 
-
-class _Runtime:
-    """An agent runtime over a script of requests: each request's door calls go to the door, its
-    own tools answer in place; one SDK turn per ``send``; ``interrupt`` stops it between steps."""
-
-    name = "stub"
-
-    def __init__(self, script: list[Any], door: _Door, *, stop_hook: bool = False,
-                 keeps_unsampled: bool = False, eager: bool = False) -> None:
-        self.script, self.door = list(script), door
-        self.stop_hook, self.keeps_unsampled, self.eager = stop_hook, keeps_unsampled, eager
-        self.events: asyncio.Queue = asyncio.Queue()
-        self.sent: list[str] = []
-        self.steers: list[str] = []
-        self.requests = 0
-        self.interrupts = 0
-        self.on_stop = None
-        self._turn: asyncio.Task | None = None
-        self._stop = False
-        self._unsampled: list[str] = []
-
-    async def send(self, message: ModelMessage) -> None:
-        self.sent.append(message.content)
-        self._stop = False
-        self._turn = asyncio.ensure_future(self._run())
-
-    async def steer(self, text: str, *, figures=()) -> str | None:
-        if self._turn is None or self._turn.done():
-            return None
-        self.steers.append(text)
-        token = f"s{len(self.steers)}"
-        self._unsampled.append(token)
-        return token
-
-    async def interrupt(self) -> None:
-        if self._turn is None or self._turn.done():
-            return  # no turn running: nothing happens, nothing is emitted
-        self.interrupts += 1
-        self._stop = True
-
-    async def next_event(self):
-        return await self.events.get()
-
-    async def _settle(self) -> None:
-        # An SDK's request and a tool's run take time: the driver reads each event (and wakes on a
-        # poke) before the runtime takes its next step, as it does against a real model. An eager
-        # runtime takes its next step at once (the Claude CLI starts the next request as soon as a
-        # result is back).
-        for _ in range(0 if self.eager else 50):
-            await asyncio.sleep(0)
-
-    async def _run(self) -> None:
-        while True:
-            await self._settle()
-            if self._stop:
-                self.events.put_nowait(Stopped(stop="end_turn", interrupted=True))
-                return
-            if not self.script:  # the test's script ran out: the turn fails loudly, never hangs
-                if self.eager:  # an eager runtime past its acceptance simply stops
-                    self.events.put_nowait(Stopped(stop="end_turn"))
-                else:
-                    self.events.put_nowait(Failed(AssertionError("the runtime's script ran out")))
-                return
-            item = self.script.pop(0)
-            if isinstance(item, Fail):
-                self.events.put_nowait(Failed(item.cause, item.provider))
-                return
-            sample = item.sample
-            if sample:
-                for token in self._unsampled:
-                    self.events.put_nowait(TextSampled(token))
-                self._unsampled = []
-            self.requests += 1
-            if isinstance(item, Stop):
-                self.events.put_nowait(Request(ModelResponse(stop=item.stop, content=item.content)))
-                await self._settle()
-                if self.stop_hook and self.on_stop is not None:
-                    reason = await self.on_stop(item.stop, item.content)
-                    if reason is not None:
-                        continue
-                self.events.put_nowait(Stopped(stop=item.stop, content=item.content))
-                return
-            calls = [ToolCall(id=f"c{self.requests}_{i}", name=n, arguments=a)
-                     for i, (n, a) in enumerate(item.calls)]
-            self.events.put_nowait(Request(ModelResponse(stop="tool_use", tool_calls=calls)))
-            await self._settle()
-            served = set(self.door.tools.snapshot().names())
-            if item.parallel:
-                await asyncio.gather(*(self.door(c.name, dict(c.arguments), c.id) for c in calls))
-                continue
-            for call in calls:
-                if call.name in served:  # the door hands its result to the turn itself
-                    await self.door(call.name, dict(call.arguments), call.id)
-                else:
-                    self.events.put_nowait(ToolResult(call.id, call.name, f"{call.name} output", False))
-                await self._settle()
 
 
 def _tools(turn: TurnState, problems: list[str] | None = None) -> ToolSet:
@@ -247,7 +130,7 @@ def _driven(script, *, hooks=(), cap=5, grace=1, absolute_cap=None, stop_hook=Fa
     door = _Door(tools, turn)
     runtime = _Runtime(script, door, stop_hook=stop_hook, keeps_unsampled=keeps_unsampled,
                        eager=eager)
-    host = host or _Host()
+    host = host or RecordingLoopHost()
     exit_hooks = [guard_exit.SameBatchRefusal(turn)]
     if require_terminal:
         exit_hooks.append(guard_exit.TerminalRequired(turn))
@@ -533,7 +416,8 @@ def test_the_grace_countdown_matches_our_loop_with_two_grace_rounds():
     """F4: cap 2, grace 2: each request's results carry our loop's countdown for that request,
     taken from a run of the loop itself on the same script."""
     from auto_research.harness.loop import run_loop
-    from tests.test_harness_loop import _Host as LoopHost, _calls, _handle
+    from tests.test_harness_loop import _calls, _handle
+    from tests.doubles import RecordingLoopHost as LoopHost
 
     turn = TurnState()
     model, _ = _handle([_calls((WORK, {}))] * 6)
@@ -557,7 +441,7 @@ def test_the_grace_countdown_matches_our_loop_with_two_grace_rounds():
 def test_a_spent_window_never_records_an_accepted_turn_as_exhausted():
     """F6: with no grace window the ceiling's records await before the end is decided; an
     acceptance landing there wins: the turn files, nothing records it exhausted."""
-    class Accepting(_Host):
+    class Accepting(RecordingLoopHost):
         turn = None
 
         async def record(self, kind, *, level, summary, data=None):

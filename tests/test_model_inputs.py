@@ -364,7 +364,8 @@ def test_a_worker_on_a_text_only_seat_views_a_paper_and_a_figure_and_files(tmp_p
     from auto_research.provenance import ReceiptStore
     from auto_research.run_control import RunControl
     from auto_research.schemas import AnalysisTask
-    from tests.test_sandbox import _FakeRegistry, _FakeSandbox
+    from tests.doubles import FakeRegistry
+    from tests.doubles import FakeSandbox
 
     store = ReceiptStore(tmp_path / "receipts")
     pdf = tmp_path / "paper.pdf"
@@ -387,8 +388,8 @@ def test_a_worker_on_a_text_only_seat_views_a_paper_and_a_figure_and_files(tmp_p
                           config=RoleModelConfig(name="ds", provider="deepseek",
                                                  model="deepseek-v4-pro"),
                           provider=adapter),
-        prompt="p", sandbox=_FakeSandbox(tool_fn=lambda m, f, a: {"exit_code": 0, "stdout": ""}),
-        registry=_FakeRegistry(known=set(), mcp=set()), monitor=monitor,
+        prompt="p", sandbox=FakeSandbox(tool_fn=lambda m, f, a: {"exit_code": 0, "stdout": ""}),
+        registry=FakeRegistry(known=set(), mcp=set()), monitor=monitor,
     )
     worker.agent_key = "analyst_worker_0"
     worker.report_dir = tmp_path / "w0"

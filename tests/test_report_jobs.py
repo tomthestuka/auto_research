@@ -67,7 +67,7 @@ def test_a_parse_problem_stops_its_reports_later_jobs_and_the_render_waits_for_e
 
 
 def _lead(tmp_path, store=None, source="analyst_lead"):
-    from tests.chain_stub import holder_source
+    from tests.seats import holder_source
 
     holder, chain = holder_source()
     cycle = None

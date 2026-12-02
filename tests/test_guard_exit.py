@@ -331,7 +331,7 @@ def test_turn_end_locks_and_mints_every_brief_of_the_turn(tmp_path):
     from auto_research.provenance.store import ReceiptStore
     from tests.test_chain_advance import _link
 
-    from tests.chain_stub import holder_source
+    from tests.seats import holder_source
 
     store = ReceiptStore(tmp_path / "receipts")
     holder, cycle = holder_source()
@@ -361,7 +361,7 @@ def test_turn_end_refuses_a_turn_whose_brief_is_invalid(tmp_path, monkeypatch):
     from tests.test_chain_advance import _link
 
     def lead_with_brief(root: Path):
-        from tests.chain_stub import holder_source
+        from tests.seats import holder_source
 
         lead, cycle = holder_source()
         lead.turn_end_validator = lambda: []

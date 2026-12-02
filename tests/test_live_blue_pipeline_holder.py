@@ -59,11 +59,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from dotenv import load_dotenv
 
 from tests.live_team import BRANCH_ENV, COMMIT_ENV, fresh_clone
-
-load_dotenv()
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "lv6"
 LOG_ROOT = Path(__file__).resolve().parents[1] / "logs" / "dev" / "lv6"

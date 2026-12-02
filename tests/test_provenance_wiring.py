@@ -19,8 +19,10 @@ from auto_research.agents.react import (
 )
 from auto_research.provenance import ReceiptStore, ScopedLookup
 from auto_research.schemas import AnalystReport
-from tests.test_sandbox import _FakeRegistry, _FakeSandbox
-from tests.fixtures.store_records import RECORD, RECORD_SCHEMA, StoreRecordsStandIn, store_read
+from tests.doubles import FakeRegistry
+from tests.doubles import FakeSandbox
+from tests.fixtures.store_records import RECORD, RECORD_SCHEMA, store_read
+from tests.doubles import StoreRecordsStandIn
 from tests.fixtures.toolkit import RECORDED_COMMIT
 from tests.fixtures.reach import close_openers, opener_for
 
@@ -36,11 +38,11 @@ def _openers_closed():
 def _provider(tmp_path, store, tool_fn, schema=None):
     """The worker's toolkit provider over a fake sandbox; its tool may read a stored object (``src``, a
     record), the store's records stood in for (``tests.fixtures.store_records``)."""
-    reg = _FakeRegistry(known={"research_toolkit.tk.fit"}, mcp=set(), schema=schema or {"properties": {
+    reg = FakeRegistry(known={"research_toolkit.tk.fit"}, mcp=set(), schema=schema or {"properties": {
         "out_path": {"kind": "output", "shape": "file"}, "out_dir": {"kind": "output", "shape": "folder"},
         "csv_path": {"kind": "path"}, "src": dict(RECORD_SCHEMA)}})
     return SandboxToolProvider(
-        reg, _FakeSandbox(tool_fn=tool_fn, commit=RECORDED_COMMIT), cwd=tmp_path,
+        reg, FakeSandbox(tool_fn=tool_fn, commit=RECORDED_COMMIT), cwd=tmp_path,
         receipts=store, receipt_source="analyst_worker_0", opener=opener_for(tmp_path),
         store_records=StoreRecordsStandIn(),
     )

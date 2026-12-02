@@ -320,10 +320,11 @@ def test_a_delivered_figure_set_past_the_budget_keeps_the_newest_and_names_the_r
 
 def test_a_fresh_session_attaches_the_whole_set_again(tmp_path):
     """Without a ledger nothing was carried, so each turn attaches every delivered figure."""
-    from tests.test_session_history import _Model, _worker
+    from tests.test_session_history import _worker
+    from tests.doubles import FitReportModel
 
     store = ReceiptStore.for_run(tmp_path / "runs" / "r1")
-    model = _Model()
+    model = FitReportModel()
     worker = _worker(tmp_path, model, store, None)
     report, figures = _peer_report(tmp_path, store, 0, 2)
     _deliver(worker, report, 1)

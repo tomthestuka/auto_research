@@ -13,7 +13,6 @@ import json
 import os
 
 import pytest
-from dotenv import load_dotenv
 
 from auto_research.models import ModelMessage, load_registry
 from auto_research.monitor import RunMonitor
@@ -42,7 +41,6 @@ def _unique_handles():
 
 
 def test_live_langsmith_traces_and_cost_records(tmp_path, monkeypatch):
-    load_dotenv()
     monkeypatch.setenv("AUTO_RESEARCH_RUNTIME_DIR", str(tmp_path))
     monkeypatch.setenv("LANGCHAIN_TRACING_V2", "true")
     assert os.getenv("LANGCHAIN_API_KEY"), "LANGCHAIN_API_KEY is required for live LangSmith tracing"

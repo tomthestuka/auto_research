@@ -425,7 +425,7 @@ def test_a_regranted_child_resumes_with_its_latest_grant_and_its_withdrawn_tools
     from auto_research.hitl.commands import dispatch_command
     from auto_research.run_control import UserInterruptionError
     from tests.invariants.drivers import CLAIM, report_content
-    from tests.test_spawn import _DoneConnector as _Connector
+    from tests.doubles import DoneConnector as _Connector
     from tests.test_spawn import _human_report, _ledger, _research_run
     from tests.test_spawn_resume import _fresh_nets, _launch
 

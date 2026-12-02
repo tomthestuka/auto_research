@@ -55,11 +55,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from dotenv import load_dotenv
+
+from tests.doubles import FakeLead
+from tests.record import Record
 
 pytestmark = pytest.mark.live
-
-load_dotenv()
 
 STAMP = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
 LOG_DIR = Path(__file__).resolve().parents[1] / "logs" / "dev" / "coder-wait" / STAMP
@@ -192,25 +192,6 @@ def _preserve(cell: str, clone: Path, observed: dict, monitor) -> Path:
     return record
 
 
-class _LeadInbox:
-    """The lead's side of the channel, and nothing else: the coder's ``message(to="lead")`` posts
-    here (E12) and wakes a pending wait. The cells read the question back from this inbox."""
-
-    def __init__(self, monitor) -> None:
-        from auto_research.run_control import RunControl
-
-        self.agent_key = "analyst_lead"
-        self.channel = None
-        # Its inbox recorded on the run's ledger, as a wired lead's (`Unit.ensure_run_control`, R2c).
-        self.control = RunControl(ledger=monitor)
-
-    def ensure_run_control(self):
-        return self.control
-
-    def questions(self) -> list[str]:
-        return [e.text for e in self.control.drain_inbox(self.agent_key) if e.sender == "coder"]
-
-
 async def execute_drive_coder(session, arguments):
     """The lead's ``message(to="coder")`` as these cells drive it: the production executor."""
     from auto_research.agents.react import execute_coder_message
@@ -231,7 +212,7 @@ def _build_session(toolkit, monitor, record: dict):
     from auto_research.schemas import ToolSpec
     from auto_research.schemas.toolspec import ValidationDataset
 
-    lead = _LeadInbox(monitor)
+    lead = FakeLead(monitor)
     session = build_authoring_session(
         ToolSpec(request_kind="new_capability", target_domain="xspec_utils",
                  disposition="extend_existing",
@@ -255,7 +236,7 @@ def _mechanism(cell: str, scenario, monkeypatch) -> dict:
     _, toolkit = _clone(monkeypatch, cell)
     clone = toolkit.root
     monitor = _monitor(cell)
-    observed: dict = {"cell": cell, "base_ref": toolkit.base}
+    observed = Record(cell=cell, base_ref=toolkit.base)  # one writer per name
 
     async def run() -> None:
         # Attached to the monitor as `run_research` does (runtime.py), so every ledger line
@@ -366,14 +347,14 @@ def test_mechanism_short_timeout_is_raised_to_the_floor_and_times_out(monkeypatc
         out = await execute_wait_coder(session, {"timeout_s": 5})
         observed["waited_s"] = time.monotonic() - started
         observed["wait_text"] = out.text
-        observed["status_after"] = session.drive_status
+        observed["drive_status_after"] = session.drive_status
 
     obs = _mechanism("floor", scenario, monkeypatch)
     if "The coder's turn ended" in obs["wait_text"]:
         pytest.skip(f"the coder finished before the {floor}s floor, so no timeout could occur")
     assert f"raised to the {floor}s minimum" in obs["wait_text"], obs["wait_text"]
     assert obs["waited_s"] >= floor - 1, f"returned after {obs['waited_s']:.1f}s, under the floor"
-    assert "still working" in obs["wait_text"] and obs["status_after"] == "working"
+    assert "still working" in obs["wait_text"] and obs["drive_status_after"] == "working"
 
 
 def test_mechanism_plain_message_is_queued_and_mid_turn_steers(monkeypatch):
@@ -645,7 +626,7 @@ def _lead_run(cell: str, on_parked, monkeypatch):
     run, toolkit = _clone(monkeypatch, cell)
     run.ledger = LOG_DIR / f"{cell}_ledger.jsonl"
     monitor = RunMonitor(chatter=10, jsonl_path=run.ledger, run_id=run.run_id)
-    observed: dict = {"cell": cell, "base_ref": toolkit.base}
+    observed = Record(cell=cell, base_ref=toolkit.base)  # one writer per name
     state: dict = {"fired": False}
 
     async def watch(team) -> None:
@@ -655,13 +636,13 @@ def _lead_run(cell: str, on_parked, monkeypatch):
         sessions = live_team.open_sessions(team)
         if sessions:
             state["session"] = sessions[0]
-            observed["worktree"] = str(sessions[0].worktree)
+            state["worktree"] = str(sessions[0].worktree)  # the link open now; recorded once, below
         if pending is None or not sessions or getattr(sessions[0], "drive_status", None) != "working":
             return
         if _seconds_after(_now(), pending[1]) >= PARKED_FOR_S:
             state["fired"] = True
             observed["parked_call_id"] = pending[0]
-            tree = observed.get("worktree")
+            tree = observed["worktree"] = state["worktree"]  # the link the action landed on
             # What the coder had written when the action landed (off the event loop, bounded).
             observed["dirty_at_fire"] = await asyncio.wait_for(asyncio.to_thread(_tree_status, tree), timeout=30)
             observed["fired_at"] = _now()
@@ -688,6 +669,8 @@ def _lead_run(cell: str, on_parked, monkeypatch):
         observed["cost_usd_total"] = live_team.cost_usd(monitor)
         observed["head_after"] = _git(toolkit.root, "rev-parse", "HEAD")
         observed["status_after"] = _git(toolkit.root, "status", "--porcelain")
+        if "worktree" not in observed and state.get("worktree"):  # the action never fired
+            observed["worktree"] = state["worktree"]
         observed["worktree_status_after"] = _tree_status(observed.get("worktree"))
         patch = getattr(state.get("session"), "reset_patch", None)
         observed["reset_patch"] = str(patch) if patch else None

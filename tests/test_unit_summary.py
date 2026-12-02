@@ -44,7 +44,7 @@ def test_list_peers_names_each_unit_by_its_summary(tmp_path, monkeypatch):
     from auto_research.run_control import RunControl
     from auto_research.units.definitions import definition_of
     from auto_research.units.wiring import attach_channel
-    from tests.seats import NoCallModel
+    from tests.doubles import NoCallModel
     from tests.test_harness_tools import _lead_provider
 
     monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))

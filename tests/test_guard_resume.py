@@ -402,8 +402,8 @@ def _lead_provider(lead: Any) -> Any:
     """The holder's report surface as its turn builds it (production's ``read_only_source`` over
     ``_make_report_workspace``, held by ``Pipeline.open_turn`` with the coding pipeline's tools, the
     workspace sharing the turn's chain's briefs, step 6a row S); the chain files briefs and opens no
-    link (``tests.chain_stub.holder_source``: its ``advance_chain`` unset)."""
-    from tests.chain_stub import holder_source
+    link (``tests.seats.holder_source``: its ``advance_chain`` unset)."""
+    from tests.seats import holder_source
 
     provider, _chain = holder_source(lead=lead, report_workspace=lead._make_report_workspace())
     return provider

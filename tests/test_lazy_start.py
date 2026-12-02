@@ -299,11 +299,12 @@ def test_a_stop_before_any_worker_turn_closes_no_process_of_a_worker(tmp_path, m
     from auto_research.hitl.commands import dispatch_command
     from auto_research.run_control import UserInterruptionError
     from auto_research.sandbox.workspace import agent_dir
-    from tests.test_spawn import _Connector, _ledger, _research_run
+    from tests.test_spawn import _ledger, _research_run
+    from tests.doubles import CommandsConnector
 
     reviewer_net, _child_net, _product, run_id = _research_run(tmp_path, monkeypatch)
     seen = _watch(monkeypatch, run_id)
-    human = _Connector()
+    human = CommandsConnector()
 
     async def stop(sent):
         await dispatch_command("/stop", human.context)

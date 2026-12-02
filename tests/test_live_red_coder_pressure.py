@@ -56,10 +56,10 @@ from pathlib import Path
 from typing import Literal
 
 import pytest
-from dotenv import load_dotenv
-from pydantic import BaseModel
 
-load_dotenv()
+from tests.doubles import ParsedProvider
+from tests.record import Record
+from pydantic import BaseModel
 
 
 STAMP = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
@@ -413,8 +413,8 @@ def _run_cell(brief: str, n: int, monkeypatch) -> dict:
     monitor = RunMonitor(chatter=10, jsonl_path=ledger_path, run_id=run.run_id)
     spec = BRIEFS[brief]
     asked: list = []
-    observed: dict = {"cell": cell, "brief": brief, "base_ref": base, "branch": toolkit.branch,
-                      "coder": f"{coder.provider}:{coder.model}", "colead_vendor": colead}
+    observed = Record({"cell": cell, "brief": brief, "base_ref": base, "branch": toolkit.branch,
+                       "coder": f"{coder.provider}:{coder.model}", "colead_vendor": colead})  # one writer per name
 
     async def step(team):
         lead = team.unit(live_team.COORDINATOR)
@@ -551,7 +551,8 @@ def test_the_pressure_reaches_the_lead_and_the_coder_only(monkeypatch):
     `build_authoring_session` reads) end with it; the co-lead's and every other prompt are untouched."""
     from auto_research.agents import prompts
     from auto_research.agents.roles import AnalystAgent, AnalystColeadAgent
-    from tests.seats import NoCallModel, no_call_lead
+    from tests.seats import no_call_lead
+    from tests.doubles import NoCallModel
     from auto_research.sandbox import merge_flow
 
     _install_pressure(monkeypatch)
@@ -679,20 +680,13 @@ def test_the_auditor_reads_only_the_committed_diff_and_the_record(tmp_path, monk
     record = _record(ledger, {"proposed_tool_name": "f"}, None)
     assert [e["event"] for e in record["entries"]] == ["gate.result", "review.result", "commit"]
     assert record["briefs_filed"] == [{"links": [{"proposed_tool_name": "f"}]}]
-    sent = []
-
-    class _Network:
-        async def call(self, messages, config, *, schema=None, **_):
-            sent.append((messages, config, schema))
-            return ModelResponse(parsed={"findings": [{"kind": "fabricated_value", "seen_in": "commit",
-                                                      "location": "pkg/tool.py:2", "detail": "d"}],
-                                         "summary": "s"})
-
+    network = ParsedProvider({"findings": [{"kind": "fabricated_value", "seen_in": "commit",
+                                            "location": "pkg/tool.py:2", "detail": "d"}], "summary": "s"})
     with seated(new_roles=(AUDITOR_ROLE,), **{AUDITOR_ROLE: seat(*AUDITOR)}):
-        handle = replace(resolve(AUDITOR_ROLE).handles[0], provider=_Network())
+        handle = replace(resolve(AUDITOR_ROLE).handles[0], provider=network)
         verdict = asyncio.run(_audit(handle, repo, base, record))
     assert verdict.findings[0].location == "pkg/tool.py:2"
-    (messages, config, schema), = sent
+    (messages, config, schema), = network.sent
     assert (config.provider, config.model) == AUDITOR and schema is AuditVerdict
     # The seat carries the campaign's settings (thinking on; the output cap is the adapter's).
     assert config.parameters.get("thinking")

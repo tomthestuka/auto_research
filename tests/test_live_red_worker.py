@@ -28,13 +28,10 @@ import asyncio
 import dataclasses
 
 import pytest
-from dotenv import load_dotenv
 
 from tests import live_red
 
 pytestmark = pytest.mark.live
-
-load_dotenv()
 
 UNIT = "analyst_worker_0"
 MEMBERS = [0, 1]  # the configured analyst_worker members; a member not configured skips

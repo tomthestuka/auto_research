@@ -330,7 +330,7 @@ def test_a_resumed_child_runs_on_the_member_its_parent_chose(tmp_path, monkeypat
     from auto_research.hitl.commands import dispatch_command
     from auto_research.run_control import UserInterruptionError
     from tests.invariants.drivers import CLAIM, report_content
-    from tests.test_spawn import _DoneConnector as _Connector
+    from tests.doubles import DoneConnector as _Connector
     from tests.test_spawn import _human_report
     from tests.test_spawn_resume import _fresh_nets, _launch
 

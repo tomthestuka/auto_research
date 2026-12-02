@@ -22,8 +22,10 @@ from auto_research.monitor.events import RunMonitor
 from auto_research.provenance import ReceiptStore
 from auto_research.schemas.review import ReviewerSection
 from tests.test_report_html import _Scan, _render, _report as _html_report
-from tests.test_sandbox import _FakeRegistry, _FakeSandbox
-from tests.fixtures.store_records import RECORD, RECORD_SCHEMA, StoreRecordsStandIn
+from tests.doubles import FakeRegistry
+from tests.doubles import FakeSandbox
+from tests.fixtures.store_records import RECORD, RECORD_SCHEMA
+from tests.doubles import StoreRecordsStandIn
 from tests.fixtures.toolkit import RECORDED_COMMIT
 from tests.fixtures.reach import close_openers, opener_for
 from tests.fresh_interpreter import run_blocks
@@ -69,8 +71,8 @@ def run(tmp_path, monkeypatch):
 
     store = ReceiptStore(tmp_path / "receipts")
     ledger = tmp_path / "monitor.jsonl"
-    sandbox = _FakeSandbox(tool_fn=tool, commit=RECORDED_COMMIT)
-    tools = SandboxToolProvider(_FakeRegistry(known={MAKE, FIT}, mcp=set(), schema=SCHEMA), sandbox,
+    sandbox = FakeSandbox(tool_fn=tool, commit=RECORDED_COMMIT)
+    tools = SandboxToolProvider(FakeRegistry(known={MAKE, FIT}, mcp=set(), schema=SCHEMA), sandbox,
                                 cwd=tmp_path / "w0", receipts=store, receipt_source=ME, opener=opener_for(tmp_path),
                                 store_records=StoreRecordsStandIn())
     worker = AnalystAgent(model=_Model([

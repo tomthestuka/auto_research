@@ -37,13 +37,10 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
-from dotenv import load_dotenv
 
 from tests.dev_logs import dev_log_path
 
 pytestmark = pytest.mark.live
-
-load_dotenv()
 
 SEATS = [
     s.strip() for s in os.getenv(

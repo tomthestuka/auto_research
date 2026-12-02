@@ -23,7 +23,8 @@ from auto_research.env import ProviderRetryPolicy
 from auto_research.models.types import ModelHandle, ModelResponse, RoleModelConfig, ToolCall
 from auto_research.monitor import RunMonitor
 from auto_research.schemas import AnalysisTask
-from tests.test_sandbox import _FakeRegistry, _FakeSandbox
+from tests.doubles import FakeRegistry
+from tests.doubles import FakeSandbox
 from tests.fixtures.toolkit import commit_root
 from tests.seats import no_call_lead
 
@@ -111,9 +112,9 @@ def _worker(tmp_path, adapter, monitor, *, missing_figure: bool = True) -> Analy
             provider=adapter,
         ),
         prompt="p",
-        sandbox=_FakeSandbox(tool_fn=lambda m, f, a: {
+        sandbox=FakeSandbox(tool_fn=lambda m, f, a: {
             "exit_code": 0, "stdout": "loaded", "figures": [missing]}),
-        registry=_FakeRegistry(known={"tk_load"}, mcp=set()),
+        registry=FakeRegistry(known={"tk_load"}, mcp=set()),
         monitor=monitor,
     )
     worker.agent_key = "analyst_worker_0"
@@ -326,7 +327,7 @@ def _seated_pair(tmp_path, adapter, monitor, *, arrives):
         arrives(control, worker.agent_key)
         return {"exit_code": 0, "stdout": "loaded", "stderr": ""}
 
-    worker.sandbox = _FakeSandbox(tool_fn=_tool)
+    worker.sandbox = FakeSandbox(tool_fn=_tool)
     worker.channel = router
     return worker, control, router
 
@@ -477,7 +478,7 @@ def test_the_next_fresh_turn_carries_the_woken_text_once(tmp_path):
     async def _main():
         await worker.run_brief("q", sender="analyst_lead")
         await _drain_tasks()
-        worker.sandbox = _FakeSandbox(tool_fn=lambda m, f, a: {"exit_code": 0, "stdout": "ok"})
+        worker.sandbox = FakeSandbox(tool_fn=lambda m, f, a: {"exit_code": 0, "stdout": "ok"})
         await worker.run_brief("q2", sender="analyst_lead")
         await _drain_tasks()
 
@@ -532,7 +533,7 @@ def test_two_idle_seats_never_wait_on_each_other(tmp_path):
         control.add_steer(b.agent_key, "a question", sender=a.agent_key, kind="message")
         return {"exit_code": 0, "stdout": "loaded", "stderr": ""}
 
-    b.sandbox = _FakeSandbox(tool_fn=_a_asks)
+    b.sandbox = FakeSandbox(tool_fn=_a_asks)
 
     async def _main():
         await a.run_brief("q", sender="analyst_lead")
@@ -565,7 +566,7 @@ def test_a_woken_resume_waits_behind_the_seats_next_fresh_turn(tmp_path):
 
     async def _main():
         await worker.run_brief("q", sender="analyst_lead")
-        worker.sandbox = _FakeSandbox(tool_fn=lambda m, f, a: {"exit_code": 0, "stdout": "ok"})
+        worker.sandbox = FakeSandbox(tool_fn=lambda m, f, a: {"exit_code": 0, "stdout": "ok"})
         await worker.run_brief("q2", sender="analyst_lead")  # no yield in between
         await _drain_tasks()
 
@@ -603,7 +604,7 @@ def test_a_resumed_turn_that_exhausts_its_caps_fails_the_run(tmp_path):
     monitor = _monitor(tmp_path)
     adapter = _SpendsForever()
     worker, control, router = _seated_pair(tmp_path, adapter, monitor, arrives=lambda c, k: None)
-    worker.sandbox = _FakeSandbox(tool_fn=lambda m, f, a: {"exit_code": 0, "stdout": "ok"})
+    worker.sandbox = FakeSandbox(tool_fn=lambda m, f, a: {"exit_code": 0, "stdout": "ok"})
 
     async def _main():
         run_task = asyncio.create_task(asyncio.sleep(60))  # stands for the run's task

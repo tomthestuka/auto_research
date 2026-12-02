@@ -51,9 +51,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from dotenv import load_dotenv
-
-load_dotenv()
 
 HITL = os.getenv("AUTO_RESEARCH_B_RUN_HITL") == "1"
 _OVERWRITE = os.getenv("AUTO_RESEARCH_B_RUN_OVERWRITE") == "1"

@@ -784,14 +784,15 @@ def _listing_call(tmp_path, arguments=None, returns="navigation"):
 
     from auto_research.guard.inputs import Scope
     from auto_research.guard.receipts import guard_toolkit_call
-    from tests.test_guard_tool_wrapper import UNIT, _Backend
+    from tests.test_guard_tool_wrapper import UNIT
+    from tests.doubles import FakeToolBackend
 
     cwd = tmp_path / UNIT
     cwd.mkdir(parents=True, exist_ok=True)
     store = ReceiptStore(tmp_path / "receipts")
     from tests.test_guard_tool_wrapper import _NO_OUTPUT
 
-    backend = _Backend(returns=returns, manifest=_NO_OUTPUT)  # a listing writes no products
+    backend = FakeToolBackend(returns=returns, manifest=_NO_OUTPUT)  # a listing writes no products
     out = asyncio.run(guard_toolkit_call(backend, "make", arguments or {},
                                          Scope(store=store, source=UNIT, cwd=cwd)))
     return store, backend, out

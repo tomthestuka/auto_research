@@ -61,6 +61,10 @@ import pytest
 TRACING_OFF = {"LANGCHAIN_TRACING_V2": "false", "LANGSMITH_TRACING_V2": "",
                "LANGSMITH_TRACING": "false", "LANGCHAIN_TRACING": "false"}
 os.environ.update(TRACING_OFF)
+#: litellm's import loads a ``.env`` (``dotenv.load_dotenv()`` unless ``LITELLM_MODE`` is not ``DEV``),
+#: found from the cwd in an xdist worker (whose ``__main__`` has no file): the checkout's real keys would
+#: enter whichever test first imports it. Tests read no ``.env`` but a live test's (``_dotenv_for_live_tests``).
+os.environ["LITELLM_MODE"] = "PRODUCTION"
 
 from auto_research.config_paths import CONFIG_DIR_ENV  # noqa: E402 — after the tracing switch
 from tests.seats import SEATS_ENV, parse_seats, write_config_dir  # noqa: E402
@@ -91,6 +95,7 @@ SLOW_FILES = frozenset({
     "test_gate_returns.py", "test_gate_store.py", "test_toolkit_store.py",
     "test_store_records.py", "test_store_keys.py", "test_store_query.py", "test_store_reconcile.py",
     "test_store_ingest.py", "test_store_servers.py", "test_store_catalog.py",
+    "test_doubles_contract.py",
 })
 #: The full tier by test, in files that are otherwise quick (``<file>::<function>``, every parametrization):
 #: real CI pipeline runs, a coding link through the gate to its commit, a deliberate wait, the local
@@ -100,6 +105,7 @@ SLOW_TESTS = frozenset({
     "test_toolkit_contract.py::test_the_gate_passes_a_small_change_with_its_tests_in_the_named_environment",
     "test_toolkit_contract.py::test_the_ci_pipeline_messages_a_failing_change_draws_state_positive_actions",
     "test_toolkit_contract.py::test_the_gate_fails_a_change_that_breaks_an_earlier_fast_test",
+    "test_toolkit_contract.py::test_the_gate_runs_the_change_s_tests_with_no_plugin_autoloaded",
     "test_toolkit_contract.py::test_a_data_test_whose_data_the_gate_lacks_fails_the_commit",
     "test_toolkit_contract.py::test_a_worker_turn_on_the_fixture_mints_its_toolkit_results_as_evidence",
     "test_run_launch.py::test_a_store_that_cannot_serve_is_store_not_ready_and_a_reconciler_fault_is_itself",
@@ -184,6 +190,99 @@ def _seat_overrides(
             os.environ[CONFIG_DIR_ENV] = previous
 
 
+#: The process's per-run binding tables (``module``, ``attribute``, its release function or ``None`` to
+#: clear the set): a run adds its id when it binds and removes it when it ends, however it ended.
+_RUN_TABLES = (
+    ("auto_research.graph.runtime", "_STORE_RUNS", "release_run_stores"),
+    ("auto_research.graph.runtime", "_CONTRACT_RUNS", "release_run_contract"),
+    ("auto_research.agents.report_jobs", "_BOUND_RUNS", "release"),
+)
+
+
+def _run_tables() -> dict[str, frozenset[str]]:
+    out = {}
+    for module, attribute, _release in _RUN_TABLES:
+        loaded = sys.modules.get(module)
+        out[f"{module}.{attribute}"] = frozenset(getattr(loaded, attribute)) if loaded is not None else frozenset()
+    return out
+
+
+def _release_run_tables(keep: dict[str, frozenset[str]]) -> None:
+    """Release every run a table holds beyond ``keep``, through its own release function."""
+    for module, attribute, release in _RUN_TABLES:
+        loaded = sys.modules.get(module)
+        if loaded is None:
+            continue
+        for run_id in set(getattr(loaded, attribute)) - keep.get(f"{module}.{attribute}", frozenset()):
+            getattr(loaded, release)(run_id)
+
+
+#: Variables a library sets once in the process on its first import, never put back (a first use inside a
+#: test is not that test's leak): set, or extended by a prefix ahead of the value it held (OpenCV prepends
+#: its library folder), they are not reported; any other change, or an unset, is.
+_SET_BY_LIBRARIES = {
+    "LD_LIBRARY_PATH": "OpenCV's import (cv2, through docling's local document parse) prepends its lib64",
+    "TORCHINDUCTOR_CACHE_DIR": "torch's inductor cache, on its first use",
+}
+
+
+@pytest.fixture(autouse=True)
+def _a_process_state_unchanged(request: pytest.FixtureRequest) -> Iterator[None]:
+    """A test leaves the process as it found it (ruled 2026-12-01, row T2; after CPython's
+    ``saved_test_environment``): ``os.environ`` and the per-run binding tables (:data:`_RUN_TABLES`) are
+    read before the test and again after every fixture it used was torn down (this fixture is set up
+    first: pytest sets up one conftest's autouse fixtures of a scope in name order (``dir()``: an
+    upper-case name would sort ahead), hence the ``_a_`` prefix, so
+    ``monkeypatch``'s undo has run). ``PYTEST_CURRENT_TEST`` is pytest's own. A difference is put back and fails the test at teardown,
+    naming each variable and run: process state changes only through ``monkeypatch``, and a run releases
+    what it bound, however it ended."""
+    environ = dict(os.environ)
+    tables = _run_tables()
+    yield
+    problems: list[str] = []
+    now = dict(os.environ)
+    for key in sorted((set(environ) | set(now)) - {"PYTEST_CURRENT_TEST"}):
+        if environ.get(key) != now.get(key):
+            if key in _SET_BY_LIBRARIES and key in now and (
+                    key not in environ or now[key].endswith(os.pathsep + environ[key])):
+                continue
+            what = "set" if key not in environ else "unset" if key not in now else "changed"
+            problems.append(f"os.environ[{key!r}] {what}")
+            if key in environ:
+                os.environ[key] = environ[key]
+            else:
+                os.environ.pop(key, None)
+    for name, after in _run_tables().items():
+        if after != tables[name]:
+            problems.append(f"{name} holds {sorted(after - tables[name])} (released {sorted(tables[name] - after)})")
+    _release_run_tables(tables)
+    if problems:
+        pytest.fail(f"{request.node.nodeid} changed process state outside monkeypatch: " + "; ".join(problems),
+                    pytrace=False)
+
+
+@pytest.fixture(autouse=True)
+def _dotenv_for_live_tests(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch,
+                           tmp_path_factory: pytest.TempPathFactory) -> None:
+    """Which ``.env`` a test sees (row T2). A live test gets the checkout's ``.env`` (found upward from
+    ``tests/``, as a bare ``load_dotenv()`` finds it, so a worktree reaches the main checkout's), each
+    variable not already set loaded through ``monkeypatch`` and undone after it; nothing is loaded at
+    import, so collecting a live module changes nothing. A deterministic test reads no ``.env``:
+    production's loader (``env._ENV_FILE``, read by ``check_required_env`` and the store's admin secrets)
+    points at an absent file, so a key a test needs is one it sets."""
+    if request.node.get_closest_marker("live"):
+        from dotenv import dotenv_values
+
+        found = next((d / ".env" for d in _TESTS_DIR.parents if (d / ".env").is_file()), None)
+        for key, value in (dotenv_values(found) if found else {}).items():
+            if value is not None and key not in os.environ:
+                monkeypatch.setenv(key, value)
+        return
+    from auto_research import env
+
+    monkeypatch.setattr(env, "_ENV_FILE", tmp_path_factory.getbasetemp() / "absent.env")
+
+
 @pytest.fixture(scope="session")
 def _session_runtime_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return tmp_path_factory.mktemp("runtime")
@@ -264,9 +363,6 @@ def _stores_unbound():
     store_config.reset()
     yield
     store_config.reset()
-    runtime = sys.modules.get("auto_research.graph.runtime")
-    if runtime is not None:  # a run that ended without releasing them would refuse the next test's
-        runtime._STORE_RUNS.clear()
 
 
 @pytest.fixture(autouse=True)

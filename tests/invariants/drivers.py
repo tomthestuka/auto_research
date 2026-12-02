@@ -149,6 +149,10 @@ from unittest import mock
 from auto_research.agents.roles import ModelCallFailed, ReactBudgetExhausted  # noqa: F401
 from auto_research.models.types import ModelResponse, RoleModelConfig, ToolCall
 from tests.fixtures import store_records
+# The oracle's doubles live with every other double (row T1, 2026-12-01), named here as before.
+from tests.doubles import ScriptedCoderClient as _ScriptedCoderClient  # noqa: F401
+from tests.doubles import ScriptedHuman, ScriptedProvider  # noqa: F401
+from tests.doubles import UnscriptedProvider as _Unscripted
 
 #: The four seat kinds the freeze drives.
 ROLES = ("reviewer", "librarian", "worker", "lead")
@@ -197,7 +201,7 @@ def session_runtime(unit: Any) -> Any:
     """The session leg's runtime for ``unit`` (``SessionDriver``'s factory): the scripted agent
     runtime, with no basic tool of its own (no clause script calls one), so a name the door does not
     serve is answered as an SDK answers a tool it does not have (``tests.runtimes.NO_SUCH_NATIVE``)."""
-    from tests.runtimes import ScriptedRuntime
+    from tests.doubles import ScriptedRuntime
 
     return ScriptedRuntime(unit, native_tools=())
 
@@ -428,56 +432,6 @@ class Sent:
                 for result in getattr(message, "results", None) or ()]
 
 
-class ScriptedProvider:
-    """The provider network of one seat: answers each ``ModelHandle.call`` with its script's next item.
-
-    A script error is raised as :class:`ScriptError` and kept in ``errors``, so one raised in a task
-    the test does not await (a resumed turn runs in the channel's) still fails the turn."""
-
-    def __init__(self) -> None:
-        self.script: list[Any] = []
-        self.sent: list[Sent] = []
-        self.errors: list[ScriptError] = []
-        self._calls = 0
-        #: Where this seat's coding-link record forks go (the ``compactor=`` script; B5b).
-        self.link_records: "ScriptedProvider | None" = None
-
-    def load(self, script: Sequence[Any]) -> None:
-        """The items the next calls are answered with, one per call."""
-        if isinstance(script, (str, bytes)) or not isinstance(script, Sequence):
-            raise ScriptError(f"a script is a list of items, not {type(script).__name__}")
-        self.script = list(script)
-
-    async def call(self, messages, config, *, schema=None, tools=None, tool_choice="auto",
-                   images=(), documents=(), cache_prefix=False) -> ModelResponse:
-        if self.link_records is not None and getattr(schema, "__name__", "") == "LinkSummary":
-            # The lead's fork for a closed link's record: answered by the compactor script, its
-            # text item read as the record's summary.
-            answer = await self.link_records.call(messages, config, schema=schema, tools=tools,
-                                                  tool_choice=tool_choice, cache_prefix=cache_prefix)
-            return ModelResponse(stop="end_turn", parsed={"analysis": "", "summary": answer.content})
-        await asyncio.sleep(0)  # a network call yields to the event loop; other seats run meanwhile
-        self._calls += 1
-        sent = Sent(messages=list(messages), tools=[t["name"] for t in tools or ()],
-                    tool_choice=tool_choice, images=list(images), documents=list(documents),
-                    definitions=[dict(t) for t in tools or ()], schema=schema)
-        self.sent.append(sent)
-        try:
-            if not self.script:
-                raise ScriptError(f"model call {self._calls} came past the end of the script")
-            item = self.script.pop(0)
-            if callable(item):
-                try:
-                    item = item(sent)
-                    if inspect.isawaitable(item):
-                        item = await item
-                except Exception as exc:  # noqa: BLE001 - the test's own callable
-                    raise ScriptError(f"script item for model call {self._calls} raised {exc!r}") from exc
-            return _answer(item, self._calls)
-        except ScriptError as exc:
-            self.errors.append(exc)
-            raise
-
 
 class ResumedTurnFailed(Exception):
     """A resumed turn's failure as the channel recorded it (``channel.resume.error``): the router
@@ -506,15 +460,6 @@ class _Network:
         return await target.call(messages, config, **kwargs)
 
 
-class _Unscripted:
-    """The provider network of a vendor no scripted model serves in this run: any call is the test's error."""
-
-    def __init__(self, vendor: str) -> None:
-        self.vendor = vendor
-
-    async def call(self, *args: Any, **kwargs: Any) -> ModelResponse:
-        raise ScriptError(f"a model of vendor {self.vendor!r} was called, and no script serves it in this run")
-
 
 # ── the person at the human channel ───────────────────────────────────────────────────────
 
@@ -526,73 +471,6 @@ class Reply:
     text: str
     files: dict[str, bytes | str] | None = None
 
-
-class ScriptedHuman:
-    """The person at the human channel, the one thing faked on it: a ``human_handler`` answering each
-    query with its script's next reply. A reply is a ``str``, a :class:`Reply`, or a callable of the
-    ``HumanQuery`` returning one. A reply's files are saved into the query's ``reply_dir`` as a
-    connector saves them; the runtime mints them (``hitl.attachments.mint_reply_attachments``).
-
-    ``queries`` are the queries the human was sent. A query past the end of the script, or a callable
-    reply that raises, is recorded in ``errors`` and raised as :class:`ScriptError` by the turn;
-    production meets :class:`ActorScriptFailed` (the router's task calls the human).
-
-    ``optional=True``: the run may close with replies unused (a cell whose target sends the human a
-    query that today's code does not send); otherwise an unused reply is the test's error.
-
-    ``notify(text)`` takes a notice, as the Telegram connector's does (the channel's mirror of
-    seat-to-seat texts, the stop checklist); ``notices`` keeps them in order."""
-
-    def __init__(self, replies: Sequence[Any] = (), *, optional: bool = False) -> None:
-        if isinstance(replies, (str, Reply)) or not isinstance(replies, Sequence):
-            raise ScriptError(f"a human script is a list of replies, not {type(replies).__name__}")
-        self.replies = list(replies)
-        self.optional = optional
-        self.queries: list[Any] = []
-        self.notices: list[str] = []
-        #: Everything the human was sent, in order: ``("query", HumanQuery)`` or ``("notice", text)``.
-        self.received: list[tuple[str, Any]] = []
-        self.errors: list[ScriptError] = []
-
-    async def notify(self, text: str) -> None:
-        self.notices.append(text)
-        self.received.append(("notice", text))
-
-    async def __call__(self, query: Any) -> Any:
-        import mimetypes
-
-        from auto_research.schemas import HumanAttachment, HumanResponse
-
-        self.queries.append(query)
-        self.received.append(("query", query))
-        try:
-            if not self.replies:
-                raise ScriptError(f"human query {len(self.queries)} came past the end of the human's script")
-            item = self.replies.pop(0)
-            if callable(item):
-                try:
-                    item = item(query)
-                except Exception as exc:  # noqa: BLE001 - the test's own callable
-                    raise ScriptError(f"human reply {len(self.queries)} raised {exc!r}") from exc
-            reply = Reply(item) if isinstance(item, str) else item
-            if not isinstance(reply, Reply):
-                raise ScriptError(f"human reply {len(self.queries)} is not a str or a Reply: {item!r}")
-            if reply.files and query.reply_dir is None:
-                raise ScriptError(f"human reply {len(self.queries)} carries files, and its query names no reply_dir")
-        except ScriptError as exc:
-            self.errors.append(exc)
-            raise ActorScriptFailed(str(exc)) from exc
-        attachments = []
-        for name, body in (reply.files or {}).items():
-            path = Path(query.reply_dir) / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            if isinstance(body, str):
-                path.write_text(body, encoding="utf-8")
-            else:
-                path.write_bytes(body)
-            mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
-            attachments.append(HumanAttachment(path=path, filename=name, mime_type=mime))
-        return HumanResponse(query_id=query.id, answer=reply.text, attachments=attachments)
 
 
 # ── the coder's author process ───────────────────────────────────────────────────────────
@@ -632,56 +510,6 @@ class _CoderScript:
             self.errors.append(exc)
             raise ActorScriptFailed(str(exc)) from exc
 
-
-class _ScriptedCoderClient:
-    """The Claude SDK client of one coding session (``sdk_client_factory``): the author process,
-    outside the code under test. Each ``query`` applies the coder script's next edit to the session's
-    working tree (``options.cwd``); the response narrates it."""
-
-    def __init__(self, options: Any, script: _CoderScript) -> None:
-        self.worktree = Path(options.cwd)
-        self.script = script
-        self._said = ""
-        self._in_turn = False
-
-    async def connect(self) -> None:
-        return None
-
-    async def disconnect(self) -> None:
-        return None
-
-    async def interrupt(self) -> None:
-        return None
-
-    async def query(self, message: str, session_id: str = "default") -> None:
-        self.script.briefs.append(message)
-        if self._in_turn:
-            return  # a steer joins the turn in flight (``ClaudeSdkBackend.steer``); no new turn
-        self._in_turn = True
-        try:
-            edit = self.script.next_edit(message, self.worktree)
-        except BaseException:
-            self._in_turn = False
-            raise
-        for rel, text in edit.items():
-            path = self.worktree / rel
-            if text is None:
-                path.unlink(missing_ok=True)
-            else:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(text, encoding="utf-8")
-        self._said = f"Edited {', '.join(sorted(edit)) or 'nothing'}."
-
-    async def receive_response(self):
-        from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock
-
-        try:
-            await asyncio.sleep(0)
-            yield AssistantMessage(content=[TextBlock(text=self._said)], model="fake")
-            yield ResultMessage(subtype="success", duration_ms=0, duration_api_ms=0, is_error=False,
-                                num_turns=1, session_id="scripted", total_cost_usd=0.0)
-        finally:
-            self._in_turn = False
 
 
 def _answer(item: Any, n: int) -> ModelResponse:

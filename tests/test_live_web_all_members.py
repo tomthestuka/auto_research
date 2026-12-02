@@ -19,7 +19,6 @@ import time
 from pathlib import Path
 
 import pytest
-from dotenv import load_dotenv
 
 from auto_research.agents.react import (
     WEB_FETCH_TOOL,
@@ -31,7 +30,7 @@ from auto_research.models import ModelMessage, load_registry
 
 pytestmark = pytest.mark.live
 
-_WEB_ROLES = ["reviewer", "analyst_lead", "analyst_worker", "analyst_colead"]
+_WEB_ROLES = ["reviewer", "analyst", "analyst_colead"]  # one analyst role since step 6a
 
 _QUESTION = (
     "In IXPE X-ray polarimetry, the ixpeobssim tool `xpbin` supports event weighting. Search the "
@@ -71,13 +70,14 @@ class _RecordingProvider(ReadOnlyToolProvider):
 
 
 def test_live_all_web_members_can_search(tmp_path):
-    load_dotenv()
     from auto_research.sources import WebSource
 
     registry = load_registry()
     members: dict[str, object] = {}
     for role in _WEB_ROLES:
         for handle in registry.resolve(role).handles:
+            if handle.config.provider == "google":
+                continue  # dropped from the live grid 2026-12-01 (its adapter is stale against Google's current API)
             members.setdefault(handle.config.name, handle)
 
     results: dict[str, dict] = {}
@@ -144,15 +144,7 @@ def test_live_all_web_members_can_search(tmp_path):
 
     # Assert every member round-tripped the web tools (≥1 successful web call). Scientific content
     # is NOT asserted (logged for review); this is a per-provider tool-integration check.
-    # `google` is a known xfail: the Gemini adapter drops `thought_signature`, so Gemini 400s on the
-    # 2nd tool call of any loop (handoff [I8]). Excluded until that adapter fix lands; the other two
-    # providers must pass. Flip this by removing "google" once [I8] is fixed.
-    _KNOWN_BROKEN_PROVIDERS = {"google"}
-    broken = [n for n, r in results.items()
-              if r["provider"] in _KNOWN_BROKEN_PROVIDERS and not r["any_ok"]]
-    if broken:
-        print(f"\n[web-members] KNOWN xfail ([I8], Gemini thought_signature): {broken}")
     failed = [f"{n} ({r['provider']}): {r['error'] or 'no successful web call'}"
               for n, r in results.items()
-              if not r["any_ok"] and r["provider"] not in _KNOWN_BROKEN_PROVIDERS]
+              if not r["any_ok"]]
     assert not failed, "members that did NOT successfully use the web tools:\n  " + "\n  ".join(failed)

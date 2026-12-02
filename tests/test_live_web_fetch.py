@@ -16,7 +16,6 @@ import time
 from pathlib import Path
 
 import pytest
-from dotenv import load_dotenv
 
 from auto_research.agents.react import execute_web_fetch
 from auto_research.sources import WebSource
@@ -27,7 +26,6 @@ _URL = "https://en.wikipedia.org/wiki/X-ray_binary"  # stable, long, on-domain r
 
 
 def test_live_web_fetch_reads_and_pages_real_page():
-    load_dotenv()
     if not os.getenv("TAVILY_API_KEY"):
         pytest.skip("TAVILY_API_KEY not set")
 

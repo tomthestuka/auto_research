@@ -35,10 +35,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from dotenv import load_dotenv
 
 pytestmark = pytest.mark.live
-load_dotenv()
 
 LOG = Path(__file__).resolve().parents[1] / "logs" / "dev" / "input-validator"
 #: The roles a toolkit's tool definitions reach: the workers (every tool). The lead reads the store's

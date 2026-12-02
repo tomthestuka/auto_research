@@ -25,7 +25,8 @@ from auto_research.units.runtime import (
     runtime_name,
 )
 from tests.invariants.drivers import open_run, report_tools
-from tests.runtimes import ScriptedRuntime, scripted
+from tests.runtimes import scripted
+from tests.doubles import ScriptedRuntime
 
 
 @pytest.fixture(autouse=True)
@@ -462,7 +463,7 @@ def test_a_session_whose_start_fails_is_the_units_recorded_fault_with_its_parent
     ``no_report``) with the lead told (by the spawn registry's delivery of its brief's outcome, once:
     step 6a row S), and the started session is closed."""
     from auto_research.harness.loop import HarnessFault
-    from tests.runtimes import ScriptedRuntime
+    from tests.doubles import ScriptedRuntime
 
     class FailingStart(ScriptedRuntime):
         async def start(self, spec):
@@ -489,7 +490,7 @@ def test_a_session_whose_start_fails_is_the_units_recorded_fault_with_its_parent
 
 
 def test_a_close_cut_short_is_retried_and_one_failing_close_stops_no_other(tmp_path):
-    from tests.runtimes import ScriptedRuntime
+    from tests.doubles import ScriptedRuntime
 
     class InterruptedClose(ScriptedRuntime):
         cut = True

@@ -22,7 +22,8 @@ from auto_research.provenance.capture import inputs_before, receipt_call
 from auto_research.sandbox import jail
 from auto_research.sandbox.opener import Opener
 from tests.fixtures.toolkit import RECORDED_COMMIT
-from tests.test_sandbox import _FakeRegistry, _FakeSandbox
+from tests.doubles import FakeRegistry
+from tests.doubles import FakeSandbox
 
 pytestmark = pytest.mark.skipif(not jail.jail_available()[0], reason="bwrap cannot run on this host")
 
@@ -98,9 +99,9 @@ def test_a_toolkit_call_naming_tmp_receipts_the_units_own_file_under_its_tmp_spe
     host.write_bytes(b"someone else's file\n")
     try:
         store = ReceiptStore(tmp_path / "receipts")
-        registry = _FakeRegistry(known={tool}, mcp=set(), schema={"properties": {"csv_path": {"kind": "path"}}})
+        registry = FakeRegistry(known={tool}, mcp=set(), schema={"properties": {"csv_path": {"kind": "path"}}})
         provider = SandboxToolProvider(
-            registry, _FakeSandbox(tool_fn=lambda m, f, a: {"exit_code": 0, "stdout": "ok"}, commit=RECORDED_COMMIT),
+            registry, FakeSandbox(tool_fn=lambda m, f, a: {"exit_code": 0, "stdout": "ok"}, commit=RECORDED_COMMIT),
             cwd=work, receipts=store, receipt_source="analyst_worker_0",
             opener=openers(read=(), write=(work,), tmp=unit_tmp, label="opener-f29"))
         out = asyncio.run(provider.execute(tool, {"csv_path": f"/tmp/{name}"}))
@@ -116,7 +117,7 @@ def test_a_minting_provider_without_an_opener_is_refused_at_construction(tmp_pat
     from auto_research.agents.react import SandboxToolProvider
 
     with pytest.raises(ValueError, match="opener"):
-        SandboxToolProvider(_FakeRegistry(known=set(), mcp=set()), _FakeSandbox(), cwd=tmp_path,
+        SandboxToolProvider(FakeRegistry(known=set(), mcp=set()), FakeSandbox(), cwd=tmp_path,
                             receipts=ReceiptStore(tmp_path / "receipts"), receipt_source="analyst_worker_0")
 
 

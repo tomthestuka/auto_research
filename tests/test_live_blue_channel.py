@@ -42,10 +42,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from dotenv import load_dotenv
 
-
-load_dotenv()
 
 pytestmark = pytest.mark.live
 

@@ -33,9 +33,12 @@ from auto_research.sandbox.coder.backend import (
 )
 from auto_research.toolkit_contract import pipeline_toolkit
 from tests.seats import seat, seated
+from tests.doubles import CoderProgram as _Program
+from tests.doubles import TEXT
+from tests.doubles import ProgramClaudeClient as _ClaudeClient
+from tests.doubles import ProgramCodexClient as _CodexClient
 
 REGISTERED = sorted(harness.PIPELINES)
-TEXT = "the change is in the tree"
 
 #: A coder member selecting each registered pipeline (a native pairing, no key variable named).
 MEMBERS: dict[str, RoleModelConfig] = {
@@ -45,134 +48,6 @@ MEMBERS: dict[str, RoleModelConfig] = {
                                     harness="openai-codex"),
 }
 
-
-class _Program:
-    """The vendor program, scripted: a turn answers :data:`TEXT` once ``release`` is set, and
-    reports its spend."""
-
-    def __init__(self) -> None:
-        self.starts = 0
-        self.stops = 0
-        self.sent: list[str] = []
-        self.steered: list[str] = []
-        self.release = threading.Event()
-        self.configs: list[Any] = []
-        #: The vendor's error text for a failed turn (no reply text then); ``None`` for a turn that works.
-        self.fail: str | None = None
-        #: Why the program does not come up (its bring-up raises this); ``None`` when it does.
-        self.refuse_start: str | None = None
-        #: Set to hold the program's bring-up until released (a stop landing during a start).
-        self.hold_start: threading.Event | None = None
-        #: The bring-up and close, in the order they happened.
-        self.log: list[str] = []
-
-    def bring_up(self) -> None:
-        """The program coming up: held while :attr:`hold_start` is unset, then counted."""
-        if self.refuse_start is not None:
-            raise OSError(self.refuse_start)
-        self.log.append("starting")
-        if self.hold_start is not None:
-            self.hold_start.wait(10)
-        self.starts += 1
-        self.log.append("started")
-
-
-class _ClaudeClient:
-    """``ClaudeSDKClient``'s four methods over a :class:`_Program`."""
-
-    def __init__(self, program: _Program, options: Any) -> None:
-        self.program = program
-        program.configs.append(options)
-        self.in_turn = False
-
-    async def connect(self) -> None:
-        await asyncio.to_thread(self.program.bring_up)
-
-    async def query(self, message: str) -> None:
-        if self.in_turn:
-            self.program.steered.append(message)
-        else:
-            self.in_turn = True
-            self.program.sent.append(message)
-
-    async def receive_response(self):
-        from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock
-
-        while not self.program.release.is_set():
-            await asyncio.sleep(0.005)
-        failure = self.program.fail
-        if failure is None:
-            yield AssistantMessage(content=[TextBlock(text=TEXT)], model="m")
-        self.in_turn = False
-        yield ResultMessage(subtype="error_during_execution" if failure else "success", duration_ms=1,
-                            duration_api_ms=1, is_error=failure is not None, num_turns=1,
-                            session_id=f"s{self.program.starts}", result=failure,
-                            total_cost_usd=0.25 * len(self.program.sent))
-
-    async def disconnect(self) -> None:
-        self.program.stops += 1
-        self.program.log.append("stopped")
-
-
-class _CodexClient:
-    """The ``openai_codex.client.CodexClient`` methods the backend calls, over a :class:`_Program`."""
-
-    def __init__(self, program: _Program, config: Any) -> None:
-        self.program = program
-        program.configs.append(config)
-        self.turns: dict[str, queue.Queue] = {}
-
-    def start(self) -> None:
-        self.program.bring_up()
-
-    def initialize(self) -> None:
-        return None
-
-    def account_login_start(self, _params: Any) -> Any:
-        return SimpleNamespace(login_id="l1")
-
-    def thread_start(self, _params: Any) -> Any:
-        return SimpleNamespace(thread=SimpleNamespace(id=f"thread-{self.program.starts}"))
-
-    def turn_start(self, _thread_id: str, message: str) -> Any:
-        self.program.sent.append(message)
-        return SimpleNamespace(turn=SimpleNamespace(id=f"turn-{len(self.program.sent)}"))
-
-    def register_turn_notifications(self, turn_id: str) -> None:
-        notes: queue.Queue = queue.Queue()
-        self.turns[turn_id] = notes
-
-        def feed() -> None:
-            self.program.release.wait()
-            failure = self.program.fail
-            if failure is None:
-                notes.put(SimpleNamespace(method="item/completed", payload=SimpleNamespace(
-                    item=SimpleNamespace(type="agentMessage", text=TEXT))))
-            notes.put(SimpleNamespace(method="thread/tokenUsage/updated", payload=SimpleNamespace(
-                token_usage=SimpleNamespace(last=SimpleNamespace(
-                    input_tokens=1000, cached_input_tokens=0, output_tokens=100)))))
-            notes.put(SimpleNamespace(method="turn/completed", payload=SimpleNamespace(
-                turn=SimpleNamespace(status="failed" if failure else "completed", error=failure))))
-
-        threading.Thread(target=feed, daemon=True).start()
-
-    def next_turn_notification(self, turn_id: str) -> Any:
-        note = self.turns[turn_id].get()
-        if isinstance(note, BaseException):
-            raise note
-        return note
-
-    def unregister_turn_notifications(self, turn_id: str) -> None:
-        self.turns.pop(turn_id, None)
-
-    def turn_steer(self, _thread_id: str, _turn_id: str, message: str) -> None:
-        self.program.steered.append(message)
-
-    def close(self) -> None:
-        self.program.stops += 1
-        self.program.log.append("stopped")
-        for notes in self.turns.values():
-            notes.put(RuntimeError("closed"))
 
 
 def _script_claude(monkeypatch: Any, program: _Program) -> dict[str, Any]:

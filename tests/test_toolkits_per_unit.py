@@ -241,7 +241,7 @@ def test_a_worker_is_granted_only_its_own_toolkits_tools(two_toolkits):
     from auto_research.agents.roles import AnalystAgent
     from auto_research.sandbox.registry import ToolkitRegistry
     from auto_research.units.definitions import definition_of
-    from tests.seats import NoCallModel
+    from tests.doubles import NoCallModel
 
     worker = AnalystAgent(model=NoCallModel())
     worker.definition = definition_of(WORKER_B)
@@ -345,7 +345,8 @@ def test_two_workers_on_two_toolkits_each_run_their_own(two_toolkits, tmp_path, 
     from auto_research.sandbox.workspace import run_dir
     from auto_research.schemas import AnalysisTask
     from auto_research.storage import Storage
-    from tests.seats import NoCallModel, no_call_lead, stand_in, worker_topology
+    from tests.seats import no_call_lead, stand_in, worker_topology
+    from tests.doubles import NoCallModel
 
     _need_jail()
     a, b = two_toolkits

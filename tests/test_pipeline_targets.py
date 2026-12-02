@@ -200,7 +200,7 @@ def test_a_leads_link_is_built_on_its_grants_toolkit(kits, tmp_path, monkeypatch
     authors into it, its seed naming that toolkit."""
     from auto_research.agents.roles import AnalystAgent, _ChainDriver
     from auto_research.sandbox import merge_flow
-    from tests.seats import NoCallModel
+    from tests.doubles import NoCallModel
     from tests.test_merge_flow import _coder_member
 
     monkeypatch.setattr(merge_flow, "_default_sdk_client_factory", _Coder)

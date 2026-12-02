@@ -159,11 +159,12 @@ def test_outside_a_cycle_a_colead_failure_is_raised_as_before(tmp_path):
     from auto_research.agents.react import execute_submit
     from auto_research.schemas import ToolSpec
     from tests.test_chain_advance import _session
-    from tests.test_merge_flow import _FakeLead, _git, _toolkit_repo
+    from tests.test_merge_flow import _git, _toolkit_repo
+    from tests.doubles import FakeLead
 
     repo = _toolkit_repo(tmp_path)
     _git(repo, "checkout", "-q", "-b", "ai")
-    session = _session(ToolSpec.model_validate(_link(0)), lead=_FakeLead(), repo=repo,
+    session = _session(ToolSpec.model_validate(_link(0)), lead=FakeLead(), repo=repo,
                        worktree_base=tmp_path / "wt", review=_hook([_VendorError(529, "busy")]),
                        queries={})
 

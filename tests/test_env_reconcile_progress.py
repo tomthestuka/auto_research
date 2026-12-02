@@ -11,19 +11,8 @@ import asyncio
 import time
 
 from tests.test_env_tools import _reconcile_setup
+from tests.doubles import WholeEventMonitor as _Ledger
 
-
-class _Ledger:
-    """The run monitor's interface, keeping each event whole (summary included)."""
-
-    def __init__(self):
-        self.events: list[dict] = []
-
-    async def record(self, team, event, *, level, summary, actor=None, data=None):
-        self.events.append({"event": event, "level": level, "summary": summary, "data": data or {}})
-
-    def of(self, name):
-        return [e for e in self.events if e["event"] == name]
 
 
 def test_a_long_build_records_its_start_and_a_heartbeat_until_it_ends(tmp_path, monkeypatch):

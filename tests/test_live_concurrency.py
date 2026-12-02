@@ -32,15 +32,12 @@ import time
 from typing import Any
 
 import pytest
-from dotenv import load_dotenv
 from pydantic import BaseModel
 
 from tests.dev_logs import dev_log_path
 from tests.seats import from_seat, seated
 
 pytestmark = pytest.mark.live
-
-load_dotenv()
 
 #: Streams to open per vendor. Six is what the demonstration's contrast tree asks of Alibaba at
 #: concurrency three (two Qwen seats per trial), which is the number in question.

@@ -52,13 +52,12 @@ import time
 from pathlib import Path
 
 import pytest
-from dotenv import load_dotenv
+
+from tests.record import Record
 
 from tests.dev_logs import dev_log_path
 
 pytestmark = pytest.mark.live
-
-load_dotenv()
 
 STOP_AFTER_S = float(os.getenv("AUTO_RESEARCH_STOP_AFTER_S", "300"))
 SPAWN_TIMEOUT_S = float(os.getenv("AUTO_RESEARCH_SPAWN_TIMEOUT_S", "900"))
@@ -135,7 +134,7 @@ def test_stop_mid_drive_cleans_the_tree(tmp_path, monkeypatch):
     # runs of this drill could say the coder wrote nothing and not say WHY).
     monitor = RunMonitor(chatter=10, jsonl_path=run.ledger, run_id=run.run_id)
     grace = float(os.getenv("AUTO_RESEARCH_STOP_GRACE_S", "20"))
-    observed: dict = {"stop_after_s": STOP_AFTER_S}
+    observed = Record(stop_after_s=STOP_AFTER_S)  # one writer per name; a watch tick refines with replace
     clock: dict = {}
 
     async def stop(team, reason: str) -> None:
@@ -174,13 +173,14 @@ def test_stop_mid_drive_cleans_the_tree(tmp_path, monkeypatch):
             dirty = await asyncio.wait_for(asyncio.to_thread(_git, tree, "status", "--porcelain"), timeout=30)
         if session is not None:
             clock["session"] = session
-            observed["worktree"], observed["worktree_base"] = str(tree), getattr(session, "_base_ref", None)
+            observed.replace("worktree", str(tree))
+            observed.replace("worktree_base", getattr(session, "_base_ref", None))
         if dirty and status == "working":
-            observed["tree_dirty_before_stop"] = True
+            observed.replace("tree_dirty_before_stop", True)
             clock.setdefault("dirty", now)
         ending = ("dirty" in clock and now - clock["dirty"] >= grace) or now - clock["spawned"] >= STOP_AFTER_S
         if session is not None and status in {"stopped", "cancelled"} and not dirty:
-            observed["drive_ended_without_writing"] = True
+            observed.replace("drive_ended_without_writing", True)
             ending = True
         if not ending:
             return

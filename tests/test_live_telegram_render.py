@@ -25,7 +25,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from dotenv import load_dotenv
 
 from auto_research.schemas import HumanQuery
 
@@ -72,7 +71,6 @@ def _query(message: str) -> HumanQuery:
 
 
 def test_live_telegram_rich_and_fallback_renders():
-    load_dotenv()
     from auto_research.hitl.telegram import TelegramHandler, _query_markdown
 
     results: dict = {}
@@ -133,7 +131,6 @@ def _attachments(tmp: Path) -> list:
 
 
 def test_live_telegram_attachments(tmp_path):
-    load_dotenv()
     from auto_research.hitl.telegram import TelegramHandler
 
     results: dict = {}

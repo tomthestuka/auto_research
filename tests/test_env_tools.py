@@ -507,8 +507,10 @@ def _manifest_gate():
 def test_a_landed_commit_builds_its_environment_and_the_catalogue_lists_it(tmp_path, monkeypatch):
     """B3c-4, through the lead's submit path: the committed definition is built into the runtime's
     agent conda dir, the ledger records env.build, the lead is told, and `use_env` can see it."""
-    from tests.test_merge_flow import (_FakeClient, _FakeLead, _RecordingMonitor, _coder_member, _git,
-                                       _pass_review, _spec, _toolkit_repo)
+    from tests.test_merge_flow import _coder_member, _git, _pass_review, _spec, _toolkit_repo
+    from tests.doubles import RecordingMonitor
+    from tests.doubles import FakeLead
+    from tests.doubles import RecordingClaudeClient
 
     from auto_research.agents.react import execute_submit
     from auto_research.env import env_catalogue
@@ -519,11 +521,11 @@ def test_a_landed_commit_builds_its_environment_and_the_catalogue_lists_it(tmp_p
     monkeypatch.setattr("auto_research.env.agent_conda_dir", lambda: tmp_path / "agent-conda")
     repo = _toolkit_repo(tmp_path)
     _git(repo, "checkout", "-q", "-b", "ai")
-    mon = _RecordingMonitor()
+    mon = RecordingMonitor()
     session = build_authoring_session(
         _spec(), toolkit_root=repo, worktree_base=tmp_path / "wt", direct_branch="ai",
-        lead=_FakeLead(), coder=_coder_member("fake-model"), run_gate=_manifest_gate(),
-        run_review=_pass_review, sdk_client_factory=lambda _o: _FakeClient(), approve_edit=approve_edit,
+        lead=FakeLead(), coder=_coder_member("fake-model"), run_gate=_manifest_gate(),
+        run_review=_pass_review, sdk_client_factory=lambda _o: RecordingClaudeClient(), approve_edit=approve_edit,
         monitor=mon,
     )
     # The coder's edits, in its own worktree (row K2).
@@ -538,8 +540,10 @@ def test_a_landed_commit_builds_its_environment_and_the_catalogue_lists_it(tmp_p
 
 
 def test_a_commit_whose_environment_fails_to_build_still_stands_and_says_so(tmp_path, monkeypatch):
-    from tests.test_merge_flow import (_FakeClient, _FakeLead, _RecordingMonitor, _coder_member, _git,
-                                       _pass_review, _spec, _toolkit_repo)
+    from tests.test_merge_flow import _coder_member, _git, _pass_review, _spec, _toolkit_repo
+    from tests.doubles import RecordingMonitor
+    from tests.doubles import FakeLead
+    from tests.doubles import RecordingClaudeClient
 
     from auto_research.agents.react import execute_submit
     from auto_research.sandbox.merge_flow import approve_edit, build_authoring_session
@@ -553,11 +557,11 @@ def test_a_commit_whose_environment_fails_to_build_still_stands_and_says_so(tmp_
     monkeypatch.setattr(B, "build", broken)
     repo = _toolkit_repo(tmp_path)
     _git(repo, "checkout", "-q", "-b", "ai")
-    mon = _RecordingMonitor()
+    mon = RecordingMonitor()
     session = build_authoring_session(
         _spec(), toolkit_root=repo, worktree_base=tmp_path / "wt", direct_branch="ai",
-        lead=_FakeLead(), coder=_coder_member("fake-model"), run_gate=_manifest_gate(),
-        run_review=_pass_review, sdk_client_factory=lambda _o: _FakeClient(), approve_edit=approve_edit,
+        lead=FakeLead(), coder=_coder_member("fake-model"), run_gate=_manifest_gate(),
+        run_review=_pass_review, sdk_client_factory=lambda _o: RecordingClaudeClient(), approve_edit=approve_edit,
         monitor=mon,
     )
     # The coder's edits, in its own worktree (row K2).
@@ -570,8 +574,10 @@ def test_a_commit_whose_environment_fails_to_build_still_stands_and_says_so(tmp_
 
 
 def test_a_commit_deleting_a_definition_drops_it_from_the_catalogue(tmp_path, monkeypatch):
-    from tests.test_merge_flow import (_FakeClient, _FakeLead, _RecordingMonitor, _coder_member, _git,
-                                       _pass_review, _spec, _toolkit_repo)
+    from tests.test_merge_flow import _coder_member, _git, _pass_review, _spec, _toolkit_repo
+    from tests.doubles import RecordingMonitor
+    from tests.doubles import FakeLead
+    from tests.doubles import RecordingClaudeClient
 
     from auto_research.agents.react import execute_submit
     from auto_research.env import env_catalogue
@@ -587,11 +593,11 @@ def test_a_commit_deleting_a_definition_drops_it_from_the_catalogue(tmp_path, mo
     B.build(B.read_definition(repo / "envs" / "stack"), conda_dir=tmp_path / "agent-conda", conda_exe="conda",
             base_envs={"astropy": base}, externals={})
     assert "ar-stack" in [e.name for e in env_catalogue({})]
-    mon = _RecordingMonitor()
+    mon = RecordingMonitor()
     session = build_authoring_session(
         _spec(), toolkit_root=repo, worktree_base=tmp_path / "wt", direct_branch="ai",
-        lead=_FakeLead(), coder=_coder_member("fake-model"), run_gate=_manifest_gate(),
-        run_review=_pass_review, sdk_client_factory=lambda _o: _FakeClient(), approve_edit=approve_edit,
+        lead=FakeLead(), coder=_coder_member("fake-model"), run_gate=_manifest_gate(),
+        run_review=_pass_review, sdk_client_factory=lambda _o: RecordingClaudeClient(), approve_edit=approve_edit,
         monitor=mon,
     )
     # The coder's edits, in its own worktree (row K2).
@@ -623,8 +629,10 @@ def test_closing_the_tools_kills_a_running_solve(tmp_path, monkeypatch):
 def test_a_stop_during_the_commit_build_kills_it_and_says_so(tmp_path, monkeypatch):
     import time
 
-    from tests.test_merge_flow import (_FakeClient, _FakeLead, _RecordingMonitor, _coder_member, _git,
-                                       _pass_review, _spec, _toolkit_repo)
+    from tests.test_merge_flow import _coder_member, _git, _pass_review, _spec, _toolkit_repo
+    from tests.doubles import RecordingMonitor
+    from tests.doubles import FakeLead
+    from tests.doubles import RecordingClaudeClient
 
     from auto_research.sandbox import merge_flow
     from auto_research.sandbox.merge_flow import approve_edit, build_authoring_session
@@ -638,11 +646,11 @@ def test_a_stop_during_the_commit_build_kills_it_and_says_so(tmp_path, monkeypat
     monkeypatch.setattr(merge_flow, "build_committed_environments", slow)
     repo = _toolkit_repo(tmp_path)
     _git(repo, "checkout", "-q", "-b", "ai")
-    mon = _RecordingMonitor()
+    mon = RecordingMonitor()
     session = build_authoring_session(
         _spec(), toolkit_root=repo, worktree_base=tmp_path / "wt", direct_branch="ai",
-        lead=_FakeLead(), coder=_coder_member("fake-model"), run_gate=_manifest_gate(),
-        run_review=_pass_review, sdk_client_factory=lambda _o: _FakeClient(), approve_edit=approve_edit,
+        lead=FakeLead(), coder=_coder_member("fake-model"), run_gate=_manifest_gate(),
+        run_review=_pass_review, sdk_client_factory=lambda _o: RecordingClaudeClient(), approve_edit=approve_edit,
         monitor=mon,
     )
     # The coder's edits, in its own worktree (row K2).
@@ -755,7 +763,7 @@ def test_launch_reports_a_changed_external_once_and_records_it(tmp_path, monkeyp
 
 def test_the_launch_step_records_each_reconciled_environment_on_the_ledger(tmp_path, monkeypatch):
     from tests.test_env_build import _fake_conda
-    from tests.test_merge_flow import _RecordingMonitor
+    from tests.doubles import RecordingMonitor
 
     from auto_research.graph import runtime
     from auto_research.sandbox import env_build
@@ -768,7 +776,7 @@ def test_the_launch_step_records_each_reconciled_environment_on_the_ledger(tmp_p
             return fake(argv, **kwargs)
 
     monkeypatch.setattr(env_build, "StoppableRunner", _Runner)
-    mon = _RecordingMonitor()
+    mon = RecordingMonitor()
     asyncio.run(runtime._reconcile_environments(toolkit, mon))
     [event] = mon.of("env.build")
     assert event["data"]["name"] == "ar-built" and event["data"]["status"] == "built"

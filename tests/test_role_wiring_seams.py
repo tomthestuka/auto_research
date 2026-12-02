@@ -403,7 +403,7 @@ def test_wire_unit_gives_the_librarian_identity_folder_stop_channel_and_the_runs
     from auto_research.provenance import ReceiptStore
     from auto_research.run_control import RunControl
     from auto_research.units.wiring import RunContext, wire_unit
-    from tests.seats import NoCallModel
+    from tests.doubles import NoCallModel
 
     runs = _runs_in(tmp_path, monkeypatch)
     control = RunControl()
@@ -584,12 +584,12 @@ def test_a_reviewer_turn_keeps_the_scope_it_admitted(tmp_path, monkeypatch):
     from auto_research.models.types import ModelHandle, RoleModelConfig
     from auto_research.units.wiring import RunContext, wire_unit
     from auto_research.schemas import AnalystReport, FigureRef, ResearchRequest
-    from tests.test_provider_containment import _BrokenAdapter
+    from tests.doubles import BrokenProvider
 
     _runs_in(tmp_path, monkeypatch)
     reviewer = ReviewerAgent(model=ModelHandle(
         role="reviewer", config=RoleModelConfig(name="fake", provider="anthropic", model="fake-rev"),
-        provider=_BrokenAdapter(ValueError("offline"))), prompt="p")
+        provider=BrokenProvider(ValueError("offline"))), prompt="p")
     asyncio.run(wire_unit(reviewer, "reviewer", RunContext(run_id="r1")))
     store = reviewer.receipts
     result = store.mint(source="analyst_lead", kind="result", produced_by="research_toolkit.t.fit", data="PD = 4.0")

@@ -30,7 +30,8 @@ import yaml
 
 from auto_research.monitor import RunMonitor
 from auto_research.units.seats import SeatError, seats_dir
-from tests.seats import NoCallModel, no_call_lead
+from tests.seats import no_call_lead
+from tests.doubles import NoCallModel
 from tests.test_toolkits_per_unit import configure, two_toolkits  # noqa: F401 — the two-toolkit fixtures
 
 

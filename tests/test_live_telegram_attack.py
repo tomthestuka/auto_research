@@ -24,7 +24,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from dotenv import load_dotenv
 
 pytestmark = [pytest.mark.live, pytest.mark.skipif(
     os.getenv("AUTO_RESEARCH_LIVE_TELEGRAM_ATTACK") != "1",
@@ -36,7 +35,6 @@ _PAUSE_S = 1.2  # stay under Telegram's ~1 message/second per chat
 
 
 def test_live_telegram_attack_corpus():
-    load_dotenv()
     from auto_research.hitl.telegram import TelegramHandler, _query_markdown
     from auto_research.schemas import HumanQuery
 

@@ -14,21 +14,8 @@ import pytest
 
 from tests.test_react_ceiling import _hermetic_run
 from tests.seats import no_call_lead
+from tests.doubles import ClosingConnector as _Connector
 
-
-class _Connector:
-    def __init__(self):
-        self.closed = 0
-        self.queries = []
-
-    async def __call__(self, query):
-        from auto_research.schemas import HumanResponse
-
-        self.queries.append(query)
-        return HumanResponse(query_id=query.id, answer="done")
-
-    async def aclose(self):
-        self.closed += 1
 
 
 class _Never:

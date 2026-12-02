@@ -2047,7 +2047,8 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
 - `gate._default_test_runner(worktree, test_paths, *, timeout_s=900, returns_tools=None, masked=None,
   environment, regression=(), validation=())` → `dict` — the real
   Layer-B runner: runs pytest twice in `environment` (the one `_gate_environment` built) (`--junitxml` to a throwaway
-  temp dir), `timeout_s` per invocation. When `store.ci.store_tools(worktree)` finds a store tool and the
+  temp dir), `timeout_s` per invocation, with `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` (only the plugins named
+  with `-p` load; row T2). When `store.ci.store_tools(worktree)` finds a store tool and the
   configuration declares a store (`store.ci.mirror_of`), every pytest run but the live collection gets
   its own `store.ci.throwaway` store: its variables kept through the clean start, its socket folder bound
   read-only, the plugin `ar_store` (the S3 relay) loaded in every run (idle without a store); a store
@@ -2599,3 +2600,9 @@ says otherwise.
 - 2026-12-01 — Row 6a D (docs): the body names the executing unit, the holder and a unit's parent where it named
   the worker, the lead and the debate (registry, sandbox, opener, the authoring flow, `AuthoringSession`); the
   coder's `to="lead"` kept as its literal address for its holder; `round_report_path`'s `n` is the unit's turn count.
+- 2026-12-02 — Row T2: the CI pipeline's nested pytest runs set `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` (kept
+  through the environment's activation): only the plugins the gate names with `-p` load (the return
+  recorder, the test-class labels, the CI store relay), so a plugin installed in the environment (a
+  reordering or rerun plugin) cannot change what the gate judges. Test:
+  `test_toolkit_contract.py::test_the_gate_runs_the_change_s_tests_with_no_plugin_autoloaded` (slow).
+

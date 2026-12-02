@@ -27,7 +27,8 @@ from auto_research.harness.runtime import SessionNotResumable
 from auto_research.models.types import ModelMessage, ModelResponse, ToolResultMessage, ToolResultPart
 from auto_research.units.runtime import SESSION_CLOSED, SESSION_OPEN, SESSION_RESEED, SessionDriver
 from tests.invariants.drivers import open_run, report_tools
-from tests.runtimes import ScriptedRuntime, scripted
+from tests.runtimes import scripted
+from tests.doubles import ScriptedRuntime
 from tests.test_unit_resume import _batch_script, _cut, _fresh_process, _of, _onto, _rows, _task
 
 

@@ -212,7 +212,7 @@ def test_the_reviewers_reach_roots_are_made_before_its_opener_and_its_tmp_is_its
     from auto_research import env as app_env
     from auto_research.agents.roles import ReviewerAgent
     from auto_research.units.wiring import RunContext, wire_unit
-    from tests.seats import NoCallModel
+    from tests.doubles import NoCallModel
 
     papers = tmp_path / "papers-not-yet"
     monkeypatch.setattr(app_env, "papers_dir", lambda: papers)

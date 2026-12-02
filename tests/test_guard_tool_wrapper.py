@@ -39,6 +39,7 @@ from tests.invariants.drivers import (
     tool_named,
 )
 from tests.fixtures.toolkit import RECORDED_COMMIT
+from tests.doubles import FakeToolBackend as _Backend
 
 FIXTURE = Path(__file__).parent / "fixtures" / "guard_tool_wrapper_parity.json"
 REGENERATE = "REGEN_GUARD_TOOL_WRAPPER_PARITY=1 pytest tests/test_guard_tool_wrapper.py -k regenerate"
@@ -358,63 +359,6 @@ def test_an_in_process_producer_is_a_listed_harness_name(tmp_path):
         mint_result(Scope(store=store, source=UNIT), "lookup", {}, ToolOutcome(text="x"))
     assert store.receipts() == []
 
-
-class _Backend:
-    """An execution backend with no provider code: a toolkit tool whose manifest declares a path, a
-    parameter, data and an output folder; ``run`` returns what the tool would return."""
-
-    MANIFEST = {"type": "object", "properties": {
-        "csv_path": {"kind": "path", "type": "string"},
-        "ratios": {"kind": "data", "type": "array"},
-        "threshold": {"kind": "parameter", "type": "number", "default": 1.0},
-        "out_dir": {"kind": "output", "shape": "folder", "type": "string"},
-        "src": {"kind": "record", "type": "object"},
-    }}
-
-    def __init__(self, *, route_error: str | None = None, fence: bool = False, writes: tuple = (),
-                 untested: bool = False, returns: Any = None, manifest: dict | None = None) -> None:
-        self.calls: list = []
-        self.route_error, self.fence, self.writes, self.untested = route_error, fence, writes, untested
-        self.returns, self.manifest = returns, manifest or self.MANIFEST
-
-    def tool_entry(self, name):
-        from auto_research.guard.inputs import ToolEntry
-
-        if name == "absent":
-            return ToolEntry(producer="research_toolkit.pkg.absent", known=False)
-        return ToolEntry(producer=f"research_toolkit.pkg.{name}", schema=self.manifest, module="pkg.lib",
-                         fn=name, writes=self.writes, returns=self.returns)
-
-    def refused(self, entry, arguments):
-        from auto_research.harness.tools import ToolOutcome
-
-        return ToolOutcome(text="outside the reach", is_error=True) if self.fence else None
-
-    async def shell_environment(self):
-        return None, None
-
-    async def route(self, entry, args):
-        return ("elsewhere" if self.untested else None), self.route_error, self.untested
-
-    async def run(self, call):
-        self.calls.append(call)
-        if "out_dir" not in call.sent:  # a manifest without the output folder: a listing, no products
-            return {"exit_code": 0, "stdout": "made", "ratios": [0.25, 0.5]}
-        table = Path(call.sent["out_dir"]) / "table.csv"
-        table.write_text("a,b\n1,2\n", encoding="utf-8")
-        return {"exit_code": 0, "stdout": "made", "ratios": [0.25, 0.5],
-                "products": [{"path": str(table), "caption": "The table"}]}
-
-    async def stamps(self, entry, ran):
-        from auto_research.guard.receipts import Stamps
-
-        return Stamps(env="e" * 64 if self.untested else None, env_default=True, commit=RECORDED_COMMIT,
-                      environment="ar-other" if self.untested else None)
-
-    def finish(self, call, raw, figures, exit_code, elapsed):
-        from auto_research.guard.receipts import Finish
-
-        return Finish(prefix="", suffix="", result=None)
 
 
 def test_the_wrapper_guards_a_backends_call_and_mints_it(tmp_path):
@@ -740,7 +684,7 @@ def test_a_tool_whose_returns_cannot_be_recorded_never_runs(tmp_path):
     cwd = tmp_path / UNIT
     cwd.mkdir()
     store = _store(tmp_path)
-    backend = _Backend(returns={"/x": {"role": "echo", "of": "nope"}})
+    backend = _Backend(returns={"/x": {"role": "echo", "of": "nope"}}, refused=True)
     out = asyncio.run(guard_toolkit_call(backend, "make", {"out_dir": "x"}, Scope(store=store, source=UNIT, cwd=cwd)))
     assert out.is_error and "This tool cannot run" in out.text and "nope" in out.text and "tool_request" in out.text
     assert backend.calls == [] and store.receipts() == []

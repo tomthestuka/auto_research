@@ -31,7 +31,7 @@ from auto_research.provenance.store import ReceiptStore
 from auto_research.sandbox.merge_flow import build_authoring_session
 from auto_research.schemas import AnalysisTask, AnalystReport, ToolReviewVerdict
 from auto_research.schemas.toolspec import AnalystToolRequest
-from tests.chain_stub import stub_link_narrative
+from tests.doubles import stub_link_narrative
 from tests.test_lead_forms import GOOD_LINK
 from tests.test_merge_flow import _coder_member, _git, _git_out, _pass_gate, _toolkit_repo
 
@@ -360,7 +360,7 @@ def test_a_spent_session_that_committed_says_which_commits_it_made(tmp_path):
     and then spend its cap on a follow-up; the message names the commit instead of "it did not
     commit", the wording run polevo-20261104 showed a session that had committed twice."""
     from auto_research.agents.react import execute_submit
-    from tests.test_merge_flow import _FakeLead
+    from tests.doubles import FakeLead
 
     repo = _toolkit_repo(tmp_path)
     _git(repo, "checkout", "-q", "-b", "ai")
@@ -368,7 +368,7 @@ def test_a_spent_session_that_committed_says_which_commits_it_made(tmp_path):
     from auto_research.schemas import ToolSpec
 
     spec = ToolSpec.model_validate(_link(0))
-    session = _session(spec, lead=_FakeLead(), repo=repo, worktree_base=tmp_path / "wt",
+    session = _session(spec, lead=FakeLead(), repo=repo, worktree_base=tmp_path / "wt",
                        review=_review([True, False], reviews), queries={}, submit_cap=2)
 
     async def scenario():

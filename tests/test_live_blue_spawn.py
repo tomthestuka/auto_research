@@ -36,13 +36,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from dotenv import load_dotenv
 
 from tests import live_team
 
 pytestmark = pytest.mark.live
-
-load_dotenv()
 
 #: The run's caps for these cells (``orchestration.yaml`` ``max_agents``/``max_depth``): the starting
 #: seat and a few children, one generation below it plus one, so an agent that over-spawns meets the

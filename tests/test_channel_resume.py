@@ -38,7 +38,8 @@ from auto_research.run_control import (
     RunControl,
     inbox_state,
 )
-from tests.invariants.drivers import CLAIM, ScriptedHuman, open_run, report_content, report_tools
+from tests.invariants.drivers import CLAIM, open_run, report_content, report_tools
+from tests.doubles import ScriptedHuman
 
 
 @pytest.fixture(autouse=True)

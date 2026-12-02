@@ -430,10 +430,11 @@ def test_telegram_stop_never_waits_behind_a_slow_status():
     lands while `/status` still waits on its model."""
     from auto_research.hitl.commands import STATUS_ACK
     from auto_research.hitl.telegram import TelegramHandler
-    from tests.test_hitl import _FakeTGApp, _tg_update
+    from tests.test_hitl import _tg_update
+    from tests.doubles import FakeTelegramApp
 
     async def scenario():
-        handler = TelegramHandler(app=_FakeTGApp(), chat_id="555")
+        handler = TelegramHandler(app=FakeTelegramApp(), chat_id="555")
         ctx = _ctx()
         run = asyncio.create_task(asyncio.sleep(3600))
         ctx.run_control.register_run_task(run)
