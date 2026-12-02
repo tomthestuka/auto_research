@@ -149,7 +149,7 @@ uninstalled configuration rather than silently falling back here.
   per token. 40,000 fits a long-lived production unit's record with 20 team texts and the human's
   words written twice (measured 2026-12-01: 4 production runs, 41 real records); over it the fork
   is asked for shorter sections, then index lines fold, then the unit fails (`ContextTooLarge`).
-  `compaction_texts_lines` (50) and `view_receipt_provenance_lines` (30) (user rulings 2026-12-02;
+  `compaction_texts_lines` (50) and `view_receipt_provenance_lines` (30) and `view_receipt_provenance_origins` (30) (user rulings 2026-12-02;
   small tuning numbers are global settings): the record lists the newest 50 texts shown (reports,
   briefs, answers) and the newest 50 closed coding links one line each, older ones folded into a count
   line (their words stay in the unit's `reports/shown/` files), so a coordinator with many children
@@ -520,4 +520,5 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   `stream`, `max_tokens` or `max_output_tokens` refused at load; `model_capabilities.yaml` gains `dashscope /
   qwen4-max` (images, no documents, probed live); `orchestration.yaml` `compaction_record_cap_tokens`,
   `compaction_index_entries`, `compaction_recent_team_messages` (user rulings 2026-12-01), `compaction_texts_lines`
-  (50) and `view_receipt_provenance_lines` (30) (user rulings 2026-12-02), read by `env.compaction_config`.
+  (50) and `view_receipt_provenance_lines` (30), `view_receipt_provenance_origins` (30) (user rulings 2026-12-02), read by `env.compaction_config`.
+- 2026-12-02 — P1: `view_receipt_provenance_origins: 30` added to `orchestration.yaml` (and `.example`), read by `env.compaction_config` (`provenance_origins`).
