@@ -179,7 +179,8 @@ criterion, scratch folder and the documents to read; this part holds what every 
   the code, config or ledger before repeating or acting on it.
 - **A property the system claims and lacks is a bug:** fix its root cause and verify end to end; keep the claim's wording.
 - **The review** (the clause above) is yours to spawn when your row is done: a fresh agent (opus or sonnet, never fable)
-  given your row, the review clause and the threat model, writing `tmp_review_<step>_<row>.md` in the main checkout.
+  given your row, the review clause and the threat model, writing `logs/dev/reviews/<row>.md` in the main checkout (a review is a dev log, never a root `tmp_*` file;
+    user 2026-12-02).
   - Threat model: honest LLM agents and coders under deadline pressure, not attackers; the bounding structure is the
     jail, read-only `.git`, the decorrelated co-lead and the human merge; security is set aside.
   - Fix every confirmed finding that can change a result (a wrong or lost record, a wrong verdict, lost human words, a
@@ -1759,3 +1760,5 @@ one clause per ruling; detail in git history.
   grant fields' descriptions and the `rebrief` refusals name only the tools a unit holds; `read_file` names the PDF
   reader the turn has; example handles read `spectral_fit:` (the retired `analyst_worker_0` gone from model-read text);
   every role's `tools_sha256` moved (a resumed SDK session restarts from the ledger).
+- 2026-12-02 — Ruling (user): a stateless review is written to `logs/dev/reviews/<row>.md`, never a root `tmp_*`
+  file (§3 Coding subagents).
