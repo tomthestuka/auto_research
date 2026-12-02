@@ -16,7 +16,6 @@ import asyncio
 import json
 
 import pytest
-from dotenv import load_dotenv
 from pydantic import BaseModel
 
 from auto_research.env import ContextEditingConfig
@@ -80,7 +79,6 @@ def _trajectory():
 
 
 def test_live_context_editing_clears_and_reports(monkeypatch):
-    load_dotenv()
     monkeypatch.setattr(
         "auto_research.models.providers.anthropic.context_editing_config", lambda: _LOW_TRIGGER
     )
@@ -191,7 +189,6 @@ def test_live_retuned_clearing_keeps_tool_search_and_reports(monkeypatch, tmp_pa
     """
     from auto_research.env import ToolSearchConfig, context_editing_config
 
-    load_dotenv()
     base = context_editing_config()
     arms = {
         "retuned": base._replace(enabled=True, trigger_tokens=3000, clear_at_least_tokens=500,

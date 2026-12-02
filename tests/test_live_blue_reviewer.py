@@ -36,13 +36,10 @@ import json
 from typing import Any
 
 import pytest
-from dotenv import load_dotenv
 
 from tests import live_team
 
 pytestmark = pytest.mark.live
-
-load_dotenv()
 
 UNIT = "reviewer"
 CHILD = "analyst"

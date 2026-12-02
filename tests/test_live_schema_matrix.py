@@ -21,13 +21,11 @@ import os
 import time
 
 import pytest
-from dotenv import load_dotenv
 from pydantic import BaseModel
 
 from auto_research.models.providers.anthropic import AnthropicProvider
 from auto_research.models.providers.dashscope import DashscopeProvider
 from auto_research.models.providers.deepseek import DeepSeekProvider
-from auto_research.models.providers.google import GoogleProvider
 from auto_research.models.providers.openai import OpenAIProvider
 from auto_research.models.providers.zai import ZaiProvider
 from auto_research.models.types import (
@@ -93,13 +91,7 @@ PROVIDERS = [
     # trajectory tests, with only the model id changing. This catches model-specific behaviour
     # hidden by a vendor-wide descriptor (notably tool/schema compatibility and ref handling).
     ("dashscope", DashscopeProvider(), "qwen3.7-plus"),
-    # Google is here because it is WIRED and holds a graph role (`librarian_io`'s third member),
-    # not because it is expected to pass every cell. Its multi-turn tool use is the known-broken
-    # axis ([I8]), so some cells are expected to record a limitation — and that is a measurement.
-    # It had been absent from this list entirely, which meant the one adapter with a documented
-    # defect was also the one nobody measured; `tests/test_provider_matrix.py` now fails if any
-    # wired vendor goes missing again.
-    ("google", GoogleProvider(), "gemini-3.5-flash"),
+    # Google: dropped from the live grid 2026-12-01 (its adapter is stale against Google's current API).
 ]
 
 QWEN_MODELS = ["qwen3.8-max", "qwen3.7-plus"]
@@ -214,7 +206,6 @@ def test_live_schema_is_accepted_with_tools_declared(
     asks a model to invent a whole record from nothing. The assertion stays strict: what is
     relaxed is the unnatural demand, not the validation.
     """
-    load_dotenv()
     _skip_without_key(provider)
     messages = [
         ModelMessage(
@@ -298,9 +289,7 @@ def test_live_compose_with_real_schema_after_a_real_trajectory(
     So: two `tool_choice="auto"` turns that really call a tool, then the terminal compose with a
     REAL schema and `tool_choice="none"` over the accumulated history.
     """
-    load_dotenv()
     _skip_without_key(provider)
-    load_dotenv()
     seed = [
         ModelMessage(
             role="system",
@@ -413,7 +402,6 @@ def test_live_qwen_reasoning_effort_latency(model, reasoning_effort):
     default for ordinary agent work, and ``medium`` Alibaba's server default. The test asserts only
     schema validity; elapsed time and token classes are evidence written to the development log.
     """
-    load_dotenv()
     provider = DashscopeProvider()
     _skip_without_key(provider)
     messages = [
@@ -495,7 +483,6 @@ def test_live_schemaless_vendor_reaches_and_calls_a_tool(provider_name, provider
     Nine consequences of one billing gate would bury the cause, which is the same rule the coder
     matrix follows.
     """
-    load_dotenv()
     _skip_without_key(provider)
 
     messages = [
@@ -565,7 +552,6 @@ def test_live_schemaless_vendor_sends_its_schema_by_the_route_it_supports(
     Checked against the real adapter, and without spending a call: what could regress is the
     *request*, and a vendor whose account cannot answer still lets us assert how we would ask.
     """
-    load_dotenv()
     vendor = provider.vendor
     assert not vendor.supports_strict_schema
     assert vendor.schema_via_tool, (
@@ -604,7 +590,6 @@ def test_live_a_plain_answer_classifies_as_end_turn(provider_name, provider, mod
     field, and `_continuation_for` then judges the turn on its content alone. That is a safe
     fallback and a silent loss of the signal, which is exactly how a stop reason goes unnoticed.
     """
-    load_dotenv()
     _skip_without_key(provider)
     response = asyncio.run(_handle(provider_name, provider, model).call(
         [ModelMessage(role="user", content="Reply with exactly: DONE")],
@@ -634,7 +619,6 @@ def test_live_a_tool_calling_turn_is_recognised_by_its_tool_calls(provider_name,
     The hand-written one taught this lesson too: its `additionalProperties` reached Gemini as
     `additional_properties` and hard-400'd, i.e. a defect of my fixture rather than of the code.
     """
-    load_dotenv()
     _skip_without_key(provider)
     from auto_research.agents.react import TURN_END_TOOL, turn_end_tool_def
 
@@ -704,7 +688,6 @@ def test_live_a_provoked_qwen_throttle_is_waited_out_not_fatal():
     """
     import logging
 
-    load_dotenv()
     provider = DashscopeProvider()
     _skip_without_key(provider)
     # Load profile as knobs, because the condition is **serving capacity, not a rate limit** and

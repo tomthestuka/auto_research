@@ -8,7 +8,6 @@ import asyncio
 import json
 
 import pytest
-from dotenv import load_dotenv
 
 from auto_research.sources import ArxivSource, NasaAdsSource, WebSource
 from auto_research.sources.downloads import download_and_ingest_result, papers_dir
@@ -20,7 +19,6 @@ pytestmark = pytest.mark.live
 
 
 def test_live_sources_black_hole_binary():
-    load_dotenv()
     query = "black hole binary"
     sources = [
         ("arxiv", ArxivSource()),

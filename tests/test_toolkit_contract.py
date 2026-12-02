@@ -663,6 +663,27 @@ def test_the_gate_passes_a_small_change_with_its_tests_in_the_named_environment(
     assert returns and all(c.passed for c in returns), returns
 
 
+#: A test of the change asking which plugins its run loaded: only those the gate names with ``-p``.
+_PLUGINS_TEST = '''
+
+def test_only_the_plugins_the_gate_names_load(pytestconfig):
+    assert os.environ.get("PYTEST_DISABLE_PLUGIN_AUTOLOAD") == "1"
+    assert pytestconfig.pluginmanager.list_plugin_distinfo() == []
+'''
+
+
+def test_the_gate_runs_the_change_s_tests_with_no_plugin_autoloaded(make_toolkit, brief_store):
+    """The gate's nested pytest loads no plugin by entry point (``PYTEST_DISABLE_PLUGIN_AUTOLOAD``, row
+    T2): only its own, named with ``-p``, so a plugin installed in the environment (a reordering or rerun
+    plugin) cannot change what it judges. The change's own test asserts it from inside the run."""
+    _need_jail()
+    root = make_toolkit(stores=[brief_store["entry"]])
+    _add_band_totals(root, extra_test=_PLUGINS_TEST)
+    report = _gate(root, brief_store["record"])
+    pytest_job = next(c for c in report.layer_b if c.name == "layer_b.pytest")
+    assert report.passed and pytest_job.passed, (report.reason, pytest_job.detail)
+
+
 def test_the_gate_fails_a_change_that_breaks_an_earlier_fast_test(make_toolkit, brief_store):
     """The earlier fast tests of every package naming the environment run with the change: one
     that the change breaks in ``other_utils`` fails ``layer_b.regression``, naming the test."""

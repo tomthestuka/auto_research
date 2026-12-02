@@ -27,7 +27,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from dotenv import load_dotenv
 
 from auto_research.schemas import HumanQuery
 
@@ -143,7 +142,6 @@ _CHANNELS = {
 
 
 def test_live_hitl_emits_markdown_across_channels():
-    load_dotenv()  # surface the configured Slack/Twilio creds (never read here, just loaded)
 
     # Best-effort sender tag so the message header shows the "<role> (<model>)" label a real
     # run would; cosmetic, so any resolution failure leaves it blank.

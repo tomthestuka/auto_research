@@ -38,7 +38,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
-from dotenv import load_dotenv
 
 from auto_research.models.types import RoleModelConfig
 from auto_research.sandbox.coder.harness import HARNESS_ENDPOINTS
@@ -48,8 +47,6 @@ from tests.dev_logs import dev_log_path
 
 
 pytestmark = pytest.mark.live
-
-load_dotenv()
 
 FIXTURE = Path(__file__).parent / "fixtures" / "coder_history.json"
 

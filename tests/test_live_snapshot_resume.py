@@ -170,9 +170,7 @@ def _scripted_human(log):
 
 
 def test_live_kill_mid_review_then_resume_restores_and_continues():
-    from dotenv import load_dotenv
 
-    load_dotenv()  # the co-lead review needs the API keys (live-test convention)
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     run_dir = LOG_DIR / stamp
     monitor = _JsonlMonitor(run_dir / "events.jsonl")

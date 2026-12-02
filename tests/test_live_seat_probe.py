@@ -39,15 +39,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from dotenv import load_dotenv
 from pydantic import BaseModel
 
 from tests.dev_logs import dev_log_path
 from tests.seats import from_seat, seated
 
 pytestmark = pytest.mark.live
-
-load_dotenv()
 
 #: The paper the reviewer must read: the reference the sweep reproduces, with vector figures.
 PAPER = Path(

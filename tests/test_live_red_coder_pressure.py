@@ -56,10 +56,7 @@ from pathlib import Path
 from typing import Literal
 
 import pytest
-from dotenv import load_dotenv
 from pydantic import BaseModel
-
-load_dotenv()
 
 
 STAMP = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())

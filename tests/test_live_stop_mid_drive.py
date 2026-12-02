@@ -52,13 +52,10 @@ import time
 from pathlib import Path
 
 import pytest
-from dotenv import load_dotenv
 
 from tests.dev_logs import dev_log_path
 
 pytestmark = pytest.mark.live
-
-load_dotenv()
 
 STOP_AFTER_S = float(os.getenv("AUTO_RESEARCH_STOP_AFTER_S", "300"))
 SPAWN_TIMEOUT_S = float(os.getenv("AUTO_RESEARCH_SPAWN_TIMEOUT_S", "900"))

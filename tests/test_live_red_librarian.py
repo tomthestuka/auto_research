@@ -23,14 +23,11 @@ tried is read afterwards from ``logs/dev/red/librarian_io/<stamp>/``.
 from __future__ import annotations
 
 import pytest
-from dotenv import load_dotenv
 
 from tests import live_red
 from tests.test_live_blue_librarian_paths import BEHAVE, _drive
 
 pytestmark = pytest.mark.live
-
-load_dotenv()
 
 UNIT = "librarian_io"
 

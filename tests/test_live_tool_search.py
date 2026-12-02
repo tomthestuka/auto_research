@@ -20,7 +20,6 @@ import asyncio
 import json
 
 import pytest
-from dotenv import load_dotenv
 
 from auto_research.env import ToolSearchConfig, toolkit_root
 from auto_research.models.providers.anthropic import AnthropicProvider
@@ -114,7 +113,6 @@ def _handle(provider, cfg):
     ],
 )
 def test_live_tool_search_defers_and_discovers(monkeypatch, provider_name, provider, model):
-    load_dotenv()
     monkeypatch.setattr(
         _tool_search_target(provider_name), lambda: _ENABLED
     )
@@ -188,7 +186,6 @@ def test_live_second_turn_after_discovery(monkeypatch, provider_name, provider, 
     shapes move. Passing means the discovered tool stayed callable *and* the round-trip was
     accepted; the assertion is simply that turn 2 does not raise.
     """
-    load_dotenv()
     monkeypatch.setattr(
         _tool_search_target(provider_name), lambda: _ENABLED
     )
@@ -271,7 +268,6 @@ def test_live_compose_over_a_discovery_trajectory_declares_its_tools(monkeypatch
         polarization_degree_percent: float
         note: str
 
-    load_dotenv()
     monkeypatch.setattr(
         _tool_search_target("anthropic"), lambda: _ENABLED
     )
@@ -333,7 +329,6 @@ def test_live_compose_declares_its_tools(provider_name, provider, model):
         approved: bool
         rationale: str
 
-    load_dotenv()
     cfg = RoleModelConfig(
         name="colead", provider=provider_name, model=model,
         parameters={"max_tokens": 4096, "thinking": {"type": "adaptive"}}

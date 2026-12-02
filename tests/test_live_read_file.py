@@ -19,7 +19,6 @@ import time
 from pathlib import Path
 
 import pytest
-from dotenv import load_dotenv
 
 from auto_research.agents.react import ReadOnlyToolProvider
 from auto_research.agents.roles import AnalystAgent
@@ -56,7 +55,6 @@ class _RecordingProvider(ReadOnlyToolProvider):
 
 
 def test_live_lead_reads_whole_xspec_help():
-    load_dotenv()
     from auto_research.toolkit_contract import toolkit as toolkit_contract_of
 
     toolkit_root = toolkit_contract_of(load_orchestration_config()).root

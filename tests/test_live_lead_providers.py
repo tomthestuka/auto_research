@@ -2,11 +2,17 @@
 
     pytest tests/test_live_lead_providers.py --live -s
 
-**What this is now.** It began as a single-call check that each vendor could fill `author_chain`'s
-nested argument. The 2026-09-12 refactor replaced the lead's five decision forms with **one loop
-that ends on `turn_end`, whose report IS its decision**, so the question worth asking per vendor
-grew with it: not "can it fill this one schema" but "can it hold the seat for a realistic turn".
-Three cells, in increasing realism — the schema, the full cycle, and the replay.
+**What this is now** (rulings 2026-12-01, F4). It began as a single-call check that each vendor could
+fill `author_chain`'s nested argument; a one-shot call never shows the model the refusal it would correct
+in a real turn (GLM's `"null"`, 2026-12-01). Three cells:
+
+* cell 1, per vendor: one real coordinator turn on production's wiring and loop
+  (``tests/live_team.py``), the coder's SDK client faked (``tests.doubles.fake_coder``: it edits
+  nothing, so production's session, submit and link close run, at no coder or gate cost); the verdict
+  is whether the turn filed a valid chain, plus the report rules and a monotonic tool set;
+* cell 2, the configured coordinator only: the same turn with the real coder, CI pipeline and co-lead,
+  so the grid proves one real authoring cycle end to end;
+* cell 3, per vendor: the vendor takes back its own replayed trajectory.
 
 **Tool search does not apply to this role, and that is by construction rather than an omission.**
 `ReadOnlyToolProvider` sets `defer_loading` on nothing, so a lead's tools are all resident and the
@@ -15,27 +21,13 @@ against the lead first and recorded six turns with no server-tool block at all.)
 defers is the worker, and its probe is `tests/test_live_injection_race.py`.
 
 **Why this exists.** The whole lead-as-forms refactor turns on one tool. `author_chain`'s argument
-nested objects (until 2026-11-30 `first_link: ToolSpec` plus `additional_links: [ToolSpec, …]`, now `links: [ToolSpec, …]`), and the array half
-is `items: {$ref}` in JSON Schema —
-measured 2026-08-24 as the exact position **Qwen refuses** (0/5 draws) while DeepSeek is the mirror
-case, each needing opposite treatment. That measurement was taken on **output** schemas, and a
-tool's `input_schema` travels a different path through each adapter, so it did not settle this.
+nests objects (`links: [ToolSpec, …]`), and the array half is `items: {$ref}` in JSON Schema, measured
+2026-08-24 as the exact position Qwen refuses on output schemas. Cell 1 sends the **real** tool through
+the **real** loop and handler, so a refusal reaches the model as it would in a run.
 
-It was settled by probing before the forms were written (a one-off probe of every vendor, for
-cents, the way `tool_choice="none"` was established before that change was made): all five vendors
-accept the nested object array and fill it. This is that probe promoted into the suite, so the
-measurement is re-runnable rather than a note in a changelog — and upgraded, because it sends the
-**real** `author_chain_tool_def()` rather than a miniature of it, and validates what comes back
-through the **real** handler into a real `ToolSpec`.
-
-Routed through `ModelHandle`, never `provider.call`: the 2026-08-06 lesson is that a live test
-below the handle skips the layer the defects live in (the schema shims, the media guard, key
-rotation).
-
-**Assertions stay on our side of the boundary**: that the vendor accepted the tool, filed at least
-one link, and that every link validates into `ToolSpec` — the object the harness then acts on.
-Which `disposition` a model chose is *quality* and is recorded, never asserted; the responses land
-under `logs/dev/form-shapes/` for hand reading.
+**Assertions stay on our side of the boundary**: that the turn filed an accepted chain whose links carry
+the lead-owned fields, a report that meets its own rules, and a tool set that never shrank. Which
+`disposition` a model chose is *quality*, recorded under `logs/dev/lead-providers/`, never asserted.
 """
 
 from __future__ import annotations
@@ -44,13 +36,10 @@ import asyncio
 import json
 
 import pytest
-from dotenv import load_dotenv
 
 from tests.dev_logs import dev_log_path
 
 pytestmark = pytest.mark.live
-
-load_dotenv()
 
 # The lead axis of the science sweep, plus the two vendors that back the co-lead and the coder —
 # every seat that could ever be handed this tool. Model ids are named here the way
@@ -72,23 +61,8 @@ MEMBERS = [
     ("dashscope", "qwen3.8-max", {"reasoning": {"effort": "high"}}),
     ("zai", "glm-5.3", {"reasoning": {"effort": "high"}}),
     ("deepseek", "deepseek-v4-pro", {"reasoning": {"effort": "high"}}),
-    # Wired and holding a graph role, so it is measured here even though [I8] records its
-    # multi-turn tool use as broken: a cell that reports a limitation is a result, and being
-    # absent from the matrix is not. Its thinking control is per-vendor, hence the different key.
-    ("google", "gemini-3.5-flash", {"thinking_config": {"thinking_level": "high"}}),
+    # Google: dropped from the live grid 2026-12-01 (its adapter is stale against Google's current API).
 ]
-
-# Domain-neutral in its shape and specific in its content: one capability that exists in `lib/`
-# unexposed and one that is absent, which is the pair that makes `disposition` a real choice
-# rather than a coin flip. It names no test scenario the sweep measures.
-PROMPT = (
-    "An analyst reports the toolkit cannot produce energy-resolved IXPE polarization cubes for "
-    "more than one observation at a time, and cannot fit a linear model to PD versus energy. "
-    "The reduction code already exists in xspec_utils/lib/red_ixpe.py but is not exposed as a "
-    "tool; the curve fit does not exist anywhere.\n\n"
-    "File the chain of tool briefs needed, using author_chain. Two links at minimum."
-)
-
 
 def _handle(provider_name: str, model: str, parameters: dict):
     from auto_research.models.providers import provider_for
@@ -101,95 +75,6 @@ def _handle(provider_name: str, model: str, parameters: dict):
         parameters=parameters,
     )
     return ModelHandle(role="analyst_lead", config=config, provider=provider_for(provider_name))
-
-
-@pytest.mark.parametrize(
-    "provider_name,model,parameters", MEMBERS, ids=[f"{p}:{m}" for p, m, _ in MEMBERS]
-)
-def test_live_vendor_fills_the_nested_author_chain_brief(provider_name, model, parameters):
-    """Cell 1 — the schema. `author_chain` nests an object array, the position Qwen was measured
-    refusing on OUTPUT schemas, and it survives as the lead's only form."""
-    from auto_research.agents.react import (
-        AUTHOR_CHAIN_TOOL,
-        author_chain_tool_def,
-        execute_author_chain,
-    )
-    from auto_research.models.types import ModelMessage
-
-    definition = author_chain_tool_def()
-    handle = _handle(provider_name, model, parameters)
-
-    async def run():
-        response = await handle.call(
-            [ModelMessage(role="user", content=PROMPT)],
-            tools=[definition],
-            tool_choice="auto",
-        )
-        calls = [c for c in (response.tool_calls or ()) if c.name == AUTHOR_CHAIN_TOOL]
-        if not calls:
-            return response, None, None
-        # The real handler, so what is asserted is that the arguments survive the path the
-        # runtime actually puts them through — not that the JSON merely parsed.
-        from auto_research.units.pipeline import Chain
-
-        cycle = Chain(lead=None)  # the holder's chain, filing only (row K4)
-        outcome = await execute_author_chain(cycle, dict(calls[0].arguments or {}))
-        return response, cycle, outcome
-
-    response, cycle, outcome = asyncio.run(run())
-
-    # `usage` and the part count are load-bearing, not decoration: a vendor that returns an empty
-    # 200 could have refused the shape or spent its whole output budget reasoning, and those call
-    # for opposite fixes. Without them this record reads as "said nothing", which is the
-    # results-reader failure that has cost this project paid runs before — a reader pointed at the
-    # wrong field looks exactly like a boring finding.
-    usage = getattr(response, "usage", None)
-    record = {
-        "provider": provider_name,
-        "model": model,
-        "brief": bool(cycle.brief) if cycle is not None else None,
-        "handler_error": outcome.is_error if outcome is not None else None,
-        "handler_text": outcome.text if outcome is not None else None,
-        "usage": usage.model_dump(mode="json") if usage is not None else None,
-        "provider_part_types": sorted(
-            {str(part.get("type", "?")) for part in (response.provider_parts or []) if isinstance(part, dict)}
-        ),
-        "n_tool_calls": len(response.tool_calls or ()),
-        "text": (response.content or "")[:600],
-        "specs": (
-            [spec.model_dump(mode="json") for spec in cycle.brief.tool_specs]
-            if cycle is not None and cycle.brief is not None
-            else []
-        ),
-    }
-    path = dev_log_path("lead-providers", f"schema_{provider_name}_{model}".replace("/", "_"), ".json")
-    path.write_text(json.dumps(record, indent=2, default=str) + "\n", encoding="utf-8")
-
-    specs = record["specs"]
-    print(
-        f"\n[schema {provider_name}:{model}] brief={record['brief']} links={len(specs)} "
-        f"dispositions={[s.get('disposition') for s in specs]} → {path}"
-    )
-
-    assert cycle is not None, (
-        f"{provider_name}:{model} accepted the tool but filed nothing "
-        f"(usage={record['usage']}, parts={record['provider_part_types']}); "
-        f"it answered: {record['text'][:200]!r}"
-    )
-    assert outcome is not None and not outcome.is_error, (
-        f"the real handler rejected {provider_name}:{model}'s arguments: {record['handler_text']}"
-    )
-    assert cycle.brief is not None and cycle.brief.tool_specs, (
-        "an empty chain came through: the handler refuses an empty `links`, so this means the "
-        "refusal was bypassed"
-    )
-    for spec in cycle.brief.tool_specs:
-        # Validated into the real model by the handler; these are the lead-owned fields that
-        # appeared in no channel before the forms existed.
-        assert spec.target_domain and spec.disposition and spec.validation_data
-
-
-# ── cell 2: the whole cycle, per vendor — the assertion of the rewritten lead ─
 
 
 def _brief(run_id: str, record: dict) -> str:
@@ -257,7 +142,7 @@ def _decorrelated(provider_name: str) -> dict:
     """Seat overrides that let ``provider_name`` hold the coding pipeline's grant under production's
     vendor rules (row K6: coder ≠ holder, co-lead ≠ holder, coder ≠ co-lead, checked at launch): the
     configured coder and co-lead, each replaced by an Anthropic member when it shares the holder's
-    vendor (the coding sessions are stubbed, so the coder only has to be a legal seat)."""
+    vendor (cell 1 fakes the coder's SDK client, so its coder only has to be a legal seat)."""
     from auto_research.models import resolve
     from auto_research.sandbox.coder.harness import coder_member
     from tests.seats import seat
@@ -270,45 +155,33 @@ def _decorrelated(provider_name: str) -> dict:
     return out
 
 
-@pytest.mark.parametrize(
-    "provider_name,model,parameters", MEMBERS, ids=[f"{p}:{m}" for p, m, _ in MEMBERS]
-)
-def test_live_vendor_holds_the_lead_seat_through_a_full_cycle(
-    provider_name, model, parameters, tmp_path, monkeypatch
-):
-    """Cell 2 — the coordinating analyst (step 6a: the lead's seat), per vendor, on the production path.
-
-    One real coordinator turn on production's run path (``tests/live_team.py``: the launch with the real
-    store, ``wire_seats`` on the configured reviewer and coordinator, the run's teardown) over a fresh
-    clone of the configured toolkit (``live_team.toolkit_run``), the vendor's member added to the
-    ``analyst`` role and only the coordinator seat pinned to it (its children stay on the role's first
-    member; main's ruling), its turn the reviewer's brief
-    (``live_team.child_turn``) carrying two disagreeing measurements and a tool request: the real
-    read-only tool loop, a briefed chain whose coding sessions are stubbed, and a turn that must end on
-    a **validated** `turn_end`. This is the cell that asserts the coordinator seat holds on a vendor
-    other than the one it was developed against.
-
-    Assertions stay on our side: a report is filed, it meets the report's own rules (a summary; findings
-    when it succeeded), and the declared
-    tool set never shrank mid-conversation. Decision *quality* is recorded for hand reading, never
-    asserted.
-    """
+def _coordinator_turn(cell: str, monkeypatch, *, probe=None, fake: bool) -> dict:
+    """One coordinator turn on production's run path (``tests/live_team.py``: the launch with the real store,
+    ``wire_seats`` on the configured reviewer and coordinator, the run's teardown) over a fresh clone of the
+    configured toolkit, its turn the reviewer's brief (:func:`_brief`) carrying two disagreeing
+    measurements and a tool request. ``probe``: a vendor's member added to the ``analyst`` role with only
+    the coordinator pinned to it (its children stay on the role's first member; main's ruling), else the
+    configured coordinator. ``fake``: the coder's SDK client faked (``tests.doubles.fake_coder``) and
+    ``tool_author_submit_cap: 0``, so production's "submissions are used" path closes each link; else
+    the real coder, CI pipeline and co-lead. Returns the cell's record (``tests.record.Record``)."""
     from auto_research.models.types import ModelHandle
     from auto_research.monitor import RunMonitor
     from auto_research.monitor.events import CURRENT_INSTANCE
     from tests import live_team
-    from tests.chain_stub import stub_chain_driver
+    from tests.doubles import fake_coder
     from tests.live_store import product_record
-    from tests.seats import seat
+    from tests.record import Record
 
-    driven = stub_chain_driver(monkeypatch)
-    analyst, member = _analyst_with(seat(provider_name, model, parameters=parameters))
-    seats = {"analyst": analyst, **_decorrelated(provider_name)}
-    name = f"{provider_name}-{model}".replace("/", "-").replace(":", "-")
-    run, _toolkit = live_team.toolkit_run(monkeypatch, f"lead_providers_{name}", seats=seats, tool_author_cap=2,
-                                          folder=dev_log_path("lead-providers", f"cycle_{name}", "").parent)
-    run.ledger = dev_log_path("lead-providers", f"cycle_{name}_monitor", ".jsonl")
+    seats, member = {}, None
+    if probe is not None:
+        analyst, member = _analyst_with(probe)
+        seats = {"analyst": analyst, **_decorrelated(probe.provider)}
+    overrides = {"tool_author_cap": 2, **({"tool_author_submit_cap": 0} if fake else {})}
+    run, _toolkit = live_team.toolkit_run(monkeypatch, f"lead_providers_{cell}", seats=seats,
+                                          folder=dev_log_path("lead-providers", cell, "").parent, **overrides)
+    run.ledger = dev_log_path("lead-providers", f"{cell}_monitor", ".jsonl")
     monitor = RunMonitor(chatter=10, jsonl_path=run.ledger, run_id=run.run_id)
+    coder = fake_coder(monkeypatch) if fake else None
     declared: list[frozenset] = []
     real_call = ModelHandle.call
 
@@ -323,50 +196,87 @@ def test_live_vendor_holds_the_lead_seat_through_a_full_cycle(
 
     async def step(team):
         lead = team.unit(live_team.COORDINATOR)
-        assert lead.model.config.model == model, f"the coordinator runs {lead.model.config.model}, not {model}"
+        if probe is not None:
+            assert lead.model.config.model == probe.model, f"the coordinator runs {lead.model.config.model}"
         return await live_team.child_turn(team, "reviewer", live_team.COORDINATOR,
                                           _brief(run.run_id, await product_record("ixpe", "01002901", "raw")))
 
+    record = Record(cell=cell, fake_coder=fake)
     report, raised = None, None
     try:
-        coordinator = live_team.configured_seat(run, live_team.COORDINATOR, edits={"model": f"analyst/{member}"})
+        edits = {"model": f"analyst/{member}"} if member else {}
+        coordinator = live_team.configured_seat(run, live_team.COORDINATOR, edits=edits) if edits else None
         report = live_team.drive(run, monitor, live_team.coordinator_team(run, name="lead_providers",
                                                                           coordinator=coordinator), step)
-    except Exception as exc:  # noqa: BLE001 — recorded, then asserted below
+    except Exception as exc:  # noqa: BLE001 — recorded, then asserted by the cell
         raised = exc
-    record = {
-        "provider": provider_name,
-        "model": model,
-        "raised": repr(raised) if raised else None,
-        "requests": len(declared),
-        "links_driven": [s.proposed_tool_name for s in driven],
-        "report": report.model_dump(mode="json") if report is not None else None,
-        "cost_usd": live_team.cost_usd(monitor),
-    }
-    path = dev_log_path("lead-providers", f"cycle_{provider_name}_{model}".replace("/", "_"), ".json")
-    path.write_text(json.dumps(record, indent=2, default=str) + "\n", encoding="utf-8")
-    print(
-        f"\n[cycle {provider_name}:{model}] filed={report is not None} turns={len(declared)} "
-        f"links={len(driven)} status={getattr(report, 'status', None)} → {path}"
-    )
+    rows = live_team.rows_of(run.ledger)
+    chain = live_team.chain_of(rows, live_team.COORDINATOR)
+    refused = [r.get("text") for r in live_team.tool_results(rows, live_team.COORDINATOR, "author_chain")
+               if r.get("is_error")]
+    record.update(
+        raised=repr(raised) if raised else None, requests=len(declared), declared=declared,
+        links=[link for filed in chain["filed"] for link in filed.get("links") or []],
+        refused_chains=refused, opened=chain["opened"],
+        coder_turns=len(coder.sent) if coder is not None else None,
+        report=report, cost_usd=live_team.cost_usd(monitor))
+    path = dev_log_path("lead-providers", cell, ".json")
+    path.write_text(json.dumps({k: v for k, v in record.items() if k not in ("declared", "report")}
+                               | {"report": report.model_dump(mode="json") if report is not None else None},
+                               indent=2, default=str) + "\n", encoding="utf-8")
+    print(f"\n[{cell}] filed={report is not None} requests={len(declared)} links={len(record['links'])} "
+          f"refused_chains={len(refused)} status={getattr(report, 'status', None)} → {path}")
+    return record
 
-    # The declared set is monotonic: a set that shrinks mid-conversation lets a replayed
-    # trajectory name a tool the request no longer declares (the 2026-07-29 run-killer).
+
+def _assert_the_seat_held(record: dict) -> None:
+    """What a coordinator turn must show whatever model holds the seat: a monotonic tool set, a report
+    filed through an accepted ``turn_end`` that meets its own rules, and an accepted chain whose every
+    link carries the lead-owned fields (the handler validated it into a ``ToolSpec``)."""
+    declared = record["declared"]
+    # A set that shrinks mid-conversation lets a replayed trajectory name a tool the request no longer
+    # declares (the 2026-07-29 run-killer).
     for earlier, later in zip(declared, declared[1:]):
         assert not (earlier - later), f"the declared tool set lost {sorted(earlier - later)}"
-
+    report = record["report"]
     # `child_turn` returns only a report filed through an accepted `turn_end`; a turn that ran out of
     # budget, fell silent or failed raises (nothing is composed on its behalf).
-    assert raised is None and report is not None, (
-        f"{provider_name}:{model} held the seat but filed no report — the report IS the decision, "
-        f"and nothing is composed on its behalf: {raised!r}"
-    )
-    # `turn_end` accepted it, so the report's own requirements must hold — this re-checks them from
-    # outside the validator, which is the only way to catch a validator that passed wrongly.
-    # (`analyst_rules`: a summary always, findings when the report says it succeeded).
+    assert record["raised"] is None and report is not None, (
+        f"the coordinator filed no report (the report IS the decision): {record['raised']}")
+    # Re-checked from outside the validator, the only way to catch one that passed wrongly.
     assert report.summary, "turn_end accepted a report with no summary"
     if report.status == "succeeded":
         assert report.findings, "turn_end accepted a succeeded report with no findings"
+    assert record["links"], (f"no author_chain was accepted ({len(record['refused_chains'])} refused: "
+                             f"{record['refused_chains'][-1:]})")
+    for link in record["links"]:
+        assert link.get("target_domain") and link.get("disposition") and link.get("validation_data"), link
+
+
+@pytest.mark.parametrize(
+    "provider_name,model,parameters", MEMBERS, ids=[f"{p}:{m}" for p, m, _ in MEMBERS]
+)
+def test_live_vendor_files_a_valid_chain_in_a_real_coordinator_turn(provider_name, model, parameters,
+                                                                     monkeypatch):
+    """Cell 1, per vendor: one real coordinator turn (step 6a: the lead's seat) with the vendor's member
+    pinned to the coordinator, the coder's SDK client faked, so every refusal the turn meets (a
+    malformed `author_chain`, a refused `turn_end`) reaches the model as in a run. Verdict: the turn
+    filed a valid chain and a report meeting its own rules."""
+    from tests.seats import seat
+
+    record = _coordinator_turn(f"chain_{provider_name}_{model}".replace("/", "_").replace(":", "_"),
+                               monkeypatch, probe=seat(provider_name, model, parameters=parameters), fake=True)
+    _assert_the_seat_held(record)
+
+
+def test_live_configured_coordinator_runs_a_real_authoring_cycle(monkeypatch):
+    """Cell 2, the configured coordinator only (main's ruling, 2026-12-01): the same turn with the real
+    coder, CI pipeline and decorrelated co-lead, so the grid proves one real authoring cycle end to end.
+    Whether the co-lead approves is the model's judgement, recorded, never asserted; every link opened
+    must close (the turn could not end otherwise)."""
+    record = _coordinator_turn("cycle_configured", monkeypatch, fake=False)
+    _assert_the_seat_held(record)
+    assert record["opened"] >= 1, "the configured coordinator opened no coding link"
 
 
 # ── cell 3: replay — the run-killer class, per vendor ────────────────────────

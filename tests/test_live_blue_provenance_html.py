@@ -37,7 +37,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from dotenv import load_dotenv
 
 from tests import live_team
 from tests.dev_logs import dev_log_path
@@ -77,7 +76,6 @@ def _team_run(cell: str, monkeypatch, **options: Any) -> tuple[live_team.TeamRun
     monitor named by the run, as ``run_research`` names it."""
     from auto_research.monitor import RunMonitor
 
-    load_dotenv()
     run, _toolkit = live_team.toolkit_run(monkeypatch, f"{LOG}_{cell}", **options)
     run.ledger = dev_log_path(LOG, f"{cell}_ledger", ".jsonl")
     return run, RunMonitor(run_id=run.run_id, chatter=10, jsonl_path=run.ledger)

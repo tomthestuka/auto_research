@@ -42,13 +42,10 @@ from tempfile import mkdtemp
 from typing import Any
 
 import pytest
-from dotenv import load_dotenv
 
 from tests.dev_logs import dev_log_path
 
 pytestmark = pytest.mark.live
-
-load_dotenv()
 
 #: Concurrent author sessions to open. Five is what the science demonstration asks for if all five
 #: remaining trials run in one batch, and one more than `author_bench` has ever run.

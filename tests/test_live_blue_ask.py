@@ -38,14 +38,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from dotenv import load_dotenv
 
 from tests import live_team
 from tests import test_live_blue_spawn as spawn_cell
 
 pytestmark = pytest.mark.live
-
-load_dotenv()
 
 LOG_ROOT = Path(__file__).resolve().parents[1] / "logs" / "dev" / "lrc"
 WORKER = "analyst_worker_0"

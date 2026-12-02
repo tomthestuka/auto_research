@@ -8,7 +8,6 @@ import asyncio
 import json
 
 import pytest
-from dotenv import load_dotenv
 
 from auto_research.models import ModelMessage, load_registry
 from tests.dev_logs import dev_log_path
@@ -35,7 +34,6 @@ def _unique_handles():
 
 
 def test_configured_models_accept_minimal_call():
-    load_dotenv()
     log_path = dev_log_path("step-2", "live_models", ".jsonl")
     prompt = [
         ModelMessage(

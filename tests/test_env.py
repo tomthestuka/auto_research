@@ -7,6 +7,7 @@ import os
 import pytest
 
 from auto_research import config_paths, env
+from tests.isolation import unset_env
 
 
 def test_check_required_env_loads_project_dotenv(tmp_path, monkeypatch) -> None:
@@ -36,9 +37,8 @@ def test_check_required_env_loads_project_dotenv(tmp_path, monkeypatch) -> None:
     # Clear every name the check consults — the fixed source keys and the model keys the
     # configuration implies — since `load_dotenv(override=False)` leaves a name that is already
     # set, and a real key in this process's environment would mask the file under test.
-    for group in (*env._REQUIRED, *model_groups):
-        for key in group:
-            monkeypatch.delenv(key, raising=False)
+    unset_env(monkeypatch, *(key for group in (*env._REQUIRED, *model_groups) for key in group),
+              *(line.split("=", 1)[0] for line in (*aliases, *derived)))  # every name the file sets
 
     env.check_required_env()
 
@@ -60,11 +60,8 @@ def _isolate(monkeypatch, tmp_path, roles: str, dotenv: str) -> None:
     # Through the real seam rather than an internal attribute: the env var is how a process is
     # pointed at another configuration in production, so patching it exercises what actually runs.
     monkeypatch.setenv(config_paths.CONFIG_DIR_ENV, str(tmp_path))
-    for name in (
-        "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY",
-        "ADS_DEV_KEY", "ADS_API_TOKEN", "TAVILY_API_KEY", "DEEPSEEK_API_KEY",
-    ):
-        monkeypatch.delenv(name, raising=False)
+    unset_env(monkeypatch, "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY",
+              "ADS_DEV_KEY", "ADS_API_TOKEN", "TAVILY_API_KEY", "DEEPSEEK_API_KEY")
 
 
 _SOURCES = "ADS_DEV_KEY=a\nTAVILY_API_KEY=t\n"
@@ -134,8 +131,8 @@ def test_an_unreadable_models_config_falls_back_to_the_historical_keys(monkeypat
     env_file = tmp_path / ".env"
     env_file.write_text(_SOURCES, encoding="utf-8")
     monkeypatch.setattr(env, "_ENV_FILE", env_file)
-    for name in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY"):
-        monkeypatch.delenv(name, raising=False)
+    unset_env(monkeypatch, "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY",
+              "ADS_DEV_KEY", "ADS_API_TOKEN", "TAVILY_API_KEY")
     with pytest.raises(RuntimeError) as excinfo:
         env.check_required_env()
     for expected in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GOOGLE_API_KEY"):
@@ -166,7 +163,7 @@ roles:
         model: glm-5.3
 """
     _isolate(monkeypatch, tmp_path, roles, _SOURCES)
-    monkeypatch.delenv("ZAI_API_KEY", raising=False)
+    unset_env(monkeypatch, "ZAI_API_KEY")
     with pytest.raises(RuntimeError, match="ZAI_API_KEY"):
         env.check_required_env()
 
@@ -188,8 +185,7 @@ roles:
         key_env: DASHSCOPE_TOKEN_PLAN_KEY
 """
     _isolate(monkeypatch, tmp_path, roles, _SOURCES)
-    monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
-    monkeypatch.delenv("DASHSCOPE_TOKEN_PLAN_KEY", raising=False)
+    unset_env(monkeypatch, "DASHSCOPE_API_KEY", "DASHSCOPE_TOKEN_PLAN_KEY")
     with pytest.raises(RuntimeError) as excinfo:
         env.check_required_env()
     assert "DASHSCOPE_TOKEN_PLAN_KEY" in str(excinfo.value)

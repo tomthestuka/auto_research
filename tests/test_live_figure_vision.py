@@ -32,7 +32,6 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
-from dotenv import load_dotenv
 from pydantic import BaseModel
 
 from auto_research.models import load_registry
@@ -123,7 +122,6 @@ def _log(rows: list, log_path: Path, *, role: str, member: str, path: str, visio
 
 def test_cross_agent_images_channel_seen():
     """Cross-agent figures (images= channel) reach every vision role as real pixels."""
-    load_dotenv()
     log_path = dev_log_path("figure-vision", "cross_agent_images", ".jsonl")
     figure = _figure()
     rows: list = []
@@ -147,7 +145,6 @@ def test_inline_tool_result_seen():
     tool result carries the figure, and a follow-up turn asks for a critique — so the
     figure must survive inline in history to be seen.
     """
-    load_dotenv()
     log_path = dev_log_path("figure-vision", "inline_tool_result", ".jsonl")
     figure = _figure()
     rows: list = []
@@ -191,7 +188,6 @@ def test_coder_sdk_sees_figure():
     authoring flow does not route figures to it (tracked follow-up); this confirms the
     transport works if we do.
     """
-    load_dotenv()
     from claude_agent_sdk import (
         AssistantMessage,
         ClaudeAgentOptions,
@@ -296,7 +292,6 @@ def test_live_many_image_request_that_used_to_400(tmp_path):
         ToolResultPart,
     )
 
-    load_dotenv()
     figures = []
     for index in range(21):
         path = tmp_path / f"panel_{index}.png"
@@ -368,7 +363,6 @@ def test_live_oversized_pdf_request_that_used_to_413(tmp_path):
     from auto_research.models.providers.anthropic import _LIMITS
     from auto_research.schemas import DocumentRef
 
-    load_dotenv()
     default = next(
         (
             p
@@ -514,7 +508,6 @@ def test_live_qwen_receives_a_paper_as_text_and_figures(tmp_path):
     from auto_research.models.types import ModelHandle, RoleModelConfig
     from auto_research.schemas import DocumentRef
 
-    load_dotenv()
     if not os.getenv("DASHSCOPE_API_KEY"):
         pytest.skip("DASHSCOPE_API_KEY is not set")
     if not _QWEN_PAPER.is_file():
@@ -607,7 +600,6 @@ def test_live_pending_server_tool_with_figures_that_used_to_400(tmp_path, monkey
     from auto_research.models.types import ModelHandle, RoleModelConfig
     from auto_research.sandbox.registry import ToolkitRegistry
 
-    load_dotenv()
     monkeypatch.setattr(
         "auto_research.models.providers.anthropic.tool_search_config",
         lambda: ToolSearchConfig(

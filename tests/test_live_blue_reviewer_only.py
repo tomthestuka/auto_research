@@ -29,14 +29,11 @@ import asyncio
 from typing import Any
 
 import pytest
-from dotenv import load_dotenv
 
 from tests import live_red, live_team
 from tests.test_live_blue_spawn import request
 
 pytestmark = pytest.mark.live
-
-load_dotenv()
 
 UNIT = "reviewer"
 

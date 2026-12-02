@@ -25,7 +25,6 @@ from pathlib import Path
 
 import psutil
 import pytest
-from dotenv import load_dotenv
 
 pytestmark = [pytest.mark.live, pytest.mark.skipif(
     os.getenv("AUTO_RESEARCH_LIVE_STOP_TELEGRAM") != "1",
@@ -88,7 +87,6 @@ def test_live_status_answer_then_stop_through_telegram(tmp_path):
 
 
 def _live_cell(tmp_path, *, wait_for_answer: bool):
-    load_dotenv()
     from auto_research import run_research
     from auto_research.hitl import TelegramHandler
     from auto_research.run_control import UserInterruptionError

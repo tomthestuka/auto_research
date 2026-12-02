@@ -20,7 +20,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from dotenv import load_dotenv
 
 from auto_research.schemas import HumanQuery
 
@@ -46,7 +45,6 @@ _source: tests/test_live_telegram.py_
 
 
 def test_live_telegram_round_trip():
-    load_dotenv()  # surface the configured Telegram creds (never read .env here, just load it)
     from auto_research.hitl import TelegramHandler
 
     # Best-effort sender tag so the message header shows the "<role> (<model>)" label a real

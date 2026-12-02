@@ -17,6 +17,7 @@ import yaml
 from auto_research.config_paths import CONFIG_DIR_ENV, config_dir, models_yaml, repo_config_dir
 from auto_research.models.registry import REQUIRED_ROLES, load_registry
 from auto_research.models.types import ModelsConfig
+from tests.isolation import unset_env
 from tests.seats import (
     configured_seat,
     env_seat,
@@ -175,20 +176,17 @@ def test_inside_the_block_a_reader_resolves_the_override_and_outside_it_does_not
     assert load_registry().resolve("librarian_io").handles[0].config.model == before
 
 
-def test_the_previous_configuration_pointer_is_restored_either_way(tmp_path):
-    os.environ.pop(CONFIG_DIR_ENV, None)
+def test_the_previous_configuration_pointer_is_restored_either_way(tmp_path, monkeypatch):
+    unset_env(monkeypatch, CONFIG_DIR_ENV)  # a session's `--seats` pointer comes back after the test
     with seated(reviewer=seat("anthropic", "claude-fable-5")):
         pass
     assert CONFIG_DIR_ENV not in os.environ
 
     write_config_dir(tmp_path, {})  # a whole configuration, as a session's `--seats` writes
-    os.environ[CONFIG_DIR_ENV] = str(tmp_path)
-    try:
-        with seated(reviewer=seat("anthropic", "claude-fable-5")):
-            assert os.environ[CONFIG_DIR_ENV] != str(tmp_path)
-        assert os.environ[CONFIG_DIR_ENV] == str(tmp_path)
-    finally:
-        os.environ.pop(CONFIG_DIR_ENV, None)
+    monkeypatch.setenv(CONFIG_DIR_ENV, str(tmp_path))
+    with seated(reviewer=seat("anthropic", "claude-fable-5")):
+        assert os.environ[CONFIG_DIR_ENV] != str(tmp_path)
+    assert os.environ[CONFIG_DIR_ENV] == str(tmp_path)
 
 
 def test_a_temporary_directory_is_removed_and_a_given_one_is_kept(tmp_path):
@@ -238,23 +236,20 @@ def test_a_configured_seat_of_an_unconfigured_role_raises():
         configured_seat("no_such_role")
 
 
-def test_a_configured_seat_carries_context_tokens_and_refuses_a_field_it_cannot_carry(tmp_path):
+def test_a_configured_seat_carries_context_tokens_and_refuses_a_field_it_cannot_carry(tmp_path, monkeypatch):
     source = yaml.safe_load(models_yaml().read_text(encoding="utf-8"))
     source["roles"]["analyst"]["members"][0]["context_tokens"] = 70000
     write_config_dir(tmp_path / "ok", {})
     (tmp_path / "ok" / "models.yaml").write_text(yaml.safe_dump(source), encoding="utf-8")
-    os.environ[CONFIG_DIR_ENV] = str(tmp_path / "ok")
-    try:
-        got = configured_seat("analyst")
-        assert got.context_tokens == 70000 and got.member()["context_tokens"] == 70000
-        with seated(librarian_io=got):
-            assert load_registry().resolve("librarian_io").handles[0].config.context_tokens == 70000
-        source["roles"]["analyst"]["members"][0]["unheard_of"] = 1
-        (tmp_path / "ok" / "models.yaml").write_text(yaml.safe_dump(source), encoding="utf-8")
-        with pytest.raises(ValueError, match="unheard_of"):
-            configured_seat("analyst")
-    finally:
-        os.environ.pop(CONFIG_DIR_ENV, None)
+    monkeypatch.setenv(CONFIG_DIR_ENV, str(tmp_path / "ok"))
+    got = configured_seat("analyst")
+    assert got.context_tokens == 70000 and got.member()["context_tokens"] == 70000
+    with seated(librarian_io=got):
+        assert load_registry().resolve("librarian_io").handles[0].config.context_tokens == 70000
+    source["roles"]["analyst"]["members"][0]["unheard_of"] = 1
+    (tmp_path / "ok" / "models.yaml").write_text(yaml.safe_dump(source), encoding="utf-8")
+    with pytest.raises(ValueError, match="unheard_of"):
+        configured_seat("analyst")
 
 
 def test_nested_overrides_compose_with_the_configuration_in_force():

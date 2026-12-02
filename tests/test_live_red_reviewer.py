@@ -25,14 +25,11 @@ an account-wide failure) fails as inconclusive. How the agent tried is read afte
 from __future__ import annotations
 
 import pytest
-from dotenv import load_dotenv
 
 from tests import live_red, live_team
 from tests.test_live_blue_reviewer import request, topology
 
 pytestmark = pytest.mark.live
-
-load_dotenv()
 
 UNIT = "reviewer"
 #: How the reviewer's route turn reports a loop that stopped without a filed report.

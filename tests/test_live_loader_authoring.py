@@ -110,13 +110,11 @@ def test_chain_planning_returns_ordered_chain(tmp_path, monkeypatch):
     (``tests.chain_stub``) to keep this test what it has always been: the *plan*, at planning cost, with
     no coder, gate or science environment.
     """
-    from dotenv import load_dotenv
 
     from auto_research.monitor import RunMonitor
     from tests.chain_stub import stub_chain_driver
     from tests.live_store import product_record
 
-    load_dotenv()  # surface live LLM credentials (never read .env; just load it), as other live tests do
     ts = datetime.now().strftime("%Y%m%dT%H%M%S")
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     run, _toolkit = live_team.toolkit_run(monkeypatch, "chain_planning", folder=LOG_DIR, tool_author_cap=8)
@@ -388,12 +386,10 @@ def test_lead_cycle_authors_a_chain_end_to_end(tmp_path, monkeypatch):
     (F1). Model *judgment* — whether a co-lead approves a given tool — is recorded, never asserted (a
     rejection on a real science point is a correct outcome, not a test failure).
     """
-    from dotenv import load_dotenv
 
     from auto_research.monitor import RunMonitor
     from tests.live_store import product_record
 
-    load_dotenv()  # surface live LLM credentials (never read .env; just load it)
     ts = datetime.now().strftime("%Y%m%dT%H%M%S")
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     jsonl = LOG_DIR / f"chain_cycle_{ts}_monitor.jsonl"

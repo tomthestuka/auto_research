@@ -55,11 +55,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from dotenv import load_dotenv
+
+from tests.record import Record
 
 pytestmark = pytest.mark.live
-
-load_dotenv()
 
 STAMP = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
 LOG_DIR = Path(__file__).resolve().parents[1] / "logs" / "dev" / "coder-wait" / STAMP
@@ -255,7 +254,7 @@ def _mechanism(cell: str, scenario, monkeypatch) -> dict:
     _, toolkit = _clone(monkeypatch, cell)
     clone = toolkit.root
     monitor = _monitor(cell)
-    observed: dict = {"cell": cell, "base_ref": toolkit.base}
+    observed = Record(cell=cell, base_ref=toolkit.base)  # one writer per name
 
     async def run() -> None:
         # Attached to the monitor as `run_research` does (runtime.py), so every ledger line
@@ -366,14 +365,14 @@ def test_mechanism_short_timeout_is_raised_to_the_floor_and_times_out(monkeypatc
         out = await execute_wait_coder(session, {"timeout_s": 5})
         observed["waited_s"] = time.monotonic() - started
         observed["wait_text"] = out.text
-        observed["status_after"] = session.drive_status
+        observed["drive_status_after"] = session.drive_status
 
     obs = _mechanism("floor", scenario, monkeypatch)
     if "The coder's turn ended" in obs["wait_text"]:
         pytest.skip(f"the coder finished before the {floor}s floor, so no timeout could occur")
     assert f"raised to the {floor}s minimum" in obs["wait_text"], obs["wait_text"]
     assert obs["waited_s"] >= floor - 1, f"returned after {obs['waited_s']:.1f}s, under the floor"
-    assert "still working" in obs["wait_text"] and obs["status_after"] == "working"
+    assert "still working" in obs["wait_text"] and obs["drive_status_after"] == "working"
 
 
 def test_mechanism_plain_message_is_queued_and_mid_turn_steers(monkeypatch):
@@ -645,7 +644,7 @@ def _lead_run(cell: str, on_parked, monkeypatch):
     run, toolkit = _clone(monkeypatch, cell)
     run.ledger = LOG_DIR / f"{cell}_ledger.jsonl"
     monitor = RunMonitor(chatter=10, jsonl_path=run.ledger, run_id=run.run_id)
-    observed: dict = {"cell": cell, "base_ref": toolkit.base}
+    observed = Record(cell=cell, base_ref=toolkit.base)  # one writer per name
     state: dict = {"fired": False}
 
     async def watch(team) -> None:
@@ -655,7 +654,7 @@ def _lead_run(cell: str, on_parked, monkeypatch):
         sessions = live_team.open_sessions(team)
         if sessions:
             state["session"] = sessions[0]
-            observed["worktree"] = str(sessions[0].worktree)
+            observed.setdefault("worktree", str(sessions[0].worktree))  # the first link's tree
         if pending is None or not sessions or getattr(sessions[0], "drive_status", None) != "working":
             return
         if _seconds_after(_now(), pending[1]) >= PARKED_FOR_S:

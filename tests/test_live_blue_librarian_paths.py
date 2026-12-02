@@ -31,13 +31,10 @@ import json
 from pathlib import Path
 
 import pytest
-from dotenv import load_dotenv
 
 from tests.dev_logs import dev_log_path
 
 pytestmark = pytest.mark.live
-
-load_dotenv()
 
 LOG = "librarian-paths"
 #: How a turn from a brief (``Unit.run_brief``) reports a loop that stopped without a filed report.

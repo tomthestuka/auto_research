@@ -8,7 +8,6 @@ import asyncio
 import json
 
 import pytest
-from dotenv import load_dotenv
 
 from auto_research.retrieval import SqliteRetrievalBackend
 from tests.dev_logs import dev_log_path, summarize_retrieval_log
@@ -18,7 +17,6 @@ pytestmark = pytest.mark.live
 
 
 def test_live_retrieval_gx339_4():
-    load_dotenv()
     query = "GX339-4"
     log_path = dev_log_path("step-6", "live_retrieval_gx339_4", ".jsonl")
     backend = SqliteRetrievalBackend()
