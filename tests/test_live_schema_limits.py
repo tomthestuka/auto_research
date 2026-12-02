@@ -40,7 +40,7 @@ def test_anthropic_accepts_a_granted_workers_whole_tool_set(tmp_path):
     member = load_registry().resolve("analyst").handles[0]
     if member.config.provider != "anthropic":
         pytest.skip(f"the worker's first member is on {member.config.provider}, not anthropic")
-    config = member.config.model_copy(update={"parameters": {"max_tokens": 32}})
+    config = member.config.model_copy(update={"parameters": {}})
     handle = ModelHandle(role=member.role, config=config, provider=member.provider)
     response = asyncio.run(handle.call(
         [ModelMessage(role="user", content="Reply with the single word ok, calling no tool.")],

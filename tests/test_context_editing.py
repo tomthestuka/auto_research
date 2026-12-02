@@ -18,6 +18,7 @@ from auto_research.env import ContextEditingConfig, context_editing_config
 from auto_research.models.providers.anthropic import AnthropicProvider, _context_edits
 from auto_research.models.types import ModelMessage, ModelResponse, RoleModelConfig
 from auto_research.agents.roles import AgentRole
+from tests.vendor_wire import over_the_wire
 
 
 class _Verdict(BaseModel):
@@ -77,9 +78,7 @@ class _FakeMessages:
 
     async def parse(self, **request):
         self._store["parse"] = {"ns": self._ns, "request": request}
-        instance = request["output_format"](accepted=True, rationale="ok")
         return SimpleNamespace(
-            parsed_output=instance,
             content=[SimpleNamespace(type="text", text='{"accepted": true, "rationale": "ok"}')],
             usage=SimpleNamespace(
                 input_tokens=11, output_tokens=7,
@@ -150,7 +149,7 @@ def test_context_editing_config_reads_keys(monkeypatch):
 # ── adapter request construction ──────────────────────────────────────────────
 
 def test_context_editing_attaches_block_on_beta_when_enabled(monkeypatch):
-    monkeypatch.setattr("anthropic.AsyncAnthropic", _FakeAnthropic)
+    monkeypatch.setattr("anthropic.AsyncAnthropic", over_the_wire("anthropic", _FakeAnthropic))
     monkeypatch.setattr(
         "auto_research.models.providers.anthropic.context_editing_config", _enabled
     )
@@ -173,7 +172,7 @@ def test_context_editing_attaches_block_on_beta_when_enabled(monkeypatch):
 
 
 def test_context_editing_on_parse_path_when_enabled(monkeypatch):
-    monkeypatch.setattr("anthropic.AsyncAnthropic", _FakeAnthropic)
+    monkeypatch.setattr("anthropic.AsyncAnthropic", over_the_wire("anthropic", _FakeAnthropic))
     monkeypatch.setattr(
         "auto_research.models.providers.anthropic.context_editing_config", _enabled
     )
@@ -188,7 +187,7 @@ def test_context_editing_on_parse_path_when_enabled(monkeypatch):
 
 
 def test_no_context_editing_when_disabled(monkeypatch):
-    monkeypatch.setattr("anthropic.AsyncAnthropic", _FakeAnthropic)
+    monkeypatch.setattr("anthropic.AsyncAnthropic", over_the_wire("anthropic", _FakeAnthropic))
     # Default config: disabled. Even with cache_prefix, stay on the non-beta namespace.
     monkeypatch.setattr("auto_research.env._orch_config", lambda: {})
     tools = [{"name": "echo", "description": "e", "input_schema": {"type": "object"}}]
@@ -203,7 +202,7 @@ def test_no_context_editing_when_disabled(monkeypatch):
 
 
 def test_no_context_editing_without_cache_prefix(monkeypatch):
-    monkeypatch.setattr("anthropic.AsyncAnthropic", _FakeAnthropic)
+    monkeypatch.setattr("anthropic.AsyncAnthropic", over_the_wire("anthropic", _FakeAnthropic))
     monkeypatch.setattr(
         "auto_research.models.providers.anthropic.context_editing_config", _enabled
     )
@@ -288,7 +287,7 @@ def _retuned() -> ContextEditingConfig:
 def test_the_retuned_edit_clears_inputs_and_excludes_only_declared_tools(monkeypatch):
     from auto_research.env import ToolSearchConfig
 
-    monkeypatch.setattr("anthropic.AsyncAnthropic", _FakeAnthropic)
+    monkeypatch.setattr("anthropic.AsyncAnthropic", over_the_wire("anthropic", _FakeAnthropic))
     monkeypatch.setattr("auto_research.models.providers.anthropic.context_editing_config", _retuned)
     monkeypatch.setattr(
         "auto_research.models.providers.anthropic.tool_search_config",
@@ -310,7 +309,7 @@ def test_the_retuned_edit_clears_inputs_and_excludes_only_declared_tools(monkeyp
 
 
 def test_without_deferred_tools_no_search_tool_is_excluded(monkeypatch):
-    monkeypatch.setattr("anthropic.AsyncAnthropic", _FakeAnthropic)
+    monkeypatch.setattr("anthropic.AsyncAnthropic", over_the_wire("anthropic", _FakeAnthropic))
     monkeypatch.setattr("auto_research.models.providers.anthropic.context_editing_config", _retuned)
     tools = [{"name": "echo", "description": "e", "input_schema": {"type": "object"}}]
     asyncio.run(AnthropicProvider().call(_messages(), _cfg(), tools=tools, cache_prefix=True))
@@ -364,7 +363,7 @@ def test_the_excluded_names_are_the_tools_they_mean():
 def test_with_tool_search_off_nothing_is_deferred_or_excluded_for_search(monkeypatch):
     from auto_research.env import ToolSearchConfig
 
-    monkeypatch.setattr("anthropic.AsyncAnthropic", _FakeAnthropic)
+    monkeypatch.setattr("anthropic.AsyncAnthropic", over_the_wire("anthropic", _FakeAnthropic))
     monkeypatch.setattr("auto_research.models.providers.anthropic.context_editing_config", _retuned)
     monkeypatch.setattr(
         "auto_research.models.providers.anthropic.tool_search_config",
@@ -380,7 +379,7 @@ def test_with_tool_search_off_nothing_is_deferred_or_excluded_for_search(monkeyp
 
 
 def test_the_parse_path_carries_the_retuned_edit(monkeypatch):
-    monkeypatch.setattr("anthropic.AsyncAnthropic", _FakeAnthropic)
+    monkeypatch.setattr("anthropic.AsyncAnthropic", over_the_wire("anthropic", _FakeAnthropic))
     monkeypatch.setattr("auto_research.models.providers.anthropic.context_editing_config", _retuned)
     tools = [{"name": "edit_report", "description": "e", "input_schema": {"type": "object"}}]
     asyncio.run(AnthropicProvider().call(_messages(), _cfg(), schema=_Verdict, tools=tools,

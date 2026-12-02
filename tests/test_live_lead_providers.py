@@ -67,9 +67,9 @@ load_dotenv()
 # It is also why every record below carries `usage`: the first one recorded only `text: ""`, which
 # reads as "the model said nothing" and hides the actual cause.
 MEMBERS = [
-    ("anthropic", "claude-opus-5", {"thinking": {"type": "adaptive"}, "max_tokens": 21000}),
+    ("anthropic", "claude-opus-5", {"thinking": {"type": "adaptive"}}),
     ("openai", "gpt-5.6-sol", {"reasoning": {"effort": "high"}}),
-    ("dashscope", "qwen3.8-max", {"reasoning": {"effort": "high"}}),
+    ("dashscope", "qwen4-max", {"reasoning": {"effort": "high"}}),
     ("zai", "glm-5.3", {"reasoning": {"effort": "high"}}),
     ("deepseek", "deepseek-v4-pro", {"reasoning": {"effort": "high"}}),
     # Wired and holding a graph role, so it is measured here even though [I8] records its

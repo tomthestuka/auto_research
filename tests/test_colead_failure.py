@@ -15,6 +15,7 @@ import asyncio
 import pytest
 
 from auto_research.agents.roles import AnalystColeadAgent, ModelCallFailed
+from auto_research.models.providers._streaming import AttemptTimeout
 from auto_research.sandbox.review import make_review_hook
 from tests.test_chain_advance import FINISH, REBUT, SUBMIT, _cycle, _link, _wire
 
@@ -116,7 +117,9 @@ def test_a_failed_holder_turn_keeps_the_credit_it_spent(tmp_path, monkeypatch):
 @pytest.mark.parametrize("failure, cause", [
     (_VendorError(400, "prompt is too long"), "_VendorError: prompt is too long"),
     (ValueError("the request could not be built"), "ValueError: the request could not be built"),
-], ids=["vendor refusal", "a request the adapter refuses"])
+    (AttemptTimeout("the call ran past its 15-minute limit (model_attempt_timeout_s)"),
+     "AttemptTimeout: the call ran past its 15-minute limit (model_attempt_timeout_s)"),
+], ids=["vendor refusal", "a request the adapter refuses", "a call past its backstop"])
 def test_a_colead_failure_likely_to_recur_is_counted(tmp_path, monkeypatch, failure, cause):
     """A refusal of the request or a model call that fails before the vendor is said as likely to
     recur and counts against the budget, so the link's own cap bounds the retries (review of C3b)."""

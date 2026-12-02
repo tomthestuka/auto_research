@@ -17,9 +17,24 @@ providers by editing YAML alone
   Google each have their own wire logic; the four vendors that speak the **OpenAI Responses
   dialect** (OpenAI, DeepSeek, Z.AI, Alibaba Model Studio) share `_responses.py` and differ
   only by a `ResponsesVendor` descriptor in their own module, beside that vendor's citations.
-  The split mirrors `_media.py`: mechanics shared, policy per vendor. The shared client gives
-  each HTTP attempt a 300-second ceiling and disables the SDK's two hidden retries; the outer
-  `retry.py` policy owns subsequent attempts and records their cooldowns.
+  The split mirrors `_media.py`: mechanics shared, policy per vendor. **Every chat adapter but
+  Google's streams its call** (`providers/_streaming.py`, ruled 2026-12-01 after a Qwen call stalled
+  36 min on non-streamed 300 s attempts): a long-thinking answer arrives as events, so a dead
+  connection shows as silence, never as a cut-off request. Each attempt has two limits, both in
+  `orchestration.yaml` (`env.model_call_timeouts`): **silence** (`model_silence_timeout_s`, 120 s,
+  the client's timeout on every phase: no byte for that long raises the SDK's timeout) and a
+  **backstop** (`model_attempt_timeout_s`, 900 s, on the whole attempt). Both are transient for
+  `retry.py`, as is a stream that closes before its terminal event, but an attempt cut by the
+  backstop is retried at most once (`retry._BACKSTOP_RETRIES`; user ruling 2026-12-02), and a
+  reader names it as its limit, "the call ran past its 15-minute limit", likely to recur
+  (`units.spawn.failure_reading`; the co-lead's failure is counted, never refunded). Both
+  clients keep the SDK's own retries off (`max_retries=0`, Anthropic's since 2026-12-02), so the
+  outer `retry.py` policy is the only owner of retries and records their cooldowns, honouring a
+  vendor's `retry-after` (`retry.retry_after_s`: `retry-after-ms`, else `retry-after` seconds or
+  HTTP date), capped at `provider_retry_max_cooldown_s`, else its own backoff. An attempt that
+  fails after its stream started (silence, backstop, an error event) carries the usage the stream
+  reported as `billed_usage` (`_streaming.bill_partial`), booked by `traced_model_call` as a
+  `cost.call` marked `failed_attempt`. Each SDK client is closed when its call ends (`async with`).
   Alibaba's Responses session cache is enabled on every Qwen request through its documented
   `x-dashscope-session-cache: enable` header; live schema tests also mark their stable prefixes.
 - `keys.py` — the per-provider API-key pool, its rotation rule (Anthropic and OpenAI), and
@@ -109,7 +124,7 @@ providers by editing YAML alone
   response that still carries a `compaction` block is read as before (`usage.iterations` billed,
   `_context_edits` reports it) and recorded by the harness as an anomaly (`*.server_compaction`).
   The compaction fork uses the same structured-output paths as every schema call, with the seat's
-  tools declared and `tool_choice="none"`: Anthropic `messages.parse(output_format=schema)` + tools
+  tools declared and `tool_choice="none"`: Anthropic `output_config.format` (the SDK's transform) + tools
   + `{"type": "none"}` (thinking on); OpenAI and DeepSeek strict `text.format` + tools + `"none"`;
   Google `response_schema` + `FunctionCallingConfig(mode="NONE")`; Z.AI and Alibaba the synthetic
   emit tool under `"auto"` (`schema_via_tool`, their real tools refused by the instruction only; the
@@ -215,9 +230,9 @@ providers by editing YAML alone
   and hold no `/` or space (`RoleModelGroup`, `RoleModelConfig.name`).
 - **Native structured output and function calling.** `call(..., schema=Model)`
   requests provider-native **structured output** (OpenAI Responses `text.format`
-  json_schema, Google `response_schema`, Anthropic `messages.parse(output_format=)`);
+  json_schema, Google `response_schema`, Anthropic `output_config.format` = `anthropic.output_format(schema)`, the SDK's own transform, parsed after the stream by `anthropic._parsed` as the SDK's parse does);
   the parsed object is returned as a dict in `ModelResponse.parsed`.
-  **Send side — schema:** Anthropic uses the SDK-native `messages.parse`, but OpenAI
+  **Send side — schema:** Anthropic uses the SDK's own schema transform (`to_json_output_format`), but OpenAI
   and Google hand-build their strict schema (`_strict_json_schema_format`,
   `_to_gemini_schema`) rather than using the SDK's own `parse` conversion, because
   that conversion keeps `format: path` and `default` values which OpenAI/Gemini strict
@@ -294,9 +309,10 @@ turns on one distinction:
   prove useless: a blank fallback, one identical to the primary, or one set without a primary.
 
 ## Dependencies
-- External: `anthropic`, `openai`, `google-genai`, `pyyaml`, `pydantic`, `httpx`
-  (error classification in `retry.py`).
-- Internal: `auto_research.env` (`provider_retry_policy` — the transient-retry knobs).
+- External: `anthropic`, `openai`, `google-genai`, `pyyaml`, `pydantic`, `httpx` and `httpx2`
+  (the vendor SDKs' HTTP library, installed with them; error classification in `retry.py`).
+- Internal: `auto_research.env` (`provider_retry_policy` — the transient-retry knobs;
+  `model_call_timeouts` — the streamed call's two limits).
   `keys.py` depends on nothing but the standard library, so the pool is safe to read from
   any layer.
 - `schema_limits` imports `anthropic.lib._parse._transform` through the Anthropic adapter (the SDK's
@@ -514,9 +530,52 @@ turns on one distinction:
   the unit's turn.
 - `retry.is_transient_provider_error(exc) -> bool` — True for provider errors worth
   waiting out: HTTP 408/409/429/5xx (read from the SDK error's `status_code`,
-  Anthropic/OpenAI, or `code`, Google genai) and connection/timeout drops
-  (`httpx.TransportError`, the SDKs' `APIConnectionError`). Auth/bad-request/other
-  exceptions are not transient.
+  Anthropic/OpenAI, or `code`, Google genai; an error event inside a stream carries its type's
+  status, `StreamErrorEvent`) and connection/timeout drops (`httpx.TransportError`,
+  `httpx2.TransportError` — Anthropic's SDK raises it unwrapped when a stream drops or stalls,
+  the silence limit's `ReadTimeout` among them — the SDKs' `APIConnectionError`, a stream closed
+  before its terminal event `StreamInterrupted`, an attempt past its backstop `AttemptTimeout`).
+  Auth/bad-request/other exceptions are not transient.
+- `providers._responses._as_input_item(item)` / `_item_to_dict(item)` — a captured output item as
+  the input item that replays it: serialised as the wire carried it (the SDK object's
+  `to_dict(mode="json")`: API names, only the fields the response set, at every depth; no
+  `async_`, no SDK-filled nulls; openai-python #3008, `tmp_probe_m1.md`), then kept to the keys the
+  input type declares (drops output-only `created_by`); a null the API sent goes back as sent,
+  except a hosted tool search's null `call_id`, which goes back absent, the form replayed live 27
+  times (main's ruling F3, 2026-12-02; the post-merge live replay decides whether it is needed).
+- `providers._streaming` — the shared streaming mechanics. `StreamErrorEvent(message, *,
+  status_code, type=None, code=None)`: a vendor's error event (or failed terminal event) inside a
+  stream that opened with 200, `status_code` the status its type stands for in that vendor's
+  documentation (`None`: none documented, not transient). `StreamInterrupted(ConnectionError)`: the
+  stream ended before the vendor's terminal event. `AttemptTimeout(TimeoutError)`: an attempt past
+  `model_attempt_timeout_s`. `timeouts() -> (silence_s, attempt_s)`, read per call.
+  `within_attempt(attempt_s, run)` awaits `run()` under the backstop (a `TimeoutError` raised
+  inside `run` that is not the backstop's passes as it is). `bill_partial(exc, usage)` puts a failed
+  attempt's reported usage on `exc` as `billed_usage` (an existing one is kept).
+- `providers.anthropic.MAX_TOKENS = 21000` — the output cap every Anthropic request carries (the
+  Messages API requires `max_tokens`); read by the adapter, the claude-agent-sdk runtime
+  (`CLAUDE_CODE_MAX_OUTPUT_TOKENS`) and compaction's output reserve. `_stream(messages_api,
+  request, seen)` sends one request through the SDK's `messages.stream`
+  and returns the accumulated message: no `message_stop` → `StreamInterrupted`; an `error` event →
+  `StreamErrorEvent` with `_ERROR_STATUS[type]` (the errors page's type → status table);
+  `usage.iterations` on `message_delta` kept on the final usage (the non-beta accumulator drops it).
+- `providers._responses._stream_response(client, request)` — one Responses request with
+  `stream=True`; returns the response its terminal event carries (`response.completed`,
+  `response.incomplete` or `response.failed`, each keeping its status as the unstreamed call
+  returned it: a failed one reads as a `transient` stop), the items of `response.output_item.done`
+  when that response has no `output`; an `error` event (flat, or nesting an `error` object, which
+  the SDK raises as a bare `APIError`) → `StreamErrorEvent` with `_STREAM_ERROR_STATUS[code]`
+  (`rate_limit_exceeded` 429, `server_error` 500); no terminal event → `StreamInterrupted`.
+  Reading stops at the terminal event. Measured live 2026-12-01 (row M1): OpenAI sends bytes at
+  most 5 s apart through 94 s of reasoning, Anthropic at most 30 s apart (its `ping`s) through
+  163 s, Qwen streams its reasoning text; all far under the 120 s silence limit.
+- `providers.output_limit(config) -> int | None` — the output cap the member's adapter sends:
+  `MAX_TOKENS` for Anthropic, `None` elsewhere (compaction's output reserve then takes its 20k
+  default).
+- `RoleModelConfig.parameters` refuses `stream`, `max_tokens` and `max_output_tokens`
+  (`types._ADAPTER_OWNED_PARAMETERS`): every call streams, Anthropic's cap is the constant, and no
+  member carries an optional output cap (rulings 2026-09-02, 2026-12-01). Benchmark configs that
+  still set one (parked `author_bench`, `gate_bench`) are refused at their next run.
 - `retry.is_key_scoped_provider_error(exc, provider) -> bool` — True when the failure is a
   quota of the API **key**, not of the provider, judged in **that provider's own vocabulary**
   (`retry._PROVIDER_KEY_ERROR_RULES`, each entry citing the provider's error documentation).
@@ -700,3 +759,21 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   not decided here.
 - 2026-12-01 — Step 6a row S: one `analyst` model role replaces `analyst_lead` and `analyst_worker` in `REQUIRED_ROLES` (its members [claude_sonnet_5, gpt_5_6 terra, claude_opus_5]; the coordinating seat names `analyst/claude_opus_5`); `resolve`/`split_model` docstrings name it.
 - 2026-12-01 — Row 6a D (docs): the body names a unit, a child or a holder, and the router, where it named the worker, the lead and the graph (step 6a row S).
+- 2026-12-01 — Row M1 (streaming, F3): every chat adapter but Google's streams (Anthropic through
+  `messages.stream`, the Responses dialect through `responses.create(stream=True)`), returning the
+  same `ModelResponse`; the non-streamed paths and the Responses `_REQUEST_TIMEOUT_S` (a per-read
+  300 s, never a wall-clock ceiling) deleted; the silence limit and the attempt backstop
+  (`model_silence_timeout_s`, `model_attempt_timeout_s`); mid-stream errors, a stream without its
+  terminal event and `httpx2` transport errors classified for `retry.py`; every SDK client closed
+  after its call; `anthropic.MAX_TOKENS` replaces the members' `max_tokens` and the adapter's 1024
+  fallback; `providers.output_limit`; a member's `stream` / `max_tokens` / `max_output_tokens`
+  refused at config load; tests fake only the vendor's HTTP transport (`tests/vendor_wire.py`).
+- 2026-12-02 — Row M1 round 2 (user rulings): backstop 900 s, retried at most once; a failed attempt's streamed usage booked as a `failed_attempt` `cost.call`; Anthropic `max_retries=0`; replayed Responses items serialised with `to_dict(mode="json")`, the top-level null strip dropped.
+- 2026-12-02 — Row M1 round 2 review: the Anthropic schema rides as `output_config.format`
+  (`anthropic.output_format`) and is parsed after `message_stop` (`anthropic._parsed`, the SDK's
+  parse rule), so an answer that does not parse is billed its whole usage as a failed attempt (the
+  SDK's stream parse raised before the final `message_delta`). Residuals: a Responses attempt that
+  fails mid-stream books nothing (usage arrives on the terminal event only); an Anthropic attempt
+  cut mid-stream books the output counted so far (often 1, the `message_start` count); a call
+  cancelled from outside books nothing; failed attempts count in `llm_calls`.
+- 2026-12-02 — Row M1 round 3 (main's rulings): a backstop cut named as its limit and counted (never refunded, never a passing fault); `retry.retry_after_s` honoured as the cooldown, capped; a hosted tool search's null `call_id` replayed absent.

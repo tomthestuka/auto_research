@@ -45,6 +45,10 @@ transient_errors: ContextVar[list[BaseException] | None] = ContextVar("transient
 
 _TRANSIENT_STATUS = (408, 409, 429)
 
+#: How many times a call is retried after an attempt cut by its backstop
+#: (``model_attempt_timeout_s``); every other transient failure keeps ``provider_retry_max``.
+_BACKSTOP_RETRIES = 1
+
 @dataclass(frozen=True)
 class _KeyErrorRules:
     """How one provider reports a quota of the **key**, in that provider's own vocabulary.
@@ -289,8 +293,10 @@ def is_transient_provider_error(exc: BaseException, provider: str = "") -> bool:
     """True when ``exc`` is worth waiting out: overload/rate-limit/5xx/connection.
 
     Provider SDK errors carry an HTTP status as ``status_code`` (Anthropic/OpenAI)
-    or ``code`` (Google genai); connection and timeout failures are the SDKs'
-    connection-error types or raw httpx transport errors.
+    or ``code`` (Google genai); an error event inside a stream carries the status its type stands
+    for (``providers._streaming.StreamErrorEvent``); connection and timeout failures are the SDKs'
+    connection-error types, raw httpx/httpx2 transport errors, a stream that closed before its
+    terminal event and an attempt past its backstop.
 
     ``provider`` enables the per-vendor body override (F7) for the vendors documented in
     :data:`_TRANSIENT_BODY_OVERRIDES` to report a transient condition under a status that reads
@@ -299,19 +305,66 @@ def is_transient_provider_error(exc: BaseException, provider: str = "") -> bool:
     """
     if _transient_by_body(provider, exc):
         return True
+    from auto_research.models.providers._streaming import AttemptTimeout, StreamInterrupted
+
+    if isinstance(exc, (StreamInterrupted, AttemptTimeout)):
+        # A stream that closed before its terminal event, or an attempt past its backstop: the
+        # connection's fault, like a drop before the response (``providers._streaming``).
+        return True
     status = getattr(exc, "status_code", None)
     if not isinstance(status, int):
         status = getattr(exc, "code", None)
     if isinstance(status, int):
         return status in _TRANSIENT_STATUS or 500 <= status <= 599
     import httpx  # local import — keep module load light (mirrors provider adapters)
+    import httpx2
 
-    if isinstance(exc, httpx.TransportError):
+    # Both HTTP libraries: the vendor SDKs speak httpx2, and Anthropic's raises its transport
+    # error unwrapped when a stream drops or stalls mid-way ("A connection that drops or stalls in
+    # mid-stream | `httpx2.TransportError`", platform.claude.com/docs/en/api/errors, SDK error
+    # types, Python). The silence timeout arrives that way, as `httpx2.ReadTimeout`.
+    if isinstance(exc, (httpx.TransportError, httpx2.TransportError)):
         return True
     import anthropic
     import openai
 
     return isinstance(exc, (anthropic.APIConnectionError, openai.APIConnectionError))
+
+
+def retry_after_s(exc: BaseException) -> float | None:
+    """The wait a vendor asked for on this error's HTTP response, in seconds, or ``None``.
+
+    Read as the vendor SDKs read it (the SDKs' own retries are off, so this policy honours it in
+    their place, user ruling 2026-12-02): ``retry-after-ms`` (milliseconds), else ``retry-after``
+    as seconds or an HTTP date ("Retry-After: <http-date> | <delay-seconds>", RFC 9110 §10.2.3);
+    Anthropic: "If the response has a `retry-after` header, the SDK waits as long as the header
+    says" (platform.claude.com/docs/en/api/errors, "Retries"). A negative or unreadable value is
+    ``None``.
+    """
+    headers = getattr(getattr(exc, "response", None), "headers", None)
+    if headers is None:
+        return None
+    try:
+        millis = headers.get("retry-after-ms")
+        if millis is not None:
+            value = float(millis) / 1000.0
+            return value if value >= 0 else None
+        text = headers.get("retry-after")
+    except Exception:  # noqa: BLE001 — a header we cannot read is no request to wait
+        return None
+    if text is None:
+        return None
+    try:
+        value = float(text)
+    except (TypeError, ValueError):
+        from datetime import datetime, timezone
+        from email.utils import parsedate_to_datetime
+
+        try:
+            value = (parsedate_to_datetime(str(text)) - datetime.now(timezone.utc)).total_seconds()
+        except (TypeError, ValueError):
+            return None
+    return value if value >= 0 else None
 
 
 async def call_with_transient_retry(
@@ -326,9 +379,10 @@ async def call_with_transient_retry(
 ) -> Any:
     """Await ``provider_call()``, waiting out transient provider failures.
 
-    Retries up to ``policy.max_retries`` times, cooling down before each retry
-    (``base_cooldown_s`` doubling per attempt, capped at ``max_cooldown_s``, jittered
-    to 50–100% of that value). A non-transient error, or exhaustion of the retry
+    Retries up to ``policy.max_retries`` times, cooling down before each retry: the wait the
+    vendor asked for (``retry_after_s``) when it named one, capped at ``max_cooldown_s``; else
+    ``base_cooldown_s`` doubling per attempt, capped at ``max_cooldown_s``, jittered to 50–100% of
+    that value. An attempt cut by its backstop is retried at most once. A non-transient error, or exhaustion of the retry
     budget, re-raises the original exception unchanged. ``describe`` labels the log
     line (e.g. ``role/member``); ``policy`` and ``sleep`` are injectable for tests.
 
@@ -344,12 +398,22 @@ async def call_with_transient_retry(
     ``on_key_rotation`` observes each switch (label, the error that caused it) for the run
     ledger; it never affects control flow.
     """
+    from auto_research.models.providers._streaming import AttemptTimeout
+
     active = policy or provider_retry_policy()
     attempt = 0
+    backstops = 0
     while True:
         try:
             return await provider_call()
         except Exception as exc:
+            if isinstance(exc, AttemptTimeout):
+                # An attempt past its backstop is retried at most once (user ruling 2026-12-02):
+                # a call that ran 15 minutes once is unlikely to finish the next time, and eight
+                # retries would hold one call for hours.
+                backstops += 1
+                if backstops > _BACKSTOP_RETRIES:
+                    raise
             exhausted = is_exhausted_key_error(exc, provider)
             if rotate_key is not None and is_key_scoped_provider_error(exc, provider):
                 # A spent balance retires the key it came from; a rate limit never does.
@@ -376,9 +440,12 @@ async def call_with_transient_retry(
                 raise
             if attempt >= active.max_retries or not is_transient_provider_error(exc, provider):
                 raise
-            cooldown = min(
-                active.max_cooldown_s, active.base_cooldown_s * (2.0**attempt)
-            ) * random.uniform(0.5, 1.0)
+            asked = retry_after_s(exc)
+            cooldown = (
+                min(active.max_cooldown_s, asked) if asked is not None
+                else min(active.max_cooldown_s, active.base_cooldown_s * (2.0**attempt))
+                * random.uniform(0.5, 1.0)
+            )
             attempt += 1
             heard = transient_errors.get()
             if heard is not None:

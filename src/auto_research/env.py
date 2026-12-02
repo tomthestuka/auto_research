@@ -230,6 +230,40 @@ def provider_retry_policy() -> ProviderRetryPolicy:
     )
 
 
+
+class ModelCallTimeouts(NamedTuple):
+    """The two time limits on one streamed model call attempt (``model_*_timeout_s`` keys)."""
+
+    silence_s: float
+    attempt_s: float
+
+
+_TIMEOUT_DEFAULTS = ModelCallTimeouts(silence_s=120.0, attempt_s=900.0)
+
+
+def model_call_timeouts() -> ModelCallTimeouts:
+    """The streamed model call's limits from config/orchestration.yaml.
+
+    Keys (the "Internet stability" section): ``model_silence_timeout_s`` (default 120: no byte for
+    that long is a dead connection) and ``model_attempt_timeout_s`` (default 900: the backstop on
+    one attempt). Both end the attempt with a transient error; the retry policy above decides
+    what follows, an attempt cut by the backstop retried at most once. A missing or malformed
+    value falls back per field.
+    """
+    cfg = _orch_config()
+
+    def _read(key: str, fallback: float) -> float:
+        try:
+            value = float(cfg.get(key, fallback))
+        except (TypeError, ValueError):
+            return fallback
+        return value if value > 0 else fallback
+
+    return ModelCallTimeouts(
+        silence_s=_read("model_silence_timeout_s", _TIMEOUT_DEFAULTS.silence_s),
+        attempt_s=_read("model_attempt_timeout_s", _TIMEOUT_DEFAULTS.attempt_s),
+    )
+
 class ContextEditingConfig(NamedTuple):
     """Anthropic provider-native context-editing settings (``context_mgmt_*`` keys).
 

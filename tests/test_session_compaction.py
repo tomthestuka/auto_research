@@ -44,10 +44,10 @@ def _compaction(monkeypatch: pytest.MonkeyPatch, **kw: Any) -> None:
 
 
 def _window(unit: Any, tokens: int = 100_000, max_tokens: int = 8_000) -> None:
-    """The seat's member with a window of ``tokens`` and an output limit: the forced line is
-    ``tokens - min(max_tokens, 20k) - 13k``."""
-    member = unit.model.config.model_copy(update={"context_tokens": tokens,
-                                                  "parameters": {"max_tokens": max_tokens}})
+    """The seat's member with its forced line at ``tokens - max_tokens - 13k``. The output reserve
+    is its adapter's (``providers.output_limit``: 20k for every member here, Anthropic's 21k cap
+    or none), so the window is set ``20k - max_tokens`` above ``tokens``."""
+    member = unit.model.config.model_copy(update={"context_tokens": tokens + 20_000 - max_tokens})
     unit.model = dataclasses.replace(unit.model, config=member)
 
 
@@ -340,7 +340,8 @@ def test_our_forced_line_sits_below_where_codex_compacts_on_its_own(tmp_path, mo
                 session.update(prompt_tokens=prompt, sent_len=len(messages))
                 return context.compaction_due(host, messages, session, definitions=[])[0]
 
-            line = own - 8_000 - context.FORCED_MARGIN_TOKENS
+            # The session's window is Codex's; the reserve is the member's adapter's (20k).
+            line = own - context.OUTPUT_RESERVE_TOKENS - context.FORCED_MARGIN_TOKENS
             return own, line, due(line - 1), due(line), due(own - 1)
 
     own, line, below, at, near = asyncio.run(go())
@@ -513,7 +514,8 @@ def test_a_codex_session_compacts_through_a_forked_thread_and_a_new_thread(tmp_p
         session = context.open_session(messages, {})
         session.update(prompt_tokens=runtime.compacts_at - 1, sent_len=len(messages))
         due = context.compaction_due(host, messages, session, definitions=[])[0]
-        return turn, list(fake.requests), runtime.compacts_at, runtime._window, due, host.window(unit.model.config)
+        return (turn, list(fake.requests), runtime.compacts_at, runtime._window, due,
+                (host.window(unit.model.config), unit.model.config.context_tokens))
 
     turn, requests, own, reported, due, window = asyncio.run(_turn_on_codex(tmp_path, [respond] * 12, body))
     assert turn.filed, turn.error
@@ -530,7 +532,7 @@ def test_a_codex_session_compacts_through_a_forked_thread_and_a_new_thread(tmp_p
     assert after and all("call_big" not in json.dumps(r["input"]) for r in after)
     assert [c["tool"] for c in _lines(turn, "tool_call")] == [write, end]
     # Codex compacts on its own past `own`; a prompt just below it is already past our line.
-    assert reported and own == int(reported * 0.9) and due == "forced" and window <= 60_000
+    assert reported and own == int(reported * 0.9) and due == "forced" and window[0] <= window[1]
 
 
 @pytest.mark.slow

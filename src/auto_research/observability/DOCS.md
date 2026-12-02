@@ -63,7 +63,10 @@ and `usage.py` (cumulative spend rollup CLI).
   run launched before this record resolves afresh at its resume. Outside a run (a probe, a test, a
   replay script) and for a model the book does not hold, `token_rates_for` reads the cached copies
   (never fetching), then `priceMTk`. Missing rates → 0, warned (tokens still recorded).
-- litellm is still imported, lazily, for `context_window_for` (its `max_input_tokens`).
+- litellm is still imported, lazily, for `context_window_for` (its `max_input_tokens`), with
+  `LITELLM_MODE=PRODUCTION` set first, so its import loads no `.env` (it does in its default
+  `DEV` mode, `litellm._process_defaults`); our keys come from `env.py` alone (user ruling
+  2026-12-02).
 - `usage.py` — rolls up `cost.call` events across monitor ledgers (`<runtime_dir>/runs/*/monitor.jsonl`
   plus `<runtime_dir>/monitors/*.jsonl` by default) and reports total + by provider/model/role/day,
   optionally by run, with an optional `--since` cutoff. Rows are de-duplicated on
@@ -123,15 +126,17 @@ and `usage.py` (cumulative spend rollup CLI).
   `prices.litellm_candidates(provider, model)` / `prices.unbound_price(member)` — the resolution steps.
 - `CallCost(role, member, provider, model, input_tokens=0, output_tokens=0, cache_read_tokens=0,
   cache_write_tokens=0, reasoning_tokens=0, input_cost_usd=0, output_cost_usd=0,
-  cache_read_cost_usd=0, cache_write_cost_usd=0, total_cost_usd=0, price_source="config")` — one
-  priced call; the payload of a `cost.call` monitor event. Every field defaults, so a payload from
+  cache_read_cost_usd=0, cache_write_cost_usd=0, total_cost_usd=0, failed_attempt=False,
+  price_source="config")` — one priced call; the payload of a `cost.call` monitor event;
+  `failed_attempt` marks a call that raised after the vendor billed tokens (booked from its
+  `billed_usage`). Every field defaults, so a payload from
   another build still validates. `price_source` is a `TokenRates.source` or `claude_sdk`.
 - `runtime_data_dir() -> Path` — re-exported from `auto_research.env`.
 - `cost_for_call(role, config, usage) -> CallCost` — prices each non-overlapping token class via
   `token_rates_for`; `reasoning_tokens` carries no separate charge.
 - `CostMeter(run_id="", monitor=None)` — run-scoped accumulator. `.total_usd` / `.calls` /
-  `.snapshot()` read the running state; `await .record_call(role, config, usage) -> CallCost` prices
-  and records one provider call; `await .record_session_total(role, member, provider, model,
+  `.snapshot()` read the running state; `await .record_call(role, config, usage, *,
+  failed_attempt=False) -> CallCost` prices and records one provider call; `await .record_session_total(role, member, provider, model,
   session_id, cumulative_usd) -> float` folds an externally-priced session's cumulative figure in as
   a delta (the coder's Agent SDK) and returns it. Recording is best-effort — a monitor fault never
   breaks a model call ([J2]). `.prices` (the bound `PriceBook` or `None`); `await
@@ -142,7 +147,9 @@ and `usage.py` (cumulative spend rollup CLI).
   what it had already spent instead of restarting at $0.00 mid-ledger, and binds the prices a started
   run's launch recorded.
 - `traced_model_call(role, config, provider_call) -> ModelResponse` — optional LangSmith tracing
-  (with usage/cost annotation) + cost recording on the run's meter.
+  (with usage/cost annotation) + cost recording on the run's meter; a call that raises carrying
+  `billed_usage` (an answer our extraction refused, a stream that failed after it started) is
+  booked as a failed attempt, then re-raised.
 - `usage.default_sources(data_dir=None)` / `usage.load_cost_records(paths, since=None)` /
   `usage.render_report(rows, since, top, by_run=False)` — rollup helpers behind the
   `python -m auto_research.observability.usage` CLI.
@@ -169,3 +176,4 @@ Compacted 2026-08-05, again 2026-09-24 and 2026-10-19 (every entry); detail in g
   `_rates_from_litellm` and `_rates_from_config` deleted.
 - 2026-11-30 — Review fixes: the two fetches run at once in a thread; a body not shaped as the source's price list
   is a failed fetch; an entry needs both input and output; a peak-priced model one source prices is warned.
+- 2026-12-02 — Row M1 round 2: `CallCost.failed_attempt` (`record_call(..., failed_attempt=)`, set by `traced_model_call` for a call booked from `billed_usage`); `LITELLM_MODE=PRODUCTION` before litellm's first import.

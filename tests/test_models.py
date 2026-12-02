@@ -53,7 +53,7 @@ def test_registry_resolves_role_to_group_handle(tmp_path):
                         "name": "opus",
                         "provider": "anthropic",
                         "model": "reviewer-configured-model",
-                        "parameters": {"max_tokens": 1024},
+                        "parameters": {"thinking": {"type": "adaptive"}},
                     },
                     {
                         "name": "gpt",
@@ -72,7 +72,7 @@ def test_registry_resolves_role_to_group_handle(tmp_path):
     assert [handle.config.name for handle in group.handles] == ["opus", "gpt"]
     assert group.member("opus").config.provider == "anthropic"
     assert group.member("opus").config.model == "reviewer-configured-model"
-    assert group.member("opus").config.parameters == {"max_tokens": 1024}
+    assert group.member("opus").config.parameters == {"thinking": {"type": "adaptive"}}
 
 
 def test_registry_rejects_missing_required_role(tmp_path):

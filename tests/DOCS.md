@@ -26,6 +26,7 @@ restate, so a family cannot drift from the run path:
 | `live_dry.py` | any live cell, as a plugin | Runs a cell to its first request off the machine and refuses it: setup proven at no cost. |
 | `runtimes.py` | the oracle's door leg | A scripted agent runtime (`harness.runtime.Runtime`). |
 | `fresh_interpreter.py` | tests running test-written modules | A child interpreter per call. |
+| `vendor_wire.py` | every test faking a chat vendor | The vendor faked at its HTTP transport only: the real SDK client (built with the adapter's own arguments) streams the vendor's documented events from a script (`patch_anthropic`, `patch_openai`, `over_the_wire`), so the SDK's accumulator and the adapter's stream handling run as in production (row M1). |
 | `chain_stub.py` | holder tests, A8 cell | The chain's coding session stubbed; the chain driver above it real. |
 
 ## Interfaces / Contracts
@@ -110,3 +111,4 @@ Nothing under `src/` imports `tests`.
   navigation); the loader cell names commits from the ledger and decorrelates its seats; B9 checks
   whole newest figure sets. Residual (accepted): `open_team`'s `/stop` branch is reached only by the
   paid stop cells.
+- 2026-12-01 — Row M1: `vendor_wire.py`, the chat vendors faked at their HTTP transport (every adapter streams); the provider tests' SDK-shaped fakes now answer behind it (`over_the_wire`); `test_streaming.py` holds the stream's own decisions (its end, error events, the two limits, the closed client); `test_live_streaming.py` the live per-vendor check.

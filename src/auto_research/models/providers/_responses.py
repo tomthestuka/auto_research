@@ -38,6 +38,13 @@ from pydantic import BaseModel
 from auto_research.env import ToolSearchConfig, tool_search_config
 from auto_research.models.keys import resolve_key
 from auto_research.models.providers._json import loads_first_json_object
+from auto_research.models.providers._streaming import (
+    StreamErrorEvent,
+    StreamInterrupted,
+    bill_partial,
+    timeouts,
+    within_attempt,
+)
 from auto_research.models.providers._media import (
     MediaLimits,
     MediaPlan,
@@ -204,11 +211,15 @@ def _as_input_item(item: Any) -> dict[str, Any]:
     where the missing piece is described as an ``.as_input()`` helper). This is that helper, kept
     deliberately narrow: only the items we actually replay.
 
-    Two filters, both needed. **By name:** keep only what the input type declares, which drops
-    output-only bookkeeping. **By value:** drop keys whose value is ``None``, because
-    ``model_dump()`` fabricates absent optional fields as null and the API rejects a null it did
-    not send — even for a field its own input type declares (``Unknown parameter:
-    'input[2].status'``, openai-python #3008, reproduced live 2026-08-03).
+    Two steps. **Serialise as the wire carried it** (:func:`_item_to_dict`: the SDK object's
+    ``to_dict(mode="json")``, its API names and only the fields the response set), so nothing
+    the API did not send is sent back, at any depth: ``model_dump()`` fabricates absent optional
+    fields as null (``Unknown parameter: 'input[2].status'``, openai-python #3008, reproduced live
+    2026-08-03) and writes an aliased field under its Python name (a loaded tool's ``async`` as
+    ``async_``, ``tmp_probe_m1.md``). **Keep only what the input type declares**, which drops
+    output-only bookkeeping (``created_by``). A null the API sent (a hosted call's ``call_id``)
+    goes back as it came: "use `item.to_dict(mode="json")` … These preserve the returned fields
+    without adding unset defaults" (openai-python #3008, maintainer, 2026-09-10).
 
     Both run **once, here at capture**, so the stored item is fixed for the life of the
     conversation and replays as identical bytes on every turn. That is what protects the cached
@@ -220,16 +231,22 @@ def _as_input_item(item: Any) -> dict[str, Any]:
     allowed = _input_fields(str(raw.get("type") or ""))
     if allowed:
         raw = {key: value for key, value in raw.items() if key in allowed}
-    return {key: value for key, value in raw.items() if value is not None}
+    if raw.get("type") in _DISCOVERY_ITEM_TYPES and raw.get("call_id", "") is None:
+        # A hosted search's null `call_id` goes back absent, the form replayed live 27 times;
+        # whether the API takes the null itself is untried (main's ruling F3, 2026-12-02).
+        del raw["call_id"]
+    return raw
 
 
 def _item_to_dict(item: Any) -> dict[str, Any]:
-    """Best-effort plain-dict view of a Responses output item (for verbatim replay)."""
-    for attr in ("model_dump", "to_dict", "dict"):
+    """A Responses output item as the wire carried it, for verbatim replay: the SDK object's
+    ``to_dict(mode="json")`` ("keys will match the API response", only the fields it set), else
+    a best-effort dump of whatever else the item is."""
+    for attr in ("to_dict", "model_dump", "dict"):
         dumper = getattr(item, attr, None)
         if callable(dumper):
             try:
-                return dict(dumper(mode="json") if attr == "model_dump" else dumper())
+                return dict(dumper(mode="json") if attr in ("to_dict", "model_dump") else dumper())
             except TypeError:
                 try:
                     return dict(dumper())
@@ -302,13 +319,20 @@ _NO_TOOL_SEARCH = ToolSearchConfig(enabled=False, anthropic_tool="", openai_tool
 """Stand-in for a vendor that runs no server-side tool-search tool. Every tool is then declared
 resident, which is what ``defer_loading`` costs when nobody can resolve a deferred reference."""
 
-_REQUEST_TIMEOUT_S = 300.0
-"""Wall-clock ceiling for one Responses HTTP attempt.
+#: The HTTP status an ``error`` event's code stands for, so an error reported inside a stream that
+#: opened with 200 is classified as the same error before the stream would be. The codes are the
+#: dialect's own (`ResponseError.code` in the official SDK, generated from OpenAI's API spec); the
+#: statuses are OpenAI's error-code guide's: 429 "Rate limit reached for requests", 500 "The server
+#: had an error while processing your request" (developers.openai.com/api/docs/guides/error-codes).
+#: Every other code (a refused prompt or image, a policy block) has no transient status and ends
+#: the call.
+_STREAM_ERROR_STATUS = {"rate_limit_exceeded": 429, "server_error": 500}
 
-The official SDK default is ten minutes and it retries timeouts twice. This project owns retries
-above the provider layer, with visible cooldown logging, so the client gets one bounded attempt
-and the shared retry policy decides what happens next.
-"""
+#: The events that end a response; each carries the whole response, as the non-streamed call
+#: returned it (`ResponseCompletedEvent` / `ResponseIncompleteEvent` / `ResponseFailedEvent`). A
+#: failed response is returned like the others: its ``status`` reads as a ``transient`` stop
+#: (`stop_from_openai_responses`), which its callers already handle.
+_TERMINAL_EVENTS = frozenset({"response.completed", "response.incomplete", "response.failed"})
 
 
 @dataclass(frozen=True)
@@ -536,13 +560,6 @@ class ResponsesProvider:
         # otherwise, which is the same resolution the coder harness uses — a run must not
         # authenticate two of its own actors differently.
         key, _slot = resolve_key(vendor.name, config.key_env or vendor.key_env)
-        client = AsyncOpenAI(
-            api_key=key or None,
-            base_url=vendor.endpoint_for(config),
-            timeout=_REQUEST_TIMEOUT_S,
-            max_retries=0,
-            default_headers=dict(vendor.cache_headers) or None,
-        )
 
         # ONE request, built from whatever the caller gave us. `schema` and `tools` are
         # independent: declaring both is what lets the terminal compose keep its tool
@@ -644,7 +661,29 @@ class ResponsesProvider:
                 ]
 
         # Provider server compaction is off (B5b, user ruling 2026-11-19): the runtime compacts.
-        response = await client.responses.create(**request)
+        # Streamed: the silence limit is the client's timeout (every phase, so a stream that
+        # sends no byte for that long raises the SDK's timeout error), the attempt limit a
+        # backstop; the SDK's own retries are off (`max_retries=0`), since this project owns
+        # retries above the provider layer (`models.retry`). The client is closed when the call
+        # ends.
+        silence_s, attempt_s = timeouts()
+        async with AsyncOpenAI(
+            api_key=key or None,
+            base_url=vendor.endpoint_for(config),
+            timeout=silence_s,
+            max_retries=0,
+            default_headers=dict(vendor.cache_headers) or None,
+        ) as client:
+            seen: dict[str, Any] = {}
+            try:
+                response = await within_attempt(
+                    attempt_s, lambda: _stream_response(client, request, seen))
+            except Exception as exc:
+                # Whatever usage the stream reported before it failed is billed, as a failed
+                # attempt (this dialect reports usage on its terminal event, so usually none).
+                if seen.get("usage") is not None:
+                    bill_partial(exc, _responses_usage(seen["usage"]))
+                raise
 
         # ONE extraction pass: the response carries what it carries, and the caller reads the
         # view it needs. Structured output and tool calls are not alternatives here — a request
@@ -790,6 +829,59 @@ class ResponsesProvider:
             raw=response,
             vendor=vendor,
         )
+
+
+async def _stream_response(client: Any, request: dict[str, Any], seen: dict[str, Any]) -> Any:
+    """Send ``request`` as a stream and return the response its terminal event carries.
+
+    The dialect's stream ends with an event holding the whole response, ``response.completed``,
+    ``response.incomplete`` (an output cap or a content filter) or ``response.failed``, each
+    returned as the non-streamed call returned it, so the caller reads its status. An ``error``
+    event is raised as :class:`StreamErrorEvent` with its code's status (``_STREAM_ERROR_STATUS``),
+    in either shape: the event itself, or the SDK's ``APIError`` for an event whose data nests an
+    ``error`` object. A stream that ends with none of them is a dropped connection
+    (:class:`StreamInterrupted`). Reading stops at the terminal event, so a vendor that keeps the
+    connection open after it costs nothing. A terminal response that arrives without its
+    ``output`` is given the items its ``response.output_item.done`` events delivered (the SDK's own
+    accumulator does the same: "Recover finalized items").
+    """
+    from openai import APIConnectionError, APIError, APIStatusError
+
+    done: dict[int, Any] = {}
+    final: Any = None
+    async with await client.responses.create(**request, stream=True) as stream:
+        try:
+            async for event in stream:
+                etype = getattr(event, "type", None)
+                usage = getattr(getattr(event, "response", None), "usage", None)
+                if usage is not None:
+                    seen["usage"] = usage  # what a failed attempt is billed
+                if etype == "response.output_item.done":
+                    done[int(getattr(event, "output_index", len(done)))] = event.item
+                elif etype in _TERMINAL_EVENTS:
+                    final = event.response
+                    break
+                elif etype == "error":
+                    raise _stream_error(getattr(event, "code", None), getattr(event, "message", None))
+        except (APIStatusError, APIConnectionError):
+            raise
+        except APIError as exc:
+            # An `error` event whose data nests an `error` object: the SDK raises it itself, with
+            # the stream's 200 nowhere on it, before this loop reads the event.
+            body = exc.body if isinstance(exc.body, dict) else {}
+            raise _stream_error(getattr(exc, "code", None) or body.get("code"),
+                                body.get("message") or str(exc)) from exc
+    if final is None:
+        raise StreamInterrupted("the Responses stream closed before its terminal event")
+    if not getattr(final, "output", None) and done:
+        final.output = [done[index] for index in sorted(done)]
+    return final
+
+
+def _stream_error(code: Any, message: Any) -> StreamErrorEvent:
+    code = code if isinstance(code, str) else None
+    return StreamErrorEvent(f"error: {code}: {message or 'the response failed'}",
+                            status_code=_STREAM_ERROR_STATUS.get(code or ""), code=code)
 
 
 def _document_items(document: DocumentRef, plan: MediaPlan | None) -> list[dict]:
@@ -1156,7 +1248,7 @@ def _has_unresolved_server_tool(raw: Any, vendor: "ResponsesVendor") -> bool:
 
     * **Separate result item** — only ``tool_search_call``/``tool_search_output``, and only in
       *client* execution mode. **Paired by count and order, never by id**: hosted mode sets
-      ``call_id`` to ``null`` on *both* items and ``_as_input_item`` drops ``None`` values, so an
+      ``call_id`` to ``null`` on *both* items, so an
       id-matching predicate finds no pairs and would read ``True`` on every real discovery turn —
       measured across 27 distinct pairs in the production dumps, all of them hosted.
     * **Result folded into the call item** — everything else in ``_INLINE_SERVER_TOOL_ITEMS``, plus

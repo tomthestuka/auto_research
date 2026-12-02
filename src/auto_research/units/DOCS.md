@@ -1509,7 +1509,8 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   result reaches the ledger as text only; a fresh session's history (and a reseed's) goes in as text
   before the opening; the CLI prefixes one fixed line to the system prompt (spike P1); a unit
   without a write place starts the CLI in `/` inside the jail; member parameters other than `thinking`
-  and `max_tokens` refuse the session's start.
+  refuse the session's start; the CLI's output cap (`CLAUDE_CODE_MAX_OUTPUT_TOKENS`) is the one our
+  own adapter sends for the member (`models.providers.output_limit`: Anthropic's `MAX_TOKENS`).
 - openai-codex (row AO): Codex's `exec_command` starts in the unit's default environment (ruling a);
   `use_env` switches only our REPL and shell; a model Codex bundles no catalog entry for (another vendor's endpoint) runs
   on Codex's defaults, where the door's tools may sit behind a tool-search hop (one more request with
@@ -1897,3 +1898,5 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   rewritten to the rule (`tests/test_seats.py`, `tests/test_pipeline_holder.py`); new `tests/test_pipeline_target.py`.
 - 2026-12-01 — Row 6a D2 review (`tmp_review_6a_D2.md`): F1 (main's ruling) a regrant counts the child's live children (`Spawner.children_of`), so launch and regrant apply one rule; F2 the refusal says what the holder, its spawnable definitions and its children run and names the definitions running the target, the spawn tool's `author_tools` description states the rule; F5 the stale `seats.pipeline_target` clause removed. Residuals: a target reached only through a spawnable template passes even when caps or the overseer will never allow that spawn; a run launched before D2 resumes unchecked (resume takes no edits); grandchildren never count.
 - 2026-12-01 — Row 6a P: a `rebrief` refused for an ended child or the `max_briefs` cap says to spawn a new unit only to a parent that may (`Spawner._spawns`: its grant lists a definition, not withdrawn); the children table's "none yet" names `spawn` only with a spawn list.
+- 2026-12-01 — Row M1: the claude-agent-sdk runtime's `CLAUDE_CODE_MAX_OUTPUT_TOKENS` is `models.providers.output_limit(member)` (Anthropic's `MAX_TOKENS`), no longer a member's `max_tokens` parameter, which config load now refuses.
+- 2026-12-02 — Row M1 round 3: `failure_reading` names a model call past its backstop (`AttemptTimeout`) as its limit ("ran past its 15-minute limit"), likely to recur, never a network fault (main's ruling D1).

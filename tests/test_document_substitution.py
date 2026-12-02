@@ -35,6 +35,7 @@ from auto_research.models.providers._doc_parse import ParsedDocument
 from auto_research.models.types import ModelHandle, ModelMessage, RoleModelConfig
 from auto_research.schemas import DocumentRef, FigureRef
 from tests.media_files import pdf_bytes
+from tests.vendor_wire import over_the_wire
 
 
 def _png(path: Path, size=(40, 30)) -> Path:
@@ -95,7 +96,7 @@ def _call(provider_cls, provider_name, messages, monkeypatch, **kwargs) -> None:
     """One `ModelHandle.call` over the real adapter, the vendor's client faked."""
     import openai
 
-    monkeypatch.setattr(openai, "AsyncOpenAI", _CaptureResponses)
+    monkeypatch.setattr(openai, "AsyncOpenAI", over_the_wire("openai", _CaptureResponses))
     cfg = RoleModelConfig(name="m", provider=provider_name, model="fake")
     handle = ModelHandle(role="reviewer", config=cfg, provider=provider_cls())
     asyncio.run(handle.call(messages, **kwargs))

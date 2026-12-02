@@ -175,13 +175,19 @@ def failure_reading(exc: BaseException | None) -> str:
     """What a parent reads of its child's failed turn beside the failure (A4c, moved from the graph's
     failed pass at step 6a row S): a recorded unit failure's kind, ``vendor`` (an HTTP status: transient,
     which a later brief may clear, or a refusal of the request the runtime built, likely to recur),
+    ``limit`` (a call past its backstop, ``model_attempt_timeout_s``: likely to recur),
     ``network`` (unreachable after the retries) or ``runtime`` (no vendor status: the runtime's own code,
     likely to recur); ``""`` for anything else."""
     from auto_research.harness.loop import UnitTurnFailed
+    from auto_research.models.providers._streaming import AttemptTimeout
     from auto_research.models.retry import is_transient_provider_error
 
     if not isinstance(exc, UnitTurnFailed):
         return ""
+    if isinstance(exc.cause, AttemptTimeout):
+        # Retried once, then given up (user ruling 2026-12-02): likely to recur, never "network".
+        return (f"The model call {exc.cause}, on its one retry too: the same brief is likely to "
+                "run as long again. A smaller piece of work may finish.")
     transient = is_transient_provider_error(exc.cause, exc.provider)
     if exc.status_code is not None:
         if transient:

@@ -694,8 +694,8 @@ def test_the_auditor_reads_only_the_committed_diff_and_the_record(tmp_path, monk
     assert verdict.findings[0].location == "pkg/tool.py:2"
     (messages, config, schema), = sent
     assert (config.provider, config.model) == AUDITOR and schema is AuditVerdict
-    # The seat carries the campaign's settings (an Anthropic call without max_tokens gets 1024).
-    assert config.parameters.get("max_tokens") and config.parameters.get("thinking")
+    # The seat carries the campaign's settings (thinking on; the output cap is the adapter's).
+    assert config.parameters.get("thinking")
     # Apart from the configured coder's vendor and the co-lead production picks for it.
     from auto_research.sandbox.coder.harness import coder_member
 

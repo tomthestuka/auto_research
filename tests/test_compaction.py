@@ -26,6 +26,7 @@ from auto_research.models.types import (
     ToolResultPart,
 )
 from auto_research.monitor import RunMonitor
+from tests.vendor_wire import over_the_wire
 
 KEY = "analyst_worker_0"
 SECTIONS = {"analysis": "a", "done": "Plotted.", "open_items": "None", "current_work": "Plotting.",
@@ -73,7 +74,7 @@ def test_the_anthropic_request_carries_no_provider_compaction(monkeypatch):
             self.messages = SimpleNamespace(create=create)
             self.beta = SimpleNamespace(messages=SimpleNamespace(create=create))
 
-    monkeypatch.setattr("anthropic.AsyncAnthropic", _Client)
+    monkeypatch.setattr("anthropic.AsyncAnthropic", over_the_wire("anthropic", _Client))
     _on(monkeypatch)
     cfg = RoleModelConfig(name="w", provider="anthropic", model="claude-sonnet-5")
     asyncio.run(adapter.AnthropicProvider().call(
@@ -98,7 +99,7 @@ def test_the_openai_request_carries_no_provider_compaction(monkeypatch):
         def __init__(self, *a, **k):
             self.responses = _Responses()
 
-    monkeypatch.setattr("openai.AsyncOpenAI", _Client)
+    monkeypatch.setattr("openai.AsyncOpenAI", over_the_wire("openai", _Client))
     _on(monkeypatch)
     cfg = RoleModelConfig(name="w", provider="openai", model="gpt-5.6-terra")
     asyncio.run(OpenAIProvider().call([ModelMessage(role="user", content="hi")], cfg,
@@ -237,7 +238,7 @@ def test_a_thinking_binding_refusal_strips_and_retries_once(monkeypatch):
             self.messages = SimpleNamespace(create=create)
             self.beta = SimpleNamespace(messages=SimpleNamespace(create=create))
 
-    monkeypatch.setattr("anthropic.AsyncAnthropic", _Client)
+    monkeypatch.setattr("anthropic.AsyncAnthropic", over_the_wire("anthropic", _Client))
     turn = ModelResponse(
         tool_calls=[ToolCall(id="c1", name="fit")],
         provider_parts=[{"type": "thinking", "thinking": "t", "signature": "S"},

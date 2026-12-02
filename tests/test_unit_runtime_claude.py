@@ -389,6 +389,11 @@ def test_the_door_serves_no_basic_tool_and_the_agent_gets_claude_codes_own(tmp_p
     assert sorted(options.tools) == ["Bash", "Glob", "Grep", "Read", "WebFetch", "WebSearch"]
     assert options.setting_sources == [] and options.env["DISABLE_COMPACT"] == "1"
     assert options.system_prompt == runtime.spec.system and options.cli_path.endswith("claude-jailed")
+    # The CLI writes as long as our own adapter would for the member (Anthropic's code constant).
+    from auto_research.models.providers.anthropic import MAX_TOKENS
+
+    assert runtime.unit.model.config.provider == "anthropic"
+    assert options.env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] == str(MAX_TOKENS)
 
 
 def test_the_runtimes_own_tool_calls_are_logs_and_mint_nothing(tmp_path):

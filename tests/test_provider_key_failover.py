@@ -750,7 +750,7 @@ def test_both_wired_providers_send_their_key_explicitly():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1] / "src/auto_research/models/providers"
-    assert "AsyncAnthropic(api_key=active_key(ANTHROPIC))" in (root / "anthropic.py").read_text()
+    assert "AsyncAnthropic(api_key=active_key(ANTHROPIC)," in (root / "anthropic.py").read_text()
     # Every Responses-dialect vendor shares one client construction, so the check is on the
     # shared layer. `resolve_key` reads the live pool for a rotating provider, which is what
     # `active_key` did here before the vendors were factored out.

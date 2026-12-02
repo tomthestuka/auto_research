@@ -119,8 +119,7 @@ def test_live_tool_search_defers_and_discovers(monkeypatch, provider_name, provi
         _tool_search_target(provider_name), lambda: _ENABLED
     )
     cfg = RoleModelConfig(
-        name="worker", provider=provider_name, model=model, parameters={"max_tokens": 2048}
-        if provider_name == "anthropic" else {"max_output_tokens": 2048},
+        name="worker", provider=provider_name, model=model,
     )
 
     async def run():
@@ -197,8 +196,7 @@ def test_live_second_turn_after_discovery(monkeypatch, provider_name, provider, 
         # Thinking on for Anthropic, as every Anthropic chat member runs: turn 1 then emits
         # `thinking` blocks, so turn 2 is the round trip that decides whether replaying them
         # verbatim is accepted — a request-shape question no mock can answer.
-        parameters={"max_tokens": 2048, "thinking": {"type": "adaptive"}}
-        if provider_name == "anthropic" else {"max_output_tokens": 2048},
+        parameters={"thinking": {"type": "adaptive"}} if provider_name == "anthropic" else {},
     )
     tools = _real_tools(defer=True)
 
@@ -278,7 +276,7 @@ def test_live_compose_over_a_discovery_trajectory_declares_its_tools(monkeypatch
     provider = AnthropicProvider()
     cfg = RoleModelConfig(
         name="worker", provider="anthropic", model="claude-sonnet-5",
-        parameters={"max_tokens": 2048, "thinking": {"type": "adaptive"}},
+        parameters={"thinking": {"type": "adaptive"}},
     )
     tools = _real_tools(defer=True)
 
@@ -336,9 +334,9 @@ def test_live_compose_declares_its_tools(provider_name, provider, model):
     load_dotenv()
     cfg = RoleModelConfig(
         name="colead", provider=provider_name, model=model,
-        parameters={"max_tokens": 4096, "thinking": {"type": "adaptive"}}
+        parameters={"thinking": {"type": "adaptive"}}
         if provider_name == "anthropic"
-        else {"max_output_tokens": 4096, "reasoning": {"effort": "high"}},
+        else {"reasoning": {"effort": "high"}},
     )
     tools = [
         {

@@ -484,7 +484,7 @@ def test_every_seat_carries_its_pinned_effort():
     roles = environment.models_config(_anchor(), _SOURCE_MODELS)["roles"]
     lead = roles["analyst_lead"]["members"][0]
     colead = roles["analyst_colead"]["members"][0]
-    assert lead["parameters"] == {"thinking": {"type": "adaptive"}, "max_tokens": 21000}
+    assert lead["parameters"] == {"thinking": {"type": "adaptive"}}
     assert colead["parameters"]["reasoning"] == {"effort": arms.PINNED_EFFORT}
 
 

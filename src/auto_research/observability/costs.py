@@ -20,6 +20,7 @@ Calls made with no meter installed — a bare probe script, an isolated live tes
 accumulated; wire a meter (``install_cost_meter(monitor=…)``) when such a caller wants the record.
 """
 
+import os
 from contextvars import ContextVar
 from pathlib import Path
 from threading import Lock
@@ -74,6 +75,9 @@ class CallCost(BaseModel):
     cache_read_cost_usd: float = Field(default=0.0, ge=0)
     cache_write_cost_usd: float = Field(default=0.0, ge=0)
     total_cost_usd: float = Field(default=0.0, ge=0)
+    failed_attempt: bool = False
+    """The call raised after the vendor had billed tokens (a stream cut by silence or the backstop,
+    an error event, an answer our extraction refused): booked from the usage it reported."""
     price_source: str = "config"
     """Which source priced this row: ``models.dev`` | ``litellm`` | ``config`` | ``<a>+<b>`` (the
     highest of both, a provider priced by time of day) | ``claude_sdk`` (the coder's Agent-SDK
@@ -93,6 +97,10 @@ def _litellm_model_cost() -> dict:
     if not _LITELLM_TRIED:
         _LITELLM_TRIED = True
         try:
+            # litellm's import loads a `.env` from wherever it finds one unless its mode is
+            # PRODUCTION (`litellm._process_defaults.apply_process_defaults`); our keys are loaded
+            # by `env.py` alone (user ruling 2026-12-02).
+            os.environ["LITELLM_MODE"] = "PRODUCTION"
             import litellm  # heavy import — done once, only for the context windows
 
             _LITELLM_MODEL_COST = dict(litellm.model_cost)
@@ -265,11 +273,14 @@ class CostMeter:
         return total
 
     async def record_call(
-        self, role: str, config: RoleModelConfig, usage: ModelUsage
+        self, role: str, config: RoleModelConfig, usage: ModelUsage, *, failed_attempt: bool = False
     ) -> CallCost:
-        """Price one provider call, add it to the running total, and log a ``cost.call`` event."""
+        """Price one provider call, add it to the running total, and log a ``cost.call`` event;
+        ``failed_attempt`` marks a call that raised after billing (``CallCost.failed_attempt``)."""
 
         cost = cost_for_call(role, config, usage)
+        if failed_attempt:
+            cost = cost.model_copy(update={"failed_attempt": True})
         await self._add(cost)
         return cost
 
@@ -331,7 +342,7 @@ class CostMeter:
                 level=10,
                 summary=(
                     f"{cost.role}/{cost.member} ${cost.total_cost_usd:.4f} "
-                    f"({cost.price_source})"
+                    f"({cost.price_source})" + (" failed attempt" if cost.failed_attempt else "")
                 ),
                 data={**cost.model_dump(mode="json"), **({"instance": instance} if instance else {})},
             )

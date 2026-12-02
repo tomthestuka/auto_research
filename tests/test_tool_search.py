@@ -17,6 +17,8 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
+import json
+
 import pytest
 
 from auto_research.env import ToolSearchConfig, tool_search_config
@@ -31,6 +33,7 @@ from auto_research.models.types import (
     ToolResultMessage,
     ToolResultPart,
 )
+from tests.vendor_wire import over_the_wire
 
 _ANTHROPIC_TOOL = "tool_search_tool_bm25_20251119"
 
@@ -201,7 +204,7 @@ def _reset():
 def _call_anthropic(monkeypatch, messages=None, cache_prefix=False):
     import anthropic
 
-    monkeypatch.setattr(anthropic, "AsyncAnthropic", _FakeAnthropic)
+    monkeypatch.setattr(anthropic, "AsyncAnthropic", over_the_wire("anthropic", _FakeAnthropic))
     monkeypatch.setattr(
         "auto_research.models.providers.anthropic.tool_search_config", _enabled
     )
@@ -305,7 +308,7 @@ def test_openai_declares_search_tool_and_defers(monkeypatch):
     import openai
 
     _FakeOpenAI.store = {}
-    monkeypatch.setattr(openai, "AsyncOpenAI", _FakeOpenAI)
+    monkeypatch.setattr(openai, "AsyncOpenAI", over_the_wire("openai", _FakeOpenAI))
     monkeypatch.setattr("auto_research.models.providers._responses.tool_search_config", _enabled)
     cfg = RoleModelConfig(name="m", provider="openai", model="gpt-5.5")
     response = asyncio.run(OpenAIProvider().call(_messages(), cfg, tools=_tools()))
@@ -322,7 +325,7 @@ def test_openai_replays_discovery_items(monkeypatch):
     import openai
 
     _FakeOpenAI.store = {}
-    monkeypatch.setattr(openai, "AsyncOpenAI", _FakeOpenAI)
+    monkeypatch.setattr(openai, "AsyncOpenAI", over_the_wire("openai", _FakeOpenAI))
     monkeypatch.setattr("auto_research.models.providers._responses.tool_search_config", _enabled)
     cfg = RoleModelConfig(name="m", provider="openai", model="gpt-5.5")
     turn = ModelResponse(
@@ -341,7 +344,7 @@ def test_openai_disabled_sends_no_search_tool(monkeypatch):
     import openai
 
     _FakeOpenAI.store = {}
-    monkeypatch.setattr(openai, "AsyncOpenAI", _FakeOpenAI)
+    monkeypatch.setattr(openai, "AsyncOpenAI", over_the_wire("openai", _FakeOpenAI))
     monkeypatch.setattr("auto_research.models.providers._responses.tool_search_config", _disabled)
     cfg = RoleModelConfig(name="m", provider="openai", model="gpt-5.5")
     asyncio.run(OpenAIProvider().call(_messages(), cfg, tools=_tools()))
@@ -374,7 +377,7 @@ def test_anthropic_compose_declares_its_tools_so_every_block_resolves(monkeypatc
         ToolResultPart(tool_call_id="tu_1", name="ask_human", content="ok")
     ])]
 
-    monkeypatch.setattr(anthropic, "AsyncAnthropic", _FakeAnthropic)
+    monkeypatch.setattr(anthropic, "AsyncAnthropic", over_the_wire("anthropic", _FakeAnthropic))
     monkeypatch.setattr(
         "auto_research.models.providers.anthropic.tool_search_config", _enabled
     )
@@ -435,7 +438,7 @@ def test_openai_capture_translates_discovery_items_to_their_input_shape(monkeypa
     import openai
 
     _FakeOpenAI.store = {}
-    monkeypatch.setattr(openai, "AsyncOpenAI", _FakeOpenAI)
+    monkeypatch.setattr(openai, "AsyncOpenAI", over_the_wire("openai", _FakeOpenAI))
     monkeypatch.setattr("auto_research.models.providers._responses.tool_search_config", _enabled)
     cfg = RoleModelConfig(name="m", provider="openai", model="gpt-5.5")
 
@@ -591,23 +594,44 @@ def test_openai_carries_reasoning_items_alongside_discovery():
     )
 
 
+def _parsed(item: dict):
+    """An output item as the SDK parses it off the wire (lenient, as it parses a response)."""
+    from openai._models import construct_type
+    from openai.types.responses import ResponseOutputItem
+
+    return construct_type(type_=ResponseOutputItem, value=item)
+
+
 def test_openai_drops_fabricated_nulls():
     """`model_dump()` invents absent optionals as null; the API rejects a null it never sent.
 
     Live: `Unknown parameter: 'input[2].status'` — on a field the input type *does* declare, so
-    filtering by name alone is not enough (openai-python #3008). Both filters run once at capture,
-    so the stored item is fixed and replays as identical bytes on every turn.
-    """
+    filtering by name alone is not enough (openai-python #3008). The item is serialised as the
+    wire carried it (`to_dict`), once at capture, so the stored item replays as identical bytes."""
     from auto_research.models.providers.openai import _as_input_item
 
-    class _Item:
-        type = "reasoning"
+    sent = {"type": "reasoning", "id": "rs_1", "summary": []}
+    out = _as_input_item(_parsed(sent))
 
-        def model_dump(self, mode=None):
-            return {"type": "reasoning", "id": "rs_1", "summary": [],
-                    "status": None, "encrypted_content": None, "content": None}
-
-    out = _as_input_item(_Item())
-
-    assert out == {"type": "reasoning", "id": "rs_1", "summary": []}
+    assert out == sent
     assert "status" not in out and "encrypted_content" not in out
+
+
+def test_an_item_parsed_from_the_wire_goes_back_unchanged():
+    """A captured `tool_search_output` replays as it arrived, at every depth: its loaded tool keeps
+    its wire name `async` (never the SDK's attribute `async_`) and gains no SDK-filled null
+    (`allowed_callers`, `output_schema`, …) (`tmp_probe_m1.md`; openai-python #3008: "use
+    `item.to_dict(mode="json")` … without adding unset defaults"). It loses only the output-only
+    `created_by`, and a hosted search's null `call_id`, which goes back absent, the form replayed
+    live (main's ruling F3, 2026-12-02)."""
+    from auto_research.models.providers.openai import _as_input_item
+
+    tool = {"type": "function", "name": "fit_spectrum", "description": "Fit a spectrum.",
+            "parameters": {"type": "object", "properties": {}}, "strict": False,
+            "defer_loading": True, "async": True}
+    sent = {"type": "tool_search_output", "id": "tso_1", "call_id": None, "execution": "server",
+            "status": "completed", "tools": [tool]}
+    out = _as_input_item(_parsed({**sent, "created_by": "assistant"}))
+
+    assert out == {key: value for key, value in sent.items() if key != "call_id"}
+    assert "async_" not in json.dumps(out) and "null" not in json.dumps(out["tools"])

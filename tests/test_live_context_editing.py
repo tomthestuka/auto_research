@@ -53,7 +53,7 @@ def _cfg() -> RoleModelConfig:
         name="worker",
         provider="anthropic",
         model="claude-sonnet-5",
-        parameters={"thinking": {"type": "adaptive"}, "max_tokens": 4096},
+        parameters={"thinking": {"type": "adaptive"}},
     )
 
 

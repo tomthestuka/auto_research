@@ -28,7 +28,43 @@ from auto_research.models.types import (
     ToolResultPart,
     stop_from_anthropic,
 )
+from auto_research.models.providers._streaming import (
+    StreamErrorEvent,
+    StreamInterrupted,
+    bill_partial,
+    timeouts,
+    within_attempt,
+)
 from auto_research.schemas import DocumentRef, FigureRef
+
+
+MAX_TOKENS = 21000
+"""The output cap every Anthropic request carries. The Messages API requires ``max_tokens``
+("The maximum number of tokens to generate before stopping … Required",
+platform.claude.com/docs/en/api/messages/create), so this is the one output cap in the system; it
+bounds thinking and the answer together. Read by this adapter, the claude-agent-sdk runtime
+(``CLAUDE_CODE_MAX_OUTPUT_TOKENS``) and compaction's output reserve
+(``providers.output_limit``); a member's ``parameters`` cannot set it (``RoleModelConfig``)."""
+
+#: The HTTP status each Anthropic error type stands for (platform.claude.com/docs/en/api/errors,
+#: "HTTP errors"), so an ``error`` event inside a stream that opened with 200 is classified as the
+#: same error before the stream would be: "during periods of high usage, you might receive an
+#: `overloaded_error`, which would normally correspond to an HTTP 529 in a non-streaming context"
+#: (.../build-with-claude/streaming, "Error events"). The SDK raises such an event as an
+#: `APIStatusError` carrying the stream's 200 ("An error event in a stream | `APIStatusError`").
+_ERROR_STATUS = {
+    "invalid_request_error": 400,
+    "authentication_error": 401,
+    "billing_error": 402,
+    "permission_error": 403,
+    "not_found_error": 404,
+    "conflict_error": 409,
+    "request_too_large": 413,
+    "rate_limit_error": 429,
+    "api_error": 500,
+    "timeout_error": 504,
+    "overloaded_error": 529,
+}
 
 
 
@@ -158,14 +194,14 @@ class AnthropicProvider:
     """Thin adapter around Anthropic messages.
 
     A ``schema`` request uses Anthropic's **native structured output** via
-    ``messages.parse(output_format=schema)``: the SDK transforms the Pydantic
+    ``output_config.format`` (``output_format``): the SDK transforms the Pydantic
     model into a strict ``json_schema`` output format (dropping unsupported
     keywords, inlining ``$defs``, forcing ``additionalProperties:false``) and
     constrains the model to emit conforming JSON, then validates it into an
     instance. We return that instance as a plain dict in ``ModelResponse.parsed``
     for parity with the OpenAI/Google adapters.
 
-    A ``tools`` request is native function calling via ``messages.create``; a request may
+    A ``tools`` request is native function calling on the same stream; a request may
     declare ``schema`` and ``tools`` together, and the model then either calls a tool or
     emits the structured answer.
 
@@ -198,7 +234,6 @@ class AnthropicProvider:
         from anthropic import AsyncAnthropic
 
         params = dict(config.parameters)
-        max_tokens = params.pop("max_tokens", 1024)
         # One media plan for the WHOLE request: the count/dimension/payload rules are defined over
         # everything the request carries, and this is the only point that sees all of it (§stateless).
         # The media budget is the request ceiling MINUS everything else this request
@@ -299,25 +334,16 @@ class AnthropicProvider:
         # Provider server compaction is off (B5b, user ruling 2026-11-19): the runtime compacts on
         # its own, one mechanism for every vendor (`harness.context`).
 
-        # The key is read from the pool rather than left to the SDK's own environment
-        # lookup, because a key-scoped failure (rate limit, spent balance) rotates the live
-        # key mid-run and the SDK resolves `ANTHROPIC_API_KEY` once per client. `None` means
-        # no key is configured here, which hands resolution back to the SDK unchanged.
-        client = AsyncAnthropic(api_key=active_key(ANTHROPIC))
-        # beta.messages accepts betas + context_management; its response carries the same
-        # content/usage shape, and ParsedBetaMessage.parsed_output is a property mirroring the
-        # non-beta parse — so the extraction below is identical on either namespace.
-        messages_api = client.beta.messages if ctx_extra else client.messages
-
         # ONE request, built from whatever the caller gave us. `schema` and `tools` are
         # independent: declaring both lets a terminal compose keep its tool declarations while
         # `tool_choice={"type": "none"}` forbids calling them, so the trajectory's `tool_use`
-        # blocks always resolve against declared tools. `output_format` lives on `parse`, so the
-        # SDK method differs — the request and the extraction do not. Live-verified 2026-08-06:
+        # blocks always resolve against declared tools. The schema rides as the stream's
+        # `output_config.format` and is parsed after the stream (`_parsed`, as `messages.parse`
+        # did); the request and the extraction are the same either way. Live-verified 2026-08-06:
         # `parse` accepts `tools` + `tool_choice` + `thinking` in one call.
         request: dict[str, Any] = {
             "model": config.model,
-            "max_tokens": max_tokens,
+            "max_tokens": MAX_TOKENS,
             "messages": provider_messages,
             **params,
         }
@@ -352,29 +378,62 @@ class AnthropicProvider:
             request["tools"] = tool_defs
             request["tool_choice"] = _tool_choice_block(tool_choice)
 
-        async def send() -> Any:
-            if schema is not None:
-                return await messages_api.parse(output_format=schema, **request, **ctx_extra)
-            return await messages_api.create(**request, **ctx_extra)
+        silence_s, attempt_s = timeouts()
+        # The key is read from the pool rather than left to the SDK's own environment
+        # lookup, because a key-scoped failure (rate limit, spent balance) rotates the live
+        # key mid-run and the SDK resolves `ANTHROPIC_API_KEY` once per client. `None` means
+        # no key is configured here, which hands resolution back to the SDK unchanged.
+        # `timeout` is the silence limit: the SDK applies it to every phase, so a stream that
+        # sends nothing for that long (no event, no `ping`) raises a transient timeout. The SDK's
+        # own retries are off (`max_retries=0`), so `models.retry` is the only owner of retries
+        # (user ruling 2026-12-02). The client is closed when the call ends.
+        async with AsyncAnthropic(api_key=active_key(ANTHROPIC), timeout=silence_s,
+                                  max_retries=0) as client:
+            # beta.messages accepts betas + context_management; its stream accumulates the same
+            # content/usage shape, so the extraction below is identical on either namespace.
+            messages_api = client.beta.messages if ctx_extra else client.messages
+            # The schema rides as `output_config.format`, the SDK's own transform of it (what its
+            # `output_format=` sends); the answer is parsed after `message_stop` (`_parsed`), so
+            # an answer that fails to parse is billed its whole usage, which only the final
+            # `message_delta` carries (the SDK's stream parse raises at the text block's end).
+            parse = ({"output_config": {**dict(request.get("output_config") or {}),
+                                        "format": dict(output_format(schema))}}
+                     if schema is not None else {})
 
-        dropped_from: int | None = None
-        try:
-            response = await send()
-        except Exception as exc:  # noqa: BLE001 — only the binding refusal is handled here
-            dropped_from = _thinking_binding_refusal(exc)
-            if dropped_from is None:
-                raise
-            # Safety net (human ruling B6.5): a thinking block "bound to a different conversation"
-            # (preserved thinking's prefix check, Claude Fable 5.1 / Opus 5.5 / Sonnet 5.5 / Haiku
-            # 5.5) is removed from the failing message to the end, and the request is sent once
-            # more. Removal from the end is valid: "You can remove thinking blocks from the start,
-            # end, or all of the history" (platform.claude.com/docs/en/build-with-claude/
-            # preserved-thinking). Reported on `context_edits` so the role records it.
-            _strip_thinking(provider_messages, dropped_from)
-            response = await send()
+            async def send() -> Any:
+                seen: dict[str, Any] = {}
+                try:
+                    return await within_attempt(attempt_s, lambda: _stream(
+                        messages_api, {**request, **ctx_extra, **parse}, seen))
+                except Exception as exc:
+                    # A stream that started bills what it reported, booked as a failed attempt.
+                    if "usage" in seen:
+                        bill_partial(exc, _anthropic_usage(seen["usage"]))
+                    raise
+
+            dropped_from: int | None = None
+            try:
+                response = await send()
+            except Exception as exc:  # noqa: BLE001 — only the binding refusal is handled here
+                dropped_from = _thinking_binding_refusal(exc)
+                if dropped_from is None:
+                    raise
+                # Safety net (human ruling B6.5): a thinking block "bound to a different
+                # conversation" (preserved thinking's prefix check, Claude Fable 5.1 / Opus 5.5 /
+                # Sonnet 5.5 / Haiku 5.5) is removed from the failing message to the end, and the
+                # request is sent once more. Removal from the end is valid: "You can remove
+                # thinking blocks from the start, end, or all of the history"
+                # (platform.claude.com/docs/en/build-with-claude/preserved-thinking). Reported on
+                # `context_edits` so the role records it.
+                _strip_thinking(provider_messages, dropped_from)
+                response = await send()
         if schema is not None:
-            parsed_obj = response.parsed_output
-            parsed = parsed_obj.model_dump(mode="json") if parsed_obj is not None else None
+            try:
+                parsed = _parsed(response, schema)
+            except Exception as exc:
+                # A whole answer that does not parse: billed what it used, as a failed attempt.
+                bill_partial(exc, _anthropic_usage(getattr(response, "usage", None)))
+                raise
         else:
             parsed = None
 
@@ -412,6 +471,57 @@ class AnthropicProvider:
         )
 
 
+async def _stream(messages_api: Any, request: dict[str, Any], seen: dict[str, Any]) -> Any:
+    """Send ``request`` as a stream and return the message the SDK accumulated from its events.
+
+    The SDK's own helper (``messages.stream``) builds the final ``Message``, "identical to what
+    `client.messages.create()` returns" (platform.claude.com/docs/en/build-with-claude/streaming).
+    Three things are ours:
+
+    - a stream that ends without ``message_stop`` is a dropped connection, never a short answer
+      ("If the server closes the connection in mid-stream, the stream ends with no error. Check
+      that a `message_stop` event arrived", .../api/errors, SDK error types);
+    - an ``error`` event is raised as :class:`StreamErrorEvent` with its type's documented status
+      (``_ERROR_STATUS``), so the retry policy reads it as the same error before the stream;
+    - ``usage.iterations`` (per-pass usage of a server-side tool loop), when ``message_delta``
+      carries it, is kept on the final usage: the non-beta accumulator copies only the usage
+      fields it types;
+    - ``seen["usage"]`` holds the usage the stream has reported so far (the accumulator's own,
+      updated in place by each ``message_delta``), so a failed attempt is billed what it used.
+    """
+    from anthropic import APIStatusError
+
+    message: Any = None
+    iterations: Any = None
+    try:
+        async with messages_api.stream(**request) as stream:
+            async for event in stream:
+                etype = getattr(event, "type", None)
+                if etype == "message_start":
+                    seen["usage"] = stream.current_message_snapshot.usage
+                elif etype == "message_delta":
+                    found = _field(getattr(event, "usage", None), "iterations")
+                    if found is not None:
+                        iterations = found
+                elif etype == "message_stop":
+                    # The last event: the accumulated message is whole. Reading stops here.
+                    message = stream.current_message_snapshot
+                    break
+    except APIStatusError as exc:
+        if exc.status_code != 200:  # an HTTP error before the stream: the SDK's own class
+            raise
+        etype = getattr(exc, "type", None)
+        raise StreamErrorEvent(
+            str(exc), status_code=_ERROR_STATUS.get(etype or ""), type=etype,
+        ) from exc
+    if message is None:
+        raise StreamInterrupted("the Anthropic stream closed before `message_stop`")
+    usage = getattr(message, "usage", None)
+    if iterations is not None and usage is not None and _field(usage, "iterations") is None:
+        setattr(usage, "iterations", iterations)
+    return message
+
+
 def tool_entry(tool: Mapping[str, Any]) -> dict[str, Any]:
     """The Messages API entry for one of our tool definitions, as :meth:`AnthropicProvider.call`
     sends it (before its tool-search and cache marks): name, description, input schema and, for a
@@ -433,13 +543,35 @@ def tool_entry(tool: Mapping[str, Any]) -> dict[str, Any]:
     return entry
 
 
-def output_schema(schema: type[BaseModel]) -> dict[str, Any]:
-    """The JSON output schema :meth:`AnthropicProvider.call` sends for ``schema``: the SDK's
-    ``messages.parse(output_format=schema)`` sends ``to_json_output_format(schema)``'s schema (its
-    own transform of the Pydantic schema; ``anthropic.lib._parse._transform``)."""
+def output_format(schema: type[BaseModel]) -> dict[str, Any]:
+    """The ``output_config.format`` :meth:`AnthropicProvider.call` sends for ``schema``: the SDK's
+    own transform (``anthropic.lib._parse._transform.to_json_output_format``, what
+    ``messages.stream(output_format=schema)`` would send)."""
     from anthropic.lib._parse._transform import to_json_output_format
 
-    return dict(to_json_output_format(schema)["schema"])
+    return dict(to_json_output_format(schema))
+
+
+def _parsed(message: Any, schema: type[BaseModel]) -> dict[str, Any] | None:
+    """The structured answer, parsed as the SDK's own parse does (``parse_text`` over every text
+    block, the first that yields a value): a text block that is not the schema raises."""
+    from pydantic import TypeAdapter
+
+    adapter = TypeAdapter(schema)
+    found: Any = None
+    for block in getattr(message, "content", None) or ():
+        if getattr(block, "type", None) == "text":
+            value = adapter.validate_json(block.text)
+            if found is None and value:
+                found = value
+    return found.model_dump(mode="json") if found is not None else None
+
+
+def output_schema(schema: type[BaseModel]) -> dict[str, Any]:
+    """The JSON output schema :meth:`AnthropicProvider.call` sends for ``schema``: the SDK's
+    ``output_format(schema)`` sends ``to_json_output_format(schema)``'s schema (the SDK's own
+    transform of the Pydantic schema; ``anthropic.lib._parse._transform``)."""
+    return dict(output_format(schema)["schema"])
 
 
 def request_schemas(tools: Sequence[Mapping[str, Any]] | None,

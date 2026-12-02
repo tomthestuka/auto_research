@@ -148,11 +148,7 @@ _TOOLS = [
 def _config(
     provider_name: str, model: str, *, reasoning_effort: str | None = None
 ) -> RoleModelConfig:
-    parameters = (
-        {"max_tokens": 8192}
-        if provider_name == "anthropic"
-        else {"max_output_tokens": 8192}
-    )
+    parameters: dict = {}
     if provider_name == "dashscope":
         # Alibaba defaults Responses calls to medium reasoning. The full capability matrix uses
         # the lowest reasoning mode that preserves deliberation; the focused sweep below measures
@@ -164,8 +160,7 @@ def _config(
         name="probe",
         provider=provider_name,
         model=model,
-        # Anthropic budgets output with `max_tokens`; every Responses-dialect vendor uses
-        # `max_output_tokens`, which DeepSeek and Z.AI both document as supported.
+        # No output cap: Anthropic's is the adapter's constant, the others carry none.
         parameters=parameters,
     )
 

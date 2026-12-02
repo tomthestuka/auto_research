@@ -40,6 +40,7 @@ from auto_research.models.types import (
 )
 from auto_research.schemas import DocumentRef, FigureRef
 from tests.media_files import pdf_bytes, png_bytes
+from tests.vendor_wire import over_the_wire
 
 _ANTHROPIC_LIKE = MediaLimits(
     image_mimes=frozenset({"image/png", "image/jpeg"}),
@@ -312,7 +313,7 @@ def test_anthropic_adapter_resizes_a_many_image_request(tmp_path, monkeypatch):
 
     from auto_research.models.providers.anthropic import AnthropicProvider
 
-    monkeypatch.setattr(anthropic, "AsyncAnthropic", _CaptureAnthropic)
+    monkeypatch.setattr(anthropic, "AsyncAnthropic", over_the_wire("anthropic", _CaptureAnthropic))
     figures = [_figure(_png(tmp_path / f"a{i}.png", (2677, 1554))) for i in range(21)]
     convo = [ModelMessage(role="user", content="review these"), _turn_with(figures)]
     cfg = RoleModelConfig(name="m", provider="anthropic", model="fake")
@@ -459,7 +460,7 @@ def test_a_document_changed_after_its_receipt_is_sent_with_a_note_in_the_request
 
     from auto_research.models.providers.anthropic import AnthropicProvider
 
-    monkeypatch.setattr(anthropic, "AsyncAnthropic", _CaptureAnthropic)
+    monkeypatch.setattr(anthropic, "AsyncAnthropic", over_the_wire("anthropic", _CaptureAnthropic))
     pdf = tmp_path / "paper.pdf"
     pdf.write_bytes(pdf_bytes("original"))
     document = _document(pdf)
@@ -482,7 +483,7 @@ def test_anthropic_nests_a_document_in_the_tool_result_that_opened_it(tmp_path, 
     from auto_research.models.providers.anthropic import AnthropicProvider
     from auto_research.models.types import ModelResponse, ToolCall, ToolResultPart
 
-    monkeypatch.setattr(anthropic, "AsyncAnthropic", _CaptureAnthropic)
+    monkeypatch.setattr(anthropic, "AsyncAnthropic", over_the_wire("anthropic", _CaptureAnthropic))
     pdf = tmp_path / "paper.pdf"
     pdf.write_bytes(pdf_bytes("paper"))
     document = _document(pdf)
