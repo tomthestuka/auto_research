@@ -793,15 +793,19 @@ class DefinitionsOnlyRegistry:
 class FakeSandbox:
     """Records dispatches; result dicts come from injectable callables. ``commit``: the toolkit commit
     its calls ran at, as a REPL stamps its boot commit (``PersistentSandbox.call_commit``); ``None``
-    (default) leaves the attribute out, so the backend falls back to the toolkit's HEAD."""
+    (default) leaves the attribute out, so the backend falls back to the toolkit's HEAD.
+    ``mcp_client``: the unit's shell server as production wired it (``PersistentSandbox.mcp_client``);
+    when given, shell calls go to it as the REPL forwards them, so only the toolkit tools are faked
+    (a live cell whose tool's process lies outside the code under test); else ``mcp_fn`` answers."""
 
     stands_in_for = "auto_research.sandbox.persistent.PersistentSandbox"
     test_api = ()
 
-    def __init__(self, *, mcp_fn=None, tool_fn=None, commit: str | None = None) -> None:
+    def __init__(self, *, mcp_fn=None, tool_fn=None, commit: str | None = None, mcp_client=None) -> None:
         if commit is not None:
             self.call_commit = commit
         self.is_alive = True
+        self.mcp_client = mcp_client
         self.mcp_calls: list[tuple[str, dict]] = []
         self.tool_calls: list[tuple[str, str, dict]] = []
         self._mcp_fn = mcp_fn or (lambda kind, args: {"exit_code": 0, "stdout": "", "stderr": ""})
@@ -809,6 +813,8 @@ class FakeSandbox:
 
     async def call_mcp_tool(self, kind, args, *, timeout_s=None):
         self.mcp_calls.append((kind, dict(args)))
+        if self.mcp_client is not None:
+            return await self.mcp_client.call_tool(kind, args)
         return self._mcp_fn(kind, args)
 
     async def call_tool(self, module, fn, args, *, timeout_s=None, environment=None):
