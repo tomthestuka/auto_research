@@ -1087,7 +1087,7 @@ Each step leaves a **working, documented increment** (DOCS and README updated, c
   mid-link compaction re-anchor index into our loop's message list, so until then a holder runs on `auto_research`
   (checked at launch and spawn); K10 cuts a link through SDK compaction's mechanism (interrupt, code-built record,
   fork, reseed), and the oracle's session-leg skips (`drivers.on_own_loop`) become runs.
-- **Step 6b:** research `tmp_step567_res_ui.md`; the runtime gains only the `ui` HITL connector.
+- **Step 6b:** research `logs/dev/archive/tmp_20261202/tmp_step567_res_ui.md`; the runtime gains only the `ui` HITL connector.
 - **Step 7:** the Faraday rotation question (run `32814459`: 7 tools on `ai-xspec`, $209.90 then); the agents
   re-download and re-process its IXPE data; stop before the live run for the user to place the data (small disk).
 - **After LV6, before step 7: the reviewer may retire** (user ruling 2026-11-30, option A): a store product, giving a
@@ -1266,7 +1266,7 @@ when closed.
   `9b4dd6f`), so their chain reaches the store. Left: the model a previous fit tool set up (`start`, `spec_pref`) is in
   no chain (no model mark, ruled); `xspec_status` `/model_expression` is declared `constant` though it is session
   state; the fit tools' `$stdout` stays result text, quotable, though XSPEC prints banners and iteration lines into
-  it. Future options (research 2026-11-28, `tmp_research_xspec.md`): one stateless `fit` tool at the call boundary
+  it. Future options (research 2026-11-28, `logs/dev/archive/tmp_20261202/tmp_research_xspec.md`): one stateless `fit` tool at the call boundary
   (clear, set every global setting, load, fit, errors, fluxes, return one dict; tested 0.06 s, deterministic on a
   dirtied session) replacing the session tools; Sherpa's object API (no IXPE polarization models in CIAO 4.18: user
   models and Q/U through the modulation response by hand, relxill rebuilt, validated against XSPEC on a known data
@@ -1506,7 +1506,7 @@ orders of magnitude under) are unchecked; SDK runtimes send no strict flag over 
 stream's first event (Anthropic tool search doubles it); a record from an old-format ledger (Phase 2 "earlier
 summaries") can exceed the cap at a turn boundary and fail that turn.
 **Providers:** Gemini is out of the live grid since 2026-12-01 (`tests/test_provider_matrix.py` `DROPPED_FROM_LIVE_GRID`;
-the adapter is stale and left as is; bringing it back: `tmp_research_gemini.md`). Streaming (row M1): Google's adapter
+the adapter is stale and left as is; bringing it back: `logs/dev/archive/tmp_20261202/tmp_research_gemini.md`). Streaming (row M1): Google's adapter
 does not stream; a Responses attempt that fails mid-stream books nothing (usage comes only on its terminal event); a
 hosted OpenAI tool-search pair replays with a null `call_id` stripped until a live replay shows it unneeded; parked
 `author_bench`/`gate_bench` configs still set `max_tokens` and are refused at their next run. Test isolation: the
