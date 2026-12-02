@@ -18,7 +18,8 @@ import pytest
 
 from tests.fixtures.store_records import RECORD as STORE_RECORD
 from tests.test_ask_reports import JOB
-from tests.test_spawn import _Connector, _human_report, _launch, _ledger, _research_run
+from tests.test_spawn import _human_report, _launch, _ledger, _research_run
+from tests.doubles import CommandsConnector
 
 CHILD = "holder"
 #: The reviewer's ask is its third model call: the job ``<asker>/<call id>``.
@@ -139,7 +140,7 @@ def test_stop_cancels_an_open_job_and_its_answer_is_never_delivered(tmp_path, mo
     from auto_research.run_control import UserInterruptionError
 
     reviewer_net, child_net, product, run_id = _research_run(tmp_path, monkeypatch)
-    human = _Connector()
+    human = CommandsConnector()
     cancelled: list[str] = []
 
     async def answering(sent):

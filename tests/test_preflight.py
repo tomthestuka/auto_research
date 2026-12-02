@@ -203,9 +203,10 @@ def test_the_ping_window_measures_only_the_humans_reply(monkeypatch):
     up to the bot's 30 s read timeout) runs before the window; a slow start leaves the window to
     the reply, and a failing start fails with its own message."""
     from auto_research.hitl import TelegramHandler, make_human_channel_check
-    from tests.test_hitl import _FakeTGApp, _tg_update
+    from tests.test_hitl import _tg_update
+    from tests.doubles import FakeTelegramApp
 
-    class _SlowStart(_FakeTGApp):
+    class _SlowStart(FakeTelegramApp):
         async def initialize(self):
             await asyncio.sleep(0.3)  # the Bot API answering slowly at start-up
 
@@ -225,7 +226,7 @@ def test_the_ping_window_measures_only_the_humans_reply(monkeypatch):
 
     asyncio.run(scenario())
 
-    class _BrokenStart(_FakeTGApp):
+    class _BrokenStart(FakeTelegramApp):
         async def initialize(self):
             raise TimeoutError("getMe timed out")
 

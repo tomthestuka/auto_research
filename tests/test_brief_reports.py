@@ -217,12 +217,13 @@ def test_a_brief_changed_after_its_review_cannot_commit(tmp_path):
     from auto_research.agents.react import BriefReport
     from auto_research.schemas import ToolSpec
     from tests.test_chain_advance import _review, _session
-    from tests.test_merge_flow import _FakeLead, _git, _toolkit_repo
+    from tests.test_merge_flow import _git, _toolkit_repo
+    from tests.doubles import FakeLead
 
     repo = _toolkit_repo(tmp_path)
     _git(repo, "checkout", "-q", "-b", "ai")
     brief = BriefReport(id="spec1", value=ToolSpec.model_validate(_link(0)))
-    session = _session(brief.value, lead=_FakeLead(), repo=repo, worktree_base=tmp_path / "wt",
+    session = _session(brief.value, lead=FakeLead(), repo=repo, worktree_base=tmp_path / "wt",
                        review=_review([True], []), queries={})
     session.brief = brief
 
@@ -268,11 +269,11 @@ def test_every_units_turn_end_locks_its_report(tmp_path):
     from auto_research.agents.react import ReportWorkspace, SandboxToolProvider
     from auto_research.schemas import AnalystReport
     from tests.test_librarian import _read_one, _report
-    from tests.test_report_authoring import _StubRegistry
+    from tests.doubles import DefinitionsOnlyRegistry
 
     workspace = ReportWorkspace(report_path=tmp_path / "w.jsonl", report_model=AnalystReport,
                                 catalog={"self": []})
-    worker = with_report_tools(SandboxToolProvider(_StubRegistry(), object(), report_workspace=workspace))
+    worker = with_report_tools(SandboxToolProvider(DefinitionsOnlyRegistry(), object(), report_workspace=workspace))
     draft = {"content": "# summary\nnothing ran\n# status\nfailed\n# findings\n# figures\n"
                         "# uncertainty\n"}
     assert not asyncio.run(worker.execute("write_report", draft)).is_error
@@ -296,7 +297,7 @@ def test_a_brief_is_filed_as_its_document_reads_it_back(tmp_path):
     )
     from auto_research.schemas import AnalystReport
 
-    from tests.chain_stub import holder_source
+    from tests.seats import holder_source
 
     holder, cycle = holder_source()
     provider = with_report_tools(holder)

@@ -64,6 +64,7 @@ import yaml
 
 from auto_research.config_paths import CONFIG_DIR_ENV, repo_config_dir
 from auto_research.config_paths import config_dir as current_config_dir
+from tests.doubles import NoCallModel
 
 #: Environment variable holding a whole-session seat assignment, read by ``tests/conftest.py``.
 SEATS_ENV = "AUTO_RESEARCH_SEATS"
@@ -356,16 +357,6 @@ def seated(
             shutil.rmtree(target, ignore_errors=True)
 
 
-class NoCallModel:
-    """A seat's model that is never called: for a test whose seat is wired but takes no turn (the
-    network lies outside the code under test). A call fails the test."""
-
-    provider = "anthropic"
-    model = "no-call"
-
-    async def call(self, *args: Any, **kwargs: Any) -> Any:
-        raise AssertionError("no model call is expected of this seat")
-
 
 def coordinator_definition() -> Any:
     """The default topology's coordinating analyst as its seat runs it (step 6a row S): the ``analyst``
@@ -443,3 +434,30 @@ __all__ = [
     "topology_config",
     "write_config_dir",
 ]
+
+
+def holder_source(roots: Any = (), *, authoring: bool = True, author_budget: int = 3,
+                  report_workspace: Any = None, lead: Any = None, wired: bool = False) -> tuple[Any, Any]:
+    """A holder's turn source with its coding pipeline, built as every holder's turn builds it (step 6a
+    row S: ``Unit._seat_react`` → ``Pipeline.open_turn``): its read-only source with the pipeline's tools,
+    the report workspace sharing the chain's briefs. A holder without read tools gets a plain
+    ``ReadOnlyToolProvider`` over ``roots`` (what ``wire_unit`` gives it). Returns ``(provider, chain)``.
+    ``authoring=False``: the chain begun disabled (no drive tool acts). ``author_budget``: the credits its
+    outcome starts with.
+
+    ``wired=False`` (the default) unsets the chain's ``advance_chain``, so filing ``author_chain``
+    only files briefs and opens no link (no coder is built); ``wired=True`` keeps it as production does.
+    """
+    from auto_research.agents.react import ReadOnlyToolProvider
+    from auto_research.units.pipeline import TurnChainOutcome
+
+    lead = lead if lead is not None else no_call_lead()
+    if getattr(lead, "tools", None) is None:
+        lead.tools = ReadOnlyToolProvider(roots=list(roots), include_text_search=False)
+    provider = lead.read_only_source(report_workspace=report_workspace)
+    chain = lead.pipeline.open_turn(provider, report_workspace, [])
+    chain.authoring_enabled = authoring
+    chain.outcome = TurnChainOutcome(author_budget=author_budget)
+    if not wired:
+        chain.advance_chain = None
+    return provider, chain

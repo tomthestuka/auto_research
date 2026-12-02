@@ -17,6 +17,8 @@ from auto_research.schemas import AnalysisTask, ToolCallRequest
 from auto_research.schemas.tools import ToolResult
 from tests.fixtures.toolkit import commit_root
 from tests.fixtures.reach import own_folder
+from tests.doubles import FakeSandbox as _FakeSandbox
+from tests.doubles import FakeRegistry as _FakeRegistry
 
 
 # ---------------------------------------------------------------------------
@@ -186,28 +188,6 @@ class TestJailedCall:
 # execute_tools() dispatch + retry routing (no LLM; fake registry/sandbox)
 # ---------------------------------------------------------------------------
 
-class _FakeSandbox:
-    """Records dispatches; result dicts come from injectable callables. ``commit``: the toolkit commit
-    its calls ran at, as a REPL stamps its boot commit (``PersistentSandbox.call_commit``); ``None``
-    (default) leaves the attribute out, so the backend falls back to the toolkit's HEAD."""
-
-    def __init__(self, *, mcp_fn=None, tool_fn=None, commit: str | None = None) -> None:
-        if commit is not None:
-            self.call_commit = commit
-        self.is_alive = True
-        self.mcp_calls: list[tuple[str, dict]] = []
-        self.tool_calls: list[tuple[str, str, dict]] = []
-        self._mcp_fn = mcp_fn or (lambda kind, args: {"exit_code": 0, "stdout": "", "stderr": ""})
-        self._tool_fn = tool_fn or (lambda module, fn, args: {"exit_code": 0, "stdout": "", "stderr": ""})
-
-    async def call_mcp_tool(self, kind, args, *, timeout_s=None):
-        self.mcp_calls.append((kind, dict(args)))
-        return self._mcp_fn(kind, args)
-
-    async def call_tool(self, module, fn, args, *, timeout_s=None):
-        self.tool_calls.append((module, fn, dict(args)))
-        return self._tool_fn(module, fn, args)
-
 
 class _RestartableFakeSandbox(_FakeSandbox):
     def __init__(self) -> None:
@@ -219,30 +199,6 @@ class _RestartableFakeSandbox(_FakeSandbox):
         self.starts += 1
         self.is_alive = True
 
-
-class _FakeRegistry:
-    #: The toolkit checkout every tool's receipt names (``ToolkitRegistry.root_of``); a test sets it.
-    _root = None
-
-    def __init__(self, known: set[str], mcp: set[str], schema: dict | None = None) -> None:
-        self._known = set(known)
-        self._mcp = set(mcp)
-        self._schema = schema or {}
-
-    def root_of(self, k): return self._root
-
-    def is_known(self, k): return k in self._known
-    def is_mcp(self, k): return k in self._mcp
-    def spec(self, k): return {"module": "mod", "fn": "fn", "args_schema": self._schema}
-    def tool_catalogue(self): return "(catalogue)"
-    def kind_for_function(self, name): return name
-    def tool_definitions(self):
-        # As the real registry declares them: a toolkit tool its schema's arguments plus `env`;
-        # the builtin shell `bash_exec(command, cwd, timeout_s)`.
-        shell = {"command": {"type": "string"}, "cwd": {"type": "string"}, "timeout_s": {"type": "integer"}}
-        return [{"name": k, "description": "d", "input_schema": {"type": "object", "properties": (
-            shell if k in self._mcp else {**(self._schema.get("properties") or {}), "env": {"type": "string"}})}}
-            for k in self._known]
 
 
 class TestSandboxToolProvider:

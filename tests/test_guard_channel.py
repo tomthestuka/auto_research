@@ -30,7 +30,8 @@ from auto_research.agents.react import (
 from auto_research.agents.report_edit import WRITE_REPORT_TOOL
 from auto_research.guard import channel as guard_channel
 from auto_research.models.types import ModelResponse, ToolCall
-from tests.invariants.drivers import NEW_TOOL, ROLES, ScriptedHuman, open_run, report_content, report_tools
+from tests.invariants.drivers import NEW_TOOL, ROLES, open_run, report_content, report_tools
+from tests.doubles import ScriptedHuman
 
 #: The bound on every wait in this module, in seconds.
 BOUND = 60

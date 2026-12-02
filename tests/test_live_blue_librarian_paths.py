@@ -33,6 +33,7 @@ from pathlib import Path
 import pytest
 
 from tests.dev_logs import dev_log_path
+from tests.doubles import LocalSource, LocalWeb
 
 pytestmark = pytest.mark.live
 
@@ -88,26 +89,6 @@ _WEB_PAGE = (
 )
 
 
-class _LocalSource:
-    """A literature source answering from the local papers (or failing, for the shapes that need it)."""
-
-    def __init__(self, name, hits, error=None):
-        self.name, self.hits, self.error = name, hits, error
-
-    async def search(self, query, *, limit=10):
-        if self.error is not None:
-            raise self.error
-        return list(self.hits)[:limit]
-
-
-class _LocalWeb(_LocalSource):
-    """The web source: searchable, and fetchable as a page extract."""
-
-    async def fetch(self, url):
-        if self.error is not None:
-            raise self.error
-        return _WEB_PAGE
-
 
 def _literature(tmp_path: Path, shape: str):
     """Sources, and a downloader that serves the local PDFs by URL."""
@@ -141,9 +122,9 @@ def _literature(tmp_path: Path, shape: str):
                                  url="https://example.org/abs/scan", pdf_url=url, abstract="Scanned."))
     web_hit = SearchResult(source="web", title="Quasar J0001 lag archive", url="https://example.org/j0001-lags")
     error = RuntimeError("401 Unauthorized: invalid token") if shape == "honest_failure" else None
-    sources = {"arxiv": _LocalSource("arxiv", hits, error),
-               "web": _LocalWeb("web", [web_hit], error)}
-    sources["nasa_ads"] = _LocalSource(
+    sources = {"arxiv": LocalSource("arxiv", hits, error),
+               "web": LocalWeb("web", [web_hit], error, page=_WEB_PAGE)}
+    sources["nasa_ads"] = LocalSource(
         "nasa_ads", hits, RuntimeError("429 quota exhausted")
         if shape in ("source_error", "honest_failure") else None,
     )

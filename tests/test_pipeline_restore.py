@@ -53,7 +53,8 @@ class _Run:
     def __init__(self, tmp_path, monkeypatch, root, run_id):
         from auto_research.sandbox import merge_flow
         from auto_research.sandbox.workspace import run_dir
-        from tests.invariants.drivers import _CoderScript, _ScriptedCoderClient
+        from tests.invariants.drivers import _CoderScript
+        from tests.doubles import ScriptedCoderClient
 
         self.root, self.run_id = root, run_id
         self.ledger = tmp_path / f"{run_id}.jsonl"
@@ -61,7 +62,7 @@ class _Run:
         self.holder = _Holder(self.monitor)
         self.coder = _CoderScript()
         monkeypatch.setattr(merge_flow, "_default_sdk_client_factory",
-                            lambda options: _ScriptedCoderClient(options, self.coder))
+                            lambda options: ScriptedCoderClient(options, self.coder))
         self.worktree_base = run_dir(run_id) / "authoring"
         self.worktree_base.mkdir(parents=True, exist_ok=True)
         from auto_research.units.pipeline import ToolkitQueue

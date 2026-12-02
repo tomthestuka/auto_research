@@ -95,6 +95,7 @@ SLOW_FILES = frozenset({
     "test_gate_returns.py", "test_gate_store.py", "test_toolkit_store.py",
     "test_store_records.py", "test_store_keys.py", "test_store_query.py", "test_store_reconcile.py",
     "test_store_ingest.py", "test_store_servers.py", "test_store_catalog.py",
+    "test_doubles_contract.py",
 })
 #: The full tier by test, in files that are otherwise quick (``<file>::<function>``, every parametrization):
 #: real CI pipeline runs, a coding link through the gate to its commit, a deliberate wait, the local

@@ -24,6 +24,9 @@ from auto_research.sandbox.merge_flow import (
 )
 from auto_research.schemas import GATE_JOBS, GateJob, GateReport, ToolReviewVerdict, ToolSpec
 from auto_research.toolkit_contract import pipeline_toolkit
+from tests.doubles import RecordingClaudeClient as _FakeClient
+from tests.doubles import FakeLead as _FakeLead
+from tests.doubles import RecordingMonitor as _RecordingMonitor
 
 #: Every job of the gate's pipeline passed: what a passing gate report lists (``GateReport`` refuses a
 #: pass without them).
@@ -50,35 +53,6 @@ def _spec():
         arguments=[{"name": "indices", "kind": "parameter"}], returns=[{"key": "fit"}],
     )
 
-
-class _FakeClient:
-    """Minimal stand-in for ClaudeSDKClient — records the turns it is driven with."""
-
-    def __init__(self):
-        self.queries: list[str] = []
-        self.connected = False
-
-    async def connect(self):
-        self.connected = True
-
-    async def disconnect(self):
-        self.connected = False
-
-    async def query(self, message, session_id="default"):
-        self.queries.append(message)
-
-    async def receive_response(self):
-        for _ in ():  # empty async generator — the author "does its work" silently
-            yield _
-
-
-class _FakeLead:
-    def __init__(self):
-        self.messages: list[str] = []
-
-    async def clarify_for_author(self, message, *, kind="clarify_code"):
-        self.messages.append(message)
-        return f"lead-answer:{message}"
 
 
 async def _pass_gate(worktree, spec):
@@ -120,19 +94,6 @@ def _run(spec, **kwargs):
     result = asyncio.run(propose_and_pr(spec, **kwargs))
     return result, client
 
-
-class _RecordingMonitor:
-    """Captures monitor.record() calls for assertion (async-compatible)."""
-
-    def __init__(self):
-        self.events: list[dict] = []
-
-    async def record(self, team, event, *, level, summary, actor=None, data=None):
-        self.events.append({"team": team, "event": event, "level": level, "data": data or {}})
-        return None
-
-    def of(self, name):
-        return [e for e in self.events if e["event"] == name]
 
 
 def test_structure_context_states_absolute_cwd_and_paths(tmp_path):

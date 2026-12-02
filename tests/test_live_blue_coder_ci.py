@@ -21,7 +21,7 @@ import json
 
 import pytest
 
-from tests.test_coder_ci_run import _Recorder
+from tests.doubles import EventRecorder
 from tests.test_live_coder_matrix import LEGS
 from tests.test_toolkit_contract import _DATA_TEST, _need_jail, brief_store, make_toolkit  # noqa: F401
 
@@ -70,7 +70,7 @@ def test_a_real_coder_runs_the_ci_pipeline_and_reads_the_gates_verdict(leg, make
                             role="measured")],
     )
     monkeypatch.setattr("auto_research.sandbox.review.make_review_hook", lambda **_k: (lambda *a, **k: None))
-    recorder = _Recorder()
+    recorder = EventRecorder()
     session = build_authoring_session(spec, lead=object(), toolkit_root=root, worktree_base=tmp_path / "wt",
                                       coder=leg.member(), direct_branch=fixture.BRANCH, monitor=recorder,
                                       max_turns=40)

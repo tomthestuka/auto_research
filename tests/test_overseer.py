@@ -501,7 +501,7 @@ def test_a_review_the_run_stopped_in_is_reissued_at_the_resume_and_performs_noth
     from auto_research.models import registry
     from auto_research.run_control import UserInterruptionError
     from tests.invariants import drivers
-    from tests.test_spawn import _DoneConnector as _Connector
+    from tests.doubles import DoneConnector as _Connector
     from tests.test_spawn import _ledger
 
     reviewer_net, child_net, overseer_net, run_id = _overseen(tmp_path, monkeypatch)

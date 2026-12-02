@@ -79,7 +79,7 @@ def test_a_lineage_judgment_on_a_real_stores_records_matches_the_stand_in(tmp_pa
     from auto_research.store import ci
     from auto_research.store.config import RemoteStore
     from tests.fixtures.reach import close_openers
-    from tests.fixtures.store_records import StoreRecordsStandIn
+    from tests.doubles import StoreRecordsStandIn
 
     with ci.throwaway(RemoteStore(**MIRROR)) as made:
         env = made.env

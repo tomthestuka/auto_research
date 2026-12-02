@@ -366,7 +366,7 @@ class Network:
     """The provider network of every member: each member's calls answered from its script."""
 
     def __init__(self, leg: int, scripts: dict[str, list[Any]], log: Path) -> None:
-        from tests.invariants.drivers import ScriptedProvider
+        from tests.doubles import ScriptedProvider
 
         self.leg, self.log = leg, log
         self.nets: dict[str, ScriptedProvider] = {}
@@ -451,11 +451,12 @@ def install(argv: list[str]) -> None:
     if coder is not None:
         # The author process (``scenario["coder"]``): the Claude SDK client of each coding session.
         from auto_research.sandbox import merge_flow
-        from tests.invariants.drivers import _CoderScript, _ScriptedCoderClient
+        from tests.invariants.drivers import _CoderScript
+        from tests.doubles import ScriptedCoderClient
 
         author = _CoderScript()
         author.load(coder)
-        merge_flow._default_sdk_client_factory = lambda options: _ScriptedCoderClient(options, author)
+        merge_flow._default_sdk_client_factory = lambda options: ScriptedCoderClient(options, author)
     network = Network(leg, scripts, Path(os.environ["AR_RESUME_CALLS"]))
     registry.provider_for = lambda vendor: network
     downloads.download_pdf = drivers._download
@@ -468,7 +469,8 @@ def install(argv: list[str]) -> None:
     runtime.run_preflight = preflight
     # The store's records: every unit's view is the stand-in (these runs bind no store), so the worker's
     # value, handed the stored object, is evidence whose chain reaches the store (value boxes row 6).
-    from tests.fixtures.store_records import StoreRecordsStandIn, stand_in_every_unit
+    from tests.fixtures.store_records import stand_in_every_unit
+    from tests.doubles import StoreRecordsStandIn
 
     stand_in_every_unit(setattr, StoreRecordsStandIn(held=(drivers.STORE_RECORD, drivers.VALIDATION_RECORD)))
     runtime.resolve_handler = lambda handler=None, channel=None: human

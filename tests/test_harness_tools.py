@@ -90,7 +90,7 @@ def worker_provider(tmp_path, monkeypatch):
     from auto_research.config_paths import CONFIG_DIR_ENV
     from auto_research.sandbox.registry import ToolkitRegistry
     from tests.fixtures import toolkit as fixture
-    from tests.test_sandbox import _FakeSandbox
+    from tests.doubles import FakeSandbox
 
     prefix = Path(sys.prefix)
     root = fixture.build_toolkit(tmp_path / "toolkit", env_base=prefix.name)
@@ -102,7 +102,7 @@ def worker_provider(tmp_path, monkeypatch):
     registry.load()
     registry.load_mcp(_InProcessMcp())
     assert registry.list_tools() and registry.import_errors == {} and registry.manifest_errors == []
-    sandbox = _FakeSandbox(mcp_fn=lambda kind, args: {"exit_code": 0, "stdout": args["command"], "stderr": ""})
+    sandbox = FakeSandbox(mcp_fn=lambda kind, args: {"exit_code": 0, "stdout": args["command"], "stderr": ""})
     (tmp_path / "w0").mkdir()
     yield SandboxToolProvider(registry, sandbox, cwd=tmp_path / "w0"), sandbox, registry
     toolkit_contract.reset()

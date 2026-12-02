@@ -143,7 +143,8 @@ def stand_in_store(monkeypatch) -> Any:
     tier does: the demo cells bind no store, and the store's servers lie outside the code under test,
     so a call handed :data:`DEMO_RECORD` records it as read (a store with no read record) and its
     values are evidence whose chain reaches the store. Everything else is production's."""
-    from tests.fixtures.store_records import StoreRecordsStandIn, stand_in_every_unit
+    from tests.fixtures.store_records import stand_in_every_unit
+    from tests.doubles import StoreRecordsStandIn
 
     stand_in = StoreRecordsStandIn(held=(DEMO_RECORD,))
     stand_in_every_unit(monkeypatch.setattr, stand_in)

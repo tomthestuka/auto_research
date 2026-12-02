@@ -22,6 +22,8 @@ from auto_research.hitl.slack import SlackHandler
 from auto_research.hitl.telegram import TelegramHandler
 from auto_research.hitl.whatsapp import WhatsAppHandler
 from auto_research.schemas import HumanQuery, HumanResponse
+from tests.doubles import FakeTelegramBot as _FakeTGBot
+from tests.doubles import FakeTelegramApp as _FakeTGApp
 
 
 def _query(**kw):
@@ -378,51 +380,6 @@ def test_slack_on_message_ignores_other_channel_and_subtype():
 
 # ── Telegram connector (fake Application/bot) ────────────────────────────────
 
-
-class _FakeTGBot:
-    def __init__(self):
-        self.sent = []
-        self._id = 100
-
-    async def send_message(self, *, chat_id, text, parse_mode=None, reply_markup=None,
-                           disable_notification=None):
-        # Shape-complete with the real bot: `reply_markup` is how an inline keyboard rides along,
-        # and a fake that omitted it hid the button path from the suite entirely.
-        self._id += 1
-        self.sent.append({
-            "chat_id": chat_id, "text": text, "parse_mode": parse_mode,
-            "reply_markup": reply_markup,
-        })
-        return SimpleNamespace(message_id=self._id)
-
-    async def set_my_commands(self, commands):
-        self.menu = list(commands)
-
-
-async def _tg_anoop(*a, **k):
-    return None
-
-
-class _FakeTGApp:
-    def __init__(self):
-        self.bot = _FakeTGBot()
-        self.handlers = []
-        self.updater = SimpleNamespace(start_polling=_tg_anoop, stop=_tg_anoop)
-
-    def add_handler(self, h):
-        self.handlers.append(h)
-
-    async def initialize(self):
-        pass
-
-    async def start(self):
-        pass
-
-    async def stop(self):
-        pass
-
-    async def shutdown(self):
-        pass
 
 
 def _tg_update(text, chat_id="555", reply_to_id=None, is_bot=False):

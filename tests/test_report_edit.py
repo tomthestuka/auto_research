@@ -348,7 +348,8 @@ def test_a_tool_result_names_each_figure_with_its_citable_label(tmp_path):
 
     from auto_research.agents.react import ReportWorkspace, SandboxToolProvider
     from tests.report_composition import with_report_tools
-    from tests.test_sandbox import _FakeRegistry, _FakeSandbox
+    from tests.doubles import FakeRegistry
+    from tests.doubles import FakeSandbox
 
     figs = []
     for name in ("fit", "residuals"):
@@ -360,8 +361,8 @@ def test_a_tool_result_names_each_figure_with_its_citable_label(tmp_path):
     sink: list = []
     ws = ReportWorkspace(report_path=tmp_path / "w.jsonl", report_model=AnalystReport, catalog={"self": sink})
     provider = with_report_tools(SandboxToolProvider(
-        _FakeRegistry(known={"tk_plot"}, mcp=set()),
-        _FakeSandbox(tool_fn=lambda m, f, a: {"exit_code": 0, "stdout": "plotted", "figures": figs}),
+        FakeRegistry(known={"tk_plot"}, mcp=set()),
+        FakeSandbox(tool_fn=lambda m, f, a: {"exit_code": 0, "stdout": "plotted", "figures": figs}),
         figure_sink=sink, report_workspace=ws,
     ))
     out = _run(provider.execute("tk_plot", {}))
@@ -382,7 +383,9 @@ def test_a_worker_task_lists_earlier_figures_and_the_tool_result_labels_new_ones
 
     from auto_research.agents.roles import AnalystAgent
     from tests.test_report_diagnostics import _fig
-    from tests.test_sandbox import _FakeRegistry, _FakeSandbox, _script_model
+    from tests.test_sandbox import _script_model
+    from tests.doubles import FakeRegistry
+    from tests.doubles import FakeSandbox
 
     png = tmp_path / "fit.png"
     png.write_bytes(b"\x89PNG\r\n\x1a\nfit")
@@ -399,8 +402,8 @@ def test_a_worker_task_lists_earlier_figures_and_the_tool_result_labels_new_ones
 
     model.call = recording
     worker = AnalystAgent(
-        model=model, sandbox=_FakeSandbox(tool_fn=lambda m, f, a: {"exit_code": 0, "stdout": "ok", "figures": [fig]}),
-        registry=_FakeRegistry(known={"tk_load"}, mcp=set()),
+        model=model, sandbox=FakeSandbox(tool_fn=lambda m, f, a: {"exit_code": 0, "stdout": "ok", "figures": [fig]}),
+        registry=FakeRegistry(known={"tk_load"}, mcp=set()),
     )
     worker.report_dir = tmp_path / "w0"
     earlier = _fig(tmp_path, "old", "earlier round plot").model_copy(update={"sha256": "2" * 64})

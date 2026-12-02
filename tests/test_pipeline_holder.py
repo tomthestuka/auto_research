@@ -484,7 +484,7 @@ async def _launch_holder(reviewer_net, run_id, tmp_path, seats):
     from auto_research.schemas.topology import COORDINATOR_EDITS, SeatSpec, Topology
     from tests.invariants.drivers import QUESTION
     from tests.seats import no_call_lead, stand_in
-    from tests.test_spawn import _NeverRouted
+    from tests.doubles import NeverBriefedUnit
 
     reviewer = ReviewerAgent(model=ModelHandle(
         role="reviewer", provider=reviewer_net,
@@ -497,7 +497,7 @@ async def _launch_holder(reviewer_net, run_id, tmp_path, seats):
                  edits={**COORDINATOR_EDITS, "model": "analyst", **seats.get("analyst_lead", {})}),
     ))
     with pytest.MonkeyPatch.context() as patch:
-        stand_in(patch, reviewer=reviewer, librarian_io=_NeverRouted(), analyst_lead=no_call_lead())
+        stand_in(patch, reviewer=reviewer, librarian_io=NeverBriefedUnit(), analyst_lead=no_call_lead())
         return await run_research(
             ResearchRequest(question=QUESTION), topology=topology, retrieval=None, chatter=10, run_id=run_id,
             monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[],

@@ -42,12 +42,15 @@ from pathlib import Path
 
 import pytest
 
+from tests.doubles import FakeLead
+
 from auto_research.config_paths import load_orchestration_config
 from auto_research.sandbox.merge_flow import (
     _gate_feedback_message,
     _review_feedback_message,
     build_authoring_session,
 )
+from tests.doubles import JsonlMonitor as _JsonlMonitor
 
 pytestmark = [pytest.mark.live, pytest.mark.skip(
     reason="parked with author_bench (human ruling 2026-11-10): its input is author_bench's frozen "
@@ -59,44 +62,6 @@ GATE_REWORK_CAP = 3   # per phase, mirroring the production default
 REVIEW_ROUNDS_CAP = 2  # phase 2 only; bounds spend
 KILL_AFTER_S = 15      # the co-lead's fastest observed verdict is ~36 s — mid-flight
 
-
-class _JsonlMonitor:
-    """Production-shaped monitor: records every event to a JSONL, so the run is auditable."""
-
-    def __init__(self, path: Path):
-        self.path = path
-        path.parent.mkdir(parents=True, exist_ok=True)
-
-    async def record(self, team, event, *, level, summary, actor=None, data=None):
-        with self.path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps({
-                "t": time.time(), "team": team, "event": event, "level": level,
-                "summary": summary, "actor": actor, "data": data,
-            }, default=str) + "\n")
-
-
-class _ScriptedLead:
-    """ask_lead answers with the standing instruction; every escalation is logged."""
-
-    def __init__(self, log):
-        self._log = log
-        self.agent_key = "analyst_lead"
-        self.channel = None
-        from auto_research.run_control import RunControl
-
-        self._control = RunControl()
-
-    def ensure_run_control(self):
-        """The coder's `message(to="lead")` posts to this inbox (E12); nothing drains it here."""
-        return self._control
-
-    async def clarify_for_author(self, message, *, kind="clarify_code"):
-        self._log("ask_lead", message)
-        return (
-            "Proceed exactly as the ToolSpec specifies. Resolve the synthetic fixture ObsIDs "
-            "by writing controlled CSVs into the test's own tmp_path, as the committed tests "
-            "of neighbouring tools do."
-        )
 
 
 def _git(repo, *args):
@@ -192,7 +157,7 @@ def test_live_kill_mid_review_then_resume_restores_and_continues():
 
     async def phase1() -> str:
         session = build_authoring_session(
-            spec, lead=_ScriptedLead(log), toolkit_root=clone, human_handler=human_handler,
+            spec, lead=FakeLead(), toolkit_root=clone, human_handler=human_handler,
             worktree_base=worktree_base, direct_branch="ai", monitor=monitor,
         )
         assert session.restored_submission is None  # nothing to restore yet
@@ -233,7 +198,7 @@ def test_live_kill_mid_review_then_resume_restores_and_continues():
 
     async def phase2() -> dict:
         session = build_authoring_session(
-            spec, lead=_ScriptedLead(log), toolkit_root=clone, human_handler=human_handler,
+            spec, lead=FakeLead(), toolkit_root=clone, human_handler=human_handler,
             worktree_base=worktree_base, direct_branch="ai", monitor=monitor,
         )
         # (a) the dirty working tree is picked up: the restore put the work back BEFORE

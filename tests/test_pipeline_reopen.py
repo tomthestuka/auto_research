@@ -18,7 +18,8 @@ import subprocess
 
 import pytest
 
-from tests.test_merge_flow import _FakeClient, _coder_edits, _direct_session, _git, _toolkit_repo
+from tests.test_merge_flow import _coder_edits, _direct_session, _git, _toolkit_repo
+from tests.doubles import RecordingClaudeClient
 
 
 def _out(repo, *args) -> str:
@@ -66,7 +67,7 @@ def test_a_reopened_link_sits_at_its_recorded_base_with_its_last_submission_and_
         note = session.restored_note
         assert "ALREADY CONTAINS" in note and "test the empty case" in note and "passed the CI pipeline" in note
         # Its program has not started: whatever reaches it first carries its task with the note.
-        client = _FakeClient()
+        client = RecordingClaudeClient()
         session._backend._client = client
         asyncio.run(session.connect())
 

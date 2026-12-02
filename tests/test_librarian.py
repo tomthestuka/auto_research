@@ -21,6 +21,7 @@ from auto_research.models import ModelResponse, ToolCall
 from auto_research.schemas import ResearchRequest, SearchResult
 from auto_research.provenance import ReceiptStore, sha256_file
 from auto_research.sources.receipts import existing_receipt, mint_paper_receipt, mint_web_receipt
+from tests.doubles import FakeStorage
 
 
 # ── fakes ────────────────────────────────────────────────────────────────────────
@@ -44,19 +45,6 @@ class FakeWeb:
     async def fetch(self, url):
         return self.page
 
-
-class FakeStorage:
-    def __init__(self):
-        self.papers = []
-        self.memories = []
-
-    async def upsert_paper(self, paper):
-        self.papers.append(paper)
-        return len(self.papers)
-
-    async def insert_memory(self, memory):
-        self.memories.append(memory)
-        return len(self.memories)
 
 
 def _hit(title="Lag paper", pdf=True):

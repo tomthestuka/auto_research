@@ -20,7 +20,8 @@ from auto_research.agents.react import SandboxToolProvider
 from auto_research.provenance import ReceiptStore
 from auto_research.provenance.refs import argument_source, argument_value, call_arguments
 from auto_research.sandbox.registry import ToolkitRegistry, check_toolkit_manifests, provider_schema
-from tests.test_sandbox import _FakeRegistry, _FakeSandbox
+from tests.doubles import FakeRegistry
+from tests.doubles import FakeSandbox
 from tests.fixtures.toolkit import RECORDED_COMMIT
 from tests.fixtures.reach import close_openers, opener_for
 
@@ -60,9 +61,9 @@ def _tool(tmp_path):
     return run
 
 
-def _provider(tmp_path, store, *, source="analyst_worker_0", schema=SCHEMA):
-    registry = _FakeRegistry(known={FIT, REDUCE}, mcp=set(), schema=schema)
-    return SandboxToolProvider(registry, _FakeSandbox(tool_fn=_tool(tmp_path), commit=RECORDED_COMMIT), cwd=tmp_path / source,
+def _provider(tmp_path, store, *, source="analyst_worker_0", schema=SCHEMA, refused=False):
+    registry = FakeRegistry(known={FIT, REDUCE}, mcp=set(), schema=schema, refused=refused)
+    return SandboxToolProvider(registry, FakeSandbox(tool_fn=_tool(tmp_path), commit=RECORDED_COMMIT), cwd=tmp_path / source,
                                receipts=store, receipt_source=source, opener=opener_for(tmp_path))
 
 
@@ -186,8 +187,8 @@ def test_a_declared_output_wins_over_the_legacy_figure_name(tmp_path):
         ({"kind": "output", "shape": "file"}, lambda r: tmp_path / "w" / "products" / "fn" / r.call_id / "pd.pdf"),
         ({"kind": "path"}, lambda r: tmp_path / "w" / "products" / "fn" / r.call_id / "pd.png"),
     ):
-        registry = _FakeRegistry(known={FIT}, mcp=set(), schema={"properties": {"save_path": kind}})
-        tools = SandboxToolProvider(registry, _FakeSandbox(commit=RECORDED_COMMIT), cwd=tmp_path / "w", receipts=store,
+        registry = FakeRegistry(known={FIT}, mcp=set(), schema={"properties": {"save_path": kind}})
+        tools = SandboxToolProvider(registry, FakeSandbox(commit=RECORDED_COMMIT), cwd=tmp_path / "w", receipts=store,
                                     receipt_source="analyst_worker_0", opener=opener_for(tmp_path))
         out = _run(tools, FIT, {"save_path": "/tmp/pd.pdf"})
         assert not out.is_error, out.text
@@ -208,16 +209,16 @@ def test_a_products_folder_that_cannot_be_made_is_an_error_result_and_makes_noth
         (work / "products").symlink_to(outside)
     else:
         (work / "products").symlink_to(work / "products")
-    registry = _FakeRegistry(known={FIT}, mcp=set(), schema={"properties": {"o": {"kind": "output", "shape": "folder"}}})
-    tools = SandboxToolProvider(registry, _FakeSandbox(commit=RECORDED_COMMIT), cwd=work)
+    registry = FakeRegistry(known={FIT}, mcp=set(), schema={"properties": {"o": {"kind": "output", "shape": "folder"}}})
+    tools = SandboxToolProvider(registry, FakeSandbox(commit=RECORDED_COMMIT), cwd=work)
     out = _run(tools, FIT, {})
     assert out.is_error and "products folder could not be made" in out.text, out.text
     assert tools.sandbox.tool_calls == [] and list(outside.iterdir()) == []
 
 
 def test_an_output_with_no_working_folder_to_place_it_in_is_never_run(tmp_path):
-    registry = _FakeRegistry(known={FIT}, mcp=set(), schema={"properties": {"o": {"kind": "output", "shape": "folder"}}})
-    tools = SandboxToolProvider(registry, _FakeSandbox(commit=RECORDED_COMMIT), cwd=None)
+    registry = FakeRegistry(known={FIT}, mcp=set(), schema={"properties": {"o": {"kind": "output", "shape": "folder"}}})
+    tools = SandboxToolProvider(registry, FakeSandbox(commit=RECORDED_COMMIT), cwd=None)
     out = _run(tools, FIT, {})
     assert out.is_error and "folder the runtime places" in out.text and tools.sandbox.tool_calls == []
 
@@ -325,7 +326,7 @@ def test_a_call_breaking_a_kind_never_runs_and_says_what_to_write(tmp_path):
 
 def test_a_tool_whose_manifest_declares_no_kinds_cannot_run(tmp_path):
     store = ReceiptStore(tmp_path / "receipts")
-    tools = _provider(tmp_path, store, schema={"properties": {"grid": {"type": "array"}}})
+    tools = _provider(tmp_path, store, schema={"properties": {"grid": {"type": "array"}}}, refused=True)
     out = _run(tools, FIT, {"grid": [2.0]})
     assert out.is_error and "argument grid declares no kind" in out.text and "tool_request" in out.text
     assert tools.sandbox.tool_calls == []
@@ -570,7 +571,7 @@ def test_a_call_through_the_registry_records_the_manifests_roles_and_defaults(tm
     root = _toolkit(tmp_path / "tk", props, ("grid",), returns=returns)
     registry = ToolkitRegistry(root)
     store = ReceiptStore(tmp_path / "receipts")
-    tools = SandboxToolProvider(registry, _FakeSandbox(tool_fn=_tool(tmp_path), commit=RECORDED_COMMIT),
+    tools = SandboxToolProvider(registry, FakeSandbox(tool_fn=_tool(tmp_path), commit=RECORDED_COMMIT),
                                 cwd=tmp_path / "analyst_worker_0", receipts=store, receipt_source="analyst_worker_0",
                                 opener=opener_for(tmp_path))
     out = _run(tools, "research_toolkit.demo_utils.fit", {"grid": {"value": [2.0], "reason": "r"}, "label": "soft"})
@@ -590,7 +591,7 @@ def test_a_call_through_the_registry_records_the_manifests_roles_and_defaults(tm
     registry = ToolkitRegistry(broken)
     registry.load()
     assert registry.manifest_errors
-    tools = SandboxToolProvider(registry, _FakeSandbox(tool_fn=_tool(tmp_path), commit=RECORDED_COMMIT),
+    tools = SandboxToolProvider(registry, FakeSandbox(tool_fn=_tool(tmp_path), commit=RECORDED_COMMIT),
                                 cwd=tmp_path / "analyst_worker_1", receipts=store, receipt_source="analyst_worker_1",
                                 opener=opener_for(tmp_path))
     out = _run(tools, "research_toolkit.demo_utils.fit", {"grid": {"value": [2.0], "reason": "r"}})

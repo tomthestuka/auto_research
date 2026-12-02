@@ -13,7 +13,8 @@ from auto_research.agents.react import (
 )
 from auto_research.provenance import ReceiptStore
 from auto_research.provenance.store import is_evidence
-from tests.test_sandbox import _FakeRegistry, _FakeSandbox
+from tests.doubles import FakeRegistry
+from tests.doubles import FakeSandbox
 
 
 @pytest.fixture
@@ -24,7 +25,7 @@ def worker(tmp_path):
     (allowed / "w0").mkdir(parents=True)
     opener = Opener.for_unit(read=(allowed,), tmp=tmp_path / "unit_tmp", label="opener-test")
     store = ReceiptStore(tmp_path / "receipts")
-    provider = SandboxToolProvider(_FakeRegistry(known=set(), mcp=set()), _FakeSandbox(), cwd=allowed / "w0",
+    provider = SandboxToolProvider(FakeRegistry(known=set(), mcp=set()), FakeSandbox(), cwd=allowed / "w0",
                                    receipts=store, receipt_source="analyst_worker_0", opener=opener)
     yield provider, allowed, store
     opener.close()
@@ -176,9 +177,9 @@ def test_the_workers_listing_answers_the_same_reach_as_its_read(tmp_path):
     allowed = tmp_path / "allowed"
     (allowed / "w0").mkdir(parents=True)
     listed: list[str] = []
-    sandbox = _FakeSandbox(mcp_fn=lambda kind, args: listed.append(args["path"]) or
+    sandbox = FakeSandbox(mcp_fn=lambda kind, args: listed.append(args["path"]) or
                            {"exit_code": 0, "stdout": "[]", "stderr": ""})
-    registry = _FakeRegistry(known={"mcp.builtin.list_dir"}, mcp={"mcp.builtin.list_dir"})
+    registry = FakeRegistry(known={"mcp.builtin.list_dir"}, mcp={"mcp.builtin.list_dir"})
     opener = Opener.for_unit(read=(allowed,), tmp=tmp_path / "unit_tmp", label="opener-test")
     try:
         provider = SandboxToolProvider(registry, sandbox, cwd=allowed / "w0", opener=opener)

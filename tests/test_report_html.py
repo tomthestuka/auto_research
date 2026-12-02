@@ -23,8 +23,10 @@ from auto_research.monitor.events import RunMonitor
 from auto_research.provenance import ReceiptStore, ScopedLookup
 from auto_research.report.html import HTML_NAME, _pid, check_page
 from auto_research.schemas.review import ReviewerReport, ReviewerSection, ReviewerTable
-from tests.test_sandbox import _FakeRegistry, _FakeSandbox
-from tests.fixtures.store_records import RECORD, RECORD_SCHEMA, StoreRecordsStandIn, store_read
+from tests.doubles import FakeRegistry
+from tests.doubles import FakeSandbox
+from tests.fixtures.store_records import RECORD, RECORD_SCHEMA, store_read
+from tests.doubles import StoreRecordsStandIn
 from tests.fixtures.toolkit import RECORDED_COMMIT
 from tests.fixtures.reach import close_openers, opener_for
 from tests.fresh_interpreter import run_blocks
@@ -66,13 +68,13 @@ def run(tmp_path, monkeypatch):
 
     store = ReceiptStore(tmp_path / "receipts")
     ledger = tmp_path / "monitor.jsonl"
-    registry = _FakeRegistry(known={LOAD, FIT}, mcp=set(),
+    registry = FakeRegistry(known={LOAD, FIT}, mcp=set(),
                              schema={"properties": {"subject": {"kind": "setting"}, "calibration": {"kind": "path"},
                                                     "out_path": {"kind": "output", "shape": "file"},
                                                     "csv_path": {"kind": "path"},
                                                     "model": {"kind": "setting"}, "src": RECORD_SCHEMA}})
     registry._root = root
-    sandbox = _FakeSandbox(tool_fn=tool)
+    sandbox = FakeSandbox(tool_fn=tool)
     tools = SandboxToolProvider(registry, sandbox, cwd=work, receipts=store,
                                 receipt_source="analyst_worker_0", opener=opener_for(tmp_path),
                                 store_records=StoreRecordsStandIn())

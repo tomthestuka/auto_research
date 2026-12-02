@@ -43,6 +43,7 @@ from pydantic import BaseModel
 
 from tests.dev_logs import dev_log_path
 from tests.seats import from_seat, seated
+from tests.doubles import RequestRecordingHandle as _Recording
 
 pytestmark = pytest.mark.live
 
@@ -108,32 +109,6 @@ def _demo_seats():
         arms.BY_WORKER_PAIR[workers],
     )
 
-
-class _Recording:
-    """Forwards to a real handle and records what each request carried.
-
-    The attachment checks have to be about the **request**: a test reading only the response cannot
-    see a parameter silently dropped. The guard runs below here, so a call that returns at all is
-    one the guard accepted.
-    """
-
-    def __init__(self, handle: Any) -> None:
-        self._handle = handle
-        self.config = getattr(handle, "config", None)
-        self.role = getattr(handle, "role", "")
-        self.requests: list[dict] = []
-
-    async def call(self, messages, **kwargs):
-        self.requests.append(
-            {
-                "images": len(kwargs.get("images") or ()),
-                "documents": len(kwargs.get("documents") or ()),
-                "messages": len(messages),
-                "tools": [t["name"] for t in (kwargs.get("tools") or [])],
-                "schema": getattr(kwargs.get("schema"), "__name__", None),
-            }
-        )
-        return await self._handle.call(messages, **kwargs)
 
 
 # ── cell 1: the reviewer reads a paper and sees its figures ─────────────────────────────

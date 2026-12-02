@@ -83,8 +83,8 @@ def _cycle(*, rounds_left=2) -> None:
 
 def _holder(*, authoring=True):
     """The lead's turn source with its coding pipeline, ``(provider, chain)``, as its cycle builds
-    it (``tests.chain_stub.holder_source``): filing a chain opens no link."""
-    from tests.chain_stub import holder_source
+    it (``tests.seats.holder_source``): filing a chain opens no link."""
+    from tests.seats import holder_source
 
     return holder_source(authoring=authoring)
 
@@ -362,7 +362,7 @@ def _conversation_through_one_link(monkeypatch, status="committed"):
     one results turn. Getting that order right is the entire point — the defect lived in the gap
     between the call and its answer.
     """
-    from tests.chain_stub import stub_link_narrative
+    from tests.doubles import stub_link_narrative
 
     driver, messages, aio = _driver_with(monkeypatch, [status])
     stub_link_narrative(monkeypatch)
@@ -442,7 +442,7 @@ def test_a_failed_link_hands_the_choice_back(monkeypatch):
 def test_a_batched_turn_keeps_its_other_results(monkeypatch):
     """A lead may file the brief in the same turn as an ordinary read. Only the chain-driving
     part is rewritten; rewriting the whole turn would answer the read with the wrong thing."""
-    from tests.chain_stub import stub_link_narrative
+    from tests.doubles import stub_link_narrative
 
     driver, messages, aio = _driver_with(monkeypatch, ["committed"])
     stub_link_narrative(monkeypatch)
@@ -504,7 +504,7 @@ def test_author_chain_is_the_only_form_and_it_is_not_a_terminal():
 def test_a_unit_without_the_grant_declares_no_form_at_all():
     """A unit whose grant names no toolkit to author into (step 6a row S: every template) holds no
     pipeline, so its turn declares no form and no coder address."""
-    from tests.seats import NoCallModel
+    from tests.doubles import NoCallModel
 
     analyst = AnalystAgent(model=NoCallModel())
     analyst.tools = ReadOnlyToolProvider(roots=[], include_text_search=False)
@@ -689,7 +689,7 @@ def _driver_with(monkeypatch, statuses):
     # `_close_current`, `advance`, the mark and the compaction all run as production runs them.
     # Replacing `_open` itself (as this helper used to) removed the bookkeeping under test: the
     # fake never assigned `driver.mark`, so it stayed 0 and every cut assertion was vacuous.
-    from tests.chain_stub import StubSession
+    from tests.doubles import StubSession
 
     async def _build(self, spec):
         return StubSession(spec, status=next(order), sha="0123456789ab")
@@ -707,7 +707,7 @@ def test_both_arms_compact_and_the_chain_still_advances(monkeypatch):
     (`test_a_failed_link_hands_the_choice_back`). Keeping the raw span was the expensive way of
     meeting it, and it is the run ledger that keeps it now.
     """
-    from tests.chain_stub import stub_link_narrative
+    from tests.doubles import stub_link_narrative
 
     driver, messages, aio = _driver_with(monkeypatch, ["committed", "failed"])
     stub_link_narrative(monkeypatch)

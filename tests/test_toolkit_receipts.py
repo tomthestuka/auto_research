@@ -8,7 +8,8 @@ import subprocess
 
 from auto_research.agents.react import SandboxToolProvider
 from auto_research.provenance import ReceiptStore
-from tests.test_sandbox import _FakeRegistry, _FakeSandbox
+from tests.doubles import FakeRegistry
+from tests.doubles import FakeSandbox
 from tests.fixtures.reach import opener_for
 
 TOOL = "research_toolkit.tk.fit"
@@ -25,10 +26,10 @@ def _toolkit(tmp_path):
 
 
 def _call(tmp_path, store, args, toolkit_root=None, kind=TOOL):
-    registry = _FakeRegistry(known={TOOL, "mcp.builtin.bash_exec"}, mcp={"mcp.builtin.bash_exec"},
+    registry = FakeRegistry(known={TOOL, "mcp.builtin.bash_exec"}, mcp={"mcp.builtin.bash_exec"},
                              schema={"properties": {"subject": {"kind": "setting"}}})
     registry._root = toolkit_root
-    provider = SandboxToolProvider(registry, _FakeSandbox(tool_fn=lambda m, f, a: {"exit_code": 0, "stdout": "ok"}),
+    provider = SandboxToolProvider(registry, FakeSandbox(tool_fn=lambda m, f, a: {"exit_code": 0, "stdout": "ok"}),
                                    cwd=tmp_path, receipts=store, receipt_source="analyst_worker_0",
                                    opener=opener_for(tmp_path))
     asyncio.run(provider.execute(kind, args))

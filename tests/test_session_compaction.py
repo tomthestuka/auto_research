@@ -209,7 +209,7 @@ def test_a_request_the_runtime_makes_while_stopping_counts_for_nothing_and_is_re
     no place in the record and spends nothing."""
     from auto_research.harness.driven import COMPACTION_DROPPED_EVENT
     from auto_research.harness.runtime import Request
-    from tests.runtimes import ScriptedRuntime
+    from tests.doubles import ScriptedRuntime
 
     class Late(ScriptedRuntime):
         async def interrupt(self) -> None:
@@ -281,7 +281,7 @@ def test_a_runtime_that_does_not_stop_in_time_is_compacted_by_code_and_restarted
     """A runtime that does not stop within the bound: recorded, the record written by code alone (no
     fork of a session still running), the session restarted on it, and the turn goes on."""
     from auto_research.harness.driven import STOP_TIMEOUT_EVENT
-    from tests.runtimes import ScriptedRuntime
+    from tests.doubles import ScriptedRuntime
 
     class Stuck(ScriptedRuntime):
         async def interrupt(self) -> None:
@@ -410,7 +410,7 @@ def test_a_claude_session_compacts_through_a_fork_of_its_own_and_a_new_cli_proce
     more; then the session restarts as a new CLI process whose first message is the task, then the
     record. The CLI's own compaction stays off."""
     from auto_research.units.runtimes.claude_agent_sdk import ClaudeAgentRuntime
-    from tests.test_unit_runtime_claude import FakeCli
+    from tests.doubles import FakeClaudeCli
 
     _compaction(monkeypatch)
     processes: list[tuple[Any, Any]] = []
@@ -426,7 +426,7 @@ def test_a_claude_session_compacts_through_a_fork_of_its_own_and_a_new_cli_proce
                 if options.fork_session:
                     cli: Any = ForkCli(options, answers.pop(0))
                 else:
-                    cli = FakeCli(unit, native=lambda name, args: "x" * chars)
+                    cli = FakeClaudeCli(unit, native=lambda name, args: "x" * chars)
                     cli.runtime = runtimes[-1]
                 processes.append((options, cli))
                 return cli
@@ -732,7 +732,7 @@ def test_a_usage_reported_after_its_request_is_what_the_trigger_reads(tmp_path, 
     prompt compacts though every request arrived with no usage."""
     from auto_research.harness.driven import REQUEST_USAGE_EVENT
     from auto_research.harness.runtime import Usage
-    from tests.runtimes import ScriptedRuntime
+    from tests.doubles import ScriptedRuntime
 
     class LateUsage(ScriptedRuntime):
         late: Any = None

@@ -49,7 +49,8 @@ def test_a_granted_unit_reads_the_coding_pipeline_guidance_after_its_own_file(tm
 def test_the_coordinator_reads_the_pipeline_guidance_and_a_working_analyst_its_execution_spans() -> None:
     """The unit's own prompt (``Unit._default_prompt``) follows its definition: the grant's pipeline, the
     execution spans of ``analyst.md`` (step 6a row S)."""
-    from tests.seats import NoCallModel, no_call_lead
+    from tests.seats import no_call_lead
+    from tests.doubles import NoCallModel
 
     from auto_research.agents.roles import AnalystAgent
 
@@ -413,7 +414,7 @@ def test_the_tool_definitions_the_roles_get_state_positive_actions_and_the_ci_pi
 
     from auto_research.agents import react
     from auto_research.agents.react import ReadOnlyToolProvider
-    from tests.chain_stub import holder_source
+    from tests.seats import holder_source
 
     surfaces: dict[str, str] = {}
     for name in dir(react):
@@ -606,7 +607,7 @@ def test_a_prompt_names_spawn_only_for_a_unit_holding_it(role: str) -> None:
 def test_a_unit_whose_grant_spawns_nothing_reads_no_spawn_guidance_and_a_regrant_restores_it() -> None:
     """``Unit._default_prompt`` follows ``units.spawn.channel_tools``; ``units.wiring.run_on_seat`` (a
     seat file, a regrant) rebuilds the prompt when the grant gives or withdraws ``spawn``."""
-    from tests.seats import NoCallModel
+    from tests.doubles import NoCallModel
 
     from auto_research.agents.roles import AnalystAgent
     from auto_research.units.seats import Seat

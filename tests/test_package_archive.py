@@ -284,7 +284,7 @@ def test_each_launch_tries_a_failing_build_once_more(tmp_path, monkeypatch):
 
 def test_a_kept_build_put_back_at_launch_is_logged_as_one_restore(tmp_path, monkeypatch):
     """D3c ruling (3): a switch back to a kept build is one `env.restored` line, not a build."""
-    from tests.test_env_reconcile_progress import _Ledger
+    from tests.doubles import WholeEventMonitor
     from tests.test_env_tools import _reconcile_setup
 
     from auto_research import env as app_env
@@ -308,7 +308,7 @@ def test_a_kept_build_put_back_at_launch_is_logged_as_one_restore(tmp_path, monk
             return fake(argv, **kwargs)
 
     monkeypatch.setattr(env_build, "StoppableRunner", _Conda)
-    mon = _Ledger()
+    mon = WholeEventMonitor()
     asyncio.run(runtime._reconcile_environments(toolkit, mon))
     names = [e["event"] for e in mon.events]
     assert "env.build.start" not in names and "env.build" not in names
@@ -341,7 +341,7 @@ def test_a_kept_build_put_back_at_commit_is_one_restore_and_the_lead_is_told(tmp
     from types import SimpleNamespace
 
     from auto_research.toolkit_contract import pipeline_toolkit
-    from tests.test_env_reconcile_progress import _Ledger
+    from tests.doubles import WholeEventMonitor
     from tests.test_env_tools import _reconcile_setup
 
     from auto_research.sandbox import env_build
@@ -360,7 +360,7 @@ def test_a_kept_build_put_back_at_commit_is_one_restore_and_the_lead_is_told(tmp
             return fake(argv, **kwargs)
 
     monkeypatch.setattr(env_build, "StoppableRunner", _Conda)
-    mon = _Ledger()
+    mon = WholeEventMonitor()
     session = SimpleNamespace(_direct_branch="ai", worktree=toolkit, _toolkit_root=toolkit, _monitor=mon, last_commit_sha="c0ffee",
                               target=pipeline_toolkit())
     note = asyncio.run(AuthoringSession._build_environments(session, {"envs/built/env.lock": "modified"}))

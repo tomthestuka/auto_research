@@ -26,7 +26,9 @@ restate, so a family cannot drift from the run path:
 | `live_dry.py` | any live cell, as a plugin | Runs a cell to its first request off the machine and refuses it: setup proven at no cost. |
 | `runtimes.py` | the oracle's door leg | A scripted agent runtime (`harness.runtime.Runtime`). |
 | `fresh_interpreter.py` | tests running test-written modules | A child interpreter per call. |
-| `chain_stub.py` | holder tests, A8 cell | The chain's coding session stubbed; the chain driver above it real. |
+| `doubles.py` | every test sharing a double, every live cell using one | The closed list of test doubles: each names the production (or vendor) class it stands in for (`stands_in_for`) and the methods it adds (`test_api`); `FakeRegistry` runs production's manifest checks on every fake tool (`manifest_problems`); `fake_coder` fakes the coding pipeline's author process at its vendor SDK client (Claude's or Codex's), so the session, submit and link close are production's. Guarded by `test_doubles.py`. |
+| `record.py` | the live harnesses | `Record`, a result record with one writer per name (a second write raises). |
+| `isolation.py` | tests that unset a variable | `unset_env`: unset through `monkeypatch` so the undo removes what the code under test set. |
 
 ## Interfaces / Contracts
 
@@ -49,6 +51,24 @@ restate, so a family cannot drift from the run path:
 - A coding cell works on a fresh clone of the configured toolkit's authoring branch
   (`live_team.toolkit_run`; `AUTO_RESEARCH_LV6_TOOLKIT_BRANCH`/`_COMMIT` choose another) and the real
   store; the coder works in its session's worktree under the run folder (`<run>/authoring/…`).
+
+- **Test doubles** (ruled 2026-12-01, row T1): a double another test file imports, or a live cell uses,
+  lives in `doubles.py` and names its real class (`stands_in_for`) and the methods it adds (`test_api`);
+  a double private to one non-live file may stay there. `test_doubles.py` (quick) fails on a class shared
+  across files outside `doubles.py` and the closed `HELPERS` list, on a live cell defining a class off
+  the closed `LIVE_CLASSES` list, on a double whose method is not the real class's or does not accept
+  its parameters (positional by position, keyword-only by name; every parameter of our classes, the
+  required ones of a vendor's), and on a fake tool production would refuse. `chain_stub.py` is retired:
+  live cells fake only the coder's SDK client (`fake_coder`), as the oracle does.
+- **Isolation** (ruled 2026-12-01, row T2): a test's record has one writer per name (`Record` in the
+  live harnesses; the AST guard `test_test_isolation.py` for a helper and its callback); process state
+  changes only through `monkeypatch`: `conftest.py`'s `_a_process_state_unchanged` (first of the
+  autouse fixtures by name) fails at teardown a test that leaves `os.environ` or a per-run binding table
+  (`graph.runtime._STORE_RUNS`, `_CONTRACT_RUNS`, `agents.report_jobs._BOUND_RUNS`) changed, puts it back
+  and releases the runs, except a variable a library sets on its first import (`_SET_BY_LIBRARIES`:
+  torch's). Nothing loads `.env` at import: a live test gets the checkout's `.env` through `monkeypatch`
+  (`_dotenv_for_live_tests`, found upward from `tests/`), a deterministic test none (production's
+  `env._ENV_FILE` points at an absent file); litellm's import-time load is off (`LITELLM_MODE`).
 
 ## Dependencies
 
@@ -110,3 +130,18 @@ Nothing under `src/` imports `tests`.
   navigation); the loader cell names commits from the ledger and decorrelates its seats; B9 checks
   whole newest figure sets. Residual (accepted): `open_team`'s `/stop` branch is reached only by the
   paid stop cells.
+- 2026-12-02 — Rows T1, T2 (rulings 2026-12-01): `doubles.py` (every shared or live double, each with
+  `stands_in_for` and `test_api`; the oracle's `ScriptedProvider`, `ScriptedHuman`, `ScriptedCoderClient`
+  and `runtimes.ScriptedRuntime` moved there, re-exported from `invariants/drivers.py` and `runtimes.py`;
+  the lead doubles merged into `FakeLead`; the reviewer cells' humans into `ReportHuman`; drift fixed:
+  `FakeSandbox`/`RefusingSandbox.call_tool` take `environment`, `LocalWeb.fetch` takes `depth`,
+  `FitReportModel.call` takes `viewers`; `clarify_for_author`, which production no longer calls, gone),
+  `test_doubles.py`, `record.py`, `isolation.py`, `test_test_isolation.py`; `chain_stub.py` retired
+  (`StubSession` and `stub_link_narrative` in `doubles.py`, `holder_source` in `seats.py`); the
+  chain-planning cell and the vendor cell fake only the coder's SDK client (`fake_coder`,
+  `tool_author_submit_cap: 0`); the vendor cell's cell 1 is one real coordinator turn per vendor (verdict:
+  a valid chain filed), cell 2 one real authoring cycle on the configured coordinator; Gemini out of the
+  live grid (`test_provider_matrix.DROPPED_FROM_LIVE_GRID`); the coder-wait floor cell's key is
+  `drive_status_after`; `load_dotenv()` gone from every live module; the process-state sentinel; the
+  gate's nested pytest loads no plugin by entry point.
+

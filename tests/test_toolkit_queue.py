@@ -23,7 +23,7 @@ import pytest
 
 from auto_research.agents.react import execute_author_chain
 from auto_research.units.pipeline import LINK_OPEN, LINK_REFUND, START_FAILED, ToolkitQueue
-from tests.chain_stub import StubSession
+from tests.doubles import StubSession
 from tests.test_lead_forms import GOOD_LINK
 
 TOOLKIT = "research_toolkit"
@@ -96,7 +96,7 @@ def _holders(tmp_path, monkeypatch, cap: int = 3) -> tuple[Any, list[Any], _Ledg
     from auto_research import env as app_env
     from auto_research.agents.roles import AnalystAgent
     from auto_research.units.wiring import RunContext, wire_unit
-    from tests.seats import NoCallModel
+    from tests.doubles import NoCallModel
 
     monkeypatch.setenv(app_env.RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
     from auto_research.run_control import RunControl

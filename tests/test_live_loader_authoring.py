@@ -12,8 +12,9 @@ store, ``wire_seats``, the run's teardown) over a fresh clone of the configured 
 (row 6a LV2; the lead's ``run_cycle`` over handed worker reports is gone with the debate):
 
 * ``test_chain_planning_returns_ordered_chain`` — A8: given a multi-step prescription the toolkit
-  lacks, the real coordinator plans an ordered chain of briefs up front; the coding sessions are
-  stubbed (``tests/chain_stub``), so no coder or gate is reached.
+  lacks, the real coordinator plans an ordered chain of briefs up front; only the coder's SDK client is
+  faked (``tests.doubles.fake_coder``, as the oracle fakes it), so production's own session, submit and
+  link close run, and ``tool_author_submit_cap: 0`` closes each link at its first submit with no gate run.
 * ``test_lead_cycle_authors_a_chain_end_to_end`` — one real coordinator turn whose chain production
   drives (coder → CI pipeline → decorrelated co-lead → commit through the merge queue). The brief's
   validation record is a real one read from the real store, which the CI pipeline copies into its
@@ -53,7 +54,7 @@ VALIDATION = ("ixpe", "01002901", "raw")
 # ── A8: chain-planning (the planning stage only — cheap, no coder/gate/science env) ──────────
 # A multi-step prescription that genuinely needs several tools the toolkit lacks. The capability text
 # lives here (never in a runtime prompt — no eval leak). This drives the real coordinator with its
-# coding sessions stubbed, to validate it plans an ORDERED CHAIN of ≥2 tool briefs up front — the
+# coder's SDK client faked, to validate it plans an ORDERED CHAIN of ≥2 tool briefs up front — the
 # core A8 behavior — without the expensive coder / gate / co-lead path.
 _CHAIN_SCIENCE_CONTEXT = (
     "A broadband polarization-vs-hardness survey of a black-hole X-ray binary cannot begin: the "
@@ -106,21 +107,25 @@ def test_chain_planning_returns_ordered_chain(tmp_path, monkeypatch):
     the chain's names/dispositions/order from the logged record; the deterministic assertion is only
     that a multi-tool chain is filed.
 
-    Filing ``author_chain`` opens the coding session on each link, so the coding session is stubbed
-    (``tests.chain_stub``) to keep this test what it has always been: the *plan*, at planning cost, with
-    no coder, gate or science environment.
+    Filing ``author_chain`` opens a coding session on each link. Only the coder's SDK client is faked
+    (``tests.doubles.fake_coder``: each turn edits nothing and says so), so the session, its submit and the
+    link's close are production's (the chain stub that held a commit from the start left the coordinator
+    unable to end its turn, 2026-12-01). ``tool_author_submit_cap: 0`` makes the first submit of each link
+    close it through production's "submissions are used" path, with no gate run: the *plan*, at planning
+    cost.
     """
 
     from auto_research.monitor import RunMonitor
-    from tests.chain_stub import stub_chain_driver
+    from tests.doubles import fake_coder
     from tests.live_store import product_record
 
     ts = datetime.now().strftime("%Y%m%dT%H%M%S")
     LOG_DIR.mkdir(parents=True, exist_ok=True)
-    run, _toolkit = live_team.toolkit_run(monkeypatch, "chain_planning", folder=LOG_DIR, tool_author_cap=8)
+    run, _toolkit = live_team.toolkit_run(monkeypatch, "chain_planning", folder=LOG_DIR, tool_author_cap=8,
+                                          tool_author_submit_cap=0)
     run.ledger = LOG_DIR / f"chain_planning_{ts}_monitor.jsonl"
     monitor = RunMonitor(chatter=5, jsonl_path=run.ledger, run_id=run.run_id)
-    driven = stub_chain_driver(monkeypatch)
+    coder = fake_coder(monkeypatch)
 
     async def step(team):
         # The record is checked by the brief's resolve job (it must be a version the store holds).
@@ -146,12 +151,14 @@ def test_chain_planning_returns_ordered_chain(tmp_path, monkeypatch):
     chain = live_team.chain_of(live_team.rows_of(run.ledger), live_team.COORDINATOR)
     names = [(link.get("proposed_tool_name"), link.get("disposition")) for link in _planned(chain)]
     monitor.write_markdown(run.ledger.with_suffix(".md"))
-    print(f"\n=== A8 CHAIN === links={names} driven={[s.proposed_tool_name for s in driven]}")
+    print(f"\n=== A8 CHAIN === links={names} opened={chain['opened']} coder_turns={len(coder.sent)}")
     print(f"rationale: {chain['rationale']}")
 
     assert report is not None, "the coordinator ended its turn without filing its report"
     assert chain["filed"], f"the coordinator filed no author_chain: {chain['rationale']}"
     assert len(names) >= 2, f"A8 expects an up-front multi-tool chain for a multi-step prescription; got {names}"
+    # Every link it opened closed through production's own path (the turn could not end otherwise).
+    assert len(chain["authored"]) == chain["opened"], (chain["opened"], chain["authored"])
 
 
 # ── A8: chain authoring EXECUTION, through the lead's own cycle ──────────────────────────────

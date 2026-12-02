@@ -19,7 +19,8 @@ from auto_research.provenance import ReceiptStore
 from auto_research.provenance.calls import calls_by_receipt, ledger_calls
 from auto_research.provenance.refs import CONSOLE_SEPARATOR, handles_named, returned_value
 from auto_research.sandbox.runner import normalize_tool_raw
-from tests.test_sandbox import _FakeRegistry, _FakeSandbox
+from tests.doubles import FakeRegistry
+from tests.doubles import FakeSandbox
 from tests.fixtures.toolkit import RECORDED_COMMIT
 from tests.fixtures.reach import close_openers, opener_for
 from tests.fresh_interpreter import run_blocks
@@ -62,11 +63,11 @@ class _ScriptedModel:
 
 
 def _provider(tmp_path, store, *, source="analyst_worker_0"):
-    registry = _FakeRegistry(known={EXTRACT, FIT, BASH}, mcp={BASH},
+    registry = FakeRegistry(known={EXTRACT, FIT, BASH}, mcp={BASH},
                              schema={"properties": {"bins": {"kind": "data"}, "cl": {"kind": "parameter"},
                                                     "obsid": {"kind": "setting"}},
                                      "required": ["cl"]})
-    return SandboxToolProvider(registry, _FakeSandbox(tool_fn=_tool, mcp_fn=lambda k, a: {
+    return SandboxToolProvider(registry, FakeSandbox(tool_fn=_tool, mcp_fn=lambda k, a: {
         "exit_code": 0, "stdout": json.dumps({"bins": BINS}), "stderr": ""}, commit=RECORDED_COMMIT),
         cwd=tmp_path / source, receipts=store, receipt_source=source, opener=opener_for(tmp_path))
 

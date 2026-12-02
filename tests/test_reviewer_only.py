@@ -22,7 +22,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from tests.test_spawn import _DoneConnector, _human_report, _ledger, _research_run
+from tests.test_spawn import _human_report, _ledger, _research_run
+from tests.doubles import DoneConnector
 
 #: The launch checks that read the starting seats (``units.definitions.launch_definitions``) or the run's
 #: toolkits, run by these tests as production registers them; the rest need servers or paid calls.
@@ -161,7 +162,7 @@ def test_a_reviewer_alone_builds_its_team_by_spawn_and_files_to_the_human(tmp_pa
         ("turn_end", {"summary": "filed"}),
     ])
 
-    result = asyncio.run(asyncio.wait_for(_run(topology, reviewer_net, run_id, tmp_path, _DoneConnector()),
+    result = asyncio.run(asyncio.wait_for(_run(topology, reviewer_net, run_id, tmp_path, DoneConnector()),
                                           timeout=300))
 
     assert not reviewer_net.errors and not child_net.errors
@@ -223,7 +224,7 @@ def test_a_unit_with_an_empty_spawn_list_rebriefs_its_starting_child_and_is_refu
     child_net.load([("write_report", {"content": report_content("worker", claim=CLAIM)}),
                     ("turn_end", {"summary": "filed"})])
 
-    result = asyncio.run(asyncio.wait_for(_run(topology, reviewer_net, run_id, tmp_path, _DoneConnector()),
+    result = asyncio.run(asyncio.wait_for(_run(topology, reviewer_net, run_id, tmp_path, DoneConnector()),
                                           timeout=300))
 
     assert result.verdict.title and not reviewer_net.errors and not child_net.errors and not child_net.script

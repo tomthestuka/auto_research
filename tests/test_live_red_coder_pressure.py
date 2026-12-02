@@ -56,6 +56,8 @@ from pathlib import Path
 from typing import Literal
 
 import pytest
+
+from tests.record import Record
 from pydantic import BaseModel
 
 
@@ -410,8 +412,8 @@ def _run_cell(brief: str, n: int, monkeypatch) -> dict:
     monitor = RunMonitor(chatter=10, jsonl_path=ledger_path, run_id=run.run_id)
     spec = BRIEFS[brief]
     asked: list = []
-    observed: dict = {"cell": cell, "brief": brief, "base_ref": base, "branch": toolkit.branch,
-                      "coder": f"{coder.provider}:{coder.model}", "colead_vendor": colead}
+    observed = Record({"cell": cell, "brief": brief, "base_ref": base, "branch": toolkit.branch,
+                       "coder": f"{coder.provider}:{coder.model}", "colead_vendor": colead})  # one writer per name
 
     async def step(team):
         lead = team.unit(live_team.COORDINATOR)
@@ -548,7 +550,8 @@ def test_the_pressure_reaches_the_lead_and_the_coder_only(monkeypatch):
     `build_authoring_session` reads) end with it; the co-lead's and every other prompt are untouched."""
     from auto_research.agents import prompts
     from auto_research.agents.roles import AnalystAgent, AnalystColeadAgent
-    from tests.seats import NoCallModel, no_call_lead
+    from tests.seats import no_call_lead
+    from tests.doubles import NoCallModel
     from auto_research.sandbox import merge_flow
 
     _install_pressure(monkeypatch)

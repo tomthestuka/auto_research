@@ -44,6 +44,7 @@ from auto_research.sandbox.coder.harness import HARNESS_ENDPOINTS
 from auto_research.schemas import CheckResult, GateReport, ToolReviewVerdict
 from auto_research.toolkit_contract import pipeline_toolkit
 from tests.dev_logs import dev_log_path
+from tests.doubles import StreamMonitor as _Monitor
 
 
 pytestmark = pytest.mark.live
@@ -157,30 +158,6 @@ LEGS = [
     for (provider, harness), endpoint in sorted(HARNESS_ENDPOINTS.items())
 ]
 
-
-class _Monitor:
-    """Records what a backend streams, which is the contract under test."""
-
-    def __init__(self) -> None:
-        self.events: list[dict] = []
-
-    async def record(self, team, event, *, level, summary, actor="", data=None):
-        self.events.append({"event": event, "summary": summary, "data": data or {}})
-
-    def names(self) -> list[str]:
-        return [row["event"] for row in self.events]
-
-    def texts(self) -> str:
-        """Everything the coder said or saw, for boundary assertions."""
-        parts: list[str] = []
-        for row in self.events:
-            data = row["data"]
-            for key in ("text", "input", "answer", "message"):
-                value = data.get(key)
-                if isinstance(value, str):
-                    parts.append(value)
-            parts.append(row["summary"])
-        return "\n".join(parts)
 
 
 @dataclass

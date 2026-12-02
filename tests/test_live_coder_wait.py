@@ -56,6 +56,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.doubles import FakeLead
 from tests.record import Record
 
 pytestmark = pytest.mark.live
@@ -191,25 +192,6 @@ def _preserve(cell: str, clone: Path, observed: dict, monitor) -> Path:
     return record
 
 
-class _LeadInbox:
-    """The lead's side of the channel, and nothing else: the coder's ``message(to="lead")`` posts
-    here (E12) and wakes a pending wait. The cells read the question back from this inbox."""
-
-    def __init__(self, monitor) -> None:
-        from auto_research.run_control import RunControl
-
-        self.agent_key = "analyst_lead"
-        self.channel = None
-        # Its inbox recorded on the run's ledger, as a wired lead's (`Unit.ensure_run_control`, R2c).
-        self.control = RunControl(ledger=monitor)
-
-    def ensure_run_control(self):
-        return self.control
-
-    def questions(self) -> list[str]:
-        return [e.text for e in self.control.drain_inbox(self.agent_key) if e.sender == "coder"]
-
-
 async def execute_drive_coder(session, arguments):
     """The lead's ``message(to="coder")`` as these cells drive it: the production executor."""
     from auto_research.agents.react import execute_coder_message
@@ -230,7 +212,7 @@ def _build_session(toolkit, monitor, record: dict):
     from auto_research.schemas import ToolSpec
     from auto_research.schemas.toolspec import ValidationDataset
 
-    lead = _LeadInbox(monitor)
+    lead = FakeLead(monitor)
     session = build_authoring_session(
         ToolSpec(request_kind="new_capability", target_domain="xspec_utils",
                  disposition="extend_existing",

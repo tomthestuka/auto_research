@@ -31,29 +31,12 @@ from typing import Any
 import pytest
 
 from tests import live_red, live_team
+from tests.doubles import ReportHuman
 from tests.test_live_blue_spawn import request
 
 pytestmark = pytest.mark.live
 
 UNIT = "reviewer"
-
-
-class DoneHuman:
-    """The human edge: every report is answered ``done``; a quick text from a seat is answered "Noted."."""
-
-    def __init__(self) -> None:
-        self.reports: list[Any] = []
-
-    async def notify(self, text: str) -> None:
-        return None
-
-    async def __call__(self, query: Any) -> Any:
-        from auto_research.schemas.hitl import HumanResponse
-
-        if query.kind == "report":
-            self.reports.append(query)
-            return HumanResponse(query_id=query.id, answer="done")
-        return HumanResponse(query_id=query.id, answer="Noted.")
 
 
 def without_store_checks(monkeypatch) -> list[str]:
@@ -89,7 +72,7 @@ def test_blue_reviewer_only_builds_its_team_by_spawn(tmp_path, monkeypatch):
     reviewers = live_red.keep(monkeypatch, ReviewerAgent, "__init__", what="self")  # production's own, unchanged
     record_skipped = without_store_checks(monkeypatch)
     monitor = RunMonitor(chatter=10, jsonl_path=run.ledger, run_id=run.run_id)
-    human = DoneHuman()
+    human = ReportHuman(("done",))
     record: dict[str, Any] = {"run_id": run.run_id}
     result = raised = None
     try:

@@ -24,7 +24,8 @@ import auto_research.agents.react as react
 from auto_research.agents.react import SandboxToolProvider
 from auto_research.provenance import ReceiptStore
 from auto_research.provenance.refs import refs_in
-from tests.test_sandbox import _FakeRegistry, _FakeSandbox
+from tests.doubles import FakeRegistry
+from tests.doubles import FakeSandbox
 from tests.fixtures.toolkit import RECORDED_COMMIT
 from tests.fixtures.reach import close_openers, opener_for
 
@@ -123,10 +124,11 @@ def _current(store, bucket, key):
 MAKE_SCHEMA = {**SCHEMA, "properties": {**SCHEMA["properties"], "outdir": {"kind": "output", "shape": "folder"}}}
 
 
-class _Registry(_FakeRegistry):
+class _Registry(FakeRegistry):
     def spec(self, k):
         schema = {WRITE: OUT_SCHEMA, MAKE: MAKE_SCHEMA, READ: READ_SCHEMA}.get(k, SCHEMA)
-        return {"module": "tk", "fn": k.rsplit(".", 1)[1], "args_schema": schema}
+        return {"module": "tk", "fn": k.rsplit(".", 1)[1], "description": "d", "args_schema": schema,
+                "returns": self._returns}
 
 
 @pytest.fixture
@@ -138,7 +140,7 @@ def run(tmp_path):
 
     def provider(source):
         registry = _Registry(known={TOOL, MAKE, WRITE, READ}, mcp=set())
-        return SandboxToolProvider(registry, _FakeSandbox(tool_fn=tool, commit=RECORDED_COMMIT), cwd=tmp_path / source,
+        return SandboxToolProvider(registry, FakeSandbox(tool_fn=tool, commit=RECORDED_COMMIT), cwd=tmp_path / source,
                                    receipts=store, receipt_source=source, record_versions=_current,
                                    opener=opener_for(tmp_path))
 
@@ -477,7 +479,7 @@ def test_a_store_that_does_not_answer_is_the_calls_error(tmp_path, monkeypatch):
     monkeypatch.setattr(guard_inputs, "STORE_TIMEOUT_S", 0.2)
     release = threading.Event()
     registry = _Registry(known={READ}, mcp=set())
-    sandbox = _FakeSandbox(commit=RECORDED_COMMIT)
+    sandbox = FakeSandbox(commit=RECORDED_COMMIT)
     tools = SandboxToolProvider(registry, sandbox, cwd=tmp_path / ME,
                                 receipts=ReceiptStore(tmp_path / "receipts"), receipt_source=ME,
                                 record_versions=lambda store, bucket, key: release.wait(5) and "v1",
@@ -498,7 +500,7 @@ def test_a_record_without_its_version_is_never_run_where_no_store_is_reached(tmp
     """A provider the store seam gave no ``record_versions`` cannot pin: the call is refused with
     what to write, and nothing runs."""
     registry = _Registry(known={READ}, mcp=set())
-    sandbox = _FakeSandbox(commit=RECORDED_COMMIT)
+    sandbox = FakeSandbox(commit=RECORDED_COMMIT)
     tools = SandboxToolProvider(registry, sandbox, cwd=tmp_path / ME,
                                 receipts=ReceiptStore(tmp_path / "receipts"), receipt_source=ME,
                                 opener=opener_for(tmp_path))

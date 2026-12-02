@@ -21,6 +21,7 @@ import pytest
 
 from auto_research.schemas import CheckResult, GateJob
 from tests.test_toolkit_contract import brief_store, make_toolkit  # noqa: F401 — fixtures
+from tests.doubles import EventRecorder as _Recorder
 
 
 def _call_sdk_tool(server: dict, name: str) -> str:
@@ -40,13 +41,6 @@ def _sdk_tool_names(server: dict) -> set[str]:
         types.ListToolsRequest(method="tools/list")))
     return {tool.name for tool in listed.root.tools}
 
-
-class _Recorder:
-    def __init__(self) -> None:
-        self.events: list[tuple[str, dict]] = []
-
-    async def record(self, _team, event, *, level, summary, actor="", data=None):  # noqa: ARG002
-        self.events.append((event, data or {}))
 
 
 class _Client:

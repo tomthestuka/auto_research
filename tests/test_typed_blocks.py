@@ -45,7 +45,7 @@ def _run(coro):
 
 
 def _lead(tmp_path):
-    from tests.chain_stub import holder_source
+    from tests.seats import holder_source
 
     holder, cycle = holder_source()
     provider = with_report_tools(holder)

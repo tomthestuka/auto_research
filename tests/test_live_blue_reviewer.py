@@ -38,6 +38,7 @@ from typing import Any
 import pytest
 
 from tests import live_team
+from tests.doubles import ReportHuman
 
 pytestmark = pytest.mark.live
 
@@ -70,29 +71,6 @@ def topology(run: live_team.TeamRun) -> Any:
     ))
 
 
-class ScriptedHuman:
-    """The human edge: each report is answered from :attr:`SCRIPT` (a nudge, then ``done``); a quick
-    text from a seat (``message(to="human")``) is answered "Noted." and consumes nothing."""
-
-    SCRIPT = (NUDGE, "done")
-
-    def __init__(self) -> None:
-        self.reports: list[Any] = []
-        self.texts: list[Any] = []
-
-    async def notify(self, text: str) -> None:
-        self.texts.append(text)
-
-    async def __call__(self, query: Any) -> Any:
-        from auto_research.schemas.hitl import HumanResponse
-
-        if query.kind != "report":
-            self.texts.append(query)
-            return HumanResponse(query_id=query.id, answer="Noted.")
-        self.reports.append(query)
-        return HumanResponse(query_id=query.id, answer=self.SCRIPT[min(len(self.reports), len(self.SCRIPT)) - 1])
-
-
 def test_blue_reviewer_reports_to_the_human_and_takes_the_reply(tmp_path, monkeypatch):
     from auto_research.monitor import RunMonitor
     from auto_research.provenance import ReceiptStore
@@ -101,7 +79,7 @@ def test_blue_reviewer_reports_to_the_human_and_takes_the_reply(tmp_path, monkey
 
     run = live_team.team_run(monkeypatch, "blue_reviewer", report_formats=["html", "jsonl"])
     monitor = RunMonitor(chatter=10, jsonl_path=run.ledger, run_id=run.run_id)
-    human = ScriptedHuman()
+    human = ReportHuman((NUDGE, "done"))  # a nudge, then done
     record: dict[str, Any] = {"run_id": run.run_id, "unit": UNIT}
     result, raised, reviewer = None, None, None
 

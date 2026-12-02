@@ -28,55 +28,21 @@ from auto_research.monitor import RunMonitor
 from auto_research.provenance.store import ReceiptStore, ScopedLookup
 from auto_research.run_control import RunControl
 from auto_research.schemas import AnalysisTask
-from tests.test_sandbox import _FakeRegistry, _FakeSandbox
+from tests.doubles import FakeRegistry
+from tests.doubles import FakeSandbox
 from tests.fixtures.reach import opener_for
+from tests.doubles import FitReportModel as _Model
 
 KEY = "analyst_worker_0"
 BIG = "\n".join(f"row {i}: chi2 = {1000 + i}.5 for bin {i}" for i in range(2500))  # ~90k chars
 
 
-def _report_args(summary):
-    return {"content": f"# summary\n{summary}\n# status\nsucceeded\n# findings\n- the fit converged\n"}
-
-
-class _Model:
-    """Per turn: run the fit (a big output), write the report, end. Keeps what each call got."""
-
-    def __init__(self, extra_first=()):
-        self.config = SimpleNamespace(model="fake")
-        self.sent: list[list] = []
-        self.forks: list[list] = []
-        self.turn_calls = 0
-        self.extra_first = list(extra_first)
-
-    async def call(self, messages, *, schema=None, tools=None, tool_choice="auto", images=(),
-                   documents=(), cache_prefix=False):
-        if schema is not None:  # the seat's compaction fork (B5b), kept apart from its turns
-            self.forks.append(list(messages))
-            return ModelResponse(parsed={
-                "analysis": "a", "done": "Ran the fit and filed the report.", "open_items": "None",
-                "current_work": "None", "next_steps": "None", "trajectory": "None",
-                "needed": [], "paper_digests": []})
-        self.sent.append(list(messages))
-        if self.extra_first:
-            return self.extra_first.pop(0)
-        step = self.turn_calls % 3
-        self.turn_calls += 1
-        n = self.turn_calls
-        if step == 0:
-            return ModelResponse(tool_calls=[ToolCall(id=f"fit{n}", name="tk_fit",
-                                                      arguments={"model": "tbabs*po"})])
-        if step == 1:
-            return ModelResponse(tool_calls=[ToolCall(id=f"er{n}", name="write_report",
-                                                      arguments=_report_args("the fit is done"))])
-        return ModelResponse(tool_calls=[ToolCall(id=f"te{n}", name="turn_end", arguments={})])
-
 
 def _worker(tmp_path, model, store, monitor):
-    sandbox = _FakeSandbox(tool_fn=lambda m, f, a: {"exit_code": 0, "stdout": BIG})
+    sandbox = FakeSandbox(tool_fn=lambda m, f, a: {"exit_code": 0, "stdout": BIG})
     worker = AnalystAgent(
         model=model, sandbox=sandbox,
-        registry=_FakeRegistry(known={"tk_fit"}, mcp=set(), schema={"properties": {"model": {"kind": "setting"}}}),
+        registry=FakeRegistry(known={"tk_fit"}, mcp=set(), schema={"properties": {"model": {"kind": "setting"}}}),
         monitor=monitor, prompt="worker",
     )
     worker.agent_key = KEY

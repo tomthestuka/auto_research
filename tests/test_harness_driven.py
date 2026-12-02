@@ -38,7 +38,7 @@ from auto_research.harness.runtime import (
 )
 from auto_research.harness.tools import Tool, ToolOutcome, ToolSet
 from auto_research.models.types import ModelMessage, ModelResponse, ToolCall
-from tests.test_harness_loop import _Host
+from tests.doubles import RecordingLoopHost
 
 END = "turn_end"
 WORK = "work"
@@ -247,7 +247,7 @@ def _driven(script, *, hooks=(), cap=5, grace=1, absolute_cap=None, stop_hook=Fa
     door = _Door(tools, turn)
     runtime = _Runtime(script, door, stop_hook=stop_hook, keeps_unsampled=keeps_unsampled,
                        eager=eager)
-    host = host or _Host()
+    host = host or RecordingLoopHost()
     exit_hooks = [guard_exit.SameBatchRefusal(turn)]
     if require_terminal:
         exit_hooks.append(guard_exit.TerminalRequired(turn))
@@ -533,7 +533,8 @@ def test_the_grace_countdown_matches_our_loop_with_two_grace_rounds():
     """F4: cap 2, grace 2: each request's results carry our loop's countdown for that request,
     taken from a run of the loop itself on the same script."""
     from auto_research.harness.loop import run_loop
-    from tests.test_harness_loop import _Host as LoopHost, _calls, _handle
+    from tests.test_harness_loop import _calls, _handle
+    from tests.doubles import RecordingLoopHost as LoopHost
 
     turn = TurnState()
     model, _ = _handle([_calls((WORK, {}))] * 6)
@@ -557,7 +558,7 @@ def test_the_grace_countdown_matches_our_loop_with_two_grace_rounds():
 def test_a_spent_window_never_records_an_accepted_turn_as_exhausted():
     """F6: with no grace window the ceiling's records await before the end is decided; an
     acceptance landing there wins: the turn files, nothing records it exhausted."""
-    class Accepting(_Host):
+    class Accepting(RecordingLoopHost):
         turn = None
 
         async def record(self, kind, *, level, summary, data=None):

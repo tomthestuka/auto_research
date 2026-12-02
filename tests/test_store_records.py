@@ -26,7 +26,7 @@ from auto_research.store import config as store_config
 from auto_research.store import launch
 from auto_research.store.config import RemoteStore
 from auto_research.store.records import StoreRecords, parse_access_line, writable_area
-from tests.test_sandbox import _FakeSandbox
+from tests.doubles import FakeSandbox
 from tests.test_store_servers import _no_dotenv, make_store  # noqa: F401 — fixtures
 from tests.fixtures.toolkit import RECORDED_COMMIT, commit_root
 from tests.fixtures.reach import opener_for
@@ -137,7 +137,7 @@ class World:
         # as `wire_unit` builds it, with the runtime's reconciler login (`run_reconciler`)
         self.records = store_records(self.credentials, self.reconciler)
         self.during = None  # what another unit does while the call runs
-        self.sandbox = _FakeSandbox(tool_fn=self._tool)
+        self.sandbox = FakeSandbox(tool_fn=self._tool)
         work = tmp_path / "work"
         work.mkdir(exist_ok=True)
         self.provider = SandboxToolProvider(self.registry, self.sandbox, cwd=work, receipts=self.receipts,

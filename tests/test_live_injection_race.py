@@ -47,45 +47,11 @@ import json
 import pytest
 
 from tests.dev_logs import dev_log_path
+from tests.doubles import RecordingHandle as _RecordingHandle
+from tests.doubles import RefusingSandbox as _RefusingSandbox
 
 pytestmark = pytest.mark.live
 
-
-class _RecordingHandle:
-    """Wraps the real handle and keeps every request array we built, in order."""
-
-    def __init__(self, handle):
-        self._handle = handle
-        self.config = getattr(handle, "config", None)
-        self.sent: list[list] = []
-        self.responses: list = []
-
-    async def call(self, messages, **kwargs):
-        self.sent.append(list(messages))
-        response = await self._handle.call(messages, **kwargs)
-        self.responses.append(response)
-        return response
-
-
-class _RefusingSandbox:
-    """A sandbox that refuses to execute, honestly, instead of being ``None``.
-
-    The stimulus asks the model not to run a toolkit tool and a model may do it anyway — one did,
-    and `sandbox=None` turned that into an `AttributeError` that read as a harness defect. The
-    search is what this cell needs; executing what it finds is not, and a refusal the model can
-    read keeps the loop going instead of crashing it.
-    """
-
-    async def call_tool(self, module, fn, args, timeout_s=None):
-        return {
-            "stdout": "",
-            "stderr": (
-                f"{fn} is not available in this probe (no analysis environment is attached). "
-                "You have what you need from the search itself — answer from that."
-            ),
-            "exit_code": 1,
-            "figures": [],
-        }
 
 
 def _worker(folder):

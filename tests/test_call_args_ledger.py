@@ -16,7 +16,8 @@ from auto_research.models import ModelResponse, ToolCall
 from auto_research.monitor.events import RunMonitor
 from auto_research.provenance import ReceiptStore
 from auto_research.provenance.calls import calls_by_receipt, ledger_calls, resolve_call_args
-from tests.test_sandbox import _FakeRegistry, _FakeSandbox
+from tests.doubles import FakeRegistry
+from tests.doubles import FakeSandbox
 from tests.fixtures.toolkit import RECORDED_COMMIT
 from tests.fixtures.reach import close_openers, opener_for
 
@@ -55,8 +56,8 @@ CURRENT = {("db", "ixpe", "01002901/evt2.fits"): "v7"}
 def _run(tmp_path, calls, sandbox=None, known=(TOOL, BASH), action="analyze", store=None, schema=SCHEMA):
     store = store or ReceiptStore(tmp_path / "receipts")
     ledger = tmp_path / "monitor.jsonl"
-    sandbox = sandbox or _FakeSandbox(tool_fn=lambda m, f, a: {"exit_code": 0, "stdout": "PD=3.4", "stderr": ""}, commit=RECORDED_COMMIT)
-    registry = _FakeRegistry(known=set(known), mcp={BASH}, schema=schema)
+    sandbox = sandbox or FakeSandbox(tool_fn=lambda m, f, a: {"exit_code": 0, "stdout": "PD=3.4", "stderr": ""}, commit=RECORDED_COMMIT)
+    registry = FakeRegistry(known=set(known), mcp={BASH}, schema=schema)
     tools = SandboxToolProvider(registry, sandbox, cwd=tmp_path / "w0", receipts=store,
                                 receipt_source="analyst_worker_0",
                                 record_versions=lambda store, bucket, key: CURRENT[(store, bucket, key)],
@@ -179,7 +180,7 @@ def test_a_shell_call_in_a_chosen_environment_rebuilds_and_names_what_was_sent(t
     from auto_research.sandbox.envs import Environment
 
     own, chosen = Environment(name="own", prefix=tmp_path / "own"), Environment(name="ar-x", prefix=tmp_path / "x")
-    sandbox = _FakeSandbox(mcp_fn=lambda k, a: {"exit_code": 0, "stdout": "hi", "stderr": ""}, commit=RECORDED_COMMIT)
+    sandbox = FakeSandbox(mcp_fn=lambda k, a: {"exit_code": 0, "stdout": "hi", "stderr": ""}, commit=RECORDED_COMMIT)
     sandbox.environment, sandbox.shell_environment = own, "ar-x"
     sandbox.environments = lambda: [own, chosen]
     store, ledger, sandbox = _run(tmp_path, [ToolCall(id="c1", name=BASH, arguments={"command": "echo hi"})],
@@ -213,7 +214,7 @@ def test_every_receipt_of_a_call_pairs_with_it_figures_and_data_too(tmp_path):
 
     schema = {"properties": {**SCHEMA["properties"], "out_path": {"kind": "output", "shape": "file"}}}
     call = ToolCall(id="c1", name=TOOL, arguments={"save_path": "pd", "out_path": "s.csv"})
-    store, ledger, _ = _run(tmp_path, [call], sandbox=_FakeSandbox(tool_fn=tool, commit=RECORDED_COMMIT), schema=schema)
+    store, ledger, _ = _run(tmp_path, [call], sandbox=FakeSandbox(tool_fn=tool, commit=RECORDED_COMMIT), schema=schema)
     assert {r.kind for r in store.receipts()} == {"result", "figure", "data"}
     matched = calls_by_receipt(ledger_calls(ledger), store.receipts())
     assert {matched[r.handle].tool_call_id for r in store.receipts()} == {"c1"}
@@ -224,7 +225,7 @@ def test_an_in_process_tool_pairs_and_an_unrun_call_mints_nothing(tmp_path):
     from auto_research.sandbox.envs import Environment
 
     own = Environment(name="own", prefix=tmp_path / "own")
-    sandbox = _FakeSandbox(commit=RECORDED_COMMIT)
+    sandbox = FakeSandbox(commit=RECORDED_COMMIT)
     sandbox.environment = own
     calls = [ToolCall(id="c1", name="use_env", arguments={}),
              ToolCall(id="c2", name="read_file", arguments={"path": "/etc/passwd"})]

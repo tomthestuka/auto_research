@@ -23,6 +23,7 @@ import contextlib
 import hashlib
 from collections.abc import Iterable, Mapping
 from typing import Any
+from tests.doubles import StoreRecordsStandIn
 
 #: The record a fixture data tool reads: one pinned object version in the store ``db``.
 RECORD: dict[str, str] = {"store": "db", "bucket": "demo", "key": "rows/s1/product.csv", "version_id": "v1"}
@@ -52,61 +53,6 @@ def store_read(record: Mapping[str, str] = RECORD) -> Any:
     obj = store_object(record)
     return InputFile(object=obj, sha256=obj.sha256, basis="object")
 
-
-class StoreRecordsStandIn:
-    """A unit's view of the stores' records (``store.records.StoreRecords``), its servers stood in:
-    ``held`` the object versions the store holds (a version outside it is refused as production's
-    ``version_problem`` refuses it); the bracket records as read :attr:`read` when a backend set it
-    (what its tool GET, as an access log shows it), else each pinned record argument (``given``, a
-    store with no read record), and :attr:`wrote` (set by a backend that writes) as written; both are
-    cleared after each call. ``brackets`` keeps what each bracket was handed."""
-
-    stores: dict = {}
-
-    def __init__(self, held: Iterable[Mapping[str, str]] = (RECORD,)) -> None:
-        self.held = [dict(record) for record in held]
-        self.wrote: list[dict] = []
-        self.read: list[dict] | None = None
-        self.brackets: list[tuple[tuple[str, ...], list[dict]]] = []
-
-    def _holds(self, record: Mapping[str, str]) -> dict | None:
-        return next((r for r in self.held if all(r[k] == record.get(k) for k in ("store", "bucket", "key"))
-                     and (record.get("version_id") in (None, r["version_id"]))), None)
-
-    def current_version(self, store: str, bucket: str, key: str) -> str:
-        """The version a record without one is pinned to; ``NoSuchRecord`` for an object the store does
-        not hold, as production's view raises it."""
-        from auto_research.provenance.inputs import NoSuchRecord
-
-        found = self._holds({"store": store, "bucket": bucket, "key": key})
-        if found is None:
-            raise NoSuchRecord(f"{store} {bucket}/{key}")
-        return found["version_id"]
-
-    def version_problem(self, argument: str, record: Mapping[str, str]) -> str | None:
-        if self._holds(record) is None:
-            return (f"argument {argument}: store {record.get('store')!r} holds no version "
-                    f"{record.get('version_id')!r} of {record.get('bucket')}/{record.get('key')}")
-        return None
-
-    def bracket(self, declared: Iterable[str], given: Iterable[Mapping[str, str]]):
-        from auto_research.store.records import CallIO
-
-        self.brackets.append((tuple(declared), [dict(g) for g in given]))
-        handed = self.brackets[-1][1]
-
-        @contextlib.asynccontextmanager
-        async def window():
-            io = CallIO()
-            yield io
-            io.reads.extend(store_read(record) for record in (handed if self.read is None else self.read))
-            io.writes = [store_object(w, delete=bool(w.get("delete"))) for w in self.wrote]
-            self.wrote, self.read = [], None
-
-        return window()
-
-    def stamp_flags(self, *args: Any, **kwargs: Any) -> list[str]:
-        return []
 
 
 def stand_in_every_unit(patch: Any, stand_in: "StoreRecordsStandIn") -> None:

@@ -44,6 +44,7 @@ from typing import Any
 import pytest
 
 from tests.dev_logs import dev_log_path
+from tests.doubles import BackendEventLedger as _Ledger
 
 pytestmark = pytest.mark.live
 
@@ -95,18 +96,6 @@ def _world(index: int) -> Path:
     _mini_toolkit(root)
     return root
 
-
-class _Ledger:
-    """Collects the events the backend records, so a refusal is read rather than inferred."""
-
-    def __init__(self) -> None:
-        self.events: list[tuple[str, dict]] = []
-
-    async def record(self, actor: str, event: str, **kwargs: Any) -> None:
-        self.events.append((event, kwargs.get("data") or {}))
-
-    def named(self, needle: str) -> list[dict]:
-        return [data for event, data in self.events if needle in event]
 
 
 async def _one_session(index: int) -> dict[str, Any]:
