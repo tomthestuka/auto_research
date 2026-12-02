@@ -361,8 +361,7 @@ class ModelResponse(BaseModel):
     Anthropic turn holds seven server calls in interleaved groups. **Never match by tool name** —
     our own *client* tools are named `web_search` and `web_fetch`, colliding with Anthropic's
     server tools of the same names. **Never key on OpenAI's `call_id`** — hosted mode sets it
-    `null` on both items and `_as_input_item` drops `None` values, so id-pairing would read `True`
-    on every real discovery turn.
+    `null` on both items, so id-pairing would read `True` on every real discovery turn.
 
     **Fail closed**: an unidentifiable server call reads `True`. A wrong hold costs one iteration;
     the wrong answer the other way cost a run ($42.11, 4 committed tools, 2026-09-10).

@@ -541,8 +541,7 @@ turns on one distinction:
   `to_dict(mode="json")`: API names, only the fields the response set, at every depth; no
   `async_`, no SDK-filled nulls; openai-python #3008, `tmp_probe_m1.md`), then kept to the keys the
   input type declares (drops output-only `created_by`); a null the API sent goes back as sent,
-  except a hosted tool search's null `call_id`, which goes back absent, the form replayed live 27
-  times (main's ruling F3, 2026-12-02; the post-merge live replay decides whether it is needed).
+  a hosted tool search's null `call_id` included (accepted live, 2026-12-02).
 - `providers._streaming` — the shared streaming mechanics. `StreamErrorEvent(message, *,
   status_code, type=None, code=None)`: a vendor's error event (or failed terminal event) inside a
   stream that opened with 200, `status_code` the status its type stands for in that vendor's
@@ -760,3 +759,5 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   output counted so far, a call cancelled from outside books nothing, failed attempts count in `llm_calls`. Main's
   rulings (round 3): a backstop cut named as its limit and counted (never refunded, never a passing fault);
   `retry.retry_after_s` honoured as the cooldown, capped; a hosted tool search's null `call_id` replayed absent.
+- 2026-12-02 — Row R1 (ruling: the strip kept until a live replay shows it unneeded): `_as_input_item` replays a hosted
+  search's null `call_id` as sent, accepted live (gpt-5.6-terra, `logs/dev/c2-probe-20261202/null_call_id/`).
