@@ -1130,3 +1130,4 @@ Rulings in force (detail in the body where it states current behaviour):
 - 2026-12-02 — Review C1-3: the provenance's fold line names the frontier (the folded calls the shown ones
   took, a product by its call); a call naming only an `$args` reference is no origin. `LinkSummary` and
   `seat_links` are the open link's and the facts' only.
+- 2026-12-02 — Residual (deferred by the user): `view_receipt`'s provenance lists every origin after its fold line, unbounded (200 origin inputs gave 403 lines).

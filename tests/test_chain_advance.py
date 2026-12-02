@@ -670,7 +670,7 @@ def test_a_link_whose_program_does_not_start_closes_as_start_failed_and_the_chai
     rows = [json.loads(line) for line in monitor.jsonl_path.read_text().splitlines()]
     (record,) = [r for r in rows if r["event"] == "analyst.tool.link_record" and r["data"]["tool"] == "tool_1"]
     assert record["data"]["cause"] == "start_failed" and record["data"]["submissions_used"] == 0
-    assert record["data"]["summary"].startswith(fact)
+    assert record["data"]["fact"].startswith(fact)
     assert [r["data"]["cause"] for r in rows if r["event"] == "coder.start_failed"] == ["start_failed"]
     # Its credit is given back once (ruling 2026-11-28, row K5): three links opened, two spent one.
     assert outcome.author_budget == 1, "three links opened, two spent a credit"
