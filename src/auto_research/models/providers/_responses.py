@@ -231,6 +231,10 @@ def _as_input_item(item: Any) -> dict[str, Any]:
     allowed = _input_fields(str(raw.get("type") or ""))
     if allowed:
         raw = {key: value for key, value in raw.items() if key in allowed}
+    if raw.get("type") in _DISCOVERY_ITEM_TYPES and raw.get("call_id", "") is None:
+        # A hosted search's null `call_id` goes back absent, the form replayed live 27 times;
+        # whether the API takes the null itself is untried (main's ruling F3, 2026-12-02).
+        del raw["call_id"]
     return raw
 
 

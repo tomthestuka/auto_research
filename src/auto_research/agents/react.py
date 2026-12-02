@@ -2824,6 +2824,7 @@ def _colead_failure(
     measurements).
     """
     from auto_research.agents.roles import ModelCallFailed, VerdictUnfiled
+    from auto_research.models.providers._streaming import AttemptTimeout
     from auto_research.models.retry import is_transient_provider_error
 
     if chain is None or not isinstance(exc, ModelCallFailed) or exc.account_wide:
@@ -2833,8 +2834,11 @@ def _colead_failure(
     if unfiled:
         what, passing = f"ended without a verdict: {exc.reason}", exc.stop == "transient"
     else:
+        # A call past its backstop is likely to recur: counted, never refunded (user ruling
+        # 2026-12-02); it falls to the counted text below, which names its limit.
         what, passing = (f"did not run: its vendor did not answer ({cause})",
-                         is_transient_provider_error(exc.cause, exc.provider))
+                         is_transient_provider_error(exc.cause, exc.provider)
+                         and not isinstance(exc.cause, AttemptTimeout))
     refunded = int(getattr(session, "colead_refunds", 0) or 0)
     if passing and refunded >= COLEAD_REFUNDS:
         return ToolOutcome(

@@ -25,9 +25,13 @@ providers by editing YAML alone
   the client's timeout on every phase: no byte for that long raises the SDK's timeout) and a
   **backstop** (`model_attempt_timeout_s`, 900 s, on the whole attempt). Both are transient for
   `retry.py`, as is a stream that closes before its terminal event, but an attempt cut by the
-  backstop is retried at most once (`retry._BACKSTOP_RETRIES`; user ruling 2026-12-02). Both
+  backstop is retried at most once (`retry._BACKSTOP_RETRIES`; user ruling 2026-12-02), and a
+  reader names it as its limit, "the call ran past its 15-minute limit", likely to recur
+  (`units.spawn.failure_reading`; the co-lead's failure is counted, never refunded). Both
   clients keep the SDK's own retries off (`max_retries=0`, Anthropic's since 2026-12-02), so the
-  outer `retry.py` policy is the only owner of retries and records their cooldowns. An attempt that
+  outer `retry.py` policy is the only owner of retries and records their cooldowns, honouring a
+  vendor's `retry-after` (`retry.retry_after_s`: `retry-after-ms`, else `retry-after` seconds or
+  HTTP date), capped at `provider_retry_max_cooldown_s`, else its own backoff. An attempt that
   fails after its stream started (silence, backstop, an error event) carries the usage the stream
   reported as `billed_usage` (`_streaming.bill_partial`), booked by `traced_model_call` as a
   `cost.call` marked `failed_attempt`. Each SDK client is closed when its call ends (`async with`).
@@ -536,7 +540,9 @@ turns on one distinction:
   the input item that replays it: serialised as the wire carried it (the SDK object's
   `to_dict(mode="json")`: API names, only the fields the response set, at every depth; no
   `async_`, no SDK-filled nulls; openai-python #3008, `tmp_probe_m1.md`), then kept to the keys the
-  input type declares (drops output-only `created_by`); a null the API sent goes back as sent.
+  input type declares (drops output-only `created_by`); a null the API sent goes back as sent,
+  except a hosted tool search's null `call_id`, which goes back absent, the form replayed live 27
+  times (main's ruling F3, 2026-12-02; the post-merge live replay decides whether it is needed).
 - `providers._streaming` — the shared streaming mechanics. `StreamErrorEvent(message, *,
   status_code, type=None, code=None)`: a vendor's error event (or failed terminal event) inside a
   stream that opened with 200, `status_code` the status its type stands for in that vendor's
@@ -770,3 +776,4 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   fails mid-stream books nothing (usage arrives on the terminal event only); an Anthropic attempt
   cut mid-stream books the output counted so far (often 1, the `message_start` count); a call
   cancelled from outside books nothing; failed attempts count in `llm_calls`.
+- 2026-12-02 — Row M1 round 3 (main's rulings): a backstop cut named as its limit and counted (never refunded, never a passing fault); `retry.retry_after_s` honoured as the cooldown, capped; a hosted tool search's null `call_id` replayed absent.

@@ -45,7 +45,9 @@ class StreamInterrupted(ConnectionError):
 
 
 class AttemptTimeout(TimeoutError):
-    """One streamed attempt ran past ``model_attempt_timeout_s`` (transient)."""
+    """One streamed attempt ran past ``model_attempt_timeout_s``: transient for the retry policy,
+    which retries it once, but likely to recur, so a reader names it as its limit ("the call ran
+    past its 15-minute limit") and never as a passing fault (user ruling 2026-12-02)."""
 
 
 def timeouts() -> tuple[float, float]:
@@ -76,6 +78,12 @@ async def within_attempt(attempt_s: float, run: Callable[[], Awaitable[_T]]) -> 
     except TimeoutError as exc:
         if not deadline.expired():
             raise
-        raise AttemptTimeout(
-            f"one model call attempt ran past {attempt_s:.0f} s (model_attempt_timeout_s)"
-        ) from exc
+        raise AttemptTimeout(f"the call ran past its {_span(attempt_s)} limit "
+                             "(model_attempt_timeout_s)") from exc
+
+
+def _span(seconds: float) -> str:
+    """``900`` as "15-minute", ``90`` as "90-second"."""
+    if seconds >= 60 and seconds % 60 == 0:
+        return f"{int(seconds // 60)}-minute"
+    return f"{seconds:g}-second"

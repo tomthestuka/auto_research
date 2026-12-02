@@ -331,6 +331,42 @@ def is_transient_provider_error(exc: BaseException, provider: str = "") -> bool:
     return isinstance(exc, (anthropic.APIConnectionError, openai.APIConnectionError))
 
 
+def retry_after_s(exc: BaseException) -> float | None:
+    """The wait a vendor asked for on this error's HTTP response, in seconds, or ``None``.
+
+    Read as the vendor SDKs read it (the SDKs' own retries are off, so this policy honours it in
+    their place, user ruling 2026-12-02): ``retry-after-ms`` (milliseconds), else ``retry-after``
+    as seconds or an HTTP date ("Retry-After: <http-date> | <delay-seconds>", RFC 9110 §10.2.3);
+    Anthropic: "If the response has a `retry-after` header, the SDK waits as long as the header
+    says" (platform.claude.com/docs/en/api/errors, "Retries"). A negative or unreadable value is
+    ``None``.
+    """
+    headers = getattr(getattr(exc, "response", None), "headers", None)
+    if headers is None:
+        return None
+    try:
+        millis = headers.get("retry-after-ms")
+        if millis is not None:
+            value = float(millis) / 1000.0
+            return value if value >= 0 else None
+        text = headers.get("retry-after")
+    except Exception:  # noqa: BLE001 — a header we cannot read is no request to wait
+        return None
+    if text is None:
+        return None
+    try:
+        value = float(text)
+    except (TypeError, ValueError):
+        from datetime import datetime, timezone
+        from email.utils import parsedate_to_datetime
+
+        try:
+            value = (parsedate_to_datetime(str(text)) - datetime.now(timezone.utc)).total_seconds()
+        except (TypeError, ValueError):
+            return None
+    return value if value >= 0 else None
+
+
 async def call_with_transient_retry(
     provider_call: Callable[[], Awaitable[Any]],
     *,
@@ -343,9 +379,10 @@ async def call_with_transient_retry(
 ) -> Any:
     """Await ``provider_call()``, waiting out transient provider failures.
 
-    Retries up to ``policy.max_retries`` times, cooling down before each retry
-    (``base_cooldown_s`` doubling per attempt, capped at ``max_cooldown_s``, jittered
-    to 50–100% of that value). A non-transient error, or exhaustion of the retry
+    Retries up to ``policy.max_retries`` times, cooling down before each retry: the wait the
+    vendor asked for (``retry_after_s``) when it named one, capped at ``max_cooldown_s``; else
+    ``base_cooldown_s`` doubling per attempt, capped at ``max_cooldown_s``, jittered to 50–100% of
+    that value. An attempt cut by its backstop is retried at most once. A non-transient error, or exhaustion of the retry
     budget, re-raises the original exception unchanged. ``describe`` labels the log
     line (e.g. ``role/member``); ``policy`` and ``sleep`` are injectable for tests.
 
@@ -403,9 +440,12 @@ async def call_with_transient_retry(
                 raise
             if attempt >= active.max_retries or not is_transient_provider_error(exc, provider):
                 raise
-            cooldown = min(
-                active.max_cooldown_s, active.base_cooldown_s * (2.0**attempt)
-            ) * random.uniform(0.5, 1.0)
+            asked = retry_after_s(exc)
+            cooldown = (
+                min(active.max_cooldown_s, asked) if asked is not None
+                else min(active.max_cooldown_s, active.base_cooldown_s * (2.0**attempt))
+                * random.uniform(0.5, 1.0)
+            )
             attempt += 1
             heard = transient_errors.get()
             if heard is not None:

@@ -165,7 +165,8 @@ uninstalled configuration rather than silently falling back here.
   limit is a backstop on the whole attempt (15 min, user ruling 2026-12-02). Both end the attempt
   with a transient error; `provider_retry_*` decides what follows, except that an attempt cut by the
   backstop is retried at most once (a call that ran 15 minutes is unlikely to finish next time, and
-  eight retries would hold it for hours). They replace the Responses client's 300 s per-read
+  eight retries would hold it for hours) and read as its limit, likely to recur. A vendor's
+  `retry-after` is honoured as the cooldown, capped at `provider_retry_max_cooldown_s`. They replace the Responses client's 300 s per-read
   timeout.
 - `orchestration.yaml.runtime_dir` — writable runtime data directory outside both repos.
   Holds SQLite, run workspaces, figures/artifacts, report outputs, logs, and cost ledgers.

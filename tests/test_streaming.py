@@ -531,3 +531,72 @@ out = {"loads": len(loads), "mode": os.environ.get("LITELLM_MODE")}
     (result,) = run_blocks([block], cwd=tmp_path)
     assert result == {"loads": 0, "mode": "PRODUCTION"}
 
+
+# ── round 3 (main's rulings D1, D3, F3) ─────────────────────────────────────────────────────
+
+
+def test_a_child_past_its_backstop_is_read_as_its_limit_never_a_passing_fault():
+    from auto_research.harness.loop import UnitTurnFailed
+    from auto_research.models.providers._streaming import within_attempt
+    from auto_research.units.spawn import failure_reading
+
+    async def slow():
+        await asyncio.sleep(5)
+
+    with pytest.raises(AttemptTimeout) as cut:
+        asyncio.run(within_attempt(0.05, slow))
+    reading = failure_reading(UnitTurnFailed("x", agent="a", action="analyze", cause=cut.value,
+                                             provider="anthropic"))
+    assert "ran past its 0.05-second limit" in reading and "likely to run as long again" in reading
+    assert "network" not in reading and "may clear" not in reading
+    assert "15-minute" in str(AttemptTimeout("the call ran past its 15-minute limit"))
+    from auto_research.models.providers._streaming import _span
+
+    assert _span(900) == "15-minute"
+
+
+class _Asked(Exception):
+    """A vendor error whose HTTP response names a wait."""
+
+    def __init__(self, headers: dict[str, str]) -> None:
+        super().__init__("429")
+        self.status_code = 429
+        self.response = httpx2.Response(429, headers=headers)
+
+
+@pytest.mark.parametrize("headers,expected", [
+    ({"retry-after": "7"}, 7.0),
+    ({"retry-after-ms": "2500"}, 2.5),
+    ({"retry-after": "9999"}, 30.0),
+], ids=["seconds", "milliseconds", "capped"])
+def test_a_vendors_retry_after_is_the_cooldown(headers, expected):
+    """The SDKs' own retries are off, so the policy honours a vendor's `retry-after` in their
+    place, capped at the configured ceiling."""
+    from auto_research.env import ProviderRetryPolicy
+    from auto_research.models.retry import call_with_transient_retry
+
+    waits: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+
+    made = 0
+
+    async def attempt():
+        nonlocal made
+        made += 1
+        if made == 1:
+            raise _Asked(headers)
+        return "ok"
+
+    policy = ProviderRetryPolicy(max_retries=3, base_cooldown_s=1.0, max_cooldown_s=30.0)
+    assert asyncio.run(call_with_transient_retry(attempt, describe="t", policy=policy,
+                                                 sleep=sleep)) == "ok"
+    assert waits == [expected]
+
+
+def test_without_a_retry_after_the_configured_cooldown_applies():
+    from auto_research.models.retry import retry_after_s
+
+    assert retry_after_s(_Asked({})) is None and retry_after_s(ValueError("x")) is None
+    assert retry_after_s(_Asked({"retry-after": "soon"})) is None
