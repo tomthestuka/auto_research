@@ -67,9 +67,10 @@ research question ─► REVIEWER (the root: scope · plan · brief its children
   call into our tools passes the same checks, and the agent's process runs inside a `bwrap` jail
   that limits the files, processes and network it can reach.
 - **Context.** Long runs are compacted by one mechanism for every model and runtime: the
-  conversation becomes one record that keeps the first task and your words verbatim, the thread
-  with the team, each coding attempt's facts, the agent's own account of where the work stands, and
-  a stub of every tool call naming its receipt.
+  conversation becomes one bounded record that keeps the first task and your words verbatim, the
+  recent thread with the team, each finished coding attempt as one line of facts, the agent's own
+  account of where the work stands, and an index of its tool calls, each naming the receipt that
+  opens it. `view_receipt` shows a result's arguments and its full provenance.
 
 ### The coding pipeline
 
@@ -328,7 +329,8 @@ cited value is checked to exist, not that it is the quantity the sentence claims
 ## Models and providers
 
 `config/models.yaml` maps each role to its models; a role runs its first model unless you name
-another. Providers: OpenAI, Anthropic, Google, DeepSeek, Z.AI and Alibaba. The launch checks every
+another. Providers: OpenAI, Anthropic, Google, DeepSeek, Z.AI and Alibaba (Google is not currently
+tested live). Calls stream, except Google's. The launch checks every
 model's key and sends each chat model one tiny image and one tiny PDF (the only paid launch check).
 
 Defaults: reviewer Claude Fable 5 (+ GPT-5.6 Sol); analysts Claude Sonnet 5 (+ GPT-5.6 Terra, Claude

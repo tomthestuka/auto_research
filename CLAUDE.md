@@ -139,6 +139,15 @@ in one or two sentences what you will change and which `DOCS.md` files you will 
   `auto_research`, `tests`, `benchmarks` and toolkit packages, and never changes `sys.path` (quick guard
   `tests/test_suite_imports.py`; code that imports a module a test wrote runs in a fresh interpreter,
   `tests/fresh_interpreter.py`); dev tools live in `scripts/` (`scripts/DOCS.md`), untested by the suite.
+- **Test doubles and isolation** (rulings 2026-12-01): a double another test file imports, or a live cell uses, lives
+  in `tests/doubles.py`, naming the class it stands in for (`stands_in_for`) and the methods it adds (`test_api`);
+  `tests/test_doubles.py` keeps the list closed (shared non-doubles on `HELPERS`, a live cell's data classes on
+  `LIVE_CLASSES`) and checks each double's methods against the real class and every fake tool's manifest through
+  production's checks; a double whose real class runs here and whose state the code under test reads back has a
+  contract test against both (`tests/test_doubles_contract.py`); a live cell fakes only what lies outside the code
+  under test (the coder's SDK client: `tests.doubles.fake_coder`). A test's record has one writer per name
+  (`tests/record.py`); process state changes only through `monkeypatch` (`tests/conftest.py` fails a test that
+  leaves `os.environ` or a per-run table changed); nothing loads `.env` at import.
 - **Every test is classified and each tier runs at its point** (ruling 2026-11-21, [§10](#10-tech-stack--conventions)):
   quick (unmarked), full (`slow`) or live (`live`) when it lands; quick while building, the full suite plus
   `tests/invariants` when a module is complete (before its review and report), live cells at a step's end.
@@ -252,7 +261,9 @@ with any provider (no routing framework).
 - **Defaults today** (config): reviewer `claude-fable-5` (+ `gpt-5.6-sol`); `analyst` members `claude-sonnet-5` (a
   spawned analyst's default), `gpt-5.6-terra`, `claude-opus-5` (the configured coordinator, `analyst/claude_opus_5`);
   `librarian_io` `claude-sonnet-5`, coder `deepseek-flash` under `openai-codex`, co-lead
-  `gpt-5.6-sol`, status monitor `gpt-5.6-luna`, overseer `claude-opus-5` (opt-in; no vendor decorrelation: the key is
+  `gpt-5.6-sol`, status monitor `gpt-5.6-luna` (no output cap: Anthropic's required `max_tokens` is the adapter's constant
+  `anthropic.MAX_TOKENS` = 21000, never a member parameter; a member naming `stream`, `max_tokens` or
+  `max_output_tokens` is refused at load), overseer `claude-opus-5` (opt-in; no vendor decorrelation: the key is
   context isolation, user 2026-11-30); embeddings deferred (§12).
 - **Phase 3:** a unit's model is its definition's `model` role; a new definition adds a role entry. The decorrelation
   rule is checked for every unit granted the pipeline (§9.7).
@@ -372,7 +383,9 @@ Built 2026-09-24 (`schemas/artifacts.py`, `auto_research.provenance`; normalisat
 
 After Phase 3 steps 5, 6 and 6a and rows RC and VB; the module `DOCS.md` holds each interface. Phase 3 extracts this system; it does not rebuild it.
 
-**Foundation.** `schemas`; `models` over six vendors (key failover, transient retry, the sanitiser, volume limits quoted
+**Foundation.** `schemas`; `models` over six vendors (every call streamed but Google's: silence limit `model_silence_timeout_s` 120 s, attempt
+backstop `model_attempt_timeout_s` 900 s retried at most once, a vendor's `retry-after` honoured, the SDKs' own retries
+off, each client closed after its call, a failed attempt's usage booked; key failover, transient retry, the sanitiser, volume limits quoted
 from vendor docs, provider tool search `defer_loading`, Anthropic context editing off, `schema_limits`: Anthropic's
 documented strict-schema limits, checked over every structured output by the quick test `tests/test_schema_limits.py`); `observability` (LangSmith, cost
 on every ledger line, prices fetched at launch from models.dev then litellm's live map and recorded as `cost.prices`,
@@ -1171,7 +1184,9 @@ User rulings 2026-11-19/20; built step 1 (B5b/B5c, `harness/context.py`; record 
   Expensive production pieces are shared only where no test mutates what another reads; a test never gets faster by
   dropping an assertion or using a stand-in. Tests switch LangSmith tracing off (a live test wanting traces turns it on
   itself); a test needing a provisioned machine (analysis software, `bwrap`, versitygw and Postgres) skips when it is
-  absent; keep plugins such as pytest-randomly out of the orchestration environment (they leak into fixture gate runs).
+  absent; keep plugins such as pytest-randomly out of the orchestration environment (the CI pipeline's nested pytest loads no
+  plugin by entry point, `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`). A deterministic test reads no `.env` (litellm's import-time
+  load is off: `LITELLM_MODE=PRODUCTION`); a live test reads the checkout's through `monkeypatch`.
   The oracle's two legs: our own loop, and a scripted agent runtime (`tests/runtimes.py`) driven by the production
   session driver through the door. `--seats` (or `AUTO_RESEARCH_SEATS`, e.g.
   `'analyst=anthropic:claude-sonnet-5|dashscope:qwen3.7-plus'`) puts any model in any seat for a session without
@@ -1475,7 +1490,13 @@ a brief field added later is weighed against this budget first, and no `minItems
 Anthropic's undocumented grammar-size limit, Google's unpublished complexity budget and OpenAI's per-schema limits (two
 orders of magnitude under) are unchecked; SDK runtimes send no strict flag over MCP.
 
-**Providers:** Gemini parts captured twice, `thought_signature` [I8] unverified, `epoch` object refused (Google seats no
+**Providers:** Gemini is out of the live grid since 2026-12-01 (`tests/test_provider_matrix.py` `DROPPED_FROM_LIVE_GRID`;
+the adapter is stale and left as is; bringing it back: `tmp_research_gemini.md`). Streaming (row M1): Google's adapter
+does not stream; a Responses attempt that fails mid-stream books nothing (usage comes only on its terminal event); a
+hosted OpenAI tool-search pair replays with a null `call_id` stripped until a live replay shows it unneeded; parked
+`author_bench`/`gate_bench` configs still set `max_tokens` and are refused at their next run. Test isolation: the
+sentinel cannot attribute a change made outside a test's window; the helper/callback guard sees literal keys only.
+Gemini parts captured twice, `thought_signature` [I8] unverified, `epoch` object refused (Google seats no
 role that receives toolkit tools); OpenAI `phase` not replayed ("we don't change openai"); context editing
 Anthropic-only and off (B12); tool-search activation lives in the history (Anthropic hides deferred tools, BM25 expands
 ≤ 5 schemas); key failover is per-org, keeps an in-flight coder's key, never rotates 401, retires keys per process,
