@@ -28,6 +28,7 @@ import json
 import queue
 import time
 import threading
+from dataclasses import dataclass, field
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from pathlib import Path
 from types import SimpleNamespace
@@ -66,7 +67,13 @@ def manifest_problems(tool: str, entry: Mapping[str, Any]) -> list[str]:
 #: Classes here that are no double: the state a double reads (a scripted program), named with why.
 SCRIPTS = {
     "CoderProgram": "the vendor program a scripted Claude or Codex client answers from",
+    "Stop": "a DoorScriptRuntime script item: a request with no call, then the runtime's stop",
+    "Fail": "a DoorScriptRuntime script item: a request that fails",
+    "Calls": "a DoorScriptRuntime script item: a request with these calls",
 }
+
+#: A model's final answer long enough to read as one (``DoorScriptRuntime``'s ``Stop``).
+LONG_ANSWER = "I have looked at everything and I am confident in the result I found."
 
 
 
@@ -764,7 +771,7 @@ class EventRecorder:
     def __init__(self) -> None:
         self.events: list[tuple[str, dict]] = []
 
-    async def record(self, _team, event, *, level, summary, actor="", data=None):  # noqa: ARG002
+    async def record(self, team, event, *, level, summary, actor="", data=None):  # noqa: ARG002
         self.events.append((event, data or {}))
 
 
@@ -849,14 +856,14 @@ class FakeRegistry:
         if problems and not refused:
             raise ValueError("a fake tool production would refuse: " + "; ".join(problems))
 
-    def root_of(self, k): return self._root
+    def root_of(self, tool_name): return self._root
 
-    def is_known(self, k): return k in self._known
-    def is_mcp(self, k): return k in self._mcp
-    def spec(self, k): return {"module": "mod", "fn": "fn", "description": "d", "args_schema": self._schema,
+    def is_known(self, tool_name): return tool_name in self._known
+    def is_mcp(self, kind): return kind in self._mcp
+    def spec(self, tool_name): return {"module": "mod", "fn": "fn", "description": "d", "args_schema": self._schema,
                                "returns": self._returns}
     def tool_catalogue(self): return "(catalogue)"
-    def kind_for_function(self, name): return name
+    def kind_for_function(self, function_name): return function_name
     def tool_definitions(self):
         # As the real registry declares them: a toolkit tool its schema's arguments plus `env`;
         # the builtin shell `bash_exec(command, cwd, timeout_s)`.
@@ -936,8 +943,8 @@ class DoneConnector:
 
         return HumanResponse(query_id=query.id, answer="done")
 
-    def attach_commands(self, context) -> None:
-        self.context = context
+    def attach_commands(self, ctx) -> None:
+        self.context = ctx
 
 
 class CommandsConnector:
@@ -952,8 +959,8 @@ class CommandsConnector:
     async def __call__(self, query):
         raise AssertionError("never asked")
 
-    def attach_commands(self, context) -> None:
-        self.context = context
+    def attach_commands(self, ctx) -> None:
+        self.context = ctx
 
 
 # ── from tests/test_unit_runtime_claude.py ──
@@ -1238,10 +1245,22 @@ class FakeToolBackend:
     }}
 
     def __init__(self, *, route_error: str | None = None, fence: bool = False, writes: tuple = (),
-                 untested: bool = False, returns: Any = None, manifest: dict | None = None) -> None:
+                 untested: bool = False, returns: Any = None, manifest: dict | None = None,
+                 refused: bool = False) -> None:
         self.calls: list = []
         self.route_error, self.fence, self.writes, self.untested = route_error, fence, writes, untested
         self.returns, self.manifest = returns, manifest or self.MANIFEST
+        from auto_research.provenance.inputs import spec_problems
+
+        # Its manifest as launch would read it (arguments, stores, roles): a fake tool production would
+        # refuse is refused here. ``returns=None`` (a receipt read by value, minted before row VB) is the
+        # one shape launch refuses that these tests keep on purpose.
+        # ``refused=True``: a manifest production refuses, on purpose (a test of that refusal).
+        problems = spec_problems("research_toolkit.pkg.tool", {
+            "args_schema": self.manifest, "returns": returns,
+            **({"writes": list(writes), "algorithm_version": "1"} if writes else {})})
+        if problems and not refused:
+            raise ValueError("a fake tool production would refuse: " + "; ".join(problems))
 
     def tool_entry(self, name):
         from auto_research.guard.inputs import ToolEntry
@@ -1340,9 +1359,11 @@ class CoderProgram:
     """The vendor program, scripted: a turn answers :data:`TEXT` once ``release`` is set, and
     reports its spend."""
 
-    def __init__(self, text: str = TEXT) -> None:
+    def __init__(self, text: str = TEXT, *, spend: bool = True) -> None:
         #: What each turn answers.
         self.text = text
+        #: Whether a turn reports spend (a contract test's metering); a live cell's fake books none.
+        self.spend = spend
         self.starts = 0
         self.stops = 0
         self.sent: list[str] = []
@@ -1402,7 +1423,7 @@ class ProgramClaudeClient:
         yield ResultMessage(subtype="error_during_execution" if failure else "success", duration_ms=1,
                             duration_api_ms=1, is_error=failure is not None, num_turns=1,
                             session_id=f"s{self.program.starts}", result=failure,
-                            total_cost_usd=0.25 * len(self.program.sent))
+                            total_cost_usd=0.25 * len(self.program.sent) if self.program.spend else 0.0)
 
     async def disconnect(self) -> None:
         self.program.stops += 1
@@ -1448,7 +1469,8 @@ class ProgramCodexClient:
                     item=SimpleNamespace(type="agentMessage", text=self.program.text))))
             notes.put(SimpleNamespace(method="thread/tokenUsage/updated", payload=SimpleNamespace(
                 token_usage=SimpleNamespace(last=SimpleNamespace(
-                    input_tokens=1000, cached_input_tokens=0, output_tokens=100)))))
+                    input_tokens=1000 if self.program.spend else 0, cached_input_tokens=0,
+                    output_tokens=100 if self.program.spend else 0)))))
             notes.put(SimpleNamespace(method="turn/completed", payload=SimpleNamespace(
                 turn=SimpleNamespace(status="failed" if failure else "completed", error=failure))))
 
@@ -1681,27 +1703,199 @@ class LocalWeb(LocalSource):
         return self.page
 
 
-#: What the fake coder of a live coordinator cell answers each turn (:func:`fake_coder`).
-IDLE_CODER_TEXT = ("This coder makes no edits in this cell: its program is a stand-in. Submit the link to "
-                   "close it; its submissions are used.")
+#: What the fake coder of a live coordinator cell answers each turn (:func:`fake_coder`): a fact, never a
+#: hint of what the coordinator should do (the cell measures what it does).
+IDLE_CODER_TEXT = "No change was made to the working tree."
 
 
 def fake_coder(monkeypatch: Any, text: str = IDLE_CODER_TEXT) -> CoderProgram:
     """The coding pipeline's author process faked at its vendor SDK client, for whichever runtime the
     run's coder member names (rulings 2026-12-01, F2 and F4): Claude's client
     (``merge_flow._default_sdk_client_factory``, the oracle's seam) and Codex's app-server client
-    (``openai_codex.client.CodexClient``). Each turn answers ``text`` and edits nothing, so production's
+    (``openai_codex.client.CodexClient``, for the coder's backend only). Each turn answers ``text``, edits
+    nothing and books no spend, so production's
     own session, submit and link close run around it (``tests/chain_stub.py``'s stub session, which held
     a commit from its start, retired). Returns the program, whose ``sent`` holds every brief."""
     import openai_codex.client
 
     from auto_research.sandbox import merge_flow
 
-    program = CoderProgram(text)
+    from auto_research.sandbox.coder.codex_sdk import CodexBackend
+
+    program = CoderProgram(text, spend=False)
     program.release.set()
+    real_codex = openai_codex.client.CodexClient
+
+    def codex_client(config: Any, approval_handler: Any) -> Any:
+        # The coder's app-server only (its approval handler is its backend's): a unit running on the
+        # openai-codex runtime builds the real client, as it would in a run.
+        if isinstance(getattr(approval_handler, "__self__", None), CodexBackend):
+            return ProgramCodexClient(program, config)
+        return real_codex(config=config, approval_handler=approval_handler)
+
     monkeypatch.setattr(merge_flow, "_default_sdk_client_factory",
                         lambda options: ProgramClaudeClient(program, options))
-    monkeypatch.setattr(openai_codex.client, "CodexClient",
-                        lambda config, approval_handler: ProgramCodexClient(program, config))
+    monkeypatch.setattr(openai_codex.client, "CodexClient", codex_client)
     return program
+
+
+
+
+# ── from tests/test_harness_driven.py ──
+
+@dataclass
+class Stop:
+    """A request with no tool call, then the runtime's stop."""
+
+    stop: str = "end_turn"
+    content: str = LONG_ANSWER
+    sample: bool = True
+
+
+@dataclass
+class Fail:
+    cause: BaseException
+    provider: str | None = None
+
+
+@dataclass
+class Calls:
+    """One request with these calls (``(name, arguments)``; a name the door does not serve is the
+    runtime's own tool); ``sample`` emits ``TextSampled`` for every pending steer before it."""
+
+    calls: list[tuple[str, dict]] = field(default_factory=list)
+    sample: bool = True
+    #: The door calls run together, as a runtime runs read-only tools in parallel.
+    parallel: bool = False
+
+
+class DoorScriptRuntime:
+    """An agent runtime over a script of requests: each request's door calls go to the door, its
+    own tools answer in place; one SDK turn per ``send``; ``interrupt`` stops it between steps."""
+
+    stands_in_for = "auto_research.harness.runtime.Runtime"
+    test_api = ()
+
+    name = "stub"
+
+    def __init__(self, script: list[Any], door: _Door, *, stop_hook: bool = False,
+                 keeps_unsampled: bool = False, eager: bool = False) -> None:
+        self.script, self.door = list(script), door
+        self.stop_hook, self.keeps_unsampled, self.eager = stop_hook, keeps_unsampled, eager
+        self.events: asyncio.Queue = asyncio.Queue()
+        self.sent: list[str] = []
+        self.steers: list[str] = []
+        self.requests = 0
+        self.interrupts = 0
+        self.on_stop = None
+        self._turn: asyncio.Task | None = None
+        self._stop = False
+        self._unsampled: list[str] = []
+
+    async def send(self, message: ModelMessage) -> None:
+        self.sent.append(message.content)
+        self._stop = False
+        self._turn = asyncio.ensure_future(self._run())
+
+    async def steer(self, text: str, *, figures=()) -> str | None:
+        if self._turn is None or self._turn.done():
+            return None
+        self.steers.append(text)
+        token = f"s{len(self.steers)}"
+        self._unsampled.append(token)
+        return token
+
+    async def interrupt(self) -> None:
+        if self._turn is None or self._turn.done():
+            return  # no turn running: nothing happens, nothing is emitted
+        self.interrupts += 1
+        self._stop = True
+
+    async def next_event(self):
+        return await self.events.get()
+
+    async def _settle(self) -> None:
+        # An SDK's request and a tool's run take time: the driver reads each event (and wakes on a
+        # poke) before the runtime takes its next step, as it does against a real model. An eager
+        # runtime takes its next step at once (the Claude CLI starts the next request as soon as a
+        # result is back).
+        for _ in range(0 if self.eager else 50):
+            await asyncio.sleep(0)
+
+    async def _run(self) -> None:
+        while True:
+            await self._settle()
+            if self._stop:
+                self.events.put_nowait(Stopped(stop="end_turn", interrupted=True))
+                return
+            if not self.script:  # the test's script ran out: the turn fails loudly, never hangs
+                if self.eager:  # an eager runtime past its acceptance simply stops
+                    self.events.put_nowait(Stopped(stop="end_turn"))
+                else:
+                    self.events.put_nowait(Failed(AssertionError("the runtime's script ran out")))
+                return
+            item = self.script.pop(0)
+            if isinstance(item, Fail):
+                self.events.put_nowait(Failed(item.cause, item.provider))
+                return
+            sample = item.sample
+            if sample:
+                for token in self._unsampled:
+                    self.events.put_nowait(TextSampled(token))
+                self._unsampled = []
+            self.requests += 1
+            if isinstance(item, Stop):
+                self.events.put_nowait(Request(ModelResponse(stop=item.stop, content=item.content)))
+                await self._settle()
+                if self.stop_hook and self.on_stop is not None:
+                    reason = await self.on_stop(item.stop, item.content)
+                    if reason is not None:
+                        continue
+                self.events.put_nowait(Stopped(stop=item.stop, content=item.content))
+                return
+            calls = [ToolCall(id=f"c{self.requests}_{i}", name=n, arguments=a)
+                     for i, (n, a) in enumerate(item.calls)]
+            self.events.put_nowait(Request(ModelResponse(stop="tool_use", tool_calls=calls)))
+            await self._settle()
+            served = set(self.door.tools.snapshot().names())
+            if item.parallel:
+                await asyncio.gather(*(self.door(c.name, dict(c.arguments), c.id) for c in calls))
+                continue
+            for call in calls:
+                if call.name in served:  # the door hands its result to the turn itself
+                    await self.door(call.name, dict(call.arguments), call.id)
+                else:
+                    self.events.put_nowait(ToolResult(call.id, call.name, f"{call.name} output", False))
+                await self._settle()
+
+
+# ── from tests/invariants/drivers.py ──
+
+class UnscriptedProvider:
+    """The provider network of a vendor no scripted model serves in this run: any call is the test's error."""
+
+    stands_in_for = "auto_research.models.providers.anthropic.AnthropicProvider"
+    test_api = ()
+
+    def __init__(self, vendor: str) -> None:
+        self.vendor = vendor
+
+    async def call(self, *args: Any, **kwargs: Any) -> ModelResponse:
+        raise _oracle().ScriptError(f"a model of vendor {self.vendor!r} was called, and no script serves it in this run")
+
+
+class ParsedProvider:
+    """A provider network answering every call with one structured answer (``parsed``), keeping what
+    each call was sent as ``(messages, config, schema)`` in :attr:`sent`."""
+
+    stands_in_for = "auto_research.models.providers.anthropic.AnthropicProvider"
+    test_api = ()
+
+    def __init__(self, parsed: Any) -> None:
+        self.parsed = parsed
+        self.sent: list[tuple[Any, Any, Any]] = []
+
+    async def call(self, messages: Any, config: Any, *, schema: Any = None, **kwargs: Any) -> ModelResponse:
+        self.sent.append((messages, config, schema))
+        return ModelResponse(parsed=self.parsed)
 

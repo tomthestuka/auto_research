@@ -30,7 +30,7 @@ from auto_research.models import ModelMessage, load_registry
 
 pytestmark = pytest.mark.live
 
-_WEB_ROLES = ["reviewer", "analyst_lead", "analyst_worker", "analyst_colead"]
+_WEB_ROLES = ["reviewer", "analyst", "analyst_colead"]  # one analyst role since step 6a
 
 _QUESTION = (
     "In IXPE X-ray polarimetry, the ixpeobssim tool `xpbin` supports event weighting. Search the "

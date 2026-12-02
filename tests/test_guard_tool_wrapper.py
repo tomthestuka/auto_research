@@ -684,7 +684,7 @@ def test_a_tool_whose_returns_cannot_be_recorded_never_runs(tmp_path):
     cwd = tmp_path / UNIT
     cwd.mkdir()
     store = _store(tmp_path)
-    backend = _Backend(returns={"/x": {"role": "echo", "of": "nope"}})
+    backend = _Backend(returns={"/x": {"role": "echo", "of": "nope"}}, refused=True)
     out = asyncio.run(guard_toolkit_call(backend, "make", {"out_dir": "x"}, Scope(store=store, source=UNIT, cwd=cwd)))
     assert out.is_error and "This tool cannot run" in out.text and "nope" in out.text and "tool_request" in out.text
     assert backend.calls == [] and store.receipts() == []

@@ -152,6 +152,7 @@ from tests.fixtures import store_records
 # The oracle's doubles live with every other double (row T1, 2026-12-01), named here as before.
 from tests.doubles import ScriptedCoderClient as _ScriptedCoderClient  # noqa: F401
 from tests.doubles import ScriptedHuman, ScriptedProvider  # noqa: F401
+from tests.doubles import UnscriptedProvider as _Unscripted
 
 #: The four seat kinds the freeze drives.
 ROLES = ("reviewer", "librarian", "worker", "lead")
@@ -458,15 +459,6 @@ class _Network:
                               "was called, and no script serves it in this run")
         return await target.call(messages, config, **kwargs)
 
-
-class _Unscripted:
-    """The provider network of a vendor no scripted model serves in this run: any call is the test's error."""
-
-    def __init__(self, vendor: str) -> None:
-        self.vendor = vendor
-
-    async def call(self, *args: Any, **kwargs: Any) -> ModelResponse:
-        raise ScriptError(f"a model of vendor {self.vendor!r} was called, and no script serves it in this run")
 
 
 # ── the person at the human channel ───────────────────────────────────────────────────────

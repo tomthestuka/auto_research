@@ -218,9 +218,10 @@ def _release_run_tables(keep: dict[str, frozenset[str]]) -> None:
 
 
 #: Variables a library sets once in the process on its first import, never put back (a first use inside a
-#: test is not that test's leak): set, they are not reported; changed or unset, they are.
+#: test is not that test's leak): set, or extended by a prefix ahead of the value it held (OpenCV prepends
+#: its library folder), they are not reported; any other change, or an unset, is.
 _SET_BY_LIBRARIES = {
-    "LD_LIBRARY_PATH": "torch's import (docling's local document parse)",
+    "LD_LIBRARY_PATH": "OpenCV's import (cv2, through docling's local document parse) prepends its lib64",
     "TORCHINDUCTOR_CACHE_DIR": "torch's inductor cache, on its first use",
 }
 
@@ -230,7 +231,8 @@ def _a_process_state_unchanged(request: pytest.FixtureRequest) -> Iterator[None]
     """A test leaves the process as it found it (ruled 2026-12-01, row T2; after CPython's
     ``saved_test_environment``): ``os.environ`` and the per-run binding tables (:data:`_RUN_TABLES`) are
     read before the test and again after every fixture it used was torn down (this fixture is set up
-    first: pytest sets up a scope's autouse fixtures in name order, hence the ``_a_`` prefix, so
+    first: pytest sets up one conftest's autouse fixtures of a scope in name order (``dir()``: an
+    upper-case name would sort ahead), hence the ``_a_`` prefix, so
     ``monkeypatch``'s undo has run). ``PYTEST_CURRENT_TEST`` is pytest's own. A difference is put back and fails the test at teardown,
     naming each variable and run: process state changes only through ``monkeypatch``, and a run releases
     what it bound, however it ended."""
@@ -241,7 +243,8 @@ def _a_process_state_unchanged(request: pytest.FixtureRequest) -> Iterator[None]
     now = dict(os.environ)
     for key in sorted((set(environ) | set(now)) - {"PYTEST_CURRENT_TEST"}):
         if environ.get(key) != now.get(key):
-            if key in _SET_BY_LIBRARIES and key not in environ:
+            if key in _SET_BY_LIBRARIES and key in now and (
+                    key not in environ or now[key].endswith(os.pathsep + environ[key])):
                 continue
             what = "set" if key not in environ else "unset" if key not in now else "changed"
             problems.append(f"os.environ[{key!r}] {what}")

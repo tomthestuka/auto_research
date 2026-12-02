@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+
 from tests.doubles import StoreRecordsStandIn, StubSession
 from tests.test_store_records import world  # noqa: F401 — fixture: a real store and a unit's records
 from tests.test_store_servers import _no_dotenv, make_store  # noqa: F401 — fixtures
@@ -81,4 +83,40 @@ def test_the_store_records_stand_in_answers_the_input_validator_as_the_real_reco
     stand_in = _records_answers(StoreRecordsStandIn(held=[held]), held, "k/s1/absent.txt")
     assert real == stand_in == {"pinned": version, "held_problem": None, "unheld_problem": True,
                                 "absent": "NoSuchRecord"}, (real, stand_in)
+
+
+# ── the live cells' fake coder (``fake_coder``) inside production's own session ─────────────
+
+
+@pytest.mark.parametrize("runtime", ["claude-agent-sdk", "openai-codex"])
+def test_fake_coder_takes_every_coder_turn_of_a_production_session_on_either_runtime(runtime, tmp_path,
+                                                                                    monkeypatch):
+    """A session built as production builds it (``build_authoring_session``, no client given) on a coder
+    member of either runtime connects, drives and closes with the fake answering each turn, editing
+    nothing: the live cells relying on it (A8 chain planning, the vendor cell) never reach a real coder,
+    and the session around it is production's."""
+    from auto_research.models.types import RoleModelConfig
+    from tests.doubles import IDLE_CODER_TEXT, fake_coder
+    from tests.test_merge_flow import _direct_session, _git, _toolkit_repo
+
+    member = {"claude-agent-sdk": RoleModelConfig(name="c", provider="anthropic", model="claude-sonnet-5",
+                                                  harness="claude-agent-sdk"),
+              "openai-codex": RoleModelConfig(name="c", provider="openai", model="gpt-5.6-terra",
+                                              harness="openai-codex")}[runtime]
+    monkeypatch.setenv("OPENAI_API_KEY", "not-a-real-key")
+    program = fake_coder(monkeypatch)
+    repo = _toolkit_repo(tmp_path)
+    _git(repo, "checkout", "-q", "-b", "ai")  # the authoring branch
+    session = _direct_session(tmp_path, repo, coder=member, sdk_client_factory=None)
+
+    async def turn() -> str:
+        await session.connect()
+        try:
+            return await session.drive("Build the tool the brief names.")
+        finally:
+            await session.aclose()
+
+    reply = asyncio.run(turn())
+    assert IDLE_CODER_TEXT in reply and len(program.sent) == 1 and "Build the tool" in program.sent[0]
+    assert not session.pending_changes() and session.last_commit_sha is None
 

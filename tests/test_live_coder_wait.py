@@ -636,13 +636,13 @@ def _lead_run(cell: str, on_parked, monkeypatch):
         sessions = live_team.open_sessions(team)
         if sessions:
             state["session"] = sessions[0]
-            observed.setdefault("worktree", str(sessions[0].worktree))  # the first link's tree
+            state["worktree"] = str(sessions[0].worktree)  # the link open now; recorded once, below
         if pending is None or not sessions or getattr(sessions[0], "drive_status", None) != "working":
             return
         if _seconds_after(_now(), pending[1]) >= PARKED_FOR_S:
             state["fired"] = True
             observed["parked_call_id"] = pending[0]
-            tree = observed.get("worktree")
+            tree = observed["worktree"] = state["worktree"]  # the link the action landed on
             # What the coder had written when the action landed (off the event loop, bounded).
             observed["dirty_at_fire"] = await asyncio.wait_for(asyncio.to_thread(_tree_status, tree), timeout=30)
             observed["fired_at"] = _now()
@@ -669,6 +669,8 @@ def _lead_run(cell: str, on_parked, monkeypatch):
         observed["cost_usd_total"] = live_team.cost_usd(monitor)
         observed["head_after"] = _git(toolkit.root, "rev-parse", "HEAD")
         observed["status_after"] = _git(toolkit.root, "status", "--porcelain")
+        if "worktree" not in observed and state.get("worktree"):  # the action never fired
+            observed["worktree"] = state["worktree"]
         observed["worktree_status_after"] = _tree_status(observed.get("worktree"))
         patch = getattr(state.get("session"), "reset_patch", None)
         observed["reset_patch"] = str(patch) if patch else None

@@ -214,7 +214,11 @@ def _coordinator_turn(cell: str, monkeypatch, *, probe=None, fake: bool) -> dict
     chain = live_team.chain_of(rows, live_team.COORDINATOR)
     refused = [r.get("text") for r in live_team.tool_results(rows, live_team.COORDINATOR, "author_chain")
                if r.get("is_error")]
+    events = [r.get("event") for r in rows]
     record.update(
+        coder_turns_ended=events.count("coder.turn_end"), start_failed=events.count("coder.start_failed"),
+        gate_results=[(r.get("data") or {}).get("passed") for r in rows if r.get("event") == "gate.result"],
+        reviews=events.count("review.result"),
         raised=repr(raised) if raised else None, requests=len(declared), declared=declared,
         links=[link for filed in chain["filed"] for link in filed.get("links") or []],
         refused_chains=refused, opened=chain["opened"],
@@ -234,6 +238,7 @@ def _assert_the_seat_held(record: dict) -> None:
     filed through an accepted ``turn_end`` that meets its own rules, and an accepted chain whose every
     link carries the lead-owned fields (the handler validated it into a ``ToolSpec``)."""
     declared = record["declared"]
+    assert record["requests"] >= 1, "no request of the coordinator was recorded: nothing below would be measured"
     # A set that shrinks mid-conversation lets a replayed trajectory name a tool the request no longer
     # declares (the 2026-07-29 run-killer).
     for earlier, later in zip(declared, declared[1:]):
@@ -267,6 +272,8 @@ def test_live_vendor_files_a_valid_chain_in_a_real_coordinator_turn(provider_nam
     record = _coordinator_turn(f"chain_{provider_name}_{model}".replace("/", "_").replace(":", "_"),
                                monkeypatch, probe=seat(provider_name, model, parameters=parameters), fake=True)
     _assert_the_seat_held(record)
+    # The fake took every coding turn (a coder it missed would run, and spend, for real).
+    assert record["coder_turns"] >= record["opened"] >= 1, (record["coder_turns"], record["opened"])
 
 
 def test_live_configured_coordinator_runs_a_real_authoring_cycle(monkeypatch):
@@ -277,6 +284,12 @@ def test_live_configured_coordinator_runs_a_real_authoring_cycle(monkeypatch):
     record = _coordinator_turn("cycle_configured", monkeypatch, fake=False)
     _assert_the_seat_held(record)
     assert record["opened"] >= 1, "the configured coordinator opened no coding link"
+    # A real cycle ran: the coder started and took turns, the CI pipeline judged a submission, and a
+    # passing one went to the co-lead (a start_failed link, or one closed unjudged, proves none of it).
+    assert record["start_failed"] == 0 and record["coder_turns_ended"] >= 1, record
+    assert record["gate_results"], "no submission reached the CI pipeline"
+    if any(record["gate_results"]):
+        assert record["reviews"] >= 1, "a submission passed the CI pipeline and no co-lead reviewed it"
 
 
 # ── cell 3: replay — the run-killer class, per vendor ────────────────────────

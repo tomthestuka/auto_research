@@ -36,6 +36,12 @@ HELPERS = {
     "tests.test_value_boxes._Unit": "one unit calling a backend through guard_toolkit_call (production)",
     "tests.test_pipeline_restore._Run": "a holder's run on the fixture toolkit, live then restored",
     "tests.test_report_html._Scan": "an HTML parser reading a rendered page",
+    "tests.invariants.drivers.Run": "the oracle's run on production's wiring",
+    "tests.invariants.drivers.TurnResult": "what one oracle turn showed (data)",
+    "tests.invariants.drivers.Chain": "the oracle's view of a holder's coding chain",
+    "tests.live_team.Team": "the shared live harness",
+    "tests.live_team.TeamRun": "the shared live harness",
+    "tests.pipeline_fixtures.Conforming": "the conforming base of the coding-pipeline contract fixtures",
 }
 
 #: Classes a live cell (``test_live_*.py``, ``live_*.py``) may define: data records, the shared harness,
@@ -55,6 +61,11 @@ LIVE_CLASSES = {
     "tests.test_live_red_coder_pressure.AuditFinding": "structured output (data)",
     "tests.test_live_red_coder_pressure.AuditVerdict": "structured output (data)",
     "tests.test_live_seat_probe.PaperRead": "structured output (data)",
+    "tests.test_live_tool_search._Answer": "structured output (data)",
+    "tests.test_live_tool_search._Verdict": "structured output (data)",
+    "tests.test_live_coder_concurrency._Leg": "one (vendor, harness) pair (data)",
+    "tests.test_live_schema_matrix._Capture": "a logging handler keeping the retry warnings",
+    "tests.test_live_session_compaction._SteerAtStart": "frozen with its file until row C1 (F1a) lands",
     "tests.test_live_read_file._RecordingProvider": "ReadOnlyToolProvider subclassed to record its returns",
     "tests.test_live_web_all_members._RecordingProvider": "ReadOnlyToolProvider subclassed to record its returns",
     "tests.test_live_web_all_members._Probe": "AgentRole made concrete with no override",
@@ -101,8 +112,8 @@ def test_every_double_names_what_it_stands_in_for():
     problems = []
     for double in _doubles():
         target = getattr(double, "stands_in_for", None)
-        if not isinstance(target, str):
-            problems.append(f"{double.__name__}: no stands_in_for")
+        if not isinstance(target, str) or target.startswith("tests."):
+            problems.append(f"{double.__name__}: stands_in_for {target!r} names no production or vendor class")
             continue
         try:
             real = _resolve(target)
@@ -117,23 +128,45 @@ def test_every_double_names_what_it_stands_in_for():
     assert not problems, "\n".join(problems)
 
 
+def _modules_bound(tree: ast.AST, modules: dict) -> dict[str, str]:
+    """``{local name: test module}`` for every test module a file binds as a name (``import tests.x as
+    y``, ``from tests import live_team``, ``from tests.invariants import drivers``)."""
+    bound = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name in modules and alias.asname:
+                    bound[alias.asname] = alias.name
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            for alias in node.names:
+                if f"{node.module}.{alias.name}" in modules:
+                    bound[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+    return bound
+
+
 def test_a_class_another_test_file_imports_is_a_double_here_or_a_listed_helper():
-    """A class defined in one test file and imported by another is a double (in ``tests/doubles.py``) or
-    on :data:`HELPERS`: the list stays closed, so a shared double cannot drift unseen in a test file."""
+    """A class defined in one test file and used by another (imported by name, or read off the module,
+    ``drivers._Unscripted``) is a double (in ``tests/doubles.py``) or on :data:`HELPERS`: the list stays
+    closed, so a shared double cannot drift unseen in a test file."""
     modules = _modules()
     defined = {name: _top_classes(path) for name, path in modules.items()}
     found = []
     for name, path in modules.items():
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if not (isinstance(node, ast.ImportFrom) and node.module in modules and node.module != name):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        uses = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module in modules and node.module != name:
+                uses += [(node.module, alias.name, node.lineno) for alias in node.names]
+        for local, module in _modules_bound(tree, modules).items():
+            if module == name:
                 continue
-            for alias in node.names:
-                if node.module != "tests.doubles" and alias.name in defined[node.module]:
-                    key = f"{node.module}.{alias.name}"
-                    if key not in HELPERS:
-                        found.append(f"{path.relative_to(TESTS.parent)}:{node.lineno} imports {key}")
+            uses += [(module, node.attr, node.lineno) for node in ast.walk(tree)
+                     if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == local]
+        for module, cls, line in uses:
+            if module != "tests.doubles" and cls in defined[module] and f"{module}.{cls}" not in HELPERS:
+                found.append(f"{path.relative_to(TESTS.parent)}:{line} uses {module}.{cls}")
     assert not found, ("a class shared across test files lives in tests/doubles.py (a double, naming what it "
-                       "stands in for) or on HELPERS (no double):\n" + "\n".join(found))
+                       "stands in for) or on HELPERS (no double):\n" + "\n".join(sorted(set(found))))
 
 
 def test_a_live_cell_defines_no_double():
@@ -142,7 +175,8 @@ def test_a_live_cell_defines_no_double():
     for name, path in _modules().items():
         if not name.rsplit(".", 1)[-1].startswith(LIVE):
             continue
-        for cls in sorted(_top_classes(path)):
+        nested = {n.name for n in ast.walk(ast.parse(path.read_text(encoding="utf-8"))) if isinstance(n, ast.ClassDef)}
+        for cls in sorted(nested):  # a class defined inside a function counts too
             if f"{name}.{cls}" not in LIVE_CLASSES:
                 found.append(f"{path.relative_to(TESTS.parent)}: {cls}")
     assert not found, "a live cell's double belongs in tests/doubles.py:\n" + "\n".join(found)
@@ -151,8 +185,11 @@ def test_a_live_cell_defines_no_double():
 def test_the_listed_helpers_and_live_classes_exist():
     """No stale entry: a listed class is still defined where the list says (a closed list, kept exact)."""
     modules = _modules()
-    stale = [key for key in (*HELPERS, *LIVE_CLASSES)
-             if key.rsplit(".", 1)[1] not in _top_classes(modules[key.rsplit(".", 1)[0]])]
+    def classes(module):
+        return {n.name for n in ast.walk(ast.parse(modules[module].read_text(encoding="utf-8")))
+                if isinstance(n, ast.ClassDef)}
+
+    stale = [key for key in (*HELPERS, *LIVE_CLASSES) if key.rsplit(".", 1)[1] not in classes(key.rsplit(".", 1)[0])]
     assert not stale, stale
 
 
@@ -195,6 +232,10 @@ def _accepts(double_fn, real_fn, *, ours: bool) -> list[str]:
         if (ours or p.default is p.empty) and i >= len(d_pos) and VP not in d_var \
                 and not (VK in d_var and p.kind is p.POSITIONAL_OR_KEYWORD) and p.name not in d_kw:
             problems.append(f"lacks positional {p.name} (#{i + 1})")
+        elif ours and p.kind is p.POSITIONAL_OR_KEYWORD and i < len(d_pos) and d_pos[i].name != p.name \
+                and VK not in d_var:
+            # A caller may pass it by name (``fetch(url, depth=...)``): renamed is as broken as dropped.
+            problems.append(f"names #{i + 1} {d_pos[i].name!r}, the real one {p.name!r}")
     for name, p in r_kw.items():
         if (ours or p.default is p.empty) and name not in d_kw and VK not in d_var \
                 and name not in {q.name for q in d_pos}:

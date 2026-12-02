@@ -109,6 +109,12 @@ def test_every_wired_chat_vendor_appears_in_the_live_schema_matrix():
     )
 
 
+def test_a_vendor_dropped_from_the_live_grid_is_in_neither_matrix():
+    """A dropped vendor leaves its entry here when it returns to the grid (the list stays exact)."""
+    back = set(DROPPED_FROM_LIVE_GRID) & (_providers_named_in(LIVE_MATRIX) | _providers_named_in(LIVE_FORMS))
+    assert not back, f"back in the live grid, still listed as dropped: {sorted(back)}"
+
+
 def test_every_wired_chat_vendor_appears_in_the_live_form_probe():
     """Same argument for the form tools: a graph role that files a form needs its vendor measured."""
     missing = CHAT_PROVIDERS - _providers_named_in(LIVE_FORMS) - set(DROPPED_FROM_LIVE_GRID)

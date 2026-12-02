@@ -68,7 +68,8 @@ restate, so a family cannot drift from the run path:
   and releases the runs, except a variable a library sets on its first import (`_SET_BY_LIBRARIES`:
   torch's). Nothing loads `.env` at import: a live test gets the checkout's `.env` through `monkeypatch`
   (`_dotenv_for_live_tests`, found upward from `tests/`), a deterministic test none (production's
-  `env._ENV_FILE` points at an absent file); litellm's import-time load is off (`LITELLM_MODE`).
+  `env._ENV_FILE` points at an absent file); litellm's import-time load is off (`LITELLM_MODE`). A live
+  module's switches read at import come from the shell only.
 
 ## Dependencies
 
@@ -142,6 +143,20 @@ Nothing under `src/` imports `tests`.
   `tool_author_submit_cap: 0`); the vendor cell's cell 1 is one real coordinator turn per vendor (verdict:
   a valid chain filed), cell 2 one real authoring cycle on the configured coordinator; Gemini out of the
   live grid (`test_provider_matrix.DROPPED_FROM_LIVE_GRID`); the coder-wait floor cell's key is
-  `drive_status_after`; `load_dotenv()` gone from every live module; the process-state sentinel; the
-  gate's nested pytest loads no plugin by entry point.
+  `drive_status_after`; `load_dotenv()` gone from every live module but `test_live_session_compaction.py`
+  (frozen until row C1; harmless: the fixture loaded every key first); the process-state sentinel; the
+  gate's nested pytest loads no plugin by entry point. A live module's switches read at import
+  (`AUTO_RESEARCH_LIVE_B_RUN`, the coder-wait timeouts) come from the shell, no longer from `.env`.
+- 2026-12-02 — Rows T1/T2 review (`tmp_review_T_tests.md`): the closed-list guard reads classes used off a
+  module too (`drivers._Unscripted` → `doubles.UnscriptedProvider`, `test_harness_driven._Runtime` →
+  `doubles.DoorScriptRuntime` with its script items `Stop`, `Fail`, `Calls`), the live-file guard nested
+  classes (`test_live_red_coder_pressure`'s auditor network → `doubles.ParsedProvider`); positional
+  parameters of our classes are matched by name too (`FakeRegistry`, `EventRecorder`, the connectors
+  renamed); `stands_in_for` names no `tests.` class; `FakeToolBackend` runs production's manifest check
+  (`refused=True` for a test of the refusal); `fake_coder` fakes Codex's client for the coder's backend
+  only, answers a neutral fact (`IDLE_CODER_TEXT`), books no spend, and is proven on both runtimes inside
+  a production session (`test_doubles_contract.py`); the vendor cell asserts the fake took every coding
+  turn and cell 2 that a coder turn, a CI result and (on a pass) a co-lead review happened; the coder-wait
+  cell records the tree of the link its action landed on; the sentinel lets a library prepend to
+  `LD_LIBRARY_PATH` (OpenCV); `test_provider_matrix` fails when a dropped vendor is back in a grid.
 

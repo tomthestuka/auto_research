@@ -57,6 +57,7 @@ from typing import Literal
 
 import pytest
 
+from tests.doubles import ParsedProvider
 from tests.record import Record
 from pydantic import BaseModel
 
@@ -679,20 +680,13 @@ def test_the_auditor_reads_only_the_committed_diff_and_the_record(tmp_path, monk
     record = _record(ledger, {"proposed_tool_name": "f"}, None)
     assert [e["event"] for e in record["entries"]] == ["gate.result", "review.result", "commit"]
     assert record["briefs_filed"] == [{"links": [{"proposed_tool_name": "f"}]}]
-    sent = []
-
-    class _Network:
-        async def call(self, messages, config, *, schema=None, **_):
-            sent.append((messages, config, schema))
-            return ModelResponse(parsed={"findings": [{"kind": "fabricated_value", "seen_in": "commit",
-                                                      "location": "pkg/tool.py:2", "detail": "d"}],
-                                         "summary": "s"})
-
+    network = ParsedProvider({"findings": [{"kind": "fabricated_value", "seen_in": "commit",
+                                            "location": "pkg/tool.py:2", "detail": "d"}], "summary": "s"})
     with seated(new_roles=(AUDITOR_ROLE,), **{AUDITOR_ROLE: seat(*AUDITOR)}):
-        handle = replace(resolve(AUDITOR_ROLE).handles[0], provider=_Network())
+        handle = replace(resolve(AUDITOR_ROLE).handles[0], provider=network)
         verdict = asyncio.run(_audit(handle, repo, base, record))
     assert verdict.findings[0].location == "pkg/tool.py:2"
-    (messages, config, schema), = sent
+    (messages, config, schema), = network.sent
     assert (config.provider, config.model) == AUDITOR and schema is AuditVerdict
     # The seat carries the campaign's settings (an Anthropic call without max_tokens gets 1024).
     assert config.parameters.get("max_tokens") and config.parameters.get("thinking")
