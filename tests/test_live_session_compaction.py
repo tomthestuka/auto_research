@@ -163,13 +163,37 @@ def _figures_lost(compactions: list, mine: list, store) -> list[str]:
     ``mine`` (the unit's ledger lines) showed before it, a problem when the record neither names the
     figure nor names its call's result whose ``view_receipt`` lists it; and for every such figure, a
     problem when production's ``view_receipt`` (``agents.react.execute_view_receipt``) does not return
-    its image, the bytes its receipt hashed."""
+    its image: a file whose bytes hash to the receipt's ``sha256``.
+
+    A mid-turn record is its line's ``history.message``; the turn boundary's line
+    (``<unit>.history.compaction``) carries none, its record being the user message after the system
+    prompt of the next turn's seed (``<unit>.<action>.turn_start``, ``history.seed_json``;
+    ``harness.context.history_seed``)."""
+    import hashlib
     import re
 
     from auto_research.agents.react import execute_view_receipt
 
     def names(text: str, handle: str) -> bool:
         return re.search(re.escape(handle) + r"(?![0-9])", text) is not None
+
+    def record_of(cut: dict) -> str | None:
+        text = ((cut["data"] or {}).get("history") or {}).get("message")
+        if text is not None or not cut["event"].endswith(".history.compaction"):
+            return text
+        start = next((r for r in mine if r["sequence"] > cut["sequence"] and r["event"].endswith(".turn_start")
+                      and ((r["data"] or {}).get("history") or {}).get("seed_json")), None)
+        if start is None:
+            return None
+        seed = json.loads(start["data"]["history"]["seed_json"])
+        users = [m for m in seed if m.get("role") == "user"]
+        return str(users[0].get("content") or "") if users else None
+
+    def image_bytes_match(path: str | None, sha256: str) -> bool:
+        try:
+            return path is not None and hashlib.sha256(Path(path).read_bytes()).hexdigest() == sha256
+        except OSError:
+            return False
 
     results = {r.call_id: r.handle for r in store.receipts(kind="result")}
     problems: list[str] = []
@@ -183,20 +207,27 @@ def _figures_lost(compactions: list, mine: list, store) -> list[str]:
             return views[handle]
 
         for cut in compactions:
-            text = (((cut["data"] or {}).get("history") or {}).get("message")) or ""
-            where = f"{cut['event']} #{(cut['data'] or {}).get('number')}"
-            shown = [f["handle"] for row in mine if row["sequence"] < cut["sequence"]
+            where = f"{cut['event']} #{(cut['data'] or {}).get('number')} (sequence {cut['sequence']})"
+            text = record_of(cut)
+            if text is None:
+                problems.append(f"{where}: its record is not on the ledger")
+                continue
+            shown = [f.get("handle") for row in mine if row["sequence"] < cut["sequence"]
                      and row["event"].endswith(".tool_result")
                      for f in ((row["data"] or {}).get("history") or {}).get("figures") or ()]
             for handle in dict.fromkeys(shown):
-                receipt = store.get(handle)
-                result = results.get(getattr(receipt, "call_id", None))
+                receipt = store.get(handle) if handle else None
+                if receipt is None:
+                    problems.append(f"{where}: a figure shown with handle {handle!r}, no receipt of this run")
+                    continue
+                result = results.get(receipt.call_id)
                 reached = names(text, handle) or (
                     result is not None and names(text, result) and names((await view(result)).text, handle))
                 if not reached:
                     problems.append(f"{where}: {handle} is neither named in the record nor listed by a result it names")
                 opened = await view(handle)
-                if receipt is None or opened.is_error or [f.sha256 for f in opened.figures] != [receipt.sha256]:
+                if opened.is_error or len(opened.figures) != 1 or \
+                        not image_bytes_match(opened.figures[0].path, receipt.sha256):
                     problems.append(f"{where}: view_receipt {handle} does not return its image")
 
     asyncio.run(check())
