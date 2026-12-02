@@ -199,6 +199,8 @@ class CodexBackend(CodingPipeline):
         self._monitor = monitor
         self._codex_bin = codex_bin
         self._client_factory = client_factory
+        #: The turn's model responses booked, and whether Codex reported any usage (``_drain_turn``).
+        self._turn_usage = {"responses": 0, "reported": False}
         self._client: Any | None = None
         self._thread_id: str | None = None
         # The turn currently in flight, or None between turns. `turn_steer` is pinned to it, so
@@ -546,6 +548,7 @@ class CodexBackend(CodingPipeline):
         daemonised: the interpreter abandons it at exit instead of joining it, and the client's
         own close-time wake reaches it anyway while ``send`` leaves the turn registered.
         """
+        self._turn_usage = {"responses": 0, "reported": False}
         import asyncio
         import threading
 
@@ -612,6 +615,9 @@ class CodexBackend(CodingPipeline):
 
         if method == "rawResponse/completed":
             await self._record_usage(payload)
+            self._turn_usage["responses"] += 1
+        elif method == "thread/tokenUsage/updated":
+            self._turn_usage["reported"] = True
 
         if method == "turn/completed":
             turn = getattr(payload, "turn", None)
@@ -624,6 +630,14 @@ class CodexBackend(CodingPipeline):
                 summary=f"coder turn ended ({status or 'completed'})",
                 data={"status": status, "error": raw_error or None, "harness": self.harness},
             )
+            if self._turn_usage["reported"] and not self._turn_usage["responses"]:
+                # Codex used tokens but sent no response's end: its raw events are gone (an
+                # internal-only notification), so the turn's spend reached no ledger line.
+                await emit(
+                    self._monitor, "coder.usage_unbooked", level=2,
+                    summary="coder turn's usage was reported but no response's end came: its spend is unbooked",
+                    data={"harness": self.harness},
+                )
             if failed:
                 # A failed turn must not read as an empty reply. The lead receives this text as
                 # the coder's answer, and "" is indistinguishable from a no-op: the vendor's own

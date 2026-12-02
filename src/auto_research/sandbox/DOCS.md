@@ -2316,7 +2316,10 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   the escalation MCP entry); `jail_label(worktree)` → the author's settings-home label; the thread starts with
   `experimentalRawEvents`, and each response's `rawResponse/completed` usage
   (`models.providers._responses.codex_response_usage`) is booked once through `CostMeter.record_call`
-  (`_record_usage`), never the thread's `thread/tokenUsage/updated` snapshot.
+  (`_record_usage`), never the thread's `thread/tokenUsage/updated` snapshot; a turn whose usage
+  Codex reported with no response's end (its raw events gone) records `coder.usage_unbooked`
+  (level 2) instead of reading as a free turn (main's ruling B1; an ephemeral thread does send raw
+  events, probe 2026-12-02).
   - `coder.codex_sdk.resolve_vendor_key(provider, key_env)` → `(key, slot)` — the key an author
     launches with plus a **log-safe** slot name (`primary`/`fallback1`/`env`/`unset`), never the
     value. For a provider in `keys.ROTATING_PROVIDERS` whose member names that provider's standard
@@ -2570,3 +2573,4 @@ says otherwise.
 - 2026-12-02 — Row U1 (user rulings: billing external, litellm alone): the Codex coder's thread starts with raw events
   and books each response once from `rawResponse/completed` (OpenAI's usage object, priced by litellm), no longer
   from `thread/tokenUsage/updated`; its own count mapping deleted.
+- 2026-12-02 — Row U1 review: `coder.usage_unbooked` when a Codex turn's usage reached no ledger line.

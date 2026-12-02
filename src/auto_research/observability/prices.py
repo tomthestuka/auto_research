@@ -8,13 +8,15 @@ litellm loaded: a :class:`PriceMap` naming litellm's version, the map's source, 
 (litellm's own ``get_model_cost_map_source_info``), and, inline, the map entries of every
 configured model. A configured member litellm cannot price is refused there, naming it and
 litellm's version. The map is bound to the run's cost meter and recorded on ``run.start``
-(``prices``); a resume re-registers the recorded entries, so it prices as its launch did. The
-entries are registered at the launch too, so a background reload of litellm's map mid-run
-(litellm retries a failed fetch on a thread of its own) changes none of the run's models.
+(``prices``); a resume binds the recorded one. Every call of the run is priced at its model's
+recorded entry, handed to litellm's ``cost_per_token`` as the model's information
+(``requested_model_info_override``), so neither a resume nor litellm's own reload of its map
+mid-run (it retries a failed fetch on a thread of its own) changes a price, and nothing is written
+into litellm's map.
 
-The litellm functions relied on, documented: ``cost_per_token``, ``model_cost``,
-``register_model``; undocumented (held by the version pin and
-``tests/test_litellm_pricing.py``): ``get_model_cost_map_source_info`` and the three usage
+The litellm functions relied on, documented: ``cost_per_token``, ``model_cost``; undocumented
+(held by the version pin and ``tests/test_litellm_pricing.py``): ``cost_per_token``'s
+``requested_model_info_override``, ``get_model_cost_map_source_info`` and the three usage
 transformers ``observability.costs`` calls.
 """
 
@@ -44,6 +46,15 @@ class PriceMap(BaseModel):
     fallback_reason: str | None = None  # why litellm fell back to its bundled map
     entries: dict[str, dict[str, Any]] = Field(default_factory=dict)
     """The map's entries of every configured model, under the keys litellm reads for it."""
+
+    def entry_for(self, provider: str, model: str) -> tuple[str, dict[str, Any]] | None:
+        """The recorded entry litellm would read for (provider, model), with its key: the
+        provider-prefixed key first, as ``cost_per_token`` looks them up; ``None`` when the map
+        records none."""
+        for key in (f"{provider_of(provider)}/{model}", model):
+            if key in self.entries:
+                return key, self.entries[key]
+        return None
 
     def summary(self) -> str:
         where = self.url or "the map bundled with this version"
@@ -107,13 +118,6 @@ def loaded_map(members: list[Any]) -> PriceMap:
                     entries=entries)
 
 
-def bind(prices: PriceMap) -> None:
-    """Register ``prices``'s entries in litellm (``register_model``), kept across litellm's own
-    map reloads: every later call of the run's models is priced at them."""
-    if prices.entries:
-        litellm().register_model(prices.entries)
-
-
 def configured_members() -> list[Any]:
     """Every member ``models.yaml`` configures."""
     from auto_research.models.registry import load_registry
@@ -133,8 +137,7 @@ async def check_model_prices() -> None:
 
     meter = current_cost_meter()
     if meter is not None and meter.prices is not None:
-        await asyncio.to_thread(bind, meter.prices)  # a resume: the prices its launch recorded
-        return
+        return  # a resume: the prices its launch recorded
     members = configured_members()
     # In a thread: litellm's first import fetches its map (a /stop still lands meanwhile).
     prices = await asyncio.to_thread(loaded_map, members)
@@ -142,7 +145,6 @@ async def check_model_prices() -> None:
     if problems:
         raise RuntimeError(f"litellm {prices.litellm_version} cannot price "
                                + "; ".join(dict.fromkeys(problems)))
-    bind(prices)
     warnings = []
     if meter is not None:
         meter.prices = prices
@@ -156,5 +158,5 @@ async def check_model_prices() -> None:
         raise PreflightWarning("; ".join(warnings))
 
 
-__all__ = ["LITELLM_PROVIDER", "PriceMap", "bind", "check_model_prices", "configured_members", "litellm",
+__all__ = ["LITELLM_PROVIDER", "PriceMap", "check_model_prices", "configured_members", "litellm",
            "loaded_map", "map_keys", "per_million", "price_problem", "provider_of"]

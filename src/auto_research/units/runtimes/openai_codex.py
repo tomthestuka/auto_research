@@ -428,6 +428,9 @@ class CodexRuntime:
         #: the session's close line records, so a resume books only the rollout's later responses.
         self.booked_through = 0
         self._launch: Path | None = None  # the launcher's folder, outside the jail
+        #: Each thread's cumulative usage as its latest ``thread/tokenUsage/updated`` reported it
+        #: (``_counts``): what a fork of it starts from (:meth:`fork`).
+        self._totals: dict[str, dict[str, int]] = {}
 
     @property
     def keeps_unsampled(self) -> bool:
@@ -695,6 +698,9 @@ class CodexRuntime:
         forked = await asyncio.to_thread(self._client.thread_fork, self._thread,
                                          {"ephemeral": True, "excludeTurns": True})
         thread = forked.thread.id
+        # A fork carries its thread's cumulative usage over (Codex seeds it from the rollout's last
+        # report; probe 2026-12-02), so its responses are what its own reports add to it.
+        total = dict(self._totals.get(self._thread) or _counts(None))
         self._forking = True
         started = None
         text, native, ended = "", None, None
@@ -716,10 +722,12 @@ class CodexRuntime:
                         text = getattr(root, "text", "") or text
                     elif method == "thread/tokenUsage/updated":
                         # A fork's thread sends no raw events (Codex 0.171 takes them only on
-                        # ``thread/start``; probe 2026-12-02): its responses are booked from the
-                        # thread's report of its latest one.
-                        await self._book(codex_breakdown_usage(
-                            getattr(getattr(payload, "token_usage", None), "last", None)))
+                        # ``thread/start``; probe 2026-12-02): its responses are booked as the change
+                        # in the thread's cumulative usage, which a repeated report (a usage-limit
+                        # error) leaves as it was and an overflow resets (Codex's
+                        # ``TokenUsageInfo::fill_to_context_window``), booking nothing either way.
+                        added, total = _total_change(total, getattr(payload, "token_usage", None))
+                        await self._book(added)
                     elif method == "turn/completed":
                         ended = getattr(payload, "turn", None)
         except TimeoutError:
@@ -938,7 +946,10 @@ class CodexRuntime:
             await self._changed()
         elif method == "thread/tokenUsage/updated":
             self._sampled()
-            self._window = getattr(getattr(payload, "token_usage", None), "model_context_window", None) or self._window
+            usage = getattr(payload, "token_usage", None)
+            self._window = getattr(usage, "model_context_window", None) or self._window
+            if self._thread is not None and getattr(usage, "total", None) is not None:
+                self._totals[self._thread] = _counts(usage.total)
         elif method == "turn/completed":
             await self._completed(getattr(payload, "turn", None))
             return True
@@ -1236,6 +1247,27 @@ def _config(member: Any, *, url: str, token_env: str, timeout_s: int, web: bool)
     if effort:
         config["model_reasoning_effort"] = effort
     return config
+
+
+#: The fields of Codex's ``TokenUsageBreakdown`` a booking reads (``_counts``).
+_BREAKDOWN_FIELDS = ("input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens",
+                     "reasoning_output_tokens")
+
+
+def _counts(breakdown: Any) -> dict[str, int]:
+    """A ``TokenUsageBreakdown``'s counts by field (zeros for ``None``)."""
+    return {name: int(getattr(breakdown, name, 0) or 0) for name in _BREAKDOWN_FIELDS}
+
+
+def _total_change(previous: dict[str, int], token_usage: Any) -> tuple[ModelUsage | None, dict[str, int]]:
+    """What a thread's usage report adds to ``previous`` (its cumulative counts before it), as a
+    usage to book, and the new counts. A report whose total did not grow (a usage-limit error repeats
+    it) or shrank (an overflow fills the window and zeroes its counts) adds nothing."""
+    now = _counts(getattr(token_usage, "total", None))
+    added = {name: now[name] - previous.get(name, 0) for name in _BREAKDOWN_FIELDS}
+    if any(value < 0 for value in added.values()) or not any(added.values()):
+        return None, now
+    return codex_breakdown_usage(added), now
 
 
 def _rollout_state(rollout: Path, booked: int | None = None) -> tuple[list[str], list[ModelUsage]]:

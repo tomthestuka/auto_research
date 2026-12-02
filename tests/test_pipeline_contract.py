@@ -446,3 +446,28 @@ def test_a_registered_pipeline_passes_the_launch_check_with_its_real_probe(runti
     assert isinstance(report, PipelineProbe) and report.name == runtime and report.version.strip()
     with seated(coder=_coder(runtime)):
         assert _conformance() == ""
+
+
+def test_a_codex_turn_whose_usage_reached_no_ledger_line_says_so(monkeypatch, tmp_path):
+    """The coder books each response at its end (``rawResponse/completed``, an internal-only raw
+    event): a turn whose usage Codex reported with no response's end (raw events gone) books nothing,
+    and the ledger says so (``coder.usage_unbooked``) instead of reading as a free turn."""
+    from auto_research.observability.costs import install_cost_meter
+
+    real_start = _CodexClient.thread_start
+    monkeypatch.setattr(_CodexClient, "thread_start",
+                        lambda self, params: real_start(self, {**dict(params), "experimentalRawEvents": False}))
+    monitor = _Monitor()
+    pipeline, program = _build("openai-codex", monkeypatch, tmp_path, monitor)
+
+    async def scenario() -> int:
+        meter = install_cost_meter(run_id="contract")
+        program.release.set()
+        try:
+            await pipeline.start("write the tool")
+            return meter.calls
+        finally:
+            await pipeline.stop()
+
+    assert asyncio.run(scenario()) == 0
+    assert "coder.usage_unbooked" in monitor.events

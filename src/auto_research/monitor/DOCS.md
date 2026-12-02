@@ -32,8 +32,8 @@ rendered from that stored dict by every consumer (live stream, detached follower
 `run.summary` and prints the block rather than a one-line summary.
 
 **Cost lives here, and only here.** Each priced LLM call is one level-10 `cost.call` event
-carrying the `CallCost` payload (role, member, provider, model, the four token classes, per-class
-cost, `price_source`), and *every* event carries `cost_usd_total`. The monitor JSONL is therefore
+carrying the `CallCost` payload (role, member, provider, model, the token classes, litellm's
+prompt-side and completion-side dollars, `price_source`, the vendor's usage object), and *every* event carries `cost_usd_total`. The monitor JSONL is therefore
 the single source of truth for a run's spend as well as its trace ([J1]); there is no separate
 cost ledger, so per-run attribution is intrinsic and cannot drift. The accumulator itself lives in
 `observability.costs.CostMeter` and is attached as `RunMonitor.cost_meter` (duck-typed, so this
@@ -300,3 +300,4 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
   the root's report from `reviewer.route.filed`, counts `human_rounds` from `run.finish`, and falls back to the route's
   end for its status (S review S1 9); `history.team_of` is the seat's own; the lock's writers named as units and the
   router.
+- 2026-12-02 — Row U1: the `cost.call` payload as `observability.CallCost` now holds it (litellm's dollars, the vendor's usage object).

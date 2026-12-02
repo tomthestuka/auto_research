@@ -1003,8 +1003,8 @@ a fresh home.
 - **Size** (U1, user ruling 2026-12-02: the unit reads its runtime's own figure). `context_size()` asks
   the CLI for its own context figure (`get_context_usage`, a control request it answers while a call is
   held at `PreToolUse` or inside the door's handler: probe 2026-12-02, `totalTokens` 3,950 = the
-  request's `message_start` input + cache read + cache write), within `CONTEXT_USAGE_TIMEOUT_S`
-  (10 s); the driver asks it as it reads each request. Without an answer the request's own reading
+  request's `message_start` input + cache read + cache write), within
+  `orchestration.yaml` `runtime_context_usage_timeout_s` (10 s, `env.runtime_context_usage_timeout_s`); the driver asks it as it reads each request. Without an answer the request's own reading
   stands: `ModelResponse.prompt_tokens` from its `message_start` usage (never the final usage, which
   sums every pass of a server-side loop).
 - **Compaction (row CX).** The CLI's own is off; ours (`units.runtime.session_context`) takes its
@@ -1183,8 +1183,11 @@ and documents sent with the next opening message through the sanitiser (`_media`
   `<role>.session.outputs_not_recorded`), then the interrupt, so the fork reads the real results, never
   an interrupt's "aborted"; a request Codex starts meanwhile counts for nothing (`compaction_dropped`).
   A fork's thread carries no raw events (Codex 0.171 takes them only on `thread/start`; probe
-  2026-12-02), so the fork's responses are booked from its usage updates' `last`
-  (`codex_breakdown_usage`; LV2 ruling 3).
+  2026-12-02), so the fork's responses are booked as the change each of its usage updates makes to the
+  thread's cumulative usage (`_total_change`, from the thread's last reported total, `_totals`; a
+  fork inherits it, probe 2026-12-02): a report Codex repeats (a usage-limit error) adds nothing, as
+  does an overflow, which zeroes the counts (Codex's `TokenUsageInfo::fill_to_context_window`); LV2
+  ruling 3, main's ruling B4.
   Codex's own cannot be switched off: `compacts_at` is
   `OWN_COMPACTION_SHARE` (0.9) of the window Codex last reported (`modelContextWindow`), where ours
   (`units.runtime.session_context`) ends the unit's window, so our forced trigger fires below it.
@@ -1543,8 +1546,8 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   scripted provider, none was priced in the live cell's six compactions, 13 priced requests = 7 model
   turns + 6 forks; one interrupted mid-stream reports no usage and is not priced);
   a `Request` framed at its call (`_frame_late`) carries no usage and books nothing (Codex sends no
-  end for that attempt); a fork's response repeated in a usage update (a usage-limit error) is booked
-  twice; the MCP resource listers stay on the model's surface
+  end for that attempt); a dead thread's rollout is booked past the count of responses its close
+  recorded, not by response id (one record per response, in order; main's ruling B3); the MCP resource listers stay on the model's surface
   (logged); a provider reporting no usage leaves request boundaries to the calls (text-only requests
   before a call join its `Request`); the app-server's own environment (and so `/proc` of it, same uid
   in the jail) still holds the door's token and the key; the per-steer `keeps_unsampled` contract is
@@ -1934,3 +1937,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   rollout books only past its recorded count. Claude units: `context_size()` (Claude Code's `get_context_usage`),
   `prompt_tokens` from `message_start` otherwise, unreported requests booked one row each (`_usage` deleted for
   `anthropic._anthropic_usage`). The spawn tool's model prices from litellm (`spawn._listed_price`).
+- 2026-12-02 — Row U1 review fixes: a fork's responses booked as the change in the thread's cumulative usage (main's ruling B4); `runtime_context_usage_timeout_s` a setting (B6).

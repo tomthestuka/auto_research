@@ -11,7 +11,6 @@ driver run's message to the human.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import json
 from pathlib import Path
 
@@ -23,29 +22,14 @@ from tests.test_toolkits_per_unit import configure, two_toolkits  # noqa: F401 â
 PRICED = RoleModelConfig(name="priced", provider="anthropic", model="metrics-test-model")
 
 
-@contextlib.contextmanager
-def priced_at(model: str, *, input_usd: float, output_usd: float):
-    """``model`` priced at ``input_usd`` an input token and ``output_usd`` an output token while the
-    block runs, its litellm entry registered through production's binding (``prices.bind``, a resume's
-    path), and its earlier entry registered back after."""
-    from auto_research.observability import prices
+def _price_map():
+    """The run's price map (``observability.prices.PriceMap``, as ``run.start`` records one) pricing
+    :data:`PRICED` at $1 an input token and $2 an output token."""
+    from auto_research.observability.prices import PriceMap
 
-    lite = prices.litellm()
-    earlier = dict(lite.model_cost.get(model) or {})
-    entry = {**earlier, "input_cost_per_token": input_usd, "output_cost_per_token": output_usd,
-             "litellm_provider": "anthropic", "mode": "chat"}
-    prices.bind(prices.PriceMap(litellm_version="test", source="test", entries={model: entry}))
-    try:
-        yield
-    finally:
-        if earlier:
-            lite.register_model({model: earlier})
-
-
-@pytest.fixture(autouse=True)
-def _metrics_model():
-    with priced_at(PRICED.model, input_usd=1.0, output_usd=2.0):
-        yield
+    return PriceMap(litellm_version="test", source="test", entries={f"anthropic/{PRICED.model}": {
+        "input_cost_per_token": 1.0, "output_cost_per_token": 2.0, "litellm_provider": "anthropic",
+        "mode": "chat"}})
 
 
 async def _priced_call(meter, role: str, *, inputs: int, outputs: int) -> None:
@@ -73,6 +57,7 @@ def _write_ledger(path: Path) -> None:
     async def go():
         monitor = RunMonitor(chatter=10, jsonl_path=path)
         meter = CostMeter(monitor=monitor)
+        meter.prices = _price_map()  # as a launch binds it
         await monitor.open_instance("reviewer", definition="reviewer")
         await monitor.open_instance("reviewer/c1", definition="analyst", parent="reviewer", call="c1")
         await monitor.open_instance("reviewer/c1/c2", definition="analyst", parent="reviewer/c1", call="c2")
@@ -81,8 +66,7 @@ def _write_ledger(path: Path) -> None:
         await Seat("reviewer/c1/c2", meter).turn([("analyst_worker", 5, 5)])
         await _priced_call(meter, "reviewer", inputs=7, outputs=0)  # outside every turn: no instance
 
-    with priced_at(PRICED.model, input_usd=1.0, output_usd=2.0):  # also when another module calls it
-        asyncio.run(go())
+    asyncio.run(go())
 
 
 def test_spend_per_instance_and_subtree_from_production_writers(tmp_path):
@@ -293,7 +277,7 @@ def test_a_claude_sdk_session_booked_at_its_close_names_its_unit(tmp_path):
     ledger = tmp_path / "monitor.jsonl"
 
     async def go():
-        install_cost_meter(run_id="sdk-close", monitor=RunMonitor(chatter=10, jsonl_path=ledger))
+        install_cost_meter(run_id="sdk-close", monitor=RunMonitor(chatter=10, jsonl_path=ledger)).prices = _price_map()
         runtime = _bare()
         runtime.unit.agent_key = "reviewer/c1"
         runtime.unit.model = type("Model", (), {"config": PRICED})()
@@ -332,8 +316,17 @@ def test_a_run_that_spawns_asks_and_cites_is_counted_exactly(tmp_path, monkeypat
     # run spends $2.
     models = Path(os.environ[CONFIG_DIR_ENV]) / "models.yaml"
     member = yaml.safe_load(models.read_text(encoding="utf-8"))["roles"]["analyst"]["members"][0]
-    priced = priced_at(member["model"], input_usd=1.0, output_usd=0.0)
-    priced.__enter__()  # exited once the run below ends
+    # The harness skips the launch's price item (stand-in members), so the run prices at litellm's own
+    # map: the member's entry there is set for this test (litellm's caches cleared both ways).
+    from litellm.utils import _invalidate_model_cost_lowercase_map
+
+    from auto_research.observability import prices
+
+    price = pytest.MonkeyPatch()
+    price.setitem(prices.litellm().model_cost, f"{member['provider']}/{member['model']}", {
+        "input_cost_per_token": 1.0, "output_cost_per_token": 0.0, "litellm_provider": member["provider"],
+        "mode": "chat"})
+    _invalidate_model_cost_lowercase_map()
     first = ModelResponse(content="", stop="tool_use", usage=ModelUsage(input_tokens=2), tool_calls=[
         ToolCall(id="u0", name="write_report", arguments={"content": report_content("worker", claim=CLAIM)})])
 
@@ -366,7 +359,8 @@ def test_a_run_that_spawns_asks_and_cites_is_counted_exactly(tmp_path, monkeypat
     try:
         asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path), timeout=300))
     finally:
-        priced.__exit__(None, None, None)
+        price.undo()
+        _invalidate_model_cost_lowercase_map()
 
     assert not reviewer_net.errors and not child_net.errors and not reviewer_net.script and not child_net.script
     rows = _ledger(tmp_path)

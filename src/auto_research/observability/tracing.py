@@ -57,10 +57,25 @@ async def traced_model_call(
     """
 
     priced: list[CallCost] = []
+    meter = current_cost_meter()
+    run_prices = meter.prices if meter is not None else None
 
     async def _priced() -> ModelResponse:
-        response = await provider_call()
-        cost = cost_for_call(role, config, response.usage)
+        try:
+            response = await provider_call()
+        except BaseException as exc:
+            # An adapter that raises AFTER a billable response still costs money (N6): the usage
+            # rides on the exception as `billed_usage` (see `_responses._raise_billed`), because the
+            # exception *type* is the role layer's retry contract. Measured live 2026-09-08: slot 5's
+            # two failing structured attempts (~195k input tokens) were in neither its ledger nor its
+            # $29.23. A provider refusal before generation carries none and is billed nothing.
+            usage = getattr(exc, "billed_usage", None)
+            if usage is not None:
+                cost = cost_for_call(role, config, usage, run_prices).model_copy(update={"failed_attempt": True})
+                priced.append(cost)
+                _annotate_langsmith(cost)
+            raise
+        cost = cost_for_call(role, config, response.usage, run_prices)
         priced.append(cost)
         _annotate_langsmith(cost)  # inside the traced span, so it reaches its run
         return response
@@ -84,25 +99,7 @@ async def traced_model_call(
         runner = _priced
 
     try:
-        response = await runner()
-    except BaseException as exc:
-        # An adapter that raises AFTER a billable response still costs money (N6). The vendor
-        # generated those tokens; only our own extraction rejected the turn. Usage rides on the
-        # exception as `billed_usage` (see `_responses._raise_billed`), because the exception
-        # *type* is the role layer's retry contract and must not change. Measured live
-        # 2026-09-08: slot 5's two failing structured attempts (~195k input tokens) appear
-        # neither in its ledger nor in its reported $29.23.
-        #
-        # A genuine provider refusal (a 4xx before generation) carries no `billed_usage` and is
-        # correctly recorded as nothing — a request refused before any tokens is never billed.
-        usage = getattr(exc, "billed_usage", None)
-        if usage is not None:
-            meter = current_cost_meter()
-            if meter is not None:
-                await meter.record_call(role, config, usage, failed_attempt=True)
-        raise
-
-    meter = current_cost_meter()
-    if meter is not None and priced:
-        await meter.record(priced[0])
-    return response
+        return await runner()
+    finally:
+        if meter is not None and priced:
+            await meter.record(priced[0])  # the call's cost, or its failed attempt's

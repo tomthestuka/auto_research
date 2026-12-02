@@ -697,9 +697,12 @@ def test_each_codex_response_is_booked_once_at_its_end_never_from_the_threads_re
         for method, params in notes:
             await runtime._on_note(_note(method, params))
         return runtime._events.get_nowait(), [e.data for e in monitor.events if e.event == "cost.call"], \
-            runtime.booked_through, meter
+            runtime.booked_through, meter, runtime._totals
 
-    request, booked, through, meter = asyncio.run(go())
+    request, booked, through, meter, totals = asyncio.run(go())
+    # The thread's cumulative usage, what a fork of it starts from (``fork``).
+    assert totals == {"th": {"input_tokens": 10, "cached_input_tokens": 0, "cache_write_input_tokens": 0,
+                             "output_tokens": 2, "reasoning_output_tokens": 0}}
     assert isinstance(request, Request) and request.response.prompt_size() == 10418
     assert through == 1 and len(booked) == 1
     (row,) = booked
@@ -707,6 +710,32 @@ def test_each_codex_response_is_booked_once_at_its_end_never_from_the_threads_re
     # gpt-5.6-luna (OpenAI's page): input 0.20/M, output 1.20/M, a 30-minute cache write 1.25x input.
     assert row["total_cost_usd"] == pytest.approx(3 * 0.2e-6 + 10415 * 0.25e-6 + 116 * 1.2e-6)
     assert meter.total_usd == pytest.approx(row["total_cost_usd"])
+
+
+def test_a_forks_responses_are_what_its_reports_add_to_the_thread_s_total():
+    """A fork's thread takes no raw events, so its responses are booked from its usage reports as the
+    change in the cumulative total it inherited from the thread (probe 2026-12-02: 32,739 = the
+    thread's 10,418 + the fork's 22,321): a report Codex repeats (a usage-limit error) and an overflow
+    (Codex's ``fill_to_context_window`` zeroes the counts) add nothing; a response after it does."""
+    from auto_research.units.runtimes.openai_codex import _counts, _total_change
+
+    def report(total_in: int, total_out: int, last_in: int, last_out: int) -> Any:
+        breakdown = lambda i, o: {"inputTokens": i, "cachedInputTokens": 0, "cacheWriteInputTokens": 0,  # noqa: E731
+                                  "outputTokens": o, "reasoningOutputTokens": 0, "totalTokens": i + o}
+        return _note("thread/tokenUsage/updated", {"tokenUsage": {
+            "last": breakdown(last_in, last_out), "total": breakdown(total_in, total_out),
+            "modelContextWindow": 258400}}).payload.token_usage
+
+    thread = report(10418, 5, 10418, 5)
+    total = _counts(thread.total)
+    booked = []
+    for note in (report(32739, 10, 22321, 5),  # the fork's response
+                 report(32739, 10, 22321, 5),  # repeated (a usage-limit error)
+                 report(0, 0, 0, 0),  # an overflow: counts zeroed, the window filled
+                 report(500, 7, 500, 7)):  # the next response
+        added, total = _total_change(total, note)
+        booked.append(None if added is None else (added.input_tokens, added.output_tokens))
+    assert booked == [(22321, 5), None, None, (500, 7)]
 
 
 def test_a_dead_threads_rollout_books_only_the_responses_past_its_recorded_count(tmp_path):

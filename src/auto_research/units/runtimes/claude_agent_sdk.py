@@ -99,9 +99,6 @@ SWITCHES = {"DISABLE_COMPACT": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": 
 #: How long the CLI waits for one of our hooks (seconds): a hook waits for the driver to read the
 #: request it belongs to, and the stop hook for the driver's stop policy.
 HOOK_TIMEOUT_S = 600
-#: How long the driver waits for the CLI's context figure (``get_context_usage``) before it reads the
-#: request's ``message_start`` instead (the probe's answer came in milliseconds).
-CONTEXT_USAGE_TIMEOUT_S = 10.0
 
 #: The door's tool that attaches a paper (a PDF): on this runtime the paper goes to the unit's ``/tmp``
 #: as the file and the CLI's ``Read`` pages through it (``_PaperDoor``), never as the local parse.
@@ -270,13 +267,15 @@ class ClaudeAgentRuntime:
     async def context_size(self) -> int | None:
         """Claude Code's own size of the session's latest request (``get_context_usage``'s
         ``totalTokens``: that request's input, cache reads and cache writes), or ``None`` when the
-        CLI does not answer within :data:`CONTEXT_USAGE_TIMEOUT_S` (the request's ``message_start``
-        is read then, ``ModelResponse.prompt_tokens``)."""
+        CLI does not answer within ``env.runtime_context_usage_timeout_s`` (the request's
+        ``message_start`` is read then, ``ModelResponse.prompt_tokens``)."""
+        from auto_research.env import runtime_context_usage_timeout_s
+
         client = self._client
         if client is None:
             return None
         try:
-            usage = await asyncio.wait_for(client.get_context_usage(), CONTEXT_USAGE_TIMEOUT_S)
+            usage = await asyncio.wait_for(client.get_context_usage(), runtime_context_usage_timeout_s())
             total = int(usage.get("totalTokens") or 0)
         except Exception:  # noqa: BLE001 — no figure: the request's own reading stands
             return None

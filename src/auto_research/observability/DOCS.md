@@ -47,12 +47,14 @@ cost pie) and `usage.py` (cumulative spend rollup CLI).
   a `PriceMap` (litellm's version, the map's source, URL, revision, ETag, load time and fallback
   reason, from litellm's `get_model_cost_map_source_info`, plus every configured model's entries
   inline), refuses a configured member litellm cannot price (a failure naming it and litellm's
-  version), registers the entries (`bind`, `litellm.register_model`, kept across litellm's own
-  map reloads) and binds the map to the run's meter; `graph.runtime` records it on `run.start`
-  (`prices`). A resume reads it back (`CostMeter.seed_from_ledger`) and the launch item registers
-  those entries, so the resume prices as its launch did; a resume of a run whose `run.start` holds no
-  map (launched before 2026-12-02) prices at the map loaded now, warned once. A map litellm fell back
-  to is warned.
+  version) and binds the map to the run's meter; `graph.runtime` records it on `run.start`
+  (`prices`). A resume reads it back (`CostMeter.seed_from_ledger`). Every call of the run is priced
+  at its model's recorded entry (`PriceMap.entry_for`), handed to litellm's `cost_per_token` as the
+  model's information (`requested_model_info_override`), so nothing is written into litellm's map:
+  a resume prices exactly as its launch did, and litellm's own reload of its map mid-run (it retries
+  a failed fetch on a thread of its own) changes no price of the run. A resume of a run whose
+  `run.start` holds no map (launched before 2026-12-02) prices at the map loaded now, warned once. A
+  map litellm fell back to is warned.
 - litellm is imported lazily through `prices.litellm()`, with `LITELLM_MODE=PRODUCTION` set first, so
   its import loads no `.env` (it does in its default `DEV` mode, `litellm._process_defaults`); our keys
   come from `env.py` alone (user ruling 2026-12-02). `context_window_for` reads its map's
@@ -78,19 +80,19 @@ cost pie) and `usage.py` (cumulative spend rollup CLI).
   [--ledger-dir DIR] [--runs] [--top N]` — total, by provider/model/role/day (+ by run with
   `--runs`); sums each event's stored `total_cost_usd`.
 - `run.start` records `prices` (a `PriceMap` dump) when the launch bound one.
-- litellm relied on, documented: `cost_per_token`, `model_cost`, `register_model`;
-  undocumented, held by the version pin (`environment.yml`: `litellm=1.110.2`) and
-  `tests/test_litellm_pricing.py` (recorded vendor usages against hand totals from the vendors'
-  price pages): `get_model_cost_map_source_info`,
+- litellm relied on, documented: `cost_per_token`, `model_cost`; undocumented, held by the version
+  pin (`environment.yml`: `litellm=1.110.2`) and `tests/test_litellm_pricing.py` (recorded vendor
+  usages against hand totals from the vendors' price pages): `cost_per_token`'s
+  `requested_model_info_override`, `get_model_cost_map_source_info`,
   `responses.utils.ResponseAPILoggingUtils.transform_response_api_usage_to_chat_usage`,
   `llms.anthropic.chat.transformation.AnthropicConfig.calculate_usage`,
   `VertexGeminiConfig._calculate_usage`, and (tests only) `_internal_context._billing_time`.
 - Residuals: the map is community-maintained (BerriAI), so a wrong entry is caught by no second
   source; a new model can lag the map by days (the launch then refuses its member); Chinese public
   holidays are not in DeepSeek's off-peak windows (booked at peak); per-request server-tool fees
-  (Anthropic's web search on our harness) are whatever litellm reads from the usage object; a
-  resume registers the recorded entries over the map loaded now (`register_model` merges), so a key
-  the newer map adds to an entry stays.
+  (Anthropic's web search on our harness) are whatever litellm reads from the usage object; a model
+  the run's map does not record (only one outside the configuration) is priced at litellm's map as
+  loaded now.
 - Live checks: `pytest tests/test_live_prices.py --live -s` (litellm's live map loads and prices every
   configured member; free) and `pytest tests/test_live_langsmith.py --live -s` (traces).
 - Runtime LLM agents must not read this `DOCS.md`; this module only records
@@ -111,21 +113,23 @@ cost pie) and `usage.py` (cumulative spend rollup CLI).
 - `prices.per_million(provider, model) -> (input, output)` — litellm's price per million tokens at a
   small prompt (the spawn tool's model list); raises when litellm cannot price it.
 - `prices.price_problem(member) -> str | None` — why litellm cannot price a member.
-- `prices.loaded_map(members) -> PriceMap` / `prices.bind(price_map)` /
+- `PriceMap.entry_for(provider, model) -> (key, entry) | None` — the recorded entry litellm would read.
+- `prices.loaded_map(members) -> PriceMap` /
   `prices.configured_members()` / `prices.check_model_prices()` (the launch item; raises
   `PreflightWarning` with its warnings, `RuntimeError` naming the members it refuses).
 - `CallCost(role, member, provider, model, input_tokens=0, output_tokens=0, cache_read_tokens=0,
   cache_write_tokens=0, reasoning_tokens=0, input_cost_usd=0, output_cost_usd=0, total_cost_usd=0,
   failed_attempt=False, price_source="litellm", price_error=None, usage=None)` — one priced call; the
   payload of a `cost.call` monitor event. `price_source`: `litellm`, `litellm_counts`, `claude_sdk`,
-  `unpriced` (`costs.LITELLM`, `LITELLM_COUNTS`, `CLAUDE_SDK`, `UNPRICED`). Every field defaults, so a
-  payload from another build still validates.
+  `unpriced` (`costs.LITELLM`, `LITELLM_COUNTS`, `CLAUDE_SDK`, `UNPRICED`). A row recorded before
+  2026-12-02 is read as JSON by the ledger's readers, never validated.
 - `runtime_data_dir() -> Path` — re-exported from `auto_research.env`.
-- `cost_for_call(role, config, usage) -> CallCost` / `vendor_usage(provider, usage) -> dict` /
+- `cost_for_call(role, config, usage, prices_map=None) -> CallCost` (at the model's entry in
+  `prices_map`, else litellm's map) / `vendor_usage(provider, usage) -> dict` /
   `context_window_for(config) -> int | None`.
 - `CostMeter(run_id="", monitor=None)` — run-scoped accumulator. `.total_usd` / `.calls` /
   `.snapshot()` read the running state; `await .record_call(role, config, usage, *,
-  failed_attempt=False) -> CallCost` prices and records one call; `await .record(cost)` records a
+  failed_attempt=False) -> CallCost` prices one call at `.prices` and records it; `await .record(cost)` records a
   priced one; `await .record_session_total(role, member, provider, model, session_id,
   cumulative_usd) -> float` folds a Claude Code session's cumulative figure in as a delta. Recording
   is best-effort ([J2]). `.prices` (the bound `PriceMap` or `None`); `.unrecorded_prices` (a resumed
@@ -133,9 +137,10 @@ cost pie) and `usage.py` (cumulative spend rollup CLI).
 - `install_cost_meter(run_id="", monitor=None) -> CostMeter` / `current_cost_meter() -> CostMeter |
   None` — install the meter for this run / read the installed one. Install seeds the meter from the
   monitor's existing ledger (`CostMeter.seed_from_ledger`): the spend so far and the recorded map.
-- `traced_model_call(role, config, provider_call) -> ModelResponse` — prices the call once, sets it on
-  LangSmith when tracing, records it on the run's meter; a call that raises carrying `billed_usage` is
-  booked as a failed attempt, then re-raised. `tracing.usage_metadata(cost) -> dict` — what LangSmith
+- `traced_model_call(role, config, provider_call) -> ModelResponse` — prices the call once at the
+  run's map, sets it on LangSmith (when tracing) and records it on the run's meter; a call that raises
+  carrying `billed_usage` is priced, set on LangSmith and booked the same way as a failed attempt,
+  then re-raised. `tracing.usage_metadata(cost) -> dict` — what LangSmith
   is sent.
 - `usage.default_sources(data_dir=None)` / `usage.load_cost_records(paths, since=None)` /
   `usage.render_report(rows, since, top, by_run=False)` — rollup helpers behind the
@@ -169,7 +174,7 @@ Compacted 2026-08-05, again 2026-09-24 and 2026-10-19 (every entry); detail in g
   through litellm's transformers and `cost_per_token`; `CallCost` loses `cache_read_cost_usd` and
   `cache_write_cost_usd`, gains `price_error` and `usage`; `price_source` is `litellm`, `litellm_counts`,
   `claude_sdk` or `unpriced`; `CostMeter.record` (was `_add`), `.prices` a `PriceMap`, `.unrecorded_prices`;
-  `prices.py` keeps only the map litellm loaded (`PriceMap`, `loaded_map`, `bind`, `price_problem`,
+  `prices.py` keeps only the map litellm loaded (`PriceMap`, `loaded_map`, `price_problem`,
   `per_million`, `map_keys`, `provider_of`, `litellm`), recorded on `run.start`; `tracing` sends LangSmith
   `run.set(usage_metadata=…)` with the dollars and prices each call once. Deleted: `TokenRates`,
   `token_rates_for`, `_token_rates`, `_litellm_model_cost`, `_litellm_candidates`, `CostMeter.bind_prices`, the
@@ -177,3 +182,6 @@ Compacted 2026-08-05, again 2026-09-24 and 2026-10-19 (every entry); detail in g
   `RATES`/`SourceCopy`/`ModelPrice`/`PriceBook`/`cache_dir`/`load_sources`/`resolve_prices`/`price_book`/
   `source_rates`/`config_rates`/`litellm_candidates`/`unbound_price` and the fetch/cache helpers,
   `plot_run`'s pair-matched estimate (`_load_models_yaml`, `_build_rates`, `_calls_from_pairs`).
+- 2026-12-02 — Row U1 review fixes: a run's calls are priced at their model's recorded entry handed to litellm as
+  its model information (`PriceMap.entry_for`, `cost_for_call(prices_map=)`), nothing written into litellm's map
+  (`prices.bind` deleted); a failed attempt reaches LangSmith as the ledger books it (main's ruling B5).

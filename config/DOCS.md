@@ -169,6 +169,9 @@ uninstalled configuration rather than silently falling back here.
   declared variable the toolkit's default environment's activation leaves unset or sets without the
   separator. The
   `.example` ships the `heasoft` line commented.
+- `orchestration.yaml.runtime_context_usage_timeout_s` (10) — how long the driver waits for an SDK
+  runtime's own context figure (Claude Code's `get_context_usage`, asked as each request is read) before
+  the request's own size stands (`env.runtime_context_usage_timeout_s`; row U1, main's ruling B6).
 - `orchestration.yaml.model_silence_timeout_s` (120) and `model_attempt_timeout_s` (900) — the
   two limits on one streamed model call attempt (`env.model_call_timeouts`, read per call; row M1,
   2026-12-01). Silence is the SDK client's timeout on every phase: a stream that sends no byte for
@@ -499,3 +502,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-12-02 — Row U1 (user rulings: pricing relies on litellm alone): `priceMTk` retired from `models.yaml` and
   `RoleModelConfig`; "Model prices" rewritten (litellm's map, recorded on `run.start`; an unpriceable member refused
   at launch; the two-source and DeepSeek-at-peak rulings retired).
+- 2026-12-02 — Row U1 (main's ruling B6): `runtime_context_usage_timeout_s: 10` added to `orchestration.yaml` (and `.example`).

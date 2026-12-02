@@ -178,14 +178,6 @@ async def _check() -> str | None:
     return None
 
 
-@pytest.fixture
-def restored_terra():
-    """litellm's terra entry as it was: a test that binds a changed copy registers it back."""
-    original = {key: dict(prices.litellm().model_cost[key]) for key in prices.map_keys("openai", "gpt-5.6-terra")}
-    yield original
-    prices.litellm().register_model(original)
-
-
 def test_the_launch_item_runs_before_any_model_call():
     names = build_default_preflight().names()
     assert names.index("model_prices") < names.index("member_media")
@@ -219,12 +211,15 @@ def test_the_launch_binds_the_map_and_run_start_records_it(tmp_path, monkeypatch
     assert recorded == {"prices": meter.prices.model_dump(mode="json")}
 
 
-def test_a_resume_prices_at_the_map_its_launch_recorded(tmp_path, monkeypatch, restored_terra):
-    """The recorded entries are registered back, whatever litellm loaded now."""
+def test_a_resume_prices_at_the_map_its_launch_recorded(tmp_path, monkeypatch):
+    """Every call is priced at its model's recorded entry, whatever litellm's own map holds now (an
+    entry changed since, or one gaining a tier key the record lacks); litellm's map is left as it is."""
     _configure(tmp_path, monkeypatch)
     recorded = prices.loaded_map(prices.configured_members())
-    changed = {**recorded.entries["gpt-5.6-terra"], "input_cost_per_token": 7e-6}
+    changed = {key: value for key, value in recorded.entries["gpt-5.6-terra"].items() if "272k" not in key}
+    changed["input_cost_per_token"] = 7e-6  # and no long-context tier: the record's whole entry rules
     recorded = recorded.model_copy(update={"entries": {"gpt-5.6-terra": changed}})
+    held = dict(prices.litellm().model_cost["gpt-5.6-terra"])
     ledger = tmp_path / "monitor.jsonl"
     ledger.write_text(json.dumps({"run_id": "r", "sequence": 1, "event": "run.start", "team": "run",
                                   "data": {"prices": recorded.model_dump(mode="json")}}) + "\n")
@@ -233,10 +228,13 @@ def test_a_resume_prices_at_the_map_its_launch_recorded(tmp_path, monkeypatch, r
         meter = install_cost_meter(run_id="r", monitor=RunMonitor(chatter=10, jsonl_path=ledger))
         assert meter.prices == recorded and not meter.unrecorded_prices
         warning = await _check()
-        return warning, _usd(TERRA, ModelUsage(input_tokens=100_000))
+        small = await meter.record_call("r", TERRA, ModelUsage(input_tokens=100_000))
+        large = await meter.record_call("r", TERRA, ModelUsage(input_tokens=300_000))
+        return warning, small.total_cost_usd, large.total_cost_usd
 
-    warning, usd = asyncio.run(go())
-    assert warning is None and usd == pytest.approx(0.7)  # 100k below the 272k tier
+    warning, small, large = asyncio.run(go())
+    assert warning is None and small == pytest.approx(0.7) and large == pytest.approx(2.1)
+    assert prices.litellm().model_cost["gpt-5.6-terra"] == held
 
 
 def test_a_resume_of_a_run_that_recorded_no_map_prices_at_the_map_now_with_a_warning(tmp_path, monkeypatch):
@@ -284,3 +282,35 @@ def test_langsmith_is_sent_the_ledgers_dollars_through_usage_metadata(monkeypatc
     assert sent == tracing.usage_metadata(cost)
     assert (sent["input_tokens"], sent["input_token_details"]) == (5476, {"cache_read": 0, "cache_creation": 5244})
     assert sent["total_cost"] == pytest.approx(meter.total_usd) == pytest.approx(0.015218)
+
+
+def test_a_failed_attempt_reaches_langsmith_and_the_ledger_as_one_cost(monkeypatch):
+    """An attempt that raised after billing (``billed_usage``) is priced once: LangSmith's run is set
+    with it and the ledger books it, marked a failed attempt."""
+    from langsmith.run_trees import RunTree
+
+    from auto_research.models import ModelHandle
+
+    run = RunTree(name="llm_call", run_type="llm")
+    monkeypatch.setattr("langsmith.get_current_run_tree", lambda: run)
+
+    class Refused(ValueError):
+        pass
+
+    class Provider:
+        async def call(self, messages, config, **kwargs):
+            exc = Refused("the answer did not parse")
+            exc.billed_usage = _responses_usage(OPENAI_TURN1)
+            raise exc
+
+    async def go():
+        monitor = RunMonitor(chatter=10)
+        install_cost_meter(run_id="r", monitor=monitor)
+        with pytest.raises(Refused):
+            await ModelHandle(role="analyst", config=TERRA, provider=Provider()).call(
+                [{"role": "user", "content": "hi"}])
+        return [e.data for e in monitor.events if e.event == "cost.call"]
+
+    (row,) = asyncio.run(go())
+    assert row["failed_attempt"] and row["total_cost_usd"] == pytest.approx(0.015218)
+    assert run.extra["metadata"]["usage_metadata"]["total_cost"] == pytest.approx(row["total_cost_usd"])

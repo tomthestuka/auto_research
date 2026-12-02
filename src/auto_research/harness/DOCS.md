@@ -557,9 +557,7 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   `SessionNotResumable` (RuntimeError) — a recorded session that cannot be reopened (its record gone,
   a refusal); the driver records `session.reseed` and starts one on the ledger's rebuild.
   `FORK_TIMEOUT_S` (600).
-- Events (frozen): `Usage(usage, size)` (the latest `Request`'s usage reported after it, with that
-  request's size as the runtime reads it; no production runtime emits it since Codex's requests carry
-  their usage), `Request(response)`, `ToolResult(call_id, name, text, is_error=False,
+- Events (frozen): `Request(response)`, `ToolResult(call_id, name, text, is_error=False,
   figures=(), documents=())` (the runtime's own tools only), `TextSampled(token)` (read by the next `Request`), `Stopped(stop=
   "end_turn", content="", interrupted=False)`, `Failed(cause, provider=None)`; `RuntimeEvent`.
 - `RUNTIME_TOOL_CALL_EVENT` (`runtime_tool_call`), `RUNTIME_TOOL_RESULT_EVENT`
@@ -584,7 +582,7 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   `ToolResult`),
   `fault(cause, tool="", call_id="")`, `result_suffix() -> str`, `async stop_decision(stop,
   content="") -> str | None`.
-- `REQUEST_USAGE_EVENT` (`request_usage`: a `Usage` recorded, its `size` the one the trigger reads), `RUNTIME_COMPACTION_EVENT` (`runtime_compaction`), `COMPACTION_DROPPED_EVENT`
+- `RUNTIME_COMPACTION_EVENT` (`runtime_compaction`), `COMPACTION_DROPPED_EVENT`
   (`compaction_dropped`), `STOP_TIMEOUT_EVENT` (`compaction_stop_timeout`) (row CX).
 - `INTERRUPT_TIMEOUT_S` (30; bounds every wait for the runtime's interrupt), `AFTER_ACCEPT_EVENT` (`after_accept`), `NOT_RETURNED` (the shadow's answer to a call that never returned),
   `RuntimeStreamEnded` (the stream ended inside a turn: a `HarnessFault`).
@@ -735,4 +733,5 @@ the body (fault routing and the cancel rule, compaction).
   check, never the billed usage; `is_discovery_turn` and its skip removed (no adapter's size sums passes).
 - 2026-12-02 — Row U1 (user ruling: context size the harness's job; an SDK runtime's unit reads its runtime's own
   figure): `Runtime.context_size()` (optional), asked by `DrivenTurn._sized` as each request is read and set as its
-  `prompt_tokens`; `Usage` carries `size`, read by `_late_usage` (no summing of token classes of ours).
+  `prompt_tokens`. Deleted (main's ruling B2: dead since Codex's requests carry their usage): the `Usage` event,
+  `DrivenTurn._late_usage`, `REQUEST_USAGE_EVENT` (`request_usage`) and the reported-size bookkeeping.

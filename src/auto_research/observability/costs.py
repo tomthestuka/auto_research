@@ -38,7 +38,8 @@ class CallCost(BaseModel):
 
     Token classes mirror :class:`ModelUsage` (non-overlapping), for display. The dollars are
     litellm's: its prompt side (fresh input, cache reads and writes at their own rates) and its
-    completion side. Every field defaults, so a row recorded by an older or newer build validates.
+    completion side. Every field but the four names defaults; a row recorded before 2026-12-02
+    (with ``cache_read_cost_usd``) is read as JSON by the ledger's readers, never validated.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -130,11 +131,14 @@ def _litellm_usage(provider: str, raw: dict[str, Any]) -> Any:
     return ResponseAPILoggingUtils.transform_response_api_usage_to_chat_usage(raw)
 
 
-def cost_for_call(role: str, config: RoleModelConfig, usage: ModelUsage) -> CallCost:
-    """Price one call: litellm's ``cost_per_token`` over the vendor's usage object, at the map
-    litellm holds (the run's, bound at launch). A call litellm refuses is booked ``unpriced`` at
-    $0 with its reason, never raised: cost accounting never breaks a model call (preflight refuses
-    a member litellm cannot price, so a run meets this only for a member outside its config)."""
+def cost_for_call(role: str, config: RoleModelConfig, usage: ModelUsage,
+                  prices_map: PriceMap | None = None) -> CallCost:
+    """Price one call: litellm's ``cost_per_token`` over the vendor's usage object, at the model's
+    entry in ``prices_map`` (the run's, recorded on ``run.start``), handed to litellm as the
+    model's information; with no map, or a model it does not record, at litellm's own map. A call
+    litellm refuses is booked ``unpriced`` at $0 with its reason, never raised: cost accounting
+    never breaks a model call (preflight refuses a member litellm cannot price, so a run meets this
+    only for a member outside its config)."""
 
     raw = vendor_usage(config.provider, usage)
     row = CallCost(
@@ -143,10 +147,12 @@ def cost_for_call(role: str, config: RoleModelConfig, usage: ModelUsage) -> Call
         cache_read_tokens=usage.cache_read_tokens, cache_write_tokens=usage.cache_write_tokens,
         reasoning_tokens=usage.reasoning_tokens, usage=raw,
         price_source=LITELLM if usage.vendor is not None else LITELLM_COUNTS)
+    found = prices_map.entry_for(config.provider, config.model) if prices_map is not None else None
     try:
         prompt, completion = prices.litellm().cost_per_token(
             model=config.model, custom_llm_provider=prices.provider_of(config.provider),
-            usage_object=_litellm_usage(config.provider, raw))
+            usage_object=_litellm_usage(config.provider, raw),
+            requested_model_info_override={**found[1], "key": found[0]} if found is not None else None)
     except Exception as exc:  # noqa: BLE001 — recorded on the row, never raised into the call
         return row.model_copy(update={"price_source": UNPRICED,
                                       "price_error": f"{type(exc).__name__}: {str(exc)[:300]}"})
@@ -214,8 +220,8 @@ class CostMeter:
         run's ledger holds no ``cost.call`` rows, which makes this a no-op there.
 
         A started run's ledger (one holding ``run.start``) also gives back the price map its launch
-        recorded there (``prices``), which the preflight item binds so the resume prices as its
-        launch did; a launch that never started (no ``run.start``) takes its own.
+        recorded there (``prices``), so the resume prices as its launch did; a launch that never
+        started (no ``run.start``) takes its own.
         """
 
         from auto_research.monitor.events import read_rows
@@ -245,7 +251,7 @@ class CostMeter:
         """Price one provider call, add it to the running total, and log a ``cost.call`` event;
         ``failed_attempt`` marks a call that raised after billing (``CallCost.failed_attempt``)."""
 
-        cost = cost_for_call(role, config, usage)
+        cost = cost_for_call(role, config, usage, self.prices)
         if failed_attempt:
             cost = cost.model_copy(update={"failed_attempt": True})
         await self.record(cost)
