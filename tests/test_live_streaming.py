@@ -30,13 +30,10 @@ from typing import Any
 
 import httpx2
 import pytest
-from dotenv import load_dotenv
 
 from tests.dev_logs import dev_log_path
 
 pytestmark = pytest.mark.live
-
-load_dotenv()
 
 # Short to answer, long enough to think about.
 PROMPT = ("Find the smallest prime p greater than 1000 such that (p - 1) / 4 is also a prime. "

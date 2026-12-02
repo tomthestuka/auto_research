@@ -1,5 +1,5 @@
-"""Opt-in live check B9: one seat, two turns, a compaction inside the first and an image eviction
-at the boundary, on the configured Anthropic analyst member, wired as production wires a working
+"""Opt-in live check B9: one seat, two turns, a compaction inside the first and one at the
+boundary, losing no figure (each stays named and reopenable), on the configured Anthropic analyst member, wired as production wires a working
 analyst (``units.wiring.wire_unit``).
 
 What is real: the analyst unit and its prompt, its loop, its shell server and opener, the quick
@@ -16,28 +16,33 @@ reaches the store and a report may place it (the lineage job). Not done for the 
 and read by no check: the REPL's pinned toolkit view (receipts stamp the checkout's HEAD, the same
 commit here), the task's environment line and the environment fingerprint on receipts.
 
-The member's window is lowered (``context_tokens: 96000``, through ``tests.seats``), so its forced
-line is 63,000 tokens (window - 20k output reserve - 13k margin), and the task asks for eight
-plots: ~6k tokens of text and ~5.4k image tokens each, so the first turn passes the line, and its
-24 figures (~43k image tokens) exceed the 40k image budget, so the second turn's opening keeps only
-the newest sets.
+The member's window is lowered (``context_tokens: 130000``, through ``tests.seats``), so its forced
+line is 97,000 tokens (window - 20k output reserve - 13k margin), and the task asks for eight
+plots: ~6k tokens of text and ~5.4k image tokens each, ~108k with the ~15k prefix, so the first
+turn passes the line.
+
+What a compaction keeps (user ruling 2026-12-02): the context falls within its threshold and no
+information is lost, "not lost" meaning retrievable and visible by handle and logic. The image
+content riding a record is not required (production's figure carrying stays as it is); every
+figure receipt minted before a cut is named in its record, or reachable from what the record names
+(its call's result, whose ``view_receipt`` lists the figure), and ``view_receipt`` of the figure
+returns the image.
 
 Every request the adapter was sent is recorded and tagged: a compaction fork (``tool_choice="none"``,
 ``agents.compaction.fork_call``) or a loop request, and whether it returned. Checks: both turns
 file their report; no provider compaction (off, ruling B12); the first turn records our own
-compaction mid-turn (a ``<unit>.<action>.compaction`` line, trigger forced or media); the second
-turn's opening (its first loop request, after the turn boundary's fork) carries some, not all, of
-the figures the first turn produced, the newest set of the first turn's conversation among them;
-the second report places a figure of the first plot (round-1 figures stay citable); no provider
+compaction mid-turn (a ``<unit>.<action>.compaction`` line, trigger forced or media); every
+compaction record, the turn boundary's included, loses no figure minted before it (above); the
+second report places a figure of the first plot (round-1 figures stay citable); no provider
 error; the ledger's rebuild of every loop call equals what the adapter was sent; every fork that
 returned is a fork attempt a compaction line records without an error; spend recorded. No check
 reads a prompt size (row C2 changes how it is read).
 
     pytest tests/test_live_session_compaction.py --live -s -k two_turns
 
-Estimated cost on claude-sonnet-5 ($2/$10 per MTok): ~15-25 loop calls at 20-70k prompt tokens,
-mostly cache reads, plus two to five forks (one at the turn boundary; a fork reads only the cached
-prefix and writes the rest): about $1.5-3.5, $5 at worst (the 2026-12-01 run cost $3.29 over 51
+Estimated cost on claude-sonnet-5 ($2/$10 per MTok): ~15-25 loop calls at 20-110k prompt tokens,
+mostly cache reads, plus two to four forks (one at the turn boundary; a fork reads only the cached
+prefix and writes the rest, up to ~110k): about $2-4, $6 at worst (the 2026-12-01 run cost $3.29 over 51
 calls: a 70k window put its forced line at 37k, 17 compactions ran in one turn, no figure was
 minted).
 
@@ -67,8 +72,8 @@ _TEXT = "\n".join(
     f"bin {i}: rate {100 + i}.0 counts/s, background {3 + i % 7}.5 counts/s, PD {i % 11}.2 %"
     for i in range(330)
 )  # ~6k tokens
-#: B9's member window (``context_tokens``): its forced line at 63,000 tokens.
-B9_WINDOW = 96_000
+#: B9's member window (``context_tokens``): its forced line at 97,000 tokens (user ruling 2026-12-02).
+B9_WINDOW = 130_000
 #: The function name a model calls for ``research_toolkit.plot_utils.tk_plot`` (``ToolkitRegistry``).
 PLOT_FUNCTION = "research_toolkit_plot_utils_tk_plot"
 
@@ -152,6 +157,52 @@ def _png(path: Path, shade: int, segment: object, panel: int) -> dict:
             "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
 
 
+def _figures_lost(compactions: list, mine: list, store) -> list[str]:
+    """What a compaction lost (user ruling 2026-12-02: "not lost" is retrievable and visible by handle
+    and logic): for each compaction line in ``compactions`` and each figure receipt a tool result of
+    ``mine`` (the unit's ledger lines) showed before it, a problem when the record neither names the
+    figure nor names its call's result whose ``view_receipt`` lists it; and for every such figure, a
+    problem when production's ``view_receipt`` (``agents.react.execute_view_receipt``) does not return
+    its image, the bytes its receipt hashed."""
+    import re
+
+    from auto_research.agents.react import execute_view_receipt
+
+    def names(text: str, handle: str) -> bool:
+        return re.search(re.escape(handle) + r"(?![0-9])", text) is not None
+
+    results = {r.call_id: r.handle for r in store.receipts(kind="result")}
+    problems: list[str] = []
+
+    async def check() -> None:
+        views: dict = {}
+
+        async def view(handle: str):
+            if handle not in views:
+                views[handle] = await execute_view_receipt(store, {"handle": handle})
+            return views[handle]
+
+        for cut in compactions:
+            text = (((cut["data"] or {}).get("history") or {}).get("message")) or ""
+            where = f"{cut['event']} #{(cut['data'] or {}).get('number')}"
+            shown = [f["handle"] for row in mine if row["sequence"] < cut["sequence"]
+                     and row["event"].endswith(".tool_result")
+                     for f in ((row["data"] or {}).get("history") or {}).get("figures") or ()]
+            for handle in dict.fromkeys(shown):
+                receipt = store.get(handle)
+                result = results.get(getattr(receipt, "call_id", None))
+                reached = names(text, handle) or (
+                    result is not None and names(text, result) and names((await view(result)).text, handle))
+                if not reached:
+                    problems.append(f"{where}: {handle} is neither named in the record nor listed by a result it names")
+                opened = await view(handle)
+                if receipt is None or opened.is_error or [f.sha256 for f in opened.figures] != [receipt.sha256]:
+                    problems.append(f"{where}: view_receipt {handle} does not return its image")
+
+    asyncio.run(check())
+    return list(dict.fromkeys(problems))
+
+
 def test_live_one_seat_two_turns_compaction_and_boundary_eviction(tmp_path, monkeypatch):
     import dataclasses
 
@@ -159,7 +210,6 @@ def test_live_one_seat_two_turns_compaction_and_boundary_eviction(tmp_path, monk
     from auto_research.agents.roles import AnalystAgent
     from auto_research.models import load_registry
     from auto_research.models.providers.anthropic import AnthropicProvider
-    from auto_research.models.types import ModelMessage
     from auto_research.monitor import RunMonitor
     from auto_research.observability.costs import install_cost_meter
     from auto_research.run_control import RunControl
@@ -238,16 +288,15 @@ def test_live_one_seat_two_turns_compaction_and_boundary_eviction(tmp_path, monk
                 # Each brief its parent's (step 6a: one entry for a turn from a brief, `Unit.run_brief`).
                 report1 = await worker.run_brief(first, sender="analyst_lead")
                 produced = list(worker._figure_catalog["self"])
-                loops_before = sum(1 for kind, _, returned in sent if kind == "loop" and returned)
                 report2 = await worker.run_brief(second, sender="analyst_lead")
-                return report1, report2, produced, loops_before, meter
+                return report1, report2, produced, meter
             finally:
                 await worker.driver.close()
                 for sandbox in run.sandboxes:
                     await sandbox.shutdown()
                 await run.processes.shutdown()
 
-        report1, report2, figures_turn1, loops_before, meter = asyncio.run(main())
+        report1, report2, figures_turn1, meter = asyncio.run(main())
     rows = [json.loads(line) for line in ledger.read_text().splitlines() if line.strip()]
     loops = [messages for kind, messages, returned in sent if kind == "loop" and returned]
     forks = [messages for kind, messages, returned in sent if kind == "fork" and returned]
@@ -278,25 +327,19 @@ def test_live_one_seat_two_turns_compaction_and_boundary_eviction(tmp_path, monk
     mid_turn = [r for r in compactions if r["sequence"] < starts[1]
                 and (r["data"] or {}).get("trigger") in ("forced", "media")]
     assert mid_turn, "the first turn passed its forced line and our compaction never ran"
-    # Turn 2 opens with its first loop request (the turn boundary's fork comes before it).
-    opening = loops[loops_before]
-    carried = [f for m in opening if isinstance(m, ModelMessage) for f in m.figures]
-    kept = {f.sha256 for f in carried}
-    produced = {f.sha256 for f in figures_turn1}
-    assert 0 < len(kept) < len(produced), "the boundary kept the newest sets"
-    assert kept <= produced, "the boundary carried a figure the first turn did not produce"
-    # Ruling B6.3/B8 (`harness.context.keep_newest`): the newest set the first turn's conversation
-    # ended with rides the boundary. Production's sets are message parts (a compaction record's
-    # figures, a tool result's, a `view_receipt` of one figure), read from the ledger's rebuild;
-    # their wholeness is frozen deterministically (`keep_newest`'s tests).
-    turns = list(history.turns_for(ledger, KEY).values())
-    newest = history.turn_figure_sets(turns[0].messages)[-1]
-    assert {f.sha256 for f in newest} <= kept, "the boundary dropped the newest figure set"
+    # No compaction lost a figure (user ruling 2026-12-02): each figure minted before a cut is named
+    # in its record or reached from it, and reopens with view_receipt; the turn boundary's record
+    # (`.history.compaction`) is one of them.
+    assert any(r["event"].endswith(".history.compaction") for r in compactions), "no turn-boundary record"
+    assert figures_turn1, "the first turn minted no figure"
+    lost = _figures_lost(compactions, mine, worker.receipts)
+    assert not lost, lost
     # The very first plot is segment 1's set of three panels: any of them stays citable in turn 2.
     first_set = {f.sha256 for f in figures_turn1[:3]}
     assert first_set & {f.sha256 for f in report2.figures}, "round-1 figures stay citable"
     # The ledger rebuilds every loop call as the adapter was sent it; every fork that returned is a
     # fork attempt a compaction line records without an error, and no other fork was sent.
+    turns = list(history.turns_for(ledger, KEY).values())
     rebuilt = [[history.encode_message(m) for m in c.messages] for t in turns for c in t.calls]
     assert rebuilt == [[history.encode_message(m) for m in call] for call in loops]
     assert len(forks) == sum(1 for a in attempts if "error" not in a), record
