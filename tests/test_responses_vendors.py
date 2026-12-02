@@ -29,6 +29,7 @@ from auto_research.models.providers.zai import ZaiProvider
 from auto_research.models.types import CHAT_PROVIDERS, ModelMessage, RoleModelConfig
 from auto_research.schemas import FigureRef
 from tests.media_files import png_bytes
+from tests.vendor_wire import over_the_wire
 
 
 ADAPTERS: tuple[type[ResponsesProvider], ...] = (
@@ -95,7 +96,7 @@ class _FakeOpenAI:
 
 @pytest.fixture(autouse=True)
 def _fake_client(monkeypatch):
-    monkeypatch.setattr("openai.AsyncOpenAI", _FakeOpenAI)
+    monkeypatch.setattr("openai.AsyncOpenAI", over_the_wire("openai", _FakeOpenAI))
     _FakeResponses.last = None
     _FakeOpenAI.last_init = None
 
@@ -149,10 +150,14 @@ def test_each_vendor_declares_a_distinct_documented_policy(adapter):
 
 @pytest.mark.parametrize("adapter", ADAPTERS, ids=lambda a: a.vendor.name)
 def test_the_shared_retry_layer_owns_responses_retries_and_each_attempt_is_bounded(adapter):
-    """SDK defaults are ten minutes plus two hidden retries; this repo logs and owns retries."""
+    """SDK defaults are ten minutes plus two hidden retries; this repo logs and owns retries. The
+    client's timeout is the silence limit, and the request streams."""
+    from auto_research.env import model_call_timeouts
+
     _call(adapter)
-    assert _FakeOpenAI.last_init["timeout"] == 300.0
+    assert _FakeOpenAI.last_init["timeout"] == model_call_timeouts().silence_s
     assert _FakeOpenAI.last_init["max_retries"] == 0
+    assert _FakeResponses.last["stream"] is True
 
 
 def test_qwen_enables_its_documented_session_cache_for_every_call():
@@ -468,7 +473,7 @@ def test_a_vendor_that_declines_the_forced_call_fails_loudly(adapter, monkeypatc
 
     monkeypatch.setattr(
         "openai.AsyncOpenAI",
-        type("_C", (), {"__init__": lambda self, *a, **k: setattr(self, "responses", _Silent())}),
+        over_the_wire("openai", type("_C", (), {"__init__": lambda self, *a, **k: setattr(self, "responses", _Silent())})),
     )
     # No items at all: neither an answer nor a tool call in progress, which is the one case
     # that stays non-retryable (a `ValueError` here would burn the retry budget on a vendor
@@ -642,7 +647,7 @@ def test_a_structured_answer_with_an_extra_tool_call_is_retried_loudly(monkeypat
 
     monkeypatch.setattr(
         "openai.AsyncOpenAI",
-        type("_C", (), {"__init__": lambda self, *a, **k: setattr(self, "responses", _Mixed())}),
+        over_the_wire("openai", type("_C", (), {"__init__": lambda self, *a, **k: setattr(self, "responses", _Mixed())})),
     )
     with pytest.raises(ValueError, match="premature"):
         _call(DashscopeProvider, schema=_Verdict, tools=_tools())
@@ -879,7 +884,7 @@ def test_native_schema_emptiness_is_retryable_and_names_the_status(monkeypatch):
 
     monkeypatch.setattr(
         "openai.AsyncOpenAI",
-        type("_C", (), {"__init__": lambda self, *a, **k: setattr(self, "responses", _Empty())}),
+        over_the_wire("openai", type("_C", (), {"__init__": lambda self, *a, **k: setattr(self, "responses", _Empty())})),
     )
     # A native-schema vendor, i.e. one that does NOT ride the emit tool.
     native = [a for a in ADAPTERS if not a.vendor.schema_via_tool]
@@ -1102,7 +1107,7 @@ def test_an_empty_emit_answer_reports_what_the_vendor_actually_sent(
 
     Before this, all four produced `parsed={}` and an identical downstream Pydantic error.
     """
-    monkeypatch.setattr("openai.AsyncOpenAI", _emitting(arguments))
+    monkeypatch.setattr("openai.AsyncOpenAI", over_the_wire("openai", _emitting(arguments)))
     provider = DashscopeProvider()
     with pytest.raises(ValueError) as caught:
         asyncio.run(provider.call(_messages(), _cfg(DashscopeProvider), schema=_Verdict))
@@ -1121,7 +1126,7 @@ def test_an_empty_emit_answer_reports_what_the_vendor_actually_sent(
 def test_the_empty_emit_answer_stays_retryable(monkeypatch):
     """A ValueError, so the role layer's bounded structured retry gets it — the same class as
     the native branch's unparseable answer. A RuntimeError here would end the call outright."""
-    monkeypatch.setattr("openai.AsyncOpenAI", _emitting("{}"))
+    monkeypatch.setattr("openai.AsyncOpenAI", over_the_wire("openai", _emitting("{}")))
     provider = DashscopeProvider()
     with pytest.raises(ValueError) as caught:
         asyncio.run(provider.call(_messages(), _cfg(DashscopeProvider), schema=_Verdict))
@@ -1134,7 +1139,7 @@ def test_a_huge_unusable_argument_string_is_capped_in_the_message(monkeypatch):
     from auto_research.models.providers._responses import _RAW_ARGUMENTS_CAP
 
     huge = '{"rationale": "' + "x" * 20000
-    monkeypatch.setattr("openai.AsyncOpenAI", _emitting(huge))
+    monkeypatch.setattr("openai.AsyncOpenAI", over_the_wire("openai", _emitting(huge)))
     with pytest.raises(ValueError) as caught:
         asyncio.run(
             DashscopeProvider().call(_messages(), _cfg(DashscopeProvider), schema=_Verdict)
@@ -1150,7 +1155,7 @@ def test_a_populated_emit_answer_is_untouched(monkeypatch):
     case behind a new check."""
     monkeypatch.setattr(
         "openai.AsyncOpenAI",
-        _emitting(json.dumps({"accepted": True, "rationale": "sound"})),
+        over_the_wire("openai", _emitting(json.dumps({"accepted": True, "rationale": "sound"}))),
     )
     response = asyncio.run(
         DashscopeProvider().call(_messages(), _cfg(DashscopeProvider), schema=_Verdict)
@@ -1174,7 +1179,7 @@ def test_a_garbled_function_call_carries_its_fault(monkeypatch):
         def __init__(self, *a, **k):
             self.responses = _R()
 
-    monkeypatch.setattr("openai.AsyncOpenAI", _C)
+    monkeypatch.setattr("openai.AsyncOpenAI", over_the_wire("openai", _C))
     tools = [{"name": "read_file", "description": "d",
               "input_schema": {"type": "object", "properties": {}, "required": []}}]
     out = asyncio.run(DeepSeekProvider().call(_messages(), _cfg(DeepSeekProvider), tools=tools))

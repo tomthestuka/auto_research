@@ -304,10 +304,14 @@ class ClaudeAgentRuntime:
         member = unit.model.config
         parameters = dict(member.parameters)
         thinking = parameters.pop("thinking", None)
-        max_tokens = parameters.pop("max_tokens", None)
         if parameters:
-            raise ValueError(f"{member.name}: {self.name} passes only `thinking` and `max_tokens` to "
-                             f"its CLI; the member also sets {sorted(parameters)}")
+            raise ValueError(f"{member.name}: {self.name} passes only `thinking` to its CLI; the "
+                             f"member also sets {sorted(parameters)}")
+        # The output cap our own adapter sends for this member (Anthropic's `MAX_TOKENS`), so a
+        # unit's model writes the same length on either runtime.
+        from auto_research.models.providers import output_limit
+
+        max_tokens = output_limit(member)
         place = agent_jail(unit, label="claude")
         self._home = place.home
         prune_home(place.home, transcripts)  # a fresh home but for the sessions' transcripts

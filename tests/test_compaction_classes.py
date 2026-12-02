@@ -46,9 +46,11 @@ def _config(monkeypatch, **kw):
 
 
 def _member(window: int = 100_000) -> RoleModelConfig:
-    """A member with a 100k-token window and an 8k output limit: the forced line is 79k."""
-    return RoleModelConfig(name="m", provider="deepseek", model="deepseek-flash", context_tokens=window,
-                           parameters={"max_tokens": 8_000})
+    """A member whose forced line is ``window`` - 21k (79k by default): its adapter puts no output
+    cap on a request (``providers.output_limit``), so the full 20k reserve and the 13k margin come
+    off a window 12k larger than ``window``."""
+    return RoleModelConfig(name="m", provider="deepseek", model="deepseek-flash",
+                           context_tokens=window + 12_000)
 
 
 class _Provider:

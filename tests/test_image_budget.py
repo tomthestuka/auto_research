@@ -15,6 +15,7 @@ from auto_research.models.types import ModelMessage, ModelResponse, ToolCall, To
 from auto_research.monitor import RunMonitor
 from auto_research.provenance.store import ReceiptStore
 from auto_research.schemas import FigureRef
+from tests.vendor_wire import over_the_wire
 
 W, H = 1400, 1000
 PER_IMAGE = math.ceil(W / 28) * math.ceil(H / 28)  # 50 x 36 = 1800 tokens
@@ -209,7 +210,7 @@ def test_the_adapter_applies_the_window_dependent_ceiling(monkeypatch):
             self.beta = SimpleNamespace(messages=self.messages)
 
     monkeypatch.setattr(adapter, "plan_for_call", spy)
-    monkeypatch.setattr("anthropic.AsyncAnthropic", _Client)
+    monkeypatch.setattr("anthropic.AsyncAnthropic", over_the_wire("anthropic", _Client))
     cfg = RoleModelConfig(name="w", provider="anthropic", model="claude-sonnet-5")
     asyncio.run(adapter.AnthropicProvider().call([ModelMessage(role="user", content="hi")], cfg))
     assert seen["max_images"] == 600

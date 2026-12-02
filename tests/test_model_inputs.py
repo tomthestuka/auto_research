@@ -31,6 +31,7 @@ from auto_research.models.types import (
 from auto_research.schemas import DocumentRef, FigureRef
 from tests.media_files import pdf_bytes, png_bytes
 from tests.fixtures.reach import opener_for
+from tests.vendor_wire import over_the_wire
 
 PARSED_TEXT = "The polarization degree rises with energy (Table 2)."
 
@@ -135,8 +136,8 @@ def wire(monkeypatch):
     import anthropic
     import openai
 
-    monkeypatch.setattr(anthropic, "AsyncAnthropic", _Anthropic)
-    monkeypatch.setattr(openai, "AsyncOpenAI", _Responses)
+    monkeypatch.setattr(anthropic, "AsyncAnthropic", over_the_wire("anthropic", _Anthropic))
+    monkeypatch.setattr(openai, "AsyncOpenAI", over_the_wire("openai", _Responses))
     monkeypatch.setattr("google.genai.Client", _Gemini)
     _Wire.request = {}
     return _Wire
@@ -163,8 +164,7 @@ def _sent(request) -> str:
 def _handle(provider: str, model: str) -> ModelHandle:
     from auto_research.models.providers import provider_for
 
-    config = RoleModelConfig(name="m", provider=provider, model=model,
-                             parameters={"max_tokens": 1024} if provider == "anthropic" else {})
+    config = RoleModelConfig(name="m", provider=provider, model=model)
     return ModelHandle(role="analyst", config=config, provider=provider_for(provider))
 
 

@@ -31,6 +31,7 @@ from auto_research.models.types import (
     ToolResultMessage,
     ToolResultPart,
 )
+from tests.vendor_wire import over_the_wire
 
 _ANTHROPIC_TOOL = "tool_search_tool_bm25_20251119"
 
@@ -201,7 +202,7 @@ def _reset():
 def _call_anthropic(monkeypatch, messages=None, cache_prefix=False):
     import anthropic
 
-    monkeypatch.setattr(anthropic, "AsyncAnthropic", _FakeAnthropic)
+    monkeypatch.setattr(anthropic, "AsyncAnthropic", over_the_wire("anthropic", _FakeAnthropic))
     monkeypatch.setattr(
         "auto_research.models.providers.anthropic.tool_search_config", _enabled
     )
@@ -305,7 +306,7 @@ def test_openai_declares_search_tool_and_defers(monkeypatch):
     import openai
 
     _FakeOpenAI.store = {}
-    monkeypatch.setattr(openai, "AsyncOpenAI", _FakeOpenAI)
+    monkeypatch.setattr(openai, "AsyncOpenAI", over_the_wire("openai", _FakeOpenAI))
     monkeypatch.setattr("auto_research.models.providers._responses.tool_search_config", _enabled)
     cfg = RoleModelConfig(name="m", provider="openai", model="gpt-5.5")
     response = asyncio.run(OpenAIProvider().call(_messages(), cfg, tools=_tools()))
@@ -322,7 +323,7 @@ def test_openai_replays_discovery_items(monkeypatch):
     import openai
 
     _FakeOpenAI.store = {}
-    monkeypatch.setattr(openai, "AsyncOpenAI", _FakeOpenAI)
+    monkeypatch.setattr(openai, "AsyncOpenAI", over_the_wire("openai", _FakeOpenAI))
     monkeypatch.setattr("auto_research.models.providers._responses.tool_search_config", _enabled)
     cfg = RoleModelConfig(name="m", provider="openai", model="gpt-5.5")
     turn = ModelResponse(
@@ -341,7 +342,7 @@ def test_openai_disabled_sends_no_search_tool(monkeypatch):
     import openai
 
     _FakeOpenAI.store = {}
-    monkeypatch.setattr(openai, "AsyncOpenAI", _FakeOpenAI)
+    monkeypatch.setattr(openai, "AsyncOpenAI", over_the_wire("openai", _FakeOpenAI))
     monkeypatch.setattr("auto_research.models.providers._responses.tool_search_config", _disabled)
     cfg = RoleModelConfig(name="m", provider="openai", model="gpt-5.5")
     asyncio.run(OpenAIProvider().call(_messages(), cfg, tools=_tools()))
@@ -374,7 +375,7 @@ def test_anthropic_compose_declares_its_tools_so_every_block_resolves(monkeypatc
         ToolResultPart(tool_call_id="tu_1", name="ask_human", content="ok")
     ])]
 
-    monkeypatch.setattr(anthropic, "AsyncAnthropic", _FakeAnthropic)
+    monkeypatch.setattr(anthropic, "AsyncAnthropic", over_the_wire("anthropic", _FakeAnthropic))
     monkeypatch.setattr(
         "auto_research.models.providers.anthropic.tool_search_config", _enabled
     )
@@ -435,7 +436,7 @@ def test_openai_capture_translates_discovery_items_to_their_input_shape(monkeypa
     import openai
 
     _FakeOpenAI.store = {}
-    monkeypatch.setattr(openai, "AsyncOpenAI", _FakeOpenAI)
+    monkeypatch.setattr(openai, "AsyncOpenAI", over_the_wire("openai", _FakeOpenAI))
     monkeypatch.setattr("auto_research.models.providers._responses.tool_search_config", _enabled)
     cfg = RoleModelConfig(name="m", provider="openai", model="gpt-5.5")
 
@@ -448,9 +449,10 @@ def test_openai_capture_translates_discovery_items_to_their_input_shape(monkeypa
         assert "created_by" not in block, f"output-only field survived into {block['type']}"
     call, output = response.provider_parts
     assert call["arguments"] == {"query": "pcube"}, "the search query is preserved"
-    assert output["tools"] == [{"tool_name": "research_toolkit_xspec_utils_ixpe_pcube"}], (
-        "the loaded tool definitions are preserved — they are why the item is replayed at all"
-    )
+    # The loaded tool definitions are preserved — they are why the item is replayed at all. Read
+    # by name: the SDK parses each definition into its own type, as it does a real response.
+    assert [tool.get("tool_name") for tool in output["tools"]] == [
+        "research_toolkit_xspec_utils_ixpe_pcube"]
 
 
 def test_openai_input_fields_are_read_from_the_sdk_not_hand_listed():

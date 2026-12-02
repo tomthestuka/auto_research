@@ -31,6 +31,7 @@ from auto_research.models.providers.google import GoogleProvider
 from auto_research.models.providers.openai import OpenAIProvider, _as_input_item
 from auto_research.models.types import ModelHandle, ModelMessage, RoleModelConfig
 from tests.media_files import png_bytes
+from tests.vendor_wire import over_the_wire
 
 
 def _pin_context_editing(monkeypatch, *, enabled: bool):
@@ -127,10 +128,8 @@ class _FakeAnthropic:
 
     async def parse(self, **request):
         _FakeAnthropic.last_parse = request
-        instance = request["output_format"](accepted=True, rationale="ok")
         content = [SimpleNamespace(type="text", text='{"accepted": true, "rationale": "ok"}')]
         return SimpleNamespace(
-            parsed_output=instance,
             content=content,
             usage=SimpleNamespace(input_tokens=11, output_tokens=7),
         )
@@ -157,12 +156,14 @@ class _FakeAnthropicBeta:
 
 
 def test_anthropic_structured_output_uses_parse(monkeypatch):
-    monkeypatch.setattr("anthropic.AsyncAnthropic", _FakeAnthropic)
+    monkeypatch.setattr("anthropic.AsyncAnthropic", over_the_wire("anthropic", _FakeAnthropic))
     provider = AnthropicProvider()
     resp = asyncio.run(provider.call(_messages(), _cfg(), schema=_Verdict))
 
-    # Native structured output via messages.parse(output_format=schema).
-    assert _FakeAnthropic.last_parse["output_format"] is _Verdict
+    # Native structured output: the stream's parse sends the schema as `output_config.format`.
+    fmt = _FakeAnthropic.last_parse["output_config"]["format"]
+    assert fmt["type"] == "json_schema" and set(fmt["schema"]["required"]) == {"accepted", "rationale"}
+    assert _FakeAnthropic.last_parse["stream"] is True
     assert resp.parsed == {"accepted": True, "rationale": "ok"}
     assert _Verdict.model_validate(resp.parsed).accepted is True
     assert resp.tool_calls == []
@@ -204,7 +205,7 @@ def test_anthropic_cache_prefix_marks_system(monkeypatch, ctx_editing, namespace
     whichever way `context_mgmt_enabled` is set on the host.
     """
     _pin_context_editing(monkeypatch, enabled=ctx_editing)
-    monkeypatch.setattr("anthropic.AsyncAnthropic", _FakeAnthropic)
+    monkeypatch.setattr("anthropic.AsyncAnthropic", over_the_wire("anthropic", _FakeAnthropic))
     _FakeAnthropic.last_namespace = None
     tools = [{"name": "t", "description": "d", "input_schema": {"type": "object", "properties": {}}}]
     asyncio.run(AnthropicProvider().call(_messages(), _cfg(), tools=tools, cache_prefix=True))
@@ -218,7 +219,7 @@ def test_anthropic_cache_prefix_marks_system(monkeypatch, ctx_editing, namespace
 
 
 def test_anthropic_cache_prefix_off_leaves_messages_unmarked(monkeypatch):
-    monkeypatch.setattr("anthropic.AsyncAnthropic", _FakeAnthropic)
+    monkeypatch.setattr("anthropic.AsyncAnthropic", over_the_wire("anthropic", _FakeAnthropic))
     tools = [{"name": "t", "description": "d", "input_schema": {"type": "object", "properties": {}}}]
     asyncio.run(AnthropicProvider().call(_messages(), _cfg(), tools=tools, cache_prefix=False))
     req = _FakeAnthropic.last_request
@@ -233,7 +234,7 @@ def test_anthropic_cache_prefix_off_leaves_messages_unmarked(monkeypatch):
 def test_anthropic_cache_prefix_marks_schema_tail(monkeypatch, ctx_editing, namespace):
     """Same sweep on the structured-output path — `parse` exists on both namespaces."""
     _pin_context_editing(monkeypatch, enabled=ctx_editing)
-    monkeypatch.setattr("anthropic.AsyncAnthropic", _FakeAnthropic)
+    monkeypatch.setattr("anthropic.AsyncAnthropic", over_the_wire("anthropic", _FakeAnthropic))
     _FakeAnthropic.last_namespace = None
     asyncio.run(AnthropicProvider().call(_messages(), _cfg(), schema=_Verdict, cache_prefix=True))
     assert _FakeAnthropic.last_namespace == namespace
@@ -242,7 +243,7 @@ def test_anthropic_cache_prefix_marks_schema_tail(monkeypatch, ctx_editing, name
 
 
 def test_anthropic_function_calling(monkeypatch):
-    monkeypatch.setattr("anthropic.AsyncAnthropic", _FakeAnthropic)
+    monkeypatch.setattr("anthropic.AsyncAnthropic", over_the_wire("anthropic", _FakeAnthropic))
     provider = AnthropicProvider()
     tools = [
         {
@@ -264,7 +265,7 @@ def test_anthropic_function_calling(monkeypatch):
 
 
 def test_anthropic_required_maps_to_any(monkeypatch):
-    monkeypatch.setattr("anthropic.AsyncAnthropic", _FakeAnthropic)
+    monkeypatch.setattr("anthropic.AsyncAnthropic", over_the_wire("anthropic", _FakeAnthropic))
     provider = AnthropicProvider()
     tools = [{"name": "t", "description": "d", "input_schema": {"type": "object", "properties": {}}}]
     asyncio.run(provider.call(_messages(), _cfg(), tools=tools, tool_choice="required"))
@@ -325,7 +326,7 @@ class _FakeOpenAI:
 
 
 def test_openai_structured_output_parse(monkeypatch):
-    monkeypatch.setattr("openai.AsyncOpenAI", _FakeOpenAI)
+    monkeypatch.setattr("openai.AsyncOpenAI", over_the_wire("openai", _FakeOpenAI))
     resp = asyncio.run(OpenAIProvider().call(_messages(), _cfg(), schema=_Verdict))
     fmt = _FakeResponses.last["text"]["format"]
     assert fmt["type"] == "json_schema" and fmt["strict"] is True
@@ -429,14 +430,14 @@ class _TrailingOpenAI:
 def test_openai_structured_output_tolerates_trailing_data(monkeypatch):
     """A valid JSON object followed by extra content (a reasoning-model quirk that
     crashed a live run via a bare json.loads) must parse to the object, not raise."""
-    monkeypatch.setattr("openai.AsyncOpenAI", _TrailingOpenAI)
+    monkeypatch.setattr("openai.AsyncOpenAI", over_the_wire("openai", _TrailingOpenAI))
     resp = asyncio.run(OpenAIProvider().call(_messages(), _cfg(), schema=_Verdict))
     assert resp.parsed == {"accepted": True, "rationale": "ok"}
     assert _Verdict.model_validate(resp.parsed).accepted is True
 
 
 def test_openai_function_calling(monkeypatch):
-    monkeypatch.setattr("openai.AsyncOpenAI", _FakeOpenAI)
+    monkeypatch.setattr("openai.AsyncOpenAI", over_the_wire("openai", _FakeOpenAI))
     tools = [{"name": "research_toolkit_xspec_utils_plot_fit", "description": "d",
               "input_schema": {"type": "object", "properties": {"indices": {"type": "object"}}}}]
     resp = asyncio.run(OpenAIProvider().call(_messages(), _cfg(), tools=tools, tool_choice="required"))
@@ -732,7 +733,7 @@ def test_anthropic_interleaves_a_caption_before_each_of_several_figures(tmp_path
 
 def test_anthropic_images_kwarg_loads_bytes(monkeypatch, tmp_path):
     """Cross-agent figures passed via images= are base64'd into an image block, not text."""
-    monkeypatch.setattr("anthropic.AsyncAnthropic", _FakeAnthropic)
+    monkeypatch.setattr("anthropic.AsyncAnthropic", over_the_wire("anthropic", _FakeAnthropic))
     fig = _figure(tmp_path)
     tools = [{"name": "t", "description": "d", "input_schema": {"type": "object", "properties": {}}}]
     asyncio.run(AnthropicProvider().call(_messages(), _cfg(), tools=tools, images=[fig]))
@@ -816,7 +817,7 @@ class _FakeAnthropicRichTurn(_FakeAnthropic):
 
 
 def _rich_turn(monkeypatch):
-    monkeypatch.setattr("anthropic.AsyncAnthropic", _FakeAnthropicRichTurn)
+    monkeypatch.setattr("anthropic.AsyncAnthropic", over_the_wire("anthropic", _FakeAnthropicRichTurn))
     tools = [{"name": "t", "description": "d", "input_schema": {"type": "object", "properties": {}}}]
     return asyncio.run(AnthropicProvider().call(_messages(), _cfg(), tools=tools))
 
@@ -888,7 +889,7 @@ def test_schema_and_tools_are_not_mutually_exclusive(monkeypatch):
     """All three providers accept a schema and tools in one request (live-verified 2026-08-04);
     the model then either calls a tool or emits the structured answer. The exclusivity this
     replaced was self-imposed, and it is what forced the tool-less compose."""
-    monkeypatch.setattr("anthropic.AsyncAnthropic", _FakeAnthropic)
+    monkeypatch.setattr("anthropic.AsyncAnthropic", over_the_wire("anthropic", _FakeAnthropic))
     handle = ModelHandle(role="reviewer", config=_cfg(), provider=AnthropicProvider())
     resp = asyncio.run(handle.call(_messages(), schema=_Verdict, tools=_BOTH_TOOLS))
     assert resp.parsed == {"accepted": True, "rationale": "ok"}
@@ -903,18 +904,18 @@ def test_anthropic_sends_the_tools_alongside_the_schema(monkeypatch):
     nor the documented contract, and the terminal compose could not declare its tools — which is
     the request shape behind two run-killers.
     """
-    monkeypatch.setattr("anthropic.AsyncAnthropic", _FakeAnthropic)
+    monkeypatch.setattr("anthropic.AsyncAnthropic", over_the_wire("anthropic", _FakeAnthropic))
     asyncio.run(AnthropicProvider().call(_messages(), _cfg(), schema=_Verdict,
                                          tools=_BOTH_TOOLS, tool_choice="none"))
     sent = _FakeAnthropic.last_parse
-    assert sent["output_format"] is _Verdict, "structured output rides the parse path"
+    assert sent["output_config"]["format"]["type"] == "json_schema", "structured output rides the stream's parse"
     assert [t["name"] for t in sent["tools"]] == ["t"], "and the tools ride the same call"
     assert sent["tool_choice"] == {"type": "none"}
 
 
 def test_openai_sends_the_tools_alongside_the_schema(monkeypatch):
     """The OpenAI half of the same property: one `responses.create`, both parameters."""
-    monkeypatch.setattr("openai.AsyncOpenAI", _FakeOpenAI)
+    monkeypatch.setattr("openai.AsyncOpenAI", over_the_wire("openai", _FakeOpenAI))
     asyncio.run(OpenAIProvider().call(_messages(), _cfg(), schema=_Verdict,
                                       tools=_BOTH_TOOLS, tool_choice="none"))
     sent = _FakeResponses.last
@@ -931,12 +932,12 @@ def test_tool_choice_none_uses_each_provider_spelling(monkeypatch):
     table (so the definitions are still sent); Google *"Model is prohibited from making function
     calls"*. Live-verified on OpenAI and Anthropic 2026-08-06.
     """
-    monkeypatch.setattr("anthropic.AsyncAnthropic", _FakeAnthropic)
+    monkeypatch.setattr("anthropic.AsyncAnthropic", over_the_wire("anthropic", _FakeAnthropic))
     asyncio.run(AnthropicProvider().call(_messages(), _cfg(), tools=_BOTH_TOOLS,
                                          tool_choice="none"))
     assert _FakeAnthropic.last_request["tool_choice"] == {"type": "none"}
 
-    monkeypatch.setattr("openai.AsyncOpenAI", _FakeOpenAI)
+    monkeypatch.setattr("openai.AsyncOpenAI", over_the_wire("openai", _FakeOpenAI))
     asyncio.run(OpenAIProvider().call(_messages(), _cfg(), tools=_BOTH_TOOLS,
                                       tool_choice="none"))
     assert _FakeResponses.last["tool_choice"] == "none"

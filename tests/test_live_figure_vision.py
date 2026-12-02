@@ -334,7 +334,6 @@ def test_live_many_image_request_that_used_to_400(tmp_path):
         name="worker",
         provider="anthropic",
         model="claude-sonnet-5",
-        parameters={"max_tokens": 512},
     )
 
     response = asyncio.run(AnthropicProvider().call(convo, cfg))
@@ -659,7 +658,6 @@ def test_live_pending_server_tool_with_figures_that_used_to_400(tmp_path, monkey
             name="worker",
             provider="anthropic",
             model="claude-sonnet-5",
-            parameters={"max_tokens": 2048},
         ),
         provider=AnthropicProvider(),
     )

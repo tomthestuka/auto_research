@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 import yaml
+from tests.vendor_wire import over_the_wire
 
 
 class _Vendor:
@@ -54,7 +55,7 @@ def _configure(tmp_path, monkeypatch, reviewer_model: str, coder: bool = False):
     config.mkdir()
     (config / "models.yaml").write_text(yaml.safe_dump({"roles": roles}), encoding="utf-8")
     monkeypatch.setenv("AUTO_RESEARCH_CONFIG_DIR", str(config))
-    monkeypatch.setattr(openai, "AsyncOpenAI", _Vendor)
+    monkeypatch.setattr(openai, "AsyncOpenAI", over_the_wire("openai", _Vendor))
     _Vendor.requests = []
 
 
@@ -133,7 +134,7 @@ def test_a_rate_limit_storm_names_the_last_error_it_waited_out(tmp_path, monkeyp
     with pytest.raises(RuntimeError) as caught:
         asyncio.run(media_probe.check_member_media())
     message = str(caught.value)
-    assert "no answer within 0.5 s, retries included; the last error retried: _RateLimited: " in message
+    assert "no answer within 0.5 s, retries included; the last error retried: RateLimitError: " in message
     assert "rate limit reached for requests" in message
 
 

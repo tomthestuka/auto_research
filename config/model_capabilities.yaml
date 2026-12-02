@@ -34,3 +34,4 @@ zai:
 dashscope:
   qwen3.8-max:  {images: true, documents: true}       # "Image, Text, Video"; input_file supported
   qwen3.7-plus: {images: true, documents: false}      # "Image, Text, Video"; not in input_file list
+  qwen4-max:    {images: true, documents: false}      # "Text, image, video"; no file input listed

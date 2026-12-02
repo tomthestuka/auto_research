@@ -44,6 +44,8 @@ gate_layer_b_output_cap: 100000  # pytest output kept on a Layer-B failure, so t
 provider_retry_max: 8                # retries per model call after the first failure; non-transient errors raise at once
 provider_retry_base_cooldown_s: 60   # first cooldown; doubles each retry, jittered down so agents desynchronize
 provider_retry_max_cooldown_s: 600   # cooldown ceiling
+model_silence_timeout_s: 120         # a model stream silent this long is a dead connection (transient)
+model_attempt_timeout_s: 1800        # backstop on one streamed model call attempt (transient)
 
 # ── Context management (Anthropic provider-native context editing; beta — clears stale tool results server-side on long loops) ──
 context_mgmt_enabled: false                # off by ruling B12: each clear rewrites the whole prompt cache; compaction is the bound

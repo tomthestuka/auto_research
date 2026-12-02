@@ -289,8 +289,10 @@ def is_transient_provider_error(exc: BaseException, provider: str = "") -> bool:
     """True when ``exc`` is worth waiting out: overload/rate-limit/5xx/connection.
 
     Provider SDK errors carry an HTTP status as ``status_code`` (Anthropic/OpenAI)
-    or ``code`` (Google genai); connection and timeout failures are the SDKs'
-    connection-error types or raw httpx transport errors.
+    or ``code`` (Google genai); an error event inside a stream carries the status its type stands
+    for (``providers._streaming.StreamErrorEvent``); connection and timeout failures are the SDKs'
+    connection-error types, raw httpx/httpx2 transport errors, a stream that closed before its
+    terminal event and an attempt past its backstop.
 
     ``provider`` enables the per-vendor body override (F7) for the vendors documented in
     :data:`_TRANSIENT_BODY_OVERRIDES` to report a transient condition under a status that reads
@@ -299,14 +301,25 @@ def is_transient_provider_error(exc: BaseException, provider: str = "") -> bool:
     """
     if _transient_by_body(provider, exc):
         return True
+    from auto_research.models.providers._streaming import AttemptTimeout, StreamInterrupted
+
+    if isinstance(exc, (StreamInterrupted, AttemptTimeout)):
+        # A stream that closed before its terminal event, or an attempt past its backstop: the
+        # connection's fault, like a drop before the response (``providers._streaming``).
+        return True
     status = getattr(exc, "status_code", None)
     if not isinstance(status, int):
         status = getattr(exc, "code", None)
     if isinstance(status, int):
         return status in _TRANSIENT_STATUS or 500 <= status <= 599
     import httpx  # local import — keep module load light (mirrors provider adapters)
+    import httpx2
 
-    if isinstance(exc, httpx.TransportError):
+    # Both HTTP libraries: the vendor SDKs speak httpx2, and Anthropic's raises its transport
+    # error unwrapped when a stream drops or stalls mid-way ("A connection that drops or stalls in
+    # mid-stream | `httpx2.TransportError`", platform.claude.com/docs/en/api/errors, SDK error
+    # types, Python). The silence timeout arrives that way, as `httpx2.ReadTimeout`.
+    if isinstance(exc, (httpx.TransportError, httpx2.TransportError)):
         return True
     import anthropic
     import openai

@@ -54,6 +54,15 @@ def media_limits(config: RoleModelConfig) -> MediaLimits | None:
     return vendor.limits if isinstance(vendor, ResponsesVendor) else None
 
 
+def output_limit(config: RoleModelConfig) -> int | None:
+    """The output cap the member's adapter puts on every request: Anthropic's required
+    ``max_tokens`` (``anthropic.MAX_TOKENS``); ``None`` for a vendor whose requests carry none
+    (the Responses dialect, Google)."""
+    from auto_research.models.providers.anthropic import MAX_TOKENS
+
+    return MAX_TOKENS if config.provider == "anthropic" else None
+
+
 @dataclass(frozen=True)
 class MediaCapability:
     """What a member can be sent: its model's entry in the capability table (Z1d,

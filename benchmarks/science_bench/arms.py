@@ -120,11 +120,10 @@ PINNED_EFFORT = "high"
 # corrupted measurement, not a cheap one. Omitting the key omits it from the request, so each
 # vendor uses its own maximum.
 #
-# Anthropic keeps its number because the Messages API **requires** `max_tokens` and the adapter
-# falls back to 1024 without it — removing it there would be a silent 20x truncation. 21000 is the
-# ceiling for non-streaming calls (21333), so it is the maximum available rather than a choice.
+# Anthropic's required `max_tokens` is the adapter's constant (`anthropic.MAX_TOKENS`, 2026-12-01),
+# never a member parameter.
 _PINNED_PARAMETERS: dict[str, dict[str, object]] = {
-    "anthropic": {"thinking": {"type": "adaptive"}, "max_tokens": 21000},
+    "anthropic": {"thinking": {"type": "adaptive"}},
     "openai": {"reasoning": {"effort": PINNED_EFFORT}},
     "zai": {"reasoning": {"effort": PINNED_EFFORT}},
     "dashscope": {"reasoning": {"effort": PINNED_EFFORT}},

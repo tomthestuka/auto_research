@@ -129,9 +129,8 @@ def test_a_member_carries_the_campaigns_pinned_parameters(tmp_path):
     assert lead["parameters"]["reasoning"]["effort"] == "high"
 
     reviewer = written["roles"]["reviewer"]["members"][0]
-    assert "max_tokens" in reviewer["parameters"], (
-        "Anthropic requires max_tokens; omitting it is a silent fallback to 1024"
-    )
+    assert reviewer["parameters"] == pinned_parameters("anthropic")
+    assert reviewer["parameters"]["thinking"] == {"type": "adaptive"}
 
 
 def test_an_explicit_parameters_argument_wins_over_the_pin():

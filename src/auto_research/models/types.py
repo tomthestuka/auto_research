@@ -4,7 +4,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from auto_research.schemas import DocumentRef, FigureRef
 
@@ -388,6 +388,10 @@ class ModelResponse(BaseModel):
 ConversationMessage = ModelMessage | ModelResponse | ToolResultMessage
 
 
+#: Request parameters the adapters set themselves, so a member cannot (``RoleModelConfig``).
+_ADAPTER_OWNED_PARAMETERS = frozenset({"stream", "max_tokens", "max_output_tokens"})
+
+
 class RoleModelConfig(BaseModel):
     """Config for one model member in an agent role group."""
 
@@ -415,6 +419,18 @@ class RoleModelConfig(BaseModel):
     key_env: str | None = None
     """Environment variable holding this vendor's API key. Absent means the harness
     authenticates the way it does by default (the Claude SDK's stored credentials)."""
+
+    @field_validator("parameters")
+    @classmethod
+    def _no_adapter_owned_parameters(cls, value: dict[str, Any]) -> dict[str, Any]:
+        """Refuse the parameters the adapters own: every call streams (``stream``), Anthropic's
+        required output cap is the code constant ``anthropic.MAX_TOKENS`` (``max_tokens``), and
+        no member carries an optional output cap (``max_output_tokens``, user ruling 2026-12-01)."""
+        owned = sorted(set(value) & _ADAPTER_OWNED_PARAMETERS)
+        if owned:
+            raise ValueError(f"parameters {owned} are set by the provider adapter, never by a member: "
+                             "every call streams and Anthropic's output cap is a code constant")
+        return value
 
     @property
     def runtime(self) -> str:

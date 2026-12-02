@@ -10,7 +10,6 @@ roles:
         parameters:
           thinking:
             type: adaptive
-          max_tokens: 21000  # required by the API; at the 21333 non-streaming ceiling
       - name: gpt_5_6_sol
         provider: openai
         model: gpt-5.6-sol
@@ -33,7 +32,6 @@ roles:
         parameters:
           thinking:
             type: adaptive
-          max_tokens: 21000  # required by the API; at the 21333 non-streaming ceiling
       - name: gpt_5_6
         provider: openai
         model: gpt-5.6-terra
@@ -52,7 +50,6 @@ roles:
         parameters:
           thinking:
             type: adaptive
-          max_tokens: 21000  # required by the API; at the 21333 non-streaming ceiling
   # Phase 2 tool-authoring roles (CLAUDE.md §6/§9.3).
   # coder: the author a unit holding author_tools drives; the member names both model and harness.
   # analyst_colead: the provider-decorrelated tool reviewer. MUST differ from the coder's
@@ -88,7 +85,6 @@ roles:
         parameters:
           thinking:
             type: adaptive
-          max_tokens: 21000  # required by the API; at the 21333 non-streaming ceiling
   # /status HITL command: a light monitor that summarizes the run's event log on demand.
   # Required (REQUIRED_ROLES): the `/status` reporter, the only way a human sees inside a running run.
   status_monitor:
@@ -100,7 +96,6 @@ roles:
           input: 0.2
           output: 1.2
         parameters:
-          max_output_tokens: 2048
           reasoning:
             effort: low
   # The overseer: opt-in per run (run_research(overseer=True)); reviews each spawn before it goes.
@@ -115,4 +110,3 @@ roles:
         parameters:
           thinking:
             type: adaptive
-          max_tokens: 21000  # required by the API; at the 21333 non-streaming ceiling

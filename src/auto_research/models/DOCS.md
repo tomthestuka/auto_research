@@ -17,9 +17,16 @@ providers by editing YAML alone
   Google each have their own wire logic; the four vendors that speak the **OpenAI Responses
   dialect** (OpenAI, DeepSeek, Z.AI, Alibaba Model Studio) share `_responses.py` and differ
   only by a `ResponsesVendor` descriptor in their own module, beside that vendor's citations.
-  The split mirrors `_media.py`: mechanics shared, policy per vendor. The shared client gives
-  each HTTP attempt a 300-second ceiling and disables the SDK's two hidden retries; the outer
-  `retry.py` policy owns subsequent attempts and records their cooldowns.
+  The split mirrors `_media.py`: mechanics shared, policy per vendor. **Every chat adapter but
+  Google's streams its call** (`providers/_streaming.py`, ruled 2026-12-01 after a Qwen call stalled
+  36 min on non-streamed 300 s attempts): a long-thinking answer arrives as events, so a dead
+  connection shows as silence, never as a cut-off request. Each attempt has two limits, both in
+  `orchestration.yaml` (`env.model_call_timeouts`): **silence** (`model_silence_timeout_s`, 120 s,
+  the client's timeout on every phase: no byte for that long raises the SDK's timeout) and a
+  **backstop** (`model_attempt_timeout_s`, 1800 s, on the whole attempt). Both are transient for
+  `retry.py`, as is a stream that closes before its terminal event; the Responses client keeps the
+  SDK's two hidden retries off, so the outer `retry.py` policy owns subsequent attempts and records
+  their cooldowns. Each SDK client is closed when its call ends (`async with`).
   Alibaba's Responses session cache is enabled on every Qwen request through its documented
   `x-dashscope-session-cache: enable` header; live schema tests also mark their stable prefixes.
 - `keys.py` — the per-provider API-key pool, its rotation rule (Anthropic and OpenAI), and
@@ -109,7 +116,7 @@ providers by editing YAML alone
   response that still carries a `compaction` block is read as before (`usage.iterations` billed,
   `_context_edits` reports it) and recorded by the harness as an anomaly (`*.server_compaction`).
   The compaction fork uses the same structured-output paths as every schema call, with the seat's
-  tools declared and `tool_choice="none"`: Anthropic `messages.parse(output_format=schema)` + tools
+  tools declared and `tool_choice="none"`: Anthropic `messages.stream(output_format=schema)` + tools
   + `{"type": "none"}` (thinking on); OpenAI and DeepSeek strict `text.format` + tools + `"none"`;
   Google `response_schema` + `FunctionCallingConfig(mode="NONE")`; Z.AI and Alibaba the synthetic
   emit tool under `"auto"` (`schema_via_tool`, their real tools refused by the instruction only; the
@@ -215,9 +222,9 @@ providers by editing YAML alone
   and hold no `/` or space (`RoleModelGroup`, `RoleModelConfig.name`).
 - **Native structured output and function calling.** `call(..., schema=Model)`
   requests provider-native **structured output** (OpenAI Responses `text.format`
-  json_schema, Google `response_schema`, Anthropic `messages.parse(output_format=)`);
+  json_schema, Google `response_schema`, Anthropic `messages.stream(output_format=)`, the SDK's own parse of the streamed answer);
   the parsed object is returned as a dict in `ModelResponse.parsed`.
-  **Send side — schema:** Anthropic uses the SDK-native `messages.parse`, but OpenAI
+  **Send side — schema:** Anthropic uses the SDK-native parse (`messages.stream(output_format=)`), but OpenAI
   and Google hand-build their strict schema (`_strict_json_schema_format`,
   `_to_gemini_schema`) rather than using the SDK's own `parse` conversion, because
   that conversion keeps `format: path` and `default` values which OpenAI/Gemini strict
@@ -294,9 +301,10 @@ turns on one distinction:
   prove useless: a blank fallback, one identical to the primary, or one set without a primary.
 
 ## Dependencies
-- External: `anthropic`, `openai`, `google-genai`, `pyyaml`, `pydantic`, `httpx`
-  (error classification in `retry.py`).
-- Internal: `auto_research.env` (`provider_retry_policy` — the transient-retry knobs).
+- External: `anthropic`, `openai`, `google-genai`, `pyyaml`, `pydantic`, `httpx` and `httpx2`
+  (the vendor SDKs' HTTP library, installed with them; error classification in `retry.py`).
+- Internal: `auto_research.env` (`provider_retry_policy` — the transient-retry knobs;
+  `model_call_timeouts` — the streamed call's two limits).
   `keys.py` depends on nothing but the standard library, so the pool is safe to read from
   any layer.
 - `schema_limits` imports `anthropic.lib._parse._transform` through the Anthropic adapter (the SDK's
@@ -514,9 +522,40 @@ turns on one distinction:
   the unit's turn.
 - `retry.is_transient_provider_error(exc) -> bool` — True for provider errors worth
   waiting out: HTTP 408/409/429/5xx (read from the SDK error's `status_code`,
-  Anthropic/OpenAI, or `code`, Google genai) and connection/timeout drops
-  (`httpx.TransportError`, the SDKs' `APIConnectionError`). Auth/bad-request/other
-  exceptions are not transient.
+  Anthropic/OpenAI, or `code`, Google genai; an error event inside a stream carries its type's
+  status, `StreamErrorEvent`) and connection/timeout drops (`httpx.TransportError`,
+  `httpx2.TransportError` — Anthropic's SDK raises it unwrapped when a stream drops or stalls,
+  the silence limit's `ReadTimeout` among them — the SDKs' `APIConnectionError`, a stream closed
+  before its terminal event `StreamInterrupted`, an attempt past its backstop `AttemptTimeout`).
+  Auth/bad-request/other exceptions are not transient.
+- `providers._streaming` — the shared streaming mechanics. `StreamErrorEvent(message, *,
+  status_code, type=None, code=None)`: a vendor's error event (or failed terminal event) inside a
+  stream that opened with 200, `status_code` the status its type stands for in that vendor's
+  documentation (`None`: none documented, not transient). `StreamInterrupted(ConnectionError)`: the
+  stream ended before the vendor's terminal event. `AttemptTimeout(TimeoutError)`: an attempt past
+  `model_attempt_timeout_s`. `timeouts() -> (silence_s, attempt_s)`, read per call.
+  `within_attempt(attempt_s, run)` awaits `run()` under the backstop (a `TimeoutError` raised
+  inside `run` that is not the backstop's passes as it is).
+- `providers.anthropic.MAX_TOKENS = 21000` — the output cap every Anthropic request carries (the
+  Messages API requires `max_tokens`); read by the adapter, the claude-agent-sdk runtime
+  (`CLAUDE_CODE_MAX_OUTPUT_TOKENS`) and compaction's output reserve. `_stream(messages_api,
+  request)` sends one request through the SDK's `messages.stream` (with `output_format` its parse)
+  and returns the accumulated message: no `message_stop` → `StreamInterrupted`; an `error` event →
+  `StreamErrorEvent` with `_ERROR_STATUS[type]` (the errors page's type → status table);
+  `usage.iterations` on `message_delta` kept on the final usage (the non-beta accumulator drops it).
+- `providers._responses._stream_response(client, request)` — one Responses request with
+  `stream=True`; returns the response its terminal event carries (`response.completed` or
+  `response.incomplete`, which keeps its status), the items of `response.output_item.done` when
+  that response has no `output`; `response.failed` / `error` → `StreamErrorEvent` with
+  `_STREAM_ERROR_STATUS[code]` (`rate_limit_exceeded` 429, `server_error` 500); no terminal event
+  → `StreamInterrupted`. Reading stops at the terminal event.
+- `providers.output_limit(config) -> int | None` — the output cap the member's adapter sends:
+  `MAX_TOKENS` for Anthropic, `None` elsewhere (compaction's output reserve then takes its 20k
+  default).
+- `RoleModelConfig.parameters` refuses `stream`, `max_tokens` and `max_output_tokens`
+  (`types._ADAPTER_OWNED_PARAMETERS`): every call streams, Anthropic's cap is the constant, and no
+  member carries an optional output cap (rulings 2026-09-02, 2026-12-01). Benchmark configs that
+  still set one (parked `author_bench`, `gate_bench`) are refused at their next run.
 - `retry.is_key_scoped_provider_error(exc, provider) -> bool` — True when the failure is a
   quota of the API **key**, not of the provider, judged in **that provider's own vocabulary**
   (`retry._PROVIDER_KEY_ERROR_RULES`, each entry citing the provider's error documentation).
@@ -700,3 +739,12 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   not decided here.
 - 2026-12-01 — Step 6a row S: one `analyst` model role replaces `analyst_lead` and `analyst_worker` in `REQUIRED_ROLES` (its members [claude_sonnet_5, gpt_5_6 terra, claude_opus_5]; the coordinating seat names `analyst/claude_opus_5`); `resolve`/`split_model` docstrings name it.
 - 2026-12-01 — Row 6a D (docs): the body names a unit, a child or a holder, and the router, where it named the worker, the lead and the graph (step 6a row S).
+- 2026-12-01 — Row M1 (streaming, F3): every chat adapter but Google's streams (Anthropic through
+  `messages.stream`, the Responses dialect through `responses.create(stream=True)`), returning the
+  same `ModelResponse`; the non-streamed paths and the Responses `_REQUEST_TIMEOUT_S` (a per-read
+  300 s, never a wall-clock ceiling) deleted; the silence limit and the attempt backstop
+  (`model_silence_timeout_s`, `model_attempt_timeout_s`); mid-stream errors, a stream without its
+  terminal event and `httpx2` transport errors classified for `retry.py`; every SDK client closed
+  after its call; `anthropic.MAX_TOKENS` replaces the members' `max_tokens` and the adapter's 1024
+  fallback; `providers.output_limit`; a member's `stream` / `max_tokens` / `max_output_tokens`
+  refused at config load; tests fake only the vendor's HTTP transport (`tests/vendor_wire.py`).

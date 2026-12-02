@@ -839,7 +839,7 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   str | None`, `report_copies_folder(role) -> str | None`, `link_narrative(lead, messages,
   definitions)`, `context_host(role, provider=None) -> harness.context.ContextHost` (ledger lines
   through `_record`, member, `context_window_for`, output limit from
-  `max_tokens`/`max_output_tokens`, `history.encode_message`, history parts with figure handles, the
+  its adapter (`models.providers.output_limit`: Anthropic's `MAX_TOKENS`, none elsewhere), `history.encode_message`, history parts with figure handles, the
   fork and its check, the open link's fork, `links`, `chain` (the driver's state lines and the
   earlier turns' lines), `timeline`, `exchange` (the exchange with the human), `copies`, `classify`,
   `speaker`, `earlier_parts`, receipt / paper / figure labels, `_grounds`, the link tools); the
@@ -1091,3 +1091,4 @@ Rulings in force (detail in the body where it states current behaviour):
   figures attach once per session (main's (b)).
 - 2026-12-01 — Row 6a D2: the status monitor's `brief_history` descriptions (`max_lvl`, `event_prefix`, `actor`) name spawns and turns, `analyst.brief.tool_result` and the `analyst.`/`spawn.`/`route.` prefixes, and a unit's instance name, no longer graph nodes, `analyst_lead.drive_authoring.*` and `analyst_worker_<n>`.
 - 2026-12-01 — Row 6a D2 review: the spawn and regrant tools' `author_tools` description states the target rule (a toolkit the child, a definition in its spawn list or one of its children runs); `event_prefix` names `reviewer.`, `spawn.` as the briefs and reports, `unit.spawn` as a unit's start and `route.` as the line opening each of the root's turns.
+- 2026-12-01 — Row M1: `context_host`'s output limit is the member's adapter's (`models.providers.output_limit`), no longer read from the member's parameters.

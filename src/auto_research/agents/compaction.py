@@ -776,9 +776,9 @@ def context_host(role: Any, provider: Any = None) -> context.ContextHost:
         return context_window_for(config)
 
     def max_output(config: Any) -> int | None:
-        params = dict(getattr(config, "parameters", None) or {})
-        value = params.get("max_tokens") or params.get("max_output_tokens")
-        return int(value) if value else None
+        from auto_research.models.providers import output_limit
+
+        return output_limit(config) if config is not None else None
 
     def part(kind: str, *, turn: str, **extra: Any) -> dict[str, Any]:
         if "figures" in extra:

@@ -42,7 +42,12 @@ uninstalled configuration rather than silently falling back here.
 - `models.yaml` — role → non-empty `members` list. Each member has `name`,
   `provider`, `model`, `parameters`, and optional `priceMTk`. What a member may be sent (images,
   documents) is its model's entry in `model_capabilities.yaml` (`models.providers.media_capability`,
-  Z1d), never a key here; a retired `vision`/`documents` key is refused at load.
+  Z1d), never a key here; a retired `vision`/`documents` key is refused at load. No member's
+  `parameters` names `stream`, `max_tokens` or `max_output_tokens`, refused at load (row M1,
+  2026-12-01): every call streams, Anthropic's required output cap is the adapter's constant
+  (`models.providers.anthropic.MAX_TOKENS`, 21000; the claude-agent-sdk runtime and compaction's
+  output reserve read it too), and no member carries an optional output cap (ruling 2026-09-02:
+  a vendor bills what it generated, and a cap only destroys the call that reaches it).
   Loaded and validated by `auto_research.models.registry`. Required roles:
   `reviewer`, `analyst`, `librarian_io`, `coder`, `analyst_colead`, `status_monitor` and
   `overseer` — the full `REQUIRED_ROLES` set, validated at launch. The `analyst` role's members are
@@ -152,6 +157,14 @@ uninstalled configuration rather than silently falling back here.
   declared variable the toolkit's default environment's activation leaves unset or sets without the
   separator. The
   `.example` ships the `heasoft` line commented.
+- `orchestration.yaml.model_silence_timeout_s` (120) and `model_attempt_timeout_s` (1800) — the
+  two limits on one streamed model call attempt (`env.model_call_timeouts`, read per call; row M1,
+  2026-12-01). Silence is the SDK client's timeout on every phase: a stream that sends no byte for
+  that long is a dead connection (a thinking model streams events, Anthropic adds `ping`s, so a
+  live answer never goes quiet that long). The attempt limit is a backstop on the whole attempt,
+  above the longest answer seen (a Qwen call ran 36 min across retries of 300 s non-streamed
+  attempts, F3). Both end the attempt with a transient error, so `provider_retry_*` decides what
+  follows. They replace the Responses client's 300 s per-read timeout.
 - `orchestration.yaml.runtime_dir` — writable runtime data directory outside both repos.
   Holds SQLite, run workspaces, figures/artifacts, report outputs, logs, and cost ledgers.
 - `orchestration.yaml.tool_retry_cap` — legacy accepted cap for old tool-execution
@@ -422,6 +435,7 @@ native PDF input; a Responses vendor whose dialect takes no inline document (`ac
 | zai / glm-5.2 | no | no | docs.z.ai/guides/llm/glm-5.2: "Input Modalities: Text" |
 | dashscope / qwen3.8-max | yes | yes | alibabacloud.com/help/en/model-studio/qwen3-8-max: "Input Modality: Image, Text, Video"; qwen-api-via-openai-responses: "input_file { type, file_url } File input. … Currently supported by qwen3.8-flash, qwen3.8-max, and qwen3.5-ocr" (by public URL only, so this adapter sends the parse) |
 | dashscope / qwen3.7-plus | yes | no | alibabacloud.com/help/en/model-studio/qwen3-7-plus: "Input Modality: Image, Text, Video"; not in the `input_file` list above |
+| dashscope / qwen4-max | yes | no | help.aliyun.com/en/model-studio/qwen4-max (read 2026-12-01): input modalities "Text, image, video", output "Text"; the Responses API "Supported"; no file input listed. Reached on the configured `dashscope-intl` host and key (live probe 2026-12-01, row M1) |
 
 ## Changelog
 Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
@@ -497,3 +511,7 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-12-01 — Step 6a row S: `units/analyst.yaml` replaces `analyst_worker.yaml` and `analyst_lead.yaml`; one `analyst` model role; `max_briefs` replaces `max_iterations` and `debate_max_rounds`; `report_jobs.analyst_report` replaces `worker_report` and `lead_report`, `brief` replaces `what_to_probe` and `follow_up`; the coding pipeline grant is the coordinating seat's edit, no template's.
 - 2026-12-01 — Step 6a row S (main's ruling S2-8): `topology.yaml` and `topology.yaml.example`, the default team with each seat's member named; no member named in code.
 - 2026-12-01 — Row 6a D (docs): the worker and lead wording of the cap, the coder-wait and the loader entries replaced; `max_briefs` described once; `overseer_verdict` listed among the report classes.
+- 2026-12-01 — Row M1 (streaming): `model_silence_timeout_s` and `model_attempt_timeout_s` in the
+  "Internet stability" section; `models.yaml` drops the five `max_tokens: 21000` lines (the adapter's
+  constant) and the status monitor's `max_output_tokens: 2048`; a member naming `stream`,
+  `max_tokens` or `max_output_tokens` is refused at load. `model_capabilities.yaml` gains `dashscope / qwen4-max` (images, no documents; reachable on the configured host, probed live).

@@ -38,6 +38,12 @@ from pydantic import BaseModel
 from auto_research.env import ToolSearchConfig, tool_search_config
 from auto_research.models.keys import resolve_key
 from auto_research.models.providers._json import loads_first_json_object
+from auto_research.models.providers._streaming import (
+    StreamErrorEvent,
+    StreamInterrupted,
+    timeouts,
+    within_attempt,
+)
 from auto_research.models.providers._media import (
     MediaLimits,
     MediaPlan,
@@ -302,13 +308,19 @@ _NO_TOOL_SEARCH = ToolSearchConfig(enabled=False, anthropic_tool="", openai_tool
 """Stand-in for a vendor that runs no server-side tool-search tool. Every tool is then declared
 resident, which is what ``defer_loading`` costs when nobody can resolve a deferred reference."""
 
-_REQUEST_TIMEOUT_S = 300.0
-"""Wall-clock ceiling for one Responses HTTP attempt.
+#: The HTTP status a failed response's error code stands for, so a failure reported inside a
+#: stream that opened with 200 (a ``response.failed`` event or an ``error`` event) is classified as
+#: the same error before the stream would be. The codes are the dialect's own (`ResponseError.code`
+#: in the official SDK, generated from OpenAI's API spec); the statuses are OpenAI's error-code
+#: guide's: 429 "Rate limit reached for requests", 500 "The server had an error while processing
+#: your request" (developers.openai.com/api/docs/guides/error-codes). Every other code (a refused
+#: prompt or image, a policy block) has no transient status and ends the call.
+_STREAM_ERROR_STATUS = {"rate_limit_exceeded": 429, "server_error": 500}
 
-The official SDK default is ten minutes and it retries timeouts twice. This project owns retries
-above the provider layer, with visible cooldown logging, so the client gets one bounded attempt
-and the shared retry policy decides what happens next.
-"""
+#: The events that end a response; each carries the whole response, as the non-streamed call
+#: returns it (`ResponseCompletedEvent` / `ResponseIncompleteEvent`: "Properties of the
+#: completed response").
+_TERMINAL_EVENTS = frozenset({"response.completed", "response.incomplete"})
 
 
 @dataclass(frozen=True)
@@ -536,13 +548,6 @@ class ResponsesProvider:
         # otherwise, which is the same resolution the coder harness uses — a run must not
         # authenticate two of its own actors differently.
         key, _slot = resolve_key(vendor.name, config.key_env or vendor.key_env)
-        client = AsyncOpenAI(
-            api_key=key or None,
-            base_url=vendor.endpoint_for(config),
-            timeout=_REQUEST_TIMEOUT_S,
-            max_retries=0,
-            default_headers=dict(vendor.cache_headers) or None,
-        )
 
         # ONE request, built from whatever the caller gave us. `schema` and `tools` are
         # independent: declaring both is what lets the terminal compose keep its tool
@@ -644,7 +649,20 @@ class ResponsesProvider:
                 ]
 
         # Provider server compaction is off (B5b, user ruling 2026-11-19): the runtime compacts.
-        response = await client.responses.create(**request)
+        # Streamed: the silence limit is the client's timeout (every phase, so a stream that
+        # sends no byte for that long raises the SDK's timeout error), the attempt limit a
+        # backstop; the SDK's own retries are off (`max_retries=0`), since this project owns
+        # retries above the provider layer (`models.retry`). The client is closed when the call
+        # ends.
+        silence_s, attempt_s = timeouts()
+        async with AsyncOpenAI(
+            api_key=key or None,
+            base_url=vendor.endpoint_for(config),
+            timeout=silence_s,
+            max_retries=0,
+            default_headers=dict(vendor.cache_headers) or None,
+        ) as client:
+            response = await within_attempt(attempt_s, lambda: _stream_response(client, request))
 
         # ONE extraction pass: the response carries what it carries, and the caller reads the
         # view it needs. Structured output and tool calls are not alternatives here — a request
@@ -790,6 +808,44 @@ class ResponsesProvider:
             raw=response,
             vendor=vendor,
         )
+
+
+async def _stream_response(client: Any, request: dict[str, Any]) -> Any:
+    """Send ``request`` as a stream and return the response its terminal event carries.
+
+    The dialect's stream ends with an event holding the whole response, ``response.completed`` or
+    ``response.incomplete`` (an output cap or a content filter: returned, as the non-streamed call
+    returned it, so the caller reports its status), or fails with ``response.failed`` or an
+    ``error`` event, raised as :class:`StreamErrorEvent` with the code's status
+    (``_STREAM_ERROR_STATUS``). A stream that ends with none of them is a dropped connection
+    (:class:`StreamInterrupted`). Reading stops at the terminal event, so a vendor that keeps the
+    connection open after it costs nothing. A terminal response that arrives without its
+    ``output`` is given the items its ``response.output_item.done`` events delivered (the SDK's own
+    accumulator does the same: "Recover finalized items").
+    """
+    done: dict[int, Any] = {}
+    final: Any = None
+    async with await client.responses.create(**request, stream=True) as stream:
+        async for event in stream:
+            etype = getattr(event, "type", None)
+            if etype == "response.output_item.done":
+                done[int(getattr(event, "output_index", len(done)))] = event.item
+            elif etype in _TERMINAL_EVENTS:
+                final = event.response
+                break
+            elif etype in ("response.failed", "error"):
+                error = getattr(getattr(event, "response", None), "error", None) or event
+                code = getattr(error, "code", None)
+                message = getattr(error, "message", None) or "the response failed"
+                raise StreamErrorEvent(
+                    f"{etype}: {code}: {message}",
+                    status_code=_STREAM_ERROR_STATUS.get(code or ""), code=code,
+                )
+    if final is None:
+        raise StreamInterrupted("the Responses stream closed before its terminal event")
+    if not getattr(final, "output", None) and done:
+        final.output = [done[index] for index in sorted(done)]
+    return final
 
 
 def _document_items(document: DocumentRef, plan: MediaPlan | None) -> list[dict]:
