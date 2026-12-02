@@ -407,7 +407,7 @@ def test_a_turn_boundary_over_an_old_seed_pins_the_sessions_first_task(tmp_path,
     blocks = context.parse_compaction(opening[1].content)
     assert "question: the first question of the session" in blocks[context.H_PINNED][context.S_FIRST_TASK]
     # Written by code alone (a small turn), the later briefing is kept rather than summarised.
-    assert "TASK: fit the spectrum" in blocks[context.H_OTHER][None]
+    assert "TASK: fit the spectrum" in blocks[context.H_SHOWN][context.S_BRIEFINGS]
 
 
 def test_the_task_is_never_a_notice(tmp_path, monkeypatch):

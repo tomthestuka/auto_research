@@ -455,3 +455,27 @@ def test_a_resume_reads_its_turn_from_the_ledger_and_flags_a_divergence(tmp_path
     turns = list(history.turns_for(monitor.jsonl_path, KEY).values())
     assert len(turns) == 3 and "not in the ledger" in json.dumps(
         [history.encode_message(m) for m in turns[-1].messages])
+
+
+def test_a_turn_boundary_record_over_the_cap_is_that_turns_recorded_failure(tmp_path, monkeypatch):
+    """User ruling 2026-12-02: when the earlier turns do not fit the record's cap, the turn opening
+    now starts and ends at once as the unit's recorded failure (its caller told by the raise), never
+    an error before any turn exists; no model call is made for it."""
+    import pytest
+
+    from auto_research.env import CompactionConfig
+    from auto_research.harness import context
+
+    worker, model, store, monitor = _setup(tmp_path)
+    asyncio.run(worker.run_brief("fit it", sender="analyst_lead"))
+    sent = len(model.sent)
+    monkeypatch.setattr("auto_research.env.compaction_config",
+                        lambda: CompactionConfig(enabled=True, record_cap_tokens=50))
+    with pytest.raises(context.ContextTooLarge, match="over its cap of 50"):
+        asyncio.run(worker.run_brief("fit it again", sender="analyst_lead"))
+    assert len(model.sent) == sent, "no model call for the failed turn"
+    rows = [json.loads(line) for line in monitor.jsonl_path.read_text().splitlines()]
+    starts = [r for r in rows if r["event"] == "unit.turn.start"]
+    ends = [r["data"] for r in rows if r["event"] == "unit.turn.end"]
+    assert len(starts) == 2 and ends[-1]["turn"] == starts[-1]["data"]["turn"]
+    assert ends[-1]["outcome"] == "fault" and ends[-1]["error_type"] == "ContextTooLarge"

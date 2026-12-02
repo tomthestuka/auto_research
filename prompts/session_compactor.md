@@ -8,15 +8,18 @@ next turn. The runtime writes most of that record itself, word for word and tagg
 thing happened: your first task and every ruling of the human; the milestones (briefs filed, coding
 links opened and closed, commits, rejections, rulings, reports filed); your whole conversation with
 the human and the other members, in time order (your latest texts with the members word for word,
-each earlier one as a line naming its receipts); each coding link's facts (the CI pipeline's and the
-independent reviewer's results, the commit, the submissions) with the summary you wrote when it
-closed; and an index of your calls, one line each with its tag, its tool and the receipt that holds
-its result, which view_receipt opens (a toolkit result with its call's arguments and what the
-call made). The index keeps your latest calls
-and every call your sections cite by its tag. Your reports and briefs are kept as plain-text files in
-your own folder. Your part is what only you can give, because only you can read your own reasoning:
-where the work stands, and how it got there. Your sections are the account of what each call was
-for and what it showed, so write them to carry that.
+each earlier one as a line naming its receipts); the other texts you were shown (a report from a
+member you started, a brief, an answer to a job you asked) as one line each, with its sender, its
+status and the receipts it cites, its words kept in a file you can read; each closed coding link as
+one line (its outcome, the CI pipeline's and the independent reviewer's results), an open one with
+its facts and where it stands; and an index of your calls, one line each with its tag, its tool and
+the receipt that holds its result, which view_receipt opens (a toolkit result with its call's
+arguments and its full provenance). The index keeps your latest calls and every call your sections
+cite by its tag; older calls are counted, not listed. Your reports and briefs are kept as plain-text
+files in your own folder. Your part is what only you can give, because only you can read your own
+reasoning: where the work stands, and how it got there. Your sections are the account of what each
+call was for and what it showed, what each report and answer you were shown found and decided, and
+what each coding link delivered, so write them to carry that, naming the receipts that matter.
 
 ## How to work
 

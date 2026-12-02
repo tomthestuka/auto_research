@@ -925,6 +925,9 @@ class Unit(AgentRole):
             if getattr(right, "spawner", None) is not None:  # a new piece of work: its restart window
                 right.spawner.turn_started(right.instance, kwargs.get("action"))  # starts afresh (6a A, D1)
         try:
+            overflow = self.__dict__.pop("_seed_overflow", None) if continuing is None else None
+            if overflow is not None:  # the earlier turns did not fit the record (``_history_seed``)
+                raise overflow
             await self._start_processes(tools)
             result = await self._seat_react(tools=tools, resumed=resumed, **kwargs)
         except Exception as exc:
@@ -1549,16 +1552,24 @@ class Unit(AgentRole):
         from auto_research.agents import compaction
         from auto_research.harness import context
 
+        self._seed_overflow = None
         call = self._entry_call()
         if call is not None and call.pending() is not None:
             # A re-issued call's turn is the ledger's (``run_turn``): no seed, no fork.
             return [], None
         # A fresh session carries no figure; the earlier turns' read notes those a continued one does.
         self._session_figures = set()
-        return await context.history_seed(
-            compaction.context_host(self), prompt=self.prompt,
-            earlier=await compaction.earlier_turns(self),
-        )
+        try:
+            return await context.history_seed(
+                compaction.context_host(self), prompt=self.prompt,
+                earlier=await compaction.earlier_turns(self),
+            )
+        except context.ContextTooLarge as exc:
+            # The earlier turns do not fit the record's cap (user ruling 2026-12-02): the turn this
+            # seed opens starts and ends at once as the unit's recorded failure (``_react``), its
+            # caller told, rather than failing before any turn exists.
+            self._seed_overflow = exc
+            return [], None
 
     def attach_figures(self, figures: Sequence[FigureRef], *, also: Sequence[str] = ()
                        ) -> tuple[list[FigureRef], list[dict[str, str | None]]]:

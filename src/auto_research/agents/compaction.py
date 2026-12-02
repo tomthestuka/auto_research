@@ -755,6 +755,46 @@ def report_copies_folder(role: Any) -> str | None:
     return str(report_copy_dir(Path(folder) / "report.jsonl"))
 
 
+def opened_receipt(part: Any, call: Any) -> str | None:
+    """The receipt a ``view_receipt`` call opened (its ``handle`` argument), named on its index line
+    (user ruling 2026-12-02); ``None`` for any other call, or a handle that is no handle."""
+    from auto_research.agents.react import VIEW_RECEIPT_TOOL
+    from auto_research.schemas.artifacts import HANDLE_PATTERN
+
+    if getattr(part, "name", None) != VIEW_RECEIPT_TOOL or call is None:
+        return None
+    handle = str(dict(getattr(call, "arguments", None) or {}).get("handle") or "").strip()
+    return handle if re.fullmatch(HANDLE_PATTERN, handle) else None
+
+
+#: The folder, inside the report copies' folder, holding the texts a unit was shown (user ruling
+#: 2026-12-02: a text the record writes as one line stays readable in full).
+SHOWN_FOLDER = "shown"
+
+
+def keep_shown(role: Any, text: str, name: str) -> str | None:
+    """Write ``text`` (a report, brief or answer the seat was shown) as ``name`` in the ``shown``
+    folder of its report copies, where ``read_file`` reaches it; the path, or ``None`` when the seat
+    keeps no copies or the file cannot be written. Never followed through a link (as the report
+    copies)."""
+    import os
+
+    folder = report_copies_folder(role)
+    if folder is None or "/" in name or name.startswith("."):
+        return None
+    target = Path(folder) / SHOWN_FOLDER
+    try:
+        if Path(folder).is_symlink() or target.is_symlink():
+            return None
+        target.mkdir(parents=True, exist_ok=True)
+        fd = os.open(target / name, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+    except OSError:  # no folder to write, or a link planted where the copy goes
+        return None
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(text.rstrip("\n") + "\n")
+    return str(target / name)
+
+
 # ── the role as the harness's context host ───────────────────────────────────────────────────
 
 
@@ -843,6 +883,8 @@ def context_host(role: Any, provider: Any = None) -> context.ContextHost:
         link_tools=_link_tools(),
         draft_tools=frozenset({"write_report", "edit_report", "turn_end"}),
         max_output=max_output,
+        opened=opened_receipt,
+        keep_shown=lambda text, name: keep_shown(role, text, name),
     )
 
 

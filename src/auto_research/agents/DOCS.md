@@ -251,15 +251,17 @@ to the sender's inbox. **Texts are informal**: none mints a receipt or widens a 
 text renders as `[Message from X]` / `[Human steer]` / `[Reply from the human]` / `[Notice]`, the
 receipts it names, and the address that answers its sender (`InboxEntry.render`). `view_receipt`
 opens any receipt of the run (view is global, user ruling 2026-10-27), a paper as its PDF; a toolkit
-result comes with its call (user ruling 2026-12-01, `_call_view`): the arguments it ran with as
-recorded (`provenance.refs.call_arguments`; each one `Receipt.defaulted` names marked "the manifest's
-default"; "not recorded" for a receipt minted before arguments were stored), the calls it is linked to
-as `tool → handle` items (the earlier results it took by reference, the receipts behind the inputs it
-read, the tool being the one that produced the receipt), the files and store object versions it read
-with no receipt behind them, what the call made beside the result (each receipt sharing its call id:
-figures with their captions, products), then "Its result:" and the text as before ("took no
-arguments" and "no longer read back" told apart from "not recorded"; a written ⟦ ⟧ in an argument
-printed as a bracket); a paged view shows the call on its first window only. The human's text is a nudge (never a
+result (user rulings 2026-12-01/02) reads `<handle>  <tool>`, then "Arguments:" as a reader takes them
+(`_arguments_view`, from `provenance.refs.call_arguments`: a reference as written, `h#/pointer`, a
+typed parameter with its reason, a store record as `store:bucket/key@version`, a path as its file name,
+the call's output folder said so, each `Receipt.defaulted` one marked "the manifest's default"; "none", "not
+recorded" and "no longer read back" told apart; a written ⟦ ⟧ printed as a bracket), then "Result:"
+and the text as before, then "Full provenance, most recent first" (`_provenance_view` over
+`provenance.boxes.provenance`: one line per receipt the result rests on, `<handle>  <tool>  ← <what
+its call took>  → <what it made>`, references as written, files as `name (handle)` or `name (no
+receipt)`, store objects as `store:bucket/key@version`, several inputs comma-separated; the oldest line
+is where the data came from); a paged view shows the arguments and the provenance on its first window
+only. The human's text is a nudge (never a
 receipt); the files the human sends are the sender's receipts (`hitl.attachments`). The channel's
 hook (`guard.channel.ChannelGuard`, by tool name) also holds `turn_end` while a seat this one resumed is still in its turn, and in a resumed turn
 declares exactly the finished turn's tool set, refuses the tools that would re-file
@@ -757,8 +759,8 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   label)`, `execute_coder_message(session, text, *, mid_turn=False)`, `view_receipt_tool_def()`,
   `wait_for_reply_tool_def()`; `execute_view_receipt(store, arguments)` (any receipt
   of the run: a figure as its image with its handle on the ref, a paper as its PDF document ("— the
-  paper follows"), text paged, a toolkit result after its call (`_call_view`: arguments, defaults
-  marked, linked calls as `tool → handle`); mints and admits nothing; what the model receives is the model-input
+  paper follows"), text paged, a toolkit result with its arguments and full provenance
+  (`_arguments_view`, `_provenance_view`, `_argument_shown`, `_tool_name`); mints and admits nothing; what the model receives is the model-input
   sanitiser's decision, A3); `execute_wait_for_reply(run_control, agent_key,
   arguments, *, outstanding)` (a seat with no coder; `execute_wait_coder` serves a holder's coder).
 - `ReviewerAgent` — the reviewer as a unit. Method: `route_turn(...)` (see Interfaces); attributes
@@ -1111,3 +1113,7 @@ Rulings in force (detail in the body where it states current behaviour):
 - 2026-12-02 — Row C1 review: `view_receipt` names what the call made (figures, products: the index line of
   a compacted record names only the result), tells "no arguments" and "no longer read back" from "not
   recorded", and prints a written ⟦ ⟧ in an argument as a bracket.
+- 2026-12-02 — Row C1 rounds 2-3 (user rulings 2026-12-02): `view_receipt` shows "Arguments:", the result and
+  "Full provenance, most recent first" (`_arguments_view`, `_provenance_view`; `_call_view` and `_linked`
+  retired); `compaction.opened_receipt` (a `view_receipt` index line names what it opened), `keep_shown` and
+  `SHOWN_FOLDER` (the texts a unit was shown, as files under its report copies' `shown/`).

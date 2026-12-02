@@ -262,3 +262,6 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   it now is (the latest texts with members word for word, earlier ones a line naming their receipts; an index
   of calls, one line each, view_receipt opening each with its arguments; the index keeps the calls the
   sections cite by tag); `needed` marks index lines; a result known only by its index line is said so.
+- 2026-12-02 — `session_compactor.md` (row C1 rounds 2-3): the texts shown and closed coding links are one line
+  each in the record, older calls counted not listed; the sections carry what each report, answer and link
+  found and delivered.

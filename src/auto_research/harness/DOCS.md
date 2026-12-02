@@ -114,24 +114,32 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   (`---- r2.1 · 2026-11-05 ----`); every text with the human whole, the last
   `compaction_recent_team_messages` (20) texts with the team whole and each older one one line
   (its tag, who to whom, the receipts it names: `_fold_team`, its blocks accounted `folded to one
-  line by code`); texts it could not classify (`H_OTHER`, never dropped); B7′
+  line by code`); **the other texts shown** (`H_SHOWN`, user ruling 2026-12-02: a child's report, a
+  brief, an answer, a text not recognised, summarised by the fork like earlier briefings): one line
+  each by code (`_shown_line`: its tag, what it is and who sent it, its status, the receipts it
+  names, and the file holding its words, written by `ContextHost.keep_shown`; an older record's
+  word-for-word `H_OTHER` items folded the same way), earlier briefings word for word under
+  `S_BRIEFINGS` only when no fork summarised them; B7′
   **coding links** — everything with the coding pipeline folds here (the chain's calls, texts to
-  the coder, waits while a link is open: `link_tools`, `_is_link_call`): a closed link is code facts
-  (outcome, commit, submissions, the CI pipeline's last result and failing checks, the co-lead's
-  verdict and issues) and the summary the holder's own fork wrote when it closed; an OPEN link is a
-  fork of that link's conversation only (`ContextHost.link_fork`), replaced by the closed record
+  the coder, waits while a link is open: `link_tools`, `_is_link_call`): a closed link is one line
+  (`_link_line`, user ruling 2026-12-02: `[L3 coding of <tool> finished: committed <sha>; CI passed;
+  co-lead approved]`, an uncommitted one its reason in a few words; a closed link an older record
+  wrote as a block shortened the same way, `_carried_link_line`); an OPEN link is its facts and a
+  fork of that link's conversation only (`ContextHost.link_fork`), replaced by the closed line
   when it closes; then the chain's state lines (`chain()`); B9 **where the work stands** (the
   fork's done, open, current work, next) and B10 **how you got here** (the fork's `trajectory`: one
   forward-ordered paragraph, each "because …, therefore …" citing a tag or a handle); B11 **the
-  calls** — an index, one line per call, `- [r t @time] tool → receipt` (or `→ no receipt`), no
-  arguments and no output, unconditionally (`index_entry`, user ruling 2026-12-01; view_receipt
-  shows a toolkit result's call and result); a carried full stub from an older record becomes its
+  calls** — an index, one line per call, `- [r t @time] tool → receipt` (a `view_receipt` call
+  names the receipt it opened, `ContextHost.opened`; else `→ no receipt`), no arguments and no
+  output, unconditionally (`index_entry`, user rulings 2026-12-01/02; view_receipt shows a toolkit
+  result's arguments, result and full provenance); a carried full stub from an older record becomes its
   index line (`_terse_lines`); the receipts the fork lists in `needed` marked `needed: reopen with
   view_receipt` (a forked compaction re-marks; a code-only one keeps the carried marks); past
   `compaction_index_entries` (200) lines the older ones fold into one count line at the block's
-  top, `- [first tag]–[last tag]: N earlier calls; each output by its receipt (view_receipt)`
-  (merged with a carried one), except a line marked needed or whose tag the record's own words (B9,
-  B10) cite (`_bound_index`); B13 the fork's paper digests; old summaries as
+  top, `- N earlier calls (r1–r3): not listed; the ones that matter are named in your account
+  above` (user ruling 2026-12-02; merged with a carried one), except a line marked needed or whose
+  tag the record's own words (B9, B10) cite (`_bound_index`); B13 the fork's paper digests, one per
+  paper (a newer digest replaces the carried one, user ruling 2026-12-02); old summaries as
   written; B14 the resume line naming the folder of the unit's report copies (`copies()`). Earlier
   rounds' briefings leave with the record (the fork writes what they decided); without a fork they
   are kept word for word. **Tags** (`Moment`, `tag`, `Timeline` from `ContextHost.timeline()`): `r`
@@ -176,14 +184,15 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   feedback names the size, the cap and a target; an answer missing a section is not taken), then
   the index bound halves until the record fits or nothing foldable is left; still over raises
   `ContextTooLarge` from `compact` (within a turn the turn ends as the unit's recorded failure, its
-  parent told; at a turn boundary `history_seed` raises before the turn opens, so the brief, job
-  or route fails to its caller and a later one rebuilds the same record). The reading is taken on
+  parent told; at a turn boundary `history_seed` raises and the unit — `units.unit.Unit._history_seed`
+  — holds it for the turn it opens, which starts and ends at once as its recorded failure, user
+  ruling 2026-12-02). The reading is taken on
   the text the provider reads (`_read_text`: words, each call's name and arguments, each result's
   content; never the ledger's form, whose provider parts repeat an assistant turn), and the record
   is measured on its text at that reading; both go on the `…compaction` line (`record_tokens`,
   `chars_per_token`). The shorter answer is taken only when it builds a smaller record; the
   accounting trace holds the record built, once; a `needed` handle no index line carries is noted. Only the fork's sections and the index shrink: the
-  task, the human's words, the texts shown whole, coding links, paper digests and carried summaries
+  task, the human's words, the texts shown (one line each), closed links (one line each), paper digests and carried summaries
   are never shortened. `Compaction.record_tokens` holds the measured size; a record built more than
   once notes each try. **When** (`ContextCompaction` at the top of each iteration,
   after the pending cut the unit hands over, never while held, a cold-cache one never while `busy()` (a forced or media-pressure one runs: the open link's record is its own fork, and `rebase(index)` re-anchors the lead's chain driver on the record), at least one round after
@@ -465,7 +474,8 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   *, definitions, busy=None) -> (reason | None, estimate)` (compaction on, a member, a round since
   the last compaction, then `trigger`; a cold cache held while `busy()`); `trigger(host, messages, session, member,
   definitions) -> (reason | None, estimate)`; `fork_view(host, messages, definitions, line) ->
-  (messages, replaced)`; `stub(host, part, call, *, cited) -> str` (the fork's view only); `index_entry(host, part, moment) -> str` (the record's line for a call);
+  (messages, replaced)`; `stub(host, part, call, *, cited) -> str` (the fork's view only); `index_entry(host, part, moment, call=None) -> str` (the record's line for a call);
+  `ContextHost.opened(part, call)` and `ContextHost.keep_shown(text, name) -> path | None`;
   `Seams(trace=None)` (`block(cls, label, chars, fate, where)`, `placed(cls, label, chars, origin)`,
   `report() -> {before, after, reconciliation}`), `CLASSES`, `FATE_GROUPS`; `parse_compaction(text)`;
   `is_compaction_message(message)`; `history_seed(host, *, prompt, earlier) -> (opening, base |
@@ -473,8 +483,8 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   Constants: `PROGRESS_SECTIONS` (done, open_items, current_work, next_steps),
   `REASONING_SECTIONS` (trajectory), `FORK_TEXT_SECTIONS`, `FORK_LIST_SECTIONS` (needed,
   paper_digests), `COMPACTION_HEAD`, the record headings `H_PINNED`, `H_MILESTONES`, `H_THREAD`,
-  `H_OTHER`, `H_LINKS`, `H_STANDS`, `H_PATH`, `H_CALLS`, `H_DIGESTS`, `H_EARLIER` and sub-headings
-  `S_FIRST_TASK`, `S_RULINGS`, `S_CHAIN`, `RULINGS_NOTE`, `NEEDED_MARK`, `RESUME_LINE` (the record's
+  `H_SHOWN` (`H_OTHER` read in a carried record only), `H_LINKS`, `H_STANDS`, `H_PATH`, `H_CALLS`,
+  `H_DIGESTS`, `H_EARLIER` and sub-headings `S_FIRST_TASK`, `S_RULINGS`, `S_CHAIN`, `S_BRIEFINGS`, `RULINGS_NOTE`, `NEEDED_MARK`, `RESUME_LINE` (the record's
   last line starts with it), `NO_RECEIPT`; the fork view's `STUB_KEEP_CHARS` (300),
   `STUB_HEAD_CHARS` (1,500), `STUB_ARGS_CHARS` (300); `OUTPUT_RESERVE_TOKENS` (20,000),
   `FORCED_MARGIN_TOKENS` (13,000), `CHARS_PER_TOKEN` (3.5), `MEASURED_CHARS_PER_TOKEN` (1.5, 6.0),
@@ -710,3 +720,8 @@ the body (fault routing and the cancel rule, compaction).
   the shorter answer taken only when smaller; the trace written once; unmarked `needed` handles noted;
   `stub()` loses `verbatim_error` and `moment`; the figure and document fate reads `dropped (view_receipt
   reopens it)`.
+- 2026-12-02 — Row C1 rounds 2-3 (user rulings 2026-12-02): the texts shown one line each (`H_SHOWN`,
+  `_shown_line`, `ContextHost.keep_shown`), a closed coding link one line (`_link_line`,
+  `_carried_link_line`), one paper digest per paper, the count line's wording, a `view_receipt` line naming
+  the receipt it opened (`ContextHost.opened`); a turn-boundary overflow is the opening turn's recorded
+  failure (held by the unit).

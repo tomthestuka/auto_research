@@ -639,12 +639,13 @@ def view_receipt_tool_def() -> dict:
         "description": (
             "Show one receipt by its handle: a figure as an image, a paper as your model reads it "
             "(the PDF, or its text with a note), a text receipt (a tool output, a page) as its "
-            "text, a long one page by page. A toolkit tool's result comes with its call: the "
-            "arguments it ran with (those its manifest's default filled marked), and the calls it "
-            "is linked to, each as `tool → handle` (the earlier results it took by reference, the "
-            "inputs it read). Opens any receipt of this run, whoever made it; an earlier call shown "
-            "as one line names the handle that reads it back in full. Viewing shows you the "
-            "content; your report cites the evidence in your own scope."
+            "text, a long one page by page. A toolkit tool's result comes with the arguments its "
+            "call ran with (those its manifest's default filled marked) and, after the result, its "
+            "full provenance, most recent first: every earlier receipt it rests on and what each "
+            "call used, read and made, back to the store objects its data came from. Opens any "
+            "receipt of this run, whoever made it; an earlier call shown as one line names the "
+            "handle that reads it back in full. Viewing shows you the content; your report cites "
+            "the evidence in your own scope."
         ),
         "input_schema": {
             "type": "object",
@@ -726,11 +727,17 @@ async def execute_view_receipt(store: Any | None, arguments: Mapping[str, Any]) 
         )
     text, changed = store.text_with_note(handle) if hasattr(store, "text_with_note") else (store.text(handle), None)
     text = text or ""
-    call = _call_view(store, receipt)
-    head = f"{handle} ({receipt.produced_by}):\n" + (f"{changed}\n" if changed else "")
+    from auto_research.provenance.bindings import escape_reserved
+
+    # A toolkit result: its call's arguments before the result, its full provenance after it, on the
+    # first window (user ruling 2026-12-02); a written ⟦ ⟧ in an argument prints as a bracket.
+    call = escape_reserved(_arguments_view(store, receipt))
+    after = _provenance_view(store, receipt)
+    head = (f"{handle}  {_tool_name(receipt.produced_by)}" if call else f"{handle} ({receipt.produced_by}):")
+    head += "\n" + (f"{changed}\n" if changed else "")
     paged = "offset" in arguments or "limit" in arguments or len(text) > _VIEW_TEXT_CAP
     if not paged:
-        return ToolOutcome(text=f"{head}{call}{text}")
+        return ToolOutcome(text=f"{head}{call}{text}{after}")
     try:
         offset = _int_arg(arguments, "offset", 1)
         limit = _int_arg(arguments, "limit", _DEFAULT_LINE_LIMIT)
@@ -754,72 +761,108 @@ async def execute_view_receipt(store: Any | None, arguments: Mapping[str, Any]) 
     note = ""
     if window["start_line"] < max(1, offset):
         note = f"[the receipt has {len(rows)} lines; here is the last]\n"
-    # The call shows on the first window; a later one is the result alone.
-    return ToolOutcome(text=f"{head}{call if window['start_line'] <= 1 else ''}{note}{window['content']}")
+    # The call and its provenance show on the first window; a later one is the result alone.
+    first = window["start_line"] <= 1
+    return ToolOutcome(text=f"{head}{call if first else ''}{note}{window['content']}{after if first else ''}")
 
 
-def _linked(store: Any, handle: str) -> str:
-    """A receipt as a linked call: ``tool → handle``, the tool the one that produced it."""
-    receipt = store.get(handle)
-    return f"{getattr(receipt, 'produced_by', None) or 'an unknown call'} → {handle}"
+def _tool_name(produced_by: str) -> str:
+    """A producer's short name: the tool of ``research_toolkit.demo_utils.plot_band_ratio``."""
+    return str(produced_by or "").rsplit(".", 1)[-1] or "a call"
 
 
-def _call_view(store: Any, receipt: Any) -> str:
-    """What a toolkit result's call was, as the runtime recorded it (user ruling 2026-12-01): the
-    arguments it ran with, those the manifest's default filled marked (``provenance.refs.
-    call_arguments``, ``Receipt.defaulted``); the calls it is linked to, each ``tool → handle``:
-    the earlier results it took by reference and the receipts of the inputs it read; the files and
-    store object versions it read with no receipt behind them; then the line opening the result.
-    Empty for any other receipt."""
+def _argument_shown(receipt: Any, value: Any) -> str:
+    """One argument as a reader takes it (user rulings 2026-12-02): a reference as written
+    (``h#/pointer``), a typed parameter with its reason, a store record as ``store:bucket/key@version``,
+    a path as its file name (the call's own output folder said so), anything else as JSON."""
+    from auto_research.provenance.boxes import _placed_output
+    from auto_research.provenance.refs import _ref_text, typed_parameter
+
+    text = _ref_text(value)
+    if text is not None:
+        return text.strip()
+    typed = typed_parameter(value)
+    if typed is not None:
+        return f"{_argument_shown(receipt, typed[0])} (reason: {typed[1]})"
+    if isinstance(value, Mapping) and {"store", "bucket", "key"} <= set(value):
+        version = f"@{value['version_id']}" if value.get("version_id") else ""
+        return f"{value['store']}:{value['bucket']}/{value['key']}{version}"
+    if isinstance(value, str) and value.startswith("/"):
+        if _placed_output(receipt, value) and Path(value).name == getattr(receipt, "call_id", None):
+            return "the call's own output folder"
+        return Path(value).name or value
+    if isinstance(value, list):
+        return "[" + ", ".join(_argument_shown(receipt, item) for item in value) + "]"
+    if isinstance(value, Mapping):
+        return "{" + ", ".join(f"{k}: {_argument_shown(receipt, v)}" for k, v in value.items()) + "}"
+    return json.dumps(value, ensure_ascii=False, default=str)
+
+
+def _arguments_view(store: Any, receipt: Any) -> str:
+    """A toolkit result's call as it ran (user rulings 2026-12-01/02): its arguments as recorded
+    (``provenance.refs.call_arguments``), each one ``Receipt.defaulted`` names marked "the manifest's
+    default", then the line opening the result. Empty for any other receipt."""
+    from auto_research.provenance.calls import args_digest
     from auto_research.provenance.refs import call_arguments
     from auto_research.toolkit_contract import is_toolkit_producer
 
     if getattr(receipt, "kind", None) != "result" or not is_toolkit_producer(str(getattr(receipt, "produced_by", ""))):
         return ""
-    from auto_research.provenance.bindings import escape_reserved
-    from auto_research.provenance.calls import args_digest
-
-    lines: list[str] = []
     args = call_arguments(store, receipt.handle) if hasattr(store, "blob_path") else {}
     defaulted = set(getattr(receipt, "defaulted", None) or ())
     if isinstance(args, Mapping) and args:
-        lines.append("Its call's arguments, as recorded:")
-        for name, value in args.items():
-            # A written ⟦ ⟧ prints as a bracket: only the runtime draws a box.
-            lines.append(f"- {name}: {escape_reserved(json.dumps(value, ensure_ascii=False, default=str))}"
-                         + (" (the manifest's default)" if name in defaulted else ""))
+        lines = ["Arguments:"] + [f"- {name}: {_argument_shown(receipt, value)}"
+                                  + (" (the manifest's default)" if name in defaulted else "")
+                                  for name, value in args.items()]
     elif not getattr(receipt, "args_sha256", None):
-        lines.append("Its call's arguments were not recorded (a receipt minted before they were).")
+        lines = ["Arguments: not recorded (a receipt minted before they were)."]
     elif receipt.args_sha256 == args_digest({}):
-        lines.append("Its call took no arguments.")
+        lines = ["Arguments: none."]
     else:
-        lines.append("Its call's recorded arguments no longer read back (their stored copy is missing "
-                     "or changed).")
-    inputs = list(getattr(receipt, "inputs", None) or [])
-    from_files = {item.receipt for item in inputs if getattr(item, "receipt", None)}
-    by_ref = [p for p in (getattr(receipt, "parents", None) or []) if p not in from_files]
-    read = []
-    for item in inputs:
-        where = (Path(str(item.path)).name if item.object is None else
-                 f"{item.object.bucket}/{item.object.key} (version {item.object.version_id})")
-        read.append(f"- {_linked(store, item.receipt)} ({where})" if item.receipt else f"- {where}")
-    if by_ref:
-        lines += ["Its call took by reference:"] + [f"- {_linked(store, h)}" for h in by_ref]
-    if read:
-        lines += ["Its call read:"] + read
-    if not by_ref and not read:
-        lines.append("Its call took no earlier result by reference and read no recorded file.")
-    # What the call made beside this result (its figures and products): the index line of a
-    # compacted record names only the result.
-    call_id = getattr(receipt, "call_id", None)
-    made = [r for r in (store.receipts() if call_id and hasattr(store, "receipts") else ())
-            if r.call_id == call_id and r.handle != receipt.handle]
-    if made:
-        lines += ["Its call made:"] + [
-            f"- {r.handle} ({r.kind}" + (f": {escape_reserved(r.caption)}" if r.caption else "") + ")"
-            for r in made]
-    lines.append("Its result:")
-    return "\n".join(lines) + "\n"
+        lines = ["Arguments: recorded, but they no longer read back (their stored copy is missing or changed)."]
+    return "\n".join(lines + ["Result:"]) + "\n"
+
+
+#: How a provenance names a receipt's kind.
+_KIND_WORD = {"figure": "figure", "data": "product", "result": "result", "paper": "paper"}
+
+
+def _provenance_view(store: Any, receipt: Any) -> str:
+    """A toolkit result's full provenance, most recent first (user rulings 2026-12-02;
+    ``provenance.boxes.provenance``, over the edges the lineage check walks): one line per receipt it
+    rests on, ``<handle>  <tool>  ← <what its call took>  → <what it made>``, references as written
+    (``h#/pointer``), files by name, store objects as ``store:bucket/key@version``; the oldest line is
+    where the data came from. Empty for any other receipt."""
+    from auto_research.provenance.boxes import provenance
+    from auto_research.toolkit_contract import is_toolkit_producer
+
+    if getattr(receipt, "kind", None) != "result" or not is_toolkit_producer(str(getattr(receipt, "produced_by", ""))) \
+            or not hasattr(store, "receipts"):
+        return ""
+
+    def taken(source: Any) -> str:
+        if source.kind in ("ref", "args"):
+            return source.key
+        if source.kind == "file":
+            return f"{source.key} ({source.target or 'no receipt'})"
+        if source.kind == "call":
+            return f"{source.target} (its call)"
+        return str(source.target)
+
+    lines = ["Full provenance, most recent first:"]
+    for step in provenance(store, receipt.handle):
+        if step.store_object is not None:
+            continue  # named on the ← side of the step that read it
+        if step.receipt is None:
+            lines.append(f"{step.handle}  (no receipt of this run holds it)")
+            continue
+        ins = list(dict.fromkeys(taken(s) for s in step.sources))
+        outs = [r.handle for r in step.made] + [
+            f"{w.store}:{w.bucket}/{w.key}@{w.version_id}" for w in step.receipt.writes if not w.delete_marker]
+        lines.append(f"{step.handle}  {_tool_name(step.receipt.produced_by)}  ← "
+                     + (", ".join(ins) if ins else "no recorded input")
+                     + (f"  → {', '.join(outs)}" if outs else ""))
+    return "\n\n" + "\n".join(lines)
 
 
 async def execute_wait_for_reply(

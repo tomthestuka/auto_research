@@ -14,6 +14,7 @@ side), its fork a scripted answer: nothing faked inside the code under test.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import math
 import re
 from datetime import UTC, datetime, timedelta
@@ -121,9 +122,8 @@ def test_index_lines_past_the_bound_fold_into_one_count_line_but_needed_and_cite
     fork = _Fork({**SECTIONS, "needed": ["w:r2", "peer:r9"], "trajectory": f"Because of {cited}, therefore."})
     result = _compact(_host(fork=fork, timeline=line), messages)
     entries = [x for x in _calls_block(result.text) if x.startswith("- ")]
-    assert entries[0] == (f"- {context.tag(line.calls['c1'], turn=True)}–"
-                          f"{context.tag(line.calls['c8'], turn=True)}: 6 earlier calls; each output by "
-                          "its receipt (view_receipt)")
+    assert entries[0] == ("- 6 earlier calls (r1): not listed; the ones that matter are named in "
+                          "your account above")
     kept = [re.search(r"→ (\S+)", x).group(1) for x in entries[1:]]
     assert kept == ["w:r2", "w:r3", "w:r9", "w:r10", "w:r11", "w:r12"]
     assert entries[1].endswith(context.NEEDED_MARK) and cited in entries[2]
@@ -136,7 +136,7 @@ def test_a_carried_count_line_and_carried_full_stubs_stay_index_lines(monkeypatc
     index line (its output lines dropped), its receipt kept."""
     _config(monkeypatch, index_entries=2)
     old = (f"{context.COMPACTION_HEAD} (compaction 1; forced).]\n\n{context.H_CALLS}\n"
-           "- [r0 t1 @08:00]–[r0 t5 @08:04]: 5 earlier calls; each output by its receipt (view_receipt)\n"
+           "- 5 earlier calls (r0): not listed; the ones that matter are named in your account above\n"
            "---- r0 · 2026-12-01 ----\n"
            '- [r0 t6 @08:05] fit {"i": 6} → w:r6 (evidence) · 2,000 characters · ok · keys {chi2}\n'
            '- [r0 t7 @08:06] read_file {"path": "/x"} → no receipt · 9,000 characters · ok; its first '
@@ -145,7 +145,7 @@ def test_a_carried_count_line_and_carried_full_stubs_stay_index_lines(monkeypatc
     entries = [x for x in _calls_block(_compact(_host(), messages, use_fork=False).text)
                if x.startswith("- ")]
     assert entries == [
-        "- [r0 t1 @08:00]–[~r?]: 8 earlier calls; each output by its receipt (view_receipt)",
+        "- 8 earlier calls (r0–~r?): not listed; the ones that matter are named in your account above",
         "- [~r?] fit → w:r2", "- [~r?] fit → w:r3"]
     text = "\n".join(context._terse_lines(old.split(context.H_CALLS)[1], keep_marks=True))
     assert "- [r0 t6 @08:05] fit → w:r6" in text and "- [r0 t7 @08:06] read_file → no receipt" in text
@@ -197,7 +197,7 @@ def test_then_index_lines_fold_and_past_that_the_unit_fails(monkeypatch):
     messages = [*_seed(), *_calls(60)]
     result = _compact(_host(), messages, use_fork=False)
     assert result.record_tokens <= 400
-    assert re.search(r"^- \[~r\?\]–\[~r\?\]: [\d,]+ earlier calls", result.text, re.M)
+    assert re.search(r"^- [\d,]+ earlier calls \(~r\?\): not listed; ", result.text, re.M)
     assert any("over its cap" in n for n in result.notes)
     _config(monkeypatch, record_cap_tokens=50)
     with pytest.raises(context.ContextTooLarge, match="over its cap of 50"):
@@ -254,3 +254,78 @@ def test_the_ledger_thread_folds_older_team_texts_and_keeps_the_humans(monkeypat
     assert "- [r1 @09:02] you → lead: [an earlier text, folded by the runtime; it names w:r2]" in thread
     assert '- [r1 @09:01] human → you: "keep the band"' in thread and 'lead → you: "thanks"' in thread
     assert "second paragraph" not in thread
+
+
+def test_a_view_receipt_line_names_the_receipt_it_opened(monkeypatch):
+    from auto_research.agents import compaction
+
+    _config(monkeypatch)
+    host = dataclasses.replace(_host(), opened=compaction.opened_receipt)
+    messages = [*_seed(), *_calls(1),
+                ModelResponse(tool_calls=[ToolCall(id="v", name="view_receipt", arguments={"handle": "w:r1"}),
+                                          ToolCall(id="b", name="view_receipt", arguments={"handle": "nonsense"})]),
+                ToolResultMessage(results=[ToolResultPart(tool_call_id="v", name="view_receipt", content="w:r1 …"),
+                                           ToolResultPart(tool_call_id="b", name="view_receipt", content="no")])]
+    entries = [x for x in _calls_block(_compact(host, messages, use_fork=False).text) if x.startswith("- ")]
+    assert entries[-2:] == ["- [~r?] view_receipt → w:r1", "- [~r?] view_receipt → no receipt"]
+
+
+REPORT = ("[Report from child_a] # summary\nThe slope is {{w:r1#/slope}}.\n# status\nsucceeded\n\n"
+          "The receipts this report cites are now in your citable scope: cite them as it does, and "
+          "open each with view_receipt: w:r1\n\n(message(to=\"child_a\") resumes it to answer a question.)")
+
+
+def test_a_text_shown_is_one_line_and_its_words_stay_readable(tmp_path, monkeypatch):
+    """User ruling 2026-12-02: a report, brief or answer the unit was shown is one line in the record
+    (what it is, who sent it, its status, the receipts it cites) and its words are a file the unit
+    reads; an older record's word-for-word texts are folded the same way."""
+    from types import SimpleNamespace
+
+    from auto_research.agents import compaction
+
+    _config(monkeypatch)
+    role = SimpleNamespace(report_dir=tmp_path / "w")
+    host = dataclasses.replace(_host(), keep_shown=lambda text, name: compaction.keep_shown(role, text, name))
+    old = (f"{context.COMPACTION_HEAD} (compaction 1; forced).]\n\n{context.H_OTHER}\n"
+           "- [Brief from lead] fit the soft state\n    with the second model\n\n" + context.RESUME_LINE)
+    messages = [*_seed(), ModelMessage(role="user", content=old), *_calls(1),
+                ModelMessage(role="user", content=REPORT), *_calls(1)]
+    events: list[dict] = []
+    text = _compact(host, messages, use_fork=False, trace=events.append).text
+    assert context.H_OTHER not in text and REPORT not in text and "second model" not in text
+    lines = context.parse_compaction(text)[context.H_SHOWN][None].split("\n")
+    assert [re.sub(r"its words: \S+", "its words: <file>", x) for x in lines] == [
+        "- [~r?] brief from lead: names no receipt; its words: <file>",
+        "- [~r?] report from child_a: status succeeded; cites w:r1; its words: <file>"]
+    kept = lines[1].rsplit("its words: ", 1)[1]
+    assert open(kept).read().rstrip("\n") == REPORT and "/shown/" in kept
+    assert open(lines[0].rsplit("its words: ", 1)[1]).read().startswith("[Brief from lead] fit the soft")
+    fates = {e["fate"] for e in events if e["side"] == "before" and e["label"] == "a text shown to the unit"}
+    assert fates == {"folded to one line by code"}
+
+
+def test_a_closed_link_is_one_line_and_one_digest_per_paper(monkeypatch):
+    _config(monkeypatch)
+    links = [{"link": 1, "round": "r1", "tool": "fit_tool", "status": "committed", "commit_sha": "4f2a9c1abcdef0",
+              "gate": {"passed": True}, "review": {"approved": True}, "summary": "a long summary"},
+             {"link": 2, "round": "r1", "tool": "bad_tool", "status": "abandoned",
+              "reason": "The CI pipeline failed three times on the same test. Nothing merged.",
+              "gate": {"passed": False, "failing_checks": ["x"]}, "review": {"approved": False}}]
+    old = (f"{context.COMPACTION_HEAD} (compaction 1; forced).]\n\n{context.H_LINKS}\n"
+           "---- L7 · r0 · old_tool (brief spec7) · ended uncommitted ----\n- [r0 L7] opened\n"
+           "- why it ended: the coder stopped. It said more.\n- CI pipeline, last run: failed\n\n"
+           f"{context.H_DIGESTS}\n- lib:p1: the old digest\n- lib:p2: kept as it was\n- lib:p3: kept too\n\n"
+           + context.RESUME_LINE)
+    host = dataclasses.replace(_host(), links=lambda: links)
+    fork = _Fork({**SECTIONS, "paper_digests": [{"handle": "lib:p1", "digest": "the new digest"}]})
+    text = _compact(dataclasses.replace(host, fork=fork),
+                    [*_seed(), ModelMessage(role="user", content=old), *_calls(1)]).text
+    blocks = context.parse_compaction(text)
+    assert blocks[context.H_LINKS][None].split("\n") == [
+        "- [L7 coding of old_tool ended uncommitted: the coder stopped; CI failed]",
+        "- [L1 coding of fit_tool finished: committed 4f2a9c1abc; CI passed; co-lead approved]",
+        "- [L2 coding of bad_tool ended uncommitted: The CI pipeline failed three times on the same test; "
+        "CI failed; co-lead requested changes]"]
+    assert "a long summary" not in text
+    assert blocks[context.H_DIGESTS][None].split("\n") == [
+        "- lib:p2: kept as it was", "- lib:p3: kept too", "- lib:p1: the new digest"]

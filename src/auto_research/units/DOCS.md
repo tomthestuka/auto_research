@@ -1896,3 +1896,6 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   none ran (never firing for the default team). Main's ruling: the two old assertions accepting such a target
   rewritten to the rule (`tests/test_seats.py`, `tests/test_pipeline_holder.py`); new `tests/test_pipeline_target.py`.
 - 2026-12-01 — Row 6a D2 review (`tmp_review_6a_D2.md`): F1 (main's ruling) a regrant counts the child's live children (`Spawner.children_of`), so launch and regrant apply one rule; F2 the refusal says what the holder, its spawnable definitions and its children run and names the definitions running the target, the spawn tool's `author_tools` description states the rule; F5 the stale `seats.pipeline_target` clause removed. Residuals: a target reached only through a spawnable template passes even when caps or the overseer will never allow that spawn; a run launched before D2 resumes unchecked (resume takes no edits); grandchildren never count.
+- 2026-12-02 — `Unit._history_seed` holds a `ContextTooLarge` from the turn-boundary record (user ruling
+  2026-12-02) and `_react` raises it inside the turn it opens, after `unit.turn.start`: the turn ends at once
+  as the unit's recorded failure (`unit.turn.end`, outcome `fault`), no model call, its caller told.

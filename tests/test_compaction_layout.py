@@ -126,11 +126,12 @@ def test_every_coding_row_names_its_link_and_the_record_restates_each_closed_lin
                                          definitions=[], reason="turn boundary", number=1,
                                          keep_task=False, use_fork=False))
     blocks = context.parse_compaction(result.text)
-    heads = [h for h in blocks[context.H_LINKS] if h and h.startswith("---- L")]
-    assert [h.split(" · ")[0] for h in heads] == ["---- L1", "---- L2"]
-    first = blocks[context.H_LINKS][heads[0]]
-    assert "CI pipeline, last run: passed" in first and "co-lead, last verdict: approved" in first
-    assert "your summary of the link: It built the thing" in first
+    # A closed link is one line (user ruling 2026-12-02): outcome, CI, co-lead; its summary goes.
+    lines = blocks[context.H_LINKS][None].split("\n")
+    assert [re.sub(r"[0-9a-f]{10}", "<sha>", line) for line in lines] == [
+        "- [L1 coding of tool_0 finished: committed <sha>; CI passed; co-lead approved]",
+        "- [L2 coding of tool_1 finished: committed <sha>; CI passed; co-lead approved]"]
+    assert "It built the thing" not in result.text
     milestones = blocks[context.H_MILESTONES][None]
     assert re.search(r"\[r1(\.1)? L1 @\d\d:\d\d\] coding link 1 committed [0-9a-f]{10} \(tool_0\)",
                      milestones)
@@ -202,8 +203,8 @@ def _assert_the_open_link_is_forked_from_its_own_start(lead, messages, network):
     assert head.endswith("· open ----")
     assert "where it stands (a fork of this link's conversation): The coder wrote the loader" in (
         blocks[context.H_LINKS][head])
-    (closed,) = [h for h in blocks[context.H_LINKS] if h and h.startswith("---- L1")]
-    assert "committed" in closed
+    assert re.fullmatch(r"- \[L1 coding of tool_0 finished: committed [0-9a-f]{10}; CI passed; "
+                        r"co-lead approved\]", blocks[context.H_LINKS][None])
     return result
 
 
