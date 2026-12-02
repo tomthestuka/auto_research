@@ -438,8 +438,11 @@ def compaction_config() -> CompactionConfig:
                 continue
 
     def whole(key: str, default: int) -> int:
+        value = cfg.get(key, default)
+        if isinstance(value, bool):  # ``true`` is no count
+            return default
         try:
-            return max(0, int(cfg.get(key, default)))
+            return max(0, int(value))
         except (TypeError, ValueError):
             return default
 

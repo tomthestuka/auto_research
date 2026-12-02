@@ -118,7 +118,7 @@ def test_index_lines_past_the_bound_fold_into_one_count_line_but_needed_and_cite
     line = context.Timeline()
     messages = [*_seed(), *_calls(12, timeline=line)]
     cited = context.tag(line.calls["c3"], turn=True)
-    fork = _Fork({**SECTIONS, "needed": ["w:r2"], "trajectory": f"Because of {cited}, therefore."})
+    fork = _Fork({**SECTIONS, "needed": ["w:r2", "peer:r9"], "trajectory": f"Because of {cited}, therefore."})
     result = _compact(_host(fork=fork, timeline=line), messages)
     entries = [x for x in _calls_block(result.text) if x.startswith("- ")]
     assert entries[0] == (f"- {context.tag(line.calls['c1'], turn=True)}–"
@@ -128,6 +128,7 @@ def test_index_lines_past_the_bound_fold_into_one_count_line_but_needed_and_cite
     assert kept == ["w:r2", "w:r3", "w:r9", "w:r10", "w:r11", "w:r12"]
     assert entries[1].endswith(context.NEEDED_MARK) and cited in entries[2]
     assert context.UNKNOWN_TAG_MARK not in result.text, "the cited tag still names a line"
+    assert "needed: peer:r9 names no index line of this record" in result.notes
 
 
 def test_a_carried_count_line_and_carried_full_stubs_stay_index_lines(monkeypatch):
@@ -176,13 +177,26 @@ def test_over_the_cap_the_fork_is_asked_once_more_for_shorter_sections(monkeypat
     assert "over its cap of 2,000" in fork.feedback[1]
     assert result.attempts[-1]["shorter"] is True and "long long" not in result.text
     assert result.record_tokens <= 2_000 and result.sections["done"] == "Fitted."
+    # An answer no shorter than the first is not taken.
+    _config(monkeypatch, record_cap_tokens=2_000, index_entries=0)
+    longer = _Fork({**SECTIONS, "done": "long " * 3_000}, {**SECTIONS, "done": "longer " * 3_000})
+    with pytest.raises(context.ContextTooLarge):
+        _compact(_host(fork=longer), [*_seed(), *_calls(3)])
+    events: list = []
+    _config(monkeypatch, record_cap_tokens=4_650)
+    kept = _compact(_host(fork=_Fork({**SECTIONS, "done": "long " * 3_000},
+                                     {**SECTIONS, "done": "longer " * 3_000})), [*_seed(), *_calls(30)],
+                    trace=events.append)
+    assert kept.sections["done"].startswith("long long") and kept.attempts[-1]["shorter"] is True
+    assert sum(1 for e in events if e["side"] == "before" and e["label"] == "tool declarations") == 1, \
+        "the trace holds the record built, once"
 
 
 def test_then_index_lines_fold_and_past_that_the_unit_fails(monkeypatch):
-    _config(monkeypatch, record_cap_tokens=600, index_entries=200)
+    _config(monkeypatch, record_cap_tokens=400, index_entries=200)
     messages = [*_seed(), *_calls(60)]
     result = _compact(_host(), messages, use_fork=False)
-    assert result.record_tokens <= 600
+    assert result.record_tokens <= 400
     assert re.search(r"^- \[~r\?\]–\[~r\?\]: [\d,]+ earlier calls", result.text, re.M)
     assert any("over its cap" in n for n in result.notes)
     _config(monkeypatch, record_cap_tokens=50)
@@ -191,28 +205,52 @@ def test_then_index_lines_fold_and_past_that_the_unit_fails(monkeypatch):
 
 
 def test_the_cap_is_measured_at_the_units_own_characters_per_token(monkeypatch):
+    """The reading is the text the provider read (each message's words, each call's name and
+    arguments, each result's content, the resident tools), never the ledger's form: an assistant
+    turn's provider parts repeat its words and count once."""
     _config(monkeypatch)
     host = _host()
-    base = [*_seed(), *_calls(1)]
-    chars = sum(len(context.json.dumps(history.encode_message(m), default=str)) for m in base)
-    measured = [*base, ModelResponse(stop="tool_use", usage=ModelUsage(input_tokens=chars // 2),
+    sent = [ModelMessage(role="system", content="S" * 1_000), ModelMessage(role="user", content="T" * 1_000),
+            ModelResponse(stop="tool_use", content="x" * 999, tool_calls=[ToolCall(id="a", name="fit")],
+                          provider_parts=[{"type": "text", "text": "x" * 999}]),
+            ToolResultMessage(results=[ToolResultPart(tool_call_id="a", name="fit", content="z" * 1_000)])]
+    # 1,000 + 1,000 + 999 + len("fit{}") + 1,000 + len("[]") (no tools) = 4,006 characters.
+    measured = [*sent, ModelResponse(stop="tool_use", usage=ModelUsage(input_tokens=2_003),
                                      tool_calls=[ToolCall(id="m", name="fit")]),
                 ToolResultMessage(results=[ToolResultPart(tool_call_id="m", name="fit", content="ok")])]
+    assert context._chars_per_token(host, measured, []) == 2.0
     result = _compact(host, measured, use_fork=False)
-    record = len(context.json.dumps(history.encode_message(
-        ModelMessage(role="user", content=result.text)), default=str))
-    sent = chars + len("[]")  # the tools it declared: none
-    assert result.record_tokens == math.ceil(record / (sent / (chars // 2)))
+    assert result.record_tokens == math.ceil(len(result.text) / 2.0)
     # A tool search sums its passes' usage; a reading outside any tokenizer's range: no measurement.
     searched = list(measured)
     searched[-2] = measured[-2].model_copy(update={"provider_parts": [
         {"type": "server_tool_use", "name": "tool_search_tool_regex"}]})
     implausible = list(measured)
-    implausible[-2] = measured[-2].model_copy(update={"usage": ModelUsage(input_tokens=chars * 5)})
+    implausible[-2] = measured[-2].model_copy(update={"usage": ModelUsage(input_tokens=40_000)})
     for messages in (searched, implausible):
         assert context._chars_per_token(host, messages, []) is None
     assert _compact(host, implausible, use_fork=False).record_tokens == math.ceil(
-        record / context.CHARS_PER_TOKEN)
+        len(result.text) / context.CHARS_PER_TOKEN)
     # Either is passed over for the reading before it.
     for later in (searched[-2:], implausible[-2:]):
-        assert context._chars_per_token(host, [*measured, *later], []) == sent / (chars // 2)
+        assert context._chars_per_token(host, [*measured, *later], []) == 2.0
+
+
+def test_the_ledger_thread_folds_older_team_texts_and_keeps_the_humans(monkeypatch):
+    """Production's thread comes from the seat's ledger (``Timeline.texts``): the same folding."""
+    _config(monkeypatch, recent_team_messages=1)
+    line = context.Timeline(texts=[
+        {"moment": context.Moment("r1", T0), "sender": "lead", "recipient": "you",
+         "words": "first, see {{w:r1#/x}}\n\nand a second paragraph"},
+        {"moment": context.Moment("r1", T0 + timedelta(minutes=1)), "sender": "human",
+         "recipient": "you", "words": "keep the band"},
+        {"moment": context.Moment("r1", T0 + timedelta(minutes=2)), "sender": "you",
+         "recipient": "lead", "words": "done, w:r2 holds it"},
+        {"moment": context.Moment("r1", T0 + timedelta(minutes=3)), "sender": "lead",
+         "recipient": "you", "words": "thanks"}])
+    text = _compact(_host(timeline=line), [*_seed(), *_calls(1)], use_fork=False).text
+    thread = context._block_text(context.parse_compaction(text)[context.H_THREAD])
+    assert "- [r1 @09:00] lead → you: [an earlier text, folded by the runtime; it names w:r1]" in thread
+    assert "- [r1 @09:02] you → lead: [an earlier text, folded by the runtime; it names w:r2]" in thread
+    assert '- [r1 @09:01] human → you: "keep the band"' in thread and 'lead → you: "thanks"' in thread
+    assert "second paragraph" not in thread

@@ -458,6 +458,29 @@ def test_a_viewed_result_says_what_its_call_was_given(tmp_path):
     assert view(shell.handle) == f"{shell.handle} (mcp.builtin.bash_exec):\nls"
 
 
+def test_a_viewed_result_names_what_its_call_made_and_a_call_given_nothing(tmp_path):
+    """The figures and products a call minted are named with its result (the index line after a
+    compaction names only the result); a call that took no argument says so; a written ⟦ ⟧ prints as
+    a bracket."""
+    from auto_research.provenance.calls import canonical_args
+
+    store = ReceiptStore(tmp_path / "receipts")
+    tool = "research_toolkit.tk.plot"
+    figure = tmp_path / "f.png"
+    figure.write_bytes(b"\x89PNG\r\n\x1a\nfake")
+    result = store.mint(source="w", kind="result", produced_by=tool, data="plotted", call_id="c1",
+                        args={"title": {"value": "⟦a⟧", "reason": "r"}})
+    store.put_blob(canonical_args({"title": {"value": "⟦a⟧", "reason": "r"}}))
+    made = store.mint(source="w", kind="figure", produced_by=tool, path=figure, call_id="c1", caption="the plot",
+                      mime_type="image/png")
+    bare = store.mint(source="w", kind="result", produced_by=tool, data="ok", call_id="c2", args={})
+    store.put_blob(canonical_args({}))
+    text = _run(execute_view_receipt(store, {"handle": result.handle})).text
+    assert f"Its call made:\n- {made.handle} (figure: the plot)\nIts result:" in text
+    assert '"[a]"' in text and "⟦" not in text
+    assert "Its call took no arguments." in _run(execute_view_receipt(store, {"handle": bare.handle})).text
+
+
 def test_a_paged_result_shows_its_call_on_the_first_window_only(tmp_path):
     from auto_research.provenance.calls import canonical_args
 

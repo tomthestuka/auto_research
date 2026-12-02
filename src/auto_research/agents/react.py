@@ -776,16 +776,25 @@ def _call_view(store: Any, receipt: Any) -> str:
 
     if getattr(receipt, "kind", None) != "result" or not is_toolkit_producer(str(getattr(receipt, "produced_by", ""))):
         return ""
+    from auto_research.provenance.bindings import escape_reserved
+    from auto_research.provenance.calls import args_digest
+
     lines: list[str] = []
     args = call_arguments(store, receipt.handle) if hasattr(store, "blob_path") else {}
     defaulted = set(getattr(receipt, "defaulted", None) or ())
     if isinstance(args, Mapping) and args:
         lines.append("Its call's arguments, as recorded:")
         for name, value in args.items():
-            lines.append(f"- {name}: {json.dumps(value, ensure_ascii=False, default=str)}"
+            # A written ⟦ ⟧ prints as a bracket: only the runtime draws a box.
+            lines.append(f"- {name}: {escape_reserved(json.dumps(value, ensure_ascii=False, default=str))}"
                          + (" (the manifest's default)" if name in defaulted else ""))
-    else:
+    elif not getattr(receipt, "args_sha256", None):
         lines.append("Its call's arguments were not recorded (a receipt minted before they were).")
+    elif receipt.args_sha256 == args_digest({}):
+        lines.append("Its call took no arguments.")
+    else:
+        lines.append("Its call's recorded arguments no longer read back (their stored copy is missing "
+                     "or changed).")
     inputs = list(getattr(receipt, "inputs", None) or [])
     from_files = {item.receipt for item in inputs if getattr(item, "receipt", None)}
     by_ref = [p for p in (getattr(receipt, "parents", None) or []) if p not in from_files]
@@ -800,6 +809,15 @@ def _call_view(store: Any, receipt: Any) -> str:
         lines += ["Its call read:"] + read
     if not by_ref and not read:
         lines.append("Its call took no earlier result by reference and read no recorded file.")
+    # What the call made beside this result (its figures and products): the index line of a
+    # compacted record names only the result.
+    call_id = getattr(receipt, "call_id", None)
+    made = [r for r in (store.receipts() if call_id and hasattr(store, "receipts") else ())
+            if r.call_id == call_id and r.handle != receipt.handle]
+    if made:
+        lines += ["Its call made:"] + [
+            f"- {r.handle} ({r.kind}" + (f": {escape_reserved(r.caption)}" if r.caption else "") + ")"
+            for r in made]
     lines.append("Its result:")
     return "\n".join(lines) + "\n"
 

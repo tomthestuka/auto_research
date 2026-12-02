@@ -256,8 +256,10 @@ recorded (`provenance.refs.call_arguments`; each one `Receipt.defaulted` names m
 default"; "not recorded" for a receipt minted before arguments were stored), the calls it is linked to
 as `tool → handle` items (the earlier results it took by reference, the receipts behind the inputs it
 read, the tool being the one that produced the receipt), the files and store object versions it read
-with no receipt behind them, then "Its result:" and the text as before; a paged view shows the call
-on its first window only. The human's text is a nudge (never a
+with no receipt behind them, what the call made beside the result (each receipt sharing its call id:
+figures with their captions, products), then "Its result:" and the text as before ("took no
+arguments" and "no longer read back" told apart from "not recorded"; a written ⟦ ⟧ in an argument
+printed as a bracket); a paged view shows the call on its first window only. The human's text is a nudge (never a
 receipt); the files the human sends are the sender's receipts (`hitl.attachments`). The channel's
 hook (`guard.channel.ChannelGuard`, by tool name) also holds `turn_end` while a seat this one resumed is still in its turn, and in a resumed turn
 declares exactly the finished turn's tool set, refuses the tools that would re-file
@@ -1106,3 +1108,6 @@ Rulings in force (detail in the body where it states current behaviour):
   call on a paged view's first window only); `CompactionSections.needed` names index lines; the record's
   calls are index lines (harness/DOCS.md). Every role's `tools_sha256` moved (the view_receipt
   description): a resumed SDK session restarts from the ledger.
+- 2026-12-02 — Row C1 review: `view_receipt` names what the call made (figures, products: the index line of
+  a compacted record names only the result), tells "no arguments" and "no longer read back" from "not
+  recorded", and prints a written ⟦ ⟧ in an argument as a bracket.

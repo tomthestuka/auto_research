@@ -156,8 +156,8 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   user message is classified by the host (`classify`: human, peer, runtime, earlier, other;
   `speaker`: who sent a human's or a member's text and its words): an earlier-turn record or an old
   summary is carried by class (`earlier_parts`: its first task pinned, its texts with members in the
-  thread, placed by the timeline when it holds them, its calls and index lines as stubs placed after
-  the moment before them, what the pipeline, the channel or a report tool answered folded away, its
+  thread, placed by the timeline when it holds them, its outputs' index lines as index lines placed
+  after the moment before them (its call lines are not listed: every output has its line), what the pipeline, the channel or a report tool answered folded away, its
   summaries as written), only runtime texts are dropped. The task is never a notice (`_task_of`).
   **Accounting is a seam in the compactor** (`Seams`, user design 2026-11-20): each block's class,
   size, fate and where it went (`Seams.block`, decided while gathering, reported when the record is
@@ -171,12 +171,18 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   the unit's own latest request showed, `_chars_per_token`: the encoded messages before the latest
   response reporting usage, plus the tools declared resident, over its prompt tokens less its
   media's estimate; a response that ran a tool search, or reads outside `MEASURED_CHARS_PER_TOKEN`
-  (1.5–8), is passed over for the one before; none: the 3.5 estimate). Over
+  (1.5–6), is passed over for the one before; none: the 3.5 estimate). Over
   `compaction_record_cap_tokens` (40,000): the fork is asked once more for shorter sections (the
   feedback names the size, the cap and a target; an answer missing a section is not taken), then
   the index bound halves until the record fits or nothing foldable is left; still over raises
-  `ContextTooLarge` from `compact` (the unit's turn ends as its recorded failure, its parent told;
-  at a turn boundary the turn never starts). Only the fork's sections and the index shrink: the
+  `ContextTooLarge` from `compact` (within a turn the turn ends as the unit's recorded failure, its
+  parent told; at a turn boundary `history_seed` raises before the turn opens, so the brief, job
+  or route fails to its caller and a later one rebuilds the same record). The reading is taken on
+  the text the provider reads (`_read_text`: words, each call's name and arguments, each result's
+  content; never the ledger's form, whose provider parts repeat an assistant turn), and the record
+  is measured on its text at that reading; both go on the `…compaction` line (`record_tokens`,
+  `chars_per_token`). The shorter answer is taken only when it builds a smaller record; the
+  accounting trace holds the record built, once; a `needed` handle no index line carries is noted. Only the fork's sections and the index shrink: the
   task, the human's words, the texts shown whole, coding links, paper digests and carried summaries
   are never shortened. `Compaction.record_tokens` holds the measured size; a record built more than
   once notes each try. **When** (`ContextCompaction` at the top of each iteration,
@@ -282,8 +288,8 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   policy stays silent; a runtime that does not stop in time is recorded, `compaction_stop_timeout`,
   and the record is written by code alone, the reseed ending that turn), the
   shadow transcript is compacted by `compact_turn` exactly as our loop's conversation is (the
-  record built by code from what we hold: the human's and the team's texts word for word, a stub
-  per call naming its receipt, the resume line; the sections from the `context` host's fork, which
+  record built by code from what we hold: the human's and the team's texts (bounded as in our
+  loop), an index line per call naming its receipt, the resume line; the sections from the `context` host's fork, which
   for a session is the runtime's own `Runtime.fork`), the session restarts on the messages before
   the record (`Runtime.reseed(history)`: the task) and the record is `send` as its next SDK turn
   (a fork that gives no structured answer is asked once more: the adapters return `None` for it and
@@ -459,8 +465,7 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   *, definitions, busy=None) -> (reason | None, estimate)` (compaction on, a member, a round since
   the last compaction, then `trigger`; a cold cache held while `busy()`); `trigger(host, messages, session, member,
   definitions) -> (reason | None, estimate)`; `fork_view(host, messages, definitions, line) ->
-  (messages, replaced)`; `stub(host, part, call, *, cited, verbatim_error=False, moment=None) -> str`
-  (the fork's view only); `index_entry(host, part, moment) -> str` (the record's line for a call);
+  (messages, replaced)`; `stub(host, part, call, *, cited) -> str` (the fork's view only); `index_entry(host, part, moment) -> str` (the record's line for a call);
   `Seams(trace=None)` (`block(cls, label, chars, fate, where)`, `placed(cls, label, chars, origin)`,
   `report() -> {before, after, reconciliation}`), `CLASSES`, `FATE_GROUPS`; `parse_compaction(text)`;
   `is_compaction_message(message)`; `history_seed(host, *, prompt, earlier) -> (opening, base |
@@ -472,8 +477,8 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   `S_FIRST_TASK`, `S_RULINGS`, `S_CHAIN`, `RULINGS_NOTE`, `NEEDED_MARK`, `RESUME_LINE` (the record's
   last line starts with it), `NO_RECEIPT`; the fork view's `STUB_KEEP_CHARS` (300),
   `STUB_HEAD_CHARS` (1,500), `STUB_ARGS_CHARS` (300); `OUTPUT_RESERVE_TOKENS` (20,000),
-  `FORCED_MARGIN_TOKENS` (13,000), `CHARS_PER_TOKEN` (3.5), `MEASURED_CHARS_PER_TOKEN` (1.5, 8.0),
-  `REFILL_CALLS` (3), `REFILLS_TO_STOP` (3). `Compaction.record_tokens`.
+  `FORCED_MARGIN_TOKENS` (13,000), `CHARS_PER_TOKEN` (3.5), `MEASURED_CHARS_PER_TOKEN` (1.5, 6.0),
+  `REFILL_CALLS` (3), `REFILLS_TO_STOP` (3). `Compaction.record_tokens`, `Compaction.chars_per_token`.
 - Replay and old shapes: `apply_compaction(messages, part, *, note=DEFAULT_SUMMARY_NOTE)`,
   `summary_message(summary, *, note=)`, `DEFAULT_SUMMARY_NOTE`, `KEEP_RECENT_TURNS` (4, old parts
   only), `is_discovery_turn`, `has_server_compaction`; `record_context_edits`, `drop_thinking`,
@@ -700,3 +705,8 @@ the body (fault routing and the cancel rule, compaction).
   (`_fold_team`); the record capped (`compaction_record_cap_tokens`, measured by `_chars_per_token` /
   `_record_tokens`): a shorter fork answer, then a halving bound, then `ContextTooLarge` from `compact`. An
   old record's calls are listed by their outputs' lines only (`_old_record_lines` returns the thread).
+- 2026-12-02 — Row C1 review (`tmp_review_terse_record.md`): the reading of characters per token on the
+  provider's text (`_read_text`), both sides; `record_tokens` and `chars_per_token` on the compaction line;
+  the shorter answer taken only when smaller; the trace written once; unmarked `needed` handles noted;
+  `stub()` loses `verbatim_error` and `moment`; the figure and document fate reads `dropped (view_receipt
+  reopens it)`.
