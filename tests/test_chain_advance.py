@@ -31,7 +31,6 @@ from auto_research.provenance.store import ReceiptStore
 from auto_research.sandbox.merge_flow import build_authoring_session
 from auto_research.schemas import AnalysisTask, AnalystReport, ToolReviewVerdict
 from auto_research.schemas.toolspec import AnalystToolRequest
-from tests.doubles import stub_link_narrative
 from tests.test_lead_forms import GOOD_LINK
 from tests.test_merge_flow import _coder_member, _git, _git_out, _pass_gate, _toolkit_repo
 
@@ -151,7 +150,6 @@ def _wire(tmp_path, monkeypatch, script, verdicts, submit_cap=None, broken_disco
     """The lead, its sessions and the co-lead, wired as for one cycle (``review_hook`` replaces
     the scripted co-lead verdicts; ``human`` answers the lead's texts to the human, on the run's
     channel). Returns (lead, model, built, queries, reviews, repo, store)."""
-    stub_link_narrative(monkeypatch)
     repo = _toolkit_repo(tmp_path)
     _git(repo, "checkout", "-q", "-b", "ai")
     built: list = []      # (spec, session) per link opened
@@ -672,7 +670,7 @@ def test_a_link_whose_program_does_not_start_closes_as_start_failed_and_the_chai
     rows = [json.loads(line) for line in monitor.jsonl_path.read_text().splitlines()]
     (record,) = [r for r in rows if r["event"] == "analyst.tool.link_record" and r["data"]["tool"] == "tool_1"]
     assert record["data"]["cause"] == "start_failed" and record["data"]["submissions_used"] == 0
-    assert record["data"]["summary"].startswith(fact)
+    assert record["data"]["fact"].startswith(fact)
     assert [r["data"]["cause"] for r in rows if r["event"] == "coder.start_failed"] == ["start_failed"]
     # Its credit is given back once (ruling 2026-11-28, row K5): three links opened, two spent one.
     assert outcome.author_budget == 1, "three links opened, two spent a credit"

@@ -7,11 +7,19 @@ After the compaction your context is your system prompt, then a record the runti
 next turn. The runtime writes most of that record itself, word for word and tagged with when each
 thing happened: your first task and every ruling of the human; the milestones (briefs filed, coding
 links opened and closed, commits, rejections, rulings, reports filed); your whole conversation with
-the human and the other members, in time order; each coding link's facts (the CI pipeline's and the
-independent reviewer's results, the commit, the submissions) with the summary you wrote when it
-closed; and a stub of every call naming the receipt that holds its result. Your reports and briefs
-are kept as plain-text files in your own folder. Your part is what only you can give, because only
-you can read your own reasoning: where the work stands, and how it got there.
+the human and the other members, in time order (your latest texts with the members word for word,
+each earlier one as a line naming its receipts); the other texts you were shown (a report from a
+member you started, a brief, an answer to a job you asked) as one line each, with its sender, its
+status and the receipts it cites, its words kept in a file you can read; each closed coding link as
+one line (its outcome, the CI pipeline's and the independent reviewer's results), an open one with
+its facts and where it stands; and an index of your calls, one line each with its tag, its tool and
+the receipt that holds its result, which view_receipt opens (a toolkit result with its call's
+arguments and its full provenance). The index keeps your latest calls and every call your sections
+cite by its tag; older calls, and the oldest texts and links past the newest ones, are counted, not listed. Your reports and briefs are kept as plain-text
+files in your own folder. Your part is what only you can give, because only you can read your own
+reasoning: where the work stands, and how it got there. Your sections are the account of what each
+call was for and what it showed, what each report and answer you were shown found and decided, and
+what each coding link delivered, so write them to carry that, naming the receipts that matter.
 
 ## How to work
 
@@ -35,7 +43,7 @@ Then fill each section. A section with nothing to say holds the single word `Non
   ruled out and why, and the hypotheses you hold. Earlier rounds' briefings and debates leave the
   context with this record, so this paragraph and `done` carry what they decided.
 - `needed` — the receipt handles whose output your open work needs to read again; the runtime marks
-  their stubs so your next turn reopens each with view_receipt.
+  their index lines so your next turn reopens each with view_receipt.
 - `paper_digests` — one entry per paper you opened: its handle and a digest of what the work needs
   from it, each value written as its attribution with its place, for example
   `{{lib:p3 "4.0 ± 0.2 %" Table 2}}`. The paper itself leaves the context, so the digest is what
@@ -58,23 +66,11 @@ Then fill each section. A section with nothing to say holds the single word `Non
 - **Earlier records.** A compaction record already in the conversation carries everything before
   it. Carry its standing and its trajectory forward into your sections, updated by what happened
   since.
-- **What you cannot see.** A result shown as a stub, or replaced by its stub so the conversation
-  fits, is known to you only by that stub: say that the call ran and what the stub shows.
+- **What you cannot see.** A result shown only as an index line, or replaced by its stub so the
+  conversation fits, is known to you only by that line: say that the call ran and what the line shows.
 - Write in plain sentences, in the register of a lab notebook, addressed to yourself.
 - **Never invent a result, a value, a handle, a tag, a file, a verdict or a reason that the
   conversation does not show.** Where it is silent, the section says so or holds `None`.
-
-## When the runtime asks for a coding link's record
-
-When the last line of this message asks for the record of a coding link that just closed, fill
-`analysis` with your pass over that coding session, and `summary` with one paragraph addressed to
-yourself: the approach the coder took, in a scientist's terms; each objection the CI pipeline and the
-independent reviewer raised, and whether it was addressed; what changed between submissions, so a
-repeated objection shows as repeated; what remains unresolved or untested; and the choices the coder
-made that your brief left open, with its reasons. The runtime attaches the outcome, the commit, the
-submissions used and the credits left beside your paragraph, so the paragraph covers the session
-itself. A link that produced no mergeable tool is a correct outcome; name its failure modes plainly
-and what would have to differ. The same rules hold: every value a citation, and nothing invented.
 
 ## When the runtime asks where an open coding link stands
 

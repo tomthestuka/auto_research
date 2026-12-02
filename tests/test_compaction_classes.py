@@ -210,11 +210,12 @@ def test_a_forced_compaction_rebuilds_the_context_in_the_record_layout_ending_on
         r"- \[r1 @\d\d:\d\d\] analyst_lead → you: \"" + re.escape(PEER), thread)
     assert thread.index(RULING) < thread.index(PEER), "one thread, in the order shown"
     assert re.match(r"---- r1 · \d{4}-\d\d-\d\d ----", thread), "the date on the round header"
-    # B11: one stub per result, tagged, naming its evidence receipt and its key outline; the
-    # result the fork named needed is marked to reopen, and no result is kept whole.
+    # B11: one index line per call, tagged, naming its receipt and nothing else (ruling
+    # 2026-12-01: no arguments, no output); the result the fork named needed is marked to reopen.
     stubs = [line for line in text.split("\n") if re.match(r"- \[r1 t\d+ @\d\d:\d\d\] fit ", line)]
-    assert len(stubs) == 2 and all(f"→ {KEY}:r" in s and "(evidence)" in s and "keys {chi2" in s
-                                   for s in stubs)
+    assert len(stubs) == 2 and all(re.fullmatch(
+        r"- \[r1 t\d+ @\d\d:\d\d\] fit → " + KEY + r":r\d+( · " + re.escape(context.NEEDED_MARK) + ")?", s)
+        for s in stubs)
     assert context.NEEDED_MARK in stubs[-1] and context.NEEDED_MARK not in stubs[0]
     assert '"pad": "' + "z" * 2_000 not in text
     # B10 the fork's trajectory, placed whole.
@@ -294,7 +295,7 @@ def test_a_paper_digest_replaces_the_paper_which_is_not_attached_again(tmp_path,
     text = _compaction_text(after)
     assert f"- {receipt.handle}: Reports the slope" in text
     assert not any(getattr(m, "documents", None) for m in after), "the PDF left the context"
-    assert f"it opened A paper ({receipt.handle})" in text
+    assert re.search(r"\] fit → " + KEY + r":r\d+$", text, re.M), "the call that opened it, indexed"
     assert paper.title == "A paper"
 
 
@@ -395,7 +396,7 @@ def test_an_old_format_seed_is_carried_by_class_never_dropped(tmp_path, monkeypa
     # Its calls are unplaced stubs, its index line carried (C1); its own words and its later
     # briefing are the fork's to summarise (ruling 2026-11-20), its drafts superseded.
     calls = context._block_text(blocks[context.H_CALLS])
-    assert '- [~r?] fit {"i": 7}' in calls and 'view_receipt("analyst_worker_0:r1")' in calls
+    assert "- [~r?] fit → analyst_worker_0:r1" in calls.split("\n")
     assert "the second question" not in text and "so I try the second" not in text
     assert "y" * 600 not in text and "x" * 600 not in text
 
@@ -408,7 +409,7 @@ def test_a_turn_boundary_over_an_old_seed_pins_the_sessions_first_task(tmp_path,
     blocks = context.parse_compaction(opening[1].content)
     assert "question: the first question of the session" in blocks[context.H_PINNED][context.S_FIRST_TASK]
     # Written by code alone (a small turn), the later briefing is kept rather than summarised.
-    assert "TASK: fit the spectrum" in blocks[context.H_OTHER][None]
+    assert "TASK: fit the spectrum" in blocks[context.H_SHOWN][context.S_BRIEFINGS]
 
 
 def test_the_task_is_never_a_notice(tmp_path, monkeypatch):
@@ -458,13 +459,16 @@ def test_the_inventory_accounts_for_every_block_once(tmp_path, monkeypatch):
     assert inv["after"]["c4"] >= inv["reconciliation"]["c4"]["kept"] * 0.9, "C4 is kept"
 
 
-def test_a_failure_that_keeps_repeating_keeps_its_words(tmp_path, monkeypatch):
+def test_a_failure_is_one_index_line_like_any_call(tmp_path, monkeypatch):
+    """Ruling 2026-12-01: every call is an index line, unconditionally; a repeated failure's words
+    are in its receipt, one view_receipt away."""
     _config(monkeypatch)
     seat = _Seat(tmp_path, [_fit(0, error=True), _fit(1, 85_000, error=True), _fork(), END])
     seat.turn()
     text = _compaction_text(_sent_after_compaction(seat))
-    assert text.count("did not converge") == 1, "the latest failure, word for word"
-    assert "fit 1 failed" in text and "fit 0 failed" not in text, "the earlier one is its stub"
+    assert "did not converge" not in text
+    calls = context._block_text(context.parse_compaction(text)[context.H_CALLS])
+    assert len(re.findall(r"\] fit → " + KEY + r":r\d+$", calls, re.M)) == 2
 
 
 # ── triggers ────────────────────────────────────────────────────────────────────────────────
@@ -547,7 +551,7 @@ def test_a_small_earlier_turn_is_compacted_by_code_alone(tmp_path, monkeypatch):
     seat.turn()
     opening, base = asyncio.run(seat.worker._history_seed())
     assert not seat.provider.forks() and base["compaction"] == 1
-    assert f"→ {KEY}:r" in opening[1].content and "] fit {" in opening[1].content
+    assert re.search(r"\] fit → " + KEY + r":r\d+$", opening[1].content, re.M)
 
 
 # ── the lead's coding links, stacked ────────────────────────────────────────────────────────

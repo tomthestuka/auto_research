@@ -56,7 +56,7 @@ from auto_research.agents.react import (
 )
 from auto_research.agents.react import _close_unstarted, _coder_clock, _fmt_s, _read_coder_news, _wait_timeout
 from auto_research.guard.receipts import guard_commit
-from auto_research.models import ModelMessage, ModelResponse, ToolResultMessage
+from auto_research.models import ModelMessage, ToolResultMessage
 from auto_research.schemas import AuthoringDecision, MergeFlowResult
 
 #: The tools a holder's turn declares while its pipeline is enabled, in declaration order.
@@ -1259,8 +1259,7 @@ class Chain:
         else:
             # Both arms compact: the summary carries what the next brief is written against; the raw
             # transcript stays in the run ledger for a human.
-            span = self.messages[group.mark + 1:]
-            summary = await self._outcome_for(group, result, span)
+            summary = await self._outcome_for(group, result)
             # The cut waits for a complete tool round (B14 (c)): this runs inside the tool call that
             # closed the link, whose result the loop has not appended yet. The loop applies it at its
             # next boundary (`apply_cut`, via the holder's `_segment_cut`), or `close()` does.
@@ -1310,20 +1309,15 @@ class Chain:
         self._release(group, session)
         return fact
 
-    async def _outcome_for(self, group: Group, result: Any, span: list) -> str:
-        """What the opening call answers with once its link is decided.
-
-        Two halves, and the split is the whole safety argument. The **facts** — outcome, commit
-        identifier, submissions spent, credits left — are read off the session and the result
-        and written here, in Python, because this text is the holder's only view of the link and
-        its next brief is written against it. The **narrative** is the holder's own fork over the
-        coding span, which can therefore be thin or wrong without putting a false commit or a false
-        verdict in front of the holder.
-        """
+    async def _outcome_for(self, group: Group, result: Any) -> str:
+        """What the opening call answers with once its link is decided: the facts alone — outcome,
+        commit identifier, submissions spent, credits left — read off the session and the result and
+        written here, in Python, because this text is the holder's only view of the link and its
+        next brief is written against it (user ruling 2026-12-02: a closed link is its code facts,
+        no fork writes a summary of it)."""
         session, spec = group.session, group.spec
         name = spec.proposed_tool_name
-        narrative = await self._narrative_for(span, group)
-        await self._record_link(group, result, narrative)
+        await self._record_link(group, result)
         used, cap = self._submissions_spent(session)
         spent = f" Review submissions used: {used} of {cap}." if cap else ""
         credits = f" Author credits left: {self.credits_left()}."
@@ -1335,13 +1329,13 @@ class Chain:
                          else "is callable in your own turn" if self._holder_moved
                          else "becomes callable at your next turn")
             return (
-                f"You dispatched {name}. {narrative} COMMITTED {sha} — the CI pipeline passed and the "
+                f"You dispatched {name}. COMMITTED {sha} — the CI pipeline passed and the "
                 "independent reviewer approved, so the tool is on the authoring branch and "
                 f"{callable_}.{spent}{credits}"
             ).replace("  ", " ")
         reason = (result.reason or "no mergeable tool was produced").rstrip(".")
         return (
-            f"You dispatched {name}. {narrative} NOT MERGEABLE: {reason}.{spent}{credits} With "
+            f"You dispatched {name}. NOT MERGEABLE: {reason}.{spent}{credits} With "
             "demonstrated failure modes in mind, you may choose to either proceed without this "
             "tool, or re-investigate, re-plan and retry with caution."
         ).replace("  ", " ")
@@ -1354,11 +1348,12 @@ class Chain:
             int(getattr(session, "submit_cap", 0) or 0),
         )
 
-    async def _record_link(self, group: Group, result: Any, narrative: str) -> None:
-        """The closed link's record (B5c), written by code beside the holder's own summary: its
-        group, number and brief, the outcome, the commit, the submissions, the CI pipeline's last
-        result with its failing checks and the co-lead's last verdict with its issues. A compaction
-        restates it."""
+    async def _record_link(self, group: Group, result: Any, fact: str = "") -> None:
+        """The closed link's record (B5c), written by code: its group, number and brief, the outcome,
+        the commit, the submissions, the CI pipeline's last result with its failing checks and the
+        co-lead's last verdict with its issues, and ``fact``, a sentence code wrote for a link closed
+        outside a review (a program that never started, a landing adopted at a resume). A
+        compaction restates it."""
         session, spec = group.session, group.spec
         tags = dict(getattr(session, "link_tags", None) or {})
         gate, review = getattr(session, "last_gate", None), getattr(session, "last_review", None)
@@ -1380,47 +1375,8 @@ class Chain:
                   "commit_sha": getattr(result, "commit_sha", None),
                   "submissions_used": used, "submission_cap": cap,
                   "author_credits_left": self.credits_left(),
-                  "gate": plain(gate), "review": plain(review), "summary": narrative},
+                  "gate": plain(gate), "review": plain(review), **({"fact": fact} if fact else {})},
         )
-
-    async def _narrative_for(self, span: list, group: Group | None = None) -> str:
-        """One paragraph on the coding span, from the holder's own fork (B5b): its model over its
-        live conversation, every call of the turn that closed the link answered by a placeholder
-        (its result lands after this record), the tools its last call declared refused, the
-        summary through structured output and checked like a compaction's; "" if none can be had.
-
-        A narrative that fails leaves the facts standing alone rather than leaving the opening call
-        unanswered — an empty narrative costs the holder detail, an absent answer costs the run.
-        """
-        if not any(isinstance(m, ModelResponse) for m in span):
-            return ""
-        from auto_research.agents.compaction import link_narrative
-        from auto_research.models import ToolResultPart
-
-        messages = list(self.messages)
-        last = messages[-1] if messages else None
-        if isinstance(last, ModelResponse) and last.tool_calls:
-            messages.append(ToolResultMessage(results=[
-                ToolResultPart(tool_call_id=call.id, name=call.name,
-                               content="[This call closed the coding link"
-                                       + (f" {group.name} ({group.spec.proposed_tool_name}, brief "
-                                          f"{getattr(group.brief, 'id', '?')}); the summary is of that "
-                                          "link alone" if group is not None and (self.groups or self.pending_cuts) else "")
-                                       + "; its result follows after the link's record.]")
-                for call in last.tool_calls
-            ]))
-        definitions = getattr(self.lead, "_last_definitions", None)
-        if definitions is None:
-            definitions = self.provider.tool_definitions()
-        try:
-            return await link_narrative(self.lead, messages, definitions)
-        except Exception as exc:  # noqa: BLE001 — a thin record beats a dead run
-            await self.lead._record(
-                "analyst.tool.compactor_failed", level=3,
-                summary="The coding link's record failed; reporting the facts alone",
-                data={"error": repr(exc)},
-            )
-            return ""
 
     def rebase(self, index: int) -> None:
         """A compaction ran with a link open (user ruling 2026-11-20): the conversation is now the

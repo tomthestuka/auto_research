@@ -1900,3 +1900,8 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-01 — Row 6a P: a `rebrief` refused for an ended child or the `max_briefs` cap says to spawn a new unit only to a parent that may (`Spawner._spawns`: its grant lists a definition, not withdrawn); the children table's "none yet" names `spawn` only with a spawn list.
 - 2026-12-01 — Row M1: the claude-agent-sdk runtime's `CLAUDE_CODE_MAX_OUTPUT_TOKENS` is `models.providers.output_limit(member)` (Anthropic's `MAX_TOKENS`), no longer a member's `max_tokens` parameter, which config load now refuses.
 - 2026-12-02 — Row M1 round 3: `failure_reading` names a model call past its backstop (`AttemptTimeout`) as its limit ("ran past its 15-minute limit"), likely to recur, never a network fault (main's ruling D1).
+- 2026-12-02 — `Unit._history_seed` holds a `ContextTooLarge` from the turn-boundary record (user ruling
+  2026-12-02) and `_react` raises it inside the turn it opens, after `unit.turn.start`: the turn ends at once
+  as the unit's recorded failure (`unit.turn.end`, outcome `fault`), no model call, its caller told.
+- 2026-12-02 — Review C1-2: `_react` clears a held seed overflow on every turn and raises it only for a
+  fresh turn (a resumed one never seeded).

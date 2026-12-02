@@ -414,24 +414,183 @@ def test_seat_to_seat_texts_are_mirrored_to_the_human_and_human_texts_are_not():
     assert posted == ["💬 analyst_lead → analyst_worker_0\n\nwhich band?"]
 
 
-def test_a_viewed_result_says_what_its_call_was_given(tmp_path):
-    """User rule 2026-11-03: a reader holding a handle can see whether a result's values were passed
-    by reference; only a toolkit result carries the line, and it states what the runtime recorded."""
-    from auto_research.schemas.artifacts import InputFile
+def test_a_viewed_result_shows_its_call_and_its_full_provenance(tmp_path):
+    """User rulings 2026-11-03, 2026-12-01/02: a toolkit result shows its call's arguments as a
+    reader takes them (a reference as written, a typed parameter with its reason, a path as its file
+    name, a default marked), then the result, then its full provenance, most recent first: one line
+    per call it rests on, read as a lineage (what it produced ← its tool ← each input, a product read
+    later named on its call's line), down to the store object its data came from. Any other receipt
+    is its text."""
+    from auto_research.provenance.calls import canonical_args
+    from auto_research.schemas.artifacts import InputFile, StoreObject
+
+    store = ReceiptStore(tmp_path / "receipts")
+    load, fit, plot = "research_toolkit.tk.load", "research_toolkit.tk.fit", "research_toolkit.tk.plot"
+    obj = StoreObject(store="db", bucket="b", key="k/e.fits", version_id="v1", size=3, sha256="2" * 64)
+
+    def mint(produced_by, data, args, **kw):
+        receipt = store.mint(source="w", kind="result", produced_by=produced_by, data=data, args=args, **kw)
+        store.put_blob(canonical_args(args))  # as the tool boundary stores a call's arguments
+        return receipt
+
+    loaded = mint(load, "rows: 3", {"src": {"store": "db", "bucket": "b", "key": "k/e.fits", "version_id": "v1"}},
+                  inputs=[InputFile(object=obj, sha256="2" * 64, basis="object")], call_id="c1")
+    table = store.mint(source="w", kind="data", produced_by=load, data="E,q", call_id="c1")
+    fitted = mint(fit, "slope = 2.5", {"rows": {"$ref": f"{loaded.handle}#/rows"},
+                                       "band": {"value": [2, 8], "reason": "the request"},
+                                       "table": str(tmp_path / "t.csv"), "iterations": 100},
+                  defaulted=["iterations"], call_id="c2",
+                  inputs=[InputFile(path=tmp_path / "t.csv", sha256="0" * 64, receipt=table.handle),
+                          InputFile(path=tmp_path / "notes.txt", sha256="1" * 64)])
+    plotted = mint(plot, "plotted", {"slope": {"$ref": f"{fitted.handle}#/slope"}}, call_id="c3")
+    figure = tmp_path / "f.png"
+    figure.write_bytes(b"\x89PNG\r\n\x1a\nfake")
+    made = store.mint(source="w", kind="figure", produced_by=plot, path=figure, call_id="c3",
+                      caption="the plot", mime_type="image/png")
+    shell = store.mint(source="w", kind="result", produced_by="mcp.builtin.bash_exec", data="ls")
+    view = lambda h: _run(execute_view_receipt(store, {"handle": h})).text
+    assert view(plotted.handle).split("\n") == [
+        f"{plotted.handle}  plot",
+        "Arguments:",
+        f"- slope: {fitted.handle}#/slope",
+        "Result:", "plotted", "",
+        "Full provenance, newest first (outputs ← tool ← inputs):",
+        f"{plotted.handle}, {made.handle}  ← plot ← {fitted.handle}#/slope",
+        f"{fitted.handle}  ← fit ← {loaded.handle}#/rows",
+        " " * len(f"{fitted.handle}  ← fit ") + f"← t.csv ({table.handle})",
+        " " * len(f"{fitted.handle}  ← fit ") + "← notes.txt (no receipt)",
+        f"{loaded.handle}, {table.handle}  ← load ← db:b/k/e.fits@v1"]
+    text = view(fitted.handle)
+    assert "- band: [2, 8] (reason: the request)" in text and "- iterations: 100 (the manifest's default)" in text
+    assert "- table: t.csv" in text and str(tmp_path) not in text and '"$ref"' not in text
+    assert view(shell.handle) == f"{shell.handle} (mcp.builtin.bash_exec):\nls"
+
+
+def test_a_provenance_names_an_argument_passed_on_and_orders_by_the_store(tmp_path, monkeypatch):
+    """A value passed on by ``$args`` from a call that was given it typed is still named as written
+    (review C1-2, finding 2); lines follow the store's minting order, never the clock (finding 3)."""
+    from datetime import datetime, timezone
+
+    import auto_research.provenance.store as store_module
+    from auto_research.provenance.calls import canonical_args
 
     store = ReceiptStore(tmp_path / "receipts")
     tool = "research_toolkit.tk.fit"
-    typed = store.mint(source="analyst_worker_1", kind="result", produced_by=tool, data="x = 1.2345")
-    data = store.mint(source="analyst_worker_1", kind="data", produced_by=tool, data="E,q")
-    chained = store.mint(source="analyst_worker_1", kind="result", produced_by=tool, data="y = 2.5",
-                         parents=[typed.handle, data.handle],
-                         inputs=[InputFile(path=tmp_path / "bands.csv", sha256="0" * 64, receipt=data.handle)])
-    shell = store.mint(source="analyst_worker_1", kind="result", produced_by="mcp.builtin.bash_exec", data="ls")
-    first = lambda h: _run(execute_view_receipt(store, {"handle": h})).text.splitlines()[0]
-    assert first(typed.handle) == (f"{typed.handle} ({tool}; its call took no earlier result by "
-                                   "reference and read no recorded file):")
-    assert first(chained.handle) == f"{chained.handle} ({tool}; its call took {typed.handle} by reference and read bands.csv):"
-    assert first(shell.handle) == f"{shell.handle} (mcp.builtin.bash_exec):"
+
+    def mint(args, data):
+        receipt = store.mint(source="w", kind="result", produced_by=tool, data=data, args=args)
+        store.put_blob(canonical_args(args))
+        return receipt
+
+    first = mint({"cl": {"value": 0.9, "reason": "the brief"}}, "one")
+
+    class _SteppedBack(datetime):  # the host's clock stepped back (WSL under load)
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2020, 1, 1, tzinfo=timezone.utc)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(store_module, "datetime", _SteppedBack)
+        second = mint({"cl": {"$ref": f"{first.handle}#/$args/cl"}, "x": {"$ref": f"{first.handle}#/x"}}, "two")
+    third = mint({"y": {"$ref": f"{second.handle}#/y"}}, "three")
+    assert second.created_at < first.created_at < third.created_at
+    text = _run(execute_view_receipt(store, {"handle": third.handle})).text
+    lines = text.split("Full provenance, newest first (outputs ← tool ← inputs):\n", 1)[1].split("\n")
+    assert lines == [f"{third.handle}  ← fit ← {second.handle}#/y",
+                     f"{second.handle}  ← fit ← {first.handle}#/$args/cl",
+                     " " * len(f"{second.handle}  ← fit ") + f"← {first.handle}#/x",
+                     f"{first.handle}  ← fit ← no recorded input"]
+
+
+def test_a_long_provenance_shows_the_newest_thirty_calls_then_where_it_continues_and_the_origin(tmp_path):
+    """User ruling 2026-12-02: past 30 calls the older ones fold into one line naming the receipt whose
+    own view continues the chain, then the origins (calls that took no earlier receipt)."""
+    from auto_research.env import compaction_config
+    from auto_research.provenance.calls import canonical_args
+    from auto_research.schemas.artifacts import InputFile, StoreObject
+
+    PROVENANCE_CALLS = compaction_config().provenance_lines  # the shipped setting, 30
+    assert PROVENANCE_CALLS == 30
+    store = ReceiptStore(tmp_path / "receipts")
+    obj = StoreObject(store="db", bucket="b", key="k", version_id="v1", size=1, sha256="3" * 64)
+    chain = []
+    for i in range(PROVENANCE_CALLS + 5):
+        args = {"x": {"$ref": f"{chain[-1].handle}#/x"}} if chain else {"src": {"store": "db", "bucket": "b", "key": "k"}}
+        receipt = store.mint(source="w", kind="result", produced_by="research_toolkit.tk.step", data=f"x = {i}",
+                             args=args, inputs=[] if chain else [InputFile(object=obj, sha256="3" * 64, basis="object")])
+        store.put_blob(canonical_args(args))
+        chain.append(receipt)
+    text = _run(execute_view_receipt(store, {"handle": chain[-1].handle})).text
+    lines = text.split("Full provenance, newest first (outputs ← tool ← inputs):\n", 1)[1].split("\n")
+    assert len(lines) == PROVENANCE_CALLS + 2
+    assert lines[0] == f"{chain[-1].handle}  ← step ← {chain[-2].handle}#/x"
+    oldest_shown = chain[-PROVENANCE_CALLS].handle
+    assert lines[PROVENANCE_CALLS - 1].startswith(f"{oldest_shown}  ← step")
+    assert lines[PROVENANCE_CALLS] == (f"… 4 earlier calls; view_receipt {chain[-PROVENANCE_CALLS - 1].handle} "
+                                       "continues the chain")  # the folded call the oldest shown one took
+    assert lines[-1] == f"{chain[0].handle}  ← step ← db:b/k@v1"
+
+
+def test_the_fold_names_the_calls_a_shown_call_took_never_a_shown_origin(tmp_path, monkeypatch):
+    """Review C1-3: a provenance is a graph; the fold line names the folded calls the shown calls took
+    (where the walk goes on), not the oldest shown entry, which may be an origin."""
+    from auto_research.env import CompactionConfig
+    from auto_research.provenance.calls import canonical_args
+    from auto_research.schemas.artifacts import InputFile, StoreObject
+
+    monkeypatch.setattr("auto_research.env.compaction_config",
+                        lambda: CompactionConfig(enabled=True, provenance_lines=3))
+    store = ReceiptStore(tmp_path / "receipts")
+    obj = StoreObject(store="db", bucket="b", key="k", version_id="v1", size=1, sha256="3" * 64)
+
+    def mint(args, *, read=False):
+        receipt = store.mint(source="w", kind="result", produced_by="research_toolkit.tk.step", data="x",
+                             args=args, inputs=[InputFile(object=obj, sha256="3" * 64, basis="object")] if read else [])
+        store.put_blob(canonical_args(args))
+        return receipt
+
+    a1 = mint({}, read=True)
+    a2 = mint({"x": {"$ref": f"{a1.handle}#/x"}})
+    a3 = mint({"x": {"$ref": f"{a2.handle}#/x"}})
+    origins = [mint({"n": i}, read=True) for i in range(2)]  # newer than the chain, origins themselves
+    top = mint({"a": {"$ref": f"{a3.handle}#/x"}, **{f"o{i}": {"$ref": f"{o.handle}#/x"} for i, o in enumerate(origins)}})
+    text = _run(execute_view_receipt(store, {"handle": top.handle})).text
+    lines = text.split("Full provenance, newest first (outputs ← tool ← inputs):\n", 1)[1].split("\n")
+    fold = next(line for line in lines if line.startswith("…"))
+    assert fold == f"… 2 earlier calls; view_receipt {a3.handle} continues the chain"
+    assert lines[-1] == f"{a1.handle}  ← step ← db:b/k@v1"
+
+
+def test_a_viewed_result_with_no_arguments_and_written_brackets(tmp_path):
+    """A call given no argument says so, a receipt minted before arguments were stored says that, and
+    a written ⟦ ⟧ in an argument prints as a bracket."""
+    from auto_research.provenance.calls import canonical_args
+
+    store = ReceiptStore(tmp_path / "receipts")
+    tool = "research_toolkit.tk.plot"
+    typed = store.mint(source="w", kind="result", produced_by=tool, data="plotted",
+                       args={"title": {"value": "⟦a⟧", "reason": "r"}})
+    store.put_blob(canonical_args({"title": {"value": "⟦a⟧", "reason": "r"}}))
+    bare = store.mint(source="w", kind="result", produced_by=tool, data="ok", args={})
+    store.put_blob(canonical_args({}))
+    old = store.mint(source="w", kind="result", produced_by=tool, data="old")
+    view = lambda h: _run(execute_view_receipt(store, {"handle": h})).text
+    assert '- title: "[a]" (reason: r)' in view(typed.handle) and "⟦" not in view(typed.handle)
+    assert "Arguments: none." in view(bare.handle)
+    assert "Arguments: not recorded" in view(old.handle)
+
+
+def test_a_paged_result_shows_its_call_on_the_first_window_only(tmp_path):
+    from auto_research.provenance.calls import canonical_args
+
+    store = ReceiptStore(tmp_path / "receipts")
+    long = store.mint(source="analyst_worker_1", kind="result", produced_by="research_toolkit.tk.fit",
+                      data="\n".join(f"row {i}" for i in range(50)), args={"n": 50})
+    store.put_blob(canonical_args({"n": 50}))
+    first = _run(execute_view_receipt(store, {"handle": long.handle, "limit": 10})).text
+    later = _run(execute_view_receipt(store, {"handle": long.handle, "offset": 20, "limit": 10})).text
+    assert "- n: 50" in first and first.index("Result:") < first.index("row 0") < first.index("Full provenance")
+    assert "Arguments" not in later and "Full provenance" not in later and "row 19" in later
 
 
 def test_view_receipt_hands_every_seat_the_figure_with_its_handle(tmp_path):

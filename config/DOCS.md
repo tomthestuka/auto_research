@@ -140,7 +140,22 @@ uninstalled configuration rather than silently falling back here.
   in-memory prompt cache 5 to 10 minutes of inactivity) — idle past it, a provider's cache counts
   as cold; `compaction_cold_min_tokens` (default 20,000, Claude Code's microcompact floor; the user
   has not ruled the value) — a cold cache compacts only a prompt at least this large, and a
-  turn-boundary compaction calls the fork only for an earlier turn at least this large.
+  turn-boundary compaction calls the fork only for an earlier turn at least this large;
+  `compaction_record_cap_tokens` (40,000), `compaction_index_entries` (200),
+  `compaction_recent_team_messages` (20) (user rulings 2026-12-01) — the compaction record's bounds:
+  the last 200 calls listed one line each (older ones fold into one count line, but those the fork
+  needs or cites), the last 20 texts with the team word for word (older ones one line each; the
+  human's always whole), and the record at most 40,000 tokens measured at the unit's own characters
+  per token. 40,000 fits a long-lived production unit's record with 20 team texts and the human's
+  words written twice (measured 2026-12-01: 4 production runs, 41 real records); over it the fork
+  is asked for shorter sections, then index lines fold, then the unit fails (`ContextTooLarge`).
+  `compaction_texts_lines` (50) and `view_receipt_provenance_lines` (30) (user rulings 2026-12-02;
+  small tuning numbers are global settings): the record lists the newest 50 texts shown (reports,
+  briefs, answers) and the newest 50 closed coding links one line each, older ones folded into a count
+  line (their words stay in the unit's `reports/shown/` files), so a coordinator with many children
+  stays under the cap; `view_receipt` lists the newest 30 calls of a result's provenance, then the
+  receipt whose own view continues the chain and the origins, so one view stays a few thousand
+  tokens. A value that does not read as a whole number takes its default.
 - `models.yaml.roles.<role>.members[].priceMTk` — optional USD rates per
   million tokens (`input`, `output`, optional `cache_read`, `cache_write`): the **last fallback** for
   a member neither online price source prices (`observability.prices`, below).
@@ -519,3 +534,7 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   constant) and the status monitor's `max_output_tokens: 2048`; a member naming `stream`,
   `max_tokens` or `max_output_tokens` is refused at load. `model_capabilities.yaml` gains `dashscope / qwen4-max` (images, no documents; reachable on the configured host, probed live).
 - 2026-12-02 — Row M1 round 2: `model_attempt_timeout_s` 900 (was 1800), its attempt retried at most once.
+- 2026-12-02 — `orchestration.yaml`: `compaction_record_cap_tokens`, `compaction_index_entries`,
+  `compaction_recent_team_messages` (user rulings 2026-12-01, row C1), read by `env.compaction_config`.
+- 2026-12-02 — `orchestration.yaml`: `compaction_texts_lines` (50) and `view_receipt_provenance_lines` (30),
+  read by `env.compaction_config` (user rulings 2026-12-02).

@@ -259,3 +259,12 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-12-01 — Row 6a D2: `status_monitor.md` speaks of spawns and turns, the root's `route.*` lines and a unit's instance name (no graph node, no `analyst_lead.` prefix, no "two workers").
 - 2026-12-01 — Row 6a D2 review F3: `status_monitor.md`'s prefixes said precisely (`spawn.` the briefs and reports, `unit.spawn` a unit's start, `route.` the line opening each of the root's turns, `reviewer.` the reviewer's).
 - 2026-12-01 — Row 6a P: example handles in `conventions.md`, `analyst.md` and `reviewer.md` use `spectral_fit` (the README's), no longer the retired `analyst_worker_0`; `analyst.md`'s "rebrief the analysts whose results it changes" sits in an `author_tools&rebrief` span (a holder without children reads none of it; with both held the text reads as before).
+- 2026-12-02 — `session_compactor.md` (row C1, user rulings 2026-12-01): the runtime's part of the record named as
+  it now is (the latest texts with members word for word, earlier ones a line naming their receipts; an index
+  of calls, one line each, view_receipt opening each with its arguments; the index keeps the calls the
+  sections cite by tag); `needed` marks index lines; a result known only by its index line is said so.
+- 2026-12-02 — `session_compactor.md` (row C1 rounds 2-3): the texts shown and closed coding links are one line
+  each in the record, older calls counted not listed; the sections carry what each report, answer and link
+  found and delivered.
+- 2026-12-02 — `session_compactor.md`: the closed coding link's section removed (no fork summarises a closed
+  link, user ruling 2026-12-02); the open link's section stays.

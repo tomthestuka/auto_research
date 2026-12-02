@@ -519,9 +519,7 @@ def test_the_reviewer_seat_holding_the_grant_commits_a_small_tool_through_run_re
 
     run_id, colead_net, _, coder, root = _pipeline_research(tmp_path, monkeypatch)
     head = git(root, "rev-parse", "HEAD").strip()
-    reviewer_net, compactor = drivers.ScriptedProvider(), drivers.ScriptedProvider()
-    reviewer_net.link_records = compactor
-    compactor.load(["The coder added the tool and its test."])
+    reviewer_net = drivers.ScriptedProvider()
     coder.load([coder_edit()])
     colead_net.load(review_script(True))
     reviewer_net.load([
@@ -534,7 +532,7 @@ def test_the_reviewer_seat_holding_the_grant_commits_a_small_tool_through_run_re
     asyncio.run(asyncio.wait_for(_launch_holder(reviewer_net, run_id, tmp_path, seats), timeout=300))
 
     assert not reviewer_net.errors and not colead_net.errors and not coder.errors
-    assert not reviewer_net.script and not colead_net.script and not coder.script and not compactor.script
+    assert not reviewer_net.script and not colead_net.script and not coder.script
     log = git(root, "log", "--format=%H %s", f"{head}..HEAD").strip().splitlines()
     assert len(log) == 1 and log[0].endswith(f"Add {NEW_TOOL}")
     commits = ReceiptStore.for_run(run_dir(run_id)).receipts(kind="commit")
@@ -555,9 +553,7 @@ def test_a_spawned_child_keeps_the_grant_its_parent_sets_and_authors_under_its_o
 
     run_id, colead_net, child_net, coder, root = _pipeline_research(tmp_path, monkeypatch)
     head = git(root, "rev-parse", "HEAD").strip()
-    reviewer_net, compactor = drivers.ScriptedProvider(), drivers.ScriptedProvider()
-    child_net.link_records = compactor
-    compactor.load(["The coder added the tool and its test."])
+    reviewer_net = drivers.ScriptedProvider()
     coder.load([coder_edit()])
     colead_net.load(review_script(True))
     child_net.load([
@@ -578,7 +574,7 @@ def test_a_spawned_child_keeps_the_grant_its_parent_sets_and_authors_under_its_o
     asyncio.run(asyncio.wait_for(_launch_holder(reviewer_net, run_id, tmp_path, seats), timeout=400))
 
     assert not reviewer_net.errors and not child_net.errors and not colead_net.errors and not coder.errors
-    assert not child_net.script and not coder.script and not compactor.script
+    assert not child_net.script and not coder.script
     rows = _rows(tmp_path)
     child = next(r["actor"] for r in rows if r["event"] == "unit.spawn" and r["data"].get("parent") == "reviewer"
                  and r["data"].get("call"))  # the starting seats under the reviewer were opened with no call
@@ -643,8 +639,7 @@ def test_a_holder_asked_a_job_authors_in_the_answer_turn_and_a_text_does_not(tmp
             texted = await run.resume("worker", [brief_step(), (end, {"summary": "done"})],
                                       sender="reviewer", text="Add the band totals tool yourself.")
             head = git(run.toolkit_root, "rev-parse", "HEAD").strip()
-            run._load_aux(coder=[coder_edit()], colead=review_script(True),
-                          compactor=["The coder added the tool and its test."])
+            run._load_aux(coder=[coder_edit()], colead=review_script(True))
             run.models["worker"].load([brief_step(), submit_step(), ("write_report", {"content": answer}),
                                        ("turn_end", {"summary": "answered"})])
             mark = len(run._ledger_events())

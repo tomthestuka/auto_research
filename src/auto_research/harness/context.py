@@ -7,14 +7,18 @@ off). A compaction replaces ALL rounds, the most recent included, with one user 
 * a head line; **Pinned** — the session's first task and every human ruling, word for word, tagged;
 * **Milestones** — one line per coding link opened and closed, rejection, ruling and report filed;
 * **the conversation with the human and the team** — one time-ordered thread, word for word,
-  ``[r2.1 @14:05] sender → recipient: "…"``; texts not recognised are kept, never dropped;
+  ``[r2.1 @14:05] sender → recipient: "…"``; every text with the human whole, the last
+  ``compaction_recent_team_messages`` texts with the team whole, each older one a line naming its
+  receipts; texts not recognised are kept, never dropped;
 * **coding links** — everything with the coding pipeline folds here: a closed link's code facts
   with the summary the lead's own fork wrote at its close; an open link written by a fork of that
   link's conversation only; the chain's state;
 * **where the work stands** and **how you got here** — the fork's own words: its standing, and one
   forward-ordered paragraph whose every "because …, therefore …" cites a tag or a handle;
-* **the calls** — every tool output as a stub written by code (tagged ``[r t @time]``), the results
-  the fork needs again marked to reopen with view_receipt; the fork's **paper digests**;
+* **the calls** — an index: one line per call, ``[r t @time] tool → receipt`` (no arguments, no
+  output: view_receipt opens each), the results the fork needs again marked to reopen with
+  view_receipt; past ``compaction_index_entries`` lines the older ones fold into one count line, but
+  those the fork needs or cites; the fork's **paper digests**;
 
 then a resume line naming where the seat's reports are kept as plain text. Tags: ``r`` the pass and
 round, ``t`` the model call of the turn, ``L`` the coding link, local ``@HH:MM``, the date on round
@@ -27,6 +31,11 @@ refused, the sections through the vendor's native structured output). Code check
 (every section present; every handle a receipt, every value a citation and every tag a moment of the
 session, each problem marked in place, never discarded); one retry for a missing section. A fork
 that raises, or a conversation already past the window, goes straight to the code-only record.
+
+**The record's size** is capped (``compaction_record_cap_tokens``), measured in tokens at the
+characters per token the unit's own last request showed (else the estimate): over the cap the fork is
+asked once more for shorter sections, then older index lines fold (but those needed or cited), and a
+record still over the cap raises :class:`ContextTooLarge` (the unit's recorded failure).
 
 **When** (:class:`ContextCompaction`): forced near the window limit (window − min(max output, 20k) −
 13k, Claude Code's arithmetic) or by media pressure near a provider's request ceilings; when the
@@ -41,6 +50,7 @@ unit through :class:`ContextHost`.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -60,6 +70,7 @@ from auto_research.models.types import (
     ToolResultMessage,
 )
 from auto_research.schemas import DocumentRef, FigureRef
+from auto_research.schemas.artifacts import HANDLE_PATTERN
 
 # ── restated blocks (C4; kept for the lead's coding-span cut) ──────────────────────────────
 
@@ -417,7 +428,7 @@ class ContextHost:
       fork of that link's conversation only (``None``: no fork); ``links()`` every coding link of
       the session, closed and open (``link``, ``round``, ``brief_id``, ``tool``, ``status``,
       ``opened``, ``closed``, ``commit_sha``, ``reason``, ``submissions_used``,
-      ``submission_cap``, ``gate``, ``review``, ``summary``, ``events``, ``inferred``); ``chain()`` the chain's state lines as the runtime holds them.
+      ``submission_cap``, ``gate``, ``review``, ``events``, ``inferred``); ``chain()`` the chain's state lines as the runtime holds them.
     * ``timeline()`` the seat's moments from its ledger (:class:`Timeline`; ``None``: untagged);
       ``exchange()`` its exchange with the human (``("to"|"from", text)``), so every human text
       is pinned; ``copies()`` the folder holding its reports' plain-text copies.
@@ -431,7 +442,10 @@ class ContextHost:
       back a number; ``link_tools`` the calls the coding pipeline answers (folded into its link's
       record); ``draft_tools`` the report tools (their drafts are the report copies);
       ``trace(event)`` receives every block the compaction handles (:class:`Seams`; ``None``, the
-      default, keeps only the per-class totals).
+      default, keeps only the per-class totals); ``opened(part, call)`` the receipt a call opened
+      (``view_receipt``'s), named on its index line when its output has none; ``keep_shown(text,
+      name)`` writes a text the unit was shown where it reads it (``read_file``) and returns that
+      path, or ``None``.
     """
 
     label: str
@@ -459,6 +473,8 @@ class ContextHost:
     draft_tools: frozenset[str] = frozenset()
     trace: Callable[[dict], None] | None = None
     max_output: Callable[[Any], int | None] = lambda member: None
+    opened: Callable[[Any, Any], str | None] = lambda part, call: None
+    keep_shown: Callable[[str, str], str | None] = lambda text, name: None
 
 
 async def record_context_edits(host: ContextHost, response: Any, action: str) -> None:
@@ -625,14 +641,18 @@ COMPACTION_HEAD = "[The runtime compacted your conversation"
 H_PINNED = "==== Pinned: your first task and the human's rulings, word for word ===="
 H_MILESTONES = "==== Milestones ===="
 H_THREAD = "==== Your conversation with the human and the team, word for word ===="
+#: Where an older record kept the other texts word for word (read when carried, never written).
 H_OTHER = "==== Other texts you were shown, word for word ===="
+#: The other texts a unit was shown (a child's report, a brief, an answer), one line each.
+H_SHOWN = "==== Other texts you were shown, one line each ===="
+S_BRIEFINGS = "---- Earlier briefings, word for word (no fork summarised them) ----"
 H_LINKS = "==== Your coding links ===="
 H_STANDS = "==== Where the work stands, in your own words ===="
 H_PATH = "==== How you got here, in your own words ===="
 H_CALLS = "==== Your calls ===="
 H_DIGESTS = "==== Paper digests ===="
 H_EARLIER = "==== Earlier summaries, as they were written ===="
-_H2 = (H_PINNED, H_MILESTONES, H_THREAD, H_OTHER, H_LINKS, H_STANDS, H_PATH, H_CALLS, H_DIGESTS,
+_H2 = (H_PINNED, H_MILESTONES, H_THREAD, H_OTHER, H_SHOWN, H_LINKS, H_STANDS, H_PATH, H_CALLS, H_DIGESTS,
        H_EARLIER)
 S_FIRST_TASK = "---- Your first task in this session ----"
 S_RULINGS = "---- The human's rulings, oldest first ----"
@@ -651,11 +671,13 @@ RULINGS_NOTE = ("The human's texts are direction for your work: follow each as t
 NEEDED_MARK = "needed: reopen with view_receipt"
 #: How an unknown tag is marked in place in the fork's trajectory (never discarded).
 UNKNOWN_TAG_MARK = " [no moment of this session has this tag]"
-#: A tool output this short is kept whole in its stub (about one stub line long).
+#: A call's index line names this when no receipt holds its result.
+NO_RECEIPT = "no receipt"
+#: The fork's view: a tool output this short stays as it is; a longer one may be read as its stub.
 STUB_KEEP_CHARS = 300
-#: An output without a receipt keeps this much of its start (nothing else holds it for the unit).
+#: The fork's view: an output without a receipt keeps this much of its start in its stub.
 STUB_HEAD_CHARS = 1_500
-#: How much of a call's arguments a stub shows.
+#: The fork's view: how much of a call's arguments a stub shows.
 STUB_ARGS_CHARS = 300
 #: The forced trigger, Claude Code's arithmetic: the window less the output reserve (the member's
 #: output limit, at most this) less this margin.
@@ -663,6 +685,10 @@ OUTPUT_RESERVE_TOKENS = 20_000
 FORCED_MARGIN_TOKENS = 13_000
 #: Characters per token for the estimate.
 CHARS_PER_TOKEN = 3.5
+#: A measured characters-per-token reading counts only inside this range (current tokenizers read
+#: about 2 to 4.5 characters a token); one outside it (a usage report summing several passes, a
+#: prompt the provider shortened on its side, media the estimate missed) is no measurement.
+MEASURED_CHARS_PER_TOKEN = (1.5, 6.0)
 #: The thrash breaker: a forced compaction this many model calls or fewer after the previous one
 #: counts as a refill; this many refills in a row stop cold-cache compaction for the session.
 REFILL_CALLS = 3
@@ -831,12 +857,11 @@ def _indent(text: str) -> str:
     return str(text).replace("\n", "\n    ")
 
 
-def stub(host: ContextHost, part: Any, call: Any, *, cited: Mapping[str, list[str]],
-         verbatim_error: bool = False, moment: Moment | None = None) -> str:
-    """One tool output as code masks it (C1, B11): ``[r t @time] tool {arguments} → receipt ·
-    size · ok/error · keys · cited · figures · papers``; whole when about one line long or a failure
-    that keeps repeating; its start when no receipt holds it. The result itself is never kept: the
-    receipt holds every byte."""
+def stub(host: ContextHost, part: Any, call: Any, *, cited: Mapping[str, list[str]]) -> str:
+    """One tool output as the fork reads it when the conversation is past the forced line
+    (:func:`fork_view`): ``tool {arguments} → receipt · size · ok/error · keys · cited · figures ·
+    papers``; whole when about one line long; its start when no receipt holds it. The record itself
+    lists calls as :func:`index_entry` lines."""
     handle = host.result_label(part)
     content = str(getattr(part, "content", "") or "")
     who = (f"{handle} ({'evidence' if host.grounds(handle) else 'a record'})" if handle
@@ -857,13 +882,173 @@ def stub(host: ContextHost, part: Any, call: Any, *, cited: Mapping[str, list[st
     # A report tool's arguments are the draft: its plain-text copy holds it, so the stub names it.
     shown = ("{… the draft; your report copies hold it}" if part.name in host.draft_tools
              else _args(call))
-    line = (f"- {tag(moment, turn=True)} {part.name or 'tool'} {shown} " + " · ".join(words))
-    if verbatim_error or (len(content) <= STUB_KEEP_CHARS and not part.figures
-                          and not part.documents):
+    line = (f"- {part.name or 'tool'} {shown} " + " · ".join(words))
+    if len(content) <= STUB_KEEP_CHARS and not part.figures and not part.documents:
         line += ":\n    " + _indent(content)
     elif not handle:
         line += f"; its first {STUB_HEAD_CHARS:,} characters:\n    " + _indent(content[:STUB_HEAD_CHARS])
     return line
+
+
+def index_entry(host: ContextHost, part: Any, moment: Moment | None, call: Any = None) -> str:
+    """One call as the record lists it (B11, user rulings 2026-12-01/02): ``- [r t @time] tool →
+    receipt`` (a call whose output has none names the receipt it opened, ``view_receipt``'s; else
+    ``→ no receipt``), no arguments and no output; view_receipt opens the receipt."""
+    handle = host.result_label(part) or host.opened(part, call) or NO_RECEIPT
+    return f"- {tag(moment, turn=True)} {part.name or 'tool'} → {handle}"
+
+
+#: An index line: ``- [tag] tool → receipt`` and an optional needed mark.
+_INDEX_LINE = re.compile(r"^- (" + TAG_PATTERN.pattern + r") (\S+) → (\S+(?: receipt)?)(?: · .*)?$")
+#: A full stub an older record carries: its receipt or ``no receipt`` before its size.
+_FULL_STUB = re.compile(r" → (no receipt|(\S+) \((?:evidence|a record)\)) · [\d,]+ characters · ")
+#: An old (pre-B5c) record's index line, carried by an earlier record.
+_OLD_CARRIED = re.compile(r"\[earlier output\] (\S+) returned")
+#: The receipt an old record names for an output.
+_VIEW_HANDLE = re.compile(r'view_receipt\("([^"]+)"\)|\[receipt ([^\]\s]+)\]')
+#: The line older index lines fold into.
+_COUNT_LINE = re.compile(r"^- ([\d,]+) earlier calls \(([^)]*)\): not listed; ")
+#: A handle written in a text (``schemas.artifacts.HANDLE_PATTERN``).
+_HANDLE_IN_TEXT = re.compile(rf"(?<![\w:\-])({HANDLE_PATTERN})(?![\w])")
+
+
+def _count_line(first: str, last: str, n: int) -> str:
+    """The line older index lines fold into (user ruling 2026-12-02): their count and rounds."""
+    rounds = first if first == last else f"{first}–{last}"
+    return f"- {n:,} earlier calls ({rounds}): not listed; the ones that matter are named in your account above"
+
+
+_SHOWN_COUNT = re.compile(r"^- ([\d,]+) earlier texts you were shown \(([^)]*)\): not listed; ")
+_LINKS_COUNT = re.compile(r"^- ([\d,]+) earlier coding links: not listed; ")
+
+
+def _shown_count(n: int, rounds: Sequence[str]) -> str:
+    span = rounds[0] if rounds[0] == rounds[-1] else f"{rounds[0]}–{rounds[-1]}"
+    return (f"- {n:,} earlier texts you were shown ({span}): not listed; the words of each kept as a file "
+            "stay under shown/")
+
+
+def _links_count(n: int, rounds: Sequence[str]) -> str:
+    return f"- {n:,} earlier coding links: not listed; the ones that matter are named in your account above"
+
+
+def _fold_older(lines: Sequence[str], pattern: re.Pattern, count_line: Callable[[int, Sequence[str]], str],
+                keep: int) -> list[str]:
+    """``lines`` (one entry each) with every entry older than the newest ``keep`` folded into one count
+    line at the top, merged with a carried one (``pattern`` reads it: its count, and its rounds)."""
+    count, rounds, items = 0, [], []
+    for line in lines:
+        if not line.strip():
+            continue
+        m = pattern.match(line)
+        if m:
+            count += int(m.group(1).replace(",", ""))
+            if m.lastindex and m.lastindex >= 2:
+                rounds += m.group(2).split("–")
+        else:
+            items.append(line)
+    folded = items[:max(0, len(items) - keep)]
+    if not folded and not count:
+        return items
+    rounds += [_round_of(line) for line in folded]
+    return [count_line(count + len(folded), rounds or ["~r?"])] + items[len(folded):]
+
+
+def _round_of(line: str) -> str:
+    """The round an index line's tag names (``r3`` of ``[r3 t2 @14:05]``), ``~r?`` when untagged."""
+    found = TAG_PATTERN.match(line, 2)
+    return found.group(0)[1:-1].split(" ", 1)[0] if found else "~r?"
+
+
+def _terse_lines(text: str | None, *, keep_marks: bool) -> list[str]:
+    """A carried Calls block as index lines: each entry ``- [tag] tool → receipt`` (a full stub an
+    older record wrote shortened to it, its output lines dropped), round headers and the count line
+    as they are; the needed mark kept only when ``keep_marks``."""
+    out: list[str] = []
+    for line in (text or "").split("\n"):
+        if not line.strip() or line.startswith("    "):
+            continue  # an older stub's output, kept by its receipt
+        if not line.startswith("- ") or _COUNT_LINE.match(line):
+            out.append(line)
+            continue
+        marked = NEEDED_MARK in line
+        found = TAG_PATTERN.match(line, 2)
+        label = found.group(0) if found else "[~r?]"
+        rest = line[found.end():].strip() if found else line[2:]
+        old = _OLD_CARRIED.search(rest)
+        full = list(_FULL_STUB.finditer(rest))
+        terse = _INDEX_LINE.match(line)
+        if old:
+            view = _VIEW_HANDLE.search(rest)
+            name, handle = old.group(1), (view.group(1) or view.group(2)) if view else NO_RECEIPT
+        elif full:
+            name, handle = rest.split(" ", 1)[0], full[-1].group(2) or NO_RECEIPT
+        elif terse:
+            name, handle = terse.group(2), terse.group(3)
+        else:  # an old record's call line (``tool {arguments}``): its tool, no receipt
+            name, handle = (rest.split(" ", 1)[0] or "tool"), NO_RECEIPT
+        out.append(f"- {label} {name} → {handle}" + (f" · {NEEDED_MARK}" if marked and keep_marks else ""))
+    return out
+
+
+def _bound_index(lines: Sequence[str], bound: int, keep: set[str]) -> list[str]:
+    """The Calls block with every index line older than the last ``bound`` folded into one count
+    line at its top (merged with a carried one), except a line marked needed or whose tag is in
+    ``keep`` (the fork cites it); a round header left with no line under it goes."""
+    count: tuple[str, str, int] | None = None
+    items: list[str] = []
+    for line in lines:
+        m = _COUNT_LINE.match(line)
+        if m:
+            first, _, last = m.group(2).partition("–")
+            count = (first, last or first, int(m.group(1).replace(",", "")))
+        else:
+            items.append(line)
+    entries = [i for i, line in enumerate(items) if line.startswith("- ")]
+    folded = [i for i in entries[:max(0, len(entries) - bound)]
+              if NEEDED_MARK not in items[i]
+              and (TAG_PATTERN.match(items[i], 2) or [None])[0] not in keep]
+    if folded:
+        rounds = [_round_of(items[i]) for i in folded]
+        count = ((count[0] if count else rounds[0]), rounds[-1], (count[2] if count else 0) + len(folded))
+    gone = set(folded)
+    kept = [line for i, line in enumerate(items) if i not in gone]
+    out = [line for k, line in enumerate(kept)
+           if not _H3.match(line) or (k + 1 < len(kept) and kept[k + 1].startswith("- "))]
+    return ([_count_line(*count)] if count else []) + out
+
+
+#: An entry of the conversation: ``- [tag] sender → recipient: "words"``.
+_THREAD_LINE = re.compile(r"^- (" + TAG_PATTERN.pattern + r") (\S+) → (\S+): ")
+_FOLDED_TEXT = ": [an earlier text, folded by the runtime"
+
+
+def _fold_team(text: str, keep: int) -> tuple[str, set[str]]:
+    """The conversation block with every text with the team but the last ``keep`` written as one
+    line (its tag, who to whom, the receipts it names); a text with the human stays whole. Returns
+    the block and the folded texts' words (normalised), for the accounting."""
+    items: list[list[str]] = []
+    for line in text.split("\n"):
+        if line.startswith("    ") and items and items[-1][0].startswith("- "):
+            items[-1].append(line)
+        else:
+            items.append([line])
+    team = []
+    for k, item in enumerate(items):
+        m = _THREAD_LINE.match(item[0])
+        if m and "human" not in (m.group(2), m.group(3)) and _FOLDED_TEXT not in item[0]:
+            team.append((k, m))
+    folded: set[str] = set()
+    for k, m in team[:max(0, len(team) - keep)]:
+        whole = "\n".join(items[k])
+        words = whole[m.end():].strip()
+        if words.startswith('"') and words.endswith('"'):
+            words = words[1:-1]
+        folded.add(" ".join(words.split()))
+        handles = list(dict.fromkeys(_HANDLE_IN_TEXT.findall(words)))
+        items[k] = [f"- {m.group(1)} {m.group(2)} → {m.group(3)}{_FOLDED_TEXT}; "
+                    + (f"it names {', '.join(handles)}]" if handles else "it names no receipt]")]
+    return "\n".join("\n".join(item) for item in items), folded
 
 
 @dataclass
@@ -885,6 +1070,10 @@ class Compaction:
     task_index: int | None = None
     inventory: dict[str, Any] = field(default_factory=dict)
     guide: str = ""
+    #: The record's size in tokens, as measured against its cap, and the reading it was measured at
+    #: (``None``: the estimate's).
+    record_tokens: int = 0
+    chars_per_token: float | None = None
 
 
 def _definitions_chars(definitions: Sequence[Mapping[str, Any]]) -> int:
@@ -896,12 +1085,12 @@ CLASSES = ("c5", "c4", "c3", "c2", "c1", "runtime")
 #: A block's fate in a compaction, grouped for the reconciliation.
 FATE_GROUPS = {"kept verbatim": "kept", "kept verbatim (already held)": "kept",
                "restated by code": "kept", "carried verbatim": "kept",
-               "stubbed by code": "transformed",
+               "stubbed by code": "transformed", "folded to one line by code": "transformed",
                "summarised by the fork": "transformed", "read by the fork (opaque)": "transformed",
                "folded into its coding link's record": "transformed",
                "superseded (a plain-text copy in the seat's folder)": "transformed",
                "dropped (runtime text)": "dropped", "dropped (no fork)": "dropped",
-               "dropped (named by its stub)": "dropped"}
+               "dropped (view_receipt reopens it)": "dropped"}
 
 
 class Seams:
@@ -940,7 +1129,8 @@ class Seams:
 
 
 #: Each record block's class, for the seam.
-_RECORD_CLASS = {H_PINNED: "c4", H_MILESTONES: "c3", H_THREAD: "c4", H_OTHER: "c4", H_LINKS: "c3",
+_RECORD_CLASS = {H_PINNED: "c4", H_MILESTONES: "c3", H_THREAD: "c4", H_OTHER: "c4", H_SHOWN: "c3",
+                 H_LINKS: "c3",
                  H_STANDS: "c3", H_PATH: "c2", H_CALLS: "c1", H_DIGESTS: "c1", H_EARLIER: "c3"}
 
 
@@ -1003,16 +1193,64 @@ def _usage(response: Any) -> dict[str, int]:
 def _estimate(host: ContextHost, messages: Sequence[Any]) -> int:
     """Characters / 3.5 of the encoded messages, plus each figure's and document's tokens."""
     total = sum(len(json.dumps(host.encode(m), default=str)) for m in messages) / CHARS_PER_TOKEN
+    return round(total + sum(_media_tokens(m) for m in messages))
+
+
+def _media_tokens(message: Any) -> int:
+    """The tokens of a message's figures and documents (its tool results' included)."""
+    figures = list(getattr(message, "figures", None) or ())
+    documents = list(getattr(message, "documents", None) or ())
+    if isinstance(message, ToolResultMessage):
+        for p in message.results:
+            figures += list(p.figures)
+            documents += list(p.documents)
+    return sum(image_tokens(f.path) for f in figures) + sum(document_tokens(d) for d in documents)
+
+
+def _chars_per_token(host: ContextHost, messages: Sequence[Any],
+                     definitions: Sequence[Mapping[str, Any]]) -> float | None:
+    """The characters per token the unit's own latest request showed: the text of the messages
+    before the latest response whose usage is a measurement (:func:`_read_text`: what the provider
+    reads, never the ledger's form, whose provider parts repeat an assistant turn), with the tools
+    declared resident (a deferred tool is not in the prompt), over that response's prompt tokens
+    less its media's estimate. A
+    response that ran a tool search (its usage sums several passes) or reads outside
+    :data:`MEASURED_CHARS_PER_TOKEN` is passed over for the one before it; ``None`` without any."""
+    chars, media = [0], [0.0]  # before each message: its text's characters, its media's tokens
     for m in messages:
-        figures = list(getattr(m, "figures", None) or ())
-        documents = list(getattr(m, "documents", None) or ())
-        if isinstance(m, ToolResultMessage):
-            for p in m.results:
-                figures += list(p.figures)
-                documents += list(p.documents)
-        total += sum(image_tokens(f.path) for f in figures)
-        total += sum(document_tokens(d) for d in documents)
-    return round(total)
+        chars.append(chars[-1] + len(_read_text(m)))
+        media.append(media[-1] + _media_tokens(m))
+    tools = len(json.dumps([d for d in definitions if not d.get("defer_loading")], ensure_ascii=False,
+                           default=str))
+    low, high = MEASURED_CHARS_PER_TOKEN
+    for i in range(len(messages) - 1, -1, -1):
+        response = messages[i]
+        usage = getattr(response, "usage", None) if isinstance(response, ModelResponse) else None
+        prompt = (usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens) if usage else 0
+        if not prompt or is_discovery_turn(response) or prompt - media[i] <= 0:
+            continue
+        ratio = (chars[i] + tools) / (prompt - media[i])
+        if low <= ratio <= high:
+            return ratio
+    return None
+
+
+def _read_text(message: Any) -> str:
+    """The text a provider reads of one message: a message's words, a response's words and each
+    call's name and arguments, each tool result's content (media counted apart)."""
+    if isinstance(message, ModelResponse):
+        return (message.content or "") + "".join(
+            c.name + json.dumps(dict(c.arguments or {}), ensure_ascii=False, default=str)
+            for c in message.tool_calls)
+    if isinstance(message, ToolResultMessage):
+        return "".join(str(p.content or "") for p in message.results)
+    return str(getattr(message, "content", "") or "")
+
+
+def _record_tokens(text: str, ratio: float | None) -> int:
+    """A record's size in tokens: its text at the measured characters per token, else at the
+    estimate's."""
+    return math.ceil(len(text) / (ratio or CHARS_PER_TOKEN))
 
 
 def _forced_line(host: ContextHost, member: Any, window: int | None) -> int | None:
@@ -1084,6 +1322,9 @@ async def compact(
     sections. ``keep_task``: the task message stays as itself after the system prompt (a compaction
     inside a turn); at a turn boundary the session's first task is pinned word for word and a later
     round's briefing is the fork's to summarise. ``use_fork`` false: code alone."""
+    from auto_research.env import compaction_config
+
+    cfg = compaction_config()
     member = host.member()
     window = host.window(member) if isinstance(member, RoleModelConfig) else None
     line = _forced_line(host, member, window)
@@ -1094,18 +1335,37 @@ async def compact(
     notes: list[str] = []
     attempts: list[dict[str, Any]] = []
     fork_input = "live"
+    view: list = []
+
+    def accept(parsed: Mapping[str, Any]) -> tuple[Mapping[str, Any], list[str]]:
+        """The fork's answer with its handle, value and tag problems marked in place, and the notes."""
+        checked, found = host.check(parsed)
+        found = list(found)
+        marked = dict(checked)
+        for key in REASONING_SECTIONS:
+            if isinstance(marked.get(key), str):
+                marked[key], tag_notes = mark_tags(marked[key], gathered.known_tags)
+                found += [f"{key}: {n}" for n in tag_notes]
+        return marked, found
+
+    async def ask(feedback: str | None) -> Any:
+        """One fork call; one that raises is recorded on ``attempts`` and returned as itself."""
+        try:
+            return await host.fork(view, list(definitions), feedback, gathered.guide)
+        except CompactionStopped:
+            raise
+        except Exception as exc:  # noqa: BLE001 — a failed fork leaves the record it had
+            attempts.append({"error": repr(exc)})
+            return exc
+
     if host.fork is not None and use_fork:
         view, replaced = fork_view(host, messages, definitions, line)
         fork_input = "live" if not replaced else f"{replaced} output(s) stubbed to fit"
         feedback: str | None = None
         for attempt in range(2):
-            try:
-                response = await host.fork(view, list(definitions), feedback, gathered.guide)
-            except CompactionStopped:
-                raise
-            except Exception as exc:  # noqa: BLE001 — a failed fork leaves the code-only compaction
-                attempts.append({"error": repr(exc)})
-                problems = [f"the fork raised: {exc!r}"]
+            response = await ask(feedback)
+            if isinstance(response, BaseException):
+                problems = [f"the fork raised: {response!r}"]
                 break
             parsed = getattr(response, "parsed", None)
             problems = _fork_sections_ok(parsed)
@@ -1116,28 +1376,74 @@ async def compact(
                     parsed = _filled(parsed)
                     notes += [f"kept as returned: {p}" for p in problems]
                     problems = []
-                sections, found = host.check(parsed)
-                notes += list(found)
-                marked = dict(sections)
-                for key in REASONING_SECTIONS:
-                    if isinstance(marked.get(key), str):
-                        marked[key], tag_notes = mark_tags(marked[key], gathered.known_tags)
-                        notes += [f"{key}: {n}" for n in tag_notes]
-                sections = marked
+                sections, found = accept(parsed)
+                notes += found
                 break
             feedback = ("Your previous answer was incomplete:\n- " + "\n- ".join(problems)
                         + "\nReturn every section of the schema.")
     links_open = await _open_link_records(host, messages, definitions, gathered)
-    seams = Seams(trace if trace is not None else host.trace)
-    seams.block("c5", "tool declarations", _definitions_chars(definitions), "kept verbatim", "C5")
-    seams.placed("c5", "tool declarations", _definitions_chars(definitions), "kept verbatim")
-    text, figures = _render(host, messages, gathered, task_index=task_index, reason=reason,
-                            number=number, sections=sections, keep_task=keep_task,
-                            open_links=links_open, seams=seams)
+    ratio = _chars_per_token(host, messages, definitions)
+
+    def build(answer: Mapping[str, Any] | None, bound: int, *,
+              traced: bool = False) -> tuple[str, list[FigureRef], Seams, int, list[str]]:
+        seams = Seams((trace if trace is not None else host.trace) if traced else None)
+        seams.block("c5", "tool declarations", _definitions_chars(definitions), "kept verbatim", "C5")
+        seams.placed("c5", "tool declarations", _definitions_chars(definitions), "kept verbatim")
+        text, figures = _render(host, messages, gathered, task_index=task_index, reason=reason,
+                                number=number, sections=answer, keep_task=keep_task,
+                                open_links=links_open, seams=seams, index_entries=bound,
+                                team_messages=cfg.recent_team_messages, texts_lines=cfg.texts_lines)
+        return text, figures, seams, _record_tokens(text, ratio), list(gathered.unmarked)
+
+    # The record's cap (user rulings 2026-12-01): over it, the fork once more for shorter sections,
+    # then older index lines folded (but those needed or cited), then the unit's recorded failure.
+    cap, bound = cfg.record_cap_tokens, cfg.index_entries
+    text, figures, seams, size, unmarked = build(sections, bound)
+    sized = [{"bound": bound, "tokens": size}]
+    if size > cap and sections is not None:
+        own = _record_tokens("\n".join(str(sections.get(k) or "") for k in FORK_TEXT_SECTIONS)
+                             + json.dumps(sections.get("paper_digests") or [], ensure_ascii=False,
+                                          default=str), ratio)
+        target = max(cap - (size - own), own // 2)
+        response = await ask(
+            f"The record your sections are part of is about {size:,} tokens, over its cap of "
+            f"{cap:,}; your sections take about {own:,} of them. Return every section again, "
+            f"shorter: about {target:,} tokens for all of them together, keeping the citations and "
+            "tags your next turn needs.")
+        if not isinstance(response, BaseException):
+            parsed = getattr(response, "parsed", None)
+            shorter = _fork_sections_ok(parsed)
+            attempts.append({"usage": _usage(response), "problems": shorter,
+                             "parsed": parsed if isinstance(parsed, Mapping) else None,
+                             "shorter": True})
+            if not shorter:
+                answer, found = accept(parsed)
+                built = build(answer, bound)
+                sized.append({"bound": bound, "tokens": built[3], "shorter": True})
+                if built[3] < size:  # an answer no shorter than the first is not taken
+                    sections, (text, figures, seams, size, unmarked) = answer, built
+                    notes += found
+    while size > cap and bound > 0:
+        bound //= 2
+        text, figures, seams, size, unmarked = build(sections, bound)
+        sized.append({"bound": bound, "tokens": size})
+    if size > cap:
+        raise ContextTooLarge(
+            f"{host.label}: the compaction record is ~{size:,} tokens, over its cap of {cap:,}, "
+            "with the fork's sections shortened and every index line folded that the fork neither "
+            "needs nor cites (context exhausted)")
+    if trace is not None or host.trace is not None:  # the trace holds the record built, once
+        text, figures, seams, size, unmarked = build(sections, bound, traced=True)
+    notes += [f"needed: {h} names no index line of this record" for h in unmarked]
+    if len(sized) > 1:
+        notes.append("the record was over its cap: " + "; ".join(
+            f"{'shorter sections, ' if s.get('shorter') else ''}{s['bound']} index lines: "
+            f"~{s['tokens']:,} tokens" for s in sized))
     result = Compaction(text=text, figures=figures, mode="fork" if sections is not None else "code",
                         sections=sections, problems=problems, attempts=attempts, after={},
                         before={}, fork_input=fork_input, notes=notes, keep_task=keep_task,
-                        task_index=task_index, guide=gathered.guide)
+                        task_index=task_index, guide=gathered.guide, record_tokens=size,
+                        chars_per_token=ratio)
     result.inventory = seams.report()
     result.before = dict(result.inventory["before"])
     result.after = dict(result.inventory["after"])
@@ -1201,19 +1507,24 @@ class _Gathered:
     first_task_moment: Moment | None = None
     rulings: list[_Entry] = field(default_factory=list)
     thread: list[_Entry] = field(default_factory=list)
-    others: list[str] = field(default_factory=list)
+    others: list[_Entry] = field(default_factory=list)
     briefings: list[str] = field(default_factory=list)
     summaries: list[str] = field(default_factory=list)
-    stubs: list[tuple[_Entry, str | None]] = field(default_factory=list)
+    stubs: list[_Entry] = field(default_factory=list)
     old_calls: list[_Entry] = field(default_factory=list)
     filed: list[_Entry] = field(default_factory=list)
     links: list[dict[str, Any]] = field(default_factory=list)
     blocks: list[tuple[str, str, float, str, str, str]] = field(default_factory=list)
+    #: A text with a member, by its block's index: its words (normalised), so a text the record
+    #: folds to one line is accounted as transformed.
+    text_keys: dict[int, str] = field(default_factory=dict)
     figures_named: dict[str, Any] = field(default_factory=dict)
     known_tags: set[str] = field(default_factory=set)
     guide: str = ""
     ledger_thread: bool = False
     ledger_words: set[str] = field(default_factory=set)
+    #: Handles the fork's ``needed`` names that no index line carries (noted on the compaction).
+    unmarked: list[str] = field(default_factory=list)
     first_bound: datetime | None = None
 
 
@@ -1260,47 +1571,35 @@ _OLD_LINK_CALLS = ("author_chain", "submit_for_review", "respond_to_review")
 _OLD_INDEX = re.compile(r"^\[earlier output\] (\S+) returned")
 
 
-def _old_record_lines(host: ContextHost, text: str) -> tuple[list[str], list[str], list[str]]:
-    """What a seat wrote and called in an old earlier-turn record (``--- you ---``): its texts to
-    members as thread lines, its other calls as stub lines, its own words (for the fork); calls the
-    coding pipeline answers fold into the link records, report drafts into the report copies."""
-    thread, calls, words = [], [], []
+def _old_record_lines(text: str) -> list[str]:
+    """What a seat sent members in an old earlier-turn record (``--- you ---``), as thread lines.
+    Its other calls are listed by their outputs' index lines (:func:`_old_result`); its own words
+    are the fork's to summarise."""
+    thread = []
     for line in text.split("\n"):
         if not line.startswith("→ you called "):
-            if line.strip():
-                words.append(line)
             continue
-        rest = line[len("→ you called "):]
-        name, _, raw = rest.partition(" ")
+        name, _, raw = line[len("→ you called "):].partition(" ")
         try:
             args = json.loads(raw) if raw.strip().startswith("{") else {}
         except ValueError:
             args = {}
         if name == "message" and args.get("to") != "coder":
             thread.append(f"you → {args.get('to') or '?'}: \"{_indent(str(args.get('text') or '').strip())}\"")
-        elif name in _OLD_LINK_CALLS or (name == "message" and args.get("to") == "coder"):
-            continue
-        elif name in host.draft_tools and name != "turn_end":
-            continue
-        else:
-            gist = raw if len(raw) <= STUB_ARGS_CHARS else raw[:STUB_ARGS_CHARS] + "…"
-            calls.append(f"{name} {gist}")
-    return thread, calls, words
+    return thread
 
 
 def _old_result(host: ContextHost, text: str) -> str | None:
-    """An old record's index line as a stub: its first line and at most a stub's length of what
-    follows; ``None`` for what the coding pipeline, the channel or a report tool answered."""
-    first, _, rest = text.strip().partition("\n")
+    """An old record's index line as the record's index line (``tool → receipt``); ``None`` for
+    what the coding pipeline, the channel or a report tool answered."""
+    first = text.strip().partition("\n")[0]
     m = _OLD_INDEX.match(first)
     name = m.group(1) if m else ""
     if name in _OLD_LINK_CALLS or name in host.draft_tools or name == "message" or \
             first.startswith(("Delivered to ", "Report written.", "Turn ended.")):
         return None
-    if rest.strip():
-        tail = rest.strip()
-        first += "\n    " + _indent(tail if len(tail) <= STUB_KEEP_CHARS else tail[:STUB_KEEP_CHARS] + "…")
-    return first
+    view = _VIEW_HANDLE.search(text)
+    return f"{name or 'tool'} → {(view.group(1) or view.group(2)) if view else NO_RECEIPT}"
 
 
 def _approx(moment: Moment | None) -> Moment | None:
@@ -1323,7 +1622,6 @@ def _gather(host: ContextHost, messages: Sequence[Any], *, task_index: int | Non
     open_link = any(link.get("status") == "open" for link in g.links)
     seen_chain = False
     linked: set[str] = set()
-    cited = _cited(messages)
     calls: dict[str, Any] = {}
     results: list[tuple[Any, Any]] = []
     first_model = next((i for i, m in enumerate(messages) if isinstance(m, ModelResponse)),
@@ -1376,7 +1674,10 @@ def _gather(host: ContextHost, messages: Sequence[Any], *, task_index: int | Non
                 if c.name == "message" and dict(c.arguments or {}).get("to") != "coder":
                     if not g.ledger_thread:
                         g.thread.append(_sent_entry(c, moment))
-                    words = len(str(dict(c.arguments or {}).get("text") or ""))
+                    said = str(dict(c.arguments or {}).get("text") or "")
+                    if dict(c.arguments or {}).get("to") != "human":
+                        g.text_keys[len(g.blocks)] = " ".join(said.split())
+                    words = len(said)
                     block("c4", "a text you sent", words, "kept verbatim", H_THREAD)
                     block("runtime", "the call around a text you sent", max(0, size - words),
                           "dropped (runtime text)", "")
@@ -1426,13 +1727,16 @@ def _gather(host: ContextHost, messages: Sequence[Any], *, task_index: int | Non
                             g.thread.append(entry)
                             if kind == "human":
                                 g.rulings.append(entry)
-                        words = len((host.speaker(message) or ("", ""))[1])
-                        block("c4", f"a {kind} text", words, "kept verbatim", H_THREAD)
-                        block("runtime", "the channel's framing of a text", max(0, len(content) - words),
+                        said = (host.speaker(message) or ("", ""))[1]
+                        if kind == "peer":
+                            g.text_keys[len(g.blocks)] = " ".join(said.split())
+                        block("c4", f"a {kind} text", len(said), "kept verbatim", H_THREAD)
+                        block("runtime", "the channel's framing of a text", max(0, len(content) - len(said)),
                               "dropped (runtime text)", "")
                     else:
-                        g.others.append(content)
-                        block("c4", "a text shown to the unit", len(content), "kept verbatim", H_OTHER)
+                        g.others.append(_Entry(moment, content))
+                        block("c4", "a text shown to the unit", len(content), "summarised by the fork",
+                              H_SHOWN, "folded to one line by code")
                 elif kind == "earlier":
                     _earlier_record(host, g, message, block)
                 elif kind == "other":
@@ -1441,19 +1745,15 @@ def _gather(host: ContextHost, messages: Sequence[Any], *, task_index: int | Non
                         block("c4", "an earlier briefing", len(content), "summarised by the fork",
                               H_STANDS, "carried verbatim")
                     else:
-                        g.others.append(content)
-                        block("c4", "a text shown to the unit", len(content), "kept verbatim", H_OTHER)
+                        g.others.append(_Entry(moment, content))
+                        block("c4", "a text shown to the unit", len(content), "summarised by the fork",
+                              H_SHOWN, "folded to one line by code")
                 else:
                     block("runtime", "a runtime text", len(content), "dropped (runtime text)", "")
 
-    # Calls (B11): every result as its stub, but the channel's texts (the thread) and what the
-    # coding pipeline answered (its link's record).
-    last_by_tool: dict[str, list[bool]] = {}
-    for part, _ in results:
-        last_by_tool.setdefault(part.name, []).append(bool(part.is_error))
-    repeating = {name for name, flags in last_by_tool.items() if flags[-2:] == [True, True]}
-    last_index = {part.name: k for k, (part, _) in enumerate(results)}
-    for k, (part, call) in enumerate(results):
+    # Calls (B11): every result as its index line, but the channel's texts (the thread) and what
+    # the coding pipeline answered (its link's record).
+    for part, call in results:
         size = len(part.content or "")
         moment = (timeline.calls.get(part.tool_call_id) or timeline.results.get(part.tool_call_id)
                   ) if timeline is not None else None
@@ -1466,13 +1766,8 @@ def _gather(host: ContextHost, messages: Sequence[Any], *, task_index: int | Non
         if (part.name == "turn_end" and not part.is_error):
             g.filed.append(_Entry(timeline.results.get(part.tool_call_id) if timeline else moment,
                                   "you filed your report"))
-        verbatim = part.name in repeating and last_index.get(part.name) == k
-        handle = host.result_label(part)
-        g.stubs.append((_Entry(moment, stub(host, part, call, cited=cited, verbatim_error=verbatim,
-                                            moment=moment)), handle))
-        fate = ("kept verbatim" if verbatim or (size <= STUB_KEEP_CHARS and not part.figures
-                                                 and not part.documents) else "stubbed by code")
-        block("c1", f"result of {part.name}", size, fate, H_CALLS)
+        g.stubs.append(_Entry(moment, index_entry(host, part, moment, call)))
+        block("c1", f"result of {part.name}", size, "stubbed by code", H_CALLS)
         for d in part.documents:
             g.figures_named[f"doc:{id(d)}"] = (d, host.document_label(d))
 
@@ -1532,27 +1827,24 @@ def _earlier_record(host: ContextHost, g: _Gathered, message: Any,
                         g.rulings.append(entry)
                 block("c4", label, len(text), "carried verbatim", H_THREAD)
             else:
-                g.others.append(text)
-                block("c4", label, len(text), "carried verbatim", H_OTHER)
+                g.others.append(_Entry(moment or _approx(last), text))
+                block("c4", label, len(text), "summarised by the fork", H_SHOWN, "folded to one line by code")
         elif part_kind == "coder":
             block("c3", label, len(text), "folded into its coding link's record", H_LINKS)
         elif part_kind == "text":
-            g.others.append(text)
-            block("c4", label, len(text), "carried verbatim", H_OTHER)
+            g.others.append(_Entry(_approx(last), text))
+            block("c4", label, len(text), "summarised by the fork", H_SHOWN, "folded to one line by code")
         elif part_kind == "wrote":
-            thread, calls, words = _old_record_lines(host, text)
             if not g.ledger_thread:
-                g.thread += [_Entry(_approx(last), t) for t in thread]
-            g.old_calls += [_Entry(_approx(last), c) for c in calls]
-            block("c3", label, len(text), "summarised by the fork", H_PATH, "stubbed by code")
+                g.thread += [_Entry(_approx(last), t) for t in _old_record_lines(text)]
+            block("c3", label, len(text), "summarised by the fork", H_PATH, "dropped (no fork)")
         elif part_kind == "result":
             line = _old_result(host, text)
             if line is None:
                 block("c3", label, len(text), "folded into its coding link's record", H_LINKS)
             else:
                 g.old_calls.append(_Entry(_approx(last), line))
-                block("c1", label, len(text), "stubbed by code" if len(line) < len(text)
-                      else "carried verbatim", H_CALLS)
+                block("c1", label, len(text), "stubbed by code", H_CALLS)
         elif part_kind == "summary":
             g.summaries.append(text)
             block("c3", label, len(text), "carried verbatim", H_EARLIER)
@@ -1611,7 +1903,7 @@ def _guide(host: ContextHost, g: _Gathered) -> None:
         if link.get("closed") is not None:
             add(_link_moment(link, "closed"), f"coding link {link.get('link')} closed ({link.get('status')})",
                 link=True)
-    for e, _ in g.stubs:
+    for e in g.stubs:
         add(e.moment, e.text.split(" → ", 1)[0].split("] ", 1)[-1][:80], turn=True)
     for e in _milestones(g):
         add(e.moment, e.text[:100], link=e.moment is not None and e.moment.link is not None)
@@ -1688,23 +1980,14 @@ def _said(line: str) -> str:
     return " ".join(words.split())
 
 
-def _link_block(host: ContextHost, link: Mapping[str, Any], open_summary: str | None) -> tuple[str, str]:
-    """One coding link's record: its facts by code (outcome, commit, submissions, the CI pipeline's
-    last result and failing checks, the co-lead's verdict and issues) and the summary — the lead's
-    own fork for a closed link, a fork of the link's conversation for an open one."""
+def _link_block(link: Mapping[str, Any], open_summary: str | None) -> tuple[str, str]:
+    """An open coding link's record: its facts by code (submissions, the CI pipeline's last result
+    and failing checks, the co-lead's verdict and issues) and where it stands, a fork of the link's
+    conversation (a closed link is one line, :func:`_link_line`)."""
     n, round_ = link.get("link"), link.get("round") or "r?"
-    status = link.get("status") or "open"
-    outcome = (f"committed {str(link.get('commit_sha') or '')[:10]}" if status == "committed"
-               else "open" if status == "open" else "ended uncommitted")
     heading = (f"---- L{n} · {round_} · {link.get('tool') or '?'} (brief {link.get('brief_id') or '?'})"
-               f" · {outcome} ----")
-    lines = []
-    span = tag(_link_moment(link, "opened"), link=True) + " opened"
-    if link.get("closed") is not None:
-        span += f"; {tag(_link_moment(link, 'closed'), link=True)} closed"
-    lines.append(f"- {span}")
-    if status not in ("committed", "open") and link.get("reason"):
-        lines.append(f"- why it ended: {_indent(str(link['reason']))}")
+               " · open ----")
+    lines = [f"- {tag(_link_moment(link, 'opened'), link=True)} opened"]
     gate = link.get("gate") or {}
     if gate:
         failing = [str(c) for c in gate.get("failing_checks") or ()]
@@ -1719,12 +2002,9 @@ def _link_block(host: ContextHost, link: Mapping[str, Any], open_summary: str | 
     if link.get("submissions_used") is not None:
         cap = link.get("submission_cap")
         lines.append(f"- submissions used: {link['submissions_used']}" + (f" of {cap}" if cap else ""))
-    summary = open_summary if status == "open" else link.get("summary")
-    if summary:
-        who = ("where it stands (a fork of this link's conversation)" if status == "open"
-               else "your summary of the link")
-        lines.append(f"- {who}: {_indent(str(summary).strip())}")
-    elif status == "open":
+    if open_summary:
+        lines.append(f"- where it stands (a fork of this link's conversation): {_indent(str(open_summary).strip())}")
+    else:
         lines.append("- where it stands: the link is still open; its conversation so far is in "
                      "the ledger")
     if link.get("inferred"):
@@ -1732,16 +2012,116 @@ def _link_block(host: ContextHost, link: Mapping[str, Any], open_summary: str | 
     return heading, "\n".join(lines)
 
 
+def _items(text: str | None) -> list[str]:
+    """A block's ``- `` items, each with its continuation lines unindented (the item's text)."""
+    items: list[list[str]] = []
+    for line in (text or "").split("\n"):
+        if line.startswith("- "):
+            items.append([line[2:]])
+        elif items and line.startswith("    "):
+            items[-1].append(line[4:])
+        elif items and not line.strip():
+            items[-1].append("")
+    return ["\n".join(item).strip() for item in items]
+
+
+#: How a text the runtime delivered opens (``run_control.InboxEntry.render``).
+_SHOWN_HEAD = re.compile(r"^\[(Report|Brief|Answer) from ([^\]]+?)(?: to your job (\S+))?\]")
+#: The runtime's words delivering a filed report or answer (``units.spawn``), and those delivering
+#: none: what a shown text's line says of its outcome.
+_FILED = re.compile(r"filed its (?:report|answer) [^\n]*?, status (\w+):")
+_UNFILED = ("ended without a report", "ended without an answer", "out of turns")
+
+
+def _shown_line(host: ContextHost, entry: _Entry) -> str:
+    """A text the unit was shown, as one line: its tag, what it is and who sent it, its status, the
+    receipts it cites, and the file holding its words (``ContextHost.keep_shown``)."""
+    text = str(entry.text).strip()
+    head = _SHOWN_HEAD.match(text)
+    what = (f"{head.group(1).lower()} from {head.group(2)}"
+            + (f" (job {head.group(3)})" if head.group(3) else "")) if head else "a text"
+    filed = _FILED.search(text) if head and head.group(1) != "Brief" else None
+    first = text.split("\n", 1)[0]
+    unfiled = (next((words for words in _UNFILED if words in first), None)
+               if head and head.group(1) != "Brief" and not filed else None)
+    handles = list(dict.fromkeys(_HANDLE_IN_TEXT.findall(text)))
+    facts = ([f"status {filed.group(1).lower()}"] if filed
+             else [f"status failed ({unfiled})"] if unfiled else [])
+    facts.append(f"cites {', '.join(handles)}" if handles else "names no receipt")
+    name = (f"{head.group(1).lower()}_{re.sub(r'[^A-Za-z0-9_.-]', '_', head.group(2))}" if head
+            else "text") + "_" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:10] + ".txt"
+    where = host.keep_shown(text, name)
+    return (f"- {tag(entry.moment)} {what}: {'; '.join(facts)}"
+            + (f"; its words: {where}" if where else f"; {len(text):,} characters, not kept as a file"))
+
+
+def _link_line(link: Mapping[str, Any]) -> str:
+    """A closed coding link as one line (user ruling 2026-12-02): its outcome, the CI pipeline's last
+    result and the co-lead's last verdict; an uncommitted one with its reason in a few words."""
+    n, tool = link.get("link"), link.get("tool") or "?"
+    if link.get("status") == "committed":
+        words = [f"finished: committed {str(link.get('commit_sha') or '')[:10]}"]
+    else:
+        status = str(link.get("status") or "")
+        why = _few_words(str(link["reason"])) if link.get("reason") else "no reason recorded"
+        words = [f"ended uncommitted{f' ({status})' if status not in ('', 'uncommitted') else ''}: {why}"]
+    gate, review = link.get("gate") or {}, link.get("review") or {}
+    if gate:
+        words.append("CI " + ("passed" if gate.get("passed") else "failed"))
+    if review:
+        words.append("co-lead " + ("approved" if review.get("approved") else "requested changes"))
+    return f"- [{link.get('round') or 'r?'} L{n} coding of {tool} {'; '.join(words)}]"
+
+
+def _carried_link_line(heading: str, body: str) -> str:
+    """A closed link an older record wrote as a block (``---- L3 · r2 · tool (brief …) · outcome
+    ----``), as one line."""
+    parts = heading.strip("- ").split(" · ")
+    n = parts[0].lstrip("L") if parts else "?"
+    round_ = parts[1] if len(parts) > 1 else "r?"
+    tool = parts[2].split(" (brief", 1)[0] if len(parts) > 2 else "?"
+    outcome = parts[-1] if parts else ""
+    if outcome.startswith("committed"):
+        words = [f"finished: {outcome}"]
+    else:
+        why = next((line.split(":", 1)[1] for line in body.split("\n")
+                    if line.startswith("- why it ended:")), "no reason recorded")
+        words = [f"ended uncommitted: {_few_words(why)}"]
+    for line in body.split("\n"):
+        if line.startswith("- CI pipeline, last run: "):
+            words.append("CI " + line.split(": ", 1)[1].split(";", 1)[0])
+        elif line.startswith("- co-lead, last verdict: "):
+            verdict = line.split(": ", 1)[1].split(";", 1)[0]
+            words.append("co-lead " + ("approved" if verdict == "approved" else "requested changes"))
+    return f"- [{round_} L{n} coding of {tool} {'; '.join(words)}]"
+
+
+def _few_words(text: str, limit: int = 80) -> str:
+    """A reason's first sentence, at most ``limit`` characters."""
+    first = " ".join(str(text).split()).split(". ", 1)[0].rstrip(".")
+    return first if len(first) <= limit else first[:limit].rsplit(" ", 1)[0] + "…"
+
+
 def _render(
     host: ContextHost, messages: Sequence[Any], g: _Gathered, *, task_index: int | None, reason: str,
     number: int, sections: Mapping[str, Any] | None, keep_task: bool, open_links: Mapping[int, str],
-    seams: Seams,
+    seams: Seams, index_entries: int, team_messages: int, texts_lines: int,
 ) -> tuple[str, list[FigureRef]]:
     """The record (B1–B14), in order: head, pinned, milestones, the conversation, the coding links,
-    where the work stands, how you got here, the calls, the paper digests, the resume line."""
+    where the work stands, how you got here, the calls, the paper digests, the resume line. The
+    calls are listed one index line each, the last ``index_entries`` of them and every one the
+    fork needs or cites; the last ``team_messages`` texts with the team are word for word; the
+    newest ``texts_lines`` texts shown and closed coding links one line each."""
     forked = sections is not None
-    for cls, label, chars, fate, code_fate, where in g.blocks:
+    carried = g.carried
+    # B5+6 The conversation with the human and the team, one thread, time-ordered; older texts with
+    # the team one line each (decided first: their blocks are accounted as transformed).
+    carried_thread = None if g.ledger_thread else _block_text(carried.get(H_THREAD))
+    thread, folded = _fold_team(_rounds(g.thread, carried_thread), team_messages)
+    for k, (cls, label, chars, fate, code_fate, where) in enumerate(g.blocks):
         chosen = fate if forked else code_fate
+        if g.text_keys.get(k) in folded:
+            chosen = "folded to one line by code"
         seams.block(cls, label, chars, chosen, where if forked or chosen != "dropped (no fork)" else "")
         if fate == "kept verbatim" and where in ("C5", "the task, as itself"):
             seams.placed(cls, label, chars, "kept verbatim")
@@ -1751,8 +2131,7 @@ def _render(
     for d, paper in g.figures_named.values():
         seams.block("c1", "a document a tool opened", document_tokens(d) * CHARS_PER_TOKEN,
                     "summarised by the fork" if paper and paper in digested
-                    else "dropped (named by its stub)", H_DIGESTS)
-    carried = g.carried
+                    else "dropped (view_receipt reopens it)", H_DIGESTS)
     blocks: list[tuple[str, list[tuple[str | None, str]], str]] = []
 
     # B2 Pinned: the session's first task, then every human ruling, word for word.
@@ -1794,36 +2173,49 @@ def _render(
         milestones = _join(carried_ms, *_new_lines(carried_ms, ms_lines))
     blocks.append((H_MILESTONES, [(None, milestones)], "by code"))
 
-    # B5+6 The conversation with the human and the team, one thread, time-ordered.
-    carried_thread = None if g.ledger_thread else _block_text(carried.get(H_THREAD))
-    blocks.append((H_THREAD, [(None, _rounds(g.thread, carried_thread))], "by code, word for word"))
+    blocks.append((H_THREAD, [(None, thread)], "by code, word for word"))
 
-    # Other texts (unrecognised, never dropped), and earlier briefings when no fork summarised them.
-    carried_other = _block_text(carried.get(H_OTHER))
-    other_items = ["- " + _indent(t.strip()) for t in g.others]
-    if not forked:
-        other_items += ["- (an earlier round's briefing)\n    " + _indent(prose(t).strip())
-                        for t in g.briefings]
-    blocks.append((H_OTHER, [(None, _join(carried_other, *_new_lines(carried_other, other_items)))],
-                   "by code, word for word"))
+    # Other texts shown (a child's report, a brief, an answer, a text not recognised): one line each,
+    # the whole text kept where the unit reads it (user ruling 2026-12-02); earlier briefings word for
+    # word when no fork summarised them.
+    carried_shown = (carried.get(H_SHOWN) or {}).get(None)
+    old_items = [_Entry(None, item) for item in _items(_block_text(carried.get(H_OTHER)))]
+    shown = "\n".join(_fold_older(_join(carried_shown, *_new_lines(carried_shown, [
+        _shown_line(host, e) for e in [*old_items, *g.others]])).split("\n"), _SHOWN_COUNT, _shown_count,
+        texts_lines))
+    briefings = "" if forked else _join((carried.get(H_SHOWN) or {}).get(S_BRIEFINGS),
+                                         *["- " + _indent(prose(t).strip()) for t in g.briefings])
+    blocks.append((H_SHOWN, [(None, shown), (S_BRIEFINGS, briefings)], "by code, one line each"))
 
-    # B7′ Coding links: closed ones by code + the lead's own summary; an open one by its fork.
+    # B7′ Coding links: a closed one one line by code (user ruling 2026-12-02); an open one its
+    # facts and its fork's summary.
     link_blocks: list[tuple[str | None, str]] = []
-    rendered = set()
+    rendered, closed = set(), []
     for link in g.links:
-        heading, body = _link_block(host, link, open_links.get(int(link.get("link") or 0)))
-        rendered.add(heading.split(" · ", 2)[0] + " · " + str(link.get("round") or "r?"))
-        link_blocks.append((heading, body))
+        rendered.add(f"---- L{link.get('link')} · {link.get('round') or 'r?'}")
+        if (link.get("status") or "open") == "open":
+            link_blocks.append(_link_block(link, open_links.get(int(link.get("link") or 0))))
+        else:
+            closed.append(_link_line(link))
+    # The unit's links (its ledger's) are its whole session: a carried line or count only stands
+    # when the unit holds none (review C1-3: re-folding them double-counted).
+    carried_closed = None if g.links else (carried.get(H_LINKS) or {}).get(None)
     for heading, body in (carried.get(H_LINKS) or {}).items():
         if heading in (None, S_CHAIN):
             continue
         key = " · ".join(heading.split(" · ", 2)[:2])
-        if key not in rendered:
+        if key in rendered:
+            continue
+        if heading.rstrip("- ").endswith("· open"):
             link_blocks.insert(0, (heading, body))
+        else:
+            closed.insert(0, _carried_link_line(heading, body))
+    lines = [*(carried_closed or "").split("\n"), *closed]
+    link_blocks.insert(0, (None, "\n".join(_fold_older(lines, _LINKS_COUNT, _links_count, texts_lines))))
     chain = host.chain()
     if chain:
         link_blocks.append((S_CHAIN, chain))
-    blocks.append((H_LINKS, link_blocks, "by code; summaries by the fork"))
+    blocks.append((H_LINKS, link_blocks, "by code; an open link's state by its fork"))
 
     # B9 Where the work stands; B10 How you got here (the fork, or carried without one).
     if forked:
@@ -1841,28 +2233,35 @@ def _render(
         blocks.append((H_PATH, [(None, _block_text(carried.get(H_PATH)))],
                        "carried from the previous record"))
 
-    # B11 Calls: carried, then old records' lines, then this span's stubs; the fork's needed marked.
-    carried_calls = _block_text(carried.get(H_CALLS))
-    if needed and carried_calls:
-        carried_calls = "\n".join(
-            line + (f" · {NEEDED_MARK}" if line.startswith("- [") and NEEDED_MARK not in line
-                    and any(f"→ {h} (" in line for h in needed) else "")
-            for line in carried_calls.split("\n"))
-    entries = []
-    for e, handle in g.stubs:
-        text = e.text
-        if handle and handle in needed:
-            first_line, _, rest = text.partition("\n")
-            text = first_line + f" · {NEEDED_MARK}" + (("\n" + rest) if rest else "")
-        entries.append(_Entry(e.moment, text))
-    calls_text = _rounds([*g.old_calls, *entries], carried_calls)
-    blocks.append((H_CALLS, [(None, calls_text)], "by code (stubs)"))
+    # B11 Calls: an index line per call (carried, then old records' lines, then this span's), the
+    # fork's needed marked (a fork's answer replaces the marks an earlier one left); then the lines
+    # past the bound folded, but those needed or cited by the fork's words.
+    carried_calls = _terse_lines(_block_text(carried.get(H_CALLS)), keep_marks=not forked)
+    calls_text = _rounds([*g.old_calls, *g.stubs], "\n".join(carried_calls))
+    lines, marked = [], set()
+    for line in calls_text.split("\n"):
+        m = _INDEX_LINE.match(line)
+        if m and m.group(3) in needed and m.group(3) not in marked:
+            marked.add(m.group(3))  # the first line naming it: the call that made it
+            if NEEDED_MARK not in line:
+                line += f" · {NEEDED_MARK}"
+        lines.append(line)
+    g.unmarked = sorted(needed - marked)
+    cited_tags = set(TAG_PATTERN.findall("\n".join(
+        b for h2, body, _origin in blocks if h2 in (H_STANDS, H_PATH) for _h3, b in body if b)))
+    calls_text = "\n".join(_bound_index(lines, index_entries, cited_tags))
+    blocks.append((H_CALLS, [(None, calls_text)], "by code (index)"))
 
     # B13 Paper digests.
-    carried_digests = _block_text(carried.get(H_DIGESTS))
-    digests = _join(carried_digests, *[
-        f"- {d['handle']}: " + _indent(str(d["digest"]).strip())
-        for d in (sections or {}).get("paper_digests") or ()])
+    # One digest per paper (user ruling 2026-12-02): a newer digest of a paper replaces the older.
+    by_paper: dict[str, str] = {}
+    for item in _items(_block_text(carried.get(H_DIGESTS))):
+        by_paper[item.split(": ", 1)[0].strip()] = "- " + _indent(item)
+    for d in (sections or {}).get("paper_digests") or ():
+        handle = str(d["handle"]).strip()
+        by_paper.pop(handle, None)
+        by_paper[handle] = f"- {handle}: " + _indent(str(d["digest"]).strip())
+    digests = _join(*by_paper.values())
     blocks.append((H_DIGESTS, [(None, digests)], "the fork"))
     blocks.append((H_EARLIER, [(None, _join(_block_text(carried.get(H_EARLIER)), *g.summaries))],
                    "carried verbatim"))
@@ -1875,11 +2274,13 @@ def _render(
             + (f"; {tag(now)}" if now is not None and now.at is not None else "") + "). Everything after "
             + ("your task above" if keep_task else "your system prompt")
             + " is replaced by this record: your first task and the human's rulings, word for word; "
-            "the milestones; your conversation with the human and the team, word for word; your "
-            "coding links; where the work stands and how you got here, in your own words"
+            "the milestones; your conversation with the human and the team (your latest texts with "
+            "the team word for word, each earlier one a line); the other texts you were shown, one "
+            "line each, each one's words kept in a file; your coding links; where the "
+            "work stands and how you got here, in your own words"
             + ("" if forked else " (this time carried, as the runtime wrote the record alone)")
-            + "; a stub of every call, naming the receipt that holds its result. Tags read [round "
-            "t<model call> L<coding link> @local time].]")
+            + "; an index of your calls, each naming the receipt that holds its result (view_receipt "
+            "opens it). Tags read [round t<model call> L<coding link> @local time].]")
     out = [head]
     framing = len(head)
     for h2, body_blocks, origin in blocks:
@@ -1909,7 +2310,8 @@ def _render(
 def _carry_figures(host: ContextHost, messages: Sequence[Any], *, task_index: int | None,
                    keep_task: bool, needed: set[str], seams: Seams) -> list[FigureRef]:
     """The newest figure sets ride the record within the image budget (rulings B6.3, B8), the
-    figures of results the fork marked needed first; every other figure is named by its stub."""
+    figures of results the fork marked needed first; every other figure is named with its call's
+    result by view_receipt."""
     sets: list[list[FigureRef]] = []
     sources: list[tuple[str, FigureRef]] = []
     first: list[FigureRef] = []
@@ -1936,7 +2338,7 @@ def _carry_figures(host: ContextHost, messages: Sequence[Any], *, task_index: in
     for cls, f in sources:
         cost = image_tokens(f.path) * CHARS_PER_TOKEN
         seams.block(cls, "a figure", cost,
-                    "kept verbatim" if f.sha256 in riding else "dropped (named by its stub)",
+                    "kept verbatim" if f.sha256 in riding else "dropped (view_receipt reopens it)",
                     "figures" if f.sha256 in riding else H_CALLS)
     for f in carried_figures:
         seams.placed("c1", "a figure", image_tokens(f.path) * CHARS_PER_TOKEN,
@@ -2085,6 +2487,8 @@ def _compaction_data(result: Compaction, reason: str, number: int, estimate: int
         "freed_share": round((before - after) / window, 4) if window else None,
         "problems": result.problems, "notes": result.notes, "attempts": result.attempts,
         "fork_input": result.fork_input, "reconciliation": result.inventory.get("reconciliation"),
+        "record_tokens": result.record_tokens,
+        "chars_per_token": round(result.chars_per_token, 3) if result.chars_per_token else None,
         "sections": dict(result.sections) if result.sections is not None else None,
     }
 
@@ -2249,6 +2653,7 @@ __all__ = [
     "FORK_LIST_SECTIONS",
     "Moment",
     "NEEDED_MARK",
+    "NO_RECEIPT",
     "TAG_PATTERN",
     "Timeline",
     "FORK_TEXT_SECTIONS",
@@ -2280,6 +2685,7 @@ __all__ = [
     "has_server_compaction",
     "history_seed",
     "image_tokens",
+    "index_entry",
     "is_compaction_message",
     "is_discovery_turn",
     "keep_newest",

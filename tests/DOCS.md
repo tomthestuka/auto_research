@@ -162,3 +162,6 @@ Nothing under `src/` imports `tests`.
   cell records the tree of the link its action landed on; the sentinel lets a library prepend to
   `LD_LIBRARY_PATH` (OpenCV); `test_provider_matrix` fails when a dropped vendor is back in a grid.
 
+- 2026-12-02 — Merge of row C1 into rows T1/T2: `doubles.stub_link_narrative` removed (a closed coding link has no
+  summary fork since the user's ruling of 2026-12-02, so nothing patches `_ChainDriver._narrative_for`); the
+  `compactor=[…]` closed-link script dropped from the oracle's `run_chain`.

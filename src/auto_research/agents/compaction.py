@@ -12,10 +12,10 @@ or the human channel, handed to the harness through :func:`context_host`:
 * the **check** of the fork's answer (:func:`check_sections`): every handle a receipt of this run,
   an unknown one marked in place (a number typed outside a citation is text, value boxes 2026-11-28);
 * the seat's **moments** (:func:`seat_timeline`: each turn's pass and round, each call, result and
-  text shown, from the run ledger) and its **coding links** (:func:`seat_links`: each link's facts
-  and the lead's own summary, from the ledger's rows), both read up to a replay's bound;
+  text shown, from the run ledger) and its **coding links** (:func:`seat_links`: each link's facts,
+  from the ledger's rows), both read up to a replay's bound;
 * an **open link's record** (:func:`open_link_record`): a fork of that link's conversation only;
-  a closed link's (:func:`link_narrative`): the lead's own fork at the link's close;
+  a closed link is its code facts (user ruling 2026-12-02: no fork summarises it);
 * who sent a text (:func:`speaker`), the seat's exchange with the human and the folder of its report
   copies (:func:`report_copies_folder`);
 * a tool output's receipt (:func:`receipt_label`), a paper's, and whether a receipt grounds a number;
@@ -156,14 +156,13 @@ class CompactionSections(BaseModel):
         "therefore ..., each citing the tag of its moment from the tag index or a receipt handle; "
         "the paths ruled out and why; the hypotheses you hold."))
     needed: list[str] = Field(description=(
-        "Receipt handles whose output your open work needs to read again; their stubs are marked "
-        "to reopen with view_receipt."))
+        "Receipt handles whose output your open work needs to read again; their index lines are "
+        "marked to reopen with view_receipt."))
     paper_digests: list[PaperDigest] = Field(description="One digest per paper you opened.")
 
 
 class LinkSummary(BaseModel):
-    """The fork's record of one coding link: a closed link's (the lead's own fork) or where an open
-    link stands (a fork of that link's conversation)."""
+    """The fork's record of where an open coding link stands (a fork of that link's conversation)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -171,9 +170,6 @@ class LinkSummary(BaseModel):
     summary: str = Field(description="One paragraph on the link, addressed to yourself.")
 
 
-#: How a closed link's record is asked for (the lead's own fork, at the link's close).
-CLOSED_LINK_ASK = ("Write the record of the coding link that just closed (the link section of these "
-                   "instructions).")
 #: How an open link's record is asked for (a fork of that link's conversation, at a compaction).
 OPEN_LINK_ASK = ("Write where the coding link above stands now (the open link section of these "
                  "instructions).")
@@ -531,7 +527,7 @@ def seat_timeline(role: Any) -> context.Timeline | None:
 
 #: The ledger rows a coding link's record is rebuilt from.
 _LINK_EVENTS = ("coder.session_start", "gate.result", "review.result", "commit",
-                "analyst.tool.link_record", "analyst.tool.authored", "analyst.tool.compacted",
+                "analyst.tool.link_record", "analyst.tool.authored",
                 "turn_start")
 
 
@@ -539,9 +535,8 @@ def seat_links(role: Any) -> list[dict[str, Any]]:
     """Every coding link of the lead's session, read from the ledger (up to a replay's bound): each
     one's number (recorded on its rows since B5c, else counted within its lead turn and marked
     inferred), its round, brief and tool, when it opened and closed, the CI pipeline's and the
-    co-lead's last results and each rejection, the commit, the submissions, and the summary the
-    lead's own fork wrote at its close (an older ledger's from the cut it recorded). ``[]`` for a
-    seat that runs no coding chain or has no ledger."""
+    co-lead's last results and each rejection, the commit and the submissions. ``[]`` for a seat
+    that runs no coding chain or has no ledger."""
     from auto_research.agents import history
 
     if getattr(role, "pipeline", None) is None:
@@ -618,7 +613,7 @@ def seat_links(role: Any) -> list[dict[str, Any]]:
             link = find(data)
             if link is not None:
                 link.update({k: data.get(k) for k in ("status", "reason", "commit_sha",
-                                                     "submissions_used", "submission_cap", "summary")
+                                                     "submissions_used", "submission_cap")
                              if data.get(k) is not None})
                 for key in ("gate", "review"):
                     value = data.get(key)
@@ -633,16 +628,6 @@ def seat_links(role: Any) -> list[dict[str, Any]]:
                 current["commit_sha"] = current.get("commit_sha") or result.get("commit_sha")
                 current["closed"] = current.get("closed") or at
             current = None
-        elif event == "analyst.tool.compacted" and row.get("actor") == actor:
-            outcome = without_restated(str(data.get("outcome") or ""))
-            for link in links:
-                if link.get("summary") or link["round"] != label:
-                    continue
-                head = f"You dispatched {link.get('tool')}."
-                if head in outcome:
-                    piece = outcome.split(head, 1)[1].split("You dispatched ", 1)[0]
-                    link["summary"] = " ".join((head + piece).split())
-                    link["inferred"] = True
     return links
 
 
@@ -755,6 +740,46 @@ def report_copies_folder(role: Any) -> str | None:
     return str(report_copy_dir(Path(folder) / "report.jsonl"))
 
 
+def opened_receipt(part: Any, call: Any) -> str | None:
+    """The receipt a ``view_receipt`` call opened (its ``handle`` argument), named on its index line
+    (user ruling 2026-12-02); ``None`` for any other call, or a handle that is no handle."""
+    from auto_research.agents.react import VIEW_RECEIPT_TOOL
+    from auto_research.schemas.artifacts import HANDLE_PATTERN
+
+    if getattr(part, "name", None) != VIEW_RECEIPT_TOOL or call is None or getattr(part, "is_error", False):
+        return None
+    handle = str(dict(getattr(call, "arguments", None) or {}).get("handle") or "").strip()
+    return handle if re.fullmatch(HANDLE_PATTERN, handle) else None
+
+
+#: The folder, inside the report copies' folder, holding the texts a unit was shown (user ruling
+#: 2026-12-02: a text the record writes as one line stays readable in full).
+SHOWN_FOLDER = "shown"
+
+
+def keep_shown(role: Any, text: str, name: str) -> str | None:
+    """Write ``text`` (a report, brief or answer the seat was shown) as ``name`` in the ``shown``
+    folder of its report copies, where ``read_file`` reaches it; the path, or ``None`` when the seat
+    keeps no copies or the file cannot be written. Never followed through a link (as the report
+    copies)."""
+    import os
+
+    folder = report_copies_folder(role)
+    if folder is None or "/" in name or name.startswith("."):
+        return None
+    target = Path(folder) / SHOWN_FOLDER
+    try:
+        if Path(folder).is_symlink() or target.is_symlink():
+            return None
+        target.mkdir(parents=True, exist_ok=True)
+        fd = os.open(target / name, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+    except OSError:  # no folder to write, or a link planted where the copy goes
+        return None
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(text.rstrip("\n") + "\n")
+    return str(target / name)
+
+
 # ── the role as the harness's context host ───────────────────────────────────────────────────
 
 
@@ -843,24 +868,9 @@ def context_host(role: Any, provider: Any = None) -> context.ContextHost:
         link_tools=_link_tools(),
         draft_tools=frozenset({"write_report", "edit_report", "turn_end"}),
         max_output=max_output,
+        opened=opened_receipt,
+        keep_shown=lambda text, name: keep_shown(role, text, name),
     )
-
-
-async def link_narrative(lead: Any, messages: Sequence[Any], definitions: Sequence[Any]) -> str:
-    """The lead's own record of a closed coding link: its fork over ``messages`` (every call of the
-    last turn answered), its citation problems marked in place (never discarded); "" only when no
-    summary came back (asked twice)."""
-    feedback = None
-    for _ in range(2):
-        response = await fork_call(lead, messages, definitions, feedback, schema=LinkSummary,
-                                   ask=CLOSED_LINK_ASK)
-        parsed = getattr(response, "parsed", None) or {}
-        summary = str(parsed.get("summary") or "").strip() if isinstance(parsed, Mapping) else ""
-        if summary:
-            marked, _notes = mark_text(lead, summary)
-            return " ".join(marked.split())
-        feedback = "No summary came back. Write the summary field of the schema."
-    return ""
 
 
 # ── the turn boundary ────────────────────────────────────────────────────────────────────────
@@ -933,7 +943,6 @@ __all__ = [
     "has_server_compaction",
     "human_exchange_text",
     "is_discovery_turn",
-    "link_narrative",
     "open_link_record",
     "seat_links",
     "seat_timeline",

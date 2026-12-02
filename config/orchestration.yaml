@@ -57,6 +57,11 @@ context_mgmt_exclude_tools: [message, wait_for_reply]  # never cleared (+ the to
 compaction_enabled: true                   # our class-based compaction, every vendor (provider server compaction off)
 compaction_cache_ttl_s: {anthropic: 300, openai: 300, default: 300}  # idle seconds after which a provider's prompt cache counts as cold
 compaction_cold_min_tokens: 20000          # a cold cache compacts only a prompt at least this large (user has not ruled the value)
+compaction_record_cap_tokens: 40000        # a compaction record larger than this is shortened, then the unit fails
+compaction_index_entries: 200              # calls the record lists one line each; older ones fold into a count
+compaction_recent_team_messages: 20        # texts with the team the record keeps word for word; older ones one line each
+compaction_texts_lines: 50                 # texts shown and closed coding links the record lists one line each; older ones a count
+view_receipt_provenance_lines: 30          # calls a result's provenance lists before it folds the older ones
 
 # ── Tool search / lazy loading (provider-native; toolkit tools load on demand, harness tools stay resident) ──
 tool_search_enabled: true                  # live-verified 2026-07-28 on both providers

@@ -362,10 +362,7 @@ def _conversation_through_one_link(monkeypatch, status="committed"):
     one results turn. Getting that order right is the entire point — the defect lived in the gap
     between the call and its answer.
     """
-    from tests.doubles import stub_link_narrative
-
     driver, messages, aio = _driver_with(monkeypatch, [status])
-    stub_link_narrative(monkeypatch)
 
     opening = _assistant(AUTHOR_CHAIN_TOOL)
     messages.append(opening)
@@ -442,10 +439,7 @@ def test_a_failed_link_hands_the_choice_back(monkeypatch):
 def test_a_batched_turn_keeps_its_other_results(monkeypatch):
     """A lead may file the brief in the same turn as an ordinary read. Only the chain-driving
     part is rewritten; rewriting the whole turn would answer the read with the wrong thing."""
-    from tests.doubles import stub_link_narrative
-
     driver, messages, aio = _driver_with(monkeypatch, ["committed"])
-    stub_link_narrative(monkeypatch)
     opening = _assistant("read_file", AUTHOR_CHAIN_TOOL)
     messages.append(opening)
     aio.run(driver.advance())
@@ -707,10 +701,7 @@ def test_both_arms_compact_and_the_chain_still_advances(monkeypatch):
     (`test_a_failed_link_hands_the_choice_back`). Keeping the raw span was the expensive way of
     meeting it, and it is the run ledger that keeps it now.
     """
-    from tests.doubles import stub_link_narrative
-
     driver, messages, aio = _driver_with(monkeypatch, ["committed", "failed"])
-    stub_link_narrative(monkeypatch)
 
     for expected in ("COMMITTED", "NOT MERGEABLE"):
         opening = _assistant(AUTHOR_CHAIN_TOOL if expected == "COMMITTED" else SUBMIT_TOOL)

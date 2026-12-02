@@ -19,11 +19,8 @@ from auto_research.units.pipeline import TurnChainOutcome
 from auto_research.guard.jobs import UnitTurn
 from auto_research.guard.turn import CALL
 from auto_research.units.pipeline import OPEN_GROUP, Pipeline
-from tests.doubles import stub_link_narrative
-from tests.seats import holder_source
-from tests.doubles import StubSession
-from tests.seats import no_call_lead
-from tests.doubles import NoCallModel
+from tests.doubles import NoCallModel, StubSession
+from tests.seats import holder_source, no_call_lead
 from tests.test_lead_forms import GOOD_LINK
 
 
@@ -50,7 +47,6 @@ def _opened_chain(monkeypatch, lead, status="committed"):
         return StubSession(spec, status=status, sha="0123456789ab")
 
     monkeypatch.setattr(_ChainDriver, "_build_session", build)
-    stub_link_narrative(monkeypatch)
     provider, chain = holder_source(lead=lead, wired=True)
     chain.provider = provider
 

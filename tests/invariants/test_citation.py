@@ -409,7 +409,6 @@ def test_a_commit_receipt_grounds_a_number(tmp_path):  # §9.3.3 a coding-pipeli
             return await run.turn(
                 "lead", [d.brief_step(), d.submit_step(), _write(run, "lead", cited), _end("lead")],
                 handed=[worker], coder=[d.coder_edit(passing=True)], colead=d.review_script(approved=True),
-                compactor=["The coder added the tool and its test."],
             )
 
     result = asyncio.run(go())

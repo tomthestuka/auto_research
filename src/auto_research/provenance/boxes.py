@@ -684,5 +684,118 @@ def store_end(lookup: Any, handle: str) -> StoreObject | None:
     return lineage(lookup, handle).store_object
 
 
-__all__ = ["Box", "Boxed", "CHOSEN_CHAIN", "Citation", "LOG", "Lineage", "PRODUCTS", "STDOUT", "box_of", "lineage", "quote_refusal",
-           "role_at", "store_end"]
+# ── provenance: every step a receipt rests on, for a reader ────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Source:
+    """One thing a step's call took: a value of an earlier result (``ref``; ``key`` the reference as
+    written, ``h#/pointer``), an argument passed on from where it came (``args``; ``key`` the reference
+    as written, ``target`` the argument's origin), a file (``file``; ``key`` its name, ``target`` the receipt holding its bytes or
+    ``None``), a store object it read (``object``; ``target`` its :func:`object_key`), the call that
+    made a product or figure (``call``), or another parent (``parent``)."""
+
+    kind: str
+    key: str | None
+    target: str | None
+
+
+@dataclass(frozen=True)
+class Step:
+    """One step of a provenance (:func:`provenance`): a receipt with what its call took and what it
+    made beside it, or a store object (the data's origin), or a handle no receipt holds."""
+
+    handle: str | None
+    receipt: Receipt | None = None
+    store_object: StoreObject | None = None
+    sources: tuple[Source, ...] = ()
+    made: tuple[Receipt, ...] = ()
+
+
+def object_key(item: StoreObject) -> str:
+    """A store object version's identity in a provenance."""
+    return f"{item.store}:{item.bucket}/{item.key}@{item.version_id}"
+
+
+def _step_sources(store: Any, receipt: Receipt,
+                  results: Mapping[tuple[str, str], list[Receipt]]) -> tuple[list[Source], dict[str, StoreObject]]:
+    """What one receipt's call took, over the edges :func:`lineage` walks (its ``$ref`` values, an
+    argument passed on by ``$args`` through to its origin, the files and store objects it read, the
+    call of a product or figure, any other parent), and the store objects among them."""
+    sources: list[Source] = []
+    objects: dict[str, StoreObject] = {}
+    covered: set[str] = set()
+
+    def add(source: Source) -> None:
+        if source not in sources:
+            sources.append(source)
+        if source.target and source.kind != "object":
+            covered.add(source.target)
+
+    if receipt.kind != "result" and receipt.call_id:
+        for result in results.get((receipt.source, receipt.call_id), ()):
+            if result.kind == "result":
+                add(Source("call", None, result.handle))
+    for text in refs_in(_recorded_arguments(store, receipt) or {}):
+        named, inner = split_ref(text)
+        if _is_args(inner):
+            covered.add(named)
+            origins = _origins(store, named, inner)
+            for origin in origins:
+                add(Source("args", text.strip(), origin))
+            if not origins:  # a value typed into ``named``'s call: the reference is still named
+                add(Source("args", text.strip(), None))
+        else:
+            add(Source("ref", text.strip(), named))
+    for item in receipt.inputs:
+        if item.object is not None:
+            objects[object_key(item.object)] = item.object
+            add(Source("object", None, object_key(item.object)))
+            if item.receipt:
+                add(Source("parent", None, item.receipt))
+        else:
+            add(Source("file", os.path.basename(str(item.path)), item.receipt))
+    for parent in receipt.parents:
+        if parent not in covered:
+            add(Source("parent", None, parent))
+    return sources, objects
+
+
+def provenance(lookup: Any, handle: str) -> list[Step]:
+    """Every step ``handle`` rests on, most recent first (user ruling 2026-12-02): breadth first over
+    the run's whole store along the edges :func:`lineage` walks, never stopping at the first store
+    object, so every earlier receipt it depended on is named; each receipt step with what its call
+    took and made (receipts of the same call); then the store objects reached, the data's origins.
+    Receipt steps are ordered newest first by their place in the store (minting order, never the
+    clock), ``handle`` first."""
+    store = _store(lookup)
+    every = store.receipts()
+    order = {r.handle: i for i, r in enumerate(every)}
+    by_call: dict[tuple[str, str], list[Receipt]] = {}
+    for r in every:
+        if r.call_id:
+            by_call.setdefault((r.source, r.call_id), []).append(r)
+    steps: dict[str, Step] = {}
+    objects: dict[str, StoreObject] = {}
+    queue: deque[str] = deque([handle])
+    while queue:
+        current = queue.popleft()
+        if current in steps:
+            continue
+        receipt = store.get(current)
+        if receipt is None:
+            steps[current] = Step(current)
+            continue
+        sources, reached = _step_sources(store, receipt, by_call)
+        objects.update(reached)
+        made = tuple(r for r in by_call.get((receipt.source, receipt.call_id), ())
+                     if receipt.kind == "result" and r.handle != receipt.handle and r.kind != "result")
+        steps[current] = Step(current, receipt, sources=tuple(sources), made=made)
+        queue.extend(s.target for s in sources if s.target and s.kind != "object")
+    first = steps.pop(handle)
+    rest = sorted(steps.values(), key=lambda s: (s.receipt is None, -order.get(s.handle or "", -1)))
+    return [first, *rest, *(Step(None, store_object=item) for item in objects.values())]
+
+
+__all__ = ["Box", "Boxed", "CHOSEN_CHAIN", "Citation", "LOG", "Lineage", "PRODUCTS", "STDOUT", "Source", "Step",
+           "box_of", "lineage", "object_key", "provenance", "quote_refusal", "role_at", "store_end"]

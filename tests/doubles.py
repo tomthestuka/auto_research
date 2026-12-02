@@ -120,20 +120,6 @@ class StubSession:
         return False
 
 
-def stub_link_narrative(monkeypatch, text: str = "It built the thing and the reviewer agreed.") -> None:
-    """Answer the lead's link-record fork without a model call.
-
-    Patched at the driver's own narrative method (``_ChainDriver._narrative_for``), so a test that
-    wants the real fork simply does not call this.
-    """
-    from auto_research.agents.roles import _ChainDriver
-
-    async def _fake_narrative(self, span, group=None):
-        return text
-
-    monkeypatch.setattr(_ChainDriver, "_narrative_for", _fake_narrative)
-
-
 # ── from tests/fixtures/store_records.py ──
 
 class StoreRecordsStandIn:
@@ -226,8 +212,8 @@ class ScriptedProvider:
     async def call(self, messages, config, *, schema=None, tools=None, tool_choice="auto",
                    images=(), documents=(), cache_prefix=False) -> ModelResponse:
         if self.link_records is not None and getattr(schema, "__name__", "") == "LinkSummary":
-            # The lead's fork for a closed link's record: answered by the compactor script, its
-            # text item read as the record's summary.
+            # The holder's fork for an open link's record at a compaction (a closed link has none
+            # since 2026-12-02): answered by the compactor script, its text item read as the summary.
             answer = await self.link_records.call(messages, config, schema=schema, tools=tools,
                                                   tool_choice=tool_choice, cache_prefix=cache_prefix)
             return ModelResponse(stop="end_turn", parsed={"analysis": "", "summary": answer.content})

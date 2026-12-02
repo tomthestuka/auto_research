@@ -387,7 +387,7 @@ def test_the_turn_boundary_seed_is_a_compaction_of_the_earlier_turn(monkeypatch,
     assert base == {"through": "t0", "view": "compacted", "count": 0, "compaction": 1}
     assert [m.role for m in opening] == ["system", "user"] and opening[0].content == "P"
     text = opening[1].content
-    assert "EARLIER TASK" in text and "STATE" in text and "] fit {" in text
+    assert "EARLIER TASK" in text and "STATE" in text and "] fit → no receipt" in text
     assert opening[1].figures == context.keep_newest([figures])
     assert unit.fork.read == [], "a small earlier turn is compacted by code alone"
     assert unit.named("unit.history.compaction")[0]["through"] == "t0"

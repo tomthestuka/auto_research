@@ -940,8 +940,8 @@ class Run:
         #: run's ``models.yaml``), the holder's link-record fork, and the author process.
         self.aux = {"colead": ScriptedProvider(), "compactor": ScriptedProvider()} if pipeline else {}
         if pipeline:
-            # B5b: a closed link's record is the holder's own fork (its model, structured output);
-            # the ``compactor=`` script answers it.
+            # B5b: an open link's record at a compaction is the holder's own fork (its model,
+            # structured output); the ``compactor=`` script answers it.
             self.models[self.holder].link_records = self.aux["compactor"]
         self.coder = _CoderScript() if pipeline else None
         self.router: Any = None
@@ -2251,7 +2251,6 @@ async def run_chain(tmp_path: Path, *, passing: bool = True, approved: bool | No
         scripts = dict(
             coder=[coder_edit(passing=passing)],
             colead=colead if colead is not None else (review_script(bool(approved)) if passing else []),
-            compactor=["The coder added the tool and its test."],
         )
         if run.holder == "lead":
             worker = await run.turn("worker", run.file_script("worker", tool_request=NEW_TOOL))

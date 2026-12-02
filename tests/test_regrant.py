@@ -113,9 +113,7 @@ def test_a_grant_withdrawn_while_a_link_is_open_applies_at_the_childs_next_turn(
     run_id, colead_net, child_net, coder, root = _pipeline_research(
         tmp_path, monkeypatch, config={"compaction_cold_min_tokens": 10_000_000})
     head = git(root, "rev-parse", "HEAD").strip()
-    reviewer_net, compactor = drivers.ScriptedProvider(), drivers.ScriptedProvider()
-    child_net.link_records = compactor
-    compactor.load(["The coder added the tool and its test."])
+    reviewer_net = drivers.ScriptedProvider()
     coded = asyncio.Event()
     edit = coder_edit()
 

@@ -251,7 +251,22 @@ started it waits; to the human the router awaits the handler in the background a
 to the sender's inbox. **Texts are informal**: none mints a receipt or widens a citable scope. Each
 text renders as `[Message from X]` / `[Human steer]` / `[Reply from the human]` / `[Notice]`, the
 receipts it names, and the address that answers its sender (`InboxEntry.render`). `view_receipt`
-opens any receipt of the run (view is global, user ruling 2026-10-27), a paper as its PDF. The human's text is a nudge (never a
+opens any receipt of the run (view is global, user ruling 2026-10-27), a paper as its PDF; a toolkit
+result (user rulings 2026-12-01/02) reads `<handle>  <tool>`, then "Arguments:" as a reader takes them
+(`_arguments_view`, from `provenance.refs.call_arguments`: a reference as written, `h#/pointer`, a
+typed parameter with its reason, a store record as `store:bucket/key@version`, an absolute path (or a
+file the call read, named relative) as its file name, the call's output folder said so, each `Receipt.defaulted` one marked "the manifest's default"; "none", "not
+recorded" and "no longer read back" told apart; a written ⟦ ⟧ printed as a bracket), then "Result:"
+and the text as before, then `PROVENANCE_HEAD`, "Full provenance, newest first (outputs ← tool ←
+inputs):" (`_provenance_view` over `provenance.boxes.provenance`, read as a lineage: one line per call
+the result rests on, `<what it produced: its result, then its figures and products>  ← <tool> ← <its
+first input>`, each further input on its own line under the first input's arrow; references as
+written, files as `name (handle)` or `name (no receipt)`, store objects as `store:bucket/key@version`;
+a product or figure a later call read is named on its own call's line; newest first by the store's
+minting order, the oldest line the origin; past `view_receipt_provenance_lines` (30) calls the older ones fold into
+`… N earlier calls; view_receipt <each folded call a shown call took> continues the chain`, then the
+origins, the calls that took no earlier receipt and named no reference); a paged view shows the arguments and the provenance on its first
+window only. The human's text is a nudge (never a
 receipt); the files the human sends are the sender's receipts (`hitl.attachments`). The channel's
 hook (`guard.channel.ChannelGuard`, by tool name) also holds `turn_end` while a seat this one resumed is still in its turn, and in a resumed turn
 declares exactly the finished turn's tool set, refuses the tools that would re-file
@@ -379,8 +394,8 @@ and tool list fixed. **At a turn boundary** the earlier turn is compacted by the
 run's rows only; `compaction.earlier_turns`, with the tools its last call declared) becomes ONE
 compaction message — the first task word for word, the exchange with the human, other members'
 texts, what the runtime holds, the fork's progress and reasoning (the fork reads an earlier turn of
-at least `compaction_cold_min_tokens`; a smaller one is compacted by code alone) and a stub of every
-tool output naming its receipt — carrying the newest figure sets within the image budget (B4). No
+at least `compaction_cold_min_tokens`; a smaller one is compacted by code alone) and an index line
+per call naming its receipt — carrying the newest figure sets within the image budget (B4). No
 earlier assistant turn is replayed, so no earlier thinking, reasoning item or tool-use block is sent
 again on any provider, and the tool list may change between turns. The seed is
 `[system, compaction message, task]`; the new turn records `base` (`view: "compacted"`, count 0,
@@ -393,7 +408,7 @@ an agent's folder never reaches a prompt. The co-lead, the status monitor and th
 `drive_authoring` stay single-turn.
 
 **Earlier tool outputs (B3).** A turn boundary carries earlier tool outputs as the compaction
-record's call stubs (`harness/DOCS.md`). The older index view (`history.index_outputs`, one line per
+record's index lines (`harness/DOCS.md`), each output one `view_receipt` away. The older index view (`history.index_outputs`, one line per
 output naming its receipt; `INDEX_KEEP_CHARS` 300, `INDEX_HEAD_CHARS` 1,500) remains for rebuilding an
 older ledger's turn whose base was recorded with `view: "indexed"`. `view_receipt` takes
 `offset`/`limit`: a text receipt longer than `_VIEW_TEXT_CAP` (20,000 characters), or any read
@@ -428,9 +443,10 @@ compaction is off (`models/DOCS.md`). It compacts ALL rounds, the latest include
 Milestones, ONE time-ordered conversation thread with the human and the team, the coding links
 (closed: code facts from the ledger's rows (`seat_links`: `coder.session_start`, `gate.result`,
 `review.result`, `commit`, `analyst.tool.link_record`; an older ledger's from `analyst.tool.authored`
-and the cut's outcome, marked inferred) with the holder's own summary; open: `open_link_record`, a fork
+and the cut's outcome, marked inferred), one line each; open: `open_link_record`, a fork
 of that link's conversation only), where the work stands and how the work got here (the fork's),
-the call stubs tagged `[r t @time]`, the paper digests, and the resume line naming the report
+the index of calls tagged `[r t @time]` (one line each, bounded, harness/DOCS.md), the paper digests,
+and the resume line naming the report
 copies' folder; the conversation becomes `[system, task, record]`, ending on a user turn. Tags come
 from the seat's ledger (`seat_timeline`: each turn's recorded place, each call, result and text
 shown). **The fork** is the seat's own model over its unchanged live conversation (`fork_call`: the
@@ -467,10 +483,8 @@ next complete tool round `_ChainDriver.apply_cut` keeps the conversation up to t
 word for word, rewrites its answer to the outcome — every link closed this turn, one record each,
 oldest first (B5b: a later cut no longer overwrites an earlier link's record), plus what the closing
 call answered, then what code restates — and removes the link from the end; `close()` applies the
-last one after the loop. A link's narrative is the holder's own fork (`_narrative_for` →
-`compaction.link_narrative`, `LinkSummary`: its live conversation with the closing call answered by
-a placeholder, the tools its last call declared, checked like a compaction's); the facts beside it
-are code's (`_outcome_for`). **What code restates (C4):** the seat's exchange with the human word for word
+last one after the loop. The outcome is code's facts alone (`_outcome_for`; user ruling 2026-12-02:
+no fork summarises a closed link). **What code restates (C4):** the seat's exchange with the human word for word
 (`AgentRole.human_exchange`: every text it sent the human and every human text it was shown,
 recorded at the inbox drain and by the channel's `message` to the human (the seat hands it
 `_note_human`), started from the ledger's `channel.message`/`channel.reply` events by
@@ -485,7 +499,7 @@ process restores the exchange from the ledger — what the seat sent the human
 and a holder its earlier turns' chain lines (`analyst.lead.chain_state`, recorded as each turn's
 chain closes; `history.chain_states`); `_chain_driver` is released even when the driver's close raises. A record is a message, never a
 receipt, so it grounds nothing; a paper or figure leaves with the round that opened it and is named
-by its receipt in the call stubs, to reopen with `view_receipt` or `read_paper`. The media trigger
+by its receipt in the index of calls, to reopen with `view_receipt` or `read_paper`. The media trigger
 fires only when what a compaction keeps is below the line (`media_trigger(kept=)`); the token
 estimate counts an opened PDF at 3,000 tokens a page. Safety net (ruling B6.5): a provider 400 "bound to a different conversation" makes the
 Anthropic adapter strip thinking from the named message to the end and retry once
@@ -749,7 +763,8 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   label)`, `execute_coder_message(session, text, *, mid_turn=False)`, `view_receipt_tool_def()`,
   `wait_for_reply_tool_def()`; `execute_view_receipt(store, arguments)` (any receipt
   of the run: a figure as its image with its handle on the ref, a paper as its PDF document ("— the
-  paper follows"), text paged; mints and admits nothing; what the model receives is the model-input
+  paper follows"), text paged, a toolkit result with its arguments and full provenance
+  (`_arguments_view`, `_provenance_view`, `_argument_shown`, `_tool_name`); mints and admits nothing; what the model receives is the model-input
   sanitiser's decision, A3); `execute_wait_for_reply(run_control, agent_key,
   arguments, *, outstanding)` (a seat with no coder; `execute_wait_coder` serves a holder's coder).
 - `ReviewerAgent` — the reviewer as a unit. Method: `route_turn(...)` (see Interfaces); attributes
@@ -829,7 +844,7 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   `is_discovery_turn`, `has_server_compaction`; its own: `CompactionSections` (the fork's schema:
   `analysis` (discarded), `done`, `open_items`, `current_work`, `next_steps`, `trajectory`,
   `needed: list[str]`, `paper_digests: list[PaperDigest]`; asserted equal to the harness's section
-  names), `PaperDigest(handle, digest)`, `LinkSummary(analysis, summary)`, `CLOSED_LINK_ASK`,
+  names), `PaperDigest(handle, digest)`, `LinkSummary(analysis, summary)` (an open link's),
   `OPEN_LINK_ASK`, `fork_call(role, messages, definitions, feedback, *, schema=CompactionSections,
   ask=None, guide=None)` (the seat's model, `tool_choice="none"`, `cache_prefix=True`,
   `_image_viewers`), `fork_instruction(guide=None, ask=None) -> str` (the message a fork reads after
@@ -838,8 +853,7 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   citation is text, left as written and unnoted), `mark_text(role, text)`, `chain_block(role)`, `peer_text(message)`,
   `speaker(message) -> (sender, words) | None`, `seat_timeline(role) -> harness.context.Timeline |
   None`, `seat_links(role) -> list[dict]`, `open_link_record(role, messages, definitions, link) ->
-  str | None`, `report_copies_folder(role) -> str | None`, `link_narrative(lead, messages,
-  definitions)`, `context_host(role, provider=None) -> harness.context.ContextHost` (ledger lines
+  str | None`, `report_copies_folder(role) -> str | None`, `context_host(role, provider=None) -> harness.context.ContextHost` (ledger lines
   through `_record`, member, `context_window_for`, output limit from
   its adapter (`models.providers.output_limit`: Anthropic's `MAX_TOKENS`, none elsewhere), `history.encode_message`, history parts with figure handles, the
   fork and its check, the open link's fork, `links`, `chain` (the driver's state lines and the
@@ -856,8 +870,8 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   `history.PASS_EVENTS`, `history.ROUND_EVENTS`; `loop_hooks.turn_place(role, action,
   history_base)`; `AgentRole.human_exchange`, `_note_human`, `_note_inbox`, `_pin_state` (a
   holder's adds `compaction.chain_block`), `_history_turn_start(..., place=None)`.
-  `_ChainDriver.apply_cut(messages)` (stacks `link_records`), `_ChainDriver._narrative_for(span)`,
-  `_ChainDriver._record_link(spec, result, session, narrative)` (the `analyst.tool.link_record` row),
+  `_ChainDriver.apply_cut(messages)` (stacks `link_records`),
+  `_ChainDriver._record_link(group, result)` (the `analyst.tool.link_record` row, facts only),
   `_ChainDriver.pending_cut`; `_compact_coding_span(messages, mark, summary)`.
 - **The loop is the harness's** (Phase 3 step 1, A2). `AgentRole._react_loop` keeps its signature and
   runs `harness.loop.run_loop` (`harness/DOCS.md`) over `guard.report.compose(tools, free=,
@@ -1096,3 +1110,29 @@ Rulings in force (detail in the body where it states current behaviour):
 - 2026-12-01 — Row 6a P (model-read texts): the root's `your_turn` (`_route_instruction`, now taking `channel`) names `rebrief` and `spawn` only when held (`held_channel`), the child-units sentence only with either; `read_file`'s description names the PDF reader the turn declares (`open_paper`, else `read_paper`, else none); `rebrief`'s description and `rebrief`/`regrant`'s `child` name no `spawn` ("as its first one did", "as list_peers names it"), nor do a grant's nested `author_tools`, `max_agents` and `max_depth` descriptions (review 6a P F1: "a definition its grant lists", "units started in"); example handles `spectral_fit:…` (`view_receipt`, the job brief's `start_from`), no longer `analyst_worker_0`; `tests/fixtures/report_tool_definitions.json` regenerated (every role's `tools_sha256`).
 - 2026-12-01 — Row M1: `context_host`'s output limit is the member's adapter's (`models.providers.output_limit`), no longer read from the member's parameters.
 - 2026-12-02 — Row M1 round 3: a co-lead review cut by the model call's backstop (`AttemptTimeout`) is counted against the holder's budget with its limit named, never refunded as a passing failure (main's ruling D1).
+- 2026-12-02 — Terse compaction record + view_receipt (user rulings 2026-12-01, row C1): `view_receipt`'s
+  description and output name a toolkit result's call (`_call_view` replaces `_made_from`: arguments as
+  recorded with defaults marked, linked calls as `tool → handle`, unreceipted inputs, then the result; the
+  call on a paged view's first window only); `CompactionSections.needed` names index lines; the record's
+  calls are index lines (harness/DOCS.md). Every role's `tools_sha256` moved (the view_receipt
+  description): a resumed SDK session restarts from the ledger.
+- 2026-12-02 — Row C1 review: `view_receipt` names what the call made (figures, products: the index line of
+  a compacted record names only the result), tells "no arguments" and "no longer read back" from "not
+  recorded", and prints a written ⟦ ⟧ in an argument as a bracket.
+- 2026-12-02 — Row C1 rounds 2-3 (user rulings 2026-12-02): `view_receipt` shows "Arguments:", the result and
+  "Full provenance, most recent first" (`_arguments_view`, `_provenance_view`; `_call_view` and `_linked`
+  retired); `compaction.opened_receipt` (a `view_receipt` index line names what it opened), `keep_shown` and
+  `SHOWN_FOLDER` (the texts a unit was shown, as files under its report copies' `shown/`).
+- 2026-12-02 — Row C1 (user rulings 2026-12-02): the provenance reads as a lineage, left arrows only
+  (`PROVENANCE_HEAD`); arguments show a reference as written. Review C1-2: `opened_receipt` names nothing
+  for a failed view.
+- 2026-12-02 — User ruling 2026-12-02: the closed-link summary fork is gone (`compaction.link_narrative`,
+  `CLOSED_LINK_ASK`, `_ChainDriver._narrative_for` removed); a closed link's outcome and its
+  `analyst.tool.link_record` row hold code facts only; the open link's fork (`open_link_record`) stays.
+- 2026-12-02 — User ruling 2026-12-02 (main's (4)): the provenance shows the newest 30 calls, a line naming the
+  receipt whose view continues the chain, then the origins (`view_receipt_provenance_lines`); `seat_links` reads no
+  `summary` and no `analyst.tool.compacted` row (a closed link is code facts).
+- 2026-12-02 — Review C1-3: the provenance's fold line names the frontier (the folded calls the shown ones
+  took, a product by its call); a call naming only an `$args` reference is no origin. `LinkSummary` and
+  `seat_links` are the open link's and the facts' only.
+- 2026-12-02 — Residual (deferred by the user): `view_receipt`'s provenance lists every origin after its fold line, unbounded (200 origin inputs gave 403 lines).
