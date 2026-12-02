@@ -829,9 +829,6 @@ def _arguments_view(store: Any, receipt: Any) -> str:
 
 #: The heading of a toolkit result's provenance in ``view_receipt``.
 PROVENANCE_HEAD = "Full provenance, newest first (outputs ← tool ← inputs):"
-#: How many calls a provenance shows before it folds the older ones (user ruling 2026-12-02): the
-#: rest are counted, the oldest shown call names where the walk continues, and the origins follow.
-PROVENANCE_CALLS = 30
 
 
 def _provenance_view(store: Any, receipt: Any) -> str:
@@ -840,9 +837,10 @@ def _provenance_view(store: Any, receipt: Any) -> str:
     entry per call, ``<what it produced>  ← <tool> ← <its first input>``, each further input on its
     own line under the first input's arrow; references as written (``h#/pointer``), files as ``name
     (handle)`` or ``name (no receipt)``, store objects as ``store:bucket/key@version``. Past
-    :data:`PROVENANCE_CALLS` calls the older ones fold into one line naming the receipt whose own
+    ``view_receipt_provenance_lines`` calls (``env.compaction_config``) the older ones fold into one line naming the receipt whose own
     view continues the chain, then the origins (calls that took no earlier receipt). Empty for any
     other receipt."""
+    from auto_research.env import compaction_config
     from auto_research.provenance.boxes import provenance
     from auto_research.toolkit_contract import is_toolkit_producer
 
@@ -857,6 +855,7 @@ def _provenance_view(store: Any, receipt: Any) -> str:
             return f"{source.key} ({source.target or 'no receipt'})"
         return str(source.target)
 
+    calls_shown = max(1, compaction_config().provenance_lines)
     steps = provenance(store, receipt.handle)
     shown = {s.handle for s in steps if s.receipt is not None and s.receipt.kind == "result"}
     entries: list[tuple[str, list[str], bool]] = []  # (first handle, lines, an origin)
@@ -877,14 +876,14 @@ def _provenance_view(store: Any, receipt: Any) -> str:
         entries.append((step.handle, [f"{head}← {inputs[0]}"] + [" " * len(head) + f"← {item}"
                                                                   for item in inputs[1:]], origin))
     lines = [PROVENANCE_HEAD]
-    for _, block, _ in entries[:PROVENANCE_CALLS]:
+    for _, block, _ in entries[:calls_shown]:
         lines += block
-    older = entries[PROVENANCE_CALLS:]
+    older = entries[calls_shown:]
     if older:
         origins = [e for e in older if e[2]]
         folded = len(older) - len(origins)
         if folded:
-            lines.append(f"… {folded:,} earlier calls; view_receipt {entries[PROVENANCE_CALLS - 1][0]} "
+            lines.append(f"… {folded:,} earlier calls; view_receipt {entries[calls_shown - 1][0]} "
                          "continues the chain")
         for _, block, _ in origins:
             lines += block

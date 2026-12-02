@@ -358,7 +358,7 @@ def test_texts_shown_and_closed_links_past_fifty_fold_into_a_count_line(monkeypa
     """User ruling 2026-12-02: the record lists the newest 50 texts shown and the newest 50 closed coding
     links one line each; older ones fold into one count line (merged with a carried one)."""
     _config(monkeypatch)
-    keep = context.LINES_KEPT
+    keep = CompactionConfig(enabled=True).texts_lines
     reports = [ModelMessage(role="user", content=f"[Report from c{i}] c{i} (analyst) filed its report on your "
                             f"brief (brief/1), status succeeded:\n{{}}") for i in range(keep + 3)]
     links = [{"link": i, "round": "r1", "tool": f"t{i}", "status": "committed", "commit_sha": "0" * 10}

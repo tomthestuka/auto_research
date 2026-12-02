@@ -505,10 +505,12 @@ def test_a_provenance_names_an_argument_passed_on_and_orders_by_the_store(tmp_pa
 def test_a_long_provenance_shows_the_newest_thirty_calls_then_where_it_continues_and_the_origin(tmp_path):
     """User ruling 2026-12-02: past 30 calls the older ones fold into one line naming the receipt whose
     own view continues the chain, then the origins (calls that took no earlier receipt)."""
-    from auto_research.agents.react import PROVENANCE_CALLS
+    from auto_research.env import compaction_config
     from auto_research.provenance.calls import canonical_args
     from auto_research.schemas.artifacts import InputFile, StoreObject
 
+    PROVENANCE_CALLS = compaction_config().provenance_lines  # the shipped setting, 30
+    assert PROVENANCE_CALLS == 30
     store = ReceiptStore(tmp_path / "receipts")
     obj = StoreObject(store="db", bucket="b", key="k", version_id="v1", size=1, sha256="3" * 64)
     chain = []

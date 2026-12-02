@@ -918,9 +918,6 @@ def _count_line(first: str, last: str, n: int) -> str:
     return f"- {n:,} earlier calls ({rounds}): not listed; the ones that matter are named in your account above"
 
 
-#: How many texts shown and closed coding links the record lists one line each (user ruling
-#: 2026-12-02); older ones fold into one count line, as the index does.
-LINES_KEPT = 50
 _SHOWN_COUNT = re.compile(r"^- ([\d,]+) earlier texts you were shown \(([^)]*)\): not listed; ")
 _LINKS_COUNT = re.compile(r"^- ([\d,]+) earlier coding links: not listed; ")
 
@@ -936,7 +933,7 @@ def _links_count(n: int, rounds: Sequence[str]) -> str:
 
 
 def _fold_older(lines: Sequence[str], pattern: re.Pattern, count_line: Callable[[int, Sequence[str]], str],
-                keep: int = LINES_KEPT) -> list[str]:
+                keep: int) -> list[str]:
     """``lines`` (one entry each) with every entry older than the newest ``keep`` folded into one count
     line at the top, merged with a carried one (``pattern`` reads it: its count, and its rounds)."""
     count, rounds, items = 0, [], []
@@ -1395,7 +1392,7 @@ async def compact(
         text, figures = _render(host, messages, gathered, task_index=task_index, reason=reason,
                                 number=number, sections=answer, keep_task=keep_task,
                                 open_links=links_open, seams=seams, index_entries=bound,
-                                team_messages=cfg.recent_team_messages)
+                                team_messages=cfg.recent_team_messages, texts_lines=cfg.texts_lines)
         return text, figures, seams, _record_tokens(text, ratio), list(gathered.unmarked)
 
     # The record's cap (user rulings 2026-12-01): over it, the fork once more for shorter sections,
@@ -2105,12 +2102,13 @@ def _few_words(text: str, limit: int = 80) -> str:
 def _render(
     host: ContextHost, messages: Sequence[Any], g: _Gathered, *, task_index: int | None, reason: str,
     number: int, sections: Mapping[str, Any] | None, keep_task: bool, open_links: Mapping[int, str],
-    seams: Seams, index_entries: int, team_messages: int,
+    seams: Seams, index_entries: int, team_messages: int, texts_lines: int,
 ) -> tuple[str, list[FigureRef]]:
     """The record (B1–B14), in order: head, pinned, milestones, the conversation, the coding links,
     where the work stands, how you got here, the calls, the paper digests, the resume line. The
     calls are listed one index line each, the last ``index_entries`` of them and every one the
-    fork needs or cites; the last ``team_messages`` texts with the team are word for word."""
+    fork needs or cites; the last ``team_messages`` texts with the team are word for word; the
+    newest ``texts_lines`` texts shown and closed coding links one line each."""
     forked = sections is not None
     carried = g.carried
     # B5+6 The conversation with the human and the team, one thread, time-ordered; older texts with
@@ -2180,7 +2178,8 @@ def _render(
     carried_shown = (carried.get(H_SHOWN) or {}).get(None)
     old_items = [_Entry(None, item) for item in _items(_block_text(carried.get(H_OTHER)))]
     shown = "\n".join(_fold_older(_join(carried_shown, *_new_lines(carried_shown, [
-        _shown_line(host, e) for e in [*old_items, *g.others]])).split("\n"), _SHOWN_COUNT, _shown_count))
+        _shown_line(host, e) for e in [*old_items, *g.others]])).split("\n"), _SHOWN_COUNT, _shown_count,
+        texts_lines))
     briefings = "" if forked else _join((carried.get(H_SHOWN) or {}).get(S_BRIEFINGS),
                                          *["- " + _indent(prose(t).strip()) for t in g.briefings])
     blocks.append((H_SHOWN, [(None, shown), (S_BRIEFINGS, briefings)], "by code, one line each"))
@@ -2212,7 +2211,8 @@ def _render(
             key = re.match(r"- \[L\S+ coding of \S+", line)
             by_link.pop(key.group(0) if key else line, None)
             by_link[key.group(0) if key else line] = line
-    link_blocks.insert(0, (None, "\n".join(_fold_older(list(by_link.values()), _LINKS_COUNT, _links_count))))
+    link_blocks.insert(0, (None, "\n".join(_fold_older(list(by_link.values()), _LINKS_COUNT, _links_count,
+                                                        texts_lines))))
     chain = host.chain()
     if chain:
         link_blocks.append((S_CHAIN, chain))

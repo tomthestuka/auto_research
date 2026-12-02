@@ -262,7 +262,7 @@ the result rests on, `<what it produced: its result, then its figures and produc
 first input>`, each further input on its own line under the first input's arrow; references as
 written, files as `name (handle)` or `name (no receipt)`, store objects as `store:bucket/key@version`;
 a product or figure a later call read is named on its own call's line; newest first by the store's
-minting order, the oldest line the origin; past `PROVENANCE_CALLS` (30) calls the older ones fold into
+minting order, the oldest line the origin; past `view_receipt_provenance_lines` (30) calls the older ones fold into
 `… N earlier calls; view_receipt <the oldest handle shown> continues the chain`, then the origins, the
 calls that took no earlier receipt); a paged view shows the arguments and the provenance on its first
 window only. The human's text is a nudge (never a
@@ -1125,5 +1125,5 @@ Rulings in force (detail in the body where it states current behaviour):
   `CLOSED_LINK_ASK`, `_ChainDriver._narrative_for` removed); a closed link's outcome and its
   `analyst.tool.link_record` row hold code facts only; the open link's fork (`open_link_record`) stays.
 - 2026-12-02 — User ruling 2026-12-02 (main's (4)): the provenance shows the newest 30 calls, a line naming the
-  receipt whose view continues the chain, then the origins (`PROVENANCE_CALLS`); `seat_links` reads no
+  receipt whose view continues the chain, then the origins (`view_receipt_provenance_lines`); `seat_links` reads no
   `summary` and no `analyst.tool.compacted` row (a closed link is code facts).

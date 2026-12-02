@@ -143,8 +143,14 @@ uninstalled configuration rather than silently falling back here.
   human's always whole), and the record at most 40,000 tokens measured at the unit's own characters
   per token. 40,000 fits a long-lived production unit's record with 20 team texts and the human's
   words written twice (measured 2026-12-01: 4 production runs, 41 real records); over it the fork
-  is asked for shorter sections, then index lines fold, then the unit fails (`ContextTooLarge`). A
-  value that does not read as a whole number takes its default.
+  is asked for shorter sections, then index lines fold, then the unit fails (`ContextTooLarge`).
+  `compaction_texts_lines` (50) and `view_receipt_provenance_lines` (30) (user rulings 2026-12-02;
+  small tuning numbers are global settings): the record lists the newest 50 texts shown (reports,
+  briefs, answers) and the newest 50 closed coding links one line each, older ones folded into a count
+  line (their words stay in the unit's `reports/shown/` files), so a coordinator with many children
+  stays under the cap; `view_receipt` lists the newest 30 calls of a result's provenance, then the
+  receipt whose own view continues the chain and the origins, so one view stays a few thousand
+  tokens. A value that does not read as a whole number takes its default.
 - `models.yaml.roles.<role>.members[].priceMTk` — optional USD rates per
   million tokens (`input`, `output`, optional `cache_read`, `cache_write`): the **last fallback** for
   a member neither online price source prices (`observability.prices`, below).
@@ -508,3 +514,5 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-12-01 — Row 6a D (docs): the worker and lead wording of the cap, the coder-wait and the loader entries replaced; `max_briefs` described once; `overseer_verdict` listed among the report classes.
 - 2026-12-02 — `orchestration.yaml`: `compaction_record_cap_tokens`, `compaction_index_entries`,
   `compaction_recent_team_messages` (user rulings 2026-12-01, row C1), read by `env.compaction_config`.
+- 2026-12-02 — `orchestration.yaml`: `compaction_texts_lines` (50) and `view_receipt_provenance_lines` (30),
+  read by `env.compaction_config` (user rulings 2026-12-02).

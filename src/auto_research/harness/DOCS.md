@@ -120,7 +120,7 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   runtime's delivery words only (`filed its report …, status <s>:`; "ended without a report", "ended
   without an answer" and "out of turns" read `status failed (…)`), the receipts it names, and the file
   holding its words, written by `ContextHost.keep_shown`; an older record's
-  word-for-word `H_OTHER` items folded the same way; past the newest `LINES_KEPT` (50) the older
+  word-for-word `H_OTHER` items folded the same way; past the newest `compaction_texts_lines` (50) the older
   lines fold into one count line, `- N earlier texts you were shown (r1–r3): not listed; each one's
   words stay in its file under shown/`, `_fold_older`), earlier briefings word for word under
   `S_BRIEFINGS` only when no fork summarised them; B7′
@@ -737,5 +737,5 @@ the body (fault routing and the cancel rule, compaction).
   says so); a closed link keyed by its number (the newest line wins), "no reason recorded" when none was; the
   needed mark on the first line naming a receipt; a failed `view_receipt` names nothing.
 - 2026-12-02 — User rulings 2026-12-02 (main's (8), (12)): the texts shown and the closed coding links past the
-  newest 50 fold into one count line each (`LINES_KEPT`, `_fold_older`); `_link_block` is the open link's
+  newest 50 fold into one count line each (`compaction_texts_lines`, `_fold_older`); `_link_block` is the open link's
   only (a closed link is one line, no fork writes its summary).

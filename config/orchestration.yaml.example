@@ -54,6 +54,8 @@ compaction_server_providers: [anthropic, openai]  # compact on the provider's si
 compaction_record_cap_tokens: 40000        # a compaction record larger than this is shortened, then the unit fails
 compaction_index_entries: 200              # calls the record lists one line each; older ones fold into a count
 compaction_recent_team_messages: 20        # texts with the team the record keeps word for word; older ones one line each
+compaction_texts_lines: 50                 # texts shown and closed coding links the record lists one line each; older ones a count
+view_receipt_provenance_lines: 30          # calls a result's provenance lists before it folds the older ones
 
 # ── Tool search / lazy loading (provider-native; toolkit tools load on demand, harness tools stay resident) ──
 tool_search_enabled: true                  # live-verified 2026-07-28 on both providers
