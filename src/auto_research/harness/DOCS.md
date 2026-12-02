@@ -116,14 +116,17 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   (its tag, who to whom, the receipts it names: `_fold_team`, its blocks accounted `folded to one
   line by code`); **the other texts shown** (`H_SHOWN`, user ruling 2026-12-02: a child's report, a
   brief, an answer, a text not recognised, summarised by the fork like earlier briefings): one line
-  each by code (`_shown_line`: its tag, what it is and who sent it, its status, the receipts it
-  names, and the file holding its words, written by `ContextHost.keep_shown`; an older record's
+  each by code (`_shown_line`: its tag, what it is and who sent it, its status read from the
+  runtime's delivery words only (`filed its report …, status <s>:`; "ended without a report", "ended
+  without an answer" and "out of turns" read `status failed (…)`), the receipts it names, and the file
+  holding its words, written by `ContextHost.keep_shown`; an older record's
   word-for-word `H_OTHER` items folded the same way), earlier briefings word for word under
   `S_BRIEFINGS` only when no fork summarised them; B7′
   **coding links** — everything with the coding pipeline folds here (the chain's calls, texts to
   the coder, waits while a link is open: `link_tools`, `_is_link_call`): a closed link is one line
   (`_link_line`, user ruling 2026-12-02: `[L3 coding of <tool> finished: committed <sha>; CI passed;
-  co-lead approved]`, an uncommitted one its reason in a few words; a closed link an older record
+  co-lead approved]`, an uncommitted one its status and its reason in a few words, "no reason
+  recorded" when none was; one line per link, the newest replacing a carried one; a closed link an older record
   wrote as a block shortened the same way, `_carried_link_line`); an OPEN link is its facts and a
   fork of that link's conversation only (`ContextHost.link_fork`), replaced by the closed line
   when it closes; then the chain's state lines (`chain()`); B9 **where the work stands** (the
@@ -134,7 +137,8 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   output, unconditionally (`index_entry`, user rulings 2026-12-01/02; view_receipt shows a toolkit
   result's arguments, result and full provenance); a carried full stub from an older record becomes its
   index line (`_terse_lines`); the receipts the fork lists in `needed` marked `needed: reopen with
-  view_receipt` (a forked compaction re-marks; a code-only one keeps the carried marks); past
+  view_receipt` on the first line naming it, the call that made it (a forked compaction re-marks; a
+  code-only one keeps the carried marks); past
   `compaction_index_entries` (200) lines the older ones fold into one count line at the block's
   top, `- N earlier calls (r1–r3): not listed; the ones that matter are named in your account
   above` (user ruling 2026-12-02; merged with a carried one), except a line marked needed or whose
@@ -725,3 +729,6 @@ the body (fault routing and the cancel rule, compaction).
   `_carried_link_line`), one paper digest per paper, the count line's wording, a `view_receipt` line naming
   the receipt it opened (`ContextHost.opened`); a turn-boundary overflow is the opening turn's recorded
   failure (held by the unit).
+- 2026-12-02 — Review C1-2 fixes: a shown text's status from the delivery's words only (a failed delivery
+  says so); a closed link keyed by its number (the newest line wins), "no reason recorded" when none was; the
+  needed mark on the first line naming a receipt; a failed `view_receipt` names nothing.

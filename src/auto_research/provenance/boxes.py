@@ -717,7 +717,8 @@ def object_key(item: StoreObject) -> str:
     return f"{item.store}:{item.bucket}/{item.key}@{item.version_id}"
 
 
-def _step_sources(store: Any, receipt: Receipt) -> tuple[list[Source], dict[str, StoreObject]]:
+def _step_sources(store: Any, receipt: Receipt,
+                  results: Mapping[tuple[str, str], list[Receipt]]) -> tuple[list[Source], dict[str, StoreObject]]:
     """What one receipt's call took, over the edges :func:`lineage` walks (its ``$ref`` values, an
     argument passed on by ``$args`` through to its origin, the files and store objects it read, the
     call of a product or figure, any other parent), and the store objects among them."""
@@ -731,15 +732,19 @@ def _step_sources(store: Any, receipt: Receipt) -> tuple[list[Source], dict[str,
         if source.target and source.kind != "object":
             covered.add(source.target)
 
-    if receipt.kind != "result":
-        for result in _call_results(store, receipt):
-            add(Source("call", None, result.handle))
+    if receipt.kind != "result" and receipt.call_id:
+        for result in results.get((receipt.source, receipt.call_id), ()):
+            if result.kind == "result":
+                add(Source("call", None, result.handle))
     for text in refs_in(_recorded_arguments(store, receipt) or {}):
         named, inner = split_ref(text)
         if _is_args(inner):
             covered.add(named)
-            for origin in _origins(store, named, inner):
+            origins = _origins(store, named, inner)
+            for origin in origins:
                 add(Source("args", text.strip(), origin))
+            if not origins:  # a value typed into ``named``'s call: the reference is still named
+                add(Source("args", text.strip(), None))
         else:
             add(Source("ref", text.strip(), named))
     for item in receipt.inputs:
@@ -761,8 +766,15 @@ def provenance(lookup: Any, handle: str) -> list[Step]:
     the run's whole store along the edges :func:`lineage` walks, never stopping at the first store
     object, so every earlier receipt it depended on is named; each receipt step with what its call
     took and made (receipts of the same call); then the store objects reached, the data's origins.
-    Receipt steps are ordered newest first by their minting time, ``handle`` first."""
+    Receipt steps are ordered newest first by their place in the store (minting order, never the
+    clock), ``handle`` first."""
     store = _store(lookup)
+    every = store.receipts()
+    order = {r.handle: i for i, r in enumerate(every)}
+    by_call: dict[tuple[str, str], list[Receipt]] = {}
+    for r in every:
+        if r.call_id:
+            by_call.setdefault((r.source, r.call_id), []).append(r)
     steps: dict[str, Step] = {}
     objects: dict[str, StoreObject] = {}
     queue: deque[str] = deque([handle])
@@ -774,16 +786,14 @@ def provenance(lookup: Any, handle: str) -> list[Step]:
         if receipt is None:
             steps[current] = Step(current)
             continue
-        sources, reached = _step_sources(store, receipt)
+        sources, reached = _step_sources(store, receipt, by_call)
         objects.update(reached)
-        made = tuple(r for r in store.receipts(source=receipt.source)
-                     if receipt.kind == "result" and receipt.call_id and r.call_id == receipt.call_id
-                     and r.handle != receipt.handle and r.kind != "result")
+        made = tuple(r for r in by_call.get((receipt.source, receipt.call_id), ())
+                     if receipt.kind == "result" and r.handle != receipt.handle and r.kind != "result")
         steps[current] = Step(current, receipt, sources=tuple(sources), made=made)
         queue.extend(s.target for s in sources if s.target and s.kind != "object")
     first = steps.pop(handle)
-    rest = sorted(steps.values(), key=lambda s: (s.receipt is None,
-                                                 -(s.receipt.created_at.timestamp() if s.receipt else 0)))
+    rest = sorted(steps.values(), key=lambda s: (s.receipt is None, -order.get(s.handle or "", -1)))
     return [first, *rest, *(Step(None, store_object=item) for item in objects.values())]
 
 

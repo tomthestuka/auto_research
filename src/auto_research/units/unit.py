@@ -925,8 +925,10 @@ class Unit(AgentRole):
             if getattr(right, "spawner", None) is not None:  # a new piece of work: its restart window
                 right.spawner.turn_started(right.instance, kwargs.get("action"))  # starts afresh (6a A, D1)
         try:
-            overflow = self.__dict__.pop("_seed_overflow", None) if continuing is None else None
-            if overflow is not None:  # the earlier turns did not fit the record (``_history_seed``)
+            # The earlier turns did not fit the record (``_history_seed``): a fresh turn ends here; a
+            # turn the unit resumes never seeded, so it clears what a seed left (review 13).
+            overflow = self.__dict__.pop("_seed_overflow", None)
+            if overflow is not None and continuing is None and not resumed:
                 raise overflow
             await self._start_processes(tools)
             result = await self._seat_react(tools=tools, resumed=resumed, **kwargs)

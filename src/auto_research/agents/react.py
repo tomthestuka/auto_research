@@ -774,7 +774,8 @@ def _tool_name(produced_by: str) -> str:
 def _argument_shown(receipt: Any, value: Any) -> str:
     """One argument as a reader takes it (user rulings 2026-12-02): a reference as written
     (``h#/pointer``), a typed parameter with its reason, a store record as ``store:bucket/key@version``,
-    a path as its file name (the call's own output folder said so), anything else as JSON."""
+    a path (absolute, or a file the call read named relative) as its file name (the call's own output
+    folder said so), anything else as JSON."""
     from auto_research.provenance.boxes import _placed_output
     from auto_research.provenance.refs import _ref_text, typed_parameter
 
@@ -787,10 +788,13 @@ def _argument_shown(receipt: Any, value: Any) -> str:
     if isinstance(value, Mapping) and {"store", "bucket", "key"} <= set(value):
         version = f"@{value['version_id']}" if value.get("version_id") else ""
         return f"{value['store']}:{value['bucket']}/{value['key']}{version}"
-    if isinstance(value, str) and value.startswith("/"):
-        if _placed_output(receipt, value) and Path(value).name == getattr(receipt, "call_id", None):
-            return "the call's own output folder"
-        return Path(value).name or value
+    if isinstance(value, str) and value:
+        if _placed_output(receipt, value):
+            return ("the call's own output folder" if Path(value).name == getattr(receipt, "call_id", None)
+                    else Path(value).name)
+        read = [str(item.path) for item in getattr(receipt, "inputs", None) or () if item.path is not None]
+        if value.startswith("/") or any(path.endswith("/" + value.lstrip("./")) for path in read):
+            return Path(value).name or value  # a path, or a file the call read by a relative name
     if isinstance(value, list):
         return "[" + ", ".join(_argument_shown(receipt, item) for item in value) + "]"
     if isinstance(value, Mapping):
@@ -823,16 +827,17 @@ def _arguments_view(store: Any, receipt: Any) -> str:
     return "\n".join(lines + ["Result:"]) + "\n"
 
 
-#: How a provenance names a receipt's kind.
-_KIND_WORD = {"figure": "figure", "data": "product", "result": "result", "paper": "paper"}
+#: The heading of a toolkit result's provenance in ``view_receipt``.
+PROVENANCE_HEAD = "Full provenance, newest first (outputs ← tool ← inputs):"
 
 
 def _provenance_view(store: Any, receipt: Any) -> str:
-    """A toolkit result's full provenance, most recent first (user rulings 2026-12-02;
-    ``provenance.boxes.provenance``, over the edges the lineage check walks): one line per receipt it
-    rests on, ``<handle>  <tool>  ← <what its call took>  → <what it made>``, references as written
-    (``h#/pointer``), files by name, store objects as ``store:bucket/key@version``; the oldest line is
-    where the data came from. Empty for any other receipt."""
+    """A toolkit result's full provenance, newest first (user rulings 2026-12-02;
+    ``provenance.boxes.provenance``, over the edges the lineage check walks), read as a lineage: one
+    line per call, ``<what it produced>  ← <tool> ← <its first input>``, each further input on its own
+    line under the first input's arrow; references as written (``h#/pointer``), files as ``name
+    (handle)`` or ``name (no receipt)``, store objects as ``store:bucket/key@version``; the oldest line
+    is where the data came from. Empty for any other receipt."""
     from auto_research.provenance.boxes import provenance
     from auto_research.toolkit_contract import is_toolkit_producer
 
@@ -845,25 +850,27 @@ def _provenance_view(store: Any, receipt: Any) -> str:
             return source.key
         if source.kind == "file":
             return f"{source.key} ({source.target or 'no receipt'})"
-        if source.kind == "call":
-            return f"{source.target} (its call)"
         return str(source.target)
 
-    lines = ["Full provenance, most recent first:"]
-    for step in provenance(store, receipt.handle):
+    steps = provenance(store, receipt.handle)
+    shown = {s.handle for s in steps if s.receipt is not None and s.receipt.kind == "result"}
+    lines = [PROVENANCE_HEAD]
+    for step in steps:
         if step.store_object is not None:
-            continue  # named on the ← side of the step that read it
+            continue  # named as an input of the step that read it
         if step.receipt is None:
-            lines.append(f"{step.handle}  (no receipt of this run holds it)")
+            lines.append(f"{step.handle}  ← (no receipt of this run holds it)")
             continue
-        ins = list(dict.fromkeys(taken(s) for s in step.sources))
-        outs = [r.handle for r in step.made] + [
+        calls = [s for s in step.sources if s.kind == "call"]
+        if calls and all(s.target in shown for s in calls):
+            continue  # a product or figure: produced on its call's line
+        outputs = [step.handle] + [r.handle for r in step.made] + [
             f"{w.store}:{w.bucket}/{w.key}@{w.version_id}" for w in step.receipt.writes if not w.delete_marker]
-        lines.append(f"{step.handle}  {_tool_name(step.receipt.produced_by)}  ← "
-                     + (", ".join(ins) if ins else "no recorded input")
-                     + (f"  → {', '.join(outs)}" if outs else ""))
+        inputs = list(dict.fromkeys(taken(s) for s in step.sources if s.kind != "call")) or ["no recorded input"]
+        head = f"{', '.join(outputs)}  ← {_tool_name(step.receipt.produced_by)} "
+        lines.append(f"{head}← {inputs[0]}")
+        lines += [" " * len(head) + f"← {item}" for item in inputs[1:]]
     return "\n\n" + "\n".join(lines)
-
 
 async def execute_wait_for_reply(
     run_control: Any,

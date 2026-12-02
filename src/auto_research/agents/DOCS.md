@@ -253,15 +253,17 @@ receipts it names, and the address that answers its sender (`InboxEntry.render`)
 opens any receipt of the run (view is global, user ruling 2026-10-27), a paper as its PDF; a toolkit
 result (user rulings 2026-12-01/02) reads `<handle>  <tool>`, then "Arguments:" as a reader takes them
 (`_arguments_view`, from `provenance.refs.call_arguments`: a reference as written, `h#/pointer`, a
-typed parameter with its reason, a store record as `store:bucket/key@version`, a path as its file name,
-the call's output folder said so, each `Receipt.defaulted` one marked "the manifest's default"; "none", "not
+typed parameter with its reason, a store record as `store:bucket/key@version`, an absolute path (or a
+file the call read, named relative) as its file name, the call's output folder said so, each `Receipt.defaulted` one marked "the manifest's default"; "none", "not
 recorded" and "no longer read back" told apart; a written ⟦ ⟧ printed as a bracket), then "Result:"
-and the text as before, then "Full provenance, most recent first" (`_provenance_view` over
-`provenance.boxes.provenance`: one line per receipt the result rests on, `<handle>  <tool>  ← <what
-its call took>  → <what it made>`, references as written, files as `name (handle)` or `name (no
-receipt)`, store objects as `store:bucket/key@version`, several inputs comma-separated; the oldest line
-is where the data came from); a paged view shows the arguments and the provenance on its first window
-only. The human's text is a nudge (never a
+and the text as before, then `PROVENANCE_HEAD`, "Full provenance, newest first (outputs ← tool ←
+inputs):" (`_provenance_view` over `provenance.boxes.provenance`, read as a lineage: one line per call
+the result rests on, `<what it produced: its result, then its figures and products>  ← <tool> ← <its
+first input>`, each further input on its own line under the first input's arrow; references as
+written, files as `name (handle)` or `name (no receipt)`, store objects as `store:bucket/key@version`;
+a product or figure a later call read is named on its own call's line; newest first by the store's
+minting order, the oldest line the origin); a paged view shows the arguments and the provenance on its
+first window only. The human's text is a nudge (never a
 receipt); the files the human sends are the sender's receipts (`hitl.attachments`). The channel's
 hook (`guard.channel.ChannelGuard`, by tool name) also holds `turn_end` while a seat this one resumed is still in its turn, and in a resumed turn
 declares exactly the finished turn's tool set, refuses the tools that would re-file
@@ -1117,3 +1119,6 @@ Rulings in force (detail in the body where it states current behaviour):
   "Full provenance, most recent first" (`_arguments_view`, `_provenance_view`; `_call_view` and `_linked`
   retired); `compaction.opened_receipt` (a `view_receipt` index line names what it opened), `keep_shown` and
   `SHOWN_FOLDER` (the texts a unit was shown, as files under its report copies' `shown/`).
+- 2026-12-02 — Row C1 (user rulings 2026-12-02): the provenance reads as a lineage, left arrows only
+  (`PROVENANCE_HEAD`); arguments show a reference as written. Review C1-2: `opened_receipt` names nothing
+  for a failed view.

@@ -1899,3 +1899,5 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-02 — `Unit._history_seed` holds a `ContextTooLarge` from the turn-boundary record (user ruling
   2026-12-02) and `_react` raises it inside the turn it opens, after `unit.turn.start`: the turn ends at once
   as the unit's recorded failure (`unit.turn.end`, outcome `fault`), no model call, its caller told.
+- 2026-12-02 — Review C1-2: `_react` clears a held seed overflow on every turn and raises it only for a
+  fresh turn (a resumed one never seeded).

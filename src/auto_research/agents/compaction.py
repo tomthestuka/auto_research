@@ -761,7 +761,7 @@ def opened_receipt(part: Any, call: Any) -> str | None:
     from auto_research.agents.react import VIEW_RECEIPT_TOOL
     from auto_research.schemas.artifacts import HANDLE_PATTERN
 
-    if getattr(part, "name", None) != VIEW_RECEIPT_TOOL or call is None:
+    if getattr(part, "name", None) != VIEW_RECEIPT_TOOL or call is None or getattr(part, "is_error", False):
         return None
     handle = str(dict(getattr(call, "arguments", None) or {}).get("handle") or "").strip()
     return handle if re.fullmatch(HANDLE_PATTERN, handle) else None

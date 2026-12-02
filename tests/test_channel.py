@@ -418,8 +418,9 @@ def test_a_viewed_result_shows_its_call_and_its_full_provenance(tmp_path):
     """User rulings 2026-11-03, 2026-12-01/02: a toolkit result shows its call's arguments as a
     reader takes them (a reference as written, a typed parameter with its reason, a path as its file
     name, a default marked), then the result, then its full provenance, most recent first: one line
-    per earlier receipt it rests on, what its call took (←) and made (→), down to the store object
-    its data came from. Any other receipt is its text."""
+    per call it rests on, read as a lineage (what it produced ← its tool ← each input, a product read
+    later named on its call's line), down to the store object its data came from. Any other receipt
+    is its text."""
     from auto_research.provenance.calls import canonical_args
     from auto_research.schemas.artifacts import InputFile, StoreObject
 
@@ -453,15 +454,52 @@ def test_a_viewed_result_shows_its_call_and_its_full_provenance(tmp_path):
         "Arguments:",
         f"- slope: {fitted.handle}#/slope",
         "Result:", "plotted", "",
-        "Full provenance, most recent first:",
-        f"{plotted.handle}  plot  ← {fitted.handle}#/slope  → {made.handle}",
-        f"{fitted.handle}  fit  ← {loaded.handle}#/rows, t.csv ({table.handle}), notes.txt (no receipt)",
-        f"{table.handle}  load  ← {loaded.handle} (its call)",
-        f"{loaded.handle}  load  ← db:b/k/e.fits@v1  → {table.handle}"]
+        "Full provenance, newest first (outputs ← tool ← inputs):",
+        f"{plotted.handle}, {made.handle}  ← plot ← {fitted.handle}#/slope",
+        f"{fitted.handle}  ← fit ← {loaded.handle}#/rows",
+        " " * len(f"{fitted.handle}  ← fit ") + f"← t.csv ({table.handle})",
+        " " * len(f"{fitted.handle}  ← fit ") + "← notes.txt (no receipt)",
+        f"{loaded.handle}, {table.handle}  ← load ← db:b/k/e.fits@v1"]
     text = view(fitted.handle)
     assert "- band: [2, 8] (reason: the request)" in text and "- iterations: 100 (the manifest's default)" in text
     assert "- table: t.csv" in text and str(tmp_path) not in text and '"$ref"' not in text
     assert view(shell.handle) == f"{shell.handle} (mcp.builtin.bash_exec):\nls"
+
+
+def test_a_provenance_names_an_argument_passed_on_and_orders_by_the_store(tmp_path, monkeypatch):
+    """A value passed on by ``$args`` from a call that was given it typed is still named as written
+    (review C1-2, finding 2); lines follow the store's minting order, never the clock (finding 3)."""
+    from datetime import datetime, timezone
+
+    import auto_research.provenance.store as store_module
+    from auto_research.provenance.calls import canonical_args
+
+    store = ReceiptStore(tmp_path / "receipts")
+    tool = "research_toolkit.tk.fit"
+
+    def mint(args, data):
+        receipt = store.mint(source="w", kind="result", produced_by=tool, data=data, args=args)
+        store.put_blob(canonical_args(args))
+        return receipt
+
+    first = mint({"cl": {"value": 0.9, "reason": "the brief"}}, "one")
+
+    class _SteppedBack(datetime):  # the host's clock stepped back (WSL under load)
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2020, 1, 1, tzinfo=timezone.utc)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(store_module, "datetime", _SteppedBack)
+        second = mint({"cl": {"$ref": f"{first.handle}#/$args/cl"}, "x": {"$ref": f"{first.handle}#/x"}}, "two")
+    third = mint({"y": {"$ref": f"{second.handle}#/y"}}, "three")
+    assert second.created_at < first.created_at < third.created_at
+    text = _run(execute_view_receipt(store, {"handle": third.handle})).text
+    lines = text.split("Full provenance, newest first (outputs ← tool ← inputs):\n", 1)[1].split("\n")
+    assert lines == [f"{third.handle}  ← fit ← {second.handle}#/y",
+                     f"{second.handle}  ← fit ← {first.handle}#/$args/cl",
+                     " " * len(f"{second.handle}  ← fit ") + f"← {first.handle}#/x",
+                     f"{first.handle}  ← fit ← no recorded input"]
 
 
 def test_a_viewed_result_with_no_arguments_and_written_brackets(tmp_path):

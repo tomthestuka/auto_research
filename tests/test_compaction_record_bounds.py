@@ -268,11 +268,27 @@ def test_a_view_receipt_line_names_the_receipt_it_opened(monkeypatch):
                                            ToolResultPart(tool_call_id="b", name="view_receipt", content="no")])]
     entries = [x for x in _calls_block(_compact(host, messages, use_fork=False).text) if x.startswith("- ")]
     assert entries[-2:] == ["- [~r?] view_receipt → w:r1", "- [~r?] view_receipt → no receipt"]
+    # The fork's needed mark goes on the call that made the receipt, not on each view of it.
+    forked = dataclasses.replace(host, fork=_Fork({**SECTIONS, "needed": ["w:r1"]}))
+    entries = [x for x in _calls_block(_compact(forked, messages).text) if x.startswith("- ")]
+    assert entries[0].endswith(context.NEEDED_MARK) and entries[1] == "- [~r?] view_receipt → w:r1"
+    # A view that failed opened nothing.
+    failed = list(messages)
+    failed[-1] = ToolResultMessage(results=[
+        ToolResultPart(tool_call_id="v", name="view_receipt", content="no such", is_error=True),
+        ToolResultPart(tool_call_id="b", name="view_receipt", content="no")])
+    entries = [x for x in _calls_block(_compact(host, failed, use_fork=False).text) if x.startswith("- ")]
+    assert entries[-2] == "- [~r?] view_receipt → no receipt"
 
 
-REPORT = ("[Report from child_a] # summary\nThe slope is {{w:r1#/slope}}.\n# status\nsucceeded\n\n"
-          "The receipts this report cites are now in your citable scope: cite them as it does, and "
-          "open each with view_receipt: w:r1\n\n(message(to=\"child_a\") resumes it to answer a question.)")
+REPORT = ("[Report from child_a] child_a (analyst) filed its report on your brief (brief/1; receipt "
+          "input:r2, version 0a1b), status succeeded:\n{\"summary\": \"The slope is {{w:r1#/slope}}; the "
+          "fit was not failed.\"}\n\nThe receipts this report cites are now in your citable scope: cite "
+          "them as it does, and open each with view_receipt: w:r1\n\n(message(to=\"child_a\") resumes it "
+          "to answer a question.)")
+#: As ``units.spawn`` delivers a child that filed nothing.
+NO_REPORT = ("[Report from child_b] child_b (analyst) ended without a report on your brief (brief/1). The "
+             "runtime's record of it:\n{\"error_type\": \"ReactBudgetExhausted\"}")
 
 
 def test_a_text_shown_is_one_line_and_its_words_stay_readable(tmp_path, monkeypatch):
@@ -289,14 +305,17 @@ def test_a_text_shown_is_one_line_and_its_words_stay_readable(tmp_path, monkeypa
     old = (f"{context.COMPACTION_HEAD} (compaction 1; forced).]\n\n{context.H_OTHER}\n"
            "- [Brief from lead] fit the soft state\n    with the second model\n\n" + context.RESUME_LINE)
     messages = [*_seed(), ModelMessage(role="user", content=old), *_calls(1),
-                ModelMessage(role="user", content=REPORT), *_calls(1)]
+                ModelMessage(role="user", content=REPORT), ModelMessage(role="user", content=NO_REPORT),
+                *_calls(1)]
     events: list[dict] = []
     text = _compact(host, messages, use_fork=False, trace=events.append).text
     assert context.H_OTHER not in text and REPORT not in text and "second model" not in text
     lines = context.parse_compaction(text)[context.H_SHOWN][None].split("\n")
     assert [re.sub(r"its words: \S+", "its words: <file>", x) for x in lines] == [
         "- [~r?] brief from lead: names no receipt; its words: <file>",
-        "- [~r?] report from child_a: status succeeded; cites w:r1; its words: <file>"]
+        "- [~r?] report from child_a: status succeeded; cites input:r2, w:r1; its words: <file>",
+        "- [~r?] report from child_b: status failed (ended without a report); names no receipt; "
+        "its words: <file>"]
     kept = lines[1].rsplit("its words: ", 1)[1]
     assert open(kept).read().rstrip("\n") == REPORT and "/shown/" in kept
     assert open(lines[0].rsplit("its words: ", 1)[1]).read().startswith("[Brief from lead] fit the soft")
@@ -310,8 +329,11 @@ def test_a_closed_link_is_one_line_and_one_digest_per_paper(monkeypatch):
               "gate": {"passed": True}, "review": {"approved": True}, "summary": "a long summary"},
              {"link": 2, "round": "r1", "tool": "bad_tool", "status": "abandoned",
               "reason": "The CI pipeline failed three times on the same test. Nothing merged.",
-              "gate": {"passed": False, "failing_checks": ["x"]}, "review": {"approved": False}}]
+              "gate": {"passed": False, "failing_checks": ["x"]}, "review": {"approved": False}},
+             {"link": 3, "round": "r1", "tool": "stopped_tool", "status": "stopped"}]
+    # A link a stop ended, carried as a line, then reopened at the resume and committed: one line, the newest.
     old = (f"{context.COMPACTION_HEAD} (compaction 1; forced).]\n\n{context.H_LINKS}\n"
+           "- [L1 coding of fit_tool ended uncommitted (stopped): no reason recorded]\n"
            "---- L7 · r0 · old_tool (brief spec7) · ended uncommitted ----\n- [r0 L7] opened\n"
            "- why it ended: the coder stopped. It said more.\n- CI pipeline, last run: failed\n\n"
            f"{context.H_DIGESTS}\n- lib:p1: the old digest\n- lib:p2: kept as it was\n- lib:p3: kept too\n\n"
@@ -324,8 +346,9 @@ def test_a_closed_link_is_one_line_and_one_digest_per_paper(monkeypatch):
     assert blocks[context.H_LINKS][None].split("\n") == [
         "- [L7 coding of old_tool ended uncommitted: the coder stopped; CI failed]",
         "- [L1 coding of fit_tool finished: committed 4f2a9c1abc; CI passed; co-lead approved]",
-        "- [L2 coding of bad_tool ended uncommitted: The CI pipeline failed three times on the same test; "
-        "CI failed; co-lead requested changes]"]
+        "- [L2 coding of bad_tool ended uncommitted (abandoned): The CI pipeline failed three times on the same test; "
+        "CI failed; co-lead requested changes]",
+        "- [L3 coding of stopped_tool ended uncommitted (stopped): no reason recorded]"]
     assert "a long summary" not in text
     assert blocks[context.H_DIGESTS][None].split("\n") == [
         "- lib:p2: kept as it was", "- lib:p3: kept too", "- lib:p1: the new digest"]

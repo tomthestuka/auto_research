@@ -336,8 +336,10 @@ report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc
   StoreObject | None` (its store object); `boxes.provenance(lookup, handle) -> list[Step]` (every receipt
   the result rests on, most recent first, then the store objects reached; `Step(handle, receipt,
   store_object, sources, made)`, `Source(kind, key, target)` with kind `ref`, `args`, `file`, `object`,
-  `call` or `parent`, `key` a reference as written or a file's name; `object_key(store_object)`,
-  `store:bucket/key@version`), read by `view_receipt`.
+  `call` or `parent`, `key` a reference as written or a file's name, an `$args` reference whose
+  value was typed kept with no target; `object_key(store_object)`, `store:bucket/key@version`; steps
+  newest first by the store's minting order, never the clock; one call-id index per walk), read by
+  `view_receipt`.
   `boxes.STDOUT`, `boxes.PRODUCTS`, `boxes.LOG`.
 - `RunView(store)` — a `ScopedLookup` that sees every receipt of the run (viewing, never citing).
 - `ReceiptStore.for_run(run_dir) -> ReceiptStore` — the one store per run in this process; every

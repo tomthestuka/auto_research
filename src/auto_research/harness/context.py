@@ -2003,7 +2003,10 @@ def _items(text: str | None) -> list[str]:
 
 #: How a text the runtime delivered opens (``run_control.InboxEntry.render``).
 _SHOWN_HEAD = re.compile(r"^\[(Report|Brief|Answer) from ([^\]]+?)(?: to your job (\S+))?\]")
-_STATUS = re.compile(r"(?i)\bstatus\b[\s:#]*(succeeded|failed)\b")
+#: The runtime's words delivering a filed report or answer (``units.spawn``), and those delivering
+#: none: what a shown text's line says of its outcome.
+_FILED = re.compile(r"filed its (?:report|answer) [^\n]*?, status (\w+):")
+_UNFILED = ("ended without a report", "ended without an answer", "out of turns")
 
 
 def _shown_line(host: ContextHost, entry: _Entry) -> str:
@@ -2013,9 +2016,11 @@ def _shown_line(host: ContextHost, entry: _Entry) -> str:
     head = _SHOWN_HEAD.match(text)
     what = (f"{head.group(1).lower()} from {head.group(2)}"
             + (f" (job {head.group(3)})" if head.group(3) else "")) if head else "a text"
-    status = _STATUS.search(text)
+    filed = _FILED.search(text) if head and head.group(1) != "Brief" else None
+    unfiled = next((words for words in _UNFILED if words in text), None) if head and not filed else None
     handles = list(dict.fromkeys(_HANDLE_IN_TEXT.findall(text)))
-    facts = [f"status {status.group(1).lower()}"] if status else []
+    facts = ([f"status {filed.group(1).lower()}"] if filed
+             else [f"status failed ({unfiled})"] if unfiled else [])
     facts.append(f"cites {', '.join(handles)}" if handles else "names no receipt")
     name = (f"{head.group(1).lower()}_{re.sub(r'[^A-Za-z0-9_.-]', '_', head.group(2))}" if head
             else "text") + "_" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:10] + ".txt"
@@ -2031,7 +2036,9 @@ def _link_line(link: Mapping[str, Any]) -> str:
     if link.get("status") == "committed":
         words = [f"finished: committed {str(link.get('commit_sha') or '')[:10]}"]
     else:
-        words = [f"ended uncommitted: {_few_words(str(link.get('reason') or 'no mergeable tool'))}"]
+        status = str(link.get("status") or "")
+        why = _few_words(str(link["reason"])) if link.get("reason") else "no reason recorded"
+        words = [f"ended uncommitted{f' ({status})' if status not in ('', 'uncommitted') else ''}: {why}"]
     gate, review = link.get("gate") or {}, link.get("review") or {}
     if gate:
         words.append("CI " + ("passed" if gate.get("passed") else "failed"))
@@ -2051,7 +2058,7 @@ def _carried_link_line(heading: str, body: str) -> str:
         words = [f"finished: {outcome}"]
     else:
         why = next((line.split(":", 1)[1] for line in body.split("\n")
-                    if line.startswith("- why it ended:")), "no mergeable tool")
+                    if line.startswith("- why it ended:")), "no reason recorded")
         words = [f"ended uncommitted: {_few_words(why)}"]
     for line in body.split("\n"):
         if line.startswith("- CI pipeline, last run: "):
@@ -2173,7 +2180,13 @@ def _render(
             link_blocks.insert(0, (heading, body))
         else:
             closed.insert(0, _carried_link_line(heading, body))
-    link_blocks.insert(0, (None, _join(carried_closed, *_new_lines(carried_closed, closed))))
+    by_link: dict[str, str] = {}
+    for line in [*(carried_closed or "").split("\n"), *closed]:
+        if line.strip():
+            key = re.match(r"- \[L\S+ coding of \S+", line)
+            by_link.pop(key.group(0) if key else line, None)
+            by_link[key.group(0) if key else line] = line
+    link_blocks.insert(0, (None, "\n".join(by_link.values())))
     chain = host.chain()
     if chain:
         link_blocks.append((S_CHAIN, chain))
@@ -2203,8 +2216,8 @@ def _render(
     lines, marked = [], set()
     for line in calls_text.split("\n"):
         m = _INDEX_LINE.match(line)
-        if m and m.group(3) in needed:
-            marked.add(m.group(3))
+        if m and m.group(3) in needed and m.group(3) not in marked:
+            marked.add(m.group(3))  # the first line naming it: the call that made it
             if NEEDED_MARK not in line:
                 line += f" · {NEEDED_MARK}"
         lines.append(line)
@@ -2238,7 +2251,7 @@ def _render(
             + " is replaced by this record: your first task and the human's rulings, word for word; "
             "the milestones; your conversation with the human and the team (your latest texts with "
             "the team word for word, each earlier one a line); the other texts you were shown, one "
-            "line each, each one's words in a file read_file opens; your coding links; where the "
+            "line each, each one's words kept in a file; your coding links; where the "
             "work stands and how you got here, in your own words"
             + ("" if forked else " (this time carried, as the runtime wrote the record alone)")
             + "; an index of your calls, each naming the receipt that holds its result (view_receipt "
