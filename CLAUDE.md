@@ -1143,19 +1143,30 @@ User rulings 2026-11-19/20; built step 1 (B5b/B5c, `harness/context.py`; record 
   fork of that link's conversation; the holder's chain re-anchors); a cold-cache one waits.
 - **The record:** head line; **Pinned** (first task, every human ruling word for word, labelled direction, never
   receipts); **Milestones**; **the conversation**, one time-ordered thread of every text with the human and the team,
-  word for word (`[r3 @14:05] sender → recipient: "…"`); **coding links**, where everything with the pipeline folds:
-  a closed link as code facts (outcome, commit, CI and co-lead results) plus the holder's own fork's summary ("a scientist
-  no longer has to care about the code implementation, after it proved itself to work"), an open link as its own fork;
-  **where the work stands** and **how you got here** (forward "because …, therefore …", citing tags); **the calls**, one
-  stub each, receipts the fork needs marked "reopen with view_receipt"; **paper digests**; the **resume line**. Tags
+  the last `compaction_recent_team_messages` (20) team texts word for word, older ones one line each (the human's
+  words always whole); **texts shown** (a child's report, a brief, an answer) one line each (sender, status, the
+  receipts it cites), their words in files under `reports/shown/`; **coding links**: a closed link one line of code
+  facts naming its round (outcome, commit, CI, co-lead; no summary fork, ruling 2026-12-02: "a scientist no longer
+  has to care about the code implementation, after it proved itself to work"), an open link as its own fork;
+  **where the work stands** and **how you got here** (forward "because …, therefore …", citing tags); **the calls**, an
+  index of one line per call (`[tag] tool → receipt`; a `view_receipt` call names the receipt it opened; those the
+  fork needs marked "reopen with view_receipt"), the last `compaction_index_entries` (200) kept, older ones folded into
+  a count line except those needed or cited; texts shown and closed links fold past `compaction_texts_lines` (50) the
+  same way; **paper digests**, one per paper; the **resume line**. **The record's cap** (rulings 2026-12-01/02):
+  `compaction_record_cap_tokens` (40k), measured at the unit's own characters per token; over it, the fork is asked
+  once for shorter sections, then the index folds further, then the turn ends as a recorded failure ("context
+  exhausted"; at a turn boundary, inside the turn that opens), its parent told; no brake on forced compactions.
+  **`view_receipt`** of a toolkit result shows its arguments (`$ref`s as written, defaults marked), its result and its
+  **full provenance**, newest first, `outputs ← tool ← inputs` (the lineage walk, `view_receipt_provenance_lines`
+  30 newest, then the frontier to continue from, then the origins), so a folded call can always be rediscovered. Tags
   `r{seat turn}` (an older ledger's `r{pass}.{round}` read as recorded), `t` call, `L` link, local time, never relative; human words
   sit in Pinned and in the thread (both accepted with the layout, 2026-11-19).
 - **Report copies** replace a draft block and a `read_report` tool: after each accepted report write and `turn_end` the
   guard writes a text copy of every report of the turn into the unit's folder for `read_file` (navigation; relaxes the
   2026-09-25 out-of-reach rule for text copies only; the JSONL record stays beside the ledger).
 - **Accounting is a seam in the compactor** (each block's class, size, fate, destination at decision time; totals on
-  each `…compaction` event, the next call's cache tokens on `…compaction_cache`). `analyst.tool.compactor_failed` keeps
-  its name for old ledgers; it records a failure of a holder's link-record fork.
+  each `…compaction` event, the next call's cache tokens on `…compaction_cache`). `analyst.tool.compactor_failed` appears
+  only in old ledgers (no fork summarises a closed link since 2026-12-02).
 - **Open (unruled):** the cold floor (20,000) and cache lifetime (300 s, every vendor); per-class caps (none needed).
 
 ## 10. Tech stack & conventions
@@ -1490,6 +1501,10 @@ a brief field added later is weighed against this budget first, and no `minItems
 Anthropic's undocumented grammar-size limit, Google's unpublished complexity budget and OpenAI's per-schema limits (two
 orders of magnitude under) are unchecked; SDK runtimes send no strict flag over MCP.
 
+**Compaction record (row C1, 2026-12-02):** `view_receipt`'s provenance lists the origins unbounded (200 inputs →
+403 lines; to cap at 30 then a count); the context size still comes from the summed usage until row C2 reads the
+stream's first event (Anthropic tool search doubles it); a record from an old-format ledger (Phase 2 "earlier
+summaries") can exceed the cap at a turn boundary and fail that turn.
 **Providers:** Gemini is out of the live grid since 2026-12-01 (`tests/test_provider_matrix.py` `DROPPED_FROM_LIVE_GRID`;
 the adapter is stale and left as is; bringing it back: `tmp_research_gemini.md`). Streaming (row M1): Google's adapter
 does not stream; a Responses attempt that fails mid-stream books nothing (usage comes only on its terminal event); a
@@ -1783,3 +1798,15 @@ one clause per ruling; detail in git history.
   every role's `tools_sha256` moved (a resumed SDK session restarts from the ledger).
 - 2026-12-02 — Ruling (user): a stateless review is written to `logs/dev/reviews/<row>.md`, never a root `tmp_*`
   file (§3 Coding subagents).
+- 2026-12-01 → 12-02 — **Live-cell failures fixed** (rows C1, M1, T1, T2; the ported cells' run, $64.5 over a $60 cap).
+  Rulings (user): the compaction record bounded: every call a terse index line, texts shown and closed coding links one
+  line each, team texts recent 20, one digest per paper, a 40k cap with a shorter fork, further folding, then a
+  recorded failure, no brake; `view_receipt` shows arguments and the lineage provenance (left arrows); the context size
+  is the vendor's reading in its adapter, Anthropic's from the stream's first event (C2, next); every provider streams
+  (silence 120 s, backstop 900 s retried once), `max_tokens` an adapter constant, no optional output caps, the SDKs'
+  retries off, `retry-after` honoured, a failed attempt booked, replayed OpenAI items as `to_dict`, `litellm` loads no
+  `.env`; small tuning numbers are settings; test doubles one closed list checked against production, contract tests,
+  one writer per name, process state through `monkeypatch`, live cells fake only the coder's SDK client, the vendor cell
+  reacts (no `"null"` patch), Gemini out of the live grid; a parent's subtree `stop` ruled for later. Main's calls
+  (told): the doubles rule scoped to shared and live doubles; a `tool_author_submit_cap: 0` chain cell; one real
+  authoring cycle kept; the null `call_id` strip kept until a live replay.
