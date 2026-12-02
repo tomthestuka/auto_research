@@ -194,7 +194,7 @@ class AnthropicProvider:
     """Thin adapter around Anthropic messages.
 
     A ``schema`` request uses Anthropic's **native structured output** via
-    ``messages.stream(output_format=schema)``: the SDK transforms the Pydantic
+    ``output_config.format`` (``output_format``): the SDK transforms the Pydantic
     model into a strict ``json_schema`` output format (dropping unsupported
     keywords, inlining ``$defs``, forcing ``additionalProperties:false``) and
     constrains the model to emit conforming JSON, then validates it into an
@@ -337,10 +337,10 @@ class AnthropicProvider:
         # ONE request, built from whatever the caller gave us. `schema` and `tools` are
         # independent: declaring both lets a terminal compose keep its tool declarations while
         # `tool_choice={"type": "none"}` forbids calling them, so the trajectory's `tool_use`
-        # blocks always resolve against declared tools. `output_format` is the stream's own parse
-        # (`messages.stream(output_format=…)`, as `messages.parse` was); the request and the
-        # extraction are the same either way. Live-verified 2026-08-06: `parse` accepts `tools` +
-        # `tool_choice` + `thinking` in one call.
+        # blocks always resolve against declared tools. The schema rides as the stream's
+        # `output_config.format` and is parsed after the stream (`_parsed`, as `messages.parse`
+        # did); the request and the extraction are the same either way. Live-verified 2026-08-06:
+        # `parse` accepts `tools` + `tool_choice` + `thinking` in one call.
         request: dict[str, Any] = {
             "model": config.model,
             "max_tokens": MAX_TOKENS,
@@ -390,10 +390,15 @@ class AnthropicProvider:
         async with AsyncAnthropic(api_key=active_key(ANTHROPIC), timeout=silence_s,
                                   max_retries=0) as client:
             # beta.messages accepts betas + context_management; its stream accumulates the same
-            # content/usage shape, and ParsedBetaMessage.parsed_output mirrors the non-beta parse,
-            # so the extraction below is identical on either namespace.
+            # content/usage shape, so the extraction below is identical on either namespace.
             messages_api = client.beta.messages if ctx_extra else client.messages
-            parse = {"output_format": schema} if schema is not None else {}
+            # The schema rides as `output_config.format`, the SDK's own transform of it (what its
+            # `output_format=` sends); the answer is parsed after `message_stop` (`_parsed`), so
+            # an answer that fails to parse is billed its whole usage, which only the final
+            # `message_delta` carries (the SDK's stream parse raises at the text block's end).
+            parse = ({"output_config": {**dict(request.get("output_config") or {}),
+                                        "format": dict(output_format(schema))}}
+                     if schema is not None else {})
 
             async def send() -> Any:
                 seen: dict[str, Any] = {}
@@ -423,8 +428,12 @@ class AnthropicProvider:
                 _strip_thinking(provider_messages, dropped_from)
                 response = await send()
         if schema is not None:
-            parsed_obj = response.parsed_output
-            parsed = parsed_obj.model_dump(mode="json") if parsed_obj is not None else None
+            try:
+                parsed = _parsed(response, schema)
+            except Exception as exc:
+                # A whole answer that does not parse: billed what it used, as a failed attempt.
+                bill_partial(exc, _anthropic_usage(getattr(response, "usage", None)))
+                raise
         else:
             parsed = None
 
@@ -465,8 +474,7 @@ class AnthropicProvider:
 async def _stream(messages_api: Any, request: dict[str, Any], seen: dict[str, Any]) -> Any:
     """Send ``request`` as a stream and return the message the SDK accumulated from its events.
 
-    The SDK's own helper (``messages.stream``; with ``output_format`` it parses the answer as
-    ``messages.parse`` does) builds the final ``Message``, "identical to what
+    The SDK's own helper (``messages.stream``) builds the final ``Message``, "identical to what
     `client.messages.create()` returns" (platform.claude.com/docs/en/build-with-claude/streaming).
     Three things are ours:
 
@@ -535,13 +543,35 @@ def tool_entry(tool: Mapping[str, Any]) -> dict[str, Any]:
     return entry
 
 
-def output_schema(schema: type[BaseModel]) -> dict[str, Any]:
-    """The JSON output schema :meth:`AnthropicProvider.call` sends for ``schema``: the SDK's
-    ``messages.stream(output_format=schema)`` sends ``to_json_output_format(schema)``'s schema (its
-    own transform of the Pydantic schema; ``anthropic.lib._parse._transform``)."""
+def output_format(schema: type[BaseModel]) -> dict[str, Any]:
+    """The ``output_config.format`` :meth:`AnthropicProvider.call` sends for ``schema``: the SDK's
+    own transform (``anthropic.lib._parse._transform.to_json_output_format``, what
+    ``messages.stream(output_format=schema)`` would send)."""
     from anthropic.lib._parse._transform import to_json_output_format
 
-    return dict(to_json_output_format(schema)["schema"])
+    return dict(to_json_output_format(schema))
+
+
+def _parsed(message: Any, schema: type[BaseModel]) -> dict[str, Any] | None:
+    """The structured answer, parsed as the SDK's own parse does (``parse_text`` over every text
+    block, the first that yields a value): a text block that is not the schema raises."""
+    from pydantic import TypeAdapter
+
+    adapter = TypeAdapter(schema)
+    found: Any = None
+    for block in getattr(message, "content", None) or ():
+        if getattr(block, "type", None) == "text":
+            value = adapter.validate_json(block.text)
+            if found is None and value:
+                found = value
+    return found.model_dump(mode="json") if found is not None else None
+
+
+def output_schema(schema: type[BaseModel]) -> dict[str, Any]:
+    """The JSON output schema :meth:`AnthropicProvider.call` sends for ``schema``: the SDK's
+    ``output_format(schema)`` sends ``to_json_output_format(schema)``'s schema (the SDK's own
+    transform of the Pydantic schema; ``anthropic.lib._parse._transform``)."""
+    return dict(output_format(schema)["schema"])
 
 
 def request_schemas(tools: Sequence[Mapping[str, Any]] | None,

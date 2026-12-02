@@ -851,7 +851,7 @@ async def _stream_response(client: Any, request: dict[str, Any], seen: dict[str,
                 etype = getattr(event, "type", None)
                 usage = getattr(getattr(event, "response", None), "usage", None)
                 if usage is not None:
-                    seen["usage"] = usage  # the latest the stream reported (a failed attempt's bill)
+                    seen["usage"] = usage  # what a failed attempt is billed
                 if etype == "response.output_item.done":
                     done[int(getattr(event, "output_index", len(done)))] = event.item
                 elif etype in _TERMINAL_EVENTS:

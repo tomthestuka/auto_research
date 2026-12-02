@@ -106,7 +106,8 @@ def responses_response(output: list[dict[str, Any]], *, status: str = "completed
 def responses_events(response: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
     """``response`` as the dialect's event sequence."""
     seq = iter(range(100_000))
-    opened = {**response, "status": "in_progress", "output": []}
+    # Usage arrives on the terminal event only: `response.created` carries `usage: null`.
+    opened = {**response, "status": "in_progress", "output": [], "usage": None}
     events = [("response.created", {"type": "response.created", "sequence_number": next(seq),
                                     "response": opened})]
     for index, item in enumerate(response.get("output") or []):

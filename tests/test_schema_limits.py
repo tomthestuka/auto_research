@@ -204,10 +204,10 @@ SITES: dict[str, str] = {
     "agents/react.py::SandboxToolProvider.tool_entry::kw:schema":
         "no provider schema: a toolkit tool's argument schema for our input validator",
     "models/types.py::ModelHandle.call::kw:schema": "passes on its caller's schema (the sites above)",
-    "models/providers/anthropic.py::AnthropicProvider.call::key:output_format":
-        "passes on its caller's schema to the stream; counted as sent by output_schema",
-    "models/providers/anthropic.py::output_schema::call:to_json_output_format":
-        "the Anthropic wire form the limits count (schema_limits.WIRE)",
+    "models/providers/anthropic.py::AnthropicProvider.call::key:output_config":
+        "passes on its caller's schema as output_format(schema); counted as sent by output_schema",
+    "models/providers/anthropic.py::output_format::call:to_json_output_format":
+        "the Anthropic wire form the limits count (schema_limits.WIRE, through output_schema)",
     "models/providers/anthropic.py::tool_entry::subscript:strict":
         "passes on a tool's strict flag; counted as sent by tool_entry",
     "models/providers/_responses.py::ResponsesProvider.call::call:_strict_json_schema_format":

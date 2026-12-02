@@ -272,6 +272,8 @@ def test_a_stream_silent_past_the_limit_ends_with_a_transient_timeout(monkeypatc
             call()
         assert time.monotonic() - started < 2
         assert is_transient_provider_error(caught.value, vendor), repr(caught.value)
+        if vendor == "anthropic":  # `message_start` arrived: its usage rides the timeout
+            assert caught.value.billed_usage.input_tokens == 11
     finally:
         server.close()
 
@@ -446,19 +448,48 @@ def test_an_attempt_cut_by_the_backstop_books_what_its_stream_reported(monkeypat
     assert row["failed_attempt"] is True and row["input_tokens"] == 11
 
 
-def test_a_responses_stream_that_fails_books_the_usage_it_reported(monkeypatch):
-    """A Responses stream whose events carried usage before an error event: booked, marked."""
+def test_a_responses_stream_that_fails_before_its_terminal_event_books_nothing(monkeypatch):
+    """The dialect reports usage on its terminal event only (``response.created`` carries
+    ``usage: null``), so an attempt that fails before it has nothing to book (a residual)."""
     _no_retry(monkeypatch)
     error = {"type": "error", "sequence_number": 1, "code": "server_error", "message": "nope",
              "param": None}
-    started = {**_RESPONSE, "usage": {"input_tokens": 11, "output_tokens": 0, "total_tokens": 11,
-                                      "input_tokens_details": {"cached_tokens": 0},
-                                      "output_tokens_details": {"reasoning_tokens": 0}}}
-    patch_openai(monkeypatch, [*responses_events(started)[:1], ("error", error)])
+    patch_openai(monkeypatch, [*responses_events(_RESPONSE)[:1], ("error", error)])
     raised, rows = _metered(lambda: _handle(_OPENAI).call(_MESSAGES))
-    assert isinstance(raised, StreamErrorEvent)
+    assert isinstance(raised, StreamErrorEvent) and rows == []
+
+
+def test_a_structured_answer_that_does_not_parse_books_its_whole_usage(monkeypatch):
+    """The answer is parsed after ``message_stop``, so a reply that is not the schema is billed
+    the output the final ``message_delta`` reports, as a failed attempt; the parse error is the
+    one the SDK's parse raised."""
+    from pydantic import BaseModel, ValidationError
+
+    class _Verdict(BaseModel):
+        accepted: bool
+
+    _no_retry(monkeypatch)
+    patch_anthropic(monkeypatch, anthropic_message([{"type": "text", "text": "not json"}],
+                                                   stop_reason="max_tokens",
+                                                   usage={"output_tokens": 21000}))
+    raised, rows = _metered(lambda: _handle(_ANTHROPIC).call(_MESSAGES, schema=_Verdict))
+    assert isinstance(raised, ValidationError)
     (row,) = rows
-    assert row["failed_attempt"] is True and row["input_tokens"] == 11
+    assert row["failed_attempt"] is True and row["output_tokens"] == 21000
+
+
+def test_a_structured_answer_rides_as_the_sdks_own_output_format(monkeypatch):
+    from pydantic import BaseModel
+
+    from auto_research.models.providers.anthropic import output_format
+
+    class _Verdict(BaseModel):
+        accepted: bool
+
+    wire = patch_anthropic(monkeypatch, anthropic_message([{"type": "text",
+                                                            "text": '{"accepted": true}'}]))
+    assert _anthropic(schema=_Verdict).parsed == {"accepted": True}
+    assert wire.body["output_config"]["format"] == output_format(_Verdict)
 
 
 def test_a_request_refused_before_its_stream_books_nothing(monkeypatch):
@@ -481,6 +512,7 @@ def test_the_anthropic_client_leaves_every_retry_to_the_retry_policy(monkeypatch
     assert wire.inits[-1]["max_retries"] == 0
 
 
+@pytest.mark.slow
 def test_importing_litellm_loads_no_env_file(tmp_path):
     """litellm's import loads a `.env` unless its mode is PRODUCTION; production sets the mode
     before its first import (``observability.costs``), so only ``env.py`` loads our keys."""

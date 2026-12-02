@@ -120,7 +120,7 @@ providers by editing YAML alone
   response that still carries a `compaction` block is read as before (`usage.iterations` billed,
   `_context_edits` reports it) and recorded by the harness as an anomaly (`*.server_compaction`).
   The compaction fork uses the same structured-output paths as every schema call, with the seat's
-  tools declared and `tool_choice="none"`: Anthropic `messages.stream(output_format=schema)` + tools
+  tools declared and `tool_choice="none"`: Anthropic `output_config.format` (the SDK's transform) + tools
   + `{"type": "none"}` (thinking on); OpenAI and DeepSeek strict `text.format` + tools + `"none"`;
   Google `response_schema` + `FunctionCallingConfig(mode="NONE")`; Z.AI and Alibaba the synthetic
   emit tool under `"auto"` (`schema_via_tool`, their real tools refused by the instruction only; the
@@ -226,9 +226,9 @@ providers by editing YAML alone
   and hold no `/` or space (`RoleModelGroup`, `RoleModelConfig.name`).
 - **Native structured output and function calling.** `call(..., schema=Model)`
   requests provider-native **structured output** (OpenAI Responses `text.format`
-  json_schema, Google `response_schema`, Anthropic `messages.stream(output_format=)`, the SDK's own parse of the streamed answer);
+  json_schema, Google `response_schema`, Anthropic `output_config.format` = `anthropic.output_format(schema)`, the SDK's own transform, parsed after the stream by `anthropic._parsed` as the SDK's parse does);
   the parsed object is returned as a dict in `ModelResponse.parsed`.
-  **Send side — schema:** Anthropic uses the SDK-native parse (`messages.stream(output_format=)`), but OpenAI
+  **Send side — schema:** Anthropic uses the SDK's own schema transform (`to_json_output_format`), but OpenAI
   and Google hand-build their strict schema (`_strict_json_schema_format`,
   `_to_gemini_schema`) rather than using the SDK's own `parse` conversion, because
   that conversion keeps `format: path` and `default` values which OpenAI/Gemini strict
@@ -549,7 +549,7 @@ turns on one distinction:
 - `providers.anthropic.MAX_TOKENS = 21000` — the output cap every Anthropic request carries (the
   Messages API requires `max_tokens`); read by the adapter, the claude-agent-sdk runtime
   (`CLAUDE_CODE_MAX_OUTPUT_TOKENS`) and compaction's output reserve. `_stream(messages_api,
-  request)` sends one request through the SDK's `messages.stream` (with `output_format` its parse)
+  request, seen)` sends one request through the SDK's `messages.stream`
   and returns the accumulated message: no `message_stop` → `StreamInterrupted`; an `error` event →
   `StreamErrorEvent` with `_ERROR_STATUS[type]` (the errors page's type → status table);
   `usage.iterations` on `message_delta` kept on the final usage (the non-beta accumulator drops it).
@@ -763,3 +763,10 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   fallback; `providers.output_limit`; a member's `stream` / `max_tokens` / `max_output_tokens`
   refused at config load; tests fake only the vendor's HTTP transport (`tests/vendor_wire.py`).
 - 2026-12-02 — Row M1 round 2 (user rulings): backstop 900 s, retried at most once; a failed attempt's streamed usage booked as a `failed_attempt` `cost.call`; Anthropic `max_retries=0`; replayed Responses items serialised with `to_dict(mode="json")`, the top-level null strip dropped.
+- 2026-12-02 — Row M1 round 2 review: the Anthropic schema rides as `output_config.format`
+  (`anthropic.output_format`) and is parsed after `message_stop` (`anthropic._parsed`, the SDK's
+  parse rule), so an answer that does not parse is billed its whole usage as a failed attempt (the
+  SDK's stream parse raised before the final `message_delta`). Residuals: a Responses attempt that
+  fails mid-stream books nothing (usage arrives on the terminal event only); an Anthropic attempt
+  cut mid-stream books the output counted so far (often 1, the `message_start` count); a call
+  cancelled from outside books nothing; failed attempts count in `llm_calls`.
