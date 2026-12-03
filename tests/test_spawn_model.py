@@ -24,8 +24,7 @@ import yaml
 #: (zai glm-5.3: images false in config/model_capabilities.yaml), one on an SDK runtime, and the
 #: pipeline's coder (anthropic) and co-lead (google).
 _ROLES = {
-    "reviewer": [{"name": "rev_claude", "provider": "anthropic", "model": "fake",
-                  "priceMTk": {"input": 3.0, "output": 15.0}}],
+    "reviewer": [{"name": "rev_claude", "provider": "anthropic", "model": "claude-sonnet-5"}],
     "analyst": [{"name": "worker_gpt", "provider": "openai", "model": "fake"},
                 {"name": "worker_sdk", "provider": "anthropic", "model": "fake", "harness": "claude-agent-sdk"},
                 {"name": "lead_gpt", "provider": "openai", "model": "fake"}],
@@ -104,10 +103,10 @@ def test_the_spawn_tool_lists_each_choice_with_its_vendor_price_and_images(tmp_p
     assert text.startswith("The model the child runs on; leave it out for its definition's own "
                            "(analyst: analyst/worker_gpt; librarian_io: librarian_io/lib_glm). "
                            "The choices:\n")
-    assert ("- reviewer/rev_claude: anthropic fake on auto_research, $3 / $15 per million input / output tokens, takes images"
-            in text.splitlines())
-    # The price is the meter's (litellm first, config priceMTk fallback); a member neither prices is shown
-    # as unknown, never as free; the image support is the capability table's.
+    assert ("- reviewer/rev_claude: anthropic claude-sonnet-5 on auto_research, $2 / $10 per million input / "
+            "output tokens, takes images" in text.splitlines())
+    # The price is litellm's (claude-sonnet-5: 2 / 10 per million); a member litellm cannot price is
+    # shown as unknown, never as free; the image support is the capability table's.
     assert "- analyst/lead_gpt: openai fake on auto_research, price unknown, takes images" in text.splitlines()
     assert any(line.startswith("- librarian_io/lib_glm: zai glm-5.3 on auto_research, ") and line.endswith(", text only, no images")
                for line in text.splitlines())

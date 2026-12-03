@@ -264,6 +264,17 @@ def model_call_timeouts() -> ModelCallTimeouts:
         attempt_s=_read("model_attempt_timeout_s", _TIMEOUT_DEFAULTS.attempt_s),
     )
 
+def runtime_context_usage_timeout_s() -> float:
+    """How long the driver waits for an SDK runtime's own context figure (Claude Code's
+    ``get_context_usage``) before it reads the request's own size: ``runtime_context_usage_timeout_s``
+    in config/orchestration.yaml (default 10; a missing or malformed value takes the default)."""
+    try:
+        value = float(_orch_config().get("runtime_context_usage_timeout_s", 10))
+    except (TypeError, ValueError):
+        return 10.0
+    return value if value > 0 else 10.0
+
+
 class ContextEditingConfig(NamedTuple):
     """Anthropic provider-native context-editing settings (``context_mgmt_*`` keys).
 

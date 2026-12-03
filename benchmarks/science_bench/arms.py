@@ -68,25 +68,6 @@ BRAND_COLOURS: dict[str, str] = {
     "dashscope": "#7c5cd6",   # purple
 }
 
-# Published per-million-token rates for the models litellm's map does not carry. Anthropic, OpenAI
-# and DeepSeek are deliberately absent: a hand-copied rate that shadows a maintained one is a
-# liability.
-_PRICES: dict[str, dict[str, float]] = {
-    "qwen3.8-max": {"input": 2.0, "output": 6.0},
-    # Read off Alibaba's own qwen3.7-plus page (Singapore/International region, <=256k input),
-    # 2026-09-08. litellm knows this model and carries no rates for it, so without this entry the
-    # demonstration's second worker bills nothing and the cost column quietly understates the arm.
-    "qwen3.7-plus": {"input": 0.4, "output": 1.6},
-}
-
-#: Models on an axis whose rate has not been read off the vendor's own page yet. Named rather than
-#: guessed: a made-up rate is indistinguishable from a read one once it is in a cost table, and the
-#: sweep's whole cost claim is that its figures are money somebody paid. Resolve before the first
-#: batch, or that member's spend is silently absent from the totals. Empty: `glm-5.3-flash` is
-#: priced by litellm (`zai/glm-5.3-flash`, 0.15 / 0.03 / 0.50 per million) at the vendor's own rates
-#: ("GLM-5.3-Flash | $0.15 | $0.03 | … | $0.50", docs.z.ai/guides/overview/pricing, read 2026-11-04).
-PRICES_UNREAD: tuple[str, ...] = ()
-
 # Reasoning effort is pinned at each vendor's maximum in **every** seat, and that is a measurement
 # decision rather than a tuning one: the intra-model spread across effort settings dwarfs every
 # between-model gap, so a member left at its own role default would compare configurations instead
@@ -208,10 +189,6 @@ class Seat:
 
         return media_capability(RoleModelConfig(name=self.slug, provider=self.provider,
                                                 model=self.model))
-
-    def price(self) -> dict[str, float]:
-        """Per-million-token rates for the vendors litellm does not price; empty otherwise."""
-        return dict(_PRICES.get(self.model, {}))
 
     def parameters(self) -> dict[str, object]:
         """The pinned maximum-effort settings for this seat's vendor."""

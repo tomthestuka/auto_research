@@ -251,8 +251,7 @@ def test_a_claude_transcript_books_each_request_once_after_what_an_earlier_resum
     from auto_research.observability.costs import install_cost_meter
     from auto_research.units.runtimes.claude_agent_sdk import ClaudeAgentRuntime
 
-    member = RoleModelConfig(name="m", provider="anthropic", model="claude-sonnet-5",
-                             priceMTk={"input": 2.0, "output": 10.0})
+    member = RoleModelConfig(name="m", provider="anthropic", model="claude-sonnet-5")
     transcript = tmp_path / "s.jsonl"
     transcript.write_text("\n".join([
         json.dumps({"type": "user", "message": {"role": "user", "content": "task"}}),
@@ -297,7 +296,11 @@ def test_a_codex_rollout_names_its_dangling_calls_and_the_responses_never_booked
     ]))
     dangling, unbooked = _rollout_state(rollout)
     assert dangling == ["c"]
-    assert [(u.output_tokens, u.input_tokens, u.cache_read_tokens) for u in unbooked] == [(7, 60, 40)]
+    # Each response was booked as it ended (``rawResponse/completed``, U1): with no count its close
+    # recorded, none is booked again; past a recorded count, the rest are.
+    assert unbooked == []
+    assert [(u.output_tokens, u.input_tokens, u.cache_read_tokens)
+            for u in _rollout_state(rollout, 1)[1]] == [(7, 60, 40)]
 
 
 def test_a_codex_rollout_carries_its_conversation_into_a_new_thread_in_order(tmp_path):
@@ -651,8 +654,7 @@ def test_a_claude_close_marks_what_it_booked_and_the_resume_books_nothing_twice(
     from auto_research.observability.costs import install_cost_meter
     from auto_research.units.runtimes.claude_agent_sdk import ClaudeAgentRuntime
 
-    member = RoleModelConfig(name="m", provider="anthropic", model="claude-sonnet-5",
-                             priceMTk={"input": 2.0, "output": 10.0})
+    member = RoleModelConfig(name="m", provider="anthropic", model="claude-sonnet-5")
     transcript = tmp_path / "s.jsonl"
     transcript.write_text("\n".join([_assistant("m1", 10), _assistant("m2", 20)]))
 

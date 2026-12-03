@@ -1432,6 +1432,7 @@ class ProgramCodexClient:
         self.program = program
         program.configs.append(config)
         self.turns: dict[str, queue.Queue] = {}
+        self.raw_events = False  # the thread's ``experimentalRawEvents``: Codex sends raw events only then
 
     def start(self) -> None:
         self.program.bring_up()
@@ -1442,7 +1443,8 @@ class ProgramCodexClient:
     def account_login_start(self, _params: Any) -> Any:
         return SimpleNamespace(login_id="l1")
 
-    def thread_start(self, _params: Any) -> Any:
+    def thread_start(self, params: Any) -> Any:
+        self.raw_events = bool(dict(params or {}).get("experimentalRawEvents"))
         return SimpleNamespace(thread=SimpleNamespace(id=f"thread-{self.program.starts}"))
 
     def turn_start(self, _thread_id: str, message: str) -> Any:
@@ -1459,10 +1461,19 @@ class ProgramCodexClient:
             if failure is None:
                 notes.put(SimpleNamespace(method="item/completed", payload=SimpleNamespace(
                     item=SimpleNamespace(type="agentMessage", text=self.program.text))))
+            spent = {"input_tokens": 1000 if self.program.spend else 0,
+                     "output_tokens": 100 if self.program.spend else 0}
+            if self.raw_events:  # the response's end, OpenAI's usage verbatim (as Codex 0.171 sends it)
+                notes.put(SimpleNamespace(method="rawResponse/completed", payload=SimpleNamespace(params={
+                    "responseId": "r1", "usage": {"inputTokens": spent["input_tokens"],
+                                                  "outputTokens": spent["output_tokens"]},
+                    "usageMetadata": {"amount": None, "metadata": {
+                        **spent, "input_tokens_details": {"cached_tokens": 0}}}})))
+            # The thread's snapshot, which Codex also sends after a compaction or a usage-limit error.
             notes.put(SimpleNamespace(method="thread/tokenUsage/updated", payload=SimpleNamespace(
                 token_usage=SimpleNamespace(last=SimpleNamespace(
-                    input_tokens=1000 if self.program.spend else 0, cached_input_tokens=0,
-                    output_tokens=100 if self.program.spend else 0)))))
+                    input_tokens=spent["input_tokens"], cached_input_tokens=0,
+                    output_tokens=spent["output_tokens"])))))
             notes.put(SimpleNamespace(method="turn/completed", payload=SimpleNamespace(
                 turn=SimpleNamespace(status="failed" if failure else "completed", error=failure))))
 

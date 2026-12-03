@@ -50,17 +50,6 @@ BRAND_COLOURS: dict[str, str] = {
     "dashscope": "#7c5cd6",   # purple
 }
 
-# Published per-million-token rates for the models litellm does not price. Read from each vendor's
-# own pricing page 2026-08-19; Qwen's page renders its table by script and could not be read
-# directly, so its figures are aggregator numbers and it is not in the roster anyway.
-_PRICES: dict[str, dict[str, float]] = {
-    "glm-5.3": {"input": 1.4, "output": 4.4, "cache_read": 0.26},
-    "glm-5.2": {"input": 1.4, "output": 4.4, "cache_read": 0.26},
-}
-
-# Codex settings a vendor requires. `glm-5.3` fails every turn without an explicit reasoning
-# effort ("This model always engages in thinking and cannot be disabled; please use low, high, or
-# max"), and Z.AI's own Codex page notes its default level is max.
 _PARAMETERS: dict[str, dict[str, object]] = {
     "glm-5.3": {"model_reasoning_effort": "high"},
     "glm-5.2": {"model_reasoning_effort": "high"},
@@ -162,7 +151,6 @@ class Leg:
             harness=self.harness,
             base_url=self.base_url,
             key_env=self.key_env,
-            priceMTk=dict(_PRICES.get(self.model, {})),
             parameters=dict(_PARAMETERS.get(self.model, {})),
         )
 

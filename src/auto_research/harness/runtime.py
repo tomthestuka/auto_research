@@ -39,7 +39,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol, Union
 
-from auto_research.models.types import ModelMessage, ModelResponse, ModelUsage, StopClass
+from auto_research.models.types import ModelMessage, ModelResponse, StopClass
 
 #: Ledger kinds (``<role>.<action>.<kind>``, level 7) of a call to one of the runtime's own tools
 #: (read, edit, web, shell; ruling R3) and of its result: logs, never receipts. Data:
@@ -75,14 +75,6 @@ class ToolResult:
 
 
 @dataclass(frozen=True)
-class Usage:
-    """The usage of the runtime's latest :class:`Request`, reported only after it was emitted
-    (Codex emits a request at its call's start and reports its usage once the call ran)."""
-
-    usage: ModelUsage
-
-
-@dataclass(frozen=True)
 class TextSampled:
     """The steer ``token`` names is read by the runtime's next :class:`Request`."""
 
@@ -110,7 +102,7 @@ class Failed:
     provider: str | None = None
 
 
-RuntimeEvent = Union[Request, ToolResult, TextSampled, Stopped, Failed, Usage]
+RuntimeEvent = Union[Request, ToolResult, TextSampled, Stopped, Failed]
 
 
 class SessionNotResumable(RuntimeError):
@@ -163,6 +155,12 @@ class Runtime(Protocol):
         """Take the session down, its process tree with it; idempotent. The session's home is kept
         (step 5 R2e: a later process may reopen it)."""
 
+    # Optional (U1, user ruling 2026-12-02): a runtime without it is read by its requests' sizes.
+    async def context_size(self) -> int | None:
+        """The size in tokens of the session's latest request as the runtime itself computes it for
+        its own compaction, asked when the driver reads that request (its calls still held); ``None``
+        when the runtime does not answer."""
+
     # Optional (step 5 R2e): a runtime without it is reseeded from the ledger instead.
     async def resume(self, spec: Any, session: Mapping[str, Any]) -> None:
         """Reopen the session an earlier process recorded instead of starting one (:meth:`start`'s
@@ -176,5 +174,5 @@ class Runtime(Protocol):
 
 __all__ = [
     "FORK_TIMEOUT_S", "RUNTIME_TOOL_CALL_EVENT", "RUNTIME_TOOL_RESULT_EVENT", "Failed", "Request", "Runtime",
-    "RuntimeEvent", "SessionNotResumable", "Stopped", "TextSampled", "ToolResult", "Usage",
+    "RuntimeEvent", "SessionNotResumable", "Stopped", "TextSampled", "ToolResult",
 ]

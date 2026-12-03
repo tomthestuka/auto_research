@@ -155,9 +155,6 @@ def _member(seat: Seat, *, coder: bool = False) -> dict[str, Any]:
         "provider": seat.provider,
         "model": seat.model,
     }
-    price = seat.price()
-    if price:
-        entry["priceMTk"] = price
     parameters = seat.parameters()
     if parameters:
         entry["parameters"] = parameters

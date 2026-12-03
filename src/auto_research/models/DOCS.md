@@ -264,9 +264,17 @@ providers by editing YAML alone
   `ToolResultMessage` are ours and we own their shape; `ModelResponse` is the provider's and we
   carry it whole. **Carry on ingest; the adapter decides what is legal to send** — see the
   per-provider replay rules below.
-- `priceMTk` is optional per model member and stores USD rates per million
-  tokens with `input` and `output` keys. When absent, observability still
-  records token counts with zero calculated dollar cost.
+- **Usage is the vendor's object, counted for display** (user rulings 2026-12-02: billing belongs to
+  an external service): each adapter keeps the vendor's usage object as JSON on
+  `ModelUsage.vendor` (`_json.usage_json`), what litellm prices (`observability.costs`), and maps it
+  to the five counts for metrics and the ledger: `anthropic._anthropic_usage`,
+  `_responses._responses_usage` (the one mapping of an OpenAI-dialect Responses usage, shared with the
+  Codex unit and the Codex coder: fresh input = `input_tokens` − `cached_tokens` −
+  `cache_write_tokens`, OpenAI's cache writes being a subset of its input), `google._gemini_usage`.
+  `_responses.codex_response_usage(params)` reads one Codex response's usage from its
+  `rawResponse/completed` (OpenAI's object verbatim in `usageMetadata.metadata`, else Codex's
+  breakdown), `_responses.codex_breakdown_usage(breakdown)` maps Codex's breakdown (a fork's thread,
+  a rollout) back to the OpenAI object it was read from. No member carries a price.
 
 ### API-key fallback (rate limits and spent balances)
 A second key is optional; set `ANTHROPIC_API_KEY_FALLBACK` beside `ANTHROPIC_API_KEY` and
@@ -433,12 +441,13 @@ turns on one distinction:
 - `ModelMessage(role: MessageRole, content: str)` — provider-neutral text
   message. Unknown fields are forbidden.
 - `ModelUsage(input_tokens=0, output_tokens=0, cache_read_tokens=0, cache_write_tokens=0,
-  reasoning_tokens=0)` — normalized token usage in **non-overlapping** classes so cost is a plain
-  weighted sum ([I5]). `input_tokens` is full-price *uncached* prompt tokens (Anthropic reports this
-  directly; OpenAI/Google adapters subtract the cached subset from their reported total);
-  `cache_read_tokens` served from cache (~0.1x); `cache_write_tokens` cache-creation (~1.25x, 0 where
-  the provider caches implicitly); `output_tokens` includes reasoning/thinking; `reasoning_tokens` is
-  the reasoning subset of output, informational only (already priced within `output_tokens`).
+  reasoning_tokens=0, vendor=None)` — token usage in **non-overlapping** classes, for display,
+  metrics and the ledger. `input_tokens` is fresh prompt tokens (Anthropic reports this directly;
+  the OpenAI-dialect and Google adapters subtract the cached and written subsets from their reported
+  total); `cache_read_tokens` served from cache; `cache_write_tokens` written to it; `output_tokens`
+  includes reasoning/thinking; `reasoning_tokens` is its reasoning subset. `vendor` is the vendor's
+  own usage object as JSON, what litellm prices; `None` for a usage known only by its counts (a test
+  double).
 - `ToolCall(id: str = "", name: str, arguments: dict[str, Any] = {}, provider_fields: dict = {},
   arguments_error: str | None = None)` — one provider-native tool/function call extracted from a
   model response. ``id`` is the provider tool-call id, used to correlate a result back to the call
@@ -498,7 +507,7 @@ turns on one distinction:
   upstream instead: **a request that replays a trajectory declares its tools**, with
   `tool_choice="none"` when it must not call them. Only a turn we *synthesized* (a test fake) has
   no array to echo and is rebuilt from the interpreted views.
-- `RoleModelConfig(name: str, provider: ProviderName, model: str, priceMTk: dict[str, float] = {},
+- `RoleModelConfig(name: str, provider: ProviderName, model: str,
   parameters: dict[str, Any] = {}, context_tokens: int | None = None,
   harness: HarnessName | None = None, base_url: str | None = None, key_env: str | None = None)` —
   one model member from YAML. `context_tokens` overrides the member's input limit, which is
@@ -771,3 +780,7 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-12-02 — Row C2 (user rulings 12-01/12-02): `ModelResponse.prompt_tokens` and `prompt_size()`; the Anthropic
   adapter reads the request's size from `message_start` (live: 7,164 = `count_tokens`, final usage 14,752 under tool
   search), the final usage billing only.
+- 2026-12-02 — Row U1 (user rulings: billing external, litellm alone): `ModelUsage.vendor` (the vendor's usage
+  object, kept by every adapter through `_json.usage_json`, what litellm prices); `_responses_usage` takes OpenAI's
+  cache writes out of fresh input (a subset of `input_tokens`) and is the one Responses mapping, shared with Codex
+  through `codex_response_usage` and `codex_breakdown_usage`; `RoleModelConfig.priceMTk` deleted.

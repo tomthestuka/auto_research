@@ -461,22 +461,6 @@ def test_every_seat_on_a_figure_bearing_axis_is_vision_capable():
             assert member.capability().images, member.model
 
 
-def test_every_demonstration_member_has_a_price_or_is_declared_unread():
-    """An unpriced member bills nothing and quietly understates its arm's cost."""
-    import litellm
-
-    for slot in arms.DEMO:
-        for seat in (*slot.arm.seats(), *slot.arm.workers.members):
-            if seat.price():
-                continue
-            known = seat.model in litellm.model_cost or any(
-                seat.model in candidate for candidate in litellm.model_cost
-            )
-            assert known or seat.model in arms.PRICES_UNREAD, (
-                f"{seat.model} has no rate here, none in litellm, and is not declared unread"
-            )
-
-
 def test_the_superseded_screening_array_is_kept_intact():
     """It is the record of what was designed; the test that it is balanced still guards it."""
     assert len(arms.BLOCK1) == 11

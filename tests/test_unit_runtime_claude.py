@@ -937,8 +937,7 @@ def test_a_session_that_dies_before_its_result_books_the_requests_it_streamed():
     from auto_research.models.types import RoleModelConfig
     from auto_research.observability.costs import install_cost_meter
 
-    member = RoleModelConfig(name="m", provider="anthropic", model="claude-sonnet-5",
-                             priceMTk={"input": 2.0, "output": 10.0})
+    member = RoleModelConfig(name="m", provider="anthropic", model="claude-sonnet-5")
 
     class Dying(_Client):
         async def disconnect(self) -> None:
@@ -968,6 +967,55 @@ def test_a_session_that_dies_before_its_result_books_the_requests_it_streamed():
     expected = (1000 + 2000) * 2.0 / 1e6 + 500 * 10.0 / 1e6
     assert booked == pytest.approx(expected) and after == booked
     assert type(events[-1]).__name__ == "Failed"
+
+
+def test_a_request_s_size_is_claude_code_s_own_figure_else_its_message_start():
+    """User ruling 2026-12-02: a claude-agent-sdk unit reads Claude Code's own context figure
+    (``get_context_usage``, which the CLI answers while a call is held: probe 2026-12-02); when the
+    CLI does not answer, the request's ``message_start`` prompt classes, never its final usage (which
+    sums every pass of a server-side loop)."""
+    from claude_agent_sdk import ClaudeSDKClient
+
+    from auto_research.harness.runtime import Request
+
+    m = _messages()
+    start = {"input_tokens": 2, "cache_read_input_tokens": 3948, "cache_creation_input_tokens": 77}
+
+    class Answering(_Client):
+        async def get_context_usage(self) -> dict:
+            return {"totalTokens": 4027, "maxTokens": 1_000_000}
+
+    class Silent(_Client):
+        async def get_context_usage(self) -> dict:
+            raise RuntimeError("Control request timeout: get_context_usage")
+
+    assert hasattr(ClaudeSDKClient, "get_context_usage")  # the method the doubles stand in for
+
+    async def go():
+        runtime = _bare()
+        await runtime.send(ModelMessage(role="user", content="OPEN1"))
+        await runtime._on(m.init())
+        await runtime._on(m.echo("OPEN1"))
+        await runtime._on(StreamEvent(uuid="u", session_id="s", event={
+            "type": "message_start", "message": {"id": "m1", "usage": start}}))
+        await runtime._on(m.assistant(content=[m.text(text="hi")], model="x", message_id="m1"))
+        await runtime._on(StreamEvent(uuid="u", session_id="s", event={
+            "type": "message_delta", "delta": {"stop_reason": "end_turn"},
+            "usage": {"cache_read_input_tokens": 12_000, "output_tokens": 9}}))  # a second pass's sum
+        await runtime._on(StreamEvent(uuid="u", session_id="s", event={"type": "message_stop"}))
+        (request,) = [e for e in _drain(runtime) if isinstance(e, Request)]
+        runtime._client = Answering()
+        own = await runtime.context_size()
+        runtime._client = Silent()
+        silent = await runtime.context_size()
+        return request.response, own, silent
+
+    from claude_agent_sdk import StreamEvent
+
+    response, own, silent = _run(go())
+    assert own == 4027 and silent is None
+    assert response.prompt_size() == 2 + 3948 + 77  # message_start's, not the final usage's 12,079
+    assert response.usage.cache_read_tokens == 12_000  # the final usage stays what is billed
 
 
 def test_a_native_reads_file_payload_is_recorded_by_its_size():
@@ -1064,8 +1112,7 @@ def test_close_stops_the_reader_then_books_once_and_reseed_books_before_its_new_
     from auto_research.models.types import RoleModelConfig
     from auto_research.observability.costs import install_cost_meter
 
-    member = RoleModelConfig(name="m", provider="anthropic", model="claude-sonnet-5",
-                             priceMTk={"input": 2.0, "output": 10.0})
+    member = RoleModelConfig(name="m", provider="anthropic", model="claude-sonnet-5")
 
     class Hanging(_Client):
         async def disconnect(self) -> None:

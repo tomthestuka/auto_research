@@ -1,9 +1,9 @@
 """Cumulative spend rollup over the monitor ledgers.
 
 Answers "how much have I burnt" without a provider admin panel ([I5]). Since 2026-07-29 the cost
-record lives **in each run's monitor JSONL** — one ``cost.call`` event per LLM call, priced at
-the rates the run's launch resolved and recorded (see ``prices.py``) and including the tool-authoring coder's
-Agent-SDK spend. So the rollup reads monitor ledgers rather than a separate cost log, which makes
+record lives **in each run's monitor JSONL** — one ``cost.call`` event per LLM call, priced by
+litellm at the price map the run's launch recorded (see ``prices.py``), or reported by Claude Code
+for its own processes. So the rollup reads monitor ledgers rather than a separate cost log, which makes
 per-run attribution intrinsic (each event carries its ``run_id``) instead of a timestamp guess.
 
     python -m auto_research.observability.usage [--since YYYY-MM-DD] [--top N]
@@ -127,7 +127,7 @@ def render_report(
         }
         breakdown = {
             name: sum(float(r.get(f"{name}_cost_usd", 0.0) or 0.0) for r in rows)
-            for name in ("input", "output", "cache_read", "cache_write")
+            for name in ("input", "output")
         }
         dates = [r["created_at"] for r in rows if isinstance(r.get("created_at"), datetime)]
         window = f"since {since.date()}" if since else "all time"
@@ -138,16 +138,17 @@ def render_report(
         print(f"  TOTAL: ${grand:.4f}")
         print("  by class: " + "  ".join(f"{k}=${v:.4f}" for k, v in breakdown.items()))
         print("  tokens:   " + "  ".join(f"{k}={v:,}" for k, v in toks.items()))
-        sources = {str(r.get("price_source", "config")) for r in rows}
-        if sources == {"config"}:
-            print("  (all rows priced from config/models.yaml priceMTk — no online price source)")
+        sources = {str(r.get("price_source", "")) for r in rows}
         if "claude_sdk" in sources:
             sdk = sum(
                 float(r.get("total_cost_usd", 0.0) or 0.0)
                 for r in rows
                 if r.get("price_source") == "claude_sdk"
             )
-            print(f"  (incl. ${sdk:.4f} reported directly by the coder's Agent SDK)")
+            print(f"  (incl. ${sdk:.4f} reported directly by Claude Code)")
+        unpriced = sum(1 for r in rows if r.get("price_source") == "unpriced")
+        if unpriced:
+            print(f"  ({unpriced} call(s) litellm could not price, booked at $0)")
 
         _print_group("By provider:", _group_totals(rows, lambda r: str(r.get("provider", "?"))), grand)
         _print_group("By model:", _group_totals(rows, lambda r: str(r.get("model", "?"))), grand, top)

@@ -12,7 +12,7 @@ A src-layout package. Submodules (CLAUDE.md §8 is the tour; §9 the Phase 3 bui
 | Submodule | Step | Role |
 |---|---|---|
 | `config_paths.py` | — | Where the four config files are, resolved when asked for. `config_dir()` answers with the repository's own `config/` unless `AUTO_RESEARCH_CONFIG_DIR` names another, so a process can be run against a different configuration and every reader agrees. Before it, eleven modules each computed the location relative to their own source file. |
-| `env.py` | — | Launch-time `.env` loading and required-env check (`check_required_env()`, whose model-key requirements are **derived from `config/models.yaml`**: one group per provider a role is configured with, or the exact variable a member names with `key_env`); small `orchestration.yaml` accessors (`runtime_data_dir`, `papers_dir`, `sandbox_call_timeout_default`, `provider_retry_policy`, `model_call_timeouts` (the streamed model call's silence limit and attempt backstop, `model_*_timeout_s`), `compaction_config` (the `compaction_*` keys, read per call), `private_variables` — `{variable: separator}` from `env_externals.<name>.private`, refused unless a variable name and a non-empty separator, a name outside `_RESERVED_PRIVATE`, and declared once, also up to case). |
+| `env.py` | — | Launch-time `.env` loading and required-env check (`check_required_env()`, whose model-key requirements are **derived from `config/models.yaml`**: one group per provider a role is configured with, or the exact variable a member names with `key_env`); small `orchestration.yaml` accessors (`runtime_data_dir`, `papers_dir`, `sandbox_call_timeout_default`, `provider_retry_policy`, `model_call_timeouts` (the streamed model call's silence limit and attempt backstop, `model_*_timeout_s`), `runtime_context_usage_timeout_s` (how long the driver waits for an SDK runtime's own context figure), `compaction_config` (the `compaction_*` keys, read per call), `private_variables` — `{variable: separator}` from `env_externals.<name>.private`, refused unless a variable name and a non-empty separator, a name outside `_RESERVED_PRIVATE`, and declared once, also up to case). |
 | `setup.py` | — | The install-script Python stage (`python -m auto_research.setup`, run by `install.sh`): discovers defaults, prompts (interactive `questionary`) or reads `--answers` (headless), then writes the gitignored `config/orchestration.yaml` from its `*.example` template (deriving `agent_fs_allow` from the answered paths) and runs the preflight smoke test. |
 | `preflight.py` | — | Launch-time **checklist** (`Preflight` / async `run_preflight()`): runs every launch precondition (all no-LLM but the last, `member_media`, one tiny image and PDF per chat member, Z1e), and carries a warning tier (`PreflightWarning`) for a precondition that is satisfiable but never proven live — the launch continues and the caution is recorded (`.env` shape, API-key fallback usability, runtime DB schema health, author↔reviewer decorrelation, toolkit git identity/branch, the data stores, human environments, the default environment's private variables and `probe` stack smoke-test, human-channel ping) before any model client is built. |
 | `hitl` | 5 | The human channel and the quick channel between seats (`SeatRouter`): the injectable `HumanHandler`, the Telegram/CLI/Slack connectors (WhatsApp deprecated), the resolver, slash commands and the launch-time channel ping. |
@@ -88,11 +88,11 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `check_required_env`, which is what loads `.env`),
   `models.capabilities.check_member_capabilities` (every configured member's model has an entry in
   `config/model_capabilities.yaml`, Z1d),
-  `observability.prices.check_model_prices` (after it: every configured member's rates from
-  models.dev, then litellm's live map, then `priceMTk`, fetched over the network, recorded on the
-  ledger as `cost.prices` and bound to the run's cost meter; a resume binds what its launch recorded
-  and fetches nothing; a failed fetch, a member priced from config or sources disagreeing by more
-  than 5% is a warning),
+  `observability.prices.check_model_prices` (after it: the price map litellm loaded, its version,
+  source and revision and every configured model's entries, bound to the run's cost meter and recorded
+  on `run.start`; a member litellm cannot price is refused, naming it and litellm's version; a resume
+  registers the recorded entries; a map litellm fell back to, or a resume whose launch recorded none,
+  is a warning),
   `models.media_probe.check_member_media` (registered last: every distinct configured chat
   member answers one tiny image and one tiny PDF through the real call; paid, its cost on the
   ledger; Z1e),
@@ -457,3 +457,5 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   `InboxEntry.figures` and `add_steer(figures=)`; preflight `topology` (`check_topology_file`),
   `config_paths.topology_yaml()`, the definition checks reading the launch's seats beside the templates; docs describe
   the run's state, the resume and `ResearchRun` by the router; `env.model_call_timeouts`.
+- 2026-12-02 — Row U1: preflight `model_prices` reads litellm's loaded map (recorded on `run.start`), refuses a member litellm cannot price; `cost.prices` retired.
+- 2026-12-02 — Row U1: `env.runtime_context_usage_timeout_s` (main's ruling B6).

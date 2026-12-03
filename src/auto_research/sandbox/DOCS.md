@@ -1196,7 +1196,7 @@ how they host the rest.
 | environment | the pass-list `agent_env_names(member, options.env)` (adds `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_AGENT_SDK_VERSION`, `CLAUDE_CODE_SDK_READS_SESSION_STATE`) | the pass-list `agent_env_names(member, config.env)` (adds `CODEX_HOME`; the escalation token through `env`) |
 | git ban | `.git` read-only in the jail | the same |
 | escalation | an in-process SDK MCP server | an in-process Streamable-HTTP MCP endpoint (`escalation_server.py`), registered as a **process-level** `--config` override and gated by an *elicitation* the client answers with `{"action": "accept"}` |
-| cost | a session-cumulative dollar figure, differenced per turn | real token counts per model call (`thread/tokenUsage/updated`), priced by `CostMeter.record_call` like any chat role |
+| cost | a session-cumulative dollar figure, differenced per turn | OpenAI's usage object of each model response (`rawResponse/completed`, the thread started with `experimentalRawEvents`), priced by litellm through `CostMeter.record_call` like any chat call |
 | turn status | inferred | `turn/completed` carries a status and an error |
 | stop reach | the SDK's own async client, so a cancel unwinds it | a **daemon thread this backend owns** polls notifications, and a cancelled turn is left *registered* so the client's close-time wake can reach it (below) |
 
@@ -2313,8 +2313,13 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   backend's own (`start` adds the escalation token) and passes `agent_env_names(member, env)`. `approve(method, params)` is its in-process approval handler (escalation
   elicitations accepted, other servers' declined, any other request accepted: approvals are
   `never`); `_config_payload()` builds the thread config (web search, the vendor provider block,
-  the escalation MCP entry); `jail_label(worktree)` → the author's settings-home label; usage from each `thread/tokenUsage/updated` is booked through
-  `CostMeter.record_call`.
+  the escalation MCP entry); `jail_label(worktree)` → the author's settings-home label; the thread starts with
+  `experimentalRawEvents`, and each response's `rawResponse/completed` usage
+  (`models.providers._responses.codex_response_usage`) is booked once through `CostMeter.record_call`
+  (`_record_usage`), never the thread's `thread/tokenUsage/updated` snapshot; a turn whose usage
+  Codex reported with no response's end (its raw events gone) records `coder.usage_unbooked`
+  (level 2) instead of reading as a free turn (main's ruling B1; an ephemeral thread does send raw
+  events, probe 2026-12-02).
   - `coder.codex_sdk.resolve_vendor_key(provider, key_env)` → `(key, slot)` — the key an author
     launches with plus a **log-safe** slot name (`primary`/`fallback1`/`env`/`unset`), never the
     value. For a provider in `keys.ROTATING_PROVIDERS` whose member names that provider's standard
@@ -2565,3 +2570,7 @@ says otherwise.
   without `index` (S, main's ruling); docs name the one analyst, the holder and a unit's parent (the coder's
   `to="lead"` kept as its literal address; D); the CI pipeline's nested pytest runs set
   `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`, only the plugins the gate names loading (T2).
+- 2026-12-02 — Row U1 (user rulings: billing external, litellm alone): the Codex coder's thread starts with raw events
+  and books each response once from `rawResponse/completed` (OpenAI's usage object, priced by litellm), no longer
+  from `thread/tokenUsage/updated`; its own count mapping deleted.
+- 2026-12-02 — Row U1 review: `coder.usage_unbooked` when a Codex turn's usage reached no ledger line.

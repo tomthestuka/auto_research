@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from auto_research.env import context_editing_config, tool_search_config
 from auto_research.models.keys import ANTHROPIC, active_key
+from auto_research.models.providers._json import usage_json
 from auto_research.models.providers._tool_search import anthropic_search_tool_name
 from auto_research.models.providers._media import (
     MediaLimits,
@@ -638,12 +639,13 @@ def _anthropic_usage(usage: Any) -> ModelUsage:
     """Map an Anthropic ``usage`` object into the neutral non-overlapping buckets ([I5]).
 
     Anthropic's ``input_tokens`` is already the *uncached* remainder; cached volume is reported
-    separately as ``cache_read_input_tokens`` (~0.1x) and ``cache_creation_input_tokens`` (~1.25x),
-    so no subtraction is needed. Thinking is billed as output and already counted in
-    ``output_tokens``, so ``reasoning_tokens`` stays 0.
+    separately as ``cache_read_input_tokens`` and ``cache_creation_input_tokens``, so no subtraction
+    is needed. Thinking is billed as output and already counted in ``output_tokens``, so
+    ``reasoning_tokens`` stays 0. The object itself rides as ``vendor``, what litellm prices.
     """
     if usage is None:
         return ModelUsage()
+    vendor = _usage_json(usage)
     if _compaction_iterations(usage):
         # A call that compacted: "To calculate total tokens consumed and billed for a request, sum
         # across all entries in the `usage.iterations` array" — all four classes, so a top level
@@ -658,13 +660,21 @@ def _anthropic_usage(usage: Any) -> ModelUsage:
             output_tokens=totals["output_tokens"],
             cache_read_tokens=totals["cache_read_input_tokens"],
             cache_write_tokens=totals["cache_creation_input_tokens"],
+            vendor=vendor,
         )
     return ModelUsage(
-        input_tokens=getattr(usage, "input_tokens", 0) or 0,
-        output_tokens=getattr(usage, "output_tokens", 0) or 0,
-        cache_read_tokens=getattr(usage, "cache_read_input_tokens", 0) or 0,
-        cache_write_tokens=getattr(usage, "cache_creation_input_tokens", 0) or 0,
+        input_tokens=_field(usage, "input_tokens") or 0,
+        output_tokens=_field(usage, "output_tokens") or 0,
+        cache_read_tokens=_field(usage, "cache_read_input_tokens") or 0,
+        cache_write_tokens=_field(usage, "cache_creation_input_tokens") or 0,
+        vendor=vendor,
     )
+
+
+def _usage_json(usage: Any) -> dict[str, Any]:
+    """The usage object as JSON, as the vendor sent it (``iterations`` included when the stream
+    kept it): what litellm prices (``observability.costs``)."""
+    return usage_json(usage)
 
 
 def _field(obj: Any, name: str) -> Any:

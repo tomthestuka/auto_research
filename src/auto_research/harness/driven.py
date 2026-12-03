@@ -78,7 +78,6 @@ from auto_research.harness.runtime import (
     Stopped,
     TextSampled,
     ToolResult,
-    Usage,
 )
 from auto_research.harness.tools import ToolOutcome, ToolSet
 from auto_research.models.types import ModelMessage, ModelResponse, ToolResultMessage, ToolResultPart
@@ -130,10 +129,6 @@ class DrivenTurn(TurnRun):
         self.context = context
         #: A compaction is under way (:meth:`_compact`): the door runs nothing meanwhile.
         self._compacting = False
-        #: The conversation's length at the latest request, and the last prompt size the runtime
-        #: reported with the length it described (``Usage``, row CX).
-        self._request_sent: int | None = None
-        self._reported: tuple[int, int] | None = None
         #: The runtime's own compactions seen (``own_compactions``), each followed by ours.
         self._own_compactions = int(getattr(runtime, "own_compactions", 0) or 0)
         self.opening = opening
@@ -457,8 +452,6 @@ class DrivenTurn(TurnRun):
             elif isinstance(event, TextSampled):
                 if event.token in self._steered and self._steered[event.token][1] is None:
                     self._steered[event.token][1] = self._requests + 1
-            elif isinstance(event, Usage):
-                await self._late_usage(event.usage)
             elif isinstance(event, Stopped):
                 self._in_flight = False
                 await self._door_check()
@@ -509,6 +502,7 @@ class DrivenTurn(TurnRun):
         if self._past_acceptance():
             await self._after_accept(response)
             return False
+        response = await self._sized(response)
         # The runtime's own calls are logged first: they are already running, so a caps check that
         # ends the turn here must not leave them out of the ledger.
         snapshot = self.tools.snapshot()
@@ -543,11 +537,6 @@ class DrivenTurn(TurnRun):
                                    definitions=definitions)
         for hook in self.hooks:
             await hook.after_model(ctx, response)
-        self._request_sent = ctx.session.get("sent_len")
-        if self._reported is not None and not response.prompt_size():
-            # A request whose usage comes later (``Usage``): the trigger reads the last prompt the
-            # runtime reported and estimates what was added since it (row CX).
-            ctx.session["prompt_tokens"], ctx.session["sent_len"] = self._reported
         if response.tool_calls:
             self._silent = 0
             free = snapshot.free_names()
@@ -678,7 +667,6 @@ class DrivenTurn(TurnRun):
             await compact_turn(host if stopped else dataclasses.replace(host, fork=None),
                                self.action, ctx.turn_id, ctx.messages, ctx.session,
                                definitions=definitions, due=due)
-            self._reported = self._request_sent = None  # sizes of the conversation the record replaced
             *history, record = [m for m in ctx.messages
                                 if not (isinstance(m, ModelMessage) and m.role == "system")]
             await self.runtime.reseed(history)
@@ -695,19 +683,13 @@ class DrivenTurn(TurnRun):
                 entry[1] = self._requests + 1
         return True
 
-    async def _late_usage(self, usage: Any) -> None:
-        """The usage of the latest request, reported after it: recorded (its ``model_turn`` line
-        went out with none), and it is the prompt size the compaction trigger reads from then on,
-        with the conversation as it stood at that request. Only Codex reports late; the size is the
-        usage's prompt classes as its runtime maps them (``openai_codex._usage``)."""
-        tokens = usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens
-        if self._request_sent is not None and tokens:
-            self._reported = (tokens, self._request_sent)
-            self.ctx.session["prompt_tokens"], self.ctx.session["sent_len"] = self._reported
-        await self._record(
-            REQUEST_USAGE_EVENT, 7, f"{self.host.label} request {self._requests} used {tokens:,} prompt tokens",
-            {"request": self._requests, "iteration": self.ctx.iteration,
-             "usage": usage.model_dump() if hasattr(usage, "model_dump") else dict(vars(usage))})
+    async def _sized(self, response: ModelResponse) -> ModelResponse:
+        """``response`` with the size the runtime computes for its own compaction
+        (``Runtime.context_size``), when it has one and answers: the size the compaction trigger
+        reads (user ruling 2026-12-02: an SDK runtime's unit reads its runtime's own figure)."""
+        reader = getattr(self.runtime, "context_size", None)
+        size = await reader() if reader is not None else None
+        return response.model_copy(update={"prompt_tokens": size}) if size else response
 
     def _due(self) -> tuple[list[dict], tuple[str | None, int]]:
         """The tools the agent is offered (the door's less those the runtime omits, plus the
@@ -738,8 +720,6 @@ class DrivenTurn(TurnRun):
                         await self._dropped_request(event.response)
                     elif isinstance(event, ToolResult):
                         await self._native_result(event)
-                    elif isinstance(event, Usage):
-                        await self._late_usage(event.usage)
                     elif isinstance(event, TextSampled):
                         if event.token in self._steered and self._steered[event.token][1] is None:
                             self._steered[event.token][1] = self._requests + 1
@@ -942,8 +922,6 @@ def _calls_of(response: ModelResponse) -> list[dict[str, Any]]:
 #: (also the trigger of ours that follows), a request the runtime made while stopping for ours, a
 #: runtime that did not stop in time.
 RUNTIME_COMPACTION_EVENT = "runtime_compaction"
-#: The ledger kind of a request's usage reported after the request (``Usage``).
-REQUEST_USAGE_EVENT = "request_usage"
 COMPACTION_DROPPED_EVENT = "compaction_dropped"
 STOP_TIMEOUT_EVENT = "compaction_stop_timeout"
 
@@ -951,7 +929,7 @@ STOP_TIMEOUT_EVENT = "compaction_stop_timeout"
 GRACE_REASON = "exhausted"
 
 
-__all__ = ["AFTER_ACCEPT_EVENT", "COMPACTION_DROPPED_EVENT", "DrivenTurn", "REQUEST_USAGE_EVENT",
+__all__ = ["AFTER_ACCEPT_EVENT", "COMPACTION_DROPPED_EVENT", "DrivenTurn",
            "RUNTIME_COMPACTION_EVENT",
            "STOP_TIMEOUT_EVENT", "INTERRUPT_TIMEOUT_S", "NOT_RETURNED",
            "RuntimeStreamEnded"]

@@ -89,7 +89,6 @@ class SeatOverride:
     provider: str
     model: str
     parameters: dict[str, Any] = field(default_factory=dict)
-    priceMTk: dict[str, float] = field(default_factory=dict)
     harness: str | None = None
     base_url: str | None = None
     key_env: str | None = None
@@ -109,8 +108,6 @@ class SeatOverride:
         }
         if self.parameters:
             entry["parameters"] = dict(self.parameters)
-        if self.priceMTk:
-            entry["priceMTk"] = dict(self.priceMTk)
         for key in ("harness", "base_url", "key_env", "context_tokens"):
             value = getattr(self, key)
             if value is not None:
@@ -149,12 +146,11 @@ def seat(
 
 
 def from_seat(sweep_seat: Any) -> SeatOverride:
-    """A :class:`benchmarks.science_bench.arms.Seat` as an override, prices included."""
+    """A :class:`benchmarks.science_bench.arms.Seat` as an override."""
     return SeatOverride(
         provider=sweep_seat.provider,
         model=sweep_seat.model,
         parameters=sweep_seat.parameters(),
-        priceMTk=sweep_seat.price(),
     )
 
 
@@ -176,8 +172,7 @@ def configured_seat(role: str, index: int = 0) -> SeatOverride:
     unknown = sorted(set(entry) - carried)
     if unknown:
         raise ValueError(f"configured member {role}[{index}] has fields a seat override cannot carry: {unknown}")
-    return SeatOverride(**{**entry, "parameters": dict(entry.get("parameters") or {}),
-                           "priceMTk": dict(entry.get("priceMTk") or {})})
+    return SeatOverride(**{**entry, "parameters": dict(entry.get("parameters") or {})})
 
 
 def env_seat(variable: str) -> SeatOverride | None:

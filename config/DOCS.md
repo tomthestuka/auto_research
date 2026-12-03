@@ -40,7 +40,7 @@ uninstalled configuration rather than silently falling back here.
 
 ## Interfaces / Contracts
 - `models.yaml` — role → non-empty `members` list. Each member has `name`,
-  `provider`, `model`, `parameters`, and optional `priceMTk`. What a member may be sent (images,
+  `provider`, `model` and `parameters`; no price (litellm prices every member, below). What a member may be sent (images,
   documents) is its model's entry in `model_capabilities.yaml` (`models.providers.media_capability`,
   Z1d), never a key here; a retired `vision`/`documents` key is refused at load. No member's
   `parameters` names `stream`, `max_tokens` or `max_output_tokens`, refused at load (row M1,
@@ -156,9 +156,6 @@ uninstalled configuration rather than silently falling back here.
   stays under the cap; `view_receipt` lists the newest 30 calls of a result's provenance, then the
   receipt whose own view continues the chain and the origins, so one view stays a few thousand
   tokens. A value that does not read as a whole number takes its default.
-- `models.yaml.roles.<role>.members[].priceMTk` — optional USD rates per
-  million tokens (`input`, `output`, optional `cache_read`, `cache_write`): the **last fallback** for
-  a member neither online price source prices (`observability.prices`, below).
 - `orchestration.yaml.env_externals` — software outside conda the analysis environment uses,
   `{name: {root, stamps, private}}`: `stamps` are files under `root` hashed into every receipt's
   environment fingerprint; `private: {VARIABLE: separator}` (optional, D19) names a variable whose
@@ -172,6 +169,9 @@ uninstalled configuration rather than silently falling back here.
   declared variable the toolkit's default environment's activation leaves unset or sets without the
   separator. The
   `.example` ships the `heasoft` line commented.
+- `orchestration.yaml.runtime_context_usage_timeout_s` (10) — how long the driver waits for an SDK
+  runtime's own context figure (Claude Code's `get_context_usage`, asked as each request is read) before
+  the request's own size stands (`env.runtime_context_usage_timeout_s`; row U1, main's ruling B6).
 - `orchestration.yaml.model_silence_timeout_s` (120) and `model_attempt_timeout_s` (900) — the
   two limits on one streamed model call attempt (`env.model_call_timeouts`, read per call; row M1,
   2026-12-01). Silence is the SDK client's timeout on every phase: a stream that sends no byte for
@@ -395,41 +395,18 @@ Two things to know, both learned when the jail was first turned on:
 A host without `bwrap`, or one where user namespaces are administratively denied, is refused at
 launch (`jail.check_os_jail_available`, with the reason).
 
-## Model prices (where the cost meter's rates come from)
+## Model prices (litellm's, never this configuration's)
 
-Prices come from aggregated online sources, not hand-maintained numbers (user ruling 2026-11-30;
-`observability/DOCS.md` holds the mechanism): at each launch the no-LLM check `model_prices` fetches
-**models.dev** (`https://models.dev/api.json`) first and **litellm's live map** (the GitHub
-`model_prices_and_context_window.json`) second, keeps each under `<runtime_dir>/prices/` with its
-URL and fetch time, and records every member's input, output, cache-read and cache-write rates with
-their source and date on the run's ledger (`cost.prices`); every call of the run is booked at those
-rates, and a resume books at what its launch recorded. A failed fetch uses the newest cached copy,
-warned with its age. Where both sources price a model and differ by more than 5% on a rate both
-state, the launch warns naming both values.
-
-`priceMTk` on a member is the **last fallback**, used only for a model neither source prices, and
-the launch warns when it is used. It takes `input` and `output` in USD per million tokens, plus
-optional `cache_read` / `cache_write` (defaulted to 0.1x and 1.25x of input). A member neither source
-prices and without `priceMTk` books real usage at $0, warned at launch. A source entry carrying no
-rates (litellm knew `qwen3.7-plus` without prices, 2026-08-19) counts as absent, so the next source
-or `priceMTk` engages. The configured values were read from the vendor pages on 2026-11-30 (OpenAI
-GPT-5.6 Terra 2/12, Luna 0.2/1.2 after OpenAI's July price cut). Sol's 5/30 is kept: both sources
-give OpenAI's promotional 4/20 (until 2026-11-30), and the fallback is used only when neither does.
-
-Rate structures the meter does not follow:
-- **DeepSeek prices by time of day** (peak 2x off-peak; api-docs.deepseek.com/quick_start/pricing):
-  every DeepSeek call is **booked at the peak rate** (conservative, never undercounting; main's ruling
-  2026-11-30). models.dev lists the off-peak rates and litellm the peak ones, so a provider priced by
-  time of day books the highest rate its sources give (`deepseek-flash` 0.30/1.20, cache read 0.006)
-  and is not cross-checked; the launch line says so once.
-- **Long-context tiers** (GPT-5.6 Sol and Terra above 272k input tokens) are not applied: a call is
-  booked at the base rate. models.dev gives them as `tiers` and litellm as `*_above_272k_tokens`
-  keys; neither is used today.
-- Model Studio's 50 per cent batch discount and context-caching discount, which cannot be combined.
-
-For Z.AI and Qwen members (none configured today) models.dev lists GLM-5.x and the Qwen 3.6-3.8
-tiers (checked 2026-11-30); set `priceMTk` only for a model neither source lists. `tests/test_live_coder_matrix.py: _PRICES` keeps rates for the
-throwaway members that file constructs.
+Billing belongs to an external service (user rulings 2026-12-02; `observability/DOCS.md` holds the
+mechanism): every call is priced by litellm's cost functions over the vendor's own usage object, at
+the price map litellm loaded at the launch (its live map, else the one bundled with the pinned
+version), recorded on `run.start` and re-registered at a resume; a Claude Code process reports its
+own cost. No member carries a price: a member litellm cannot price is refused at launch (preflight
+`model_prices`, naming it and litellm's version). litellm applies the rate structures the vendor
+objects carry: cache-write lifetimes (OpenAI 30-minute and 12-hour, Anthropic 5-minute and 1-hour),
+GPT-5.6's long-context tier above 272k input tokens, DeepSeek's off-peak hours (by the clock at the
+call's end; Chinese public holidays are not in its windows, booked at peak). Model Studio's batch
+and context-caching discounts are not applied (we use neither).
 
 ## Model capabilities (`model_capabilities.yaml`)
 
@@ -522,3 +499,7 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   `compaction_index_entries`, `compaction_recent_team_messages` (user rulings 2026-12-01), `compaction_texts_lines`
   (50) and `view_receipt_provenance_lines` (30), `view_receipt_provenance_origins` (30) (user rulings 2026-12-02), read by `env.compaction_config`.
 - 2026-12-02 — P1: `view_receipt_provenance_origins: 30` added to `orchestration.yaml` (and `.example`), read by `env.compaction_config` (`provenance_origins`).
+- 2026-12-02 — Row U1 (user rulings: pricing relies on litellm alone): `priceMTk` retired from `models.yaml` and
+  `RoleModelConfig`; "Model prices" rewritten (litellm's map, recorded on `run.start`; an unpriceable member refused
+  at launch; the two-source and DeepSeek-at-peak rulings retired).
+- 2026-12-02 — Row U1 (main's ruling B6): `runtime_context_usage_timeout_s: 10` added to `orchestration.yaml` (and `.example`).

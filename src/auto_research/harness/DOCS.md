@@ -549,13 +549,15 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   settle(call_ids)` (wait until the runtime recorded these calls' results, before a compaction's
   interrupt; bounded by the runtime), `async resume(spec, session)` (step 5 R2e: reopen a session an
   earlier process recorded in `start`'s place; `session` its `session.open` data plus `answers` and
-  `unfinished`; raises `SessionNotResumable`; a runtime without it is reseeded by the driver). `close`
-  keeps the session's home.
+  `unfinished`; raises `SessionNotResumable`; a runtime without it is reseeded by the driver), `async
+  context_size() -> int | None` (U1: the size of the session's latest request as the runtime itself
+  computes it for its own compaction, asked as the driver reads each request, its calls still held;
+  `None`: no answer, the request's own `prompt_tokens` stand; a runtime without it is read by its
+  requests' sizes). `close` keeps the session's home.
   `SessionNotResumable` (RuntimeError) — a recorded session that cannot be reopened (its record gone,
   a refusal); the driver records `session.reseed` and starts one on the ledger's rebuild.
   `FORK_TIMEOUT_S` (600).
-- Events (frozen): `Usage(usage)` (the latest `Request`'s usage reported after it: Codex's request
-  at its call's start), `Request(response)`, `ToolResult(call_id, name, text, is_error=False,
+- Events (frozen): `Request(response)`, `ToolResult(call_id, name, text, is_error=False,
   figures=(), documents=())` (the runtime's own tools only), `TextSampled(token)` (read by the next `Request`), `Stopped(stop=
   "end_turn", content="", interrupted=False)`, `Failed(cause, provider=None)`; `RuntimeEvent`.
 - `RUNTIME_TOOL_CALL_EVENT` (`runtime_tool_call`), `RUNTIME_TOOL_RESULT_EVENT`
@@ -580,7 +582,7 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   `ToolResult`),
   `fault(cause, tool="", call_id="")`, `result_suffix() -> str`, `async stop_decision(stop,
   content="") -> str | None`.
-- `REQUEST_USAGE_EVENT` (`request_usage`: a `Usage` recorded), `RUNTIME_COMPACTION_EVENT` (`runtime_compaction`), `COMPACTION_DROPPED_EVENT`
+- `RUNTIME_COMPACTION_EVENT` (`runtime_compaction`), `COMPACTION_DROPPED_EVENT`
   (`compaction_dropped`), `STOP_TIMEOUT_EVENT` (`compaction_stop_timeout`) (row CX).
 - `INTERRUPT_TIMEOUT_S` (30; bounds every wait for the runtime's interrupt), `AFTER_ACCEPT_EVENT` (`after_accept`), `NOT_RETURNED` (the shadow's answer to a call that never returned),
   `RuntimeStreamEnded` (the stream ended inside a turn: a `HarnessFault`).
@@ -729,3 +731,7 @@ the body (fault routing and the cancel rule, compaction).
 - 2026-12-02 — Row C2 (user ruling): compaction reads each response's size (`ModelResponse.prompt_size()`: Anthropic's
   `message_start`, else the one-pass usage) in `ContextBookkeeping`, `_chars_per_token` and the driver's late-usage
   check, never the billed usage; `is_discovery_turn` and its skip removed (no adapter's size sums passes).
+- 2026-12-02 — Row U1 (user ruling: context size the harness's job; an SDK runtime's unit reads its runtime's own
+  figure): `Runtime.context_size()` (optional), asked by `DrivenTurn._sized` as each request is read and set as its
+  `prompt_tokens`. Deleted (main's ruling B2: dead since Codex's requests carry their usage): the `Usage` event,
+  `DrivenTurn._late_usage`, `REQUEST_USAGE_EVENT` (`request_usage`) and the reported-size bookkeeping.

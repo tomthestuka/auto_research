@@ -1,49 +1,48 @@
-"""Live: the launch item fetches models.dev and litellm's map for the configured members (free, no
-key) and prices each from a source; the resolved book is written under ``logs/dev/prices/``."""
+"""Live: litellm loads its live price map (free, no key) and prices every configured member; the launch
+item binds it, as ``run.start`` records it. The map's identity and the members' entries are written
+under ``logs/dev/prices/``. Runs in a fresh interpreter: the suite forces litellm's bundled map
+(``tests/conftest.py``), a switch litellm reads once, at its import."""
 
 from __future__ import annotations
 
-import asyncio
 import json
 from datetime import datetime
 from pathlib import Path
 
 import pytest
 
-from auto_research.monitor import RunMonitor
-from auto_research.observability import install_cost_meter, prices
-from auto_research.preflight import PreflightWarning, build_default_preflight
-
 pytestmark = pytest.mark.live
 
 LOGS = Path(__file__).resolve().parents[1] / "logs" / "dev" / "prices"
 
+_LAUNCH = """
+import asyncio, os
+os.environ.pop("LITELLM_LOCAL_MODEL_COST_MAP", None)
+from auto_research.observability import install_cost_meter
+from auto_research.preflight import PreflightWarning, build_default_preflight
 
-def test_both_sources_price_every_configured_member(tmp_path, monkeypatch):
-    monkeypatch.setenv("AUTO_RESEARCH_RUNTIME_DIR", str(tmp_path / "runtime"))
+async def launch():
+    meter = install_cost_meter(run_id="live-prices")
+    warning = None
+    try:
+        await dict(build_default_preflight()._checks)["model_prices"]()
+    except PreflightWarning as exc:
+        warning = str(exc)
+    return meter.prices.model_dump(mode="json"), warning
 
-    async def launch():
-        meter = install_cost_meter(run_id="live-prices",
-                                   monitor=RunMonitor(chatter=10, jsonl_path=tmp_path / "monitor.jsonl"))
-        warning = None
-        try:
-            await dict(build_default_preflight()._checks)["model_prices"]()
-        except PreflightWarning as exc:
-            warning = str(exc)
-        return meter.prices, warning
+prices, warning = asyncio.run(launch())
+out = {"prices": prices, "warning": warning}
+"""
 
-    book, warning = asyncio.run(launch())
+
+def test_litellm_s_live_map_prices_every_configured_member(tmp_path):
+    from tests.fresh_interpreter import run_blocks
+
+    (result,) = run_blocks([_LAUNCH], cwd=tmp_path)
+    prices = result["prices"]
     LOGS.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    (LOGS / f"{stamp}.json").write_text(json.dumps(book.model_dump(mode="json"), indent=1), encoding="utf-8")
-    lines = [f"# Model prices {stamp}", "", book.summary(), "", "| model | source | in | out | cache read | cache write |",
-             "|---|---|---|---|---|---|"]
-    lines += [f"| {p.provider}/{p.model} | {p.source} | {p.input:g} | {p.output:g} | {p.cache_read:g} | "
-              f"{p.cache_write:g} |" for p in book.prices]
-    lines += ["", "Warnings:", *[f"- {w}" for w in book.warnings]]
-    (LOGS / f"{stamp}.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print("\n".join(lines))
-
-    assert set(book.sources) == {name for name, _ in prices.SOURCES}
-    assert all(copy.fresh for copy in book.sources.values()), warning
-    assert [p for p in book.prices if p.source == "config"] == [], warning
+    (LOGS / f"{stamp}.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
+    print(json.dumps({k: v for k, v in prices.items() if k != "entries"}, indent=1), sorted(prices["entries"]))
+    assert prices["source"] == "remote" and prices["source_revision"], result["warning"]
+    assert result["warning"] is None
