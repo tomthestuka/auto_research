@@ -2336,7 +2336,8 @@ class Pipeline:
         each dead link's tree and saved its work as a patch (``pipeline.session.pruned``). Each link is
         reconciled by its landing (K8's reading, :func:`_landing_state`; else its commit's trailers):
         **committed** when the authoring branch holds its commit (its ``commit`` receipt minted once under
-        ``source``, the holder's receipt source; its environments are not built here); else **stopped**,
+        ``source``, the holder's receipt source; its environments built from its diff as K8's adoption builds
+        them, ``sandbox.merge_flow.build_commit_environments``); else **stopped**,
         uncommitted, its credit spent. Each writes its link record (``analyst.tool.link_record``) and
         close line (``analyst.tool.authored``, naming ``stopped``), then the group's ``unit.end``
         "stopped by <by>" (before its holder's: leaf to root); a landed tool is announced

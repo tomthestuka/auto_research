@@ -277,6 +277,9 @@ def _steer(arg: str, ctx: CommandContext) -> tuple[str, bool]:
 
     if target.lower() == "all":
         live = [key for _, _, key, _ in rows if _stopped(ctx, key) is None]
+        if not live:
+            return (f"{_REJECTED}Every role was stopped by its parent: nothing runs to read a steer.\n"
+                    f"{_roster_listing(ctx)}", False)
         for key in live:
             ctx.run_control.add_steer(key, message)
         skipped = len(rows) - len(live)

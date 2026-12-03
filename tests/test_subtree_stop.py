@@ -569,9 +569,56 @@ def test_a_child_whose_turn_end_was_accepted_before_its_stop_keeps_its_report(tm
     # One turn counted under ``stop`` (the filed brief's report stays a filed turn), on the ledger as in-process.
     from auto_research.units.run import child_turns
 
-    assert [(t.key, t.failed) for t in child_turns(rows)[LEAD]] == [("brief/1", False), ("stop", True)]
     assert not [r for r in rows if r["actor"] == WORKER0 and r["event"].endswith("report.saved")
                 and r["sequence"] > stop["sequence"]], "the report changed after the stop"
+    assert [(t.key, t.failed) for t in child_turns(rows)[LEAD]] == [("brief/1", False), ("stop", True)]
+
+
+@pytest.mark.parametrize("leg", ["auto_research", "scripted"])
+def test_an_acceptance_of_an_earlier_turn_never_holds_a_stop_back(tmp_path, leg):
+    """SS5c 1: the worker filed brief/1 (its turn state still holds that acceptance), then is re-briefed and
+    stopped as brief/2 is handed (its model call takes 3 s); the coordinator's confirmed stop does not wait
+    for that earlier acceptance: it stops the worker on brief/2 at once, brief/2 answered by the stop, never
+    filed."""
+    import time
+
+    from tests.invariants.drivers import open_run
+
+    seen: dict[str, object] = {}
+
+    async def go():
+        async with open_run(tmp_path, leg=leg) as run:
+            spawner = run.spawner
+            lead, worker = run.models["lead"], run.models["worker"]
+
+            async def slow_work(sent):
+                await asyncio.sleep(3)
+                return _filed("worker")[0]
+
+            async def act(sent):
+                await _until(lambda: spawner.children[WORKER0].status == "filed", what="brief/1 filed")
+                await spawner.rebrief(LEAD, WORKER0, "Sum the counts of each band.", call="rb2")
+                await spawner.stop(LEAD, WORKER0, call="s1")  # brief/2 handed, its turn about to open
+                started = time.monotonic()
+                seen["stopped"] = (await spawner.stop(LEAD, WORKER0, call="s2", confirm=True)).text
+                seen["elapsed"] = time.monotonic() - started
+                return _filed("worker")[0]
+
+            lead.load([("rebrief", {"child": WORKER0, "brief": "Count the rows of the product."}), act,
+                       _filed("worker")[1]])
+            worker.load([*_filed("worker"), slow_work, _filed("worker")[1]])
+            turn = await run.turn("reviewer", [("rebrief", {"child": LEAD, "brief": "Tabulate the ratios."}),
+                                               ("wait_for_reply", {"timeout_s": 60}), *_filed()])
+            return turn, _rows(run)
+
+    turn, rows = _run(go())
+    assert seen["elapsed"] < 2.5, seen["elapsed"]
+    assert "Your brief brief/2 to analyst_worker_0 is answered by this stop." in str(seen["stopped"]), seen["stopped"]
+    reports = [(r["data"]["key"], r["data"]["filed"]) for r in rows
+               if r["event"] == "spawn.report" and r["data"]["instance"] == WORKER0]
+    assert reports == [("brief/1", True)], reports
+    (stop,) = [r["data"] for r in rows if r["event"] == "unit.stop" and r["actor"] == WORKER0]
+    assert stop["key"] == "brief/2", stop
 
 
 # ── slow: an overseen run (production's run_research, the overseer's network scripted) ─────────

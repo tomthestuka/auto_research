@@ -131,6 +131,7 @@ def test_a_resumed_registry_wires_no_stopped_instance_and_keeps_its_table_entry(
     reply = asyncio.run(dispatch_command(f"/steer {ids[LEAD]} Report what you have.", context))
     assert "was stopped by reviewer" in str(reply) and not control.peek_inbox(LEAD), reply
     reply = asyncio.run(dispatch_command("/steer all Report what you have.", context))
+    assert "Every role was stopped by its parent" in str(reply), reply
     assert not control.peek_inbox(LEAD) and not control.peek_inbox(HOLDER), reply
     (job,) = spawner.jobs.values()
     assert (job.status, job.task) == ("stopped", None)
