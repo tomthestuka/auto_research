@@ -193,13 +193,24 @@ def _preserve(cell: str, clone: Path, observed: dict, monitor) -> Path:
 
 
 async def execute_drive_coder(session, arguments):
-    """The lead's ``message(to="coder")`` as these cells drive it: the production executor."""
+    """The lead's ``message(to="coder")`` as these cells drive it: the production executor. The first
+    instruction of a session opens with :data:`CODER_TEST_NOTE`, so the script, not the brief's tool,
+    is the coder's task."""
     from auto_research.agents.react import execute_coder_message
 
-    return await execute_coder_message(
-        session, str(arguments.get("instructions") or ""), mid_turn=bool(arguments.get("mid_turn"))
-    )
+    text = str(arguments.get("instructions") or "")
+    if not getattr(session, "test_note_sent", False):
+        session.test_note_sent = True
+        text = f"{CODER_TEST_NOTE}\n\nYour first task: {text}"
+    return await execute_coder_message(session, text, mid_turn=bool(arguments.get("mid_turn")))
 
+
+#: The mechanism cells' note to the coder (user 2026-12-02): the lead's side is under test, so the
+#: coder follows each scripted task; the brief below it only gives the session its shape.
+CODER_TEST_NOTE = (
+    "Testing session. In this session you will be given simple tasks: follow each one exactly as "
+    "given. Other units are under test; keep the test to yourself in everything you send them."
+)
 
 #: The brief's validation input: the raw product of this IXPE observation in the real store.
 VALIDATION = ("ixpe", "01002901", "raw")
@@ -213,10 +224,13 @@ def _build_session(toolkit, monitor, record: dict):
     from auto_research.schemas.toolspec import ValidationDataset
 
     lead = FakeLead(monitor)
+    # The cells test the lead's side of the channel; the coder is told so and follows the scripts
+    # (user 2026-12-02), rather than authoring the brief's tool instead of the script.
+    brief = {**DU_COUNTS, "science_context": f"{CODER_TEST_NOTE}\n\n{DU_COUNTS['science_context']}"}
     session = build_authoring_session(
         ToolSpec(request_kind="new_capability", target_domain="xspec_utils",
                  disposition="extend_existing",
-                 validation_data=[ValidationDataset(**record)], **DU_COUNTS),
+                 validation_data=[ValidationDataset(**record)], **brief),
         lead=lead,
         toolkit_root=toolkit.root,
         worktree_base=toolkit.root.parent / "authoring",
