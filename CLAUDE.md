@@ -1583,8 +1583,8 @@ there can still run past their scripts.
 - **Live cells to re-check:** run on the 6a-tails code (2026-12-02/03, `logs/dev/l6a-tails/`): compaction B9 ($0.80),
   `test_live_loader_authoring.py` 2 of 2, the vendor cell on all five vendors (DeepSeek on `deepseek-flash`) with
   their replays, coder-wait's 10 mechanism cells, the coordinator's wait and its stop while parked, and the configured
-  coordinator's real authoring cycle (passed 12-03, $15.80; its committed tool reads only `_rej` event files, which the
-  store's IXPE ObsID does not hold, so it cannot run on the stored data though CI and the co-lead passed it). Earlier:
+  coordinator's real authoring cycle (passed 12-03, $15.80; its committed tool reads `_rej` event files, which an agent makes
+  as a reduction step of a real analysis, user 2026-12-03). Earlier:
   report form, channel, lead and row VB's cells passed (LVB2, step 6's close); the co-lead's verdict path ran live (LV6,
   the 12-03 real cycle), its own cell still needing NICER 4690010101 in the store. Ported at
   6a row LV2 and unrun live: `red_coder_pressure`, `stop_mid_drive`, `pipeline_holder`; needing data absent here:
