@@ -236,3 +236,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   calls, one line each, opened by `view_receipt`; texts shown and closed coding links one line each, older calls
   counted); `needed` marks index lines; the sections carry what each report, answer and link found; the closed coding
   link's section removed (no fork summarises a closed link), the open link's stays.
+- 2026-12-03 — Subtree stop row S2: `stop` described inside the existing rebrief spans (`conventions.md`'s child-units item, `reviewer.md`'s turn paragraph) and in `analyst.md`'s coordinating paragraph (a `spawn` span): when to stop a child and its subtree, the confirm after the listed work, what stays citable, the restart limit; the children table's time on a brief and since the last step.

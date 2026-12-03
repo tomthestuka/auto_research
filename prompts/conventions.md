@@ -175,8 +175,11 @@ tool. Choose it by what you need back.
 ?><?rebrief - **Your child units: `rebrief`.** `rebrief` hands a child its next brief once its report, or its
   failure, is in your inbox: it works on from what it did before, and its report arrives as the first
   did. A child the run started with you (`list_peers` shows it waiting for its first brief) takes its
-  first brief by `rebrief`. `list_peers` lists your children and your open jobs; `message` reaches a
-  child that has finished.
+  first brief by `rebrief`. `list_peers` lists your children and your open jobs, with how long a
+  working child has held its brief and when it last took a step; `message` reaches a child that has
+  finished. `stop` ends a child and every unit under it once its work no longer serves your task or
+  it has stalled: what they reported to you stays citable, and the stop counts toward your restart limit. With
+  work in progress, the first `stop` lists it; call `stop` again with `confirm` true to end it.
 ?>- **A hand-off: a brief.** When your report tools offer a brief (their `report` argument lists
   them), direction for the unit your report hands work to (a tool request) is a brief of its own
   beside your report, written with `write_report` and `report` set to the

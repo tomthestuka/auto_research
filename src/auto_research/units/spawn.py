@@ -368,14 +368,15 @@ class SpawnRight:
         return await self.spawner.stop(self.instance, child, call=call, confirm=confirm)
 
     def tool_defs(self) -> list[dict]:
-        """The tools the right declares: ``regrant`` and ``rebrief``, and ``spawn`` when the grant lists a
-        definition to spawn (row 6a X)."""
-        from auto_research.agents.react import rebrief_tool_def, regrant_tool_def, spawn_tool_def
+        """The tools the right declares: ``regrant``, ``rebrief`` and ``stop`` (they follow having children,
+        row 6a X; ``stop`` row S2 of the subtree stop), and ``spawn`` when the grant lists a definition to
+        spawn."""
+        from auto_research.agents.react import rebrief_tool_def, regrant_tool_def, spawn_tool_def, stop_tool_def
 
         spawn = [spawn_tool_def(self.children, self.grant.author_tools, models=self.spawner.model_choices(),
                                 defaults={name: self.spawner.default_model(name) for name in self.children})]
         return [*(spawn if self.children else []), regrant_tool_def(self.children, self.grant.author_tools),
-                rebrief_tool_def(self.spawner.run.max_briefs)]
+                rebrief_tool_def(self.spawner.run.max_briefs), stop_tool_def()]
 
     def mine(self) -> list[Child]:
         return [c for c in self.spawner.children.values() if c.parent == self.instance]
@@ -386,7 +387,8 @@ class SpawnRight:
 
     def table(self) -> str:
         """The children table, outside the conversation: each child, its definition, receipt source,
-        briefs handed and state."""
+        briefs handed and state; a child at work with the time on its brief and since its last step
+        (:meth:`_at_work`, plan §2.8: what shows a stall)."""
         mine = self.mine()
         if not mine:
             return "Your child units: none yet" + ("; spawn starts one." if self.children else ".")
@@ -398,8 +400,18 @@ class SpawnRight:
         cap = self.spawner.run.max_briefs
         return "Your child units:\n" + "\n".join(
             f"- {c.instance} — {c.definition}, receipts {c.source}:…; brief {c.briefs} of {cap}; "
-            + (f"stopped by {c.stopped_by}; its filed reports stay citable" if c.stopped_by
-               else states.get(c.status, c.status)) + "." for c in mine)
+            + (f"stopped by {c.stopped_by}; what it reported to you stays citable" if c.stopped_by
+               else states.get(c.status, c.status) + self._at_work(c)) + "." for c in mine)
+
+    def _at_work(self, child: Child) -> str:
+        """For a child at work (``starting``, ``working``): how long it has held its brief and since its last
+        step (``RunMonitor.last_event_at``), on this process's monotonic clock (display only)."""
+        if child.status not in ("starting", "working"):
+            return ""
+        now = time.monotonic()
+        held = f" for {_ago(now - child.since)}" if child.status == "working" and child.since is not None else ""
+        last = getattr(getattr(self.spawner.context, "monitor", None), "last_event_at", lambda _n: None)(child.instance)
+        return held + (f", last step {_ago(now - last)} ago" if last is not None else "")
 
 
 #: A child's grant changed by its parent (CLAUDE.md §9.7 Grants, row K6b): ``{instance, parent, grant, sha256,
@@ -452,16 +464,17 @@ def out_of_turns(unit: str, asker: Any) -> str:
 
 def withdrawn_names(before: Any, after: Any) -> list[str]:
     """The tools a change from grant ``before`` to ``after`` withdraws by the grant alone: ``spawn``
-    (``regrant``, ``rebrief``) when no definition is left to spawn, ``author_chain`` when no toolkit is left
-    to author into. A unit with children keeps ``regrant`` and ``rebrief`` whatever this list says (row 6a
-    X: they follow having children; ``Spawner._not_withdrawn`` reads it when a call is made, so the record
-    and its replay need no count of children)."""
+    (``regrant``, ``rebrief``, ``stop``) when no definition is left to spawn, ``author_chain`` when no toolkit
+    is left to author into. A unit with children keeps ``regrant``, ``rebrief`` and ``stop`` whatever this
+    list says (row 6a X: they follow having children; ``Spawner._not_withdrawn`` reads it when a call is
+    made, so the record and its replay need no count of children; ``Spawner.stop`` refuses a unit that is
+    not the caller's child)."""
     from auto_research.agents.react import AUTHOR_CHAIN_TOOL
-    from auto_research.guard.channel import REBRIEF_TOOL, REGRANT_TOOL, SPAWN
+    from auto_research.guard.channel import REBRIEF_TOOL, REGRANT_TOOL, SPAWN, STOP_TOOL
 
     names = []
     if before.spawn and not after.spawn:
-        names += [SPAWN, REGRANT_TOOL, REBRIEF_TOOL]
+        names += [SPAWN, REGRANT_TOOL, REBRIEF_TOOL, STOP_TOOL]
     if before.author_tools and not after.author_tools:
         names.append(AUTHOR_CHAIN_TOOL)
     return names
@@ -1376,7 +1389,9 @@ class Spawner:
             record = self.children.get(name)
             if record is not None:
                 record.stopped_by, record.status = parent, "stopped"
-            unit = self.units.get(name)
+            # A child still being wired holds its unit before the registry admits it (``_wire``): marked too,
+            # so the channel (``SeatRouter``) and the pipeline read the stop on it once it joins.
+            unit = self.units.get(name) or getattr(record, "unit", None)
             if unit is not None:
                 unit.stopped_by = parent
                 if getattr(unit, "_kept_turn", None) is not None:

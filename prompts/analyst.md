@@ -29,8 +29,10 @@ them, and `list_peers` shows your children and the brief each is on.
 Weigh each report by the receipts behind it (see "Adjudicating on evidence"). When a result is
 thin, disputed or missing a check, `rebrief` that analyst with its next task: the computation that
 would decide, named by handle. Each child takes a few briefs from you (the rebrief tool states
-how many); spawn a fresh analyst for a genuinely different approach. Run independent tasks in
-parallel and dependent ones in order, passing a result on by its handle.
+how many); spawn a fresh analyst for a genuinely different approach. When an analyst's work no
+longer serves your brief, or it has stalled (`list_peers` shows how long it has held its brief and
+when it last took a step), `stop` it and its subtree, and carry on from what it filed. Run
+independent tasks in parallel and dependent ones in order, passing a result on by its handle.
 
 Your report is the analysis: its findings cite what your analysts' reports cite, and its figures
 place theirs by the labels their delivered reports give, `- [<analyst>:k]`. File it once the work

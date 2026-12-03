@@ -21,15 +21,26 @@ fabrication, no silent hang: with no handler wired `human` is not an address, an
 - **`router.py`** — the quick channel between any two seats, the human one endpoint (E12).
   `SeatRouter(run_control, human_handler=None, *, monitor=None, mirror=True, store=None)`:
   `register(key, seat)`, `directory(sender)` (every other seat, then `human` when attended),
-  `seat(key)`, `state(key)` (working / finished / not started, for `list_peers`),
+  `seat(key)`, `state(key)` (working / finished / not started, or "stopped by <parent>", for
+  `list_peers`), `stopped_by(key)` (the parent whose stop ended the seat:
+  `units.spawn.Spawner.stop` marks the unit `stopped_by`, row S2 of the subtree stop),
   `record_message(sender, to, text, *, route)` (ledgers a holder's text to its coder),
   `send(sender, to, text, *, handles, receipt_source, reply_dir, kind, model) -> (text,
-  is_error)` (never blocks), `ask_human(query, *, deliver, receipt_source)` (the background wait;
+  is_error)` (never blocks; a text from a stopped seat is refused, "message was not sent: you were stopped
+  by <parent>."; a text to one is refused naming who stopped it, the seats the sender may reach listed
+  without the stopped ones: "message was not sent: <unit> was stopped by <parent | you>. Seats you can
+  reach: …"; a stopped seat stays in the directory, so its address stays declared and `list_peers` reads
+  its state), `ask_human(query, *, deliver, receipt_source)` (the background wait;
   raises `HumanInputRequired` unattended), `outstanding(key)`, `deliver_reply(key, text, *,
   handles=(), kind="reply")` (the human's answer to a seat's query into its inbox, resuming a seat
   that filed meanwhile; the production path the invariant drivers deliver a reply through, C3). Routes: live seat →
   its `RunControl` inbox; a seat with a kept turn → inbox + resume task (registered on
   `RunControl.register_resumed`, a notice to the sender seat when it ends); not started → inbox;
+  A stopped seat is resumed by nothing: `wake`, `_resume_waiting` and `restart` pass it by; a resume of
+  it a parent's stop cancels tells each seat it was resumed for, once, "<unit>'s resumed turn ended:
+  <parent | you> stopped it." (`_tell_stopped`, kind `notice`, read by the task's done callback, so a resume
+  cancelled before its first step tells them too; a cancel by the run's
+  own stop tells nobody, and a seat the same stop ended reads nothing).
   `wake(key, entries)` (D5) resumes an idle seat with a kept turn for the texts its filing batch
   drained and put back (`(sender, kind)` each), through `_resume_waiting(key)`: a seat's message,
   the human's reply, a steer, a child's report, an answer or an alert (`run_control.WAKING_KINDS`, from a
@@ -323,3 +334,4 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
   restart intensity); the human edge is the router's; a child's report reaches its parent's inbox with its placed
   figures (`InboxEntry.figures`, recorded and restored), attached as images where shown; every unit reaches the human
   through the channel.
+- 2026-12-03 — Subtree stop row S2: `SeatRouter.stopped_by`; `send` refuses a text from or to a stopped seat; `state` reads it stopped; `wake`, `_resume_waiting` and `restart` pass it by; a resume the stop cancels tells the seats it was resumed for (`_tell_stopped`).

@@ -131,7 +131,7 @@ ports the guard to other agent SDKs (the step-1 harness plan).
   refused. **Spawn (step 5 S1):** a seat holding a spawn right (`Seat.spawn`, the run's
   `units.spawn.SpawnRight`, given when its grant names any definition to spawn or it has children, row
   6a X) declares `spawn(definition, name, brief, grant?)` (only when its grant lists a definition),
-  `regrant(child, grant)` and `rebrief(child, brief)` last
+  `regrant(child, grant)`, `rebrief(child, brief)` and `stop(child, confirm?)` last
   (`SpawnRight.tool_defs()`; the child's allow-list chosen from the seat's own grant, omitted nothing:
   CLAUDE.md §9.7 Grants; the child named by its parent, row 6a N), from the start of its conversation;
   `ChannelGuard` runs each with the call's id (recorded on the child's `unit.spawn` or the re-brief's
@@ -143,7 +143,15 @@ ports the guard to other agent SDKs (the step-1 harness plan).
   answered at once with the job's id or the refusal as an error; `list_peers` adds the open jobs, and
   `wait_for_reply` counts the units answering them as outstanding; `ParentNotice` stays silent for a
   `job` turn (the registry tells the asker); an `ask` the run stopped during is answered from the ledger
-  (`_interrupted_ask`: the job its call sent, or none). `_parent_of(seat)` is the unit's parent pointer
+  (`_interrupted_ask`: the job its call sent, or none). **Stop (row S2 of the subtree stop):** `stop`
+  (`STOP_TOOL`, `agents.react.stop_tool_def`: `child`, `confirm`; non-strict) is declared with `rebrief`
+  (it follows having children, row 6a X), withdrawn with it (`units.spawn.withdrawn_names`; a kept turn
+  still declaring it answers "stop was withdrawn by <parent>"), and run by `ChannelGuard` with the call's id
+  through `SpawnRight.stop` (`units.spawn.Spawner.stop`; `confirm` true when given as `true`); a `stop` the
+  run stopped during is answered from the ledger (`_interrupted_stop`, over the lines its call recorded:
+  the subtree's `unit.stop` lines, stopped, "its cleanup finished before the run stopped" with the call's
+  `stop.end` (naming the steps it recorded undone), else "at the restart"; a `stop.warned`, nothing stopped and the work it listed; a
+  `stop.refused`, its refusal; none, not stopped). `_parent_of(seat)` is the unit's parent pointer
   (`spawned_parent`: `Unit.parent_instance`, set for every unit under the root, a starting seat's included), else
   the human (the root's), for `ParentNotice` and `SeatRouter._resume`; `ParentNotice` leaves a spawned unit's fresh
   turn to its spawner (which delivers the failure once) and tells the parent of a resumed turn's fault.
@@ -796,3 +804,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   ruling (b): R7 on the delivery path; S); a seat with children holds `rebrief` and `regrant` whatever its spawn list
   (main's ruling a, X); docs name surfaces by provider and the holder, the B1 fixture's pre-6a keys explained (D).
 - 2026-12-03 — Row S (user ruling 2026-12-01, small tuning numbers are settings): `STORE_TIMEOUT_S` and `CALL_ID_WAIT_S` are the settings `store_confirm_timeout_s`, `door_call_id_wait_s` (`env.runtime_timeouts`); defaults unchanged.
+- 2026-12-03 — Subtree stop row S2: `STOP_TOOL` declared with `rebrief` and run by `ChannelGuard` (`SpawnRight.stop`), withdrawn with it; `_interrupted_stop` answers an interrupted stop from its call's `unit.stop`, `stop.end`, `stop.warned` or `stop.refused` lines.

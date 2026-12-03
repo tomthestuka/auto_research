@@ -18,6 +18,7 @@
    "spawn",
    "regrant",
    "rebrief",
+   "stop",
    "ask"
   ],
   "report_tools": [
@@ -81,7 +82,7 @@
     }
    }
   ],
-  "tools_sha256": "a0a21dca21d0158b2093ef6d00efccc82d04bfedda94872d9b2a220785f2d6ce"
+  "tools_sha256": "e03f8211196d4860060edcbb6e02dd2159ae3e0afd2a895bc0e86736c6e38ad6"
  },
  "librarian": {
   "names": [
@@ -99,6 +100,7 @@
    "spawn",
    "regrant",
    "rebrief",
+   "stop",
    "ask"
   ],
   "report_tools": [
@@ -162,7 +164,7 @@
     }
    }
   ],
-  "tools_sha256": "a9eadccf91e8c43bcaaa30a8693c9a33e64d0cacf7817115951c3df50df956bf"
+  "tools_sha256": "ca25c88bb77f5a04f38b19e597a083c4b41143d50f6b7bb8312e9ae18e23c1dc"
  },
  "worker": {
   "names": [
@@ -190,6 +192,7 @@
    "spawn",
    "regrant",
    "rebrief",
+   "stop",
    "ask"
   ],
   "report_tools": [
@@ -261,7 +264,7 @@
     }
    }
   ],
-  "tools_sha256": "60609529072e399e04b23ce8ffe3e2c11c3afd01147edbb97bdff0d83f8f03e0"
+  "tools_sha256": "41e6f75c6bd094f4d25a6d281c72a9ce20d587b68abe39c4fa9ddfeb59fd9555"
  },
  "lead": {
   "names": [
@@ -279,6 +282,7 @@
    "spawn",
    "regrant",
    "rebrief",
+   "stop",
    "ask"
   ],
   "report_tools": [
@@ -350,7 +354,7 @@
     }
    }
   ],
-  "tools_sha256": "588478df675b823858834f7f458010f603919b7e6b1cc7c080eb8d81c6eee8e3"
+  "tools_sha256": "6043ed0e5d1c518a703bd6274e8c03042032e5667319a3d90f3ce2efd320dfb3"
  },
  "lead_pipeline": {
   "names": [
@@ -371,6 +375,7 @@
    "spawn",
    "regrant",
    "rebrief",
+   "stop",
    "ask"
   ],
   "report_tools": [
@@ -442,7 +447,7 @@
     }
    }
   ],
-  "tools_sha256": "a0b3dbd96130714413dc89ce8bf40d98c6ba5c1fce887b114b678c39d4fe9eb6"
+  "tools_sha256": "71bc03ec27d5f2846238f88be42f175675c21af0ba9650bac8dfd69dee731af4"
  },
  "worker_no_env": {
   "names": [
@@ -468,6 +473,7 @@
    "spawn",
    "regrant",
    "rebrief",
+   "stop",
    "ask"
   ],
   "report_tools": [
@@ -539,7 +545,7 @@
     }
    }
   ],
-  "tools_sha256": "de8ccc77580a702b0ea00963d1394ecdd926afa9edad44c97e4916febde40ad4"
+  "tools_sha256": "944a83ddcc12ba45cb79afa5f76523d103d719e93161c9f4fc6762479294cf90"
  },
  "lead_catalog": {
   "names": [
@@ -558,6 +564,7 @@
    "spawn",
    "regrant",
    "rebrief",
+   "stop",
    "ask"
   ],
   "report_tools": [
@@ -629,6 +636,6 @@
     }
    }
   ],
-  "tools_sha256": "8e7c5ad8e4ebcd2715fd130ba45f61443acd10a5a896e1cf09fa203701aed6de"
+  "tools_sha256": "06ce14484eb4e2c2cc2cd5377b9ad6e39b2eeca6c93adaf8a1c30a5058baf175"
  }
 }
