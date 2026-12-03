@@ -55,7 +55,7 @@ roles:
       # This roster is where that is settled: one fixed corpus, planted defects, matched controls.
       #
       # Prices are omitted where litellm carries the model (re-checked 2026-11-04: it prices
-      # `qwen3.8-max`, `deepseek-v4-pro`, and `zai/glm-5.3` at the vendor's 1.4 / 4.4 / 0.26),
+      # `qwen3.8-max`, `deepseek-flash`, and `zai/glm-5.3` at the vendor's 1.4 / 4.4 / 0.26),
       # since a hand-copied rate that shadows a maintained one is a liability.
       #
       # `reasoning: {effort: high}` and `max_output_tokens: 16384` mirror the OpenAI members, so a
@@ -73,15 +73,15 @@ roles:
         parameters:
           max_output_tokens: 16384
           reasoning: {effort: high}
-      # `deepseek-v4-pro` is text-only by its vendor (pricing table: Vision "Not supported"); the
-      # 2026-08-25 project policy that made every DeepSeek model text-only is retired (2026-11-04).
+      # `deepseek-flash` (DeepSeek-V4.1-Flash-1017) is DeepSeek's only model here (user, 2026-12-02);
+      # the 2026-08-25 project policy that made every DeepSeek model text-only is retired (2026-11-04).
       # NOTE: in the grid this member failed 5 of 20 reviews with "provider returned no structured
       # output for ToolReviewVerdict" -- a 25 per cent hard failure on long ReAct trajectories that
       # a nine-schema probe on short conversations did not reveal. A gate_bench review is a shorter
       # exchange, so it may not recur here; if it does, its n is what suffers and the run must say so.
-      - name: deepseek_v4_pro
+      - name: deepseek_flash
         provider: deepseek
-        model: deepseek-v4-pro
+        model: deepseek-flash
         parameters:
           max_output_tokens: 16384
           reasoning: {effort: high}

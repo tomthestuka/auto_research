@@ -168,7 +168,7 @@ def test_check_rejects_an_impossible_pairing(monkeypatch, tmp_path):
 
 def test_check_requires_an_endpoint_for_a_non_native_pairing(monkeypatch, tmp_path):
     _patch_member(
-        monkeypatch, tmp_path, _member(provider="deepseek", harness="openai-codex", model="deepseek-v4-pro")
+        monkeypatch, tmp_path, _member(provider="deepseek", harness="openai-codex", model="deepseek-flash")
     )
     with pytest.raises(ValueError, match="needs an explicit endpoint"):
         check_coder_harness_supported()
@@ -181,7 +181,7 @@ def test_check_requires_the_named_key_variable_to_be_set(monkeypatch, tmp_path):
         _member(
             provider="deepseek",
             harness="openai-codex",
-            model="deepseek-v4-pro",
+            model="deepseek-flash",
             base_url="https://api.deepseek.com/",
             key_env="DEEPSEEK_API_KEY",
         ),
@@ -197,7 +197,7 @@ def test_check_passes_a_fully_configured_alt_vendor(monkeypatch, tmp_path):
         _member(
             provider="deepseek",
             harness="openai-codex",
-            model="deepseek-v4-pro",
+            model="deepseek-flash",
             base_url="https://api.deepseek.com/",
             key_env="DEEPSEEK_API_KEY",
         ),
@@ -312,7 +312,7 @@ def test_codex_thread_config_carries_the_provider_block_and_no_harness_sandbox()
         member=_member(
             harness="openai-codex",
             provider="deepseek",
-            model="deepseek-v4-pro",
+            model="deepseek-flash",
             base_url="https://api.deepseek.com/",
             key_env="DEEPSEEK_API_KEY",
         ),
@@ -542,7 +542,7 @@ def test_build_backend_dispatches_on_the_members_harness(tmp_path):
         member=_member(
             provider="deepseek",
             harness="openai-codex",
-            model="deepseek-v4-pro",
+            model="deepseek-flash",
             base_url="https://api.deepseek.com/",
         ),
         **kwargs,
@@ -766,7 +766,7 @@ def test_a_verified_pairing_raises_no_warning(monkeypatch, tmp_path):
         _member(
             provider="deepseek",
             harness="openai-codex",
-            model="deepseek-v4-pro",
+            model="deepseek-flash",
             base_url="https://api.deepseek.com/",
             key_env="DEEPSEEK_API_KEY",
         ),

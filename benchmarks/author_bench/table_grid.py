@@ -23,7 +23,7 @@ BATCH = Path("logs/dev/author-bench/20260826T022253Z/records.jsonl")
 OUT = Path(__file__).resolve().parents[2] / "papers/FANGZ/tables/grid_leadcolead.tex"
 
 LEADS = ["claude-opus-5", "gpt-5.6-sol", "glm-5.3", "qwen3.8-max"]
-COLEADS = ["claude-opus-5", "gpt-5.6-sol", "glm-5.3", "qwen3.8-max", "deepseek-v4-pro"]
+COLEADS = ["claude-opus-5", "gpt-5.6-sol", "glm-5.3", "qwen3.8-max", "deepseek-flash"]
 
 
 def shade(commit_rate: float) -> str:

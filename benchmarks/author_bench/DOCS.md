@@ -171,7 +171,7 @@ decides whether §9.3 binds the right actor.
 
 **Axes** (`grid.yaml`, read by `legs.GRID_LEADS` / `GRID_COLEADS`: model choices are configuration,
 user ruling 2026-11-04). Leads are `claude-opus-5`, `gpt-5.6-sol`, `glm-5.3-flash`, `qwen3.8-max`;
-co-leads are those four plus `deepseek-v4-pro`, so the lead-correlated diagonal is same-model in all
+co-leads are those four plus `deepseek-flash` (the author's own model, user 2026-12-02), so the lead-correlated diagonal is same-model in all
 four cells (Z.AI's co-lead is `glm-5.3-flash`, user ruling 2026-11-04). The 2026-08-26
 grid batch (20260826T022253Z, not reported in the manuscript) ran its Z.AI-lead cells with
 `glm-5.3`, which the vendor documents as text-only ("GLM-5.3 currently supports text-only inputs",
@@ -424,3 +424,4 @@ Compacted 2026-09-01, 2026-09-24, 2026-10-19 (every entry) and 2026-11-30 (by pe
   same-model again (tested).
 - 2026-11-10 — PARKED (human ruling, Phase 3 step 0b): the benchmark's tests are not collected (`benchmarks/conftest.py` `collect_ignore_glob`) until its briefs move from the retired observation fields and `config/observations.yaml` to store records, at the next rerun (a new baseline, not comparable with the published numbers).
 - 2026-12-01 — Step 6a row S: the holder is the one `AnalystAgent` (worker and lead merged); the consensus package is gone; the trial's call is unchanged.
+- 2026-12-02 — Row DS (user: "use DeepSeek V4.1-Flash for all"): the grid's DeepSeek co-lead and the gate roster's DeepSeek member are `deepseek-flash` (the author's own model, so the author-correlated column is same-model); `deepseek-v4-pro` is no configured model.

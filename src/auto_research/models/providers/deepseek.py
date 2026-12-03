@@ -12,11 +12,10 @@ function tool with ``tool_choice="auto"``, and the terminal-compose shape of too
 ``tool_choice="none"``. The strict-schema reply carried exactly the declared keys, bare, with no
 fence, so the constraint is real rather than advisory.
 
-Which DeepSeek model takes images is its entry in ``config/model_capabilities.yaml``: V4.1-Flash
-(``deepseek-flash``) does — "The Responses API accepts images with the `deepseek-flash` model",
-carried as ``input_image`` parts — and ``deepseek-v4-pro`` does not (its pricing table's Vision row
-reads "Not supported").
-File input is not supported on this dialect, so a document reaches every model as the local parse.
+DeepSeek's only model here is V4.1-Flash (``deepseek-flash``); it takes images — "The Responses API
+accepts images with the `deepseek-flash` model", carried as ``input_image`` parts. A document
+reaches it only as a Files API ``file_id`` (uploaded and parsed server side), never inline, so this
+adapter sends the local parse.
 """
 
 from auto_research.models.providers._media import MediaLimits
@@ -52,9 +51,9 @@ DEEPSEEK_VENDOR = ResponsesVendor(
     # The endpoint the vendor documents for this dialect; the same host the Codex harness uses.
     base_url="https://api.deepseek.com/",
     key_env="DEEPSEEK_API_KEY",
-    # "content supports strings and `input_text` / `output_text` / `input_image` content parts …
-    # File inputs are not supported" (guides/responses_api), so a document reaches it as the local
-    # parse: its text, and its figure crops for a model that takes images.
+    # A document "can be referenced only by `file_id`. Passing the file content or a file URL in the
+    # request is not supported" (guides/document_parsing; a live inline `input_file` was refused,
+    # 2026-12-02), so a document reaches it as the local parse: its text and its figure crops.
     accepts_inline_documents=False,
     # "prompt_cache_key / prompt_cache_retention: Not supported". Prefix caching is automatic on
     # this API, so withholding the parameter costs the routing hint and nothing else. Also

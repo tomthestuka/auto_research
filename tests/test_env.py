@@ -94,10 +94,10 @@ def test_a_member_naming_key_env_makes_that_variable_required(monkeypatch, tmp_p
 roles:
   coder:
     members:
-      - name: deepseek_v4_pro
+      - name: deepseek_flash
         provider: deepseek
         harness: openai-codex
-        model: deepseek-v4-pro
+        model: deepseek-flash
         base_url: https://api.deepseek.com/
         key_env: DEEPSEEK_API_KEY
 """
@@ -107,7 +107,7 @@ roles:
     message = str(excinfo.value)
     assert "DEEPSEEK_API_KEY" in message
     # The message names who wanted it, because that is what makes it fixable.
-    assert "coder/deepseek_v4_pro" in message
+    assert "coder/deepseek_flash" in message
 
 
 def test_a_configured_key_env_that_is_set_passes(monkeypatch, tmp_path) -> None:
@@ -115,10 +115,10 @@ def test_a_configured_key_env_that_is_set_passes(monkeypatch, tmp_path) -> None:
 roles:
   coder:
     members:
-      - name: deepseek_v4_pro
+      - name: deepseek_flash
         provider: deepseek
         harness: openai-codex
-        model: deepseek-v4-pro
+        model: deepseek-flash
         key_env: DEEPSEEK_API_KEY
 """
     _isolate(monkeypatch, tmp_path, roles, _SOURCES + "DEEPSEEK_API_KEY=d\n")

@@ -113,7 +113,7 @@ PINNED_EFFORT = "high"
 
 # No per-call output cap on the four Responses-dialect vendors (user ruling 2026-09-02). A cap
 # buys no cost protection — a vendor bills the tokens it generated either way — while a cap that
-# is too low destroys the call it was meant to bound: measured the same day, `deepseek-v4-pro` at
+# is too low destroys the call it was meant to bound: measured the same day, a DeepSeek V4 model at
 # `high` effort on the real `author_chain` tool returned an empty 200 having spent all 8,000 of
 # its allowance on reasoning (`reasoning_tokens: 8000`, the only part present). Paying in full for
 # nothing is strictly worse than the unbounded case, and a choked lead call inside a trial is a

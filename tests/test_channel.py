@@ -615,7 +615,7 @@ def test_view_receipt_hands_every_seat_the_figure_with_its_handle(tmp_path):
         return _run(SeatSurface(_SeatTools(), role=seat).execute(
             "view_receipt", {"handle": minted.handle}))
 
-    for provider, model in (("deepseek", "deepseek-v4-pro"), ("zai", "glm-5.3"),
+    for provider, model in (("deepseek", "deepseek-flash"), ("zai", "glm-5.3"), ("zai", "glm-5.2"),
                             ("zai", "glm-5.3-flash")):
         shown = view(provider, model)
         (ref,) = shown.figures

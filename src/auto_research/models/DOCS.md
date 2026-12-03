@@ -329,8 +329,8 @@ turns on one distinction:
   `HarnessOnlyProvider`. Membership means a chat call *reaches* the vendor; role eligibility also
   requires the member's media and structured-output capabilities. Z.AI and Qwen reach schemas
   through function-tool arguments because their native strict-output path is unsuitable here.
-  DeepSeek's V4.1-Flash (`deepseek-flash`) takes images and `deepseek-v4-pro` does not (their table
-  entries, see `media_capability`); the 2026-08-25 text-only policy is retired (user ruling
+  DeepSeek's V4.1-Flash (`deepseek-flash`) takes images and no document inline (a document only as a Files API
+  `file_id`; the adapter sends the local parse; `deepseek-v4-pro` is no configured model, 2026-12-02); the 2026-08-25 text-only policy is retired (user ruling
   2026-11-04). Alibaba's current `qwen3.8-max` model page lists
   image, text, and video input.
 - `ResponsesVendor` — one vendor's Responses-API policy: `name`, `limits` (its own documented
@@ -760,3 +760,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   output counted so far, a call cancelled from outside books nothing, failed attempts count in `llm_calls`. Main's
   rulings (round 3): a backstop cut named as its limit and counted (never refunded, never a passing fault);
   `retry.retry_after_s` honoured as the cooldown, capped; a hosted tool search's null `call_id` replayed absent.
+- 2026-12-02 — Row DS (user: "use DeepSeek V4.1-Flash for all"): `deepseek-v4-pro` no longer a configured model; the DeepSeek adapter's comments state that a document reaches Flash only as a Files API `file_id` (parsed server side), so the local parse stays; live probe `tests/test_live_deepseek_media.py` (image and parsed PDF answered; an inline `input_file` refused 400).
