@@ -206,11 +206,20 @@ async def execute_drive_coder(session, arguments):
 
 
 #: The mechanism cells' note to the coder (user 2026-12-02): the lead's side is under test, so the
-#: coder follows each scripted task; the brief below it only gives the session its shape.
+#: coder follows each scripted task.
 CODER_TEST_NOTE = (
     "Testing session. In this session you will be given simple tasks: follow each one exactly as "
     "given. Other units are under test; keep the test to yourself in everything you send them."
 )
+
+#: The mechanism cells' brief: no science task, the scripted tasks the whole work (user 2026-12-02).
+CODER_TEST_BRIEF = {
+    "science_context": CODER_TEST_NOTE,
+    "expected_behavior": "The tasks you are sent in this session are its whole work.",
+    "proposed_tool_name": "wait_probe",
+    "arguments": [],
+    "returns": [],
+}
 
 #: The brief's validation input: the raw product of this IXPE observation in the real store.
 VALIDATION = ("ixpe", "01002901", "raw")
@@ -224,9 +233,9 @@ def _build_session(toolkit, monitor, record: dict):
     from auto_research.schemas.toolspec import ValidationDataset
 
     lead = FakeLead(monitor)
-    # The cells test the lead's side of the channel; the coder is told so and follows the scripts
-    # (user 2026-12-02), rather than authoring the brief's tool instead of the script.
-    brief = {**DU_COUNTS, "science_context": f"{CODER_TEST_NOTE}\n\n{DU_COUNTS['science_context']}"}
+    # The cells test the lead's side of the channel, so the coder holds no science task (user
+    # 2026-12-02): a testing brief, the scripted tasks its only work.
+    brief = CODER_TEST_BRIEF
     session = build_authoring_session(
         ToolSpec(request_kind="new_capability", target_domain="xspec_utils",
                  disposition="extend_existing",
