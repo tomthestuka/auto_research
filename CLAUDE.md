@@ -165,6 +165,11 @@ in one or two sentences what you will change and which `DOCS.md` files you will 
 **Coding subagents** (rulings 2026-11-09 → 11-30). The coordinating session (**main**) holds the plan, its build-status
 table and every ruling; a coding subagent builds one row of it. Main's brief names the row, its owned regions, exit
 criterion, scratch folder and the documents to read; this part holds what every brief would repeat.
+- **A coordinator per module, tests first** (user ruling 2026-12-03): main hands each module (a plan's set of rows) to a
+  coordinator. Before any row's coding starts, the coordinator defines each row's API (entry points, signatures, the
+  ledger lines and records it writes) and writes the rows' tests against it, each marked `xfail(strict=True)` naming its
+  row; then it spawns one coding agent per row, concurrently. The markers come off when the module's coding is done.
+  The coordinator merges the rows onto its module branch and reports to main, which merges and rules.
 - **Worktree:** work in the git worktree you were started in and commit on its branch; main merges. The editable install
   points at the main checkout, so run every test with `PYTHONPATH=<worktree>/src`.
 - **The board** (`tmp_coord_<topic>.md`, main checkout): claim your regions by symbol before editing, edit only what you
