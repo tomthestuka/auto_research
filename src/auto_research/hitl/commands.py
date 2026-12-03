@@ -85,6 +85,8 @@ class CommandContext:
     monitor: Any | None = None
     # The run's id, carried in button payloads so a tap on ANOTHER run's history is refused.
     run_id: str = ""
+    # (agent_key) -> the parent whose stop ended it, or None (row S5): `/steer` refuses a stopped unit.
+    stopped_by: Callable[[str], str | None] | None = None
 
 
 def _known_commands() -> list[tuple[str, str]]:
@@ -248,6 +250,14 @@ _STOP_REPLY = (
 )
 
 
+def _stopped(ctx: CommandContext, key: str) -> str | None:
+    """The parent whose stop ended ``key`` (row S5), or ``None``."""
+    try:
+        return ctx.stopped_by(key) if ctx.stopped_by is not None else None
+    except Exception:  # noqa: BLE001 — a registry read that fails leaves the steer to the inbox
+        return None
+
+
 def _steer(arg: str, ctx: CommandContext) -> tuple[str, bool]:
     """Queue a steer for one roster id (or ``all``). Returns ``(reply, accepted)``.
 
@@ -266,11 +276,17 @@ def _steer(arg: str, ctx: CommandContext) -> tuple[str, bool]:
     target, message = bits[0], bits[1].strip()
 
     if target.lower() == "all":
-        for _, _, key, _ in rows:
+        live = [key for _, _, key, _ in rows if _stopped(ctx, key) is None]
+        if not live:
+            return (f"{_REJECTED}Every role was stopped by its parent: nothing runs to read a steer.\n"
+                    f"{_roster_listing(ctx)}", False)
+        for key in live:
             ctx.run_control.add_steer(key, message)
+        skipped = len(rows) - len(live)
         return (
-            f"📨 Steer **queued** for all {len(rows)} role(s) — each is delivered at that role's "
-            "next step (a role inside a long tool call sees it when that call returns).",
+            f"📨 Steer **queued** for all {len(live)} live role(s) — each is delivered at that role's "
+            "next step (a role inside a long tool call sees it when that call returns)."
+            + (f" {skipped} stopped role(s) left out: a parent's stop ended them." if skipped else ""),
             True,
         )
 
@@ -290,6 +306,13 @@ def _steer(arg: str, ctx: CommandContext) -> tuple[str, bool]:
             False,
         )
     _, team, key, model = match[0]
+    by = _stopped(ctx, key)
+    if by is not None:
+        return (
+            f"{_REJECTED}`{key}` (id `{target}`) was stopped by {by}: nothing of it runs to read a steer. "
+            f"Steer {by} or another role instead.\n{_roster_listing(ctx)}",
+            False,
+        )
     ctx.run_control.add_steer(key, message)
     return (
         CommandReply(

@@ -486,8 +486,26 @@ further (`units.seats`).
   `list_peers` reads it stopped, nothing resumes it, and a sender waiting on a resume the stop cancelled
   is told once.
 - Rows S3–S5 plug in: per-unit processes (`seat_closer`, built row S3), the coding pipeline (`unit.stopped_by`
-  read by `Chain.close`, built row S4: "A holder its parent stopped" under the coding pipeline), the resume (`units.run.stopped_instances(rows)`; a receiver outside the subtree
-  whose cancelled answer turn left no `unit.turn.end` must not read as stopped mid-turn).
+  read by `Chain.close`, built row S4: "A holder its parent stopped" under the coding pipeline), the resume
+  (built row S5, below).
+- **A stop survives the run's death (row S5; main's rulings Q2–Q4):** the live stop ends the cancelled answer
+  turn of a receiver outside the subtree on the ledger (`unit.turn.end`, outcome `stopped`, `by`;
+  `Spawner._end_answer_turn`, before `stop.end`), so a resume never reads it as the turn the run stopped in.
+  At a resume the set of stopped instances is read from the ledger before any wiring
+  (`units.run.stopped_set`: every `unit.stop`, plus the whole subtree, by the ledger's parent pointers, of a
+  stop still open, `open_stops`: a `unit.stop` and no `stop.end`). A stopped instance is never wired again,
+  starting seats included (Q2): `graph.runtime.wire_seats(stopped=)` builds no unit for it; `Spawner.restore`
+  marks it (`Spawner.stopped`, `Child.status` `stopped`, `stopped_by`), gives a stopped starting seat its table
+  entry from its seat file, starts no life task, re-issues nothing, keeps its address on the channel
+  (`SeatRouter.register_stopped`); `_restore_jobs` reads `job.stopped`, and a job asked by or of a stopped unit
+  with neither line is `stopped` (never re-issued). `Spawner.complete_stops(rows)` (the resume sequence, after
+  the inboxes and the human's open questions, before `run.resume`) completes each open stop once, writing
+  only what the ledger lacks: the missing `unit.stop` lines (`resumed`, leaf to root, the named child's
+  counted in its parent's restart window), the jobs (answered failed once / `job.stopped`, the outside
+  receiver's answer turn ended and its unfinished mark cleared), each stopped holder's open links
+  (`units.pipeline.Pipeline.close_stopped`), the inboxes cleared, `unit.end` "stopped by <parent>", the
+  overseer told, `stop.end` (`resumed: true`). Lines it writes for a stopped holder's links are its stopper's
+  (no line names a stopped unit as its actor after its `unit.stop` but its end and cleanup).
 
 ### Unit wiring (`units/wiring.py`, step 5 W1; ruling 2026-11-22)
 An MTA unit is any agent harness inside the membrane, usable under any orchestrator (ruling
@@ -1812,6 +1830,17 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   `Child.stopped_by`, `Child.since`; lines `STOP_REFUSED` (`stop.refused`), `STOP_WARNED` (`stop.warned`),
   `STOP_END` (`stop.end`), `JOB_STOPPED` (`job.stopped`); in `units.run`: `UNIT_STOP` (`unit.stop`),
   `STOP_KEY` (`stop`), `stopped_instances(rows) -> {instance: {by, child, call, key, open, sequence}}`,
+  row S5: `open_stops(rows) -> [{by, child, call}]`, `ledger_parents(rows) -> {instance: parent}` (a coding
+  group's its holder's), `stopped_set(rows) -> {instance: {by, child, call, ...}}`;
+  `async Spawner.complete_stops(rows) -> [child]`, `Spawner._end_answer_turn(job, by) -> bool` (Q3);
+  `seat_model(record)` (an instance's member handle from its seat file: `list_peers` and the roster for a
+  stopped, unwired instance); `Unit.turn_state` (the unit's current turn's `guard.turn.TurnState`, set where
+  each loop opens a turn, our own and the session driver's; SS6 Q1) and `Child.delivered` (the key whose
+  report last reached the parent): `Spawner._await_accepted(units)` makes a stop wait, bounded by
+  `runtime_interrupt_timeout_s + child_close_timeout_s` (past the session driver's own interrupt wait), for the delivery of a working child whose `turn_end` was accepted, which then
+  stops as a filed child (its `unit.stop` key `None`, one turn counted under `stop`);
+  `units.pipeline.open_links(rows, holder)`, `async Pipeline.close_stopped(rows, by, *, holder, monitor,
+  run_id, source=None) -> [group]`;
   `Run.subtree(name) -> [instance]` (leaf to root); `run_control.RunControl.resumes_of(seat)` and
   `register_background(task, *, seat=None)`.
   Row 6a M: `choosable_members() -> [(<role>/<member>, RoleModelConfig)]` (every member of the unit-facing
@@ -2077,3 +2106,6 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-03 — Row S4, main's rulings after review: a link whose coding program never started closes `start_failed` at a stop, its credit given back (`_close_current`); the "opened while the stop cancels" residual removed, the property pinned instead by a quick test that a link's open never yields between its `pipeline.link.open` line and its group's registration.
 - 2026-12-03 — Row S3 (subtree stop, the stopped units' processes): `UnitProcesses.close(instance)` closes one unit's REPL, driver, shell, opener and `/tmp` and refuses its shell's restart; `adopt(instance, seat, tmp)` keyed by instance; `Spawner.seat_closer` wired to it by `wire_seats`; slow `tests/test_subtree_stop_processes.py` (from the OS and the ledger: no process of a stopped starting seat or spawned child left, the peer's live, the stopped units' store keys revoked by a throwaway store).
 - 2026-12-03 — Row S3 review fixes (logs/dev/reviews/SS3_subtree_stop.md): `UnitProcesses.close` takes its driver, opener and `/tmp` off the run's lists before any await and closes only the REPL while a `shutdown` is under way (C1, each process closed once), and closes the driver first (S1); `_end_stopped` runs the seat's close as its own task waited for up to `child_close_timeout_s` (C2: ✗ "still closing", `spawn.close_timeout`); tests: overlap in both orders, the bounded close, a session-leg cell (the stopped seat's kept session closed, the peer's open), the lists after a close (C3).
+- 2026-12-03 — Row S5 (a stop survives the run's death; main's rulings Q2–Q4): `units.run.open_stops`, `ledger_parents`, `stopped_set`; `Spawner.restore` marks and never wires a stopped instance (a stopped starting seat its table entry from its seat file; its address kept by `SeatRouter.register_stopped`), `_restore_jobs` reads `job.stopped`; `Spawner.complete_stops` completes an open stop once; the live stop writes the outside receiver's `unit.turn.end` (outcome `stopped`, Q3); `units.pipeline.open_links`, `Pipeline.close_stopped` (a stopped holder's open links closed from the ledger and git, no coder started, its lines the stopper's). Tests `tests/test_subtree_stop_resume.py`, `tests/test_subtree_stop_complete.py` (quick), `tests/test_resume_e2e.py` S5 cells (slow).
+- 2026-12-03 — Row S5 follow-ups (main's rulings): a stop waits for the delivery of a child whose `turn_end` was accepted (`Unit.turn_state`, `Child.delivered`, `Spawner._await_accepted`; SS6 Q1), the named child's `unit.stop` key the brief the stop answers (none once filed); `Pipeline.close_stopped` builds an adopted commit's environments (`sandbox.merge_flow.build_commit_environments`); `seat_model`; a stopped instance's model in `list_peers` and the roster.
+- 2026-12-03 — Row S5 (main's call): a stop's wait for an accepted child is bounded by `runtime_interrupt_timeout_s + child_close_timeout_s`, so an agent runtime slow to stop (past `child_close_timeout_s`, within its own interrupt wait) still delivers the filed report; test `test_an_accepted_childs_report_outlasts_a_slow_interrupt`.

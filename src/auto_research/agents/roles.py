@@ -313,6 +313,7 @@ class AgentRole:
         # The guard's record of this turn's exit (T1): its report tools record an accepted
         # turn_end there, and its exit hooks read it.
         turn = TurnState()
+        self.turn_state = turn  # the current turn's record, read by a parent's stop (row S5, SS6 Q1)
         # Built first: a wiring fault (a terminal tool the provider does not declare) leaves no
         # half-open turn in the ledger.
         tool_set = loop_hooks.tool_set(tools, free=free_tools, terminal=terminal_tools,
@@ -1459,8 +1460,8 @@ def _image_viewers(seat: Any) -> dict[str, Any]:
 
     viewers = []
     for key in router.directory(seat.agent_key) if router is not None else ():
-        if key == HUMAN:
-            continue
+        if key == HUMAN or getattr(router, "stopped_by", lambda _key: None)(key) is not None:
+            continue  # a peer a parent's stop ended reads no text (row S5)
         peer_config = getattr(getattr(router.seat(key), "model", None), "config", None)
         if isinstance(peer_config, RoleModelConfig) and media_capability(peer_config).images:
             viewers.append(key)

@@ -36,8 +36,9 @@ import yaml
 REPO = Path(__file__).resolve().parents[1]
 QUESTION = "Tabulate the band ratios of the reduced product and state what they show."
 #: Each role's members, named so the backend's scripted network answers each seat from its own script: the
-#: analysts a parent spawns run on the role's first member (``w0``); the coordinating seat names ``lead``.
-MEMBERS = {"reviewer": ["rev"], "librarian_io": ["lib"], "analyst": ["w0", "lead"]}
+#: analysts a parent spawns run on the role's first member (``w0``); the coordinating seat names ``lead``; a
+#: spawn naming ``analyst/w1`` runs on its own script (row S5's grandchild).
+MEMBERS = {"reviewer": ["rev"], "librarian_io": ["lib"], "analyst": ["w0", "lead", "w1"]}
 #: The run's topology (``config/topology.yaml`` of the run's configuration): the default team, each seat
 #: naming its member.
 SEAT_MEMBERS = {"reviewer": "reviewer/rev", "librarian_io": "librarian_io/lib", "analyst_lead": "analyst/lead"}
@@ -202,7 +203,7 @@ def _of(rows: list[dict], suffix: str, actor: str | None = None) -> list[dict]:
 
 
 def _counts(run: _Run, leg: int) -> dict[str, int]:
-    return {m: len(run.called(leg, m)) for m in ("rev", "lib", "lead", "w0", "colead") if run.called(leg, m)}
+    return {m: len(run.called(leg, m)) for m in ("rev", "lib", "lead", "w0", "w1", "colead") if run.called(leg, m)}
 
 
 @pytest.mark.slow  # four detached backends on the fixture toolkit (a jailed REPL and shell each)
@@ -527,6 +528,143 @@ def test_a_coding_link_killed_open_after_a_submission_in_the_queue_and_after_its
     told = [run.called(leg, "lead")[0]["text"] for leg in (2, 3, 5)]
     assert all("Your coding links, as the runtime restored them" in t for t in told), told
     assert "is committed" in told[-1] and landed[:10] in told[-1]
+    assert [r["event"] for r in rows].count("run.finish") == 1
+
+
+#: What a stopped unit may still leave on the ledger after its ``unit.stop``: its end and its cleanup (row S1's
+#: ``tests/test_subtree_stop.CLEANUP``), and the stop's own record of its jobs.
+STOP_CLEANUP = {"unit.stop", "unit.end", "inbox.cleared", "spawn.close_error", "spawn.close_timeout", "job.stopped", "stop.end"}
+
+
+def _after_stop(rows: list[dict], names: set[str]) -> list[tuple[str, str]]:
+    """Every line a stopped unit wrote (or a line naming it as its instance) after its first ``unit.stop``,
+    but its end and cleanup."""
+    stopped_at: dict[str, int] = {}
+    for r in rows:
+        if r["event"] == "unit.stop":
+            stopped_at.setdefault(r["actor"], r["sequence"])
+    out = []
+    for r in rows:
+        who = r.get("actor") if r.get("actor") in names else (r.get("data") or {}).get("instance")
+        if who not in names or who not in stopped_at or r["sequence"] <= stopped_at[who]:
+            continue
+        if r["event"] in STOP_CLEANUP or (r["event"] == "job.answer" and r["data"].get("stopped")):
+            continue
+        out.append((who, r["event"]))
+    return out
+
+
+#: Where row S5's kill-point runs die, each a line of the coordinator's stop of ``stop_worker``: the leaf's
+#: mark (the child unmarked), the child's mark (nothing cancelled on the ledger), the outside job's answer
+#: (mid-cancel: no unit ended), the leaf's end (mid-close), the stop's end (the call's answer unwritten).
+STOP_KILLS = {
+    "leaf_marked": {"event": "unit.stop", "actor": "stop_helper"},
+    "child_marked": {"event": "unit.stop", "actor": "stop_worker"},
+    "outside_job_answered": {"event": "job.answer", "text": '"stopped": "analyst_lead"'},
+    "leaf_ended": {"event": "unit.end", "actor": "stop_helper", "text": "stopped by"},
+    "stop_ended": {"event": "stop.end", "actor": "analyst_lead"},
+}
+
+
+@pytest.mark.slow  # two detached backends, three spawned or asked units at work
+@pytest.mark.parametrize("point", list(STOP_KILLS))
+def test_a_subtree_stop_killed_mid_way_completes_once_at_the_resume(tmp_path, monkeypatch, point):
+    """Row S5 (plan §2.9): the coordinator stops its child ``stop_worker`` while the worker's own child is in
+    its turn, the worker waits on a job it asked the librarian (in its answer turn) and the reviewer's job
+    to the worker waits for it; the run dies at ``point``. The resumed run completes the stop once: each
+    stopped unit is marked and ended once, leaf to root, and nothing of it acts again (no wiring, turn, call
+    or report); the stop ends once; the coordinator's restart window holds one failed turn; the reviewer's
+    job is answered once; the job the worker asked is closed once and the librarian's answer turn ends once,
+    never re-issued, so the librarian takes its next brief; the coordinator's interrupted call is answered
+    from the ledger; the run finishes."""
+    from auto_research.units.run import child_turns
+    from tests.resume_backend import STOP_HELPER, STOP_WORKER
+
+    run = _Run(tmp_path, monkeypatch, "subtree_stop")
+    lead, subtree = "analyst_lead", {STOP_HELPER, STOP_WORKER}
+    run.leg(1, resume=False, kill=STOP_KILLS[point])
+    assert len(run.called(1, "w1")) == 1, "the helper was in its turn"
+    done = run.leg(2)
+    assert done.verdict.title
+
+    rows = run.rows()
+    for name in subtree:
+        assert len(_of(rows, "unit.stop", name)) == 1, (name, _of(rows, "unit.stop", name))
+        ends = _of(rows, "unit.end", name)
+        assert [e["data"]["reason"] for e in ends] == [f"stopped by {lead}"], (name, ends)
+    # Leaf to root: every mark before any end, the helper ended before the worker.
+    stops = _of(rows, "unit.stop")
+    ends = [r for r in _of(rows, "unit.end") if r["actor"] in subtree]
+    assert max(r["sequence"] for r in stops) < min(r["sequence"] for r in ends)
+    assert [r["actor"] for r in ends] == [STOP_HELPER, STOP_WORKER]
+    assert _after_stop(rows, subtree) == [], "a stopped unit acted after its unit.stop"
+    assert not run.called(2, "w0") and not run.called(2, "w1"), "a stopped unit's model was called at the resume"
+    assert not [r for r in _of(run.rows(2), "unit.spawn") if r["actor"] in subtree], "a stopped unit was wired again"
+    # The stop ended once; completed at the restart unless it had ended before the kill.
+    (end,) = _of(rows, "stop.end", lead)
+    assert end["data"]["instance"] == STOP_WORKER
+    assert bool(end["data"].get("resumed")) is (point != "stop_ended"), end["data"]
+    assert (end in run.rows(2)) is (point != "stop_ended")
+    # One failed turn in the coordinator's window: the brief the stop answered.
+    window = child_turns(rows).get(lead, [])
+    assert [(t.child, t.key, t.failed) for t in window] == [(STOP_WORKER, "brief/1", True)], window
+    # The reviewer's job to the worker: answered once, failed, naming the stop; put in its inbox once.
+    (asked,) = [r["data"]["job"] for r in _of(rows, "job.task") if r["data"].get("to") == STOP_WORKER]
+    answers = [r["data"] for r in _of(rows, "job.answer") if r["data"]["job"] == asked]
+    assert len(answers) == 1 and answers[0]["filed"] is False and answers[0]["stopped"] == lead, answers
+    assert [r["data"]["msg_id"] for r in _of(rows, "inbox.put", "reviewer")].count(f"answer/{asked}") == 1
+    # The worker's job to the librarian: closed once, never answered or re-issued; its answer turn ended once.
+    (outward,) = [r["data"]["job"] for r in _of(rows, "job.task") if r["data"].get("to") == "librarian_io"]
+    assert [r["data"]["job"] for r in _of(rows, "job.stopped")] == [outward]
+    assert not [r for r in _of(rows, "job.answer") if r["data"]["job"] == outward]
+    key = f"job/{outward}"
+    turn_ends = [r for r in _of(rows, "unit.turn.end", "librarian_io") if r["data"].get("key") == key]
+    assert len(turn_ends) == 1 and turn_ends[0]["data"]["outcome"] == "stopped", turn_ends
+    assert not [r for r in _of(run.rows(2), "unit.turn.start", "librarian_io") if r["data"].get("key") == key]
+    # The librarian took its next brief and filed it.
+    librarian = [(r["data"]["key"], r["data"]["filed"]) for r in _of(rows, "spawn.report")
+                 if r["data"]["instance"] == "librarian_io"]
+    assert librarian == [("brief/1", True)], librarian
+    # The coordinator's stop call in flight was answered from the ledger, naming the subtree.
+    told = run.called(2, "lead")[0]["text"]
+    assert "stop was interrupted" in told and f"{STOP_WORKER} and its subtree" in told and "were stopped" in told, told
+    finished = "before the run stopped" if point == "stop_ended" else "at the restart"
+    assert f"its cleanup finished {finished}" in told, told
+    assert [r["event"] for r in rows].count("run.finish") == 1
+
+
+@pytest.mark.slow  # two detached backends, a coding link with its scripted coder
+def test_a_stopped_holders_open_link_is_closed_at_the_resume_and_no_coder_starts(tmp_path, monkeypatch):
+    """Row S5 (plan §2.9, §4.1): the reviewer stops the coordinator (a starting seat holding the coding
+    pipeline) while its link is open, and the run dies right after the holder's mark, before its chain
+    closed the link. At the resume the holder is not wired again; its link closes ``stopped`` (reason
+    "stopped by reviewer") with no coder started; the coding group ends before its holder; the run finishes."""
+    from auto_research.sandbox.merge_queue import branch_tip
+    from tests.fixtures.toolkit import BRANCH
+
+    run = _Run(tmp_path, monkeypatch, "subtree_stop_pipeline", pipeline=True)
+    base = branch_tip(run.toolkit_root, BRANCH)
+    lead = "analyst_lead"
+    run.leg(1, resume=False, kill={"event": "unit.stop", "actor": lead})
+    done = run.leg(2)
+    assert done.verdict.title
+
+    rows = run.rows()
+    (opened,) = _of(rows, "pipeline.link.open", lead)
+    group = opened["data"]["group"]
+    records = [r["data"] for r in _of(rows, "analyst.tool.link_record") if r["data"].get("group") == group]
+    assert [(d["status"], d["reason"]) for d in records] == [("stopped", "stopped by reviewer")], records
+    assert not _of(run.rows(2), "pipeline.link.reopen") and not _of(run.rows(2), "coder.session_start")
+    assert branch_tip(run.toolkit_root, BRANCH) == base, "nothing landed"
+    # The group and its holder ended once each, the group first; the holder was not opened again.
+    ends = [r for r in _of(rows, "unit.end") if r["actor"] in (group, lead)]
+    assert [(r["actor"], r["data"]["reason"]) for r in ends] == [(group, "stopped by reviewer"),
+                                                                  (lead, "stopped by reviewer")], ends
+    assert not _of(run.rows(2), "unit.spawn", lead)
+    assert _after_stop(rows, {lead, group}) == []
+    assert not run.called(2, "lead")
+    (end,) = _of(rows, "stop.end", "reviewer")
+    assert end["data"]["instance"] == lead and end["data"].get("resumed") is True
     assert [r["event"] for r in rows].count("run.finish") == 1
 
 

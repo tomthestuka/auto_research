@@ -218,7 +218,8 @@ JSONL line is unchanged.
 - `python -m auto_research.monitor metrics <ledger> [--receipts DIR] [--json]` (`__main__.py`).
 - `await RunMonitor.open_instance(name, *, definition, parent=None, call=None, model=None) -> UnitIdentity`
   (`model`: a spawned unit's model as its seat file names it, recorded on `unit.spawn` when given, row 6a M)
-  (`unit.spawn`; opening a name already open records nothing) and `await
+  (`unit.spawn`; opening a name already open records nothing, nor a name holding a `unit.stop` line, written
+  here or read back from the ledger: a stopped instance is never opened again, main's ruling Q4, row S5) and `await
   RunMonitor.close_instances(*, reason) -> list[str]` (`unit.end` for each open instance, once).
   Callers: `graph.runtime.open_unit_instances` / `close_unit_instances` / `end_units`.
 - `await RunMonitor.close_instance(name, *, reason) -> bool`: `unit.end` for one open instance (a parent's
@@ -307,3 +308,4 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
   router.
 - 2026-12-02 — Row U1: the `cost.call` payload as `observability.CallCost` now holds it (litellm's dollars, the vendor's usage object).
 - 2026-12-03 — Row S1 (subtree stop): `RunMonitor.close_instance(name, *, reason)` ends one instance (`unit.end`), `last_event_at(actor)` a display clock.
+- 2026-12-03 — Row S5 (subtree stop, resume): `RunMonitor.open_instance` writes nothing for a name holding a `unit.stop` line (`STOPPED_EVENT`; tracked live and read back by `_instances_of`, which now also returns the stopped names).

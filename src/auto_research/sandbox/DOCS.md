@@ -460,7 +460,10 @@ adds `drift`), a reused prefix is not
 announced — and every `BUILD_HEARTBEAT_S` (5 min) `env.build.progress` naming the latest build
 started and the minutes elapsed; a fresh build's result reads `built` with that cause (its entry
 from `build_committed_environments` carries `fresh`, set as the build starts). The build
-after a direct-branch commit (`AuthoringSession._build_environments`) records the same events,
+after a direct-branch commit (`AuthoringSession._build_environments`, through the module function
+`build_commit_environments(toolkit_root, manifest, target, *, monitor, commit_sha) -> str`, which K8's
+adoption (`AuthoringSession.adopt`) and a stopped holder's commit adopted at a resume
+(`units.pipeline.Pipeline.close_stopped`, row S5) call too) records the same events,
 with the commit's SHA; its note to the holder names a restored environment as restored. Derived environments are only
 recorded (their prefix is the human's), their declared externals stamped like a built one's. A stop
 leaves the remaining environments untouched. Residuals: reconcile checks without the install lock,
@@ -2583,3 +2586,4 @@ says otherwise.
 - 2026-12-03 — Row S1 review: `PersistentSandbox._call` abandoned by a cancel kills its REPL (the next call starts a fresh one), so a unit whose turn a parent's stop cancelled never reads the abandoned call's result line as its next call's.
 - 2026-12-03 — Row S4 (a stopped holder's pipeline as one node; review fix: no uncommit under a cancel, the session's close saves the commit as a patch): `merge_queue._land` waits, under the lock, for a fast-forward a cancel arrived during, writes `pipeline.land` when the branch moved, then re-raises, so a stop's reconcile reads a settled branch (the "cancel during the fast-forward releases the lock" residual closed).
 - 2026-12-03 — Store liveness row G1 (main's ruling, S1 review F2): a watched call the run's throwaway store did not answer (`StoreUnreachable` at its opening read) stops Layer B with `infrastructure.store_unanswered` (`passing`: not judged, no submission charged) before the sweep.
+- 2026-12-03 — Subtree stop row S5: `build_commit_environments` (the body of `AuthoringSession._build_environments`, unchanged for `commit` and `adopt`) is the one build of a landed commit's environments, also run for a stopped holder's commit adopted at a resume.

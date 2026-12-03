@@ -772,7 +772,8 @@ def _interrupted_stop(call: Any, rows: Sequence[Mapping[str, Any]]) -> str | Non
         ended = mine(STOP_END, "parent")
         failed = [f"{step[0]} ({step[2]})" if len(step) > 2 and step[2] else str(step[0])
                   for step in (ended[-1].get("steps") or [] if ended else []) if len(step) > 1 and not step[1]]
-        cleanup = ("its cleanup finished at the restart" if not ended
+        # A ``stop.end`` the resume wrote (``Spawner.complete_stops``, ``resumed``, row S5): finished there.
+        cleanup = ("its cleanup finished at the restart" if not ended or ended[-1].get("resumed")
                    else "its cleanup finished before the run stopped" + (
                        f", these steps undone: {'; '.join(failed)}" if failed else ""))
         return (head + f"{named} and its subtree ({units}) were stopped, and {cleanup}. What they reported to "

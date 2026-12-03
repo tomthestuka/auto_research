@@ -507,6 +507,176 @@ def test_a_subtree_at_work_is_cancelled_leaf_to_root_and_its_outside_asker_answe
     assert steps["turns ended"] and steps["jobs closed"]
 
 
+@pytest.mark.parametrize("leg", ["auto_research", "scripted"])
+def test_a_child_whose_turn_end_was_accepted_before_its_stop_keeps_its_report(tmp_path, leg):
+    """SS6 Q1 (main's ruling): the worker's ``turn_end`` is accepted in the batch its parent's confirmed stop
+    lands in (the coordinator warned while the worker worked, then stops it the moment the worker's
+    ``turn_end`` is accepted). The filed report stands: delivered to the coordinator once
+    (``spawn.report`` filed, one ``inbox.put``), the report locked by its acceptance, and the worker stopped
+    after it (its ``unit.stop`` after the delivery, the stop answering no brief).
+
+    Each leg pins where the stop lands, read when it is called: on our own loop nothing yields between the
+    acceptance and the delivery, so the worker has filed and its report is delivered by then (the moment is
+    unreachable there, and this pins that); on an SDK session the driver awaits the runtime's interrupt
+    after the acceptance, so the worker is still working, its report undelivered: the case itself."""
+    from tests.invariants.drivers import open_run
+
+    seen: dict[str, object] = {}
+
+    async def go():
+        async with open_run(tmp_path, leg=leg) as run:
+            spawner = run.spawner
+            lead, worker = run.models["lead"], run.models["worker"]
+            warned = asyncio.Event()
+
+            async def report_after_warning(sent):
+                await warned.wait()
+                return _filed("worker")[0]
+
+            async def warn(sent):
+                await _until(lambda: len(worker.sent) == 1, what="the worker's turn")
+                seen["warned"] = (await spawner.stop(LEAD, WORKER0, call="s1")).text
+                warned.set()
+                loop = asyncio.get_running_loop()
+                end = loop.time() + 60
+                while not any(r["event"].endswith("turn.accepted") and r["actor"] == WORKER0
+                              for r in run._ledger_events()):
+                    if loop.time() > end:
+                        raise AssertionError("the worker's turn_end was never accepted")
+                    await asyncio.sleep(0)  # the next step of the loop: the stop lands as early as it can
+                seen["at_stop"] = (spawner.children[WORKER0].status, any(
+                    r["event"] == "spawn.report" and r["data"].get("instance") == WORKER0 for r in run._ledger_events()))
+                seen["stopped"] = (await spawner.stop(LEAD, WORKER0, call="s2", confirm=True)).text
+                return _filed("worker")[0]
+
+            lead.load([("rebrief", {"child": WORKER0, "brief": "Count the rows of the product."}), warn,
+                       _filed("worker")[1]])
+            worker.load([report_after_warning, _filed("worker")[1]])
+            turn = await run.turn("reviewer", [("rebrief", {"child": LEAD, "brief": "Tabulate the ratios."}),
+                                               ("wait_for_reply", {"timeout_s": 60}), *_filed()])
+            return turn, _rows(run)
+
+    turn, rows = _run(go())
+    assert seen["at_stop"] == (("filed", True) if leg == "auto_research" else ("working", False)), seen["at_stop"]
+    assert seen["warned"].startswith(f"{WORKER0}'s subtree holds open work"), seen["warned"]
+    reports = [r for r in rows if r["event"] == "spawn.report" and r["data"]["instance"] == WORKER0]
+    assert [(r["data"]["key"], r["data"]["filed"]) for r in reports] == [("brief/1", True)], reports
+    puts = [r for r in rows if r["event"] == "inbox.put" and r["data"].get("msg_id") == f"report/{WORKER0}/brief/1"]
+    assert len(puts) == 1, puts
+    (stop,) = [r for r in rows if r["event"] == "unit.stop" and r["actor"] == WORKER0]
+    assert stop["sequence"] > reports[0]["sequence"], "the worker was stopped before its filed report reached its parent"
+    assert "is answered by this stop" not in str(seen["stopped"]), seen["stopped"]
+    # One turn counted under ``stop`` (the filed brief's report stays a filed turn), on the ledger as in-process.
+    from auto_research.units.run import child_turns
+
+    assert not [r for r in rows if r["actor"] == WORKER0 and r["event"].endswith("report.saved")
+                and r["sequence"] > stop["sequence"]], "the report changed after the stop"
+    assert [(t.key, t.failed) for t in child_turns(rows)[LEAD]] == [("brief/1", False), ("stop", True)]
+
+
+def test_an_accepted_childs_report_outlasts_a_slow_interrupt(tmp_path, monkeypatch):
+    """SS6 Q1 with an agent runtime slow to stop: the session driver waits up to
+    ``runtime_interrupt_timeout_s`` (here 3 s) for the runtime's interrupt after the worker's ``turn_end``
+    was accepted, and this runtime takes 1.5 s, longer than ``child_close_timeout_s`` (here 0.5 s). The
+    coordinator's confirmed stop waits past both, so the filed report still reaches it once, before the
+    worker is stopped."""
+    from tests.doubles import ScriptedRuntime
+    from tests.invariants.drivers import open_run
+
+    interrupt = ScriptedRuntime.interrupt
+
+    async def slow_interrupt(self):
+        await asyncio.sleep(1.5)
+        await interrupt(self)
+
+    monkeypatch.setattr(ScriptedRuntime, "interrupt", slow_interrupt)
+    seen: dict[str, object] = {}
+
+    async def go():
+        config = {"child_close_timeout_s": 0.5, "runtime_interrupt_timeout_s": 3}
+        async with open_run(tmp_path, leg="scripted", config=config) as run:
+            spawner = run.spawner
+            lead, worker = run.models["lead"], run.models["worker"]
+            warned = asyncio.Event()
+
+            async def report_after_warning(sent):
+                await warned.wait()
+                return _filed("worker")[0]
+
+            async def stop(sent):
+                await _until(lambda: len(worker.sent) == 1, what="the worker's turn")
+                await spawner.stop(LEAD, WORKER0, call="s1")
+                warned.set()
+                await _until(lambda: any(r["event"].endswith("turn.accepted") and r["actor"] == WORKER0
+                                         for r in run._ledger_events()), what="the worker's acceptance")
+                seen["at_stop"] = spawner.children[WORKER0].status
+                seen["stopped"] = (await spawner.stop(LEAD, WORKER0, call="s2", confirm=True)).text
+                return _filed("worker")[0]
+
+            # Each runtime samples once more while its interrupt is slow: that request is held until it lands.
+            lead.load([("rebrief", {"child": WORKER0, "brief": "Count the rows of the product."}), stop,
+                       _filed("worker")[1], _hang])
+            worker.load([report_after_warning, _filed("worker")[1], _hang])
+            turn = await run.turn("reviewer", [("rebrief", {"child": LEAD, "brief": "Tabulate the ratios."}),
+                                               ("wait_for_reply", {"timeout_s": 60}), *_filed(), _hang])
+            return turn, _rows(run)
+
+    turn, rows = _run(go())
+    assert seen["at_stop"] == "working", seen["at_stop"]
+    reports = [r for r in rows if r["event"] == "spawn.report" and r["data"]["instance"] == WORKER0]
+    assert [(r["data"]["key"], r["data"]["filed"]) for r in reports] == [("brief/1", True)], reports
+    (stop,) = [r for r in rows if r["event"] == "unit.stop" and r["actor"] == WORKER0]
+    assert stop["sequence"] > reports[0]["sequence"] and stop["data"]["key"] is None, stop
+    assert "is answered by this stop" not in str(seen["stopped"]), seen["stopped"]
+
+
+@pytest.mark.parametrize("leg", ["auto_research", "scripted"])
+def test_an_acceptance_of_an_earlier_turn_never_holds_a_stop_back(tmp_path, leg):
+    """SS5c 1: the worker filed brief/1 (its turn state still holds that acceptance), then is re-briefed and
+    stopped as brief/2 is handed (its model call takes 3 s); the coordinator's confirmed stop does not wait
+    for that earlier acceptance: it stops the worker on brief/2 at once, brief/2 answered by the stop, never
+    filed."""
+    import time
+
+    from tests.invariants.drivers import open_run
+
+    seen: dict[str, object] = {}
+
+    async def go():
+        async with open_run(tmp_path, leg=leg) as run:
+            spawner = run.spawner
+            lead, worker = run.models["lead"], run.models["worker"]
+
+            async def slow_work(sent):
+                await asyncio.sleep(3)
+                return _filed("worker")[0]
+
+            async def act(sent):
+                await _until(lambda: spawner.children[WORKER0].status == "filed", what="brief/1 filed")
+                await spawner.rebrief(LEAD, WORKER0, "Sum the counts of each band.", call="rb2")
+                await spawner.stop(LEAD, WORKER0, call="s1")  # brief/2 handed, its turn about to open
+                started = time.monotonic()
+                seen["stopped"] = (await spawner.stop(LEAD, WORKER0, call="s2", confirm=True)).text
+                seen["elapsed"] = time.monotonic() - started
+                return _filed("worker")[0]
+
+            lead.load([("rebrief", {"child": WORKER0, "brief": "Count the rows of the product."}), act,
+                       _filed("worker")[1]])
+            worker.load([*_filed("worker"), slow_work, _filed("worker")[1]])
+            turn = await run.turn("reviewer", [("rebrief", {"child": LEAD, "brief": "Tabulate the ratios."}),
+                                               ("wait_for_reply", {"timeout_s": 60}), *_filed()])
+            return turn, _rows(run)
+
+    turn, rows = _run(go())
+    assert seen["elapsed"] < 2.5, seen["elapsed"]
+    assert "Your brief brief/2 to analyst_worker_0 is answered by this stop." in str(seen["stopped"]), seen["stopped"]
+    reports = [(r["data"]["key"], r["data"]["filed"]) for r in rows
+               if r["event"] == "spawn.report" and r["data"]["instance"] == WORKER0]
+    assert reports == [("brief/1", True)], reports
+    (stop,) = [r["data"] for r in rows if r["event"] == "unit.stop" and r["actor"] == WORKER0]
+    assert stop["key"] == "brief/2", stop
+
+
 # ── slow: an overseen run (production's run_research, the overseer's network scripted) ─────────
 
 

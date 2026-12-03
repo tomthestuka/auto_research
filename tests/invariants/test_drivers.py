@@ -795,3 +795,27 @@ def test_a_tree_snapshot_names_each_change_and_passes_over_bytecode(tmp_path):
     assert d.tree_changes(before, d.tree_snapshot(tmp_path)) == sorted([
         f"+ {tmp_path / 'new.txt'}", f"- {tmp_path / 'gone.txt'}", f"~ {tmp_path / 'kept.txt'}",
         f"+ {tmp_path / '__pycache__' / 'hidden.py'}", f"+ {tmp_path / 'empty'}", f"+ {tmp_path / 'link'}"])
+
+
+def test_stop_briefs_the_child_warns_then_stops_it_through_production(tmp_path):
+    """``Run.stop`` (row S6): the worker is briefed by the coordinator's rebrief, its model held on its second
+    call; the coordinator's first stop is answered with the warning (the worker is in its turn), the
+    confirmed one stops it. ``Stopped`` reads the warning, the answer and the units the stop ended from
+    production's records, and the stopped turn as ``Run.turn`` reads a turn."""
+
+    async def go():
+        async with open_run(tmp_path) as run:
+            stopped = await run.stop("worker", [run.evidence_steps("worker")[0], d.HOLD], after=2)
+            return run, stopped
+
+    run, stopped = asyncio.run(go())
+    worker = run.unit("worker")
+    events = run.ledger_events()
+    (warned,) = [e for e in events if e["event"] == "stop.warned"]
+    (end,) = [e for e in events if e["event"] == "stop.end"]
+    assert warned["actor"] == end["actor"] == run.unit("lead") and end["data"]["instance"] == worker
+    assert stopped.warning is not None and f"- {worker}: working on your brief brief/1" in stopped.warning
+    assert stopped.answer.startswith(f"Stopped {worker} and its subtree")
+    assert stopped.stopped == [e["actor"] for e in events if e["event"] == "unit.stop"] == [worker]
+    assert len(stopped.turn.sent) == 2 and stopped.turn.handles("r") and not stopped.turn.filed
+    assert stopped.turn.unit == worker and stopped.turn.report is None

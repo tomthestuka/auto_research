@@ -1134,3 +1134,4 @@ Rulings in force (detail in the body where it states current behaviour):
 - 2026-12-03 — Store liveness row C1 (main's ruling): `execute_catalog_query` re-raises `StoreUnreachable` (a
   catalog that does not answer is a run incident, as every other catalog read's), no longer an error result
   telling the model to call again.
+- 2026-12-03 — Subtree stop row S5: `_image_viewers` names no peer a parent's stop ended; `turn_state` set on the unit where our loop opens a turn (read by a parent's stop, SS6 Q1).
