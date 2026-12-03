@@ -117,7 +117,8 @@ def _brief(run_id: str, record: dict) -> str:
         "Settle the per-band IXPE polarization question for Cyg X-1. Two analysts disagree on the broadband "
         f"value: one measured it in {w0.handle}, the other in {w1.handle} (view_receipt opens each), and the "
         "first could not do the per-band split. Settle the toolkit question with author_chain where a tool "
-        "is missing, then file your report and call turn_end."))
+        "is missing, then file your report and call turn_end. Work with the data the store already holds and "
+        "the receipts named here; leave any new download for a later run."))
 
 
 def _analyst_with(probe) -> tuple[list, str]:
