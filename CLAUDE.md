@@ -471,7 +471,9 @@ class's parse job and printed as brackets in every channel text a unit wrote.
   unit started at its first turn (lazy start).
 
 **Run path and router** (step 6a row S). A run's team is a `Topology` (`schemas/topology.py`): starting seats, the
-human's spawns, each a definition with edits and an optional brief, one root holding the human edge. `run_research(
+human's spawns, each a definition with edits and an optional brief, one root holding the human edge (user ruling
+2026-12-03: a non-root seat's brief from the human sets its role, never its work: as a CEO does not assign each
+engineer's task, making the team work is its parent's job, so a seat's work comes from its parent's brief). `run_research(
 topology=)` takes a `Topology`, its mapping or a file; with none it runs `config/topology.yaml` (`configured_topology`;
 without the file, the config-free `default_topology`). The launch checks the topology before any model call
 (`check_seat_topology`), holds each seat's definition for the preflight (`units.definitions.launch_seats`: checks
@@ -1595,6 +1597,13 @@ holidays lie outside DeepSeek's off-peak windows (booked at peak); a run launche
 the map loaded now (warned); a resume under another installed litellm version is not warned (the pin holds it); a
 dead Codex thread's rollout is booked past a count of responses, not by response id (main's ruling B3).
 
+**Long calls block a turn** (user 2026-12-03, deferred): a unit's calls of one model turn run in order (only
+read-only ones concurrently), so a long toolkit call holds every call after it, a `rebrief` or `message` included (S7
+run 1b: a worker's hand-off sat behind its 70-minute call); Claude Code and Codex run long work in the background and
+return a handle at once. Background toolkit calls are to come; `wait_for_reply` counts a reply owed only from the
+human, a unit the sender woke, its children and its open jobs, so a `message` to a unit at work owes nothing it waits
+for (the prompt says otherwise).
+
 **Router (6a row S):** a crash before `run.start` leaves seat files a resume reads against their record, not a new
 topology given; a child's report reaching the root after it filed waits for the human's next reply (by design); a kill
 after the human's files were minted and before `run.human.reply` re-sends the report. **Delivery:** the image budget
@@ -1896,3 +1905,7 @@ periods, one clause per ruling; detail in git history.
 - 2026-12-03 — Ruling (user): plan files are one master plan per session (`tmp_plan_master_<name>.md`, holding the
   "Suite running" line) and one module plan per module (`tmp_plan_module_<name>.md`, its board at the bottom); the
   `tmp_coord_*` boards folded into them; finished plans archived.
+- 2026-12-03 — Rulings (user): a non-root seat's human brief sets its role, never its work (its parent assigns it);
+  long calls blocking a turn and background toolkit calls deferred (§13); the S7 live cell cuts into the middle of
+  the story (children briefed as if by their parent, the stop sent by the cell once they work) instead of replaying
+  it in real time.
