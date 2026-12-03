@@ -1,0 +1,386 @@
+"""A parent's stop of its own subtree (row S1 of the subtree-stop plan; user rulings 2026-12-02/03;
+``units.spawn.Spawner.stop``).
+
+Quick, on the registry's own pieces: the subtree leaf to root (``Run.subtree``); the stop lines read back
+(``units.run.stopped_instances``, ``child_turns``: one failed turn per stop, under the named child); one
+instance ended on the ledger (``RunMonitor.close_instance``); the overseer's notice of a stop
+(``units.overseer.rebrief_notices``); the resumes of one seat (``RunControl.resumes_of``).
+
+Quick, through production's entry points on a run wired as production wires it (the oracle's
+``open_run``: ``wire_seats``, the run's spawn registry, real model handles over scripted provider
+networks; the reviewer at the root, the coordinator ``analyst_lead`` and the librarian under it, two
+working analyst seats under the coordinator): the stop is called as the ``stop`` tool will call it (row
+S2), from inside the parent's turn (``Spawner.stop``), and the parent's other calls are its real tools.
+
+1. an idle child stops without a confirm: ``unit.stop``, ``unit.end`` "stopped by", ``stop.end`` with its
+   checklist; rebrief, regrant and ask of it answer that it was stopped, and the children table says so;
+2. a stalled child: a stop warns (``stop.warned``, nothing cancelled), a ``confirm`` without a warning in
+   the turn warns, a confirmed one stops; each stop is one failed turn in the caller's restart window, and
+   at the limit its next spawn is refused ``restart_intensity``;
+3. a subtree at work: a grandchild in its turn, a job the child asked out, a job a unit outside asked in, a
+   message resume in flight: all cancelled; the outside asker is answered once; ``unit.end`` leaf to root;
+   nothing of the subtree acts after its ``unit.stop``;
+4. refusals (not a child, already stopped, the run ending) and, in an overseen run, the overseer told
+   (``overseer.notice`` kind ``stop``), never asked;
+5. a spawn by the child waiting for the overseer when its parent stops it: its review runs on and is
+   recorded, the hand-out never performed (no instance is left orphaned).
+"""
+
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+
+from tests.invariants.drivers import CLAIM, report_content
+
+JOB = "# question\nWhat band ratio does the product give?\n# wanted\nThe ratio, a number with its receipt.\n"
+LEAD, WORKER0, WORKER1, LIBRARIAN = "analyst_lead", "analyst_worker_0", "analyst_worker_1", "librarian_io"
+#: What a stopped unit may still leave on the ledger after its ``unit.stop``: its end and its cleanup.
+CLEANUP = {"unit.stop", "unit.end", "inbox.cleared", "spawn.close_error", "spawn.close_timeout"}
+
+
+def _run(coro):
+    return asyncio.run(asyncio.wait_for(coro, timeout=240))
+
+
+async def _until(predicate, *, what: str, timeout: float = 60.0) -> None:
+    """Wait until ``predicate()`` holds (the run's own tasks run meanwhile)."""
+    loop = asyncio.get_running_loop()
+    end = loop.time() + timeout
+    while not predicate():
+        if loop.time() > end:
+            raise AssertionError(f"timed out waiting for {what}")
+        await asyncio.sleep(0.01)
+
+
+async def _hang(sent):
+    """A model call that never answers: a stalled vendor (the provider network lies outside the code)."""
+    await asyncio.Event().wait()
+
+
+def _last_result(sent) -> str:
+    return str(sent.messages[-1].results[-1].content)
+
+
+def _rows(run, event=None):
+    return [r for r in run._ledger_events() if event is None or r["event"] == event]
+
+
+def _filed(role: str = "reviewer") -> list:
+    return [("write_report", {"content": report_content(role, claim=CLAIM)}), ("turn_end", {"summary": "filed"})]
+
+
+def _after_stop(rows, names):
+    """Every line a stopped unit wrote after its ``unit.stop`` but its end and cleanup."""
+    stopped_at = {r["actor"]: r["sequence"] for r in rows if r["event"] == "unit.stop"}
+    return [(r["actor"], r["event"]) for r in rows if r.get("actor") in names and r["actor"] in stopped_at
+            and r["sequence"] > stopped_at[r["actor"]] and r["event"] not in CLEANUP]
+
+
+# ── quick: the registry's pieces ──────────────────────────────────────────────────────────────
+
+
+def _registry():
+    from auto_research.schemas.unit import Grant
+    from auto_research.units import Run, RunScope
+    from auto_research.units.definitions import definition_of
+
+    run = Run(max_agents=20, max_depth=5, scope=RunScope(read=frozenset({"run", "papers", "toolkits"}),
+                                                         write=frozenset({"own"}), network=True,
+                                                         environments=frozenset()))
+    reviewer = definition_of("reviewer")
+    run.start(reviewer, instance="root")
+    run.start(reviewer.model_copy(update={"grant": Grant(spawn=("reviewer",))}), instance="lead", parent="root")
+    # A starting seat under another starting seat: both at depth 0, the helper one generation below.
+    run.start(reviewer.model_copy(update={"grant": Grant()}), instance="helper", parent="lead")
+    run.spawn("lead", reviewer.model_copy(update={"grant": Grant(spawn=("reviewer",))}), call="c1", name="kid")
+    run.spawn("kid", reviewer.model_copy(update={"grant": Grant()}), call="c2", name="grandkid")
+    run.open_group("kid", "c3")
+    run.spawn("root", reviewer.model_copy(update={"grant": Grant()}), call="c4", name="other")
+    return run
+
+
+def test_a_subtree_is_its_root_and_every_instance_under_it_leaf_to_root():
+    run = _registry()
+    assert run.subtree("lead") == ["kid/c3", "grandkid", "kid", "helper", "lead"]
+    assert run.subtree("kid") == ["kid/c3", "grandkid", "kid"]
+    assert run.subtree("other") == ["other"]
+    assert run.subtree("nobody") == []
+
+
+def test_the_stop_lines_read_back_and_count_one_failed_turn_under_the_named_child():
+    from auto_research.units.run import child_turns, stopped_instances
+
+    def stop(seq, instance, child, key=None):
+        return {"event": "unit.stop", "sequence": seq, "actor": instance,
+                "data": {"instance": instance, "by": "p", "child": child, "call": "c9", "key": key, "open": []}}
+
+    rows = [{"event": "spawn.report", "sequence": 1, "actor": "a",
+             "data": {"instance": "a", "parent": "p", "key": "brief/1", "turn": "filed"}},
+            stop(2, "a_child", "a", key="brief/1"), stop(3, "a", "a", key="brief/2"), stop(4, "b", "b")]
+    turns = child_turns(rows)
+    assert [(t.label(), t.failed) for t in turns["p"]] == [("a brief/1", False), ("a brief/2", True),
+                                                           ("b stop", True)]
+    assert "a_child" not in turns, "only the named child counts, in its parent's window"
+    stopped = stopped_instances(list(reversed(rows)))
+    assert set(stopped) == {"a_child", "a", "b"}
+    assert stopped["a_child"] == {"by": "p", "child": "a", "call": "c9", "key": "brief/1", "open": [], "sequence": 2}
+    # A fresh turn of the parent empties its window, the stop's turn too.
+    rows.append({"event": "unit.turn.start", "sequence": 5, "actor": "p", "data": {"action": "brief"}})
+    assert child_turns(rows).get("p") is None
+
+
+def test_one_instance_ends_on_the_ledger_once_and_the_run_end_skips_it(tmp_path):
+    from auto_research.monitor import RunMonitor
+
+    async def go():
+        monitor = RunMonitor(chatter=10, jsonl_path=tmp_path / "monitor.jsonl", run_id="r")
+        for name in ("a", "b"):
+            await monitor.open_instance(name, definition="analyst")
+        first = await monitor.close_instance("a", reason="stopped by p")
+        again = await monitor.close_instance("a", reason="stopped by p")
+        never = await monitor.close_instance("z", reason="stopped by p")
+        rest = await monitor.close_instances(reason="the run ended")
+        return first, again, never, rest, monitor.last_event_at("a"), monitor.last_event_at("z")
+
+    first, again, never, rest, last, unknown = _run(go())
+    assert (first, again, never, rest) == (True, False, False, ["b"])
+    assert last is not None and unknown is None
+    reopened = __import__("auto_research.monitor", fromlist=["RunMonitor"]).RunMonitor(
+        jsonl_path=tmp_path / "monitor.jsonl", run_id="r")
+    assert _run(reopened.close_instance("a", reason="again")) is False, "a reopened ledger knows it ended"
+
+
+def test_the_overseer_reads_a_stop_beside_the_rebriefs_since_its_last_review():
+    from auto_research.units.overseer import rebrief_notices
+
+    rows = [{"event": "overseer.notice", "data": {"from": "p", "to": "c", "key": "brief/2"}},
+            {"event": "overseer.request", "data": {}},
+            {"event": "overseer.notice", "data": {"from": "p", "to": "c", "key": "brief/3"}},
+            {"event": "overseer.notice", "data": {"from": "p", "to": "c", "kind": "stop", "stopped": ["g", "c"]}},
+            {"event": "overseer.notice", "data": {"from": "p", "to": "d", "kind": "stop", "stopped": ["d"]}}]
+    assert rebrief_notices(rows) == ["- p handed c its brief brief/3.",
+                                     "- p stopped c and the units under it (g).", "- p stopped d."]
+
+
+def test_the_resumes_of_one_seat_are_found_whoever_waits_on_them():
+    from auto_research.run_control import RunControl
+
+    async def go():
+        control = RunControl()
+        waited = asyncio.create_task(asyncio.Event().wait())
+        background = asyncio.create_task(asyncio.Event().wait())
+        other = asyncio.create_task(asyncio.Event().wait())
+        control.register_resumed("sender", "seat", waited)
+        control.register_background(background, seat="seat")
+        control.register_background(other)
+        found = control.resumes_of("seat")
+        for task in (waited, background, other):
+            task.cancel()
+        await asyncio.wait({waited, background, other})
+        await asyncio.sleep(0)
+        return found, [waited, background], control.resumes_of("seat")
+
+    found, expected, after = _run(go())
+    assert found == expected and after == []
+
+
+def test_the_run_ending_refuses_a_stop_and_records_why():
+    from auto_research.units.spawn import Child, Spawner
+
+    rows: list = []
+
+    class Monitor:
+        async def record(self, team, event, *, level, actor, summary, data):
+            rows.append({"event": event, "actor": actor, "data": data})
+
+    spawner = Spawner(_registry(), context=SimpleNamespace(run_id=None, run_control=None, monitor=Monitor(),
+                                                           router=None))
+    spawner.children["kid"] = Child(instance="kid", parent="lead", definition="reviewer", source="kid", status="idle")
+    spawner.closed = True
+    outcome = _run(spawner.stop("lead", "kid", call="c9"))
+    assert outcome.is_error and outcome.text.startswith("stop was refused: stopping: the run is ending")
+    assert [(r["event"], r["data"]["rule"]) for r in rows] == [("stop.refused", "stopping")]
+    assert not spawner.stopped
+
+
+# ── quick: production's run (the oracle's open_run) ───────────────────────────────────────────
+
+
+def test_an_idle_child_stops_at_once_and_is_refused_every_later_brief_grant_and_job(tmp_path):
+    from tests.invariants.drivers import open_run
+
+    seen: dict[str, str] = {}
+
+    async def go():
+        async with open_run(tmp_path, workers=1) as run:
+            spawner = run.spawner
+
+            async def stop(sent):
+                seen["stop"] = (await spawner.stop("reviewer", LIBRARIAN, call="s1")).text
+                return ("rebrief", {"child": LIBRARIAN, "brief": "Find the band-ratio papers."})
+
+            def keep(name, item):
+                def call(sent):
+                    seen[name] = _last_result(sent)
+                    return item
+                return call
+
+            script = [stop,
+                      keep("rebrief", ("regrant", {"child": LIBRARIAN, "grant": {}})),
+                      keep("regrant", ("ask", {"to": LIBRARIAN, "brief": JOB})),
+                      keep("ask", ("list_peers", {})),
+                      keep("list_peers", _filed()[0]), _filed()[1]]
+            turn = await run.turn("reviewer", script)
+            return turn, _rows(run), spawner
+
+    turn, rows, spawner = _run(go())
+    assert turn.filed, turn.error
+    assert seen["stop"].startswith(f"Stopped {LIBRARIAN} and its subtree ({LIBRARIAN}), leaf to root:"), seen["stop"]
+    assert "Its filed reports stay citable." in seen["stop"]
+    assert "This stop counts toward your restart limit: 1 of your last 100 child turns" in seen["stop"]
+    assert not [r for r in rows if r["event"] == "stop.warned"], "an idle subtree needs no confirm"
+    (stop,) = [r for r in rows if r["event"] == "unit.stop"]
+    assert stop["actor"] == LIBRARIAN and stop["data"] == {"instance": LIBRARIAN, "by": "reviewer",
+                                                           "child": LIBRARIAN, "call": "s1", "key": None, "open": []}
+    ends = [r for r in rows if r["event"] == "unit.end" and r["actor"] == LIBRARIAN]
+    assert ends[0]["data"]["reason"] == "stopped by reviewer" and ends[0]["sequence"] > stop["sequence"]
+    (end,) = [r["data"] for r in rows if r["event"] == "stop.end"]
+    steps = {what: (done, detail) for what, done, detail in end["steps"]}
+    assert steps["turns ended"][0] and steps["ended on the ledger"][0] and steps["inboxes cleared"][0]
+    # A starting seat's processes belong to the run's until row S3 closes them per unit.
+    assert steps["processes closed"] == (False, f"{LIBRARIAN}: they close with the run's")
+    for tool in ("rebrief", "regrant"):
+        assert seen[tool].startswith(f"{tool} was refused: stopped: {LIBRARIAN} was stopped by reviewer"), seen[tool]
+    assert seen["ask"].startswith(f"ask was not sent: {LIBRARIAN} was stopped by reviewer"), seen["ask"]
+    (line,) = [ln for ln in seen["list_peers"].splitlines() if ln.startswith(f"- {LIBRARIAN} — librarian_io, receipts")]
+    assert line.endswith("; brief 0 of 100; stopped by reviewer; its filed reports stay citable."), line
+    assert spawner.stopped_by(LIBRARIAN) == "reviewer" and spawner.children[LIBRARIAN].status == "stopped"
+
+
+def test_a_warning_holds_for_the_turn_it_was_read_in():
+    """The confirm rule: a ``confirm`` stops only after a warning for that child in the caller's current
+    turn; every turn start of the caller (``Spawner.turn_started``, which ``Unit._react`` calls) empties
+    the warnings it was given, a message resume's too."""
+    from auto_research.units.spawn import Child, Spawner
+
+    rows: list = []
+
+    class Monitor:
+        async def record(self, team, event, *, level, actor, summary, data):
+            rows.append({"event": event, "actor": actor, "data": data})
+
+    async def go():
+        spawner = Spawner(_registry(), context=SimpleNamespace(run_id=None, run_control=None, monitor=Monitor(),
+                                                               router=None))
+        task = asyncio.create_task(asyncio.Event().wait())
+        spawner.children["kid"] = Child(instance="kid", parent="lead", definition="reviewer", source="kid",
+                                        status="working", key="brief/1", briefs=1, task=task)
+        first = await spawner.stop("lead", "kid", call="c1", confirm=True)
+        spawner.turn_started("lead", "resume")
+        second = await spawner.stop("lead", "kid", call="c2", confirm=True)
+        held = task.done()
+        third = await spawner.stop("lead", "kid", call="c3", confirm=True)
+        return first, second, held, third, task.cancelled(), spawner
+
+    first, second, held, third, cancelled, spawner = _run(go())
+    for warned in (first, second):
+        assert not warned.is_error and warned.text.startswith("kid's subtree holds open work:\n- kid: working on "
+                                                              "your brief brief/1"), warned.text
+        assert warned.text.endswith('To stop it, call stop(child="kid", confirm=true).')
+    assert not held, "a warning cancels nothing"
+    assert third.text.startswith("Stopped kid and its subtree (grandkid, kid), leaf to root:") and cancelled
+    assert [r["event"] for r in rows].count("stop.warned") == 2
+    assert [r["actor"] for r in rows if r["event"] == "unit.stop"] == ["grandkid", "kid"]
+    assert set(spawner.stopped) == {"grandkid", "kid", "kid/c3"}, "the coding group is marked with its holder"
+
+
+def test_a_stalled_child_is_stopped_on_a_confirm_after_its_warning_and_counts_toward_the_restart_limit(tmp_path):
+    from tests.invariants.drivers import open_run
+
+    seen: dict[str, object] = {}
+
+    async def go():
+        async with open_run(tmp_path, workers=1,
+                            config={"restart_intensity": {"failures": 2, "window": 5}}) as run:
+            spawner = run.spawner
+            run.models["lead"].load([_hang])
+
+            async def warn_then_stop(sent):
+                await _until(lambda: len(run.models["lead"].sent) == 1, what="the lead's model call")
+                lead = spawner.children[LEAD]
+                seen["warned"] = await spawner.stop("reviewer", LEAD, call="s1", confirm=True)
+                seen["after_warning"] = (lead.status, lead.task.done(), dict(spawner.stopped))
+                seen["stopped"] = await spawner.stop("reviewer", LEAD, call="s2", confirm=True)
+                seen["librarian"] = await spawner.stop("reviewer", LIBRARIAN, call="s3")
+                seen["turns"] = [(t.label(), t.failed) for t in spawner.child_turns["reviewer"]]
+                return ("spawn", {"definition": "analyst", "name": "fresh", "brief": "Count the rows."})
+
+            def refused(sent):
+                seen["spawn"] = _last_result(sent)
+                return _filed()[0]
+
+            turn = await run.turn("reviewer", [("rebrief", {"child": LEAD, "brief": "Tabulate the ratios."}),
+                                               warn_then_stop, refused, _filed()[1]])
+            return turn, _rows(run)
+
+    turn, rows = _run(go())
+    assert turn.filed, turn.error
+    warned = seen["warned"]
+    assert not warned.is_error and warned.text.startswith(
+        f"{LEAD}'s subtree holds open work:\n- {LEAD}: working on your brief brief/1 for "), warned.text
+    assert "last step" in warned.text and f'call stop(child="{LEAD}", confirm=true).' in warned.text
+    assert seen["after_warning"] == ("working", False, {}), "a warning stops and cancels nothing"
+    (line,) = [r for r in rows if r["event"] == "stop.warned"]
+    assert line["actor"] == "reviewer" and line["data"]["instance"] == LEAD and line["data"]["call"] == "s1"
+    assert line["data"]["open"][0].startswith(f"{LEAD}: working on your brief brief/1")
+    stopped = seen["stopped"].text
+    assert stopped.startswith(f"Stopped {LEAD} and its subtree ({WORKER0}, {LEAD}), leaf to root:"), stopped
+    assert f"Your brief brief/1 to {LEAD} is answered by this stop." in stopped
+    assert "1 of your last 5 child turns ended without a report; spawn and rebrief go while fewer than 2 did." in stopped
+    assert [(r["actor"], r["data"]["key"]) for r in rows if r["event"] == "unit.stop"] == [
+        (WORKER0, None), (LEAD, "brief/1"), (LIBRARIAN, None)]
+    assert seen["turns"] == [(f"{LEAD} brief/1", True), (f"{LIBRARIAN} stop", True)]
+    assert seen["spawn"].startswith("spawn was refused: restart_intensity: 2 of your last 5 child turns ended "
+                                    f"without a report ({LEAD} brief/1, {LIBRARIAN} stop)"), seen["spawn"]
+    # The lead's brief turn was cancelled: nothing of it reached the reviewer, nothing ran after its stop.
+    assert not [r for r in rows if r["event"] == "spawn.report" and r["data"]["instance"] == LEAD]
+    assert _after_stop(rows, {LEAD, WORKER0, LIBRARIAN}) == []
+    ends = [r["actor"] for r in rows if r["event"] == "unit.end" and r["data"]["reason"] == "stopped by reviewer"]
+    assert ends == [WORKER0, LEAD, LIBRARIAN]
+
+
+def test_refusals_name_the_rule_and_a_stop_is_never_refused_for_the_restart_limit(tmp_path):
+    from tests.invariants.drivers import open_run
+
+    seen: dict[str, object] = {}
+
+    async def go():
+        async with open_run(tmp_path, workers=1,
+                            config={"restart_intensity": {"failures": 1, "window": 5}}) as run:
+            spawner = run.spawner
+
+            async def stops(sent):
+                seen["not_child"] = await spawner.stop("reviewer", WORKER0, call="s1")
+                seen["first"] = await spawner.stop("reviewer", LIBRARIAN, call="s2")
+                seen["again"] = await spawner.stop("reviewer", LIBRARIAN, call="s3")
+                # At the restart limit now (one failed turn of one), a stop still goes.
+                seen["at_limit"] = await spawner.stop("reviewer", LEAD, call="s4")
+                seen["by_stopped"] = await spawner.stop(LEAD, WORKER0, call="s5")
+                return _filed()[0]
+
+            await run.turn("reviewer", [stops, _filed()[1]])
+            return _rows(run)
+
+    rows = _run(go())
+    assert seen["not_child"].is_error and seen["not_child"].text == (
+        f"stop was refused: child: {WORKER0} is not a child unit of reviewer; a unit stops only its own children")
+    assert not seen["first"].is_error
+    assert seen["again"].is_error and seen["again"].text.startswith(
+        f"stop was refused: stopped: {LIBRARIAN} was stopped by reviewer "), seen["again"].text
+    assert not seen["at_limit"].is_error and seen["at_limit"].text.startswith(f"Stopped {LEAD}")
+    assert seen["by_stopped"].text.startswith("stop was refused: stopped: you were stopped by reviewer ")
+    assert [(r["data"]["instance"], r["data"]["rule"]) for r in rows if r["event"] == "stop.refused"] == [
+        (WORKER0, "child"), (LIBRARIAN, "stopped"), (WORKER0, "stopped")]

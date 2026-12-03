@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass, is_dataclass
 from datetime import UTC, datetime
 import json
 from pathlib import Path
+import time
 from threading import Lock
 from typing import Any, TextIO
 from uuid import uuid4
@@ -309,6 +310,9 @@ class RunMonitor:
         #: and the names whose instance ended (§9.7).
         self._instances: dict[str, UnitIdentity] = {}
         self._ended: set[str] = set()
+        #: When each actor last recorded an event in this process (``time.monotonic``), a display
+        #: clock only (:meth:`last_event_at`); ledger order stays by ``sequence``.
+        self._last_at: dict[str, float] = {}
         #: Torn lines of the reopened ledger not yet recorded: written as one :data:`TORN_EVENT`
         #: before the first event this monitor records (so it carries the run's id).
         self._torn: list[TornLine] = []
@@ -399,6 +403,8 @@ class RunMonitor:
         if self.jsonl_path is not None:
             with self.jsonl_path.open("a", encoding="utf-8") as stream:
                 stream.write(_ledger_line(monitor_event) + "\n")
+        if actor is not None:
+            self._last_at[actor] = time.monotonic()
         if level > self.chatter:
             return None
         self._events.append(monitor_event)
@@ -446,6 +452,23 @@ class RunMonitor:
                               summary=f"{name} ended: {reason}",
                               data={"instance": self._instances[name].instance, "reason": reason})
         return names
+
+    async def close_instance(self, name: str, *, reason: str) -> bool:
+        """End one open unit instance on the ledger (``unit.end`` with ``reason``; a parent's stop of its
+        subtree ends each of its instances so, leaf to root, ``units.spawn.Spawner.stop``). Returns
+        whether it ended now: an instance never opened or already ended is left as it is."""
+        with self._lock:
+            if name not in self._instances or name in self._ended:
+                return False
+            self._ended.add(name)
+        await self.record("run", "unit.end", level=3, actor=name, summary=f"{name} ended: {reason}",
+                          data={"instance": self._instances[name].instance, "reason": reason})
+        return True
+
+    def last_event_at(self, actor: str) -> float | None:
+        """When ``actor`` last recorded an event in this process (``time.monotonic``), or ``None``: what a
+        parent reads as its child's last step (display only)."""
+        return self._last_at.get(actor)
 
     def _cost_total(self) -> float | None:
         """Read the attached cost meter's running total (guarded — a meter fault never blocks a

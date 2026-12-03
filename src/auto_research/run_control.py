@@ -227,6 +227,7 @@ class RunControl:
         self._live: set[str] = set()
         self._resumed: dict[str, dict[str, asyncio.Task]] = {}
         self._background: set[asyncio.Task] = set()
+        self._background_seats: dict[asyncio.Task, str] = {}
         # agent_key → set while that role has an undelivered steer, so a role parked in a
         # blocking wait (the lead's `wait_coder`) wakes the moment one arrives rather than at its
         # next timeout. Cleared by `drain_steer`, which is where the steer is actually delivered.
@@ -581,11 +582,22 @@ class RunControl:
             return []
         return [seat for seat, task in self._resumed.get(sender, {}).items() if not task.done()]
 
-    def register_background(self, task: asyncio.Task) -> None:
+    def register_background(self, task: asyncio.Task, *, seat: str | None = None) -> None:
         """Record a channel task that no turn waits on (a human reply being awaited), so an
-        interrupt cancels it; forgotten when it ends."""
+        interrupt cancels it; forgotten when it ends. ``seat``: the seat a resume in the background
+        runs (:meth:`resumes_of`)."""
         self._background.add(task)
         task.add_done_callback(self._background.discard)
+        if seat:
+            self._background_seats[task] = seat
+            task.add_done_callback(lambda done: self._background_seats.pop(done, None))
+
+    def resumes_of(self, seat: str) -> list[asyncio.Task]:
+        """The tasks resuming ``seat`` now, a sender waiting on it or in the background (a parent's
+        stop of its subtree cancels them, ``units.spawn.Spawner.stop``)."""
+        held = [group[seat] for group in self._resumed.values() if seat in group and not group[seat].done()]
+        held += [task for task, name in self._background_seats.items() if name == seat and not task.done()]
+        return list(dict.fromkeys(held))
 
     async def cancel_resumed(self, timeout: float | None = None) -> int:
         """Cancel and await every channel task — resumed seats and awaited human replies — for

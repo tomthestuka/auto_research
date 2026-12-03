@@ -345,6 +345,24 @@ class Run:
         deepest = sorted(spawned, key=lambda i: -i.depth)  # stable: newest first within a depth
         return [i.instance for i in deepest] + [i.instance for i in self.instances.values() if i.parent is None]
 
+    def subtree(self, name: str) -> list[str]:
+        """``name`` and every instance under it (its coding groups included), leaf to root: the
+        generations under ``name`` deepest first (a starting seat under another counts one below it,
+        though both start at depth 0), the run's one order (:meth:`teardown_order`) within a generation;
+        ``[]`` for a name the run does not hold. What a parent's stop of ``name`` ends
+        (``units.spawn.Spawner.stop``)."""
+        if name not in self.instances:
+            return []
+        below: dict[str, int] = {name: 0}
+        grew = True
+        while grew:  # parent pointers point up: widen until no instance under the set is left out
+            grew = False
+            for record in self.instances.values():
+                if record.parent in below and record.instance not in below:
+                    below[record.instance] = below[record.parent] + 1
+                    grew = True
+        return sorted((n for n in self.teardown_order() if n in below), key=lambda n: -below[n])
+
     # -- the rules ----------------------------------------------------------------------------
 
     def _held(self, name: str, definition: UnitDefinition) -> Instance | None:
@@ -447,16 +465,46 @@ def fresh_turn(action: Any) -> bool:
     return action not in SAME_WORK_ACTIONS
 
 
+#: A parent's stop of its subtree (``units.spawn.Spawner.stop``): one line per stopped instance, actor the
+#: instance, ``{instance, by, child, call, key, open}`` (``child`` the direct child the call named, ``key``
+#: the instance's current brief, ``open`` its open work), written leaf to root before anything is cancelled.
+UNIT_STOP = "unit.stop"
+#: The key a stop counts under when the named child held no brief (row S1, Q4).
+STOP_KEY = "stop"
+
+
+def stopped_instances(rows: Any) -> dict[str, dict[str, Any]]:
+    """Every instance a parent's stop ended, from the run's ledger ``rows`` (its :data:`UNIT_STOP` line):
+    ``{instance: {by, child, call, key, open, sequence}}``, the first line of each (a stop is never
+    undone). What a resumed run reads to keep a stopped unit stopped."""
+    out: dict[str, dict[str, Any]] = {}
+    for row in sorted(rows, key=lambda r: r.get("sequence") or 0):
+        data = row.get("data") or {}
+        if row.get("event") != UNIT_STOP or not isinstance(data, Mapping) or not data.get("instance"):
+            continue
+        out.setdefault(str(data["instance"]), {
+            "by": data.get("by"), "child": data.get("child"), "call": data.get("call"), "key": data.get("key"),
+            "open": list(data.get("open") or ()), "sequence": row.get("sequence")})
+    return out
+
+
 def child_turns(rows: Any) -> dict[str, list[ChildTurn]]:
     """Each parent's child turns since its current piece of work began, from the run's ledger ``rows`` in
     ledger sequence (row 6a A): every ``spawn.report`` whose turn ran (``turn`` ``filed`` or ``failed``; a
     line written before the field reads from ``filed``), ``failed`` when it ended without a filed report;
-    a parent's ``unit.turn.start`` of a fresh turn (:func:`fresh_turn`) empties its list (main's ruling D1)."""
+    a parent's stop of a child (the :data:`UNIT_STOP` line of the child its call named) one failed turn
+    under the child's current brief, or :data:`STOP_KEY` when it held none (row S1, Q4); a parent's
+    ``unit.turn.start`` of a fresh turn (:func:`fresh_turn`) empties its list (main's ruling D1)."""
     out: dict[str, list[ChildTurn]] = {}
     for row in sorted(rows, key=lambda r: r.get("sequence") or 0):
         data = row.get("data") or {}
         if row.get("event") == "unit.turn.start" and isinstance(data, Mapping) and fresh_turn(data.get("action")):
             out.pop(str(row.get("actor")), None)
+            continue
+        if (row.get("event") == UNIT_STOP and isinstance(data, Mapping) and data.get("by")
+                and data.get("instance") and data.get("instance") == data.get("child")):
+            out.setdefault(str(data["by"]), []).append(
+                ChildTurn(child=str(data["instance"]), key=str(data.get("key") or STOP_KEY), failed=True))
             continue
         if row.get("event") != "spawn.report" or not isinstance(data, Mapping) or not data.get("parent"):
             continue
@@ -498,6 +546,6 @@ def _segment(value: Any, what: str) -> None:
 
 __all__ = ["DEFAULT_AUTHOR_CAP", "DEFAULT_MAX_AGENTS", "DEFAULT_MAX_BRIEFS", "DEFAULT_MAX_DEPTH",
            "DEFAULT_RESTART_FAILURES", "DEFAULT_RESTART_WINDOW", "ChildTurn", "Instance", "Run", "SpawnRefused",
-           "SAME_WORK_ACTIONS", "TURN_FAILED", "TURN_FILED", "TURN_NOT_RUN", "check_restart_intensity", "child_turns",
-           "fresh_turn", "holder_text",
-           "queues_named", "restart_intensity", "spawned_instances"]
+           "SAME_WORK_ACTIONS", "STOP_KEY", "TURN_FAILED", "TURN_FILED", "TURN_NOT_RUN", "UNIT_STOP",
+           "check_restart_intensity", "child_turns", "fresh_turn", "holder_text",
+           "queues_named", "restart_intensity", "spawned_instances", "stopped_instances"]

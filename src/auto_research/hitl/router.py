@@ -411,7 +411,7 @@ class SeatRouter:
         for waiter in waiting:
             self.run_control.register_resumed(waiter, key, task)
         if not waiting:
-            self.run_control.register_background(task)
+            self.run_control.register_background(task, seat=key)
 
     async def _resume(
         self, sender: str, key: str, seat: Seat, *, notify: Iterable[str] | None = None
