@@ -196,6 +196,40 @@ def test_a_catalog_that_does_not_answer_is_a_run_incident(world):
     assert world.login.pg_password not in str(raised.value)
 
 
+def test_a_query_whose_connection_breaks_mid_statement_is_a_run_incident(world):
+    """Review F7: a query whose backend ends while it runs (terminated while it waits on a lock another
+    session holds on ``catalog.product``) leaves psycopg's connection broken: the store's outage
+    (``StoreUnreachable``), never an error result telling the model to call again."""
+    import threading
+    import time
+
+    from auto_research.store.records import StoreUnreachable
+
+    dsn = world.store.admin_dsn()
+    with psycopg.connect(dsn) as holder, psycopg.connect(dsn, autocommit=True) as admin:
+        holder.execute("LOCK TABLE catalog.product IN ACCESS EXCLUSIVE MODE")  # held until the rollback
+        blocker = holder.info.backend_pid
+
+        def end_the_waiting_query():
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                row = admin.execute("SELECT pid FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
+                                    "AND pid NOT IN (pg_backend_pid(), %s)", (blocker,)).fetchone()
+                if row:
+                    admin.execute("SELECT pg_terminate_backend(%s)", row)
+                    return
+                time.sleep(0.05)
+
+        killer = threading.Thread(target=end_the_waiting_query)
+        killer.start()
+        try:
+            with pytest.raises(StoreUnreachable, match="stopped answering a query"):
+                _ask(world)
+        finally:
+            killer.join()
+            holder.rollback()
+
+
 def test_kind_and_subject_match_exactly_and_a_null_limit_is_the_default(world):
     _, answer = _ask(world, kind=" spectrum ")
     assert answer["matched"] == 0  # opaque strings: never trimmed into another kind

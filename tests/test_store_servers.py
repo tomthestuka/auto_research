@@ -327,6 +327,53 @@ def test_the_status_command_says_whether_each_server_serves(make_store):
         assert f"  {server}: serving" in lines, lines
 
 
+def test_a_held_set_without_a_record_is_reported_and_stopped_by_the_command(make_store):
+    """Review F2: a held set whose record was removed is running to ``store status`` (its lock's
+    holders) and ``store stop`` ends it, as the launch's refusal tells the user to."""
+    from auto_research.store.__main__ import _status, _stop
+
+    store = make_store()
+    launch.start(store)
+    (store.state_dir / "servers.json").unlink()
+    assert any("running without a record" in line for line in _status(store)), _status(store)
+    assert _stop(store, force=False) == "store db: stopped"
+    assert launch.holders(store) == [] and launch.status(store) is None
+
+
+def test_a_held_set_that_serves_within_its_ready_bound_is_shared(make_store):
+    """Review F4 (b): a gateway stopped for 1 s as a launch looks is waited for within
+    ``store_ready_timeout_s`` and the set is shared, never refused or restarted."""
+    store = make_store()
+    record = launch.start(store)
+    set_settings(store_ready_timeout_s=5, store_connect_timeout_s=0.5)
+    gateway = record["pids"]["gateway"]
+    os.kill(gateway, signal.SIGSTOP)
+    timer = threading.Timer(1, os.kill, (gateway, signal.SIGCONT))
+    timer.start()
+    try:
+        assert launch.start(store) == record
+    finally:
+        timer.join()
+        os.kill(gateway, signal.SIGCONT)
+
+
+def test_an_unreadable_record_of_a_held_set_is_refused_naming_it(make_store):
+    """Review F4 (c): a torn ``servers.json`` never passes for "no record": start, status and stop
+    each raise naming the file."""
+    import re
+
+    store = make_store()
+    record = launch.start(store)
+    path = store.state_dir / "servers.json"
+    path.write_text("{torn")
+    try:
+        for call in (launch.start, launch.status, launch.stop):
+            with pytest.raises(RuntimeError, match=f"its record {re.escape(str(path))} cannot be read"):
+                call(store)
+    finally:
+        path.write_text(json.dumps(record))
+
+
 #: File descriptors a launcher holds open before it starts: a server inherits ``server.lock`` at the
 #: launcher's descriptor number, so behind them a server's own churning sockets sort first in its fd
 #: table (probe P1, 2026-12-03: the condition under which a ``/proc`` scan missed a live server).

@@ -251,6 +251,55 @@ def test_a_ci_store_marks_a_watched_call_its_store_did_not_answer(s3_settings, p
     assert ci.calls[0]["error"] == answer["error"]
 
 
+READER = "research_toolkit.tk.read"
+#: A record without its version (pinned before the call) and one naming it (checked before the call).
+PINNED, NAMED = ({"store": "db", "bucket": "data", "key": "k/s/a.dat"},
+                 {"store": "db", "bucket": "data", "key": "k/s/a.dat", "version_id": "v1"})
+
+
+@pytest.fixture
+def reader(tmp_path, monkeypatch):
+    """``reader(store) -> (sandbox, provider)``: a unit's toolkit tools as the run path builds them
+    (``SandboxToolProvider``), one tool reading a store ``record``, its pins and named versions read
+    through the runtime's ``StoreRecords`` of ``store`` (its catalog half, ``retired``, holding no
+    retirement: a Postgres this tier lacks); the tool itself is the fake (no toolkit runs)."""
+    from auto_research.agents.react import SandboxToolProvider
+    from auto_research.provenance import ReceiptStore
+    from auto_research.store.records import StoreRecords
+    from tests.doubles import FakeRegistry, FakeSandbox
+    from tests.fixtures.reach import close_openers, opener_for
+    from tests.fixtures.toolkit import RECORDED_COMMIT
+
+    monkeypatch.setattr(StoreRecords, "retired", lambda self, *args, **kw: None)
+
+    def make(store):
+        view = StoreRecords(agent="analyst_worker_0", run="run-1", stores=[store])
+        registry = FakeRegistry(known={READER}, mcp=set(),
+                                schema={"properties": {"obs": {"kind": "record"}}, "required": ["obs"]})
+        sandbox = FakeSandbox(commit=RECORDED_COMMIT)
+        return sandbox, SandboxToolProvider(
+            registry, sandbox, cwd=tmp_path / "analyst_worker_0", receipts=ReceiptStore(tmp_path / "receipts"),
+            receipt_source="analyst_worker_0", record_versions=view.current_version, store_records=view,
+            opener=opener_for(tmp_path))
+
+    yield make
+    close_openers()
+
+
+@pytest.mark.parametrize("record", [PINNED, NAMED], ids=["pin", "named"])
+def test_a_store_that_does_not_answer_a_record_read_before_a_call_is_a_run_incident(
+        s3_settings, pinned_env, reader, record):
+    """Main's ruling 2026-12-03 (D8): the reads before the call's bracket (a record's current version,
+    a named version's existence) on a store nothing listens on are the store's outage once the client's
+    attempts are spent, a run incident, and the call does not run (review F3)."""
+    from auto_research.store.records import StoreUnreachable
+
+    sandbox, tools = reader(_remote_store(free_ports(1)[0]))
+    with pytest.raises(StoreUnreachable, match="did not (name|confirm) the records"):
+        asyncio.run(tools.execute(READER, {"obs": record}))
+    assert sandbox.tool_calls == []
+
+
 def _admin(store):
     return store.admin_client("s3")
 
@@ -381,7 +430,10 @@ def test_a_catalog_that_does_not_answer_its_ping_is_retried_for_its_budget_then_
         with pytest.raises(StoreUnreachable, match="did not answer within 1.5 s"):
             catalog.connect(f"host=127.0.0.1 port={port} dbname=db user=u password=p")
         took = time.monotonic() - started
-        assert 1.5 * 0.9 <= took < 1.5 + 3, f"gave up after {took:.2f} s, the budget is 1.5 s"
+        # tenacity as shipped (main's ruling, review F6): it gives up at the first attempt ending past the
+        # budget, never before it; past it by at most one backoff (wait_exponential_jitter's second, 2 s
+        # + 1 s jitter, follows the last attempt ending inside 1.5 s) and one connect (1 s), + 0.5 s slack.
+        assert 1.5 <= took < 1.5 + 3 + 1 + 0.5, f"gave up after {took:.2f} s, the budget is 1.5 s"
     finally:
         if fake is not None:
             fake.kill()

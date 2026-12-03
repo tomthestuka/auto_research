@@ -54,7 +54,8 @@ orchestration.yaml stores: ──► config.stores()  (bound once per process, l
   (libpq: whole seconds, at least 1).
 - **A started set is confirmed to be its own** (`_confirm_own`, S7 follow-up, main's ruling D): a port
   free when checked can be bound by another process first (seen under concurrent starts), whose server
-  then answers the health check. Before the record is written, every started versitygw process must be
+  then answers the health check. Before the record is completed with the servers' pids (it is first
+  written, without them, before any server starts), every started versitygw process must be
   alive and the store's root key must work on its S3 and IAM endpoints; otherwise what was started is
   stopped and `start` raises, naming the ports.
   Residual: two configured stores sharing one admin key are told apart only by the losing server's
@@ -193,8 +194,9 @@ orchestration.yaml stores: ──► config.stores()  (bound once per process, l
   holders stopped and `server.lock` free on return: it waits, within `store_stop_timeout_s`, until the
   lock can be taken, since an exiting process leaves its fd table before the kernel frees its flock;
   when Postgres misses its stop bound, the gateway and IAM still receive SIGTERM and the Postgres
-  failure is raised after). `launch.status(store)` → the record while a server holds the state_dir,
-  else None. `launch.serving(store)` → `{"iam", "gateway", "postgres"}` → bool; a conninfo libpq cannot
+  failure is raised after). `launch.status(store)` → the record while a server holds the state_dir
+  (`{}` when it has none, so `store status` reports the set and `store stop` reaches it through
+  `holders`), else None. `launch.serving(store)` → `{"iam", "gateway", "postgres"}` → bool; a conninfo libpq cannot
   use (PQping NO_ATTEMPT) raises `ValueError`. `launch.down(store, answer=None)` → the servers not
   serving (in `answer`, else asked now), in the order IAM, gateway, Postgres, each
   `"<IAM service|S3 gateway|Postgres> (<where>)"`.
@@ -460,7 +462,9 @@ run(login.dsn(), asked, store=name)   one session: default_transaction_read_only
   A product has its bucket once its objects are recorded, so a bucket filter leaves out claimed products
   and failed ones without objects.
 - `async query(conn, asked, *, store) -> dict`, `async run(dsn, asked, *, store) -> dict` — the answer;
-  `objects` raises `QueryError` when no product, or more than one, starts with the hash given.
+  `objects` raises `QueryError` when no product, or more than one, starts with the hash given; `run` raises
+  `records.StoreUnreachable` for a statement whose connection psycopg marks `broken` (as `retired` and a
+  call's opening read do), a run incident.
 - An object row (`store, bucket, key, version_id`, plus `sha256`, `size`) is the record a `record`
   argument and a brief's `validation_data` (`schemas.ValidationDataset`) name.
 - The answer is the receipt of a harness read (producer `catalog_query`): navigation, never evidence.
@@ -970,9 +974,9 @@ python -m auto_research.store retire --store S --recipe HASH --reason TEXT   (as
 - `records.CallIO(reads, writes, flags, notes)`, `.summary()` (the `[store] wrote … · read …` line).
 - `records.LogLine(requester, bucket, op, key, version_id, status, parsed)`; `records.parse_access_line(line)`;
   `records.WRITE_OPS`, `records.READ_OPS`; `records.StoreRecordError`.
-- `records.unanswered(exc) -> bool` — the store did not answer (botocore standard mode's transient and
-  throttling categories, Python's `ConnectionError`/`TimeoutError`); any other answer, a checksum mismatch or
-  our own exception → False.
+- `records.unanswered(exc) -> bool` — the store did not answer once botocore's own retries were spent:
+  botocore's transport errors (`ConnectionError`, `HTTPClientError`); a `ClientError` (any status) is the
+  store's answer, and anything else (a checksum mismatch, our own exception) → False.
 - `records.store_location_problem(arguments, names, cwd, stores=None) -> str | None`.
 - `records.StoreRecords(..., reconciler=None)`; `.stamp_flags(writes, flags, receipt, window=None) -> [note]`;
   `CallIO.window` (`({store: last event id before the call}, {store: last event id after it})`, the stores
@@ -1148,3 +1152,8 @@ current behaviour; this list keeps each one-line.
   and "server not running" restarts cut); `NOT_SERVING`, `NOT_RUNNING`, `liveness`, `_described`, `_probes`,
   Postgres's socket fallback, the stale-pid probe (a fresh start sets the file aside unconditionally) and
   `pg_ctl status`'s exit-3 branch deleted; `pg_ctl stop` only when `postmaster.pid`'s pid holds `server.lock`.
+- 2026-12-03 — Store liveness review fixes (F2–F7): `launch.status` returns `{}` for a held set without a
+  record (the CLI reports it, `store stop` stops it); `query.run` raises `StoreUnreachable` on a broken
+  connection; the catalog retry stays tenacity's `stop_after_delay` (main's ruling: an overshoot of one backoff
+  accepted); tests for the pin and named-version outages, `_last_events`' broken connection, the ready wait
+  and an unreadable record; the `unanswered` and `_confirm_own` entries corrected.

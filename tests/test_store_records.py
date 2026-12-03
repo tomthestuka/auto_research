@@ -420,7 +420,7 @@ def test_a_store_that_does_not_answer_before_the_call_is_a_run_incident(world):
     """D8 (main's ruling 2026-12-03): a stopped store refuses the connection, so the call window's
     opening listing is not answered once the client's attempts are spent: the store's outage, a run
     incident, and the call does not run. (A refusal the store answers stays the call's refusal:
-    ``test_store_liveness.test_a_store_that_refuses_a_calls_opening_listing_refuses_the_call``.)"""
+    ``test_store_liveness.test_a_ci_store_marks_a_watched_call_its_store_did_not_answer[refused]``.)"""
     from auto_research.store.records import StoreUnreachable
 
     launch.stop(world.store)
@@ -530,6 +530,42 @@ def test_a_catalog_statement_did_not_answer_only_when_psycopg_marks_its_connecti
             if killer:
                 killer.join()
             holder.rollback()
+
+
+def test_a_catalog_whose_connection_breaks_at_the_calls_opening_read_is_a_run_incident(world):
+    """Review F4 (a): the call window's opening read (``_last_events``) whose statement ends with its
+    connection broken (its backend terminated while it waits on a lock another session holds on
+    ``catalog.event``) is the store's outage, ``StoreUnreachable``, and the call does not run."""
+    import threading
+
+    import psycopg
+
+    from auto_research.store.records import StoreUnreachable
+
+    dsn = world.store.admin_dsn()
+    with psycopg.connect(dsn) as holder, psycopg.connect(dsn, autocommit=True) as admin:
+        holder.execute("LOCK TABLE catalog.event IN ACCESS EXCLUSIVE MODE")  # held until the rollback
+        blocker = holder.info.backend_pid
+
+        def end_the_waiting_read():
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                row = admin.execute("SELECT pid FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
+                                    "AND pid NOT IN (pg_backend_pid(), %s)", (blocker,)).fetchone()
+                if row:
+                    admin.execute("SELECT pg_terminate_backend(%s)", row)
+                    return
+                time.sleep(0.05)
+
+        killer = threading.Thread(target=end_the_waiting_read)
+        killer.start()
+        try:
+            with pytest.raises(StoreUnreachable, match="stopped answering"):
+                world.call(SCRIBBLE, {"key": "k/s10f/x.txt"})
+        finally:
+            killer.join()
+            holder.rollback()
+    assert world.sandbox.tool_calls == []
 
 
 # -- flags across runs (the catalog's product_flag) -------------------------------------------------

@@ -75,8 +75,11 @@ def _status(store) -> list[str]:
         if record is None:
             lines.append("  servers: not running")
         else:
-            started = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(record.get("started_at", 0)))
-            lines.append(f"  servers: running on {record.get('host')} since {started}, pids {record.get('pids')}")
+            if record:
+                started = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(record.get("started_at", 0)))
+                lines.append(f"  servers: running on {record.get('host')} since {started}, pids {record.get('pids')}")
+            else:  # held, its record removed: the lock's holders are the set
+                lines.append(f"  servers: running without a record, pids {launch.holders(store)}")
             lines += [f"  {server}: {'serving' if ok else 'not serving'}"
                       for server, ok in launch.serving(store).items()]
     keys = _live_keys(store)

@@ -618,7 +618,8 @@ def stop(store: LocalStore | RemoteStore) -> bool:
 
 
 def status(store: LocalStore | RemoteStore) -> dict | None:
-    """The running set's record while a server process holds the state_dir, else None."""
+    """The running set's record while a server process holds the state_dir (``{}`` when it has none,
+    as :func:`_running` shares it), else None."""
     if isinstance(store, RemoteStore) or not (store.state_dir / _LOCK).exists():
         return None
     with _locked(store):
@@ -626,4 +627,4 @@ def status(store: LocalStore | RemoteStore) -> dict | None:
         if lock is not None:
             lock.close()
             return None
-        return _read_record(store)
+        return _read_record(store) or {}

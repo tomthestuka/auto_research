@@ -94,9 +94,17 @@ async def query(conn: psycopg.AsyncConnection, arguments: Mapping[str, Any], *, 
 async def run(dsn: str, arguments: Mapping[str, Any], *, store: str) -> dict[str, Any]:
     """:func:`query` on a session of its own over ``dsn`` (a reader-class login, ``Credentials.dsn``),
     read-only and with a statement timeout; connected through ``catalog.aconnect`` (the store's connect
-    timeout, a catalog that does not answer retried, then ``StoreUnreachable``)."""
+    timeout, a catalog that does not answer retried, then ``StoreUnreachable``); a statement whose
+    connection psycopg marks broken is ``StoreUnreachable`` too, never re-run."""
+    from auto_research.store.records import StoreUnreachable  # records imports this module's users
+
     async with await aconnect(dsn, autocommit=True, options=_SESSION_OPTIONS) as conn:
-        return await query(conn, arguments, store=store)
+        try:
+            return await query(conn, arguments, store=store)
+        except psycopg.OperationalError as exc:
+            if conn.broken:  # psycopg's own signal: the server stopped answering
+                raise StoreUnreachable(f"the catalog of store {store} stopped answering a query") from exc
+            raise
 
 
 #: What the products and objects views say of a product: its recipe (inputs apart), state, flags
