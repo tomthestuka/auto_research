@@ -25,12 +25,35 @@ orchestration.yaml stores: ──► config.stores()  (bound once per process, l
 - **One server set per state_dir.** Every server process inherits an exclusive `flock` on
   `state_dir/server.lock` and holds it for its life, so a free lock means no server of the store runs
   anywhere: NFS carries the lock to the server unless mounted `nolock` or `local_lock=flock|all`, which
-  `start` refuses for state_dir (cross-host behaviour on `/xray02` not yet probed). A server process is
-  known by holding that file open (`holders`, from `/proc/*/fd`), never by a recorded pid, so a recycled
-  pid is never signalled. Stopping waits for the lock itself to come free, not only for the holders
-  to leave `/proc/*/fd`: an exiting process drops its fd table before the kernel releases its lock.
-  `state_dir/servers.json` (written atomically after the set answers) records
-  host, pids and settings (folders, ports, database, admin user, admin key id).
+  `start` refuses for state_dir (cross-host behaviour on `/xray02` not yet probed). A process to stop
+  is known by holding that file open (`holders`, from `/proc/*/fd`, each descriptor read on its own so
+  one closed mid-scan never drops its process; ruling Q1 a), never by a recorded pid, so a recycled pid
+  is never signalled; the scan only names what a stop signals, never whether a server is alive.
+  Stopping waits for the lock itself to come free, not only for the holders to leave `/proc/*/fd`: an
+  exiting process drops its fd table before the kernel releases its lock. Postgres is stopped by
+  `pg_ctl stop` whenever `postmaster.pid` exists and Postgres is alive by its own answer (`liveness`:
+  PQping OK or REJECT, or NO_RESPONSE while its socket accepts; a refusal that `pg_ctl status` reads as
+  no server running, exit 3, is stopped; D3). pg_ctl signals whatever pid the file names, so the pid
+  file of a Postgres not running is stale and never signalled, by a stop, a launch or a failed start's
+  cleanup; a fresh start renames it aside to `postmaster.pid.stale-<UTC stamp>` (never deleted) with a
+  line in `logs/postgres.log` naming its pid, since Postgres refuses to start over a pid file whose pid
+  is alive (an unclean host shutdown leaves one, its pid reused by any process; main's ruling
+  2026-12-03, review finding 1). `state_dir/servers.json`
+  (written atomically) records host, settings (folders, ports, database, admin user, admin key id) and
+  start time **before the first server is spawned**, with `pids: {}`, and is completed with the pids
+  (`iam`, `gateway`, `postgres`) once the set is confirmed its own (D2), inside the start's cleanup scope,
+  so a failed completion is a failed start; a failed start removes it, unless a server outlived the
+  cleanup and still holds `server.lock`: then the record (no pids) stays, so `status` and `stop` see the
+  set and the next start stops it (main's ruling Q-L1-2). Only a missing file reads as no
+  record; one that cannot be read or parsed raises ("no record" stops a held set).
+- **Liveness is each server's own answer** (`liveness`, store-liveness plan §3.1): the gateway serves on
+  a 200 from `GET /health`; the IAM service on any HTTP answer from its port (ruling Q3 a: one started
+  without `--health` answers 404; new starts pass `--health /health`, so it answers 200); Postgres on
+  PQping OK over its Unix socket (no password). A connection the kernel accepts and the server never
+  answers (stopped, busy, shutting down: PQping REJECT, or NO_RESPONSE with the socket accepting) is
+  **alive, not serving**; a refused connection (or an absent Postgres socket) is **not running** (main's
+  ruling 2026-12-03). Each probe is bounded by `store_connect_timeout_s` (libpq: whole seconds, at
+  least 1).
 - **A started set is confirmed to be its own** (`_confirm_own`, S7 follow-up, main's ruling D): a port
   free when checked can be bound by another process first (seen under concurrent starts), whose server
   then answers the health check. Before the record is written, every started versitygw process must be
@@ -38,12 +61,18 @@ orchestration.yaml stores: ──► config.stores()  (bound once per process, l
   stopped and `start` raises, naming the ports.
   Residual: two configured stores sharing one admin key are told apart only by the losing server's
   exit (it exits within 0.1 s on a taken port; the check runs after Postgres starts).
-- **`start` is idempotent and never kills a busy set.** Lock held by this host's processes with the
-  record's settings: wait up to `READY_TIMEOUT_S` for every server to answer, then return the record or
-  refuse (processes alive but silent are left alone). Held with no record (a start killed before writing
-  it) or with a recorded server gone: stop the holders and start afresh. Held by no process of this host:
-  another host's set, refused. Other settings (a rotated admin key included): refused until `stop`. Ports
-  something else already answers on: refused. `launch.lock` serialises start, stop and status.
+- **`start` is idempotent and never stops a healthy or busy set** (§3.2, all under `launch.lock`, which
+  serialises start, stop and status). `server.lock` free: start a new set. Held, and the record names
+  another host: refused. Other settings (a rotated admin key included): refused until `stop`. Held with
+  no record or a record without pids (a start that died): stop the set and start afresh. Held with a
+  complete record: ask `liveness` until every server serves, for `store_ready_timeout_s` (plus the
+  round of probes in flight at the deadline, at most 3 × `store_connect_timeout_s`); all
+  serving → share the set; at the deadline any server not running → the set lost it: stop and start
+  afresh; else (alive, not serving) refused, the set left untouched ("its servers run but do not
+  serve: …"). No process-table scan decides any of it (D1). Ports something else already answers on:
+  refused. The share deadline, each started server's wait and `pg_ctl start -t` read
+  `store_ready_timeout_s`; `pg_ctl stop -t`, the SIGTERM wait and a failed start's cleanup wait read
+  `store_stop_timeout_s` (a shutdown checkpoint, measured up to 10.7 s here); both at each use.
 - **The servers outlive the starting process** (their own session): concurrent runs share them, and
   stopping is explicit (`stop`). Their environment holds PATH, a C locale and the root key only, never
   this process's API keys; only versitygw gets the root key (`ROOT_ACCESS_KEY_ID`/`ROOT_SECRET_ACCESS_KEY`,
@@ -52,7 +81,8 @@ orchestration.yaml stores: ──► config.stores()  (bound once per process, l
   loading the project `.env` (no override).
 - **Placement.** `root` and `state_dir` must take `user.` xattrs (versitygw keeps object and version
   metadata there; probe P1: `/nfsdata1` refuses them, `/xray02` takes them), checked by setting and
-  removing one on each folder's own inode. The IAM socket path is at most 107 bytes and absolute (probe:
+  removing one on each folder's own inode, under a name of the probe's own (concurrent launches probe
+  before `launch.lock`; a shared name let one remove another's, read as a refusal). The IAM socket path is at most 107 bytes and absolute (probe:
   a relative one breaks start-up, the gateway chdir's to its root); `socket_dir` is mode 0700, outside
   the temp root (a jail may bind host `/tmp`) and outside every jail mount (an abstract socket would be
   reachable from a net-sharing jail). No folder a jail may bind (every folder a unit's reach may name,
@@ -150,16 +180,31 @@ orchestration.yaml stores: ──► config.stores()  (bound once per process, l
   `reset()`.
 - `LocalStore` / `RemoteStore` (frozen pydantic, `extra="forbid"`, discriminated by `kind`): `.s3_endpoint`,
   `.region`, `.admin_s3()` → `(key id, secret)`, `.admin_dsn(dbname=None)` → libpq conninfo with the admin
-  password, `.admin_client(service="s3"|"iam")` → boto3 client signed with the admin key, `.adapters`.
+  password, `.admin_client(service="s3"|"iam")` → boto3 client signed with the admin key (`s3_client`, 30 s per
+  read), `.adapters`.
+- `config.s3_client(store, service="s3", *, read_timeout, credentials=None, attempts=None, **options)` — the one
+  constructor of the store's boto3 clients (admin, reconciler, ingest): path-style, `connect_timeout` =
+  `store_connect_timeout_s`, `retries={"mode": "standard", "total_max_attempts": attempts or store_s3_attempts}`
+  (botocore's standard mode, AWS's recommended default: exponential backoff with full jitter, a retry quota per
+  client), `options` into the `Config`; `credentials` `(key id, secret)`, default the admin key. Both retry keys
+  are named, so a host's `AWS_RETRY_MODE`, `AWS_MAX_ATTEMPTS` or `~/.aws/config` cannot change them; settings
+  are read at each construction. No retry loop of ours exists over S3.
   Local also: `.iam_endpoint`, `.iam_socket`, `.catalog_socket`, `.access_log`.
 - `launch.start(store)` → the running set's record (`{host, settings, started_at, pids}`), None for a
   remote store; raises `RuntimeError` naming the refusal. `launch.stop(store)` → whether a set ran on
-  this host (all its holders stopped and `server.lock` free on return: it waits, within
-  `READY_TIMEOUT_S`, until the lock can be taken, since an exiting process leaves its fd table before
-  the kernel frees its flock; when Postgres misses its stop bound, the gateway and IAM still receive
-  SIGTERM and the Postgres failure is raised after). `launch.status(store)` → the record while a server holds the
-  state_dir, else None. `launch.down(store)` → what does not answer now (IAM, gateway, Postgres).
-  `launch.holders(store)` → pids of this user's processes holding `server.lock`.
+  this host (decided by `server.lock` and the record's host, refused for another host's set; all its
+  holders stopped and `server.lock` free on return: it waits, within `store_stop_timeout_s`, until the
+  lock can be taken, since an exiting process leaves its fd table before the kernel frees its flock;
+  when Postgres misses its stop bound, the gateway and IAM still receive SIGTERM and the Postgres
+  failure is raised after). `launch.status(store)` → the record while a server holds the state_dir,
+  else None. `launch.liveness(store)` → `{"iam", "gateway", "postgres"}` → `SERVING` ("serving"),
+  `NOT_SERVING` ("alive, not serving") or `NOT_RUNNING` ("not running"); a conninfo libpq cannot use
+  (PQping NO_ATTEMPT) raises `ValueError`. `launch.down(store)` → the servers not serving, in the order
+  IAM, gateway, Postgres, each `"<IAM service|S3 gateway|Postgres> (<where>): <outcome>"`.
+  `launch.holders(store)` → pids of this user's processes holding `server.lock` (for stopping only).
+  `health.check_store_servers` and `ready_problems` read `down` (`not answering: …`,
+  `store_servers: not answering: …`). `python -m auto_research.store status` prints one line per
+  server, `  <iam|gateway|postgres>: <outcome>`, for a running set.
 - `health.check_store_config`, `check_store_servers`, `check_store_admin`, `check_store_buckets`, async
   `check_store_catalog`: preflight items registered as `store_config` … `store_catalog`, each raising one
   `RuntimeError` naming every store's problem and what to do.
@@ -306,6 +351,22 @@ recipe (its object rows name deleted versions).
 - `schema_version`
 
 **Python** (`auto_research.store.catalog`). Every connection argument is a `psycopg.AsyncConnection` in autocommit mode.
+- `connect(conninfo, **kwargs) -> psycopg.Connection`, `async aconnect(conninfo, **kwargs) ->
+  psycopg.AsyncConnection` (`with catalog.connect(...) as conn`, `async with await catalog.aconnect(...) as
+  conn`): every catalog connection of `store/` and of the run's launch step (`graph/runtime.start_run_stores`)
+  opens through one of them (D7, row C1; a guard test reads the source). `kwargs` go to psycopg;
+  `connect_timeout` is `max(1, ceil(store_connect_timeout_s))` unless given (libpq takes whole seconds and
+  waits for ever without one; psycopg raises anything under 2 s to 2). A connect that timed out
+  (`psycopg.errors.ConnectionTimeout`) did not answer by its type, with no ping (a later ping would read a
+  server that resumed meanwhile as a refusal, and psycopg's C libpq holds the GIL through a ping's wait); any
+  other failed connect is classified by `psycopg.pq.PGconn.ping` on the same target, which then answers at once:
+  `NO_RESPONSE` or `REJECT` (none listens, or it runs and admits no one: startup, shutdown, crash recovery) is
+  retried by tenacity (`wait_exponential_jitter`,
+  `stop_after_delay(store_catalog_retry_s)`, the last wait shortened to the budget), then raised as
+  `records.StoreUnreachable("the catalog at host=… port=… dbname=… user=… did not answer within <s> s
+  (<last error>)")`; `OK` (the server answered: a refused password, a missing database or role) and
+  `NO_ATTEMPT` (parameters libpq cannot use: our bug) are raised at once as psycopg's own error. Only the
+  connection's establishment is retried; a statement is never re-run. Settings are read at each call.
 - `apply_schema(dsn)` installs the catalog, or confirms it is at `SCHEMA_VERSION`. The dsn is a superuser connection.
 - `check_schema(dsn)` is the preflight check:
   - the schema is at `SCHEMA_VERSION`;
@@ -339,7 +400,8 @@ recipe (its object rows name deleted versions).
   recipe_hash, deleted, absent)`, `retirement(conn, recipe_hash) -> {at, by, reason, objects, deleted_at} | None`.
 
 ### Dependencies
-- `psycopg` 3 (with `psycopg.sql`, `rows.dict_row`, `types.json.Jsonb`).
+- `psycopg` 3 (with `psycopg.sql`, `rows.dict_row`, `types.json.Jsonb`, `pq.PGconn.ping`); `tenacity` (the
+  connection retry of `connect`/`aconnect`).
 - Postgres 17 from conda-forge, started by `store/launch.py` (S1).
 - `catalog.sql` is read beside the module. A non-editable install needs it declared as package data (`[tool.setuptools.package-data] auto_research = ["store/*.sql"]`).
 - Used by: S1 (`check_schema` in preflight, `apply_schema` at first start), S4 (roles and credentials), S6 (reconciler), S8 (the SQL functions, from the toolkit helper).
@@ -348,6 +410,7 @@ recipe (its object rows name deleted versions).
 | Symbol | Meaning |
 |---|---|
 | `SCHEMA_VERSION` | The version this code installs and reads (2). |
+| `connect`, `aconnect` | A catalog connection with the store's connect timeout, retried while the server does not answer (PQping), then `StoreUnreachable`; see Python above. |
 | `SCHEMA_SQL` | Path of `catalog.sql` (version 1). |
 | `UPGRADES` | `{2: catalog_2.sql}`: each later version's upgrade, applied in order. |
 | `ROLE_CLASSES` | The classes a login may join: `("reader", "producer", "reconciler")`. |
@@ -473,10 +536,21 @@ StoreRecords(agent=<principal>, run, writable=writable_area([...]))   one per un
   object of a product the human retired, deleted yet or not, in the store's words (`retired`: "<store>
   <bucket>/<key> version <v> was retired by the human on <date>: <reason>"; a `RetiredText`, or
   `RetiredRecord` from `current_version`), read from the catalog first (a catalog that does not answer
-  raises `ConnectionError`, a store that did not answer);
+  raises `StoreUnreachable`, a run incident; a refusal it answered is raised as itself); before a call (`guard.inputs.call_context`) a
+  pin or named version the store does not answer, or not within `store_confirm_timeout_s`, is
+  `StoreUnreachable` (main's ruling 2026-12-03);
   `store_location_problem` refuses a `path` argument inside a local store's root, state or socket
-  folder (ruling a). A store that cannot be listed before a call refuses it (`StoreRecordError`);
-  after the call nothing raises: what is lost marks the record `unverified`.
+  folder (ruling a). A store that does not answer the listing before a call (`unanswered`, once the
+  client's attempts are spent) is `StoreUnreachable`, a run incident, as its catalog half is (D8, main's
+  ruling 2026-12-03); a store that answers with a refusal refuses the call (`StoreRecordError`); either
+  way the call does not run. After the call nothing raises: what is lost marks the record `unverified`.
+- **Did not answer** (`records.unanswered(exc)`, D6): what botocore's standard mode retries, read from
+  botocore's own lists (`botocore/retries/standard.py`: transient exceptions `ConnectionError` and
+  `HTTPClientError`, a stream cut mid-body included; HTTP 500/502/503/504; `RequestTimeout`,
+  `RequestTimeoutException`, `PriorRequestNotComplete`; the throttling codes, `SlowDown` among them; HTTP
+  429), plus Python's `ConnectionError`/`TimeoutError`. Anything else the store answered (403, 404, 400,
+  405, 412), a checksum mismatch (`FlexibleChecksumError`, the bytes at rest differ: a finding, D10) and our
+  own exceptions are its answer. `agents.react.brief_records` and `_begin` read it.
 - **Log parsing.** The gateway writes AWS's server-access-log format with the key unescaped (spaces
   allowed) and the request URI escaped: `parse_access_line` reads the object from the URI and accepts
   it only where the key field says the same; the window starts at a line boundary and ends at the last
@@ -655,7 +729,8 @@ gate process (host)                                    the CI test run (bwrap --
    jail folder/ (/var/tmp/ar-ci-<uid>/<id>-j; the store's own socket_dir, <id>-s, with its IAM socket, stays out)
      s3.sock          host relay ──► gateway 127.0.0.1:<s3>   ◄── relay 127.0.0.1:<s3> in the jail (plugin ar_store)
      .s.PGSQL.<port>  a hard link to Postgres's socket          ◄── PGHOST=<jail folder>
-     calls.sock       StoreRecords.bracket per watched call   ◄── the gate's return recorder (begin, end)
+     calls.sock       StoreRecords.bracket per watched call   ◄── the gate's return recorder (begin, end);
+                      a refused or unanswered opening read answered {"ok": false, "error"} and recorded
      seed.sock        a data set's file uploaded as a product  ◄── TOOLKIT_STORE_SEED (a toolkit test)
 ```
 - **When.** The gate's runner starts one per pytest run (run 1, run 2, each regression run; never the
@@ -676,7 +751,9 @@ gate process (host)                                    the CI test run (bwrap --
   not, and judges the watched ones. A store tool called while a bracket is open, from any thread,
   joins it (its writes are that call's). One connection per call: `{"call", "tool"}` opens
   `StoreRecords(agent=<producer>, run).bracket(declared=<the tool's writes>)` (answered once the store
-  is listed); the next line closes it, and `CIStore.calls` gains what the store recorded: each version
+  is listed; a `StoreRecordError` or `StoreUnreachable` at that read is answered `{"ok": false, "error"}` and
+  recorded `{"call", "tool", "error"}`, a `StoreUnreachable` with `"unreachable": true`, which the gate reads as a fault
+  outside the change, row G1); the next line closes it, and `CIStore.calls` gains what the store recorded: each version
   written (`StoreObject` fields), its metadata and, for a `recipe.json`, its text and
   `catalog.recipe_hash` of its recipe, the producer login, the call's pinned reads with the product
   each belongs to, and each written recipe hash's catalog row (state, owner, recipe inputs with their
@@ -798,8 +875,8 @@ produce --unit U --env E [--toolkit NAME] [--readonly DIR ...] [--timeout S] -- 
   outside its folder (a link included), a file named `recipe.json`, the same files listed twice, a setting
   named `folder` or `files`, a file changed since the plan. A file above `SINGLE_PUT_MAX` goes up in parts,
   each with its SHA-256, the whole file's SHA-256 compared before the upload completes (create-only); an
-  interrupt stops it at the next part. The ingest's own S3 client (`client(store)`, the admin key) waits
-  `READ_TIMEOUT_S` per request and never retries: the gateway assembles a large upload's parts during its
+  interrupt stops it at the next part. The ingest's own S3 client (`client(store)`, the admin key, through
+  `config.s3_client`) waits `READ_TIMEOUT_S` per request and makes one attempt, no retry: the gateway assembles a large upload's parts during its
   completion (33 s for 9.7 GB on `/xray02`, measured), and a retried completion is answered without its
   version id; an answer without one, or a 412, is read back from the key (same bytes: that version).
 - **A producer job** is how a run runs a toolkit tool, for a command the human names (S11: the migration
@@ -863,7 +940,7 @@ python -m auto_research.store retire --store S --recipe HASH --reason TEXT   (as
   statements). The upgrade advice of `check_schema` ("start the store") applies to local stores only.
 
 ## Dependencies
-- External: `versitygw` (1.11.0, pinned), `postgresql` (`initdb`, `pg_ctl`, `postgres`), `psycopg` 3,
+- External: `versitygw` (1.11.0, pinned), `postgresql` (`initdb`, `pg_ctl`, `postgres`), `psycopg` 3, `tenacity`,
   `boto3`/`botocore`, `pyyaml`, `pydantic` (all conda-forge, `environment.yml`); `moto` for client tests.
 - Internal: `config_paths.orchestration_yaml`, `env._orch_config`, `env.runtime_data_dir`, `env._ENV_FILE`,
   `store.catalog.apply_schema` (`launch`) and `check_schema` (`health`), item S2; `keys` uses
@@ -900,14 +977,26 @@ python -m auto_research.store retire --store S --recipe HASH --reason TEXT   (as
 - `records.CallIO(reads, writes, flags, notes)`, `.summary()` (the `[store] wrote … · read …` line).
 - `records.LogLine(requester, bucket, op, key, version_id, status, parsed)`; `records.parse_access_line(line)`;
   `records.WRITE_OPS`, `records.READ_OPS`; `records.StoreRecordError`.
+- `records.unanswered(exc) -> bool` — the store did not answer (botocore standard mode's transient and
+  throttling categories, Python's `ConnectionError`/`TimeoutError`); any other answer, a checksum mismatch or
+  our own exception → False.
 - `records.store_location_problem(arguments, names, cwd, stores=None) -> str | None`.
 - `records.StoreRecords(..., reconciler=None)`; `.stamp_flags(writes, flags, receipt, window=None) -> [note]`;
   `CallIO.window` (`({store: last event id before the call}, {store: last event id after it})`, the stores
-  the unit writes). Read before the call, a catalog that does not answer is tried `CATALOG_ATTEMPTS` (2)
-  times, `CATALOG_RETRY_S` (1 s) apart, as the store's S3 client retries, then raised as
-  `records.StoreUnreachable`, a run incident (row RC0's outage rule; a refusal it answered stays what
-  it is); read after it, the call is marked `unverified` and that
-  store's products are found by their objects only (an open-ended window would reach the next call). The
+  the unit writes). Read before the call through `catalog.connect` (retried within `store_catalog_retry_s`), a
+  catalog that does not answer is raised as `records.StoreUnreachable("the catalog of store <name> did not answer
+  before a call (…)")`, a run incident (row RC0's outage rule; a statement that breaks is never re-run, raised as
+  `StoreUnreachable` too); a refusal it answered (PQping `OK`: an expired or revoked login, a missing role or
+  database) is `StoreRecordError` ("the catalog of store <name> refused the unit's login before the call
+  (<SQLSTATE or error type>: <libpq's first line>); state the store fault in your report"; a failed connect
+  carries no SQLSTATE in psycopg, so the server's own words stand) and the call does not run (main's ruling
+  2026-12-03); read after it, the call is marked
+  `unverified` and that
+  store's products are found by their objects only (an open-ended window would reach the next call). Every
+  catalog read of a call's close (`_last_events`, `_unit_keys`, `_recorded_by`, `_lineage_flags`, `_stamp`) goes
+  through `StoreRecords._close_connect`: a store whose catalog did not answer once in that close is not asked
+  again in it (`StoreUnreachable` at once), so a dead catalog costs a close one retry budget, not one per object
+  the call read; the next call's opening read decides the outage. The
   window is searched for the unit's `records.WINDOW_ACTIONS` (every claim kind, commit, fail), so a retried,
   taken-over or restarted claim that dies before its commit is stamped too. The id read after the call cannot miss the call's own claim, commit or
   fail: each is one autocommit SQL call that commits before it returns, and the read follows the call's
@@ -922,11 +1011,14 @@ python -m auto_research.store retire --store S --recipe HASH --reason TEXT   (as
   refuses one in a child's environment, both
   author harnesses blank them in the env their SDK overlays, the LaTeX compile runs without them (S5,
   2026-11-10). Two stores may share no name, folder or port.
-- `launch.READY_TIMEOUT_S = 30.0` — a server's start-up and SIGTERM budget; `launch.HEALTH_PATH = "/health"`.
+- `launch.HEALTH_PATH = "/health"` — the gateway's and the IAM service's health path; `launch.SERVING`,
+  `NOT_SERVING`, `NOT_RUNNING` — `liveness`'s outcomes. The start-up budget is the setting
+  `store_ready_timeout_s`, the stop budget `store_stop_timeout_s` (`env.runtime_timeouts()`, read at
+  each use).
 - `launch.template_root() -> Path` — the folder of the catalog cluster templates (`$XDG_CACHE_HOME`, else
   `~/.cache`, `/auto_research/pg-template`), one `<key>/` cluster per Postgres version and admin user; made
   mode 0700, refused when not the user's alone. Safe to delete while no store is starting.
-- `launch.start`, `stop`, `status`, `down`, `holders` — above.
+- `launch.start`, `stop`, `status`, `liveness`, `down`, `holders` — above.
 - `health.config_defects() -> list[str]` — what `store_config` refuses that no host fixes by
   providing the store: no default store, a folder a jail may bind, a toolkit manifest naming an
   undeclared store (a block that does not parse raises `ValueError`); unset admin variables are left
@@ -947,7 +1039,7 @@ python -m auto_research.store retire --store S --recipe HASH --reason TEXT   (as
   HTTP.
 - `keys.POLICY_NAME = "ar-role"`; `keys.ROLE_VALID_FOR = 7 days` (the Postgres VALID UNTIL backstop; the
   run's end revokes first); `keys.ENV_NAMES` (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
-  `AWS_ENDPOINT_URL_S3`, `AWS_REGION`, `PGHOST`=127.0.0.1, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`,
+  `AWS_ENDPOINT_URL_S3`, `AWS_REGION`, `PGHOST`=127.0.0.1, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`, `PGCONNECT_TIMEOUT` (`ceil(store_connect_s)`, at least 1: libpq bounds a tool's catalog connection),
   and `TOOLKIT_STORE` = `keys.STORE_NAME_VARIABLE`, the store's name, which a tool writes into its records
   and which the CI pipeline's throwaway store sets too, `ci.ENV_STORE`);
   `keys.ROLE_CLASSES = ("reader", "producer", "reconciler")`.
@@ -959,8 +1051,10 @@ python -m auto_research.store retire --store S --recipe HASH --reason TEXT   (as
 - `health.check_store_admin()` — the admin key lists buckets (and, local, IAM users); an endpoint that
   does not answer is named apart from one that refuses the key.
 - `health.check_store_buckets()` — every bucket exists with versioning `Enabled`.
-- `health.check_store_catalog()` (async) — the admin role connects to the catalog database (a refused
-  role and a server that does not answer are named apart) and `catalog.check_schema(dsn)` passes.
+- `health.check_store_catalog()` (async) — the admin role connects to the catalog database through
+  `catalog.aconnect` (a refusal it answered: "the catalog refuses the admin role: …"; `StoreUnreachable` once
+  `store_catalog_retry_s` is spent: "the catalog does not answer: …"; told apart by PQping, never by the error's
+  text) and `catalog.check_schema(dsn)` passes.
 
 ## Changelog
 Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git history. The rulings are stated in the body where they set
@@ -1024,3 +1118,35 @@ current behaviour; this list keeps each one-line.
   toolkit's store tests with `-m "not live"` (a live test deselected, never skipped).
 - 2026-12-01 — Row 6a D (docs): keys and the catalog login named by the seat that holds them (the analyst template
   `producer`, the coordinating seat `reader`); one shell server per executing unit.
+- 2026-12-03 — Store liveness row S1: every S3 client through `config.s3_client` (botocore standard mode named,
+  `store_s3_attempts` in all, `store_connect_timeout_s`; ingest one attempt); `records.unanswered` (the store's own
+  classifier, botocore's standard-mode lists; `agents.react._unanswered` deleted); D8 (main's ruling): an
+  unanswered opening listing before a call is `StoreUnreachable`, a run incident; `ci.CIStore._on_call` answers and
+  records a `StoreUnreachable` at the opening read as it does a `StoreRecordError` (main's ruling); the guard's
+  pin and named-version reads before a call follow D8 (review F1, main's ruling).
+- 2026-12-03 — Store liveness row T1: `Credentials.env` and `ENV_NAMES` carry `PGCONNECT_TIMEOUT`
+  (`ceil(store_connect_s)`, at least 1); toolkit `storelib` (branch `store-liveness-t1`) pins botocore standard mode
+  (client 3 attempts, completion client 1) and relies on libpq for the catalog wait (tested with a silent listener).
+- 2026-12-03 — Store liveness row L1: `liveness` asks each server itself (`SERVING`, `NOT_SERVING`, `NOT_RUNNING`;
+  gateway 200, IAM any HTTP answer, Postgres PQping, its socket read on NO_RESPONSE) and `down` reads it; `start`
+  decides a held set by the record and `liveness` under `launch.lock`, never by `holders` (D1), which is kept for
+  stopping, tolerant per descriptor (Q1 a); the record is written before the first spawn and completed with the
+  pids (D2); `_stop_postgres` runs `pg_ctl stop` whenever `postmaster.pid` exists (D3); new IAM starts pass
+  `--health /health` (Q3 a); `READY_TIMEOUT_S` replaced by `store_ready_timeout_s` and, for stops,
+  `store_stop_timeout_s` (main's ruling); `store status` prints one line per server; the xattr placement probe
+  names its own attribute (a concurrent-launch race found by the race test).
+- 2026-12-03 — Row L1 review: the record's completion inside the start's cleanup scope; `_read_record` raises on an unreadable record instead of reading it as absent; the share wait's bound stated with its last probe round.
+- 2026-12-03 — Row L1, main's rulings on the review: a stale `postmaster.pid` (Postgres not running by `liveness`) is never signalled and is renamed aside at a fresh start, its pid logged; a failed start keeps its record while a server still holds `server.lock`.
+- 2026-12-03 — Store liveness row C1 (D7): every catalog connection of the store and of the run's launch step
+  opens through `catalog.connect`/`aconnect` (the connect timeout `ceil(store_connect_timeout_s)`, at least 1;
+  only the establishment retried, by tenacity within `store_catalog_retry_s`, while the server does not answer:
+  a timed-out connect by its type, any other failure by PQping `NO_RESPONSE`/`REJECT`; a refusal and
+  `NO_ATTEMPT` raised at once; then `StoreUnreachable`); `records.CATALOG_ATTEMPTS`/`CATALOG_RETRY_S` and
+  `query._CONNECT_TIMEOUT_S` deleted; `retired` raises `StoreUnreachable`, not `ConnectionError`;
+  `health._catalog_problem` tells a refusal from no answer by exception, not text; a call's close asks a silent
+  catalog once (`_close_connect`); `tenacity` in `environment.yml`.
+- 2026-12-03 — Store liveness row C1, main's rulings: a catalog refusal at a call's opening read is
+  `StoreRecordError` (the call not run); `agents.react.execute_catalog_query` raises `StoreUnreachable`.
+- 2026-12-03 — Store liveness row G1 (main's ruling, S1 review F2): `CIStore._on_call` records a `StoreUnreachable`
+  at a watched call's opening read with `"unreachable": true` (a `StoreRecordError` unmarked, the socket answer
+  unchanged); the gate stops that run as `infrastructure.store_unanswered`.

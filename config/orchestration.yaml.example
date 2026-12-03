@@ -61,6 +61,11 @@ door_call_id_wait_s: 10           # the door's wait for a runtime's own call id 
 store_confirm_timeout_s: 60       # the store's time to name or confirm a record's version before the call is refused
 child_close_timeout_s: 30         # teardown's wait for one child to close
 shell_start_timeout_s: 120        # a unit's shell server start and tool listing
+store_ready_timeout_s: 30         # a local store's servers' time to serve at a launch or after a start
+store_stop_timeout_s: 60          # a local store's servers' time to exit on a stop (Postgres's shutdown checkpoint)
+store_connect_timeout_s: 5        # every store probe and connection's connect timeout (S3, catalog, liveness)
+store_catalog_retry_s: 30         # the catalog's time to answer a connection before the store is unreachable
+store_s3_attempts: 3              # every S3 request's attempts in all (botocore standard mode)
 
 # ── Context management (Anthropic provider-native context editing; beta — clears stale tool results server-side on long loops) ──
 context_mgmt_enabled: false                # off by ruling B12: each clear rewrites the whole prompt cache; compaction is the bound

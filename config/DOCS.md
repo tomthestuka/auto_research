@@ -206,6 +206,21 @@ uninstalled configuration rather than silently falling back here.
     close (its REPL, shell and session); a timeout is recorded `spawn.close_timeout`.
   - `shell_start_timeout_s` (120) — a unit's shell server start and tool listing (the launch probe and each
     unit's lazy start); past it the start fails, as the unit's recorded failure.
+  - `store_ready_timeout_s` (30) — a local store's servers' time to serve when a launch finds a set running
+    (then a server not running restarts the set, one alive but not serving refuses it) and to answer after a
+    start (`pg_ctl start -t` too) (store-liveness plan, D4; was `launch.READY_TIMEOUT_S`).
+  - `store_stop_timeout_s` (60) — a local store's servers' time to exit on a stop: `pg_ctl stop -t`, the
+    SIGTERM wait, and the wait on what a failed start had spawned. Apart from `store_ready_timeout_s`
+    (main's ruling 2026-12-03, row L1): waiting for a busy set and waiting out Postgres's shutdown
+    checkpoint are different quantities; a fast stop measured 1.3 to 10.7 s on this machine, so a short
+    readiness wait must not shorten the stop.
+  - `store_connect_timeout_s` (5) — the connect timeout of every liveness probe, every S3 client and every
+    catalog connection (libpq otherwise waits for ever; `PGCONNECT_TIMEOUT` for a tool process).
+  - `store_catalog_retry_s` (30) — how long a catalog connection is retried while Postgres does not answer
+    or rejects connections (startup, shutdown, crash recovery: seconds); past it the store is unreachable,
+    a run incident (ruling Q2).
+  - `store_s3_attempts` (3) — every S3 request's attempts in all, botocore's standard mode default (the
+    ingest keeps 1: a retried completion is answered without its version id).
 - `orchestration.yaml.model_silence_timeout_s` (120) and `model_attempt_timeout_s` (900) — the
   two limits on one streamed model call attempt (`env.model_call_timeouts`, read per call; row M1,
   2026-12-01). Silence is the SDK client's timeout on every phase: a stream that sends no byte for
@@ -543,3 +558,5 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   `door_call_id_wait_s`, `store_confirm_timeout_s`, `child_close_timeout_s`, `shell_start_timeout_s`) moved from
   code constants into `orchestration.yaml` (and `.example`), read by `env.runtime_timeouts`; defaults unchanged.
 - 2026-12-03 — Row S (main): `orchestration.yaml.example` carries every key of `orchestration.yaml` (guard `tests/test_preflight.py`): `compaction_trigger_fraction` and `compaction_server_providers` removed (read by nothing; the second contradicted provider compaction off), `compaction_cache_ttl_s`, `compaction_cold_min_tokens`, `react_grace_rounds` and `gate_layer_b_output_cap` added; `compaction_enabled`'s comment as the real file's. The template keeps its smaller ReAct caps (100/200) and `telegram_rich_messages`.
+- 2026-12-03 — Store liveness (plan `tmp_plan_store_health.md`, D4): `store_ready_timeout_s`, `store_connect_timeout_s`, `store_catalog_retry_s`, `store_s3_attempts` in `orchestration.yaml` (and `.example`), read by `env.runtime_timeouts`.
+- 2026-12-03 — Store liveness row L1 (main's ruling): `store_stop_timeout_s` (60) bounds a local store's stop (`pg_ctl stop -t`, the SIGTERM wait, a failed start's cleanup), apart from `store_ready_timeout_s`, which now bounds only waits to serve.

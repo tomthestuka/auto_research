@@ -291,6 +291,11 @@ class RuntimeTimeouts(NamedTuple):
     store_confirm_s: float = 60.0
     child_close_s: float = 30.0
     shell_start_s: float = 120.0
+    store_ready_s: float = 30.0
+    store_stop_s: float = 60.0
+    store_connect_s: float = 5.0
+    store_catalog_retry_s: float = 30.0
+    store_s3_attempts: int = 3
 
 
 _RUNTIME_TIMEOUT_KEYS = {
@@ -306,13 +311,18 @@ _RUNTIME_TIMEOUT_KEYS = {
     "store_confirm_s": "store_confirm_timeout_s",
     "child_close_s": "child_close_timeout_s",
     "shell_start_s": "shell_start_timeout_s",
+    "store_ready_s": "store_ready_timeout_s",
+    "store_stop_s": "store_stop_timeout_s",
+    "store_connect_s": "store_connect_timeout_s",
+    "store_catalog_retry_s": "store_catalog_retry_s",
+    "store_s3_attempts": "store_s3_attempts",
 }
 
 
 def runtime_timeouts() -> RuntimeTimeouts:
     """The runtime's own waits from config/orchestration.yaml (:class:`RuntimeTimeouts`, keys in
     :data:`_RUNTIME_TIMEOUT_KEYS`); a missing, malformed or non-positive value takes its field's
-    default, per field."""
+    default, per field; a count (``store_s3_attempts``) is read as an int."""
     cfg = _orch_config()
     defaults = RuntimeTimeouts()
     values = {}
@@ -320,7 +330,7 @@ def runtime_timeouts() -> RuntimeTimeouts:
         fallback = getattr(defaults, field)
         raw = cfg.get(key, fallback)
         try:
-            value = float(raw) if not isinstance(raw, bool) else fallback
+            value = type(fallback)(raw) if not isinstance(raw, bool) else fallback
         except (TypeError, ValueError):
             value = fallback
         values[field] = value if value > 0 else fallback

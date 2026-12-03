@@ -540,7 +540,8 @@ def test_status_and_stop(store, capsys):
     asyncio.run(held.issue(store, "analyst_worker_0", "producer"))
     assert main(["status"]) == 0
     out = capsys.readouterr().out
-    assert "servers: running on" in out and "answering: all" in out and "live keys: 2" in out
+    assert "servers: running on" in out and "live keys: 2" in out
+    assert all(f"  {server}: serving" in out for server in ("iam", "gateway", "postgres")), out
     assert keys.principal(RUN, "analyst_worker_0") in out
     with pytest.raises(SystemExit, match="live key"):
         main(["stop"])  # a run may still be using it

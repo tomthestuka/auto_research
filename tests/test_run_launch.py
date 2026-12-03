@@ -149,6 +149,54 @@ def test_the_live_cells_take_their_launch_through_the_seam():
     assert not restated, f"run_stores restates the launch: {sorted(restated)}"
 
 
+def _run_launch_at(run_id, barrier, queue) -> None:
+    """One run's launch step in a process of its own (spawned: the configuration and the store the test
+    declared reach it through the inherited environment), started with the others at one instant."""
+    from auto_research.store import config as store_config
+
+    store_config.reset()
+
+    async def go():
+        async with runtime.RunLaunch(run_id, None):
+            pass
+
+    barrier.wait()
+    try:
+        asyncio.run(go())
+        queue.put((run_id, "ok"))
+    except BaseException as exc:  # noqa: BLE001 - reported to the test
+        queue.put((run_id, f"{type(exc).__name__}: {exc}"))
+
+
+@needs_servers
+def test_concurrent_run_launches_on_one_store_all_serve_and_restart_nothing(make_store, monkeypatch, tmp_path):
+    """The 34 s skip (2026-12-03): runs launched at one instant on one running store each take the
+    launch step through production's seam (``RunLaunch``); none meets a store not ready, and the set
+    that served before still serves (no launch restarted it). A regression guard: it passes before
+    row L1 on a throwaway store too (the scan's miss did not reproduce here); row V1 reruns the
+    reproduction."""
+    import multiprocessing
+
+    from auto_research.store import launch
+
+    monkeypatch.setenv("AUTO_RESEARCH_RUNTIME_DIR", str(tmp_path / "runtime"))
+    made = _declare_store(make_store, tmp_path)
+    record = launch.status(made)
+    context = multiprocessing.get_context("spawn")
+    barrier, queue = context.Barrier(4), context.Queue()
+    procs = [context.Process(target=_run_launch_at, args=(f"conc-{k}", barrier, queue)) for k in range(4)]
+    try:
+        for proc in procs:
+            proc.start()
+        results = dict(queue.get(timeout=600) for _ in procs)
+    finally:
+        for proc in procs:
+            proc.join(60)
+    assert {run: outcome for run, outcome in results.items() if outcome != "ok"} == {}
+    assert launch.status(made) == record, "a launch restarted the running set"
+
+
+@pytest.mark.xfail(strict=True, reason="store-liveness row L1")
 @needs_servers
 def test_a_store_that_cannot_serve_is_store_not_ready_and_a_reconciler_fault_is_itself(make_store, monkeypatch,
                                                                                        tmp_path):
@@ -177,14 +225,17 @@ def test_a_store_that_cannot_serve_is_store_not_ready_and_a_reconciler_fault_is_
         with pytest.raises(RuntimeError, match="store db is not ready: store_buckets") as raised:
             asyncio.run(runtime.start_run_stores(RUN, held, monitor))
         assert not isinstance(raised.value, runtime.StoreNotReady)
-        real_down, real_timeout = launch.down, launch.READY_TIMEOUT_S
-        monkeypatch.setattr(launch, "down", lambda store: ["gateway"])  # the S3 gateway stopped answering
-        # launch.start waits READY_TIMEOUT_S for a running set to answer: 1 s here, not the full 30 s.
-        monkeypatch.setattr(launch, "READY_TIMEOUT_S", 1.0)
-        with pytest.raises(runtime.StoreNotReady, match="answer.*gateway"):  # launch.start or store_servers
+        from tests.test_store_servers import set_settings
+
+        real_liveness = launch.liveness
+        # The S3 gateway alive but not serving (its own answer is the fake); launch.start waits
+        # store_ready_timeout_s for a running set to serve: 1 s here, not the full 30 s.
+        monkeypatch.setattr(launch, "liveness", lambda store: {**real_liveness(store),
+                                                               "gateway": launch.NOT_SERVING})
+        set_settings(store_ready_timeout_s=1)
+        with pytest.raises(runtime.StoreNotReady, match="S3 gateway"):  # launch.start or store_servers
             asyncio.run(runtime.start_run_stores(RUN, held, monitor))
-        monkeypatch.setattr(launch, "down", real_down)
-        monkeypatch.setattr(launch, "READY_TIMEOUT_S", real_timeout)
+        monkeypatch.setattr(launch, "liveness", real_liveness)
         s3 = made.admin_client("s3")
         for bucket in made.buckets:
             s3.create_bucket(Bucket=bucket)

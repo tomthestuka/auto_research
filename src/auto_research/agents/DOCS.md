@@ -103,7 +103,8 @@ co-lead (an executing analyst's via `SandboxToolProvider`); and, for a unit whos
 answers products by bucket/kind/subject/state/recipe-hash prefix (newest first, with state, flags and the
 current mark), the current pointer per (bucket, kind, subject), or one product's objects as records
 `{store, bucket, key, version_id}` + sha256 + size. Its receipt (producer `catalog_query`) is
-navigation, never evidence. `web_search` returns the top-k
+navigation, never evidence. A malformed query or a refusal is an error result; a catalog that does not
+answer within `store_catalog_retry_s` (`StoreUnreachable`) is raised, a run incident. `web_search` returns the top-k
 results (title/URL + the provider's query-aware teaser, uncapped by us — the `limit` is the only
 cap); `web_fetch(url, offset, limit, depth)` reads one page in full as Markdown (Tavily Extract,
 `depth="advanced"` default) and pages it exactly like `read_file` (shared `_page_text_lines` +
@@ -526,8 +527,8 @@ another kind). A class is a result report kind
   `brief_records` (each `validation_data` record is a version the store holds, read through the unit's
   `store_records` view, a record of a product the human retired refused in the store's words,
   `store.records.RetiredText`; a unit with none reads nothing; a store that does not answer once its admin
-  client's retries are spent raises `store.records.StoreUnreachable`, a `harness.loop.RunIncident`: the run stops,
-  ruling 5), `depends_on_links` (write), `depends_on_tools` (a `{"tool": …}` names a tool committed to
+  client's attempts are spent, as the store's own `store.records.unanswered` reads it, raises
+  `store.records.StoreUnreachable`, a `harness.loop.RunIncident`: the run stops, ruling 5), `depends_on_links` (write), `depends_on_tools` (a `{"tool": …}` names a tool committed to
   the unit's pipeline target, `turn.pipeline_target`, its seat's grant or, before a submission, the
   session's; `toolkit_contract.committed_tools`; a tool named with no target raises).
 - `evidence` — `citations_evidence` (the producer rule, the citable scope, flags, paper locators, a
@@ -1128,3 +1129,8 @@ Rulings in force (detail in the body where it states current behaviour):
 - 2026-12-02 — P1: `view_receipt` provenance lists only the first `view_receipt_provenance_origins` (30, `env.compaction_config`) origins, in the walk's newest-first order like the fold, then one `… N more origins` line; the unbounded-origins residual closes.
 - 2026-12-02 — Row C2: `compaction` no longer re-exports `is_discovery_turn` (removed from `harness.context`: no adapter's size sums passes).
 - 2026-12-03 — Subtree stop row S2: `react.STOP_TOOL`, `react.stop_tool_def()` (`child`, `confirm`; non-strict), declared by `units.spawn.SpawnRight.tool_defs` after `rebrief`.
+- 2026-12-03 — Store liveness row S1: `_unanswered` deleted; `brief_records` reads `store.records.unanswered` (a 429
+  and botocore's throttling and transient codes now read as the store not answering).
+- 2026-12-03 — Store liveness row C1 (main's ruling): `execute_catalog_query` re-raises `StoreUnreachable` (a
+  catalog that does not answer is a run incident, as every other catalog read's), no longer an error result
+  telling the model to call again.

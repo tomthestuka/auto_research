@@ -511,7 +511,11 @@ ports the guard to other agent SDKs (the step-1 harness plan).
   `store_location_problem(sent, names, cwd, records)`, `pinned_records(args, kinds)`,
   `named_version_problem(records, arguments, schema)`.
 - `RUNTIME_ARGUMENTS` (`env`), `SHELL` (`mcp.builtin.bash_exec`); the store's bound is the setting
-  `store_confirm_timeout_s` (60, `env.runtime_timeouts`).
+  `store_confirm_timeout_s` (60, `env.runtime_timeouts`). A pin or a named-version check the store does
+  not answer within it, or does not answer once its client's attempts are spent
+  (`store.records.unanswered`, or a `StoreUnreachable` from the catalog half), raises
+  `store.records.StoreUnreachable`, a run incident (D8, main's ruling 2026-12-03); any other store fault
+  refuses the call, "state the store fault in your report".
 
 `guard/receipts.py` (B23):
 - `NotRun(outcome)` — an executor's refusal before any work; never minted.
@@ -805,3 +809,6 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   (main's ruling a, X); docs name surfaces by provider and the holder, the B1 fixture's pre-6a keys explained (D).
 - 2026-12-03 — Row S (user ruling 2026-12-01, small tuning numbers are settings): `STORE_TIMEOUT_S` and `CALL_ID_WAIT_S` are the settings `store_confirm_timeout_s`, `door_call_id_wait_s` (`env.runtime_timeouts`); defaults unchanged.
 - 2026-12-03 — Subtree stop row S2: `STOP_TOOL` declared with `rebrief` and run by `ChannelGuard` (`SpawnRight.stop`), withdrawn with it; `_interrupted_stop` answers an interrupted stop from its call's `unit.stop`, `stop.end`, `stop.warned` or `stop.refused` lines.
+- 2026-12-03 — Store liveness row S1 (review F1, main's ruling): `call_context`'s pin and named-version reads raise
+  `StoreUnreachable` for a store that does not answer (`_raise_if_unanswered`, or past `store_confirm_timeout_s`),
+  as the bracket's opening read does; `receipts.bracket`'s docstring names it.

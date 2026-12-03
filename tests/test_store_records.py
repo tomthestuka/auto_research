@@ -12,6 +12,7 @@ import asyncio
 import hashlib
 import json
 import os
+import time
 
 import boto3
 import pytest
@@ -415,48 +416,82 @@ def test_no_obs_db_layout_rule_is_left_in_the_source():
                     assert retired not in text, (name, retired)
 
 
-def test_a_store_that_cannot_be_listed_before_the_call_refuses_it(world):
-    launch.stop(world.store)
-    out, receipt = world.call(SCRIBBLE, {"key": "k/s10/x.txt"})
-    assert out.is_error and "This call was not run" in out.text and "did not list bucket" in out.text
-    assert receipt is None and world.sandbox.tool_calls == []
-
-
-def test_a_catalog_that_does_not_answer_before_the_call_is_a_run_incident(world, monkeypatch):
-    """The call's window opens at the catalog's last event id: a catalog that still does not answer after
-    its retries is the store's outage, a run incident (row RC0's rule), and the call does not run."""
-    from auto_research.harness.loop import RunIncident
-    from auto_research.store import records as records_module
+def test_a_store_that_does_not_answer_before_the_call_is_a_run_incident(world):
+    """D8 (main's ruling 2026-12-03): a stopped store refuses the connection, so the call window's
+    opening listing is not answered once the client's attempts are spent: the store's outage, a run
+    incident, and the call does not run. (A refusal the store answers stays the call's refusal:
+    ``test_store_liveness.test_a_store_that_refuses_a_calls_opening_listing_refuses_the_call``.)"""
     from auto_research.store.records import StoreUnreachable
 
-    real, asked = records_module.StoreRecords._dsn, []
-
-    def silent(self, store):
-        asked.append(store)
-        return real(self, store).replace(f"port={world.store.ports.catalog}", "port=1")
-
-    monkeypatch.setattr(records_module.StoreRecords, "_dsn", silent)
-    monkeypatch.setattr(records_module, "CATALOG_RETRY_S", 0.0)
-    with pytest.raises(StoreUnreachable, match="catalog of store db did not answer before a call, 2 attempts"):
-        world.call(SCRIBBLE, {"key": "k/s10b/x.txt"})
-    assert issubclass(StoreUnreachable, RunIncident) and asked == ["db", "db"]
+    launch.stop(world.store)
+    with pytest.raises(StoreUnreachable, match="did not list bucket"):
+        world.call(SCRIBBLE, {"key": "k/s10/x.txt"})
     assert world.sandbox.tool_calls == []
 
 
-def test_a_catalog_that_answers_on_its_second_attempt_lets_the_call_run(world, monkeypatch):
+@pytest.mark.xfail(strict=True, reason="store-liveness row C1")
+def test_a_catalog_that_does_not_answer_before_the_call_is_a_run_incident(world, monkeypatch):
+    """The call's window opens at the catalog's last event id: a catalog that still does not answer
+    within ``store_catalog_retry_s`` (``store.catalog.connect``) is the store's outage, a run incident
+    (row RC0's rule), and the call does not run. The catalog's address is the fake: a port nothing
+    listens on."""
+    from auto_research.harness.loop import RunIncident
     from auto_research.store import records as records_module
+    from auto_research.store.records import StoreUnreachable
+    from tests.test_store_servers import set_settings
 
-    real, asked = records_module.StoreRecords._dsn, []
+    set_settings(store_catalog_retry_s=3, store_connect_timeout_s=1)
+    real = records_module.StoreRecords._dsn
 
-    def silent_once(self, store):
-        asked.append(store)
-        return real(self, store).replace(f"port={world.store.ports.catalog}", "port=1") if len(asked) == 1 \
-            else real(self, store)
+    def silent(self, store):
+        return real(self, store).replace(f"port={world.store.ports.catalog}", "port=1")
 
-    monkeypatch.setattr(records_module.StoreRecords, "_dsn", silent_once)
-    monkeypatch.setattr(records_module, "CATALOG_RETRY_S", 0.0)
-    out, receipt = world.call(SCRIBBLE, {"key": "k/s10c/x.txt"})
-    assert not out.is_error and receipt is not None and len(asked) >= 2
+    monkeypatch.setattr(records_module.StoreRecords, "_dsn", silent)
+    started = time.monotonic()
+    with pytest.raises(StoreUnreachable, match="catalog of store db did not answer"):
+        world.call(SCRIBBLE, {"key": "k/s10b/x.txt"})
+    assert issubclass(StoreUnreachable, RunIncident) and 3 * 0.9 <= time.monotonic() - started
+    assert world.sandbox.tool_calls == []
+
+
+@pytest.mark.xfail(strict=True, reason="store-liveness row C1")
+def test_a_catalog_that_refuses_the_login_before_the_call_refuses_the_call(world, monkeypatch):
+    """The call's window opens at the catalog's last event id: a catalog that answers with a refusal (a
+    wrong password here; in a run an expired or revoked login) is the call's refusal (``StoreRecordError``,
+    main's ruling 2026-12-03), at once, never retried and never a run incident; the call does not run."""
+    from auto_research.store import records as records_module
+    from tests.test_store_servers import set_settings
+
+    set_settings(store_catalog_retry_s=30, store_connect_timeout_s=1)
+    real = records_module.StoreRecords._dsn
+    monkeypatch.setattr(records_module.StoreRecords, "_dsn", lambda self, store: real(self, store) + " password=wrong")
+    started = time.monotonic()
+    out, receipt = world.call(SCRIBBLE, {"key": "k/s10d/x.txt"})
+    assert out.is_error and "refused the unit's login before the call" in out.text, out.text
+    assert "state the store fault" in out.text and "password authentication failed" in out.text, out.text
+    assert time.monotonic() - started < 10 and receipt is None and world.sandbox.tool_calls == []
+
+
+def test_a_catalog_that_stalls_for_a_moment_lets_the_call_run(world):
+    """A postmaster stopped for 1.5 s as the call opens (connections accepted, no answer) is ridden out
+    within ``store_catalog_retry_s``; the call runs and is recorded. (Passes before row C1 too, its
+    10 s connect timeout waiting through the stall; it guards that the retry rides one out after.)"""
+    import signal
+    import threading
+
+    from tests.test_store_servers import set_settings
+
+    set_settings(store_catalog_retry_s=15, store_connect_timeout_s=1)
+    postmaster = int((world.store.state_dir / "postgres" / "postmaster.pid").read_text().split()[0])
+    os.kill(postmaster, signal.SIGSTOP)
+    timer = threading.Timer(1.5, os.kill, (postmaster, signal.SIGCONT))
+    timer.start()
+    try:
+        out, receipt = world.call(SCRIBBLE, {"key": "k/s10c/x.txt"})
+    finally:
+        timer.join()
+        os.kill(postmaster, signal.SIGCONT)
+    assert not out.is_error and receipt is not None
 
 
 # -- flags across runs (the catalog's product_flag) -------------------------------------------------

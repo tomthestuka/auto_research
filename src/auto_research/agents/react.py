@@ -1034,9 +1034,10 @@ def catalog_query_tool_def(stores: Sequence[str]) -> dict:
 async def execute_catalog_query(logins: Mapping[str, Any], arguments: Mapping[str, Any]) -> ToolOutcome:
     """Run one catalog query on the store's catalog as the unit's own reader-class login
     (``logins``: store name → ``store.keys.Credentials``), in a read-only session of its own
-    (``store.query.run``). A malformed query or a catalog that does not answer is an error result
-    naming what to do."""
+    (``store.query.run``). A malformed query or a refusal is an error result naming what to do; a catalog
+    that does not answer within ``store_catalog_retry_s`` (``StoreUnreachable``) is raised, a run incident."""
     from auto_research.store import query as catalog_query
+    from auto_research.store.records import StoreUnreachable
 
     try:
         asked = catalog_query.check(arguments)
@@ -1051,9 +1052,11 @@ async def execute_catalog_query(logins: Mapping[str, Any], arguments: Mapping[st
         answer = await catalog_query.run(login.dsn(), asked, store=name)
     except catalog_query.QueryError as exc:
         return ToolOutcome(text=f"catalog_query: {exc}.", is_error=True)
-    except Exception as exc:  # noqa: BLE001 — a catalog that does not answer is the call's error result
+    except StoreUnreachable:  # the store's outage: a run incident, as every other catalog read's
+        raise
+    except Exception as exc:  # noqa: BLE001 — any other failure is the call's error result
         return ToolOutcome(
-            text=(f"catalog_query: store {name}'s catalog did not answer ({type(exc).__name__}: {exc}). "
+            text=(f"catalog_query: store {name}'s catalog could not be read ({type(exc).__name__}: {exc}). "
                   "State the store fault in your report, or call again."),
             is_error=True,
         )
@@ -2352,19 +2355,6 @@ class CodingProgramDoesNotStart(RunIncident):
     (``units.pipeline.Chain.advance`` raises it after closing that link)."""
 
 
-def _unanswered(exc: BaseException) -> bool:
-    """Whether a store call's exception says the store did not answer: the connection failed, timed
-    out or closed, or the store answered with a server error (5xx). A refusal the store answered (a
-    403), a malformed parameter or our own bug is not one, and stays what it is."""
-    from botocore.exceptions import ClientError, HTTPClientError
-    from botocore.exceptions import ConnectionError as TransportError
-
-    if isinstance(exc, (TransportError, HTTPClientError, ConnectionError, TimeoutError)):
-        return True
-    status = (getattr(exc, "response", None) or {}).get("ResponseMetadata", {}).get("HTTPStatusCode")
-    return isinstance(exc, ClientError) and isinstance(status, int) and status >= 500
-
-
 async def brief_records(turn: Any, brief: BriefReport) -> list[str]:
     """Job ``resolve`` of a brief at ``turn_end``: each ``validation_data`` record (a job's ``start_from``
     record, RC2) is an object version
@@ -2372,7 +2362,7 @@ async def brief_records(turn: Any, brief: BriefReport) -> list[str]:
     client retries as configured), off the event loop. A unit holding no store keys checks nothing here
     (the CI pipeline checks every record before a test runs); a store that does not answer is
     :class:`StoreUnreachable`."""
-    from auto_research.store.records import RetiredText, StoreUnreachable
+    from auto_research.store.records import RetiredText, StoreUnreachable, unanswered
 
     records = [(name, k, record) for name in ("validation_data", "start_from")
                for k, record in enumerate(getattr(brief.value, name, None) or [], 1)
@@ -2386,7 +2376,7 @@ async def brief_records(turn: Any, brief: BriefReport) -> list[str]:
         try:
             missing = await asyncio.to_thread(view.version_problem, f"{name} line {k}", fields)
         except Exception as exc:
-            if not _unanswered(exc):
+            if not unanswered(exc):
                 raise
             raise StoreUnreachable(f"the store did not answer the check of {record.store} {record.bucket}/"
                                    f"{record.key} ({type(exc).__name__}: {exc})") from exc

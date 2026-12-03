@@ -325,9 +325,7 @@ async def start_run_stores(run_id: str, keys: Any, monitor: Any) -> None:
     preflight's checks. A store the configuration refuses is left to the preflight, which names why. A
     failure is recorded (``store.launch.error``) and raised; servers that do not start or answer are
     raised as :class:`StoreNotReady`."""
-    import psycopg
-
-    from auto_research.store import health, launch
+    from auto_research.store import catalog, health, launch
     from auto_research.store.config import LocalStore
     from auto_research.store.reconcile import reconcile
 
@@ -349,7 +347,7 @@ async def start_run_stores(run_id: str, keys: Any, monitor: Any) -> None:
                 raise not_ready(f"store {store.name} is not ready: {'; '.join(problems)}")
             await sweep_dead_runs(store, run_id, monitor)
             credentials = await keys.issue(store, RECONCILER_UNIT, "reconciler")
-            async with await psycopg.AsyncConnection.connect(credentials.dsn(), autocommit=True) as conn:
+            async with await catalog.aconnect(credentials.dsn(), autocommit=True) as conn:
                 report = await reconcile(store, run=run_id, conn=conn, s3=credentials)
             await _record(monitor, "store.reconcile", level=2, summary=f"Store {store.name} reconciled",
                           data={"store": store.name, "report": _plain(report)})
