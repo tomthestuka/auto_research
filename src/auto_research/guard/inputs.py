@@ -99,7 +99,7 @@ ShellLookup = Callable[[], Awaitable[tuple[Any | None, ToolOutcome | None]]]
 
 def _raise_if_unanswered(exc: BaseException | None, what: str) -> None:
     """Raise the store's outage for ``exc`` when it is one: a ``StoreUnreachable`` as it is, an
-    exception the store's classifier reads as no answer (``store.records.unanswered``) as a
+    exception botocore reports as no answer (``store.records.unanswered``) as a
     ``StoreUnreachable`` naming ``what`` the store did not do; else return."""
     from auto_research.store.records import StoreUnreachable, unanswered
 
@@ -107,7 +107,7 @@ def _raise_if_unanswered(exc: BaseException | None, what: str) -> None:
         raise exc
     if exc is not None and unanswered(exc):
         raise StoreUnreachable(f"the store did not {what}, its client's attempts spent "
-                               f"({type(exc).__name__}: {exc})") from exc
+                               f"({type(exc).__name__})") from exc
 
 
 async def call_context(

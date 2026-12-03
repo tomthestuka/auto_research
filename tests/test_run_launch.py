@@ -196,7 +196,6 @@ def test_concurrent_run_launches_on_one_store_all_serve_and_restart_nothing(make
     assert launch.status(made) == record, "a launch restarted the running set"
 
 
-@pytest.mark.xfail(strict=True, reason="store-liveness row L1")
 @needs_servers
 def test_a_store_that_cannot_serve_is_store_not_ready_and_a_reconciler_fault_is_itself(make_store, monkeypatch,
                                                                                        tmp_path):

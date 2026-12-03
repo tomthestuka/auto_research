@@ -123,8 +123,8 @@ def s3_client(store: "_Store", service: str = "s3", *, read_timeout: float,
     mode AWS's SDK guide recommends, with exponential backoff, full jitter and a retry quota per client
     (botocore ``retries/standard.py``). Both are named here, so a host's ``AWS_RETRY_MODE``,
     ``AWS_MAX_ATTEMPTS`` or ``~/.aws/config`` cannot change them (explicit client configuration outranks
-    them). What standard mode retries is what :func:`store.records.unanswered` reads as the store not
-    answering once the attempts are spent. Settings are read at each construction."""
+    them). Once the attempts are spent, :func:`store.records.unanswered` reads botocore's transport
+    errors as the store not answering. Settings are read at each construction."""
     import boto3
     from botocore.config import Config
 

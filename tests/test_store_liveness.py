@@ -31,11 +31,6 @@ from auto_research.store import config as store_config
 SECRETS = {"T_S3_KEY": "testadmin", "T_S3_SECRET": "testsecret0123456789", "T_PG_PASSWORD": "pg secret"}
 ADMIN = {"s3_access_key": "T_S3_KEY", "s3_secret_key": "T_S3_SECRET", "catalog_password": "T_PG_PASSWORD"}
 
-L1 = pytest.mark.xfail(strict=True, reason="store-liveness row L1")
-S1 = pytest.mark.xfail(strict=True, reason="store-liveness row S1")
-C1 = pytest.mark.xfail(strict=True, reason="store-liveness row C1")
-T1 = pytest.mark.xfail(strict=True, reason="store-liveness row T1")
-G1 = pytest.mark.xfail(strict=True, reason="store-liveness row G1")
 
 
 from tests.ports import free_ports  # noqa: E402 — collision-free across xdist workers
@@ -154,7 +149,6 @@ def silent():
 # ── row L1: liveness asked of each server ───────────────────────────────────────────────────────
 
 
-@L1
 def test_a_store_with_nothing_on_its_ports_is_not_running(settings, tmp_path):
     from auto_research.store import launch
 
@@ -167,7 +161,6 @@ def test_a_store_with_nothing_on_its_ports_is_not_running(settings, tmp_path):
     assert all(d.endswith(f": {launch.NOT_RUNNING}") for d in down), down
 
 
-@L1
 def test_any_http_answer_from_the_iam_port_is_serving_and_only_a_200_from_the_gateway(settings, tmp_path, stub):
     """Ruling Q3 (a): the IAM service serves when its port answers HTTP at all (the live store's IAM was
     started without ``--health`` and answers 404); the gateway serves only with a 200 on its health path."""
@@ -187,7 +180,6 @@ def test_any_http_answer_from_the_iam_port_is_serving_and_only_a_200_from_the_ga
     assert [d.split(" (")[0] for d in launch.down(store)] == ["Postgres"]
 
 
-@L1
 def test_a_listener_that_accepts_and_never_answers_is_alive_not_serving(settings, tmp_path, silent):
     """A stopped or overloaded server still has its connections accepted by the kernel: alive, not
     serving, for every server (main's ruling 2026-12-03: Postgres is not running only when PQping
@@ -207,7 +199,6 @@ def test_a_listener_that_accepts_and_never_answers_is_alive_not_serving(settings
     assert all(d.endswith(f": {launch.NOT_SERVING}") for d in launch.down(store))
 
 
-@L1
 def test_the_holder_scan_keeps_a_process_whose_other_file_vanishes_mid_scan(settings, tmp_path, monkeypatch):
     """Ruling Q1 (a): the ``server.lock`` holder scan (used only to stop a set) reads each file
     descriptor on its own, so one closed between the listing and its read drops that descriptor, never
@@ -238,7 +229,7 @@ def test_the_holder_scan_keeps_a_process_whose_other_file_vanishes_mid_scan(sett
         proc.wait()
 
 
-# ── row S1: S3 on botocore's standard mode, one classifier ─────────────────────────────────────
+# ── row S1: S3 on botocore's standard mode; botocore's transport errors are no answer ─────────────
 
 
 @pytest.fixture
@@ -272,17 +263,21 @@ def _records(store, monkeypatch, **kwargs):
     return StoreRecords(agent="analyst_worker_0", run="run-1", stores=[store], **kwargs)
 
 
-@S1
 @pytest.mark.parametrize("status,code", [(503, "SlowDown"), (500, "InternalError"), (429, "TooManyRequests")])
-def test_a_store_that_does_not_answer_the_record_check_is_tried_its_attempts_then_a_run_incident(
+def test_a_store_answering_an_error_is_tried_its_attempts_and_its_answer_stays_its_own(
         s3_settings, pinned_env, stub, monkeypatch, status, code):
+    """botocore's standard mode retries a 5xx or a 429 (``store_s3_attempts`` in all); the store
+    answered, so its last answer (a ``ClientError``) is raised as itself, never a run incident."""
+    from botocore.exceptions import ClientError
+
     from auto_research.agents.react import brief_records
-    from auto_research.store.records import StoreUnreachable
+    from auto_research.harness.loop import RunIncident
 
     server = stub(status, code)
     view = _records(_remote_store(server.port), monkeypatch)
-    with pytest.raises(StoreUnreachable):
+    with pytest.raises(ClientError) as raised:
         asyncio.run(brief_records(SimpleNamespace(records=view), _brief(RECORD)))
+    assert not isinstance(raised.value, RunIncident)
     assert server.requests == 2, f"{server.requests} requests; store_s3_attempts is 2"
 
 
@@ -309,15 +304,13 @@ def test_a_store_whose_port_refuses_the_record_check_is_a_run_incident(s3_settin
         asyncio.run(brief_records(SimpleNamespace(records=view), _brief(RECORD)))
 
 
-@S1
-def test_a_store_that_does_not_answer_a_calls_opening_listing_is_a_run_incident(s3_settings, pinned_env, stub,
+def test_a_store_that_does_not_answer_a_calls_opening_listing_is_a_run_incident(s3_settings, pinned_env,
                                                                                monkeypatch):
     """D8 (main's ruling 2026-12-03): the call window's opening read is a run incident for S3 too, as
-    for the catalog; the call never runs."""
+    for the catalog; the call never runs. No answer is botocore's transport error (nothing listens)."""
     from auto_research.store.records import Area, StoreUnreachable
 
-    server = stub(503, "SlowDown")
-    view = _records(_remote_store(server.port), monkeypatch, writable=[Area("db", "data")])
+    view = _records(_remote_store(free_ports(1)[0]), monkeypatch, writable=[Area("db", "data")])
     ran = []
 
     async def call():
@@ -326,14 +319,16 @@ def test_a_store_that_does_not_answer_a_calls_opening_listing_is_a_run_incident(
 
     with pytest.raises(StoreUnreachable):
         asyncio.run(call())
-    assert ran == [] and server.requests == 2
+    assert ran == []
 
 
-def test_a_store_that_refuses_a_calls_opening_listing_refuses_the_call(s3_settings, pinned_env, stub, monkeypatch):
+@pytest.mark.parametrize("status,code,requests", [(403, "AccessDenied", 1), (503, "SlowDown", 2)])
+def test_a_store_that_answers_a_calls_opening_listing_with_an_error_refuses_the_call(
+        s3_settings, pinned_env, stub, monkeypatch, status, code, requests):
     from auto_research.harness.loop import RunIncident
     from auto_research.store.records import Area, StoreRecordError
 
-    server = stub(403, "AccessDenied")
+    server = stub(status, code)
     view = _records(_remote_store(server.port), monkeypatch, writable=[Area("db", "data")])
 
     async def call():
@@ -342,7 +337,7 @@ def test_a_store_that_refuses_a_calls_opening_listing_refuses_the_call(s3_settin
 
     with pytest.raises(StoreRecordError) as raised:
         asyncio.run(call())
-    assert not isinstance(raised.value, RunIncident) and server.requests == 1
+    assert not isinstance(raised.value, RunIncident) and server.requests == requests
 
 
 @pytest.mark.parametrize("half", ["s3", "catalog"])
@@ -350,7 +345,7 @@ def test_a_ci_store_that_does_not_answer_a_watched_calls_opening_read_records_it
         s3_settings, pinned_env, stub, half):
     """Main's ruling 2026-12-03 (D8 in the CI pipeline): the throwaway store's bracket socket answers a
     watched call whose opening read the store did not answer with that store's error, recorded for the
-    call (``CIStore.calls``), never a dropped connection. ``s3``: the listing is answered 503;
+    call (``CIStore.calls``), never a dropped connection. ``s3``: nothing listens on the gateway's port;
     ``catalog``: the listing is answered and nothing listens on the catalog's port. What stands in for
     the test process is the bracket socket's one-line protocol (``sandbox.returns``' recorder)."""
     import json
@@ -358,8 +353,7 @@ def test_a_ci_store_that_does_not_answer_a_watched_calls_opening_read_records_it
     from auto_research.store.ci import CIStore
     from auto_research.store.records import Area, StoreRecords
 
-    server = stub(503, "SlowDown") if half == "s3" else stub(200)
-    store = _remote_store(server.port)
+    store = _remote_store(free_ports(1)[0] if half == "s3" else stub(200).port)
     ci = CIStore(store)
     ci.records = StoreRecords(agent="ci_producer", run="ci-1", stores=[store], writable=[Area("db", "data")])
     path = Path(tempfile.mkdtemp(prefix="arl-", dir="/dev/shm")) / "calls.sock"
@@ -383,10 +377,10 @@ def test_a_ci_store_that_does_not_answer_a_watched_calls_opening_read_records_it
         {"call": "c1", "tool": "t.p.f", "error": answer["error"]}]
 
 
-@pytest.mark.parametrize("half", [pytest.param("s3", marks=G1), pytest.param("catalog", marks=G1), "refused"])
+@pytest.mark.parametrize("half", ["s3", "catalog", "refused"])
 def test_a_ci_store_marks_a_watched_call_its_store_did_not_answer(s3_settings, pinned_env, stub, half):
     """Row G1 (main's ruling 2026-12-03, S1 review F2): the throwaway store records a watched call
-    whose opening read it did not answer (``StoreUnreachable``, S3 503 or no catalog) as
+    whose opening read it did not answer (``StoreUnreachable``: no gateway, or no catalog) as
     ``"unreachable": true``, so the gate can say the fault lies outside the change; a store that
     answered with a refusal (403, ``StoreRecordError``) is not marked."""
     import json
@@ -394,9 +388,8 @@ def test_a_ci_store_marks_a_watched_call_its_store_did_not_answer(s3_settings, p
     from auto_research.store.ci import CIStore
     from auto_research.store.records import Area, StoreRecords
 
-    server = stub({"s3": 503, "catalog": 200, "refused": 403}[half],
-                  {"s3": "SlowDown", "catalog": "", "refused": "AccessDenied"}[half])
-    store = _remote_store(server.port)
+    store = _remote_store(free_ports(1)[0] if half == "s3" else
+                          stub(*{"catalog": (200,), "refused": (403, "AccessDenied")}[half]).port)
     ci = CIStore(store)
     ci.records = StoreRecords(agent="ci_producer", run="ci-1", stores=[store], writable=[Area("db", "data")])
     path = Path(tempfile.mkdtemp(prefix="arl-", dir="/dev/shm")) / "calls.sock"
@@ -458,11 +451,10 @@ def test_a_store_that_does_not_answer_a_record_read_before_a_call_is_a_run_incid
     attempts are spent is a run incident, and the call does not run."""
     from auto_research.store.records import StoreUnreachable
 
-    server = stub(503, "SlowDown")
-    sandbox, tools = reader(_records(_remote_store(server.port), monkeypatch))
+    sandbox, tools = reader(_records(_remote_store(free_ports(1)[0]), monkeypatch))
     with pytest.raises(StoreUnreachable, match="did not (name|confirm) the records"):
         asyncio.run(tools.execute(READER, {"obs": record}))
-    assert server.requests == 2 and sandbox.tool_calls == []
+    assert sandbox.tool_calls == []
 
 
 @pytest.mark.parametrize("record,status", [(PINNED, 404), (NAMED, 200)], ids=["pin", "named"])
@@ -531,9 +523,9 @@ def _ingest(store):
 
 
 @pytest.mark.parametrize("make,attempts", [
-    pytest.param(_admin, 2, marks=S1, id="admin"),
-    pytest.param(_reconciler, 2, marks=S1, id="reconciler"),
-    pytest.param(_ingest, 1, marks=S1, id="ingest"),  # one attempt by design: a retried completion loses its version id
+    pytest.param(_admin, 2, id="admin"),
+    pytest.param(_reconciler, 2, id="reconciler"),
+    pytest.param(_ingest, 1, id="ingest"),  # one attempt by design: a retried completion loses its version id
 ])
 def test_every_store_s3_client_names_its_retries_so_the_hosts_aws_configuration_cannot_change_them(
         s3_settings, pinned_env, stub, make, attempts):
@@ -571,22 +563,14 @@ def _transport(name: str):
     raise AssertionError(name)
 
 
-@S1
 @pytest.mark.parametrize("exc,unanswered", [
-    *[((s, c), True) for s, c in ((500, "InternalError"), (502, "BadGateway"), (503, "SlowDown"),
-                                  (504, "GatewayTimeout"), (503, "ServiceUnavailable"), (429, "TooManyRequests"),
-                                  (400, "RequestTimeout"), (400, "RequestTimeoutException"), (400, "Throttling"),
-                                  (400, "ThrottlingException"), (400, "RequestLimitExceeded"),
-                                  (400, "BandwidthLimitExceeded"), (400, "PriorRequestNotComplete"))],
-    *[((s, c), False) for s, c in ((403, "AccessDenied"), (404, "NoSuchKey"), (400, "InvalidArgument"),
-                                   (412, "PreconditionFailed"), (405, "MethodNotAllowed"))],
-    *[(name, True) for name in ("endpoint", "read_timeout", "streaming", "connection_closed")],
-    ("checksum", False), ("value", False),
+    ("endpoint", True), ("read_timeout", True), ("connection_closed", True), ("streaming", True),
+    ((503, "SlowDown"), False), ((403, "AccessDenied"), False), ("checksum", False), ("value", False),
 ], ids=lambda v: v if isinstance(v, str) else (f"{v[0]}-{v[1]}" if isinstance(v, tuple) else str(v)))
-def test_the_stores_classifier_reads_did_not_answer_as_botocores_standard_mode_retries(exc, unanswered):
-    """D6, D9, D10: what standard mode retries (transient and throttling errors, a stream cut mid-body)
-    is the store not answering once the attempts are spent; whatever else the store answered, and a
-    checksum mismatch (bytes at rest differ), is its answer."""
+def test_the_store_did_not_answer_only_when_botocore_says_its_transport_failed(exc, unanswered):
+    """User ruling 2026-12-03 (the wheels' own signals): botocore's ``ConnectionError`` and
+    ``HTTPClientError`` (refused, timed out, closed, a stream cut) are no answer; a ``ClientError`` (a
+    503 alike) is the store's answer; anything else (a checksum mismatch, our own error) is no outage."""
     from auto_research.store.records import unanswered as classify
 
     error = (_client_error(*exc) if isinstance(exc, tuple)
@@ -597,7 +581,6 @@ def test_the_stores_classifier_reads_did_not_answer_as_botocores_standard_mode_r
 # ── row C1: catalog connections through one store function ─────────────────────────────────────
 
 
-@C1
 def test_a_catalog_nothing_listens_for_is_retried_for_its_budget_then_unreachable(settings):
     from auto_research.store import catalog
     from auto_research.store.records import StoreUnreachable
@@ -619,7 +602,6 @@ def test_a_catalog_nothing_listens_for_is_retried_for_its_budget_then_unreachabl
     assert 1.5 * 0.9 <= time.monotonic() - started < 1.5 + 3
 
 
-@C1
 def test_a_catalog_that_never_answers_a_connection_waits_its_connect_timeout_not_for_ever(settings, silent):
     """libpq waits indefinitely without ``connect_timeout``: every catalog connection sets it."""
     from auto_research.store import catalog
@@ -634,7 +616,6 @@ def test_a_catalog_that_never_answers_a_connection_waits_its_connect_timeout_not
     assert time.monotonic() - started < 1.0 + 2 * 0.5 + 2
 
 
-@C1
 def test_a_conninfo_libpq_cannot_use_is_raised_at_once_never_an_outage(settings):
     """PQping's NO_ATTEMPT (bad parameters) is our bug: raised at once, never retried."""
     import psycopg
@@ -680,7 +661,6 @@ while True:
 """
 
 
-@C1
 def test_a_catalog_that_admits_no_one_yet_is_retried_for_its_budget_then_unreachable(settings):
     """PQping's REJECT (the server runs and admits no connection yet: startup, shutdown, crash recovery)
     is no answer: retried within ``store_catalog_retry_s``, then ``StoreUnreachable``."""
@@ -700,7 +680,7 @@ def test_a_catalog_that_admits_no_one_yet_is_retried_for_its_budget_then_unreach
                 assert time.monotonic() < deadline and fake.poll() is None, "the fake did not listen"
                 time.sleep(0.05)
         started = time.monotonic()
-        with pytest.raises(StoreUnreachable, match="starting up"):
+        with pytest.raises(StoreUnreachable, match="did not answer within 1.5 s"):
             catalog.connect(f"host=127.0.0.1 port={port} dbname=db user=u password=p")
         took = time.monotonic() - started
         assert 1.5 * 0.9 <= took < 1.5 + 3, f"gave up after {took:.2f} s, the budget is 1.5 s"
@@ -709,7 +689,6 @@ def test_a_catalog_that_admits_no_one_yet_is_retried_for_its_budget_then_unreach
         fake.wait()
 
 
-@C1
 def test_a_catalog_that_never_answers_leaves_the_event_loop_running(settings, silent):
     """A connection that timed out is no answer by its type: no ping follows it (psycopg's C libpq holds
     the GIL through a ping's wait, which would freeze the event loop for the connect timeout)."""
@@ -743,7 +722,6 @@ def test_a_catalog_that_never_answers_leaves_the_event_loop_running(settings, si
     assert len(gaps) > 20 and max(gaps) < 0.5, f"the event loop stalled {max(gaps):.2f} s"
 
 
-@C1
 def test_a_catalog_that_does_not_answer_a_retirement_check_is_unreachable(settings, stub):
     """``StoreRecords.retired`` (a brief's record check, a pinned read) through ``catalog.connect``: a
     catalog that does not answer is the store's outage, a run incident, never a Python
@@ -756,54 +734,6 @@ def test_a_catalog_that_does_not_answer_a_retirement_check_is_unreachable(settin
         view.retired("db", "data", "k/s/a.dat", "v1")
 
 
-class _Objects(http.server.BaseHTTPRequestHandler):
-    """An S3 network that holds every key at one version: ``abc``, answered to HEAD and GET."""
-
-    def _answer(self):
-        body = b"abc"
-        self.send_response(200)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Last-Modified", "Wed, 02 Dec 2026 00:00:00 GMT")
-        self.send_header("x-amz-version-id", "v1")
-        self.end_headers()
-        if self.command == "GET":
-            self.wfile.write(body)
-
-    do_GET = do_HEAD = _answer
-
-    def log_message(self, *args):
-        pass
-
-
-@C1
-def test_a_close_asks_a_catalog_that_did_not_answer_once_not_once_per_object_read(settings):
-    """A call that read five objects closes while its catalog does not answer: the close spends the retry
-    budget once (``StoreRecords._close_connect``), each read marked ``unverified``; the next call's opening
-    read is where the outage is decided."""
-    from auto_research.store.records import StoreRecords
-
-    settings(store_catalog_retry_s=1.0, store_connect_timeout_s=0.5)
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Objects)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        view = StoreRecords(agent="analyst_worker_0", run="run-1", stores=[_remote_store(server.server_address[1])])
-        given = [{"store": "db", "bucket": "data", "key": f"k/s/{k}.dat", "version_id": "v1"} for k in range(5)]
-
-        async def close():
-            async with view.bracket(given=given) as io:
-                started = time.monotonic()
-            return io, time.monotonic() - started
-
-        io, took = asyncio.run(close())
-    finally:
-        server.shutdown()
-        server.server_close()
-    assert len(io.reads) == 5 and "unverified" in io.flags, (io.reads, io.notes)
-    assert sum("did not say what" in n for n in io.notes) == 5, io.notes
-    assert 1.0 * 0.9 <= took < 1.0 + 2.5, f"the close took {took:.2f} s, the budget is 1 s"
-
-
-@C1
 def test_a_catalog_query_its_catalog_does_not_answer_is_a_run_incident(settings):
     """``catalog_query`` (``agents.react.execute_catalog_query``) on a catalog that does not answer within
     ``store_catalog_retry_s``: the store's outage, raised as ``StoreUnreachable`` (a run incident), never an
@@ -823,7 +753,6 @@ def test_a_catalog_query_its_catalog_does_not_answer_is_a_run_incident(settings)
 _RAW_CONNECTS = {("psycopg", "connect"), ("AsyncConnection", "connect"), ("Connection", "connect")}
 
 
-@C1
 def test_every_catalog_connection_goes_through_the_stores_connect():
     """D7: no catalog connection of the store or the run's launch step is opened outside
     ``store.catalog.connect``/``aconnect`` (each sets the connect timeout and rides out a restart)."""
@@ -849,7 +778,6 @@ def test_every_catalog_connection_goes_through_the_stores_connect():
 # ── row T1: a tool process's libpq connect timeout ─────────────────────────────────────────────
 
 
-@T1
 def test_a_tool_process_reaches_the_catalog_with_the_stores_connect_timeout(settings):
     """libpq reads ``PGCONNECT_TIMEOUT``: a toolkit tool's catalog connection waits
     ``store_connect_timeout_s``, never for ever."""

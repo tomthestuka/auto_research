@@ -356,17 +356,13 @@ recipe (its object rows name deleted versions).
   conn`): every catalog connection of `store/` and of the run's launch step (`graph/runtime.start_run_stores`)
   opens through one of them (D7, row C1; a guard test reads the source). `kwargs` go to psycopg;
   `connect_timeout` is `max(1, ceil(store_connect_timeout_s))` unless given (libpq takes whole seconds and
-  waits for ever without one; psycopg raises anything under 2 s to 2). A connect that timed out
-  (`psycopg.errors.ConnectionTimeout`) did not answer by its type, with no ping (a later ping would read a
-  server that resumed meanwhile as a refusal, and psycopg's C libpq holds the GIL through a ping's wait); any
-  other failed connect is classified by `psycopg.pq.PGconn.ping` on the same target, which then answers at once:
-  `NO_RESPONSE` or `REJECT` (none listens, or it runs and admits no one: startup, shutdown, crash recovery) is
-  retried by tenacity (`wait_exponential_jitter`,
-  `stop_after_delay(store_catalog_retry_s)`, the last wait shortened to the budget), then raised as
-  `records.StoreUnreachable("the catalog at host=… port=… dbname=… user=… did not answer within <s> s
-  (<last error>)")`; `OK` (the server answered: a refused password, a missing database or role) and
-  `NO_ATTEMPT` (parameters libpq cannot use: our bug) are raised at once as psycopg's own error. Only the
-  connection's establishment is retried; a statement is never re-run. Settings are read at each call.
+  waits for ever without one; psycopg raises anything under 2 s to 2). The wheels decide whether the server
+  answered: psycopg's `ConnectionTimeout` did not; any other failed connect is read by libpq's ping
+  (`PQping`) on the same target, `NO_RESPONSE` or `REJECT` (none listens, or it starts, stops or recovers)
+  did not, `OK` (a refusal) and `NO_ATTEMPT` (our bug) are raised at once as psycopg's own error. Only no
+  answer is retried, by tenacity (`wait_exponential_jitter`, `stop_after_delay(store_catalog_retry_s)`), then
+  raised as `records.StoreUnreachable("the catalog at host=… port=… dbname=… did not answer within <s> s")`;
+  a statement is never re-run. Settings are read at each call.
 - `apply_schema(dsn)` installs the catalog, or confirms it is at `SCHEMA_VERSION`. The dsn is a superuser connection.
 - `check_schema(dsn)` is the preflight check:
   - the schema is at `SCHEMA_VERSION`;
@@ -544,13 +540,13 @@ StoreRecords(agent=<principal>, run, writable=writable_area([...]))   one per un
   client's attempts are spent) is `StoreUnreachable`, a run incident, as its catalog half is (D8, main's
   ruling 2026-12-03); a store that answers with a refusal refuses the call (`StoreRecordError`); either
   way the call does not run. After the call nothing raises: what is lost marks the record `unverified`.
-- **Did not answer** (`records.unanswered(exc)`, D6): what botocore's standard mode retries, read from
-  botocore's own lists (`botocore/retries/standard.py`: transient exceptions `ConnectionError` and
-  `HTTPClientError`, a stream cut mid-body included; HTTP 500/502/503/504; `RequestTimeout`,
-  `RequestTimeoutException`, `PriorRequestNotComplete`; the throttling codes, `SlowDown` among them; HTTP
-  429), plus Python's `ConnectionError`/`TimeoutError`. Anything else the store answered (403, 404, 400,
-  405, 412), a checksum mismatch (`FlexibleChecksumError`, the bytes at rest differ: a finding, D10) and our
-  own exceptions are its answer. `agents.react.brief_records` and `_begin` read it.
+- **Did not answer** (`records.unanswered(exc)`; user ruling 2026-12-03: the wheels' own signals, no
+  classifier of ours): after botocore's standard-mode retries, its transport errors (`ConnectionError`,
+  `HTTPClientError`: endpoint, connect or read timeout, connection closed, proxy, SSL) did not answer; a
+  `ClientError` (a 403, a 503 alike) is the store's answer; anything else is not an outage. A catalog
+  statement did not answer when psycopg marks its connection `broken`; a catalog connection, when libpq's
+  ping says `NO_RESPONSE` or `REJECT` (`catalog.connect`). `agents.react.brief_records`, `guard.inputs`
+  and `_begin` read it.
 - **Log parsing.** The gateway writes AWS's server-access-log format with the key unescaped (spaces
   allowed) and the request URI escaped: `parse_access_line` reads the object from the URI and accepts
   it only where the key field says the same; the window starts at a line boundary and ends at the last
@@ -986,17 +982,12 @@ python -m auto_research.store retire --store S --recipe HASH --reason TEXT   (as
   the unit writes). Read before the call through `catalog.connect` (retried within `store_catalog_retry_s`), a
   catalog that does not answer is raised as `records.StoreUnreachable("the catalog of store <name> did not answer
   before a call (…)")`, a run incident (row RC0's outage rule; a statement that breaks is never re-run, raised as
-  `StoreUnreachable` too); a refusal it answered (PQping `OK`: an expired or revoked login, a missing role or
-  database) is `StoreRecordError` ("the catalog of store <name> refused the unit's login before the call
-  (<SQLSTATE or error type>: <libpq's first line>); state the store fault in your report"; a failed connect
-  carries no SQLSTATE in psycopg, so the server's own words stand) and the call does not run (main's ruling
-  2026-12-03); read after it, the call is marked
-  `unverified` and that
-  store's products are found by their objects only (an open-ended window would reach the next call). Every
-  catalog read of a call's close (`_last_events`, `_unit_keys`, `_recorded_by`, `_lineage_flags`, `_stamp`) goes
-  through `StoreRecords._close_connect`: a store whose catalog did not answer once in that close is not asked
-  again in it (`StoreUnreachable` at once), so a dead catalog costs a close one retry budget, not one per object
-  the call read; the next call's opening read decides the outage. The
+  `StoreUnreachable` too when psycopg marks the connection `broken`); a refusal it answered (libpq's ping
+  `OK`, or a statement on an unbroken connection) is `StoreRecordError` ("the catalog of store <name> refused
+  the call's opening read (<error type>); state the store fault in your report") and the call does not run;
+  read after it, the call is marked `unverified` and that store's products are found by their objects only (an
+  open-ended window would reach the next call). Each catalog read of a call's close connects through
+  `catalog.connect`, so a dead catalog costs each such read one retry budget. The
   window is searched for the unit's `records.WINDOW_ACTIONS` (every claim kind, commit, fail), so a retried,
   taken-over or restarted claim that dies before its commit is stamped too. The id read after the call cannot miss the call's own claim, commit or
   fail: each is one autocommit SQL call that commits before it returns, and the read follows the call's
@@ -1150,3 +1141,8 @@ current behaviour; this list keeps each one-line.
 - 2026-12-03 — Store liveness row G1 (main's ruling, S1 review F2): `CIStore._on_call` records a `StoreUnreachable`
   at a watched call's opening read with `"unreachable": true` (a `StoreRecordError` unmarked, the socket answer
   unchanged); the gate stops that run as `infrastructure.store_unanswered`.
+- 2026-12-03 — Store liveness, the lean cut (user ruling: the wheels' own signals, minimal maintenance surface):
+  `records.unanswered` is botocore's transport classes only (a `ClientError`, a 503 included, is the store's
+  answer; botocore's private retry tables no longer read); a catalog statement did not answer when psycopg marks
+  its connection `broken`; no exception text in the outage and refusal messages; `StoreRecords._close_connect`
+  and its memo removed (`_catalog` connects); row G2 (an unanswered close as infrastructure) not built.

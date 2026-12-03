@@ -33,8 +33,6 @@ ADMIN = {"s3_access_key": "T_S3_KEY", "s3_secret_key": "T_S3_SECRET", "catalog_p
 #: Sockets need a short local folder outside the temp root (``launch`` refuses one inside it).
 SOCKETS_PARENT = "/dev/shm"
 
-L1 = pytest.mark.xfail(strict=True, reason="store-liveness row L1")
-C1 = pytest.mark.xfail(strict=True, reason="store-liveness row C1")
 
 
 def set_settings(**keys) -> None:
@@ -189,7 +187,6 @@ def _alive(pid: int) -> bool:
     return Path(f"/proc/{pid}/stat").read_text().split(") ", 1)[1][0] != "Z"
 
 
-@L1
 def test_liveness_is_each_servers_own_answer(make_store):
     """Each server is asked directly (its health endpoint, PQping): not running before a start, serving
     after it; ``down`` names the servers not serving with their outcome."""
@@ -203,7 +200,6 @@ def test_liveness_is_each_servers_own_answer(make_store):
     assert launch.down(store) == []
 
 
-@L1
 def test_a_new_iam_service_answers_200_on_its_health_path(make_store):
     """Ruling Q3 (a): new starts pass ``--health /health`` to the IAM service too."""
     import urllib.request
@@ -214,7 +210,6 @@ def test_a_new_iam_service_answers_200_on_its_health_path(make_store):
         assert response.status == 200
 
 
-@L1
 def test_a_set_with_a_server_down_is_started_afresh(make_store):
     """A server not running (nothing on its port) at the deadline: the set lost it, so a launch stops the
     set and starts it afresh."""
@@ -284,7 +279,6 @@ def test_a_set_left_without_its_record_is_found_and_stopped(make_store):
     assert launch.stop(store) is True and launch.holders(store) == [] and launch.status(store) is None
 
 
-@L1
 def test_a_busy_set_is_waited_for_and_never_restarted(make_store):
     """A gateway alive but not serving (SIGSTOPped: the kernel still accepts its connections) is
     waited for ``store_ready_timeout_s``, then the launch refuses, naming it, and stops nothing."""
@@ -303,7 +297,6 @@ def test_a_busy_set_is_waited_for_and_never_restarted(make_store):
     assert launch.start(store) == record
 
 
-@L1
 def test_a_postgres_shutting_down_is_alive_not_serving_and_never_stopped_by_a_launch(make_store):
     """Postgres in smart shutdown, held by an open session, rejects new connections (PQping REJECT):
     the launch refuses naming it and stops nothing; once the session closes and Postgres exits, it is
@@ -332,7 +325,6 @@ def test_a_postgres_shutting_down_is_alive_not_serving_and_never_stopped_by_a_la
     assert fresh["started_at"] != record["started_at"] and launch.down(store) == []
 
 
-@L1
 def test_a_set_whose_process_table_scan_misses_a_server_is_still_shared(make_store, monkeypatch):
     """The defect, deterministically: a ``/proc`` scan that misses a server (a file descriptor closed
     mid-scan, the kernel's race) never decides liveness, so a launch shares the healthy set and stops
@@ -350,7 +342,6 @@ def test_a_set_whose_process_table_scan_misses_a_server_is_still_shared(make_sto
         assert launch.start(store) == record
 
 
-@L1
 def test_the_record_is_written_before_any_server_starts(make_store, monkeypatch):
     """D2: the record (host, settings, no pids yet) is written before the first server is spawned, and
     completed with the pids once the set is confirmed its own."""
@@ -371,7 +362,6 @@ def test_the_record_is_written_before_any_server_starts(make_store, monkeypatch)
     assert set(record["pids"]) == {"iam", "gateway", "postgres"} and all(record["pids"].values())
 
 
-@L1
 def test_a_held_set_whose_record_has_no_pids_is_started_afresh(make_store):
     """A start that died after writing its record and before completing it: its servers are stopped
     and the set started afresh."""
@@ -383,7 +373,6 @@ def test_a_held_set_whose_record_has_no_pids_is_started_afresh(make_store):
     assert not any(_alive(pid) for pid in record["pids"].values())
 
 
-@L1
 def test_a_stop_ends_postgres_whatever_the_process_scan_finds(make_store, monkeypatch):
     """D3: ``pg_ctl stop`` runs whenever ``postmaster.pid`` exists (pg_ctl checks its own pid file), so a
     scan that missed the postmaster stops it all the same."""
@@ -398,7 +387,6 @@ def test_a_stop_ends_postgres_whatever_the_process_scan_finds(make_store, monkey
     assert launch.liveness(store)["postgres"] == launch.NOT_RUNNING and not _alive(postmaster)
 
 
-@L1
 def test_a_stale_pid_file_naming_a_live_process_is_never_signalled_and_set_aside_at_start(make_store):
     """Main's ruling on review finding 1 (2026-12-03): after an unclean shutdown ``postmaster.pid`` can
     name a live process of this user's that is not Postgres (pg_ctl signals whatever pid the file names).
@@ -433,7 +421,6 @@ def test_a_stale_pid_file_naming_a_live_process_is_never_signalled_and_set_aside
         bystander.wait()
 
 
-@L1
 def test_the_status_command_names_each_servers_liveness(make_store):
     from auto_research.store.__main__ import _status
 
@@ -532,7 +519,6 @@ def test_concurrent_launches_share_one_set_and_stop_nothing(make_store):
 # ── catalog connections (row C1) ──────────────────────────────────────────────────────────────
 
 
-@C1
 def test_a_catalog_that_refuses_the_password_is_raised_at_once_never_retried(make_store):
     """PQping says OK (the server answered): a refusal, raised as itself at once, never an outage."""
     import psycopg
@@ -549,7 +535,6 @@ def test_a_catalog_that_refuses_the_password_is_raised_at_once_never_retried(mak
     assert not isinstance(raised.value, StoreUnreachable) and time.monotonic() - started < 3
 
 
-@C1
 def test_a_catalog_that_stalls_for_a_moment_is_ridden_out(make_store):
     """A postmaster stopped for 2.8 s (connections accepted, no answer: a restart or a recovery) is
     waited out within ``store_catalog_retry_s``; the connection then serves. The stall outlasts one
@@ -574,7 +559,6 @@ def test_a_catalog_that_stalls_for_a_moment_is_ridden_out(make_store):
         os.kill(postmaster, signal.SIGCONT)
 
 
-@C1
 def test_a_stopped_catalog_is_unreachable_after_its_budget(make_store):
     import subprocess
 

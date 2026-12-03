@@ -179,16 +179,21 @@ def test_a_query_the_catalog_cannot_answer_says_what_to_write(world, arguments, 
     assert world.receipts.receipts() == []  # an error result mints nothing
 
 
-def test_a_catalog_that_does_not_answer_is_the_calls_error(world):
+def test_a_catalog_that_does_not_answer_is_a_run_incident(world):
+    """Main's ruling 2026-12-03: past ``store_catalog_retry_s`` the store's outage is raised
+    (``StoreUnreachable``), never an error result telling the model to call again."""
     from auto_research.store import launch
+    from auto_research.store.records import StoreUnreachable
+    from tests.test_store_servers import set_settings
 
+    set_settings(store_catalog_retry_s=1, store_connect_timeout_s=1)
     launch.stop(world.store)
     try:
-        out, _ = _ask(world)
+        with pytest.raises(StoreUnreachable) as raised:
+            _ask(world)
     finally:
         launch.start(world.store)  # the run's keys are revoked through it
-    assert out.is_error and "store db's catalog did not answer" in out.text
-    assert world.login.pg_password not in out.text
+    assert world.login.pg_password not in str(raised.value)
 
 
 def test_kind_and_subject_match_exactly_and_a_null_limit_is_the_default(world):
@@ -200,8 +205,8 @@ def test_kind_and_subject_match_exactly_and_a_null_limit_is_the_default(world):
 
 def test_the_leads_login_ends_with_the_runs_keys(world):
     asyncio.run(world.held.revoke("analyst_lead"))
-    out, _ = _ask(world)
-    assert out.is_error and "store db's catalog did not answer" in out.text
+    out, _ = _ask(world)  # a refusal the catalog answered: the call's error, never a run incident
+    assert out.is_error and "store db's catalog could not be read" in out.text
 
 
 def test_the_reviewer_reads_no_catalog(world, tmp_path):

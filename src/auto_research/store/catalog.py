@@ -59,23 +59,15 @@ class CatalogError(RuntimeError):
 
 #: psycopg's own arguments of a connection object; every other keyword is a libpq connection parameter.
 _SESSION_ARGS = frozenset({"autocommit", "prepare_threshold", "context", "row_factory", "cursor_factory"})
-#: What PQping says of a server that did not answer: none listens or it does not reply (``NO_RESPONSE``),
-#: or it runs and admits no connection yet (``REJECT``: startup, shutdown, crash recovery).
-_SILENT = (pq.Ping.NO_RESPONSE, pq.Ping.REJECT)
 
 
 class _NoAnswer(Exception):
     """A connection that failed while the server did not answer (the one failure retried)."""
 
-    def __init__(self, error: psycopg.OperationalError):
-        super().__init__(str(error))
-        self.error = error
-
 
 def _attempt(conninfo: str, kwargs: dict[str, Any]) -> tuple[dict[str, Any], str, float]:
-    """``(kwargs, target, budget)``: the connection's keywords with ``connect_timeout`` set
-    (``store_connect_timeout_s`` in whole seconds, libpq's unit, at least 1) unless given, the full
-    conninfo PQping asks, and the retry budget ``store_catalog_retry_s``; read at each call."""
+    """``(kwargs, target, budget)``: ``connect_timeout`` set unless given (``store_connect_timeout_s`` in
+    whole seconds, libpq's unit), the conninfo libpq's ping asks, and ``store_catalog_retry_s``."""
     from auto_research.env import runtime_timeouts
 
     timeouts = runtime_timeouts()
@@ -85,44 +77,35 @@ def _attempt(conninfo: str, kwargs: dict[str, Any]) -> tuple[dict[str, Any], str
 
 
 def _classify(error: psycopg.OperationalError, target: str) -> _NoAnswer:
-    """A failed connection read as :class:`_NoAnswer` when the server did not answer, else ``error`` itself
-    raised. A connection that timed out (``psycopg.errors.ConnectionTimeout``) did not answer by its type,
-    with no ping: a ping after it would read a server that resumed since as a refusal, and psycopg's C
-    libpq holds the GIL through a ping's wait. Any other failure is read by PQping on the same target:
-    ``NO_RESPONSE`` or ``REJECT`` did not answer; ``OK`` (it answered: a refusal) and ``NO_ATTEMPT``
-    (parameters libpq cannot use: our bug) raise ``error``. Such a ping answers at once (a refused socket,
-    an error packet)."""
-    if isinstance(error, psycopg.errors.ConnectionTimeout) or pq.PGconn.ping(target.encode()) in _SILENT:
-        return _NoAnswer(error)
+    """libpq's ping decides (PQping): ``NO_RESPONSE`` or ``REJECT`` (starting, stopping, recovering) did
+    not answer; ``OK`` answered, so ``error`` is a refusal, raised; ``NO_ATTEMPT`` is our bug, raised.
+    psycopg's ``ConnectionTimeout`` did not answer by its type (a ping after it could read a server that
+    resumed as a refusal)."""
+    if isinstance(error, psycopg.errors.ConnectionTimeout):
+        return _NoAnswer()
+    if pq.PGconn.ping(target.encode()) in (pq.Ping.NO_RESPONSE, pq.Ping.REJECT):
+        return _NoAnswer()
     raise error
 
 
 def _retry(budget: float) -> dict[str, Any]:
-    """tenacity's policy for a connection's establishment: only :class:`_NoAnswer` is retried, with
-    exponential backoff and jitter, the last wait shortened so the last attempt starts at the budget."""
-    backoff = wait_exponential_jitter()
-    return {"retry": retry_if_exception_type(_NoAnswer), "stop": stop_after_delay(budget), "reraise": True,
-            "wait": lambda state: min(backoff(state), max(0.0, budget - state.seconds_since_start))}
+    return {"retry": retry_if_exception_type(_NoAnswer), "stop": stop_after_delay(budget),
+            "wait": wait_exponential_jitter(), "reraise": True}
 
 
-def _unreachable(target: str, budget: float, failed: _NoAnswer) -> Exception:
+def _unreachable(target: str, budget: float) -> Exception:
     from auto_research.store.records import StoreUnreachable  # records imports this module's users
 
     params = conninfo_to_dict(target)
-    where = " ".join(f"{k}={params[k]}" for k in ("host", "port", "dbname", "user") if k in params)
-    error = failed.error
-    return StoreUnreachable(f"the catalog at {where} did not answer within {budget:g} s "
-                            f"({type(error).__name__}: {str(error).strip()})")
+    where = " ".join(f"{k}={params[k]}" for k in ("host", "port", "dbname") if k in params)
+    return StoreUnreachable(f"the catalog at {where} did not answer within {budget:g} s")
 
 
 def connect(conninfo: str = "", **kwargs: Any) -> psycopg.Connection:
-    """A connection to a store's catalog (``with catalog.connect(...) as conn``): ``kwargs`` go to
-    ``psycopg.connect``, with ``connect_timeout`` set (:func:`_attempt`). A connection that fails while
-    the server does not answer (it timed out, or PQping says ``NO_RESPONSE`` or ``REJECT``:
-    :func:`_classify`) is tried again within
-    ``store_catalog_retry_s``, then raised as :class:`~auto_research.store.records.StoreUnreachable`; a
-    refusal the server answered (``OK``) and parameters libpq cannot use (``NO_ATTEMPT``) are raised at
-    once. Only the connection's establishment is retried: a statement is never re-run."""
+    """A catalog connection (``with catalog.connect(...) as conn``), ``kwargs`` to psycopg. Only its
+    establishment is retried (tenacity, within ``store_catalog_retry_s``) while the server does not
+    answer (:func:`_classify`), then :class:`~auto_research.store.records.StoreUnreachable`; a statement
+    is never re-run."""
     kwargs, target, budget = _attempt(conninfo, kwargs)
     try:
         for attempt in Retrying(**_retry(budget)):
@@ -132,12 +115,11 @@ def connect(conninfo: str = "", **kwargs: Any) -> psycopg.Connection:
                 except psycopg.OperationalError as exc:
                     raise _classify(exc, target) from exc
     except _NoAnswer as failed:
-        raise _unreachable(target, budget, failed) from failed.error
+        raise _unreachable(target, budget) from failed.__cause__
 
 
 async def aconnect(conninfo: str = "", **kwargs: Any) -> psycopg.AsyncConnection:
-    """:func:`connect` for asyncio (``async with await catalog.aconnect(...) as conn``): the connection
-    waits on the event loop; the classifying ping, which answers at once, runs in a worker thread."""
+    """:func:`connect` for asyncio; the ping runs in a worker thread."""
     kwargs, target, budget = _attempt(conninfo, kwargs)
     try:
         async for attempt in AsyncRetrying(**_retry(budget)):
@@ -147,7 +129,7 @@ async def aconnect(conninfo: str = "", **kwargs: Any) -> psycopg.AsyncConnection
                 except psycopg.OperationalError as exc:
                     raise await asyncio.to_thread(_classify, exc, target) from exc
     except _NoAnswer as failed:
-        raise _unreachable(target, budget, failed) from failed.error
+        raise _unreachable(target, budget) from failed.__cause__
 
 
 async def apply_schema(dsn: str, *, install: bool = True) -> None:

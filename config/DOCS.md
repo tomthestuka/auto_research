@@ -220,7 +220,8 @@ uninstalled configuration rather than silently falling back here.
     or rejects connections (startup, shutdown, crash recovery: seconds); past it the store is unreachable,
     a run incident (ruling Q2).
   - `store_s3_attempts` (3) — every S3 request's attempts in all, botocore's standard mode default (the
-    ingest keeps 1: a retried completion is answered without its version id).
+    ingest keeps 1: a retried completion is answered without its version id). Once they are spent only
+    botocore's transport errors read as the store not answering; a 5xx is its answer.
 - `orchestration.yaml.model_silence_timeout_s` (120) and `model_attempt_timeout_s` (900) — the
   two limits on one streamed model call attempt (`env.model_call_timeouts`, read per call; row M1,
   2026-12-01). Silence is the SDK client's timeout on every phase: a stream that sends no byte for
@@ -560,3 +561,5 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-12-03 — Row S (main): `orchestration.yaml.example` carries every key of `orchestration.yaml` (guard `tests/test_preflight.py`): `compaction_trigger_fraction` and `compaction_server_providers` removed (read by nothing; the second contradicted provider compaction off), `compaction_cache_ttl_s`, `compaction_cold_min_tokens`, `react_grace_rounds` and `gate_layer_b_output_cap` added; `compaction_enabled`'s comment as the real file's. The template keeps its smaller ReAct caps (100/200) and `telegram_rich_messages`.
 - 2026-12-03 — Store liveness (plan `tmp_plan_store_health.md`, D4): `store_ready_timeout_s`, `store_connect_timeout_s`, `store_catalog_retry_s`, `store_s3_attempts` in `orchestration.yaml` (and `.example`), read by `env.runtime_timeouts`.
 - 2026-12-03 — Store liveness row L1 (main's ruling): `store_stop_timeout_s` (60) bounds a local store's stop (`pg_ctl stop -t`, the SIGTERM wait, a failed start's cleanup), apart from `store_ready_timeout_s`, which now bounds only waits to serve.
+- 2026-12-03 — Store liveness, the lean cut (user ruling): the four store settings and `store_stop_timeout_s` kept;
+  no setting of row G2 (`ci_store_record_wait_s`, never merged); `store_s3_attempts` states the wheel rule.

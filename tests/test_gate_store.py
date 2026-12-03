@@ -467,7 +467,6 @@ def test_a_store_that_does_not_start_is_infrastructure_not_the_change(tmp_path, 
     assert "the throwaway store did not start" in check.detail and "lies outside it" in check.detail
 
 
-@pytest.mark.xfail(strict=True, reason="store-liveness row G1")
 def test_a_ci_store_that_does_not_answer_a_call_is_infrastructure_not_the_change(tmp_path, store_config, real_store,
                                                                                   monkeypatch):
     """Row G1 (main's ruling 2026-12-03, S1 review F2): the run's throwaway store not answering a

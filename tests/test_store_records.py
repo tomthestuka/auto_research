@@ -429,7 +429,6 @@ def test_a_store_that_does_not_answer_before_the_call_is_a_run_incident(world):
     assert world.sandbox.tool_calls == []
 
 
-@pytest.mark.xfail(strict=True, reason="store-liveness row C1")
 def test_a_catalog_that_does_not_answer_before_the_call_is_a_run_incident(world, monkeypatch):
     """The call's window opens at the catalog's last event id: a catalog that still does not answer
     within ``store_catalog_retry_s`` (``store.catalog.connect``) is the store's outage, a run incident
@@ -454,7 +453,6 @@ def test_a_catalog_that_does_not_answer_before_the_call_is_a_run_incident(world,
     assert world.sandbox.tool_calls == []
 
 
-@pytest.mark.xfail(strict=True, reason="store-liveness row C1")
 def test_a_catalog_that_refuses_the_login_before_the_call_refuses_the_call(world, monkeypatch):
     """The call's window opens at the catalog's last event id: a catalog that answers with a refusal (a
     wrong password here; in a run an expired or revoked login) is the call's refusal (``StoreRecordError``,
@@ -467,8 +465,8 @@ def test_a_catalog_that_refuses_the_login_before_the_call_refuses_the_call(world
     monkeypatch.setattr(records_module.StoreRecords, "_dsn", lambda self, store: real(self, store) + " password=wrong")
     started = time.monotonic()
     out, receipt = world.call(SCRIBBLE, {"key": "k/s10d/x.txt"})
-    assert out.is_error and "refused the unit's login before the call" in out.text, out.text
-    assert "state the store fault" in out.text and "password authentication failed" in out.text, out.text
+    assert out.is_error and "refused the call's opening read" in out.text, out.text
+    assert "state the store fault" in out.text, out.text
     assert time.monotonic() - started < 10 and receipt is None and world.sandbox.tool_calls == []
 
 
@@ -492,6 +490,46 @@ def test_a_catalog_that_stalls_for_a_moment_lets_the_call_run(world):
         timer.join()
         os.kill(postmaster, signal.SIGCONT)
     assert not out.is_error and receipt is not None
+
+
+@pytest.mark.parametrize("ending", ["terminated", "timed_out"])
+def test_a_catalog_statement_did_not_answer_only_when_psycopg_marks_its_connection_broken(world, ending):
+    """User ruling 2026-12-03 (the wheels' own signals): a record check (``StoreRecords.retired``) whose
+    statement ends with its connection broken (``terminated``: its backend ended, 57P01) is the store's
+    outage, ``StoreUnreachable``; one the server ended itself with the connection intact (``timed_out``:
+    the check's own ``statement_timeout``, 57014) is the server's answer, raised as psycopg's own error.
+    The statement is held behind a lock another session takes on ``catalog.object``."""
+    import threading
+
+    import psycopg
+
+    from auto_research.store.records import StoreUnreachable
+
+    dsn = world.store.admin_dsn()
+    with psycopg.connect(dsn) as holder, psycopg.connect(dsn, autocommit=True) as admin:
+        holder.execute("LOCK TABLE catalog.object IN ACCESS EXCLUSIVE MODE")  # held until the rollback
+        blocker = holder.info.backend_pid
+
+        def end_the_waiting_check():
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                row = admin.execute("SELECT pid FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
+                                    "AND pid NOT IN (pg_backend_pid(), %s)", (blocker,)).fetchone()
+                if row:
+                    admin.execute("SELECT pg_terminate_backend(%s)", row)
+                    return
+                time.sleep(0.05)
+
+        killer = threading.Thread(target=end_the_waiting_check) if ending == "terminated" else None
+        if killer:
+            killer.start()
+        try:
+            with pytest.raises(StoreUnreachable if ending == "terminated" else psycopg.errors.QueryCanceled):
+                world.records.retired("db", "data", "k/s10e/x.txt")
+        finally:
+            if killer:
+                killer.join()
+            holder.rollback()
 
 
 # -- flags across runs (the catalog's product_flag) -------------------------------------------------

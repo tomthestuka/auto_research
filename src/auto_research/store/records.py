@@ -77,31 +77,13 @@ class StoreUnreachable(RunIncident):
 
 
 def unanswered(exc: BaseException) -> bool:
-    """Whether a store call's exception says the store did not answer, once its client's own retries
-    were spent: what botocore's standard retry mode retries (``store.config.s3_client``), read from
-    botocore itself (``botocore/retries/standard.py``, 1.44.6: ``TransientRetryableChecker`` (the
-    exceptions ``ConnectionError`` and ``HTTPClientError``, which cover ``EndpointConnectionError``,
-    ``ConnectTimeoutError``, ``ReadTimeoutError``, ``ConnectionClosedError`` and
-    ``ResponseStreamingError``, a stream cut mid-body; HTTP 500, 502, 503, 504; ``RequestTimeout``,
-    ``RequestTimeoutException``, ``PriorRequestNotComplete``), ``ThrottledRetryableChecker`` (``SlowDown``,
-    ``Throttling``, ``RequestLimitExceeded``, ...) and ``ThrottlingStatusCodeChecker`` (HTTP 429)), plus
-    Python's ``ConnectionError`` and ``TimeoutError``. Anything else the store answered (a 403, 404, 400,
-    405, 412), a checksum mismatch (``FlexibleChecksumError``: the bytes at rest differ, a finding) and
-    our own exceptions are not, and stay what they are."""
-    from botocore.exceptions import ClientError, HTTPClientError
+    """Whether an S3 call's exception says the store did not answer, once botocore's own retries
+    (``store.config.s3_client``) were spent: botocore's transport errors (``ConnectionError``,
+    ``HTTPClientError``) did not; a ``ClientError`` is the store's answer; anything else is not an outage."""
     from botocore.exceptions import ConnectionError as TransportError
-    from botocore.retries import standard
+    from botocore.exceptions import HTTPClientError
 
-    if isinstance(exc, (TransportError, HTTPClientError, ConnectionError, TimeoutError)):
-        return True
-    if not isinstance(exc, ClientError):
-        return False
-    status = (exc.response.get("ResponseMetadata") or {}).get("HTTPStatusCode")
-    code = (exc.response.get("Error") or {}).get("Code")
-    return (status in standard.TransientRetryableChecker._TRANSIENT_STATUS_CODES
-            or status in standard.ThrottlingStatusCodeChecker._THROTTLING_STATUS_CODES
-            or code in standard.TransientRetryableChecker._TRANSIENT_ERROR_CODES
-            or code in standard.ThrottledRetryableChecker._THROTTLED_ERROR_CODES)
+    return isinstance(exc, (TransportError, HTTPClientError))
 
 
 @dataclass(frozen=True)
@@ -312,8 +294,6 @@ class StoreRecords:
         self.reconciler = reconciler
         #: stamps that failed, retried with the next one: (store, objects, flags, receipt, window)
         self._unstamped: list[tuple] = []
-        #: the stores whose catalog did not answer during the latest call's close (:meth:`_close_connect`)
-        self._silent: set[str] = set()
 
     # -- clients -------------------------------------------------------------------------------
 
@@ -370,9 +350,10 @@ class StoreRecords:
                     " WHERE p.state = 'retired' AND o.store = %s AND o.bucket = %s AND o.key = %s"
                     " AND (%s::text IS NULL OR o.version_id = %s) ORDER BY o.id DESC LIMIT 1",
                     (store, bucket, key, version_id, version_id)).fetchone()
-            except psycopg.OperationalError as exc:  # the connection broke or the statement timed out
-                raise StoreUnreachable(f"the catalog of store {store} did not answer a record check "
-                                       f"({type(exc).__name__}: {exc})") from exc
+            except psycopg.OperationalError as exc:
+                if conn.broken:  # psycopg's own signal: the server stopped answering
+                    raise StoreUnreachable(f"the catalog of store {store} did not answer a record check") from exc
+                raise
         if row is None:
             return None
         version, reason, at = row
@@ -420,7 +401,6 @@ class StoreRecords:
             try:
                 yield io
             finally:
-                self._silent = set()
                 closed = await asyncio.to_thread(self._last_events, io)
                 io.window = (ticket.events, closed)
                 await asyncio.to_thread(self._end, ticket, io, frozenset(declared), list(given))
@@ -431,7 +411,8 @@ class StoreRecords:
         At the bracket's open a catalog that does not answer within ``store_catalog_retry_s``
         (``catalog.connect`` retries the connection; a statement is never re-run) is raised as
         :class:`StoreUnreachable`, a run incident (main's ruling, the store outage rule of row RC0); a
-        refusal it answered is :class:`StoreRecordError` (the call does not run; main's ruling 2026-12-03). At its close any failure marks the call ``unverified``
+        refusal it answered is :class:`StoreRecordError` (the call does not run). At its close any failure
+        marks the call ``unverified``
         and that store's products are found by their objects only (an open-ended window would reach the
         next call). Read at the close, after the call returned: the call's own claim, commit and fail
         each commit before its SQL call returns, so their events lie at or below this id."""
@@ -442,12 +423,13 @@ class StoreRecords:
         found: dict[str, int] = {}
         for name in sorted({area.store for area in self.writable}):  # where the unit's login can claim
             try:
-                with (self._close_connect(name, options="-c statement_timeout=10000") if io is not None else
-                      catalog.connect(self._dsn(name), autocommit=True, options="-c statement_timeout=10000")) as conn:
+                with catalog.connect(self._dsn(name), autocommit=True, options="-c statement_timeout=10000") as conn:
                     try:
                         found[name] = conn.execute("SELECT coalesce(max(id), 0) FROM catalog.event").fetchone()[0]
-                    except psycopg.OperationalError as exc:  # the connection broke or the statement timed out
-                        raise StoreUnreachable(f"{type(exc).__name__}: {exc}") from exc
+                    except psycopg.OperationalError as exc:
+                        if conn.broken:  # psycopg's own signal: the server stopped answering
+                            raise StoreUnreachable(f"the catalog of store {name} stopped answering") from exc
+                        raise
             except (StoreUnreachable, psycopg.OperationalError) as exc:
                 if io is not None:
                     io.unverified(f"the catalog of store {name} did not answer after the call; the products "
@@ -456,14 +438,8 @@ class StoreRecords:
                 if isinstance(exc, StoreUnreachable):
                     raise StoreUnreachable(f"the catalog of store {name} did not answer before a call "
                                            f"({exc})") from exc
-                # the catalog answered with a refusal (PQping OK): an expired or revoked login, a missing
-                # role or database; the call does not run (main's ruling, as an S3 refusal at _begin)
-                code = getattr(exc, "sqlstate", None)
-                first = (str(exc).strip().splitlines() or [type(exc).__name__])[0]
-                raise StoreRecordError(
-                    f"the catalog of store {name} refused the unit's login before the call "
-                    f"({f'SQLSTATE {code}' if code else type(exc).__name__}: {first}); state the store fault "
-                    "in your report") from exc
+                raise StoreRecordError(f"the catalog of store {name} refused the call's opening read "
+                                       f"({type(exc).__name__}); state the store fault in your report") from exc
         return found
 
     def _log_stores(self) -> list[Any]:
@@ -478,7 +454,7 @@ class StoreRecords:
                 if unanswered(exc):  # the store's outage, as the catalog's below (D8): a run incident
                     raise StoreUnreachable(
                         f"the store {area.store} did not list bucket {area.bucket} before the call, its "
-                        f"client's attempts spent ({type(exc).__name__}: {exc})") from exc
+                        f"client's attempts spent ({type(exc).__name__})") from exc
                 raise StoreRecordError(
                     f"the store {area.store} did not list bucket {area.bucket} before the call "
                     f"({type(exc).__name__}), so what the call writes could not be recorded; state the "
@@ -502,20 +478,11 @@ class StoreRecords:
         except Exception as exc:  # noqa: BLE001 — recording never ends the call; it marks what it lost
             io.unverified(f"the store records after the call could not be read ({type(exc).__name__}: {exc})")
 
-    def _close_connect(self, store: str, **kwargs: Any) -> Any:
-        """A catalog connection read while a call closes (``catalog.connect``, autocommit): a store whose
-        catalog did not answer earlier in the same close raises :class:`StoreUnreachable` at once, so a
-        dead catalog costs a close one retry budget, not one per object the call read (each such read
-        marks the call ``unverified``; the next call's opening read decides the outage)."""
+    def _catalog(self, store: str) -> Any:
+        """An autocommit connection to ``store``'s catalog through :meth:`_dsn` (``catalog.connect``)."""
         from auto_research.store import catalog
 
-        if store in self._silent:
-            raise StoreUnreachable(f"the catalog of store {store} did not answer earlier in this call's close")
-        try:
-            return catalog.connect(self._dsn(store), autocommit=True, **kwargs)
-        except StoreUnreachable:
-            self._silent.add(store)
-            raise
+        return catalog.connect(self._dsn(store), autocommit=True)
 
     def _dsn(self, store: str) -> str:
         """The catalog connection for ``store``: the runtime's reconciler login when it holds one there."""
@@ -561,7 +528,7 @@ class StoreRecords:
 
     def _stamp(self, store: str, objects: list[StoreObject], own: list[str], carried: list[str], named: str,
                window: tuple[dict[str, int], dict[str, int]] | None) -> None:
-        with self._close_connect(store) as conn:
+        with self._catalog(store) as conn:
             hashes = {row[0] for o in objects for row in conn.execute(
                 "SELECT recipe_hash FROM catalog.object WHERE store = %s AND bucket = %s AND key = %s "
                 "AND version_id = %s", (o.store, o.bucket, o.key, o.version_id)).fetchall()}
@@ -578,7 +545,7 @@ class StoreRecords:
             marks = set(own) | (set(carried) - (self._derivable(recipes[recipe_hash]) if carried else set()))
             if not marks:
                 continue
-            with self._close_connect(store) as conn:
+            with self._catalog(store) as conn:
                 conn.execute("SELECT catalog.stamp_flags(%s, %s, %s)", (recipe_hash, sorted(marks), named))
 
     def _derivable(self, recipe: Mapping[str, Any]) -> set[str]:
@@ -601,7 +568,7 @@ class StoreRecords:
         the reconciler's check (state ``failed`` or ``nondeterministic``). ``(flags, the product
         named, or None)``."""
         bucket, key, version = obj
-        with self._close_connect(store) as conn:
+        with self._catalog(store) as conn:
             rows = conn.execute(
                 "WITH RECURSIVE lineage(recipe_hash) AS ("
                 " SELECT o.recipe_hash FROM catalog.object o"
@@ -633,7 +600,7 @@ class StoreRecords:
 
     def _recorded_by(self, store: str, obj: tuple[str, str, str]) -> str | None:
         """The product whose ``object`` row records this version (the one a read names)."""
-        with self._close_connect(store) as conn:
+        with self._catalog(store) as conn:
             row = conn.execute("SELECT recipe_hash FROM catalog.object WHERE store = %s AND bucket = %s AND key = %s "
                                "AND version_id = %s", (store, *obj)).fetchone()
         return row[0] if row else None
@@ -643,7 +610,7 @@ class StoreRecords:
         a key revoked mid-call still wrote as this unit). A query that fails falls back to the keys
         an earlier query found (keys are issued at the run's start); with none known it raises."""
         try:
-            with self._close_connect(store.name) as conn:
+            with self._catalog(store.name) as conn:
                 rows = conn.execute("SELECT key_id FROM catalog.credential WHERE kind = 's3' AND agent = %s "
                                     "AND run = %s", (self.agent, self.run)).fetchall()
         except Exception:
