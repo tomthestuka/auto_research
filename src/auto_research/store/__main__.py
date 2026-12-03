@@ -65,27 +65,35 @@ def _live_keys(store) -> list[tuple[str, str, str]] | str:
         return f"catalog not read ({str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__})"
 
 
+#: Why a local store's catalog is not asked: its servers not running, or its Postgres not serving (asking
+#: would only learn so after the catalog's retry budget, ``store_catalog_retry_s``).
+_NOT_RUNNING = "catalog not read (its servers are not running)"
+_NOT_SERVING = "catalog not read (its Postgres does not serve)"
+
+
 def _status(store) -> list[str]:
     from auto_research.store import launch
     from auto_research.store.config import LocalStore
 
     lines = [f"store {store.name} ({store.kind}, S3 {store.s3_endpoint})"]
-    running = True
+    skip = None
     if isinstance(store, LocalStore):
         record = launch.status(store)
-        running = record is not None
         if record is None:
             lines.append("  servers: not running")
+            skip = _NOT_RUNNING
         else:
             if record:
                 started = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(record.get("started_at", 0)))
                 lines.append(f"  servers: running on {record.get('host')} since {started}, pids {record.get('pids')}")
             else:  # held, its record removed: the lock's holders are the set
                 lines.append(f"  servers: running without a record, pids {launch.holders(store)}")
-            lines += [f"  {server}: {'serving' if ok else 'not serving'}"
-                      for server, ok in launch.serving(store).items()]
-    # A stopped local store's catalog is not asked: learning so would cost the catalog's retry budget.
-    keys = _live_keys(store) if running else "catalog not read (its servers are not running)"
+            served = launch.serving(store)
+            lines += [f"  {server}: {'serving' if ok else 'not serving'}" for server, ok in served.items()]
+            skip = None if served["postgres"] else _NOT_SERVING
+    keys = _live_keys(store) if skip is None else skip
+    if isinstance(keys, str):
+        lines.append(f"  live keys: {keys}")
     if isinstance(keys, str):
         lines.append(f"  live keys: {keys}")
     else:
@@ -102,7 +110,7 @@ def _stop(store, force: bool) -> str:
         return f"store {store.name}: remote, nothing to stop"
     if launch.status(store) is None:
         return f"store {store.name}: not running"
-    keys = _live_keys(store)
+    keys = _live_keys(store) if launch.serving(store)["postgres"] else _NOT_SERVING
     if not force and isinstance(keys, str):
         raise SystemExit(f"store {store.name}: {keys}, so whether a run uses it is unknown; pass --force to stop it")
     if not force and keys:

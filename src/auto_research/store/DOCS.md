@@ -203,9 +203,11 @@ orchestration.yaml stores: ──► config.stores()  (bound once per process, l
   `launch.holders(store)` → pids of this user's processes holding `server.lock` (for stopping only).
   `health.check_store_servers` and `ready_problems` read `down` (`not answering: …`,
   `store_servers: not answering: …`). `python -m auto_research.store status` prints one line per
-  server, `  <iam|gateway|postgres>: serving|not serving`, for a running set; for a local store whose
-  servers are not running it asks no catalog (`live keys: catalog not read (its servers are not
-  running)`), and `store stop` answers `not running` the same way, so neither waits the catalog's
+  server, `  <iam|gateway|postgres>: serving|not serving`, for a running set. Only a running set whose
+  Postgres serves has its catalog asked for live keys: a local store whose servers are not running
+  reads `live keys: catalog not read (its servers are not running)` (`store stop`: `not running`), one
+  whose Postgres does not serve `… (its Postgres does not serve)` (`store stop` refuses it without
+  `--force`, whether a run uses it being unknown), so neither waits the catalog's
   `store_catalog_retry_s`.
 - `health.check_store_config`, `check_store_servers`, `check_store_admin`, `check_store_buckets`, async
   `check_store_catalog`: preflight items registered as `store_config` … `store_catalog`, each raising one
@@ -1171,4 +1173,4 @@ current behaviour; this list keeps each one-line.
   run only as a tool's own error. One race test kept (8 launchers on a stopped store); the RunLaunch race test
   deleted.
 - 2026-12-03 — Row ST (store liveness tests): `store status` on a local store whose servers are not running asks no catalog (`live keys: catalog not read (its servers are not running)`; it waited `store_catalog_retry_s`, 30 s); `store stop` answers `not running` without it, as before. The versitygw dead-IAM observation moved here from its deleted test.
-- 2026-12-03 — Row ST review: residuals recorded: `aconnect` runs PQping in a worker thread, which no test pins since the event-loop gap test was replaced (a ping after a timed-out connection is pinned absent); a held set whose Postgres does not serve still costs `store status`/`store stop` the catalog's retry budget (not a regression; sent to main).
+- 2026-12-03 — Row ST review: residuals recorded: `aconnect` runs PQping in a worker thread, which no test pins since the event-loop gap test was replaced (a ping after a timed-out connection is pinned absent). Main's ruling on review item 2: `store status`/`store stop` ask the catalog only of a running set whose Postgres serves (`launch.serving`), else `catalog not read (its Postgres does not serve)`, `stop` refusing it without `--force`.

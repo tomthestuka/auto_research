@@ -407,6 +407,29 @@ def test_a_stale_pid_file_naming_a_live_process_is_never_signalled_and_set_aside
         bystander.wait()
 
 
+def test_the_command_asks_no_catalog_of_a_set_whose_postgres_does_not_serve(make_store, capsys):
+    """Main's ruling on row ST review item 2: a held set whose Postgres does not serve (stopped by
+    ``pg_ctl``; the gateway and IAM still hold the set) is reported by ``store status`` and refused by
+    ``store stop`` without ``--force`` at once, never after the catalog's 30 s retry budget."""
+    import subprocess
+
+    from auto_research.store.__main__ import main
+
+    store = make_store()
+    launch.start(store)
+    set_settings(store_catalog_retry_s=30)
+    subprocess.run([launch._binary("pg_ctl"), "-D", str(store.state_dir / "postgres"), "-m", "fast", "-w", "stop"],
+                   check=True, capture_output=True)
+    started = time.monotonic()
+    assert main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert "  postgres: not serving" in out and "live keys: catalog not read (its Postgres does not serve)" in out
+    with pytest.raises(SystemExit, match=r"its Postgres does not serve\), so whether a run uses it is unknown"):
+        main(["stop"])
+    assert time.monotonic() - started < 5
+    assert main(["stop", "--force"]) == 0 and launch.holders(store) == []
+
+
 def _launch_at(barrier, queue) -> None:
     """One launcher process (spawned: it reads the store from the configuration the test wrote, its
     environment inherited): wait for the others, then start."""
