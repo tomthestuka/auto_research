@@ -423,7 +423,7 @@ def subtree_stop_pipeline(leg: int, product: Path, human: "Human") -> dict[str, 
         ready = after(("coder.turn_end", None, ""), then=("stop", {"child": "analyst_lead"}))
         return {"rev": [("rebrief", {"child": "analyst_lead", "brief": "Tabulate the band ratios."}), ready,
                         ("stop", {"child": "analyst_lead", "confirm": True}), WAIT],
-                "lead": [brief_step(), WAIT, WAIT, WAIT], "coder": [coder_edit()]}
+                "lead": [brief_step(), WAIT, hold], "coder": [coder_edit()]}
     # A coder started at the restart would read this empty script and fail: none may start.
     return {"rev": [_write("reviewer"), END], "coder": [], "human": ["done"]}
 

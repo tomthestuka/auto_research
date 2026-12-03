@@ -8,7 +8,7 @@ import json
 import os
 import signal
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 import dataclasses
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -34,7 +34,7 @@ from auto_research.observability import install_cost_meter
 from auto_research.retrieval import RetrievalBackend, SqliteRetrievalBackend
 from auto_research.sandbox.mcp_client import MCPToolClient
 from auto_research.sandbox.persistent import PersistentSandbox
-from auto_research.units.run import Run
+from auto_research.units.run import Run, stopped_set
 from auto_research.units.spawn import Spawner
 from auto_research.units.wiring import (
     RECONCILER_UNIT,
@@ -865,6 +865,7 @@ async def wire_seats(
     retrieval: RetrievalBackend | None = None,
     resume: bool = False,
     overseer: Mapping[str, Any] | None = None,
+    stopped: Collection[str] = frozenset(),
 ) -> RunSeats:
     """Wire the run's starting seats (``topology``) as ``run_research`` runs them, into ``seats``: one
     function for the run path and for anything driving the seats (``tests/invariants``), so neither
@@ -885,6 +886,11 @@ async def wire_seats(
     ``closing`` receives what the caller closes if a later setup step fails: the units' processes (a
     half-started shell too), each REPL, and the units' ends. Once the run is under way the caller lets
     go of it and ends the run with :func:`end_run` (or a stop's cleanup).
+
+    ``stopped``: on a resume, the instances a parent's stop ended or is ending (``units.run.stopped_set``
+    of the run's ledger; row S5, main's ruling Q2): a seat named there is never built, wired, keyed,
+    opened on the ledger or seated in the spawn registry; ``Spawner.restore`` records its table entry
+    and keeps its address on the channel.
     """
     from auto_research.sources import WebSource
     from auto_research.units.overseer import OVERSEER, Overseer, OverseerAgent
@@ -893,6 +899,8 @@ async def wire_seats(
     seats.topology = topology
     seats.retrieval = retrieval = retrieval or SqliteRetrievalBackend(storage)
     for spec in topology.seats:
+        if spec.name in stopped:
+            continue  # ended by its parent's stop: never wired again (Q2)
         unit = _seat_unit(spec.name, UNIT_CLASSES[spec.definition], storage=storage, monitor=monitor,
                           human_handler=human_handler)
         if spec.parent is not None:
@@ -963,6 +971,8 @@ async def wire_seats(
     # A parent's stop of a starting seat closes that seat's processes alone (row S3): the run holds them.
     spawner.seat_closer = processes.close
     for spec in topology.seats:
+        if spec.name in stopped:
+            continue  # its table entry and its address: ``Spawner.restore`` (row S5)
         if spec.parent is None:
             spawner.start(spec.name, seats.units[spec.name])
         elif spawner.seat(spec.name, seats.units[spec.name], parent=spec.parent, brief=spec.brief,
@@ -1466,7 +1476,7 @@ async def run_research(
             wired, topology=topology, run_id=run_id, orch=orch, keys=store_keys, monitor=run_monitor,
             run_control=run_control, sandbox_settings=sandbox_settings,
             closing=setup, human_handler=human_handler, retrieval=retrieval, resume=resume,
-            overseer=overseer_edits,
+            overseer=overseer_edits, stopped=frozenset(stopped_set(rows)) if resume else frozenset(),
         )
 
         await run_monitor.record(
@@ -1802,6 +1812,9 @@ async def _restore_run(rows: Sequence[Mapping[str, Any]], seats: RunSeats, run_c
     run_control.restore_inbox(inbox_state(rows))
     if seats.router is not None:
         await seats.router.tell_unanswered(open_queries(rows))
+    if seats.spawner is not None:
+        # A parent's stop the run died during, completed once from its ledger lines (row S5).
+        await seats.spawner.complete_stops(rows)
     return state
 
 

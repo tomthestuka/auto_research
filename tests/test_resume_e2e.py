@@ -531,11 +531,9 @@ def test_a_coding_link_killed_open_after_a_submission_in_the_queue_and_after_its
     assert [r["event"] for r in rows].count("run.finish") == 1
 
 
-S5 = pytest.mark.xfail(strict=True, reason="row S5: a stop survives the run's death (not built yet)")
-
 #: What a stopped unit may still leave on the ledger after its ``unit.stop``: its end and its cleanup (row S1's
 #: ``tests/test_subtree_stop.CLEANUP``), and the stop's own record of its jobs.
-STOP_CLEANUP = {"unit.stop", "unit.end", "inbox.cleared", "spawn.close_error", "spawn.close_timeout", "job.stopped"}
+STOP_CLEANUP = {"unit.stop", "unit.end", "inbox.cleared", "spawn.close_error", "spawn.close_timeout", "job.stopped", "stop.end"}
 
 
 def _after_stop(rows: list[dict], names: set[str]) -> list[tuple[str, str]]:
@@ -568,7 +566,6 @@ STOP_KILLS = {
 }
 
 
-@S5
 @pytest.mark.slow  # two detached backends, three spawned or asked units at work
 @pytest.mark.parametrize("point", list(STOP_KILLS))
 def test_a_subtree_stop_killed_mid_way_completes_once_at_the_resume(tmp_path, monkeypatch, point):
@@ -634,7 +631,6 @@ def test_a_subtree_stop_killed_mid_way_completes_once_at_the_resume(tmp_path, mo
     assert [r["event"] for r in rows].count("run.finish") == 1
 
 
-@S5
 @pytest.mark.slow  # two detached backends, a coding link with its scripted coder
 def test_a_stopped_holders_open_link_is_closed_at_the_resume_and_no_coder_starts(tmp_path, monkeypatch):
     """Row S5 (plan §2.9, §4.1): the reviewer stops the coordinator (a starting seat holding the coding

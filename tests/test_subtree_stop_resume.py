@@ -12,11 +12,7 @@ The kill-point resumes are in ``tests/test_resume_e2e.py`` (slow).
 
 from __future__ import annotations
 
-import pytest
-
 from tests.test_subtree_stop import JOB, LEAD, LIBRARIAN, _filed, _hang, _rows, _run, _until
-
-S5 = pytest.mark.xfail(strict=True, reason="row S5: a stop survives the run's death (not built yet)")
 
 
 def _spawn(name, parent, call=None, seq=0):
@@ -29,7 +25,6 @@ def _stop(name, seq, *, child="worker", call="s1", by=LEAD):
             "data": {"instance": name, "by": by, "child": child, "call": call, "key": None, "open": []}}
 
 
-@S5
 def test_a_stop_cut_after_its_leaf_is_marked_is_open_and_ends_its_whole_subtree():
     """A kill after the leaf's ``unit.stop`` and before the child's: the stop is open, and the instances it
     ends are the child's whole subtree by the ledger's own parent pointers, read with no instance table."""
@@ -52,7 +47,6 @@ def test_a_stop_cut_after_its_leaf_is_marked_is_open_and_ends_its_whole_subtree(
     assert open_stops(other) == [{"by": LEAD, "child": "worker", "call": "s1"}]
 
 
-@S5
 def test_a_stopped_instance_is_never_opened_again_on_the_ledger(tmp_path):
     """Q4: once an instance holds a ``unit.stop`` line, opening it again writes nothing, in the process that
     stopped it and in a monitor reopened over its ledger (a resume)."""
@@ -87,7 +81,6 @@ def test_a_stopped_instance_is_never_opened_again_on_the_ledger(tmp_path):
     assert len(spawns("other")) == 2, "an instance the run ended is opened again at a resume, as before"
 
 
-@S5
 def test_the_answer_turn_a_stop_cancels_outside_its_subtree_ends_on_the_ledger(tmp_path):
     """Q3: the coordinator (stopped by the reviewer) had asked the librarian (outside its subtree) a job, and
     the librarian was in its answer turn. The stop closes the job (``job.stopped``) and the librarian's

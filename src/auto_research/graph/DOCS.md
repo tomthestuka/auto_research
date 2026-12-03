@@ -123,8 +123,10 @@ nothing re-spawns recursively.
   `router.topology_difference`; main's ruling S1-6), recorded report jobs this runtime cannot bind, a
   changed toolkit CI file, a toolkit the receipts recorded that the contract no longer declares, a
   dirty checkout a seat authors into or a git lock file (`_pipeline_refusal`). Then: the launch; the
-  seats wired dormant from their recorded files; `_restore_run` (the spawn registry, every instance's
-  turns, the inboxes and unanswered questions to the human); `run.resume`; `_start_resumed`
+  seats wired dormant from their recorded files, but every instance a parent's stop ended
+  (`units.run.stopped_set`, read before the wiring; row S5); `_restore_run` (the spawn registry, every instance's
+  turns, the inboxes and unanswered questions to the human, then each stop the run died during completed
+  once, `Spawner.complete_stops`); `run.resume`; `_start_resumed`
   (children's turns, resumes the run stopped in, idle seats a text wakes); the router from its own
   lines. A stopped run resumes; a finished one is refused.
 - `async run_request(request, *, topology=None, chatter=10, monitor=None, monitor_jsonl=None,
@@ -210,7 +212,8 @@ nothing re-spawns recursively.
 - `RunSeats` — `topology`, `units` (each starting seat's unit by instance), `root`, `retrieval`,
   `registry`, `mcp_client`, `sandboxes`, `router`, `spawner`, `overseer`; `all` its units.
 - `async wire_seats(seats, *, topology, run_id, orch, keys, monitor, run_control, sandbox_settings,
-  closing, human_handler=None, retrieval=None, resume=False, overseer=None) -> RunSeats` — the one
+  closing, human_handler=None, retrieval=None, resume=False, overseer=None, stopped=frozenset()) -> RunSeats`
+  (`stopped`, row S5: the seats a parent's stop ended, never built, wired, keyed or opened again) — the one
   wiring function for the run path and the oracle's drivers: each seat's unit
   (`_seat_unit`: the one place a seat's unit is made, so a test may stand one in), its parent pointer,
   the seat files, the workspace folders, the run's context (`units.wiring.RunContext`, its table under
@@ -361,3 +364,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   writes and the residuals (outer cancel, liveness, a fresh ledger, a re-publish) restored from the
   pre-6a text against the code; a human reply resets no `max_briefs` count.
 - 2026-12-03 — Row S3 (subtree stop): `wire_seats` sets `Spawner.seat_closer` to the run's `UnitProcesses.close`, so a parent's stop closes a starting seat's processes (REPL, driver, shell, opener, `/tmp`) and no one else's.
+- 2026-12-03 — Row S5 (subtree stop, resume): `run_research` reads the stopped set from the ledger before the wiring and passes it to `wire_seats(stopped=)`, which builds no stopped seat (main's ruling Q2); `_restore_run` completes each open stop (`Spawner.complete_stops`) after the inboxes, before `run.resume`.

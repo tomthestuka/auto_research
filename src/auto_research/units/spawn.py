@@ -98,8 +98,8 @@ from typing import Any
 
 from auto_research.harness.tools import ToolOutcome
 from auto_research.schemas.topology import NAME_MAX, NAME_RULE, RESERVED_NAMES, instance_name
-from auto_research.units.run import (TURN_FAILED, TURN_FILED, TURN_NOT_RUN, ChildTurn, Run, SpawnRefused,
-                                     child_turns)
+from auto_research.units.run import (STOP_KEY, TURN_FAILED, TURN_FILED, TURN_NOT_RUN, UNIT_STOP, ChildTurn, Run,
+                                     SpawnRefused, child_turns)
 
 #: The keys of a child's briefs (row 6a N): ``brief/<n>``, the spawn's ``brief/1`` (``spawn.task``'s
 #: ``key``; the report's inbox id ``report/<child>/<key>``).
@@ -1457,6 +1457,8 @@ class Spawner:
                                summary=f"{job.requester}'s job {job.id} of {job.receiver} closed: stopped by {parent}",
                                data={"job": job.id, "by": parent})
         steps = await self._end_stopped(units, tasks, parent)
+        for job in closed:  # Q3: the outside receiver's answer turn the stop cancelled ends on the ledger
+            await self._end_answer_turn(job, parent)
         if answered or closed:
             steps.append(["jobs closed", True, ", ".join(j.id for j in (*answered, *closed))])
         if self.overseer is not None:
@@ -1468,6 +1470,26 @@ class Spawner:
         await self._record(STOP_END, level=2, actor=parent, summary=f"{parent} stopped {child} and its subtree",
                            data={"parent": parent, "instance": child, "call": segment, "steps": steps})
         return steps
+
+    async def _end_answer_turn(self, job: Job, by: str) -> bool:
+        """The answer turn of ``job`` (asked by a unit ``by``'s stop ended, of a unit outside that subtree)
+        that the stop cancelled, ended on the receiver's ledger (``unit.turn.end`` keyed ``job/<id>``,
+        outcome ``stopped``, ``by``; main's ruling Q3), so the receiver reads it as finished, also at a
+        resume. Nothing when the turn never started or already ended, or while its task still runs.
+        Returns whether it wrote the line."""
+        from auto_research.units.unit import TURN_END
+
+        unit = self.units.get(job.receiver)
+        record = unit.turn_of_key(job.key) if unit is not None and hasattr(unit, "turn_of_key") else None
+        if record is None or record.end is not None or (job.task is not None and not job.task.done()):
+            return False
+        end = {"key": record.key, "turn": record.turn, "action": record.action, "outcome": "stopped",
+               "error_type": None, "by": by}
+        await unit._turn_line(TURN_END, f"{record.turn} ended (stopped: {by} stopped {job.requester})", end)
+        unfinished = unit.unfinished_turn() if hasattr(unit, "unfinished_turn") else None
+        if unfinished is not None and unfinished.turn == record.turn:
+            unit._clear_unfinished()  # a resume read it as the turn the run stopped in: ended now
+        return True
 
     def _record_now(self, event: str, *, level: int, actor: str, summary: str, data: dict) -> None:
         """A line written before this returns (``RunMonitor.record_now``): what :meth:`stop` writes between
@@ -2052,16 +2074,24 @@ class Spawner:
         - every briefed child wired in its own run task (its seat file read back, class, parent
           pointer, source, ``wire_unit``, its spawn right, opened on the ledger again), dormant: no
           process starts (each starts at the child's first turn). Its turns are read back by the run's
-          next step, as every instance's are (``Unit.restore``, R2h: no restore calls another's).
+          next step, as every instance's are (``Unit.restore``, R2h: no restore calls another's);
+        - every instance a parent's stop ended or is ending (``units.run.stopped_set``, row S5; main's
+          ruling Q2) marked stopped (:attr:`stopped`, ``Child.stopped_by``) and never wired: no life
+          task, no keys, no processes, nothing opened on the ledger or re-issued; a stopped starting seat
+          (which ``graph.runtime.wire_seats`` left unbuilt) gets its table entry and its ``Child`` record
+          here, from its seat file; each keeps its address on the channel
+          (``SeatRouter.register_stopped``). An open stop is completed by :meth:`complete_stops`.
 
         Nothing runs until :meth:`resume_children`."""
         from auto_research.units.definitions import definition_of
-        from auto_research.units.run import spawned_instances
+        from auto_research.units.run import spawned_instances, stopped_set
         from auto_research.units.seats import read_seats, record_path
 
         rows = list(rows)
         run_id = self.context.run_id
         spawned = spawned_instances(rows)
+        stopped = stopped_set(rows)
+        self._mark_restored_stops(rows, stopped)
         # Each parent's restart intensity (row 6a A): its child turns and the alerts already delivered.
         self.child_turns = child_turns(rows)
         self._alerted = {str(data.get("notice")) for row in rows
@@ -2095,12 +2125,27 @@ class Spawner:
                 from auto_research.schemas.unit import Grant
 
                 definitions[name] = definition_of(kind).model_copy(update={"grant": Grant()})
+        # The starting seats a stop ended (never wired, Q2): in the table before their children are.
+        starting = {str(r.get("actor")): (r.get("data") or {}) for r in rows if r.get("event") == "unit.spawn"
+                    and isinstance(r.get("data"), Mapping) and r["data"].get("parent") and not r["data"].get("call")}
+        unwired = [n for n in starting if n in stopped and n not in self.children and n not in self.run.instances]
+        for name, seat in read_seats(run_id, unwired).items() if unwired else ():
+            parent = str(starting[name]["parent"])
+            self.run.start(seat.definition, instance=name, parent=parent)
+            source = seat.definition.source or name
+            self._sources[source] = name
+            self.children[name] = Child(instance=name, parent=parent, definition=seat.definition.name,
+                                        source=source, status="stopped", stopped_by=str(stopped[name]["by"]))
         self.run.restore(rows, definitions)
         for child in self.children.values():
             # A starting seat (step 6a row S, registered by ``seat`` before the restore): its brief count,
             # current key and state from its own lines, as a spawned child's are read below.
             task, told = tasks.get(child.instance), reports.get(child.instance, {})
             if task is None:
+                continue
+            if child.instance in stopped:  # a stopped starting seat: its brief read back, its state kept
+                child.key, child.briefs = str(task.get("key")), int(task.get("n") or 1)
+                child.answers = {"receipt": task.get("task_receipt"), "sha256": task.get("sha256")}
                 continue
             child.key, child.briefs = str(task.get("key")), int(task.get("n") or 1)
             child.answers = {"receipt": task.get("task_receipt"), "sha256": task.get("sha256")}
@@ -2123,6 +2168,9 @@ class Spawner:
                 child.answers = {"receipt": task.get("task_receipt"), "sha256": task.get("sha256")}
             self.children[name] = child
             self._sources[child.source] = name
+            if name in stopped:  # ended by a parent's stop (Q2): never wired, nothing re-issued
+                child.status, child.stopped_by = "stopped", str(stopped[name]["by"])
+                continue
             if task is None:
                 continue  # never briefed: told to its parent at resume_children, or failed already
             if not source:
@@ -2140,28 +2188,195 @@ class Spawner:
             restored.append(name)
         for parent in {child.parent for child in self.children.values()}:
             self._regrant_parent(parent)  # a parent whose children were restored after it was wired
+        router = getattr(self.context, "router", None)
+        if router is not None and hasattr(router, "register_stopped"):
+            for name, child in self.children.items():  # their addresses stay; nothing reaches them
+                if child.status == "stopped" and child.stopped_by is not None:
+                    router.register_stopped(name, child.stopped_by, role=child.definition)
         self._restore_jobs(rows)
         if self.overseer is not None:  # its turns and its reviews (units.overseer), dormant
             self.overseer.restore(rows)
         return restored
 
+    def _mark_restored_stops(self, rows: Any, stopped: Mapping[str, Mapping[str, Any]]) -> None:
+        """Every instance of ``stopped`` (``units.run.stopped_set``) marked as its stop marked it
+        (:attr:`stopped`), when its ``unit.stop`` line was written (now, for one an open stop has yet to
+        mark): what the refusals of a spawn, brief, grant, ask or message by or to it read."""
+        from datetime import datetime, timezone
+
+        written: dict[str, float] = {}
+        for row in rows:
+            data = row.get("data") or {}
+            if row.get("event") == UNIT_STOP and isinstance(data, Mapping) and data.get("instance"):
+                try:
+                    stamp = datetime.fromisoformat(str(row.get("created_at")).replace("Z", "+00:00"))
+                    ago = (datetime.now(timezone.utc) - stamp).total_seconds()
+                except (TypeError, ValueError):
+                    continue
+                written.setdefault(str(data["instance"]), time.monotonic() - max(0.0, ago))
+        for name, stop in stopped.items():
+            self.stopped.setdefault(name, StopMark(by=str(stop["by"]), child=str(stop["child"]), call=str(stop["call"]),
+                                                   at=written.get(name, time.monotonic())))
+
     def _restore_jobs(self, rows: Any) -> None:
         """The run's jobs from their lines (row RC2): each ``job.task`` a job, open until its
-        ``job.answer`` (the delivery's commit point) closed it."""
+        ``job.answer`` (the delivery's commit point) closed it; one a parent's stop closed
+        (``job.stopped``, row S1) is ``stopped``, and so is one asked by or of a stopped unit that holds
+        neither line (row S5: its stop is open; :meth:`complete_stops` answers or closes it). A stopped
+        job is never re-issued."""
         answered: dict[str, bool] = {}
+        closed: set[str] = set()
         for row in rows:
             data = row.get("data") or {}
             if row.get("event") == JOB_ANSWER:
                 answered[str(data.get("job"))] = bool(data.get("filed"))
+            elif row.get("event") == JOB_STOPPED:
+                closed.add(str(data.get("job")))
         for row in rows:
             data = row.get("data") or {}
             if row.get("event") != JOB_TASK:
                 continue
             job_id = str(data.get("job"))
             status = "open" if job_id not in answered else "answered" if answered[job_id] else "failed"
+            if status == "open" and (job_id in closed or str(data.get("from")) in self.stopped
+                                     or str(data.get("to")) in self.stopped):
+                status = "stopped"
             self.jobs[job_id] = Job(id=job_id, requester=str(data.get("from")), receiver=str(data.get("to")),
                                     task_receipt=data.get("task_receipt"), status=status,
                                     sha256=data.get("sha256"))
+
+    async def complete_stops(self, rows: Any) -> list[str]:
+        """Complete every stop the run's ledger ``rows`` hold open (``units.run.open_stops``: a kill came
+        between its first ``unit.stop`` and its ``stop.end``; row S5), idempotently, writing only the lines
+        the ledger lacks, no model called, in a live stop's order: the subtree's missing ``unit.stop``
+        lines (``resumed``), leaf to root, every mark before any end, the caller's restart window taking
+        the stop's failed turn with the named child's; the jobs (one asked of the subtree from outside
+        answered failed once, :meth:`_answer_stopped`; one the subtree asked closed, ``job.stopped``, and
+        its outside receiver's cancelled answer turn ended, :meth:`_end_answer_turn`, Q3); each stopped
+        holder's open links (``units.pipeline.Pipeline.close_stopped``, its groups ended); each unit's
+        inbox cleared; ``unit.end`` "stopped by <parent>" for each, leaf to root; the overseer told;
+        ``stop.end`` with its checklist and ``resumed``. Nothing of the subtree was wired (Q2), so no
+        process or key is held. Called by the resume sequence after :meth:`restore`, every unit's restore,
+        the inboxes and the human's open questions, before ``run.resume``. Returns the children whose
+        stop it completed."""
+        from auto_research.units.pipeline import LINK_OPEN, Pipeline, open_links
+        from auto_research.units.run import ledger_parents, open_stops, stopped_set
+
+        rows = list(rows)
+        stops = open_stops(rows)
+        if not stops:
+            return []
+        held, parents = stopped_set(rows), ledger_parents(rows)
+        marked = {str(d.get("instance")) for r in rows if r.get("event") == UNIT_STOP
+                  and isinstance(d := r.get("data") or {}, Mapping)}
+        answered = {str((r.get("data") or {}).get("job")) for r in rows if r.get("event") == JOB_ANSWER}
+        closed_jobs = {str((r.get("data") or {}).get("job")) for r in rows if r.get("event") == JOB_STOPPED}
+        group_ends = {str(r.get("actor")) for r in rows if r.get("event") == "unit.end"}
+        groups = {str(d["group"]) for r in rows if r.get("event") == LINK_OPEN
+                  and isinstance(d := r.get("data") or {}, Mapping) and d.get("group")}
+        reported = {(str(d.get("instance")), str(d.get("key"))) for r in rows if r.get("event") == "spawn.report"
+                    and isinstance(d := r.get("data") or {}, Mapping)}
+        first: dict[str, int] = {}
+        for row in rows:
+            data = row.get("data") or {}
+            name = (str(row.get("actor")) if row.get("event") == "unit.spawn"
+                    else str(data.get("group")) if row.get("event") == LINK_OPEN and isinstance(data, Mapping) else None)
+            if name:
+                first.setdefault(name, int(row.get("sequence") or 0))
+        monitor = getattr(self.context, "monitor", None)
+        control = getattr(self.context, "run_control", None)
+        done: list[str] = []
+        for stop in stops:
+            by, child, call = stop["by"], stop["child"], stop["call"]
+            reason = f"stopped by {by}"
+
+            def depth(name: str) -> int:
+                n = 0
+                while name != child and name in parents and n <= len(parents):
+                    name, n = parents[name], n + 1
+                return n
+
+            names = sorted((n for n, d in held.items() if (d.get("by"), d.get("child"), d.get("call")) == (by, child, call)),
+                           key=lambda n: (-depth(n), -first.get(n, 0)))
+            holders = {n: open_links(rows, n) for n in names if n not in groups}
+            open_groups = {str(link["group"]) for links in holders.values() for link in links}
+            units = [n for n in names if n not in groups]
+            # 1. The marks the kill cut, leaf to root, before anything else (nothing of a unit after it).
+            newly: list[str] = []
+            for name in names:
+                if name in marked or (name in groups and name not in open_groups):
+                    continue
+                record = self.children.get(name)
+                key = record.key if record is not None and record.key and (name, record.key) not in reported else None
+                await self._record(UNIT_STOP, level=2, actor=name,
+                                   summary=f"{name} stopped by {by}" + ("" if name == child else f" with {child}"),
+                                   data={"instance": name, "by": by, "child": child, "call": call, "key": key,
+                                         "open": [], "resumed": True})
+                newly.append(name)
+                if name == child:  # one failed turn in the caller's window (Q4)
+                    self.child_turns.setdefault(by, []).append(ChildTurn(child=child, key=key or STOP_KEY, failed=True))
+            # 2. The jobs: asked of the subtree from outside, answered once; asked by it, closed once.
+            jobs: list[str] = []
+            for job in list(self.jobs.values()):
+                if job.id in answered:
+                    continue
+                if job.receiver in units and job.requester not in units:
+                    job.status = "stopped"
+                    await self._answer_stopped(job, by)
+                    answered.add(job.id)
+                    jobs.append(job.id)
+                elif job.requester in units:
+                    job.status = "stopped"
+                    if job.id not in closed_jobs:
+                        await self._record(JOB_STOPPED, level=3, actor=job.requester,
+                                           summary=f"{job.requester}'s job {job.id} of {job.receiver} closed: {reason}",
+                                           data={"job": job.id, "by": by})
+                        closed_jobs.add(job.id)
+                        jobs.append(job.id)
+                    if job.receiver not in units:
+                        await self._end_answer_turn(job, by)
+            # 3. Each stopped holder's open links, each group ended before its holder.
+            links: list[str] = []
+            for name, opened in holders.items():
+                if opened:
+                    record = self.children.get(name)
+                    links += await Pipeline.close_stopped(
+                        rows, by, holder=name, monitor=monitor, run_id=self.context.run_id,
+                        source=record.source if record is not None else None)
+            for name in names:  # a group whose close ran before the kill, its end cut
+                if name in groups and name in marked and name not in group_ends and name not in links:
+                    await self._record("unit.end", level=3, actor=name, summary=f"{name} ended: {reason}",
+                                       data={"instance": name, "reason": reason})
+            # 4. Inboxes cleared and each unit ended on the ledger, leaf to root.
+            ended: list[str] = []
+            for name in units:
+                if control is not None:
+                    control.clear_inbox(name, reason=reason)
+                closer = getattr(monitor, "close_instance", None)
+                if closer is not None and await closer(name, reason=reason):
+                    ended.append(name)
+            listed = ", ".join(units)
+            steps: list[list[Any]] = [
+                ["marked", True, ", ".join(newly) or "before the run stopped"],
+                ["processes closed", True, "with the process the run stopped in"],
+                *([["jobs closed", True, ", ".join(jobs)]] if jobs else []),
+                *([["coding links closed", True, ", ".join(links)]] if links else []),
+                ["inboxes cleared", True, listed],
+                ["ended on the ledger", True, ", ".join(ended) or "before the run stopped"]]
+            # 5. The overseer told once, then the stop's end.
+            if self.overseer is not None and not any(
+                    r.get("event") == "overseer.notice" and (d := r.get("data") or {}).get("kind") == "stop"
+                    and d.get("from") == by and d.get("to") == child for r in rows):
+                try:
+                    await self.overseer.notice(by, child, kind="stop", stopped=units)
+                    steps.append(["overseer told", True, ""])
+                except Exception as exc:  # noqa: BLE001 — recorded on the stop's end; the stop stands
+                    steps.append(["overseer told", False, f"{type(exc).__name__}: {exc}"[:200]])
+            await self._record(STOP_END, level=2, actor=by, summary=f"{by} stopped {child} and its subtree (completed "
+                                                                       "at the restart)",
+                               data={"parent": by, "instance": child, "call": call, "steps": steps, "resumed": True})
+            done.append(child)
+        return done
 
     async def resume_children(self) -> None:
         """Start what the restored children left unfinished (R1 §2 step 8; the resume sequence calls it

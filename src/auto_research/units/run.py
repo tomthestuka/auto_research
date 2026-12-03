@@ -488,6 +488,65 @@ def stopped_instances(rows: Any) -> dict[str, dict[str, Any]]:
     return out
 
 
+def open_stops(rows: Any) -> list[dict[str, Any]]:
+    """Every stop the run's ledger ``rows`` hold open (row S5): a stop ``{by, child, call}`` one of whose
+    :data:`UNIT_STOP` lines names it and no ``stop.end`` (``{parent: by, instance: child, call}``) closes it,
+    in ledger order. A run killed between a stop's first mark and its end resumes it
+    (``units.spawn.Spawner.complete_stops``)."""
+    ordered = sorted(rows, key=lambda r: r.get("sequence") or 0)
+    ended = {(str(d.get("parent")), str(d.get("instance")), str(d.get("call"))) for r in ordered
+             if r.get("event") == "stop.end" and isinstance(d := r.get("data") or {}, Mapping)}
+    out: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for row in ordered:
+        data = row.get("data") or {}
+        if row.get("event") != UNIT_STOP or not isinstance(data, Mapping) or not data.get("by"):
+            continue
+        stop = (str(data.get("by")), str(data.get("child")), str(data.get("call")))
+        if stop not in ended:
+            out.setdefault(stop, {"by": stop[0], "child": stop[1], "call": stop[2]})
+    return list(out.values())
+
+
+def ledger_parents(rows: Any) -> dict[str, str]:
+    """Each instance's parent by the run's ledger ``rows`` alone (no instance table): a ``unit.spawn``
+    line's ``parent`` (a starting seat's or a child's) and a coding group's holder (the
+    ``pipeline.link.open`` line naming its ``group``)."""
+    from auto_research.units.pipeline import LINK_OPEN
+
+    out: dict[str, str] = {}
+    for row in rows:
+        data = row.get("data") or {}
+        if not isinstance(data, Mapping):
+            continue
+        if row.get("event") == "unit.spawn" and row.get("actor") and data.get("parent"):
+            out.setdefault(str(row["actor"]), str(data["parent"]))
+        elif row.get("event") == LINK_OPEN and data.get("group") and row.get("actor"):
+            out.setdefault(str(data["group"]), str(row["actor"]))
+    return out
+
+
+def stopped_set(rows: Any) -> dict[str, dict[str, Any]]:
+    """Every instance a stop ended or is ending, from the run's ledger ``rows`` alone (row S5; read before
+    any wiring, the launch holding no instance table yet): :func:`stopped_instances`, and for each stop
+    still open (:func:`open_stops`) every instance under its ``child`` by the ledger's own parent pointers
+    (:func:`ledger_parents`), the child included, each ``{by, child, call}``; an instance an earlier stop
+    ended keeps that stop's."""
+    out = stopped_instances(rows)
+    parents = ledger_parents(rows)
+    for stop in open_stops(rows):
+        below = {stop["child"]}
+        grew = True
+        while grew:
+            grew = False
+            for name, parent in parents.items():
+                if parent in below and name not in below:
+                    below.add(name)
+                    grew = True
+        for name in below:
+            out.setdefault(name, dict(stop))
+    return out
+
+
 def child_turns(rows: Any) -> dict[str, list[ChildTurn]]:
     """Each parent's child turns since its current piece of work began, from the run's ledger ``rows`` in
     ledger sequence (row 6a A): every ``spawn.report`` whose turn ran (``turn`` ``filed`` or ``failed``; a
@@ -547,5 +606,5 @@ def _segment(value: Any, what: str) -> None:
 __all__ = ["DEFAULT_AUTHOR_CAP", "DEFAULT_MAX_AGENTS", "DEFAULT_MAX_BRIEFS", "DEFAULT_MAX_DEPTH",
            "DEFAULT_RESTART_FAILURES", "DEFAULT_RESTART_WINDOW", "ChildTurn", "Instance", "Run", "SpawnRefused",
            "SAME_WORK_ACTIONS", "STOP_KEY", "TURN_FAILED", "TURN_FILED", "TURN_NOT_RUN", "UNIT_STOP",
-           "check_restart_intensity", "child_turns", "fresh_turn", "holder_text",
-           "queues_named", "restart_intensity", "spawned_instances", "stopped_instances"]
+           "check_restart_intensity", "child_turns", "fresh_turn", "holder_text", "ledger_parents", "open_stops",
+           "queues_named", "restart_intensity", "spawned_instances", "stopped_instances", "stopped_set"]
