@@ -1481,7 +1481,8 @@ class Spawner:
         return ToolOutcome(text=self._stop_answer(parent, child, unpaired, units, steps))
 
     async def _await_accepted(self, units: list[str]) -> list[str]:
-        """Wait, bounded by ``child_close_timeout_s``, for the delivery of each unit of ``units`` working on a
+        """Wait, bounded by ``runtime_interrupt_timeout_s + child_close_timeout_s`` (past the session driver's
+        own interrupt wait), for the delivery of each unit of ``units`` working on a
         brief whose current turn's ``turn_end`` the guard accepted (``Unit.turn_state``; SS6 Q1): on an
         agent runtime the driver awaits the runtime's interrupt after the acceptance, and a stop landing
         there would drop a filed report. Returns the units waited for; one still undelivered at the bound
@@ -1510,7 +1511,9 @@ class Spawner:
         waited = {n: found for n in units if (found := accepted(n)) is not None}
         if waited:
             loop = asyncio.get_running_loop()
-            end = loop.time() + runtime_timeouts().child_close_s
+            # Past the driver's own wait for the runtime's interrupt (it ends the turn before the delivery).
+            timeouts = runtime_timeouts()
+            end = loop.time() + timeouts.interrupt_s + timeouts.child_close_s
             while any(pending(n, *found) for n, found in waited.items()) and loop.time() < end:
                 await asyncio.sleep(0.01)
         return list(waited)
