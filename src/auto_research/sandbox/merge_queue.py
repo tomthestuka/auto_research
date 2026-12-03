@@ -523,8 +523,8 @@ async def _land(session: Any, message: str, target: Any, root: Path, branch: str
                 await emit(monitor, LAND_EVENT, level=3,
                            summary=f"{session.link}: {target.name} fast-forwarded to {sha[:10]}",
                            data={**tags, "sha": sha, "base": head})
-            else:
-                await asyncio.to_thread(session.uncommit)
+            # A refused one leaves the commit on the session's own branch: the session's close saves it
+            # as a patch against its base and removes the branch.
             raise
         except Exception as exc:
             await asyncio.to_thread(session.uncommit)

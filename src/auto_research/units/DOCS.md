@@ -793,12 +793,18 @@ same-turn call, the coders follow the toolkit).
   whose link is open (`Spawner._open_links`) gets its `unit.stop` (actor the group, `open` ["its coding link
   on '<tool>' (brief spec<n>) is open"]) before its holder's; a group whose link closed earlier gets none.
   The holder's cancelled turn closes its chain (`Chain.close`, which reads `unit.stopped_by` before the
-  run-ending arm): `_close_stopped(by)` closes each open link, oldest first, reconciled by the authoring
+  run-ending arm) in a task of its own, shielded, so a second cancel (the run's `/stop`, the run's end
+  reaching a close that outlived the stop's wait) leaves nothing half closed: `_close_stopped(by)` first
+  closes again a link whose close the stop cut (`Chain._closing`: its group already gone, its session
+  not closed), then closes each open link, oldest first, each in its own try (a fault recorded
+  `analyst.tool.close_failed`, the others still closed), reconciled by the authoring
   branch (`_landed`: the session's `last_commit_sha`, else the SHA its landing's intent line names,
   `_landing_state`, when `on_branch` holds it; the merge queue waits out a fast-forward the cancel cut, so
   the branch is settled). A link whose commit is on the branch closes **committed** (`_close_landed`: the
   commit tail its landing did not finish, `AuthoringSession.adopt`, a fault in it a note; the brief locked
-  by the commit; its `commit` receipt minted once, `_commit_minted`; the holder's view not moved). Every
+  by the commit; the holder's view not moved). Every commit of the turn (`Chain._committed`, SHA →
+  session, kept by `_close_current` and `_close_landed`) then holds its `commit` receipt, minted once
+  (`_commit_minted`): a stop can cut the `submit_for_review` call that would have minted it. Every
   other closes **stopped** (`_close_unlanded`: the brief locked `link_end` and minted; result `failed`,
   reason "stopped by <parent> before it committed"; `analyst.tool.link_record` status `stopped` with its
   fact; the session closed, so its coder disconnected and its tree reset with the work saved as a patch,
@@ -1677,9 +1683,12 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
 - (Row S4) A link whose session a stop cancels while it opens (`Chain._open`, before it is a group) is
   closed only at the run's end (`RunControl.unclosed_sessions`), and its `pipeline.link.open` has no close
   line (row S5 reads it at a resume); an adoption's environment build inside a stopped holder's close can
-  outlast `child_close_timeout_s` (the stop then records `spawn.close_timeout` and the close finishes in the
-  background, the group's `unit.end` after its holder's); whether a CI run in flight in the holder's
-  `submit_for_review` at the stop ends its jailed test process at the cancel is not tested here.
+  outlast `child_close_timeout_s` (the stop then records `spawn.close_timeout` and the shielded close
+  finishes in the background, the group's `unit.end` after its holder's; the run's end shutting its event
+  loop cuts it, and row S5's resume completes it); whether a CI run in flight in the holder's
+  `submit_for_review` at the stop ends its jailed test process at the cancel is not tested here; the
+  shield against a second cancel and the per-link fault catch are not exercised by a test (no
+  deterministic second cancel or close fault reaches them through production's wiring).
 
 ## Open items for later steps
 - A unit granted the coding pipeline whose reach has no network still drives an author harness whose
@@ -2036,3 +2045,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-03 — Row S1 (a parent's stop of its subtree; user rulings 2026-12-02/03): `Spawner.stop` (refusals, the confirm after a warning in the same turn, the mark, `unit.stop` lines, cancels, per-unit end leaf to root, jobs answered or closed, the overseer told, `stop.end`); stopped units refused spawn, rebrief, regrant and ask; `Run.subtree`, `stopped_instances`, a stop one failed turn in `child_turns`; `Overseer.notice(kind="stop")`, a stopped caller's review runs on.
 - 2026-12-03 — Row S1 review fixes (logs/dev/reviews/SS1_subtree_stop.md): the mark's lines written with nothing awaited and the kept turn dropped at the mark; jobs answered or closed first, in a shielded task; units already stopped kept; a stopped caller's review holds the overseer's one-at-a-time order; the checklist reads close errors and ends; a stop counts under the brief it answers, else `stop`; refusals of a stopped child say what to do.
 - 2026-12-03 — Row S4 (a stopped holder's coding pipeline as one node; plan §2.5, main's rulings after S1): `Spawner.stop` writes a `unit.stop` per coding group whose link is open (`_open_links`), before its holder's; `Chain.close`'s stop arm (`_close_stopped`) closes each open link reconciled by the authoring branch (committed with its receipt minted once, or `stopped`, its work saved as a patch, its credit spent), writes each group's `unit.end` "stopped by <parent>" before its holder's, strands the briefs never opened and records `pipeline.chain.stopped`. Test `tests/test_subtree_stop_pipeline.py` (slow).
+- 2026-12-03 — Row S4 review fixes (logs/dev/reviews/SS4_subtree_stop.md): the stop arm shielded in a task of its own; a close the stop cut closed again (`Chain._closing`) and every commit of the turn minted once (`Chain._committed`); each link closed in its own try; `_close_session` releases only a close that ran to its end.

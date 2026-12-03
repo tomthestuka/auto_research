@@ -30,6 +30,7 @@ pytestmark = pytest.mark.slow
 
 LEAD, WORKER = "analyst_lead", "analyst_worker_0"
 OTHER_TOOL = "band_peaks"
+QUEUED_TOOL = "band_widths"
 #: What the holder may still write after its ``unit.stop``: its pipeline's close (the stop arm's own
 #: lines, its coders' disconnects and tree resets), its end and the stop's cleanup.
 CLOSING = ("analyst.tool.link_record", "analyst.tool.authored", "pipeline.chain.", "unit.end",
@@ -54,12 +55,18 @@ async def _hang(sent):
     await asyncio.Event().wait()
 
 
-def _two_links() -> tuple[str, dict]:
+def _two_links(*, queued: bool = False) -> tuple[str, dict]:
+    """Two independent links (``spec1``, ``spec2``); ``queued``: a third (``spec3``) that opens once
+    ``spec1`` has ended."""
     from tests.invariants.drivers import brief_step
 
     name, first = brief_step()
     _, second = brief_step(OTHER_TOOL)
-    return name, {"links": first["links"] + second["links"], "rationale": "The analysts need both tools."}
+    links = first["links"] + second["links"]
+    if queued:
+        _, third = brief_step(QUEUED_TOOL)
+        links.append({**third["links"][0], "depends_on": [{"link": "spec1"}]})
+    return name, {"links": links, "rationale": "The analysts need these tools."}
 
 
 def _groups(run) -> list[str]:
@@ -89,7 +96,7 @@ async def _stop_worker(run, seen: dict) -> None:
     seen["stopped"] = await run.spawner.stop(LEAD, WORKER, call="s2", confirm=True)
 
 
-def _go(tmp_path, *, worker_after_open, lead_stop, review: bool = True):
+def _go(tmp_path, *, worker_after_open, lead_stop, review: bool = True, queued: bool = False):
     """The run: the coordinator re-briefs the worker (two links, then ``worker_after_open``'s steps) and
     stops it with ``lead_stop``; returns ``(run, seen, rows, tip before)``."""
     from tests.invariants.drivers import coder_edit, open_run, review_script
@@ -101,7 +108,7 @@ def _go(tmp_path, *, worker_after_open, lead_stop, review: bool = True):
         async with open_run(tmp_path, pipeline=True, holder="worker", config=config) as run:
             seen["before"] = _tip(run)
             run._load_aux(coder=[coder_edit(), coder_edit()], colead=review_script(True) if review else None)
-            run.models["worker"].load([_two_links(), *worker_after_open(run)])
+            run.models["worker"].load([_two_links(queued=queued), *worker_after_open(run)])
 
             async def stop(sent):
                 await lead_stop(run, seen)
@@ -163,7 +170,8 @@ def test_a_stopped_holders_open_links_close_stopped_their_work_saved_and_their_c
         await _until(lambda: len(run.models["worker"].sent) == 2, what="the worker's turn going on")
         await _stop_worker(run, seen)
 
-    run, seen, rows = _go(tmp_path, worker_after_open=lambda run: [_hang], lead_stop=stop, review=False)
+    run, seen, rows = _go(tmp_path, worker_after_open=lambda run: [_hang], lead_stop=stop, review=False,
+                          queued=True)
     assert seen["turn"].filed, seen["turn"].error
     groups = _groups(run)
     assert len(groups) == 2
@@ -178,7 +186,12 @@ def test_a_stopped_holders_open_links_close_stopped_their_work_saved_and_their_c
     assert seen["after"] == seen["before"]
     (chain,) = [r["data"] for r in rows if r["event"] == "pipeline.chain.stopped"]
     assert {k: chain[k] for k in ("holder", "by", "groups", "unopened", "committed")} == {
-        "holder": WORKER, "by": LEAD, "groups": groups, "unopened": [], "committed": []}
+        "holder": WORKER, "by": LEAD, "groups": groups, "unopened": ["spec3"], "committed": []}
+    # The link filed and never opened closes unopened: nothing opens it after the stop.
+    chain_state = _pipeline(run).chain
+    assert chain_state is None or not chain_state.queue
+    (state,) = [r["data"]["lines"] for r in rows if r["event"] == "analyst.lead.chain_state"]
+    assert any(line.startswith("(turn 1) brief spec3 (band_widths): never attempted") for line in state), state
     assert not run.receipts.receipts(kind="commit")
     assert not _pipeline(run).groups and not run.control.authoring_sessions
 
@@ -264,3 +277,115 @@ def test_a_link_waiting_in_the_merge_queue_lands_nothing_and_closes_stopped(tmp_
         _check_stopped_link(rows, group, seen["sessions"][group])
     _check_one_node(rows, groups)
     assert not run.receipts.receipts(kind="commit")
+
+
+def test_a_link_whose_landing_git_refuses_under_the_cancel_lands_nothing_and_closes_stopped(tmp_path, monkeypatch):
+    """The fast-forward the cancel arrived during fails (the root holds an untracked file the commit adds,
+    so git refuses): the merge queue undoes the session's commit and writes no ``pipeline.land``; the
+    intent line names a commit the branch does not hold, so the link closes ``stopped``."""
+    from auto_research.sandbox import merge_queue
+
+    entered = threading.Event()
+    real = merge_queue.fast_forward
+
+    def refused_fast_forward(root, sha):
+        entered.set()
+        time.sleep(1.0)
+        blocker = Path(root) / "demo_utils" / "lib" / "demo_totals.py"
+        blocker.write_text("# a human's untracked file\n")
+        try:
+            real(root, sha)
+        finally:
+            blocker.unlink()
+
+    monkeypatch.setattr(merge_queue, "fast_forward", refused_fast_forward)
+
+    def submit(run):
+        async def first_link(sent):
+            await _until(lambda: _coders_idle(run), what="both coders' first turns")
+            return ("submit_for_review", {"coder": _groups(run)[0]})
+        return [first_link, _hang]
+
+    async def stop(run, seen):
+        await _until(entered.is_set, what="the landing's fast-forward")
+        await _stop_worker(run, seen)
+
+    run, seen, rows = _go(tmp_path, worker_after_open=submit, lead_stop=stop)
+    assert seen["turn"].filed, seen["turn"].error
+    groups = _groups(run)
+    assert _line(rows, "pipeline.land.intent") and not _line(rows, "pipeline.land")
+    assert seen["after"] == seen["before"]
+    for group in groups:
+        _check_stopped_link(rows, group, seen["sessions"][group])
+    _check_one_node(rows, groups)
+    assert not run.receipts.receipts(kind="commit")
+
+
+def test_a_stop_cutting_a_committed_links_close_still_mints_its_receipt_once(tmp_path, monkeypatch):
+    """The first link landed and its close is disconnecting its coder (the scripted author process is
+    slow to disconnect) when the stop arrives: the call that would have minted its ``commit`` receipt
+    never returns, so the stop mints it, once, and closes the session again; the other link closes
+    ``stopped``. Its group's link had closed, so it gets no ``unit.stop``."""
+    from tests.doubles import ScriptedCoderClient
+
+    entered = asyncio.Event()
+
+    async def slow_disconnect(self):
+        if not entered.is_set():
+            entered.set()
+            await asyncio.sleep(3.0)
+
+    monkeypatch.setattr(ScriptedCoderClient, "disconnect", slow_disconnect)
+
+    def submit(run):
+        async def first_link(sent):
+            await _until(lambda: _coders_idle(run), what="both coders' first turns")
+            return ("submit_for_review", {"coder": _groups(run)[0]})
+        return [first_link, _hang]
+
+    async def stop(run, seen):
+        await _until(entered.is_set, what="the committed link's close")
+        seen["closing"] = dict(_pipeline(run).chain._closing)
+        await _stop_worker(run, seen)
+        # Read at the stop's return, before the run's own teardown closes whatever is left.
+        (name, (_group, session)), = seen["closing"].items()
+        seen["closed_by_stop"] = (session._closed, name in run.control.authoring_sessions)
+
+    run, seen, rows = _go(tmp_path, worker_after_open=submit, lead_stop=stop)
+    assert seen["turn"].filed, seen["turn"].error
+    landed, other = _groups(run)
+    assert list(seen["closing"]) == [landed], "the stop arrived inside the committed link's close"
+    (moved,) = _line(rows, "pipeline.land")
+    sha = moved["data"]["sha"]
+    assert seen["after"] == sha
+    commits = run.receipts.receipts(kind="commit")
+    assert len(commits) == 1 and commits[0].source == run.source("worker")
+    import json
+
+    assert json.loads(Path(commits[0].path).read_text(encoding="utf-8"))["commit_sha"] == sha
+    assert seen["closed_by_stop"] == (True, False), "the stop closed the cut close's session again"
+    _check_stopped_link(rows, other, seen["sessions"][other])
+    assert [r["actor"] for r in rows if r["event"] == "unit.stop"] == [other, WORKER]
+
+
+def test_a_commit_minted_before_the_stop_is_not_minted_again(tmp_path):
+    """The first link landed and its receipt was minted by its own call; the holder then works on: the
+    stop closes the other link ``stopped`` and mints nothing more."""
+    def submit(run):
+        async def first_link(sent):
+            await _until(lambda: _coders_idle(run), what="both coders' first turns")
+            return ("submit_for_review", {"coder": _groups(run)[0]})
+        return [first_link, _hang]
+
+    async def stop(run, seen):
+        await _until(lambda: len(run.models["worker"].sent) == 3, what="the worker after its commit")
+        seen["minted"] = len(run.receipts.receipts(kind="commit"))
+        await _stop_worker(run, seen)
+
+    run, seen, rows = _go(tmp_path, worker_after_open=submit, lead_stop=stop)
+    assert seen["turn"].filed, seen["turn"].error
+    landed, other = _groups(run)
+    assert seen["minted"] == 1 and len(run.receipts.receipts(kind="commit")) == 1
+    _check_stopped_link(rows, other, seen["sessions"][other])
+    (chain,) = [r["data"] for r in rows if r["event"] == "pipeline.chain.stopped"]
+    assert chain["groups"] == [other]
