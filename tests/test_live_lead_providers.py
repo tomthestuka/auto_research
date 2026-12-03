@@ -47,7 +47,7 @@ pytestmark = pytest.mark.live
 # while the runtime still resolves its own models from config.
 # No per-call output cap on the Responses-dialect vendors, which is what production sends after
 # the 2026-09-02 ruling — and this test is where the reason was measured. At 8,000,
-# `deepseek-v4-pro` at `high` effort returned an empty 200 on the real form:
+# `deepseek-v4-pro` (no longer configured) at `high` effort returned an empty 200 on the real form:
 # `output_tokens: 8000, reasoning_tokens: 8000`, `parts: ['reasoning']`. It had spent the entire
 # allowance reasoning about a large tool schema and emitted nothing — billed in full, delivering
 # nothing, which is strictly worse than no cap at all. Anthropic keeps a number because its
@@ -60,7 +60,7 @@ MEMBERS = [
     ("openai", "gpt-5.6-sol", {"reasoning": {"effort": "high"}}),
     ("dashscope", "qwen4-max", {"reasoning": {"effort": "high"}}),
     ("zai", "glm-5.3", {"reasoning": {"effort": "high"}}),
-    ("deepseek", "deepseek-v4-pro", {"reasoning": {"effort": "high"}}),
+    ("deepseek", "deepseek-flash", {"reasoning": {"effort": "high"}}),  # V4.1-Flash: DeepSeek's default (user, 2026-12-02)
     # Google: dropped from the live grid 2026-12-01 (its adapter is stale against Google's current API).
 ]
 
