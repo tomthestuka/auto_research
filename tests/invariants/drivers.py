@@ -1558,7 +1558,7 @@ class Run:
         can take many loop turns: wait for that cancel here, so it lands in the entry the incident ended,
         as it lands in ``run_research``'s, never later in the run's own teardown. Nothing to wait for
         without an incident, or once the steps ended."""
-        stopping = getattr(self.control, "_stopping", None)
+        stopping = self.control.stopping
         if self.control.fatal is not None and stopping is not None and not stopping.done():
             await asyncio.shield(stopping)
 

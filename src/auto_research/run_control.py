@@ -342,6 +342,13 @@ class RunControl:
             task.cancel()
 
     @property
+    def stopping(self) -> asyncio.Task | None:
+        """The task running the stop steps of a stop or a failure (``interrupt``, ``fail``), which cancels
+        the run task when they end; ``None`` before any (or with no stop steps registered: the cancel then
+        goes out on the next loop turn). Read-only."""
+        return self._stopping
+
+    @property
     def running(self) -> bool:
         """Whether a run task is registered and still running (a /stop has something to stop)."""
         return self._run_task is not None and not self._run_task.done()

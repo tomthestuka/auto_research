@@ -216,7 +216,9 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `interrupt` (a second `/stop`) does nothing, so it cannot cancel the cleanup the first started.
   `cancel_resumed(timeout=None)` cancels the channel tasks and waits at most `timeout`, raising
   `TimeoutError` with how many still run. `running` says whether a run task is registered and
-  live; the stop's or failure's cancel goes out once (`_cancel_sent`). Only the first
+  live; `stopping` (read-only) is the task running a stop's or failure's stop steps, which cancels
+  the run task when they end (`None` before any, or when no stop step is registered); the stop's or
+  failure's cancel goes out once (`_cancel_sent`). Only the first
   failure counts and none after a human stop (the stop wins); `interrupt` after a failure does
   nothing. Both cancel through `_cancel_run`, which reads the run task when it fires (none once the
   router has returned and unregistered it) and never cancels a task twice. `set_live`/`is_live` mark a running loop; `register_resumed(sender, seat,
@@ -465,3 +467,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-12-02 — Row U1: `env.runtime_context_usage_timeout_s` (main's ruling B6).
 - 2026-12-03 — Row D (docs pass): `check_model_prices` described as built (a resume prices at the recorded entries; no registration into litellm's map).
 - 2026-12-03 — Row S: `env.runtime_timeouts` / `RuntimeTimeouts` (the runtime's own waits as settings, user ruling 2026-12-01).
+- 2026-12-03 — `RunControl.stopping` (read-only): the stop steps' task, which the oracle's drivers await after a run incident so its cancel lands in the entry it ended (main's ruling after the S3 merge).
