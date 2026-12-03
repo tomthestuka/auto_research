@@ -1,4 +1,4 @@
-"""Live blue cell for a parent's stop over its own subtree (plan ``tmp_plan_subtree_stop.md`` §4.3, row S7).
+"""Live blue cell for a parent's stop over its own subtree (plan ``tmp_plan_module_subtree_stop.md`` §4.3, row S7).
 
     pytest tests/test_live_blue_subtree_stop.py --live -s
     AUTO_RESEARCH_HARNESS=claude-agent-sdk pytest tests/test_live_blue_subtree_stop.py --live -s

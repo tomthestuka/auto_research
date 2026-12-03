@@ -170,7 +170,7 @@ in one or two sentences what you will change and which `DOCS.md` files you will 
   unchanged, and one live cell per role whose wiring moved. The oracle is `pytest tests/invariants`; a step rewrites only
   `tests/invariants/drivers.py` (and `test_drivers.py`); a strict xfail naming that step must pass and loses its marker.
 - **Claim before editing shared code** (born of the environments stream, which shares the sandbox and execution code):
-  parallel agents claim symbols on the coordination board (`tmp_coord_*.md`), edit only what they own, and keep the
+  parallel agents claim symbols on their module plan's board (below), edit only what they own, and keep the
   environments stream's settled decisions ([§9.6](#96-execution-sandbox-and-environments-per-unit)).
 
 **Coding subagents** (rulings 2026-11-09 → 11-30). The coordinating session (**main**) holds the plan, its build-status
@@ -197,8 +197,14 @@ criterion, scratch folder and the documents to read; this part holds what every 
     removed with it.
 - **Worktree:** work in the git worktree you were started in and commit on its branch; main merges. The editable install
   points at the main checkout, so run every test with `PYTHONPATH=<worktree>/src`.
-- **The board** (`tmp_coord_<topic>.md`, main checkout): claim your regions by symbol before editing, edit only what you
-  claim, release at the end. A board you cannot write is main's to update: send main the line.
+- **Plan files** (user ruling 2026-12-03; gitignored, in the main checkout's root): one **master plan** per session,
+  `tmp_plan_master_<name>.md` (the session's goals, its modules and their status, main's rulings, and the machine's
+  one "Suite running" line); one **module plan** per module, `tmp_plan_module_<name>.md` (the module's rows, each row's
+  API and tests, the build status table, its rulings, and at the bottom its **board**: claims by symbol and an
+  append-only log). No other root `tmp_*` file but the two handoffs and living research (`tmp_landscape_*`); a closed
+  module's plan moves to `logs/dev/archive/tmp_<date>/`.
+- **The board:** claim your regions by symbol in your module plan's board before editing, edit only what you claim,
+  release at the end. A board you cannot write is main's to update: send main the line.
 - **Toolkit:** edit `research_toolkit` only where your row names it, on its authoring branch; the toolkit never imports
   `auto_research`.
 - **Secrets:** check that a secret file exists, never open it; name a variable, never print its value.
@@ -1887,3 +1893,6 @@ periods, one clause per ruling; detail in git history.
   before tests, tests that can fail, commit hygiene, one scaffold; the test team's review of store liveness).
 - 2026-12-03 — Ruling (user): a live cell's premise holds by construction, the audit naming every argument or brief
   line an honest agent could use to change it (§10; S7 run 1 failed on its own design).
+- 2026-12-03 — Ruling (user): plan files are one master plan per session (`tmp_plan_master_<name>.md`, holding the
+  "Suite running" line) and one module plan per module (`tmp_plan_module_<name>.md`, its board at the bottom); the
+  `tmp_coord_*` boards folded into them; finished plans archived.
