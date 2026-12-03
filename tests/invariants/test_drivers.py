@@ -797,7 +797,6 @@ def test_a_tree_snapshot_names_each_change_and_passes_over_bytecode(tmp_path):
         f"+ {tmp_path / '__pycache__' / 'hidden.py'}", f"+ {tmp_path / 'empty'}", f"+ {tmp_path / 'link'}"])
 
 
-@pytest.mark.xfail(strict=True, reason="row S6: the oracle's Run.stop driver (not built yet)")
 def test_stop_briefs_the_child_warns_then_stops_it_through_production(tmp_path):
     """``Run.stop`` (row S6): the worker is briefed by the coordinator's rebrief, its model held on its second
     call; the coordinator's first stop is answered with the warning (the worker is in its turn), the
