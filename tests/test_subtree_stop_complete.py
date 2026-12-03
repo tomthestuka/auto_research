@@ -107,10 +107,11 @@ def test_a_resumed_registry_wires_no_stopped_instance_and_keeps_its_table_entry(
 
 
 def test_the_answer_turn_a_kill_left_open_ends_at_the_resume_and_frees_its_unit(tmp_path):
-    """Q3 after a kill: the librarian, restored from a ledger where its answer turn to a stopped unit's job
-    started and never ended, reads that turn as the one the run stopped in; once the stop's completion ends
-    it on the ledger (``unit.turn.end`` outcome ``stopped``), the turn is no longer its unfinished one, so a
-    later job does not wait for it; a second end is never written."""
+    """Q3 after a kill, or after a live stop whose wait for the turn ran past its bound: the librarian,
+    restored from a ledger where its answer turn to a job a stop closed (``job.stopped``, the stop itself
+    ended) started and never ended, reads that turn as the one the run stopped in; the resume's completion
+    ends it on the ledger (``unit.turn.end`` outcome ``stopped``), so it is no longer its unfinished one and
+    a later job does not wait for it; a second resume writes no second end."""
     from auto_research.agents.roles import UNIT_CLASSES
     from auto_research.monitor import RunMonitor
     from auto_research.monitor.events import read_rows
@@ -123,17 +124,79 @@ def test_the_answer_turn_a_kill_left_open_ends_at_the_resume_and_frees_its_unit(
     librarian.restore([_row(1, "unit.turn.start", "librarian_io", key=job.key, turn="librarian_io#1", action="job")])
     assert librarian.unfinished_turn() is not None
     spawner = Spawner.__new__(Spawner)
-    spawner.units = {"librarian_io": librarian}
+    spawner.units, spawner.jobs, spawner.stopped = {"librarian_io": librarian}, {job.id: job}, {}
+    ledger = [_row(2, "job.stopped", HOLDER, job=job.id, by=LEAD),
+              _row(3, "unit.stop", HOLDER, instance=HOLDER, by=LEAD, child=HOLDER, call="s1"),
+              _row(4, "stop.end", LEAD, parent=LEAD, instance=HOLDER, call="s1", steps=[])]
 
     async def go():
-        first = await spawner._end_answer_turn(job, LEAD)
+        first = await spawner.complete_stops(ledger)
         await asyncio.wait_for(librarian.after_unfinished(), timeout=5)
-        return first, await spawner._end_answer_turn(job, LEAD)
+        return first, await spawner.complete_stops(ledger)
 
-    assert asyncio.run(go()) == (True, False)
+    assert asyncio.run(go()) == ([], [])
     ends = [r["data"] for r in read_rows(path) if r["event"] == "unit.turn.end"]
     assert [(e["key"], e["outcome"], e["by"]) for e in ends] == [(job.key, "stopped", LEAD)]
     assert librarian.unfinished_turn() is None
+
+
+def test_completing_a_stop_answers_each_job_once_and_wakes_nobody_before_the_start(monkeypatch):
+    """An open stop of ``analyst_lead`` (by the reviewer) completed at a resume: a job the reviewer asked of
+    the stopped worker is answered failed once, into the reviewer's inbox, with nobody woken before the run's
+    start; a job ``peer`` asked of the worker, which an earlier stop of ``peer`` already closed
+    (``job.stopped``), is not answered again; a second completion writes nothing."""
+    from types import SimpleNamespace
+
+    from auto_research.hitl.router import SeatRouter
+    from auto_research.monitor import RunMonitor
+    from auto_research.monitor.events import read_rows
+    from auto_research.run_control import RunControl
+    from auto_research.sandbox.workspace import resolve_record
+    from auto_research.units.definitions import definition_of
+    from auto_research.units.run import Run
+    from auto_research.units.seats import add_seat
+    from auto_research.units.spawn import Spawner
+
+    run_id = "s5-jobs"
+    for name in (LEAD, HOLDER, "peer"):
+        add_seat(run_id, name, definition_of("analyst"))
+    path = resolve_record(run_id, "monitor.jsonl")
+    rows = [_row(1, "unit.spawn", "reviewer", instance="reviewer", parent=None, call=None),
+            _row(2, "unit.spawn", LEAD, instance=LEAD, parent="reviewer", call=None),
+            _row(3, "unit.spawn", HOLDER, instance=HOLDER, parent=LEAD, call="c1"),
+            _row(4, "unit.spawn", "peer", instance="peer", parent="reviewer", call="c2"),
+            _row(5, "job.task", "reviewer", job="reviewer/c3", **{"from": "reviewer"}, to=HOLDER),
+            _row(6, "job.task", "peer", job="peer/c4", **{"from": "peer"}, to=HOLDER),
+            _row(7, "unit.stop", "peer", instance="peer", by="reviewer", child="peer", call="s0"),
+            _row(8, "job.stopped", "peer", job="peer/c4", by="reviewer"),
+            _row(9, "unit.end", "peer", instance="peer", reason="stopped by reviewer"),
+            _row(10, "stop.end", "reviewer", parent="reviewer", instance="peer", call="s0", steps=[]),
+            _row(11, "unit.stop", HOLDER, instance=HOLDER, by="reviewer", child=LEAD, call="s1")]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps({**r, "run_id": run_id}) + "\n" for r in rows), encoding="utf-8")
+    woken: list[str] = []
+    monkeypatch.setattr(SeatRouter, "wake", lambda self, key, entries: woken.append(key))
+
+    async def go():
+        monitor = RunMonitor(jsonl_path=path, run_id=run_id)
+        control = RunControl(ledger=monitor)
+        router = SeatRouter(control, monitor=monitor)
+        spawner = Spawner(Run.from_config(), SimpleNamespace(run_id=run_id, monitor=monitor, run_control=control,
+                                                             router=router))
+        spawner.run.start(definition_of("reviewer"), instance="reviewer")
+        await spawner.restore(rows)
+        first = await spawner.complete_stops(list(read_rows(path)))
+        second = await spawner.complete_stops(list(read_rows(path)))
+        return first, second, control
+
+    first, second, control = asyncio.run(asyncio.wait_for(go(), timeout=60))
+    assert (first, second) == ([LEAD], [])
+    written = [r for r in read_rows(path) if r["sequence"] > 11]
+    answers = [r["data"] for r in written if r["event"] == "job.answer"]
+    assert [(a["job"], a["filed"], a["stopped"]) for a in answers] == [("reviewer/c3", False, "reviewer")]
+    assert [e.msg_id for e in control.peek_inbox("reviewer")] == ["answer/reviewer/c3"]
+    assert not woken
+    assert [r["event"] for r in written].count("stop.end") == 1
 
 
 def test_a_stopped_holders_open_links_close_from_the_ledger_and_git_once(tmp_path, monkeypatch):
@@ -195,3 +258,40 @@ def test_a_stopped_holders_open_links_close_from_the_ledger_and_git_once(tmp_pat
         assert len(ReceiptStore.for_run(run_dir("r")).receipts(kind="commit")) == 1
     finally:
         toolkit_contract.reset()
+
+
+def test_a_job_inside_the_subtree_writes_no_turn_end_after_its_receivers_end(tmp_path):
+    """Q3 holds only for a receiver outside the subtree: the coordinator asked its own worker (inside the
+    subtree, idle after filing its brief) a job, and the worker was in its answer turn when the reviewer
+    stopped the coordinator. The job is closed (``job.stopped``) and the worker ends ``stopped by`` the
+    reviewer; nothing of the worker, no ``unit.turn.end`` either, follows its ``unit.end``."""
+    from tests.invariants.drivers import open_run
+    from tests.test_subtree_stop import JOB, WORKER0, _filed, _hang, _rows, _run, _until
+
+    async def go():
+        async with open_run(tmp_path) as run:
+            spawner = run.spawner
+            lead, worker = run.models["lead"], run.models["worker"]
+
+            async def ask(sent):
+                await _until(lambda: spawner.children[WORKER0].status == "filed", what="the worker's report")
+                return ("ask", {"to": WORKER0, "brief": JOB})
+
+            lead.load([("rebrief", {"child": WORKER0, "brief": "Count the rows of the product."}), ask, _hang])
+            worker.load([*_filed("worker"), _hang])
+
+            async def stop(sent):
+                await _until(lambda: len(worker.sent) == 3 and len(lead.sent) == 3, what="the worker's answer turn")
+                await spawner.stop("reviewer", LEAD, call="s1")
+                await spawner.stop("reviewer", LEAD, call="s2", confirm=True)
+                return _filed()[0]
+
+            turn = await run.turn("reviewer", [("rebrief", {"child": LEAD, "brief": "Tabulate the ratios."}),
+                                               stop, _filed()[1]])
+            return turn, _rows(run)
+
+    turn, rows = _run(go())
+    assert turn.filed, turn.error
+    assert [r["data"]["by"] for r in rows if r["event"] == "job.stopped"] == ["reviewer"]
+    (end,) = [r["sequence"] for r in rows if r["event"] == "unit.end" and r["actor"] == WORKER0]
+    assert not [r["event"] for r in rows if r["actor"] == WORKER0 and r["sequence"] > end]

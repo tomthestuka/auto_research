@@ -1458,7 +1458,8 @@ class Spawner:
                                data={"job": job.id, "by": parent})
         steps = await self._end_stopped(units, tasks, parent)
         for job in closed:  # Q3: the outside receiver's answer turn the stop cancelled ends on the ledger
-            await self._end_answer_turn(job, parent)
+            if job.receiver not in units:
+                await self._end_answer_turn(job, parent)
         if answered or closed:
             steps.append(["jobs closed", True, ", ".join(j.id for j in (*answered, *closed))])
         if self.overseer is not None:
@@ -1579,7 +1580,7 @@ class Spawner:
             # A unit stopped while it was being wired was never opened on the ledger: nothing to end.
             ["ended on the ledger", True, ", ".join(ended) or "none was open"]]
 
-    async def _answer_stopped(self, job: Job, by: str) -> None:
+    async def _answer_stopped(self, job: Job, by: str, *, wake: bool = True) -> None:
         """A job asked of a unit ``by``'s stop ended, by a unit outside that subtree: answered failed once
         (kind ``answer``, ``job.answer`` with ``stopped``), the asker woken."""
         asker = self.units.get(job.requester)
@@ -1598,7 +1599,7 @@ class Spawner:
                                  "handles": [], "answers": {"receipt": job.task_receipt, "sha256": job.sha256},
                                  "stopped": by})
         router = self.context.router
-        if router is not None and hasattr(router, "wake"):
+        if wake and router is not None and hasattr(router, "wake"):
             router.wake(job.requester, [(job.receiver, "answer")])
 
     def _stop_answer(self, parent: str, child: str, unpaired: str | None, units: list[str],
@@ -2263,6 +2264,13 @@ class Spawner:
         from auto_research.units.run import ledger_parents, open_stops, stopped_set
 
         rows = list(rows)
+        # Every closed job whose outside receiver's cancelled answer turn never ended (a kill, or a live
+        # stop whose wait for that turn ran past its bound): ended now, else the receiver stays busy.
+        for row in rows:
+            data = row.get("data") or {}
+            job = self.jobs.get(str(data.get("job"))) if row.get("event") == JOB_STOPPED else None
+            if job is not None and job.receiver not in self.stopped:
+                await self._end_answer_turn(job, str(data.get("by")))
         stops = open_stops(rows)
         if not stops:
             return []
@@ -2307,22 +2315,25 @@ class Spawner:
                 if name in marked or (name in groups and name not in open_groups):
                     continue
                 record = self.children.get(name)
-                key = record.key if record is not None and record.key and (name, record.key) not in reported else None
+                key = record.key if record is not None else None  # as the live mark writes it
                 await self._record(UNIT_STOP, level=2, actor=name,
                                    summary=f"{name} stopped by {by}" + ("" if name == child else f" with {child}"),
                                    data={"instance": name, "by": by, "child": child, "call": call, "key": key,
                                          "open": [], "resumed": True})
                 newly.append(name)
-                if name == child:  # one failed turn in the caller's window (Q4)
-                    self.child_turns.setdefault(by, []).append(ChildTurn(child=child, key=key or STOP_KEY, failed=True))
+                if name == child:  # one failed turn in the caller's window (Q4): the brief the stop answers
+                    unpaired = key if key and (name, key) not in reported else None
+                    self.child_turns.setdefault(by, []).append(ChildTurn(child=child, key=unpaired or STOP_KEY,
+                                                                         failed=True))
             # 2. The jobs: asked of the subtree from outside, answered once; asked by it, closed once.
             jobs: list[str] = []
             for job in list(self.jobs.values()):
                 if job.id in answered:
                     continue
-                if job.receiver in units and job.requester not in units:
+                if job.receiver in units and job.requester not in units and job.id not in closed_jobs:
+                    # No wake: nothing runs before the run's start; its restart reads the inbox.
                     job.status = "stopped"
-                    await self._answer_stopped(job, by)
+                    await self._answer_stopped(job, by, wake=False)
                     answered.add(job.id)
                     jobs.append(job.id)
                 elif job.requester in units:
