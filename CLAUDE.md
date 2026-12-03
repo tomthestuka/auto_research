@@ -1561,9 +1561,7 @@ resumed (`Spawner.restore`'s `_regrant_parent` tail); `analyst.md`'s re-brief pa
 so an analyst holding children but no spawn list reads the conventions' rebrief guidance alone; a unit whose own spawn
 list is empty is declared `regrant` with no `spawn` property; a reviewer with an empty spawn list may regrant its
 starting children down to nothing (one call can strip the coordinator's spawn list and pipeline; kept, a parent
-narrowing its child is legitimate). **Flaky under load:**
-`test_one_exit.py::test_a_resumed_turn_that_spends_its_grace_ends_the_run[auto_research-reviewer]` (a `CancelledError`
-from `Spawner.close` inside `end_run`; passes 8 of 8 alone on an idle machine), two `tests/test_store_reconcile.py`
+narrowing its child is legitimate). **Flaky under load:** two `tests/test_store_reconcile.py`
 cases (pass alone) and
 `test_compaction_layout.py::test_the_human_exchange_inside_a_cut_span_reaches_the_thread_tagged` (passes alone and 3
 of 3 as a file at `-n 4`); a live cell skipped at 34 s when three cells started the local store at once (alone it
