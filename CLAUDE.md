@@ -41,11 +41,12 @@ or features nobody requested; when in doubt write less and document the extensio
 unit exists only when two current roles need different values. Minimal governs **code we author**: for a well-trodden
 interface (a provider API, structured output, retry/backoff, a HITL connector) with a latest-stable, clean official or
 community wheel, **use the wheel** and its native features; custom code is for the orchestration that is ours.
-**Minimal maintenance surface** (user ruling 2026-12-03): this repository's core delta is the MTA unit, its layout
-and structure (membrane, receipts, provenance, the topology); everything else is a candidate for a wheel. Whenever
-work meets something outside that delta (computer infrastructure, a database or object-store client, error
-classification and retry, basic agent orchestration, an agent harness, messaging), first ask whether a wheel already
-solves it, and read what the wheel exposes before writing code; our code keeps only the policy (e.g. the store:
+**Minimal maintenance surface** (user rulings 2026-12-03): this repository's core delta is **provenance and lineage**,
+the first principle (receipts, value boxes, the lineage to the trusted store), and the MTA membrane that carries them
+into **anyone's orchestration or topology**; a topology is no novelty (anyone builds one with LangGraph): our job is
+that people plug our unit into theirs. Everything else is a candidate for a wheel. Whenever work meets something
+outside that delta (computer infrastructure, a database or object-store client, error classification and retry,
+basic agent orchestration and topology, an agent harness, messaging), first ask whether a wheel already solves it, and read what the wheel exposes before writing code; our code keeps only the policy (e.g. the store:
 whether the store answered is botocore's and psycopg's signal, the blame is ours). We do not maintain a database
 client.
 
@@ -1839,8 +1840,9 @@ periods, one clause per ruling; detail in git history.
   calls on U1's review: the Codex coder's raw events probed live (`coder.usage_unbooked` line), the dead `Usage` event
   deleted, rollout booking by count kept, a fork booked by the change in the thread's total, a failed attempt set on
   LangSmith, the context-usage wait a setting, the count-reshaping branch kept.
-- 2026-12-03 — Rulings (user): minimal maintenance surface (§1): the core delta is the MTA unit's layout and
-  structure; outside it, a wheel is checked first (infrastructure, database and object-store clients, error
+- 2026-12-03 — Rulings (user): minimal maintenance surface (§1): the core delta is provenance and lineage (the
+  first principle) and the membrane that carries them into anyone's orchestration; a topology is no novelty; outside
+  it, a wheel is checked first (infrastructure, database and object-store clients, error
   classification and retry, orchestration, harness, messaging) and our code keeps only the policy; we do not maintain
   a database client (the store's hand-built answer classification cut, row store liveness); §3 hard rule "wheel first
   outside the core delta".
