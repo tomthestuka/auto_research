@@ -507,6 +507,59 @@ def test_a_subtree_at_work_is_cancelled_leaf_to_root_and_its_outside_asker_answe
     assert steps["turns ended"] and steps["jobs closed"]
 
 
+@pytest.mark.parametrize("leg", ["auto_research", pytest.param("scripted", marks=pytest.mark.xfail(
+    strict=True, reason="SS6 Q1: awaiting main's ruling"))])
+def test_a_child_whose_turn_end_was_accepted_before_its_stop_keeps_its_report(tmp_path, leg):
+    """SS6 Q1 (main's ruling): the worker's ``turn_end`` is accepted in the batch its parent's confirmed stop
+    lands in (the coordinator warned while the worker worked, then stops it the moment the worker's
+    ``turn_end`` is accepted). The filed report stands: delivered to the coordinator once
+    (``spawn.report`` filed, one ``inbox.put``), the report locked by its acceptance, and the worker stopped
+    after it (its ``unit.stop`` after the delivery, the stop answering no brief)."""
+    from tests.invariants.drivers import open_run
+
+    seen: dict[str, object] = {}
+
+    async def go():
+        async with open_run(tmp_path, leg=leg) as run:
+            spawner = run.spawner
+            lead, worker = run.models["lead"], run.models["worker"]
+            warned = asyncio.Event()
+
+            async def report_after_warning(sent):
+                await warned.wait()
+                return _filed("worker")[0]
+
+            async def warn(sent):
+                await _until(lambda: len(worker.sent) == 1, what="the worker's turn")
+                seen["warned"] = (await spawner.stop(LEAD, WORKER0, call="s1")).text
+                warned.set()
+                accepted = lambda: any(r["event"].endswith("turn.accepted") and r["actor"] == WORKER0  # noqa: E731
+                                       for r in run._ledger_events())
+                while not accepted():
+                    await asyncio.sleep(0)
+                seen["stopped"] = (await spawner.stop(LEAD, WORKER0, call="s2", confirm=True)).text
+                return _filed("worker")[0]
+
+            lead.load([("rebrief", {"child": WORKER0, "brief": "Count the rows of the product."}), warn,
+                       _filed("worker")[1]])
+            worker.load([report_after_warning, _filed("worker")[1]])
+            turn = await run.turn("reviewer", [("rebrief", {"child": LEAD, "brief": "Tabulate the ratios."}),
+                                               ("wait_for_reply", {"timeout_s": 60}), *_filed()])
+            return turn, _rows(run)
+
+    turn, rows = _run(go())
+    assert seen["warned"].startswith(f"{WORKER0}'s subtree holds open work"), seen["warned"]
+    reports = [r for r in rows if r["event"] == "spawn.report" and r["data"]["instance"] == WORKER0]
+    assert [(r["data"]["key"], r["data"]["filed"]) for r in reports] == [("brief/1", True)], reports
+    puts = [r for r in rows if r["event"] == "inbox.put" and r["data"].get("msg_id") == f"report/{WORKER0}/brief/1"]
+    assert len(puts) == 1, puts
+    (stop,) = [r for r in rows if r["event"] == "unit.stop" and r["actor"] == WORKER0]
+    assert stop["sequence"] > reports[0]["sequence"], "the worker was stopped before its filed report reached its parent"
+    assert "is answered by this stop" not in str(seen["stopped"]), seen["stopped"]
+    assert not [r for r in rows if r["actor"] == WORKER0 and r["event"].endswith("report.saved")
+                and r["sequence"] > stop["sequence"]], "the report changed after the stop"
+
+
 # ── slow: an overseen run (production's run_research, the overseer's network scripted) ─────────
 
 

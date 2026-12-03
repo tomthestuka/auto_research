@@ -225,6 +225,19 @@ def failure_record(failure: BaseException | None) -> dict[str, str]:
     return {"status": "failed", "summary": " ".join(filter(None, [said, failure_reading(failure)]))}
 
 
+def _seat_model(record: Any) -> Any:
+    """The model handle of an instance's seat (its table record's definition, read from its seat file):
+    what ``list_peers`` names for a stopped instance a resumed run never wired (row S5). ``None`` when the
+    record names no definition or its member does not resolve."""
+    from auto_research.models import resolve
+
+    model = getattr(getattr(record, "definition", None), "model", None)
+    try:
+        return resolve(model).handles[0] if model else None
+    except Exception:  # noqa: BLE001 — a peer's line without its model, never a failed resume
+        return None
+
+
 def call_segment(call_id: str) -> str:
     """``call_id`` as one path segment (recorded on the child's ``unit.spawn``): kept when it is one,
     else its other characters as ``_``, cut to fit, with a short hash of the id (deterministic, so a
@@ -2193,7 +2206,8 @@ class Spawner:
         if router is not None and hasattr(router, "register_stopped"):
             for name, child in self.children.items():  # their addresses stay; nothing reaches them
                 if child.status == "stopped" and child.stopped_by is not None:
-                    router.register_stopped(name, child.stopped_by, role=child.definition)
+                    router.register_stopped(name, child.stopped_by, role=child.definition,
+                                            model=_seat_model(self.run.instances.get(name)))
         self._restore_jobs(rows)
         if self.overseer is not None:  # its turns and its reviews (units.overseer), dormant
             self.overseer.restore(rows)

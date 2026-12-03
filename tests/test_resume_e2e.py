@@ -628,6 +628,8 @@ def test_a_subtree_stop_killed_mid_way_completes_once_at_the_resume(tmp_path, mo
     # The coordinator's stop call in flight was answered from the ledger, naming the subtree.
     told = run.called(2, "lead")[0]["text"]
     assert "stop was interrupted" in told and f"{STOP_WORKER} and its subtree" in told and "were stopped" in told, told
+    finished = "before the run stopped" if point == "stop_ended" else "at the restart"
+    assert f"its cleanup finished {finished}" in told, told
     assert [r["event"] for r in rows].count("run.finish") == 1
 
 

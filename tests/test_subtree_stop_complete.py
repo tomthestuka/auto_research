@@ -102,6 +102,16 @@ def test_a_resumed_registry_wires_no_stopped_instance_and_keeps_its_table_entry(
         assert name in spawner.run.instances and name not in spawner.units
         assert spawner.stopped_by(name) == "reviewer" and router.state(name) == "stopped by reviewer"
     assert spawner.run.instances[HOLDER].parent == LEAD and spawner.children[LEAD].parent == "reviewer"
+    # ``list_peers`` names each one's model from its seat file, never "unknown model".
+    from auto_research.agents.react import execute_list_peers
+    from auto_research.agents.roles import _model_label
+    from auto_research.models import resolve
+
+    peers = execute_list_peers(router, "reviewer", _model_label).text
+    expected = resolve(definition_of("analyst").model).handles[0].config.model
+    for name in (LEAD, HOLDER):
+        (line,) = [ln for ln in peers.splitlines() if ln.startswith(f"- {name} ")]
+        assert f"({expected}); stopped by reviewer." in line and "unknown model" not in line, line
     (job,) = spawner.jobs.values()
     assert (job.status, job.task) == ("stopped", None)
 

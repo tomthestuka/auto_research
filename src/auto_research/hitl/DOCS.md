@@ -24,8 +24,9 @@ fabrication, no silent hang: with no handler wired `human` is not an address, an
   `seat(key)`, `state(key)` (working / finished / not started, or "stopped by <parent>", for
   `list_peers`), `stopped_by(key)` (the parent whose stop ended the seat:
   `units.spawn.Spawner.stop` marks the unit `stopped_by`, row S2 of the subtree stop),
-  `register_stopped(key, by, *, role="")` (row S5: a resumed run's stopped, never-wired instance keeps its
-  address as a `StoppedSeat(agent_key, stopped_by, role)`; a live seat registered under the name is kept),
+  `register_stopped(key, by, *, role="", model=None)` (row S5: a resumed run's stopped, never-wired instance
+  keeps its address as a `StoppedSeat(agent_key, stopped_by, role, model)`, `model` its member's handle from
+  its seat file, so `list_peers` names its model; a live seat registered under the name is kept),
   `record_message(sender, to, text, *, route)` (ledgers a holder's text to its coder),
   `send(sender, to, text, *, handles, receipt_source, reply_dir, kind, model) -> (text,
   is_error)` (never blocks; a text from a stopped seat is refused, "message was not sent: you were stopped

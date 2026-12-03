@@ -44,8 +44,9 @@ Seat = Any
 @dataclass(frozen=True)
 class StoppedSeat:
     """The address of an instance a parent's stop ended, held by a resumed run that never wired it again
-    (:meth:`SeatRouter.register_stopped`, row S5): its name, who stopped it, its definition (``role``, as
-    ``list_peers`` names a peer). It runs nothing and keeps no turn."""
+    (:meth:`SeatRouter.register_stopped`, row S5): its name, who stopped it, its definition (``role``) and
+    its member's model handle (``model``, read from its seat file), as ``list_peers`` names a peer. It runs
+    nothing and keeps no turn."""
 
     agent_key: str
     stopped_by: str
@@ -94,13 +95,14 @@ class SeatRouter:
     def register(self, key: str, seat: Seat) -> None:
         self._seats[key] = seat
 
-    def register_stopped(self, key: str, by: str, *, role: str = "") -> None:
+    def register_stopped(self, key: str, by: str, *, role: str = "", model: Any = None) -> None:
         """Keep the address of ``key``, an instance a parent's stop (``by``) ended and a resumed run never
         wired again (row S5, main's ruling Q2): it stays in the directory, its state reads "stopped by
         <by>" and a text to it is refused naming who stopped it (:meth:`send`); :meth:`restart`,
-        :meth:`wake` and a resume pass it by. A live seat already registered under ``key`` is kept."""
+        :meth:`wake` and a resume pass it by. ``role`` and ``model`` (its member's handle, from its seat
+        file) are what ``list_peers`` names. A live seat already registered under ``key`` is kept."""
         if key not in self._seats:
-            self._seats[key] = StoppedSeat(agent_key=key, stopped_by=by, role=role)
+            self._seats[key] = StoppedSeat(agent_key=key, stopped_by=by, role=role, model=model)
 
     @property
     def attended(self) -> bool:

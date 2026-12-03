@@ -291,6 +291,11 @@ def test_an_interrupted_stop_is_answered_with_what_its_call_recorded(tmp_path):
     assert interrupted_outcome(call, after_end).text.endswith(
         "were stopped, and its cleanup finished before the run stopped. What they reported to you stays "
         "citable; list_peers shows your children now.")
+    # Its end written at the restart (``Spawner.complete_stops``, ``resumed``, row S5): finished there.
+    resumed_end = [{**r, "data": {**r["data"], "resumed": True}} if r["event"] == "stop.end" else r for r in after_end]
+    assert interrupted_outcome(call, resumed_end).text.endswith(
+        "were stopped, and its cleanup finished at the restart. What they reported to you stays citable; "
+        "list_peers shows your children now.")
     # A refused stop (the worker is the coordinator's child), killed after its refusal.
     refused_at = next(i for i, r in enumerate(rows) if r["event"] == "stop.refused")
     after_refusal = rows[:next(i for i in tool_results if i > refused_at)]

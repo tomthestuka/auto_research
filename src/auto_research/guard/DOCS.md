@@ -150,7 +150,8 @@ ports the guard to other agent SDKs (the step-1 harness plan).
   through `SpawnRight.stop` (`units.spawn.Spawner.stop`; `confirm` true when given as `true`); a `stop` the
   run stopped during is answered from the ledger (`_interrupted_stop`, over the lines its call recorded:
   the subtree's `unit.stop` lines, stopped, "its cleanup finished before the run stopped" with the call's
-  `stop.end` (naming the steps it recorded undone), else "at the restart"; a `stop.warned`, nothing stopped and the work it listed; a
+  `stop.end` (naming the steps it recorded undone), else, or when that `stop.end` was written at the restart
+  (`resumed`, `units.spawn.Spawner.complete_stops`, row S5), "at the restart"; a `stop.warned`, nothing stopped and the work it listed; a
   `stop.refused`, its refusal; none, not stopped). `_parent_of(seat)` is the unit's parent pointer
   (`spawned_parent`: `Unit.parent_instance`, set for every unit under the root, a starting seat's included), else
   the human (the root's), for `ParentNotice` and `SeatRouter._resume`; `ParentNotice` leaves a spawned unit's fresh
@@ -805,3 +806,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   (main's ruling a, X); docs name surfaces by provider and the holder, the B1 fixture's pre-6a keys explained (D).
 - 2026-12-03 — Row S (user ruling 2026-12-01, small tuning numbers are settings): `STORE_TIMEOUT_S` and `CALL_ID_WAIT_S` are the settings `store_confirm_timeout_s`, `door_call_id_wait_s` (`env.runtime_timeouts`); defaults unchanged.
 - 2026-12-03 — Subtree stop row S2: `STOP_TOOL` declared with `rebrief` and run by `ChannelGuard` (`SpawnRight.stop`), withdrawn with it; `_interrupted_stop` answers an interrupted stop from its call's `unit.stop`, `stop.end`, `stop.warned` or `stop.refused` lines.
+- 2026-12-03 — Subtree stop row S5: `_interrupted_stop` reads a `stop.end` the resume wrote (`resumed`) as cleanup finished at the restart.
