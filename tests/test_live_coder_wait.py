@@ -18,8 +18,8 @@ arrive on their own clock, and a real lead choosing what to do with the time.
 **Cells.** Every behaviour in the design, each asserted on our side of the boundary:
 
 * mechanism cells — a REAL `AuthoringSession` (configured coder member, real harness process, a
-  fresh clone of the configured toolkit's authoring branch, `live_team.toolkit_run`, the
-  `DU_COUNTS` brief) driven through the PRODUCTION executors (`execute_drive_coder`,
+  fresh clone of the configured toolkit's authoring branch, `live_team.toolkit_run`, the testing
+  brief `CODER_TEST_BRIEF`: no science task, the scripts its only work) driven through the PRODUCTION executors (`execute_drive_coder`,
   `execute_wait_coder`, `execute_submit`) with the test standing in for the lead:
   turn end wakes the wait · a coder question wakes it and the answer goes mid-turn · a short
   timeout is raised to the floor and times out while the coder works · a plain message is queued
