@@ -41,6 +41,13 @@ or features nobody requested; when in doubt write less and document the extensio
 unit exists only when two current roles need different values. Minimal governs **code we author**: for a well-trodden
 interface (a provider API, structured output, retry/backoff, a HITL connector) with a latest-stable, clean official or
 community wheel, **use the wheel** and its native features; custom code is for the orchestration that is ours.
+**Minimal maintenance surface** (user ruling 2026-12-03): this repository's core delta is the MTA unit, its layout
+and structure (membrane, receipts, provenance, the topology); everything else is a candidate for a wheel. Whenever
+work meets something outside that delta (computer infrastructure, a database or object-store client, error
+classification and retry, basic agent orchestration, an agent harness, messaging), first ask whether a wheel already
+solves it, and read what the wheel exposes before writing code; our code keeps only the policy (e.g. the store:
+whether the store answered is botocore's and psycopg's signal, the blame is ours). We do not maintain a database
+client.
 
 ## 2. The two-repository trust boundary
 
@@ -102,6 +109,9 @@ handle, a misquoted span) and assert no unfiled artifact, silent exit or ungroun
 
 **Start of session:** read this file in full and the `DOCS.md` of every module you will touch (and its parents); state
 in one or two sentences what you will change and which `DOCS.md` files you will update. **Hard rules:**
+- **Wheel first outside the core delta** (§1, minimal maintenance surface): a plan, a row's API or a review fix
+  that hand-builds infrastructure, a client, error classification or retry names the wheel it checked and why that
+  wheel falls short; main rejects one that does not.
 - **Plan and debate before coding**, to convergence with the human, **except** when the human told or permitted you to
   proceed (a go-ahead, an approved plan, a change waved on). Use a plan mode where offered. Reading and searching to form
   the plan are always allowed.
@@ -1829,3 +1839,8 @@ periods, one clause per ruling; detail in git history.
   calls on U1's review: the Codex coder's raw events probed live (`coder.usage_unbooked` line), the dead `Usage` event
   deleted, rollout booking by count kept, a fork booked by the change in the thread's total, a failed attempt set on
   LangSmith, the context-usage wait a setting, the count-reshaping branch kept.
+- 2026-12-03 — Rulings (user): minimal maintenance surface (§1): the core delta is the MTA unit's layout and
+  structure; outside it, a wheel is checked first (infrastructure, database and object-store clients, error
+  classification and retry, orchestration, harness, messaging) and our code keeps only the policy; we do not maintain
+  a database client (the store's hand-built answer classification cut, row store liveness); §3 hard rule "wheel first
+  outside the core delta".
