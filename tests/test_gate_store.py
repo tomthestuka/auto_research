@@ -470,26 +470,32 @@ def test_a_store_that_does_not_start_is_infrastructure_not_the_change(tmp_path, 
 def test_a_ci_store_that_does_not_answer_a_call_is_infrastructure_not_the_change(tmp_path, store_config, real_store,
                                                                                   monkeypatch):
     """Row G1 (main's ruling 2026-12-03, S1 review F2): the run's throwaway store not answering a
-    watched call's opening listing (its gateway's network refusing once, then answering) is a fault
+    watched call's opening listing (once the store has started and taken its validation data, its
+    records' S3 client is made on a port nothing listens on: the gateway's network refusing) is a fault
     outside the change: the run is not judged (no ``layer_b.returns.store`` failure, no write read as
     written outside a call), the submission is not charged (``passing``)."""
-    import sys
+    from auto_research.store.records import StoreRecords
+    from tests.ports import free_ports
 
-    import botocore.exceptions
+    real_start, real_client, started, refused = ci.CIStore.start, StoreRecords.client, [], []
 
-    from auto_research.store import records
+    def start(self):
+        store = real_start(self)
+        started.append(self)
+        return store
 
-    listing, failed = records._listing, []
+    def gateway_refusing_once_started(self, store):
+        if not started:
+            return real_client(self, store)
+        refused.append(store)
+        closed = self.stores[store]
+        return closed.model_copy(update={"ports": closed.ports.model_copy(update={"s3": free_ports(1)[0]})}
+                                 ).admin_client("s3")
 
-    def gateway_down_once(client, area):  # the gateway's network, as botocore reports a refused connect
-        if not failed and sys._getframe(1).f_code.co_name == "_begin":
-            failed.append(area)
-            raise botocore.exceptions.EndpointConnectionError(endpoint_url="http://127.0.0.1:1")
-        return listing(client, area)
-
-    monkeypatch.setattr(records, "_listing", gateway_down_once)
+    monkeypatch.setattr(ci.CIStore, "start", start)
+    monkeypatch.setattr(StoreRecords, "client", gateway_refusing_once_started)
     report = _run(_store_repo(tmp_path, _tool(), _CALL, _WRITES), [real_store["plain"]])
-    assert failed, "no watched call's opening listing reached the store"
+    assert refused, "no watched call's opening listing reached the store"
     assert not report.passed and report.infrastructure == "passing", report.reason
     assert not [c for c in _failed(report) if not c.name.startswith("infrastructure.")], \
         [(c.name, c.detail) for c in _failed(report)]

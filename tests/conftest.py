@@ -113,6 +113,8 @@ SLOW_TESTS = frozenset({
     "test_toolkit_contract.py::test_a_worker_turn_on_the_fixture_mints_its_toolkit_results_as_evidence",
     "test_run_launch.py::test_a_store_that_cannot_serve_is_store_not_ready_and_a_reconciler_fault_is_itself",
     "test_run_launch.py::test_a_launch_binds_starts_holds_and_ends",
+    "test_store_liveness.py::test_a_catalog_that_does_not_answer_its_ping_is_retried_for_its_budget_then_unreachable",
+    "test_store_liveness.py::test_a_catalog_connection_that_times_out_is_no_answer_without_a_ping_within_its_connect_timeout",
     "test_gate.py::test_each_environment_group_watches_only_its_own_tools",
     "test_gate.py::test_the_gate_hides_the_real_worktree_from_its_tests",
     "test_gate.py::test_layer_b_runs_a_package_tests_in_the_environment_it_names",

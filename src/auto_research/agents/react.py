@@ -2376,7 +2376,7 @@ async def brief_records(turn: Any, brief: BriefReport) -> list[str]:
         try:
             missing = await asyncio.to_thread(view.version_problem, f"{name} line {k}", fields)
         except Exception as exc:
-            if not unanswered(exc):
+            if not (isinstance(exc, StoreUnreachable) or unanswered(exc)):  # its catalog's half, or its S3's
                 raise
             raise StoreUnreachable(f"the store did not answer the check of {record.store} {record.bucket}/"
                                    f"{record.key} ({type(exc).__name__}: {exc})") from exc

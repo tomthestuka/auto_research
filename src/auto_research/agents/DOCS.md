@@ -527,8 +527,10 @@ another kind). A class is a result report kind
   `brief_records` (each `validation_data` record is a version the store holds, read through the unit's
   `store_records` view, a record of a product the human retired refused in the store's words,
   `store.records.RetiredText`; a unit with none reads nothing; a store that does not answer once its admin
-  client's attempts are spent, as the store's own `store.records.unanswered` reads it, raises
-  `store.records.StoreUnreachable`, a `harness.loop.RunIncident`: the run stops, ruling 5), `depends_on_links` (write), `depends_on_tools` (a `{"tool": …}` names a tool committed to
+  client's attempts are spent, as the store's own `store.records.unanswered` reads it, or whose catalog
+  does not answer the retirement check (a `StoreUnreachable` already), raises
+  `store.records.StoreUnreachable` naming the record (`the store did not answer the check of <store>
+  <bucket>/<key> (…)`), a `harness.loop.RunIncident`: the run stops, ruling 5), `depends_on_links` (write), `depends_on_tools` (a `{"tool": …}` names a tool committed to
   the unit's pipeline target, `turn.pipeline_target`, its seat's grant or, before a submission, the
   session's; `toolkit_contract.committed_tools`; a tool named with no target raises).
 - `evidence` — `citations_evidence` (the producer rule, the citable scope, flags, paper locators, a
@@ -1135,3 +1137,4 @@ Rulings in force (detail in the body where it states current behaviour):
   catalog that does not answer is a run incident, as every other catalog read's), no longer an error result
   telling the model to call again.
 - 2026-12-03 — Subtree stop row S5: `_image_viewers` names no peer a parent's stop ended; `turn_state` set on the unit where our loop opens a turn (read by a parent's stop, SS6 Q1).
+- 2026-12-03 — Row ST: `brief_records` names the record when its catalog half (the retirement check) does not answer too, not only its S3 half.

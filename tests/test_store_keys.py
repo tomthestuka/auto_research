@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+import time
 from pathlib import Path
 
 import boto3
@@ -550,8 +551,11 @@ def test_status_and_stop(store, capsys):
     assert main(["stop", "--store", "db"]) == 0
     assert "store db: stopped" in capsys.readouterr().out
     assert len(launch.down(store)) == 3
-    assert main(["status"]) == 0
-    assert "servers: not running" in capsys.readouterr().out
+    started = time.monotonic()  # a stopped store's catalog is not asked (it would cost its retry budget)
+    assert main(["status"]) == 0 and main(["stop"]) == 0
+    out = capsys.readouterr().out
+    assert "servers: not running" in out and "live keys: catalog not read (its servers are not running)" in out
+    assert "store db: not running" in out and time.monotonic() - started < 3
     with pytest.raises(SystemExit, match="no store named"):
         main(["status", "--store", "nope"])
 
