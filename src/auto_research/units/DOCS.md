@@ -467,7 +467,9 @@ further (`units.seats`).
   resume started meanwhile cancelled with them (`spawn.close_timeout` on a timeout), its processes closed
   (a spawned child's in its life task, ✗ on a `spawn.close_error` or a task still running; a starting
   seat's by `Spawner.seat_closer`, the run's `UnitProcesses.close` (row S3; ✗ "they close with the run's"
-  for a registry built without one, ✗ on its error or past the bound), its store
+  for a registry built without one, ✗ on its error; run as a task of its own and waited for up to the
+  bound, since a close runs every step after a cancel too: past it ✗ "still closing", `spawn.close_timeout
+  {instance, what: "processes"}`, the close left running as a run background task), its store
   keys revoked (`RunKeys.revoke`), its inbox cleared (reason "stopped by <parent>"), `unit.end` "stopped by
   <parent>" (`RunMonitor.close_instance`; the checklist names the units it ended). (4) The overseer told
   (`Overseer.notice(kind="stop", stopped=[…])`); `stop.end {parent, instance, call, steps}`, the checklist
@@ -1911,10 +1913,12 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
     shells newest first, openers, `/tmp`s, each step whatever the one before did; the first error
     raised at the end, a cancel first; a start still under way, a hung server, is cancelled and closed in
     its host task), `async close(instance)` (row S3: one unit's alone, as a parent's stop of a starting
-    seat needs, `Spawner.seat_closer`: its REPL and its pool, its driver, its shell, its opener, its
-    `/tmp`, each step whatever the one before did, errors as `shutdown`'s; its shell refuses to start
-    again, "closed at its stop"; the lists are rebound, never changed in place, so a `shutdown` under way
-    keeps its own; idempotent; a jail's last processes may still be exiting, state D, when it returns). Step 5 R2g (user ruling Q7): nothing starts at wiring; a unit's shell and REPL start
+    seat needs, `Spawner.seat_closer`: its driver first (the agent itself), then its REPL and its pool,
+    its shell, its opener, its `/tmp`, each step whatever the one before did, errors as `shutdown`'s; its
+    shell refuses to start again, "closed at its stop"; each process closed once: its driver, opener and
+    `/tmp` leave the run's lists (rebound) before anything is awaited, and while a `shutdown` is under way,
+    which holds them, it closes the REPL alone; idempotent; a jail's last processes may still be exiting,
+    state D, when it returns). Step 5 R2g (user ruling Q7): nothing starts at wiring; a unit's shell and REPL start
     at its first turn (`Unit._start_processes`), an opener at its first read. A start is bounded
     (`shell_start_timeout_s`, 120 s) and one after `shutdown` raises (`closed`), each the turn's recorded
     end. **A shell that failed to start stays failed for that unit** (an agent's crash is not salvaged,
@@ -2072,3 +2076,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-03 — Row S4 review fixes (logs/dev/reviews/SS4_subtree_stop.md): the stop arm shielded in a task of its own; a close the stop cut closed again (`Chain._closing`) and every commit of the turn minted once (`Chain._committed`); each link closed in its own try; `_close_session` releases only a close that ran to its end.
 - 2026-12-03 — Row S4, main's rulings after review: a link whose coding program never started closes `start_failed` at a stop, its credit given back (`_close_current`); the "opened while the stop cancels" residual removed, the property pinned instead by a quick test that a link's open never yields between its `pipeline.link.open` line and its group's registration.
 - 2026-12-03 — Row S3 (subtree stop, the stopped units' processes): `UnitProcesses.close(instance)` closes one unit's REPL, driver, shell, opener and `/tmp` and refuses its shell's restart; `adopt(instance, seat, tmp)` keyed by instance; `Spawner.seat_closer` wired to it by `wire_seats`; slow `tests/test_subtree_stop_processes.py` (from the OS and the ledger: no process of a stopped starting seat or spawned child left, the peer's live, the stopped units' store keys revoked by a throwaway store).
+- 2026-12-03 — Row S3 review fixes (logs/dev/reviews/SS3_subtree_stop.md): `UnitProcesses.close` takes its driver, opener and `/tmp` off the run's lists before any await and closes only the REPL while a `shutdown` is under way (C1, each process closed once), and closes the driver first (S1); `_end_stopped` runs the seat's close as its own task waited for up to `child_close_timeout_s` (C2: ✗ "still closing", `spawn.close_timeout`); tests: overlap in both orders, the bounded close, a session-leg cell (the stopped seat's kept session closed, the peer's open), the lists after a close (C3).

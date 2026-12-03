@@ -447,26 +447,35 @@ class UnitProcesses:
 
     async def close(self, instance: str) -> None:
         """Unit ``instance``'s processes alone, as :meth:`shutdown` closes the run's (row S3: a parent's
-        stop of a starting seat, whose processes the run holds): its REPL and the REPLs of its pool,
-        then its driver (its runtime sessions), its shell (closed by its host task; one still starting
-        is cut), its opener, its ``/tmp``; its shell refuses to start again. Every step runs whatever the
-        one before did; the first error (a cancel before any other) is raised at the end. The others'
-        processes are untouched; the run's :meth:`shutdown` later finds nothing of it left to close (the
-        lists are rebound, never changed in place, so a shutdown under way keeps its own)."""
+        stop of a starting seat, whose processes the run holds): its driver first (its runtime sessions,
+        the agent itself, so nothing of it calls a tool while the rest closes), then its REPL and the
+        REPLs of its pool, its shell (closed by its host task; one still starting is cut), its opener,
+        its ``/tmp``; its shell refuses to start again. Every step runs whatever the one before did; the
+        first error (a cancel before any other) is raised at the end. Each of its processes is closed
+        once: its driver, opener and ``/tmp`` leave the run's lists before anything is awaited, so a
+        :meth:`shutdown` starting later finds none of them; when a shutdown is already under way it holds
+        them (and the started shells), so this closes the REPL alone, which the run closes with its
+        sandboxes. The others' processes are untouched; idempotent."""
         import shutil
 
         self._closed.add(instance)
         owned = self._owned.pop(instance, {})
         host = self._hosts.pop(instance, None)
+        repl = owned.get("repl")
+        if self.closed:  # a shutdown under way: every list it iterates is its own
+            owned = {"repl": repl} if repl is not None else {}
+            host = None
+        driver, opener, tmp = owned.get("driver"), owned.get("opener"), owned.get("tmp")
+        # Out of the run's lists at once, with nothing awaited, so no later shutdown closes them again.
+        self.drivers = [d for d in self.drivers if d is not driver]
+        self.openers = [o for o in self.openers if o is not opener]
+        self.tmps = [t for t in self.tmps if t != tmp]
         errors: list[BaseException] = []
-        for what in ("repl", "driver"):
-            held = owned.get(what)
+        for held, step in ((driver, "close"), (repl, "shutdown")):
             if held is None:
                 continue
-            if what == "driver":
-                self.drivers = [d for d in self.drivers if d is not held]
             try:
-                await (held.shutdown() if what == "repl" else held.close())
+                await getattr(held, step)()
             except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 — raised after the rest
                 errors.append(exc)
         try:
@@ -483,17 +492,14 @@ class UnitProcesses:
                 except Exception as exc:  # noqa: BLE001 — raised after the rest
                     errors.append(exc)
         finally:
-            opener, tmp = owned.get("opener"), owned.get("tmp")
             try:
                 if opener is not None:  # synchronous: a cancel cannot cut it short
-                    self.openers = [o for o in self.openers if o is not opener]
                     try:
                         opener.close()
                     except Exception as exc:  # noqa: BLE001 — raised after the rest
                         errors.append(exc)
             finally:
                 if tmp is not None:
-                    self.tmps = [t for t in self.tmps if t != tmp]
                     shutil.rmtree(tmp, ignore_errors=True)
         if errors:
             raise next((e for e in errors if isinstance(e, asyncio.CancelledError)), errors[0])

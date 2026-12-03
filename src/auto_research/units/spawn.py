@@ -1517,9 +1517,21 @@ class Spawner:
                 if self.seat_closer is None:
                     fail("processes closed", name, "they close with the run's")
                 else:
-                    try:
-                        await asyncio.wait_for(self.seat_closer(name), timeout=wait)
-                    except Exception as exc:  # noqa: BLE001 — on the checklist; the stop goes on
+                    # Its own task, waited for up to the bound: a close runs each of its steps whatever
+                    # the one before did, a cancel included, so only a wait bounds it. Past the bound it
+                    # goes on as one of the run's background tasks and the checklist says so.
+                    closing = asyncio.ensure_future(self.seat_closer(name))
+                    closing.add_done_callback(lambda t: t.cancelled() or t.exception())
+                    done, _pending = await asyncio.wait({closing}, timeout=wait)
+                    if not done:
+                        fail("processes closed", name, f"still closing after {wait:.0f} s")
+                        await self._record("spawn.close_timeout", level=2, actor=name,
+                                           summary=f"{name}'s processes did not close within {wait:.0f} s",
+                                           data={"instance": name, "what": "processes"})
+                        if control is not None:
+                            control.register_background(closing)
+                    elif closing.cancelled() or closing.exception() is not None:
+                        exc = closing.exception() if not closing.cancelled() else asyncio.CancelledError()
                         fail("processes closed", name, f"{type(exc).__name__}: {exc}"[:200])
             elif name in self._close_failed:
                 fail("processes closed", name, "spawn.close_error recorded")
