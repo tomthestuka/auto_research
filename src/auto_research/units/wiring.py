@@ -349,7 +349,7 @@ class UnitProcesses:
     :func:`wire_unit` adds each unit's (:meth:`add_shell`, :meth:`adopt`); nothing starts then (step
     5 R2g, user ruling Q7: one lazy start for every unit): a shell starts at its unit's first turn
     (:meth:`start`), an opener at its first read. The run's teardowns close what started
-    (:meth:`shutdown`).
+    (:meth:`shutdown`); a parent's stop closes one unit's, its REPL included (:meth:`close`, row S3).
 
     ``list_kinds``/``describe``/``schema``: the tools the shells declare (each runs the same server),
     as the launch probe listed them (:func:`shell_listing`), for ``ToolkitRegistry.load_mcp``."""
@@ -366,21 +366,37 @@ class UnitProcesses:
         self.closed = False
         #: Each started shell's host task, its start and its stop, in start order.
         self._hosts: dict[str, tuple[asyncio.Task, asyncio.Future, asyncio.Event]] = {}
+        #: What each unit holds, by instance (:meth:`adopt`): its REPL, driver, opener and ``/tmp``,
+        #: what :meth:`close` closes for that unit alone.
+        self._owned: dict[str, dict[str, Any]] = {}
+        #: The units :meth:`close` closed: a start of their shell raises.
+        self._closed: set[str] = set()
 
     def shell(self, instance: str) -> Any | None:
         return self.shells.get(instance)
 
-    def adopt(self, seats: Sequence[Any], tmps: Sequence[Path] = ()) -> None:
-        """Close the drivers and openers ``seats`` hold, and ``tmps`` (executing units' ``/tmp``s),
-        with the rest."""
-        for seat in seats:
-            opener = getattr(seat, "opener", None)
-            if opener is not None and opener not in self.openers:
+    def adopt(self, instance: str, seat: Any, tmp: Path | None = None) -> None:
+        """Close the driver and opener ``seat`` (unit ``instance``) holds, and ``tmp`` (an executing
+        unit's ``/tmp``), with the rest; its REPL (``seat.sandbox``, which the run closes with its
+        sandboxes) is held for :meth:`close` alone."""
+        owned = self._owned.setdefault(instance, {})
+        opener = getattr(seat, "opener", None)
+        if opener is not None:
+            owned["opener"] = opener
+            if opener not in self.openers:
                 self.openers.append(opener)
-            driver = getattr(seat, "__dict__", {}).get("_driver")
-            if driver is not None and driver not in self.drivers:
+        driver = getattr(seat, "__dict__", {}).get("_driver")
+        if driver is not None:
+            owned["driver"] = driver
+            if driver not in self.drivers:
                 self.drivers.append(driver)
-        self.tmps += [tmp for tmp in dict.fromkeys(tmps) if tmp not in self.tmps]
+        repl = getattr(seat, "sandbox", None)
+        if repl is not None:
+            owned["repl"] = repl
+        if tmp is not None:
+            owned["tmp"] = tmp
+            if tmp not in self.tmps:
+                self.tmps.append(tmp)
 
     def add_shell(self, instance: str, client: Any, tmp: Path, listing: ShellListing) -> Any:
         """Hold ``client`` (``sandbox.mcp_client.MCPToolClient``, unstarted), the shell of executing
@@ -403,8 +419,9 @@ class UnitProcesses:
             return
         host = self._hosts.get(instance)
         if host is None:
-            if self.closed:
-                raise RuntimeError(f"{instance}'s processes were closed with the run; its shell does not start again")
+            if self.closed or instance in self._closed:
+                when = "with the run" if self.closed else "at its stop"
+                raise RuntimeError(f"{instance}'s processes were closed {when}; its shell does not start again")
             ready: asyncio.Future = asyncio.get_running_loop().create_future()
             ready.add_done_callback(lambda f: f.cancelled() or f.exception())
             stop = asyncio.Event()
@@ -427,6 +444,59 @@ class UnitProcesses:
 
     def schema(self, kind: str) -> dict:
         return self._first().schema(kind)
+
+    async def close(self, instance: str) -> None:
+        """Unit ``instance``'s processes alone, as :meth:`shutdown` closes the run's (row S3: a parent's
+        stop of a starting seat, whose processes the run holds): its REPL and the REPLs of its pool,
+        then its driver (its runtime sessions), its shell (closed by its host task; one still starting
+        is cut), its opener, its ``/tmp``; its shell refuses to start again. Every step runs whatever the
+        one before did; the first error (a cancel before any other) is raised at the end. The others'
+        processes are untouched; the run's :meth:`shutdown` later finds nothing of it left to close (the
+        lists are rebound, never changed in place, so a shutdown under way keeps its own)."""
+        import shutil
+
+        self._closed.add(instance)
+        owned = self._owned.pop(instance, {})
+        host = self._hosts.pop(instance, None)
+        errors: list[BaseException] = []
+        for what in ("repl", "driver"):
+            held = owned.get(what)
+            if held is None:
+                continue
+            if what == "driver":
+                self.drivers = [d for d in self.drivers if d is not held]
+            try:
+                await (held.shutdown() if what == "repl" else held.close())
+            except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 — raised after the rest
+                errors.append(exc)
+        try:
+            if host is not None:
+                task, ready, stop = host
+                stop.set()
+                if not ready.done():  # a start still under way (a hung server): cut, closed in its task
+                    task.cancel()
+                try:
+                    await asyncio.shield(task)
+                except asyncio.CancelledError as exc:
+                    if not task.cancelled():  # an outer cancel, not the hung start this close cut
+                        errors.append(exc)
+                except Exception as exc:  # noqa: BLE001 — raised after the rest
+                    errors.append(exc)
+        finally:
+            opener, tmp = owned.get("opener"), owned.get("tmp")
+            try:
+                if opener is not None:  # synchronous: a cancel cannot cut it short
+                    self.openers = [o for o in self.openers if o is not opener]
+                    try:
+                        opener.close()
+                    except Exception as exc:  # noqa: BLE001 — raised after the rest
+                        errors.append(exc)
+            finally:
+                if tmp is not None:
+                    self.tmps = [t for t in self.tmps if t != tmp]
+                    shutil.rmtree(tmp, ignore_errors=True)
+        if errors:
+            raise next((e for e in errors if isinstance(e, asyncio.CancelledError)), errors[0])
 
     async def shutdown(self) -> None:
         """Every seat's driver (its runtime sessions, the agents themselves), then every started
@@ -860,7 +930,8 @@ async def wire_unit(unit: Any, instance: str, run: RunContext) -> None:
     5. its opener over its reach (:func:`unit_opener`; its ``/tmp`` when it executes);
     6. without ``execution``, with a read-only set: its read-only tools (:func:`readonly_tools_for`,
        its catalog logins with ``catalog``), minting into the run's store under its source;
-    7. its driver, opener and ``/tmp`` closed with ``run.processes`` (:meth:`UnitProcesses.adopt`);
+    7. its driver, opener and ``/tmp`` closed with ``run.processes`` (:meth:`UnitProcesses.adopt`;
+       one unit's alone, its REPL included, by :meth:`UnitProcesses.close`);
     8. on the quick channel (:func:`join_channel`) when the run has one;
     9. with ``grant.author_tools``: its coding pipeline (``units.pipeline.Pipeline``, kind B, row K4),
        whose tools, ``coder`` address and exit rule its turns hold, drawing on its target toolkit's
@@ -917,6 +988,6 @@ async def wire_unit(unit: Any, instance: str, run: RunContext) -> None:
             unit.tools.receipts = unit.receipts
             unit.tools.receipt_source = unit.source
     _give_opener(unit, opener)
-    run.processes.adopt([unit], tmps=(tmp,) if tmp is not None else ())
+    run.processes.adopt(instance, unit, tmp)
     if run.router is not None:
         join_channel(unit, run.router, run.run_control)

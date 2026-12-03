@@ -466,7 +466,8 @@ further (`units.seats`).
   `child_close_timeout_s`): its in-flight tool call aborted (`RunControl.abort`), its tasks awaited, a
   resume started meanwhile cancelled with them (`spawn.close_timeout` on a timeout), its processes closed
   (a spawned child's in its life task, ✗ on a `spawn.close_error` or a task still running; a starting
-  seat's by `Spawner.seat_closer`, which row S3 wires: until then "they close with the run's"), its store
+  seat's by `Spawner.seat_closer`, the run's `UnitProcesses.close` (row S3; ✗ "they close with the run's"
+  for a registry built without one, ✗ on its error or past the bound), its store
   keys revoked (`RunKeys.revoke`), its inbox cleared (reason "stopped by <parent>"), `unit.end` "stopped by
   <parent>" (`RunMonitor.close_instance`; the checklist names the units it ended). (4) The overseer told
   (`Overseer.notice(kind="stop", stopped=[…])`); `stop.end {parent, instance, call, steps}`, the checklist
@@ -482,7 +483,7 @@ further (`units.seats`).
   on a child still being wired too): a text from or to a stopped unit is refused naming who stopped it,
   `list_peers` reads it stopped, nothing resumes it, and a sender waiting on a resume the stop cancelled
   is told once.
-- Rows S3–S5 plug in: per-unit processes (`seat_closer`), the coding pipeline (`unit.stopped_by`
+- Rows S3–S5 plug in: per-unit processes (`seat_closer`, built row S3), the coding pipeline (`unit.stopped_by`
   read by `Chain.close`, built row S4: "A holder its parent stopped" under the coding pipeline), the resume (`units.run.stopped_instances(rows)`; a receiver outside the subtree
   whose cancelled answer turn left no `unit.turn.end` must not read as stopped mid-turn).
 
@@ -505,7 +506,7 @@ a child (the name its parent gave it), then opens the instance on the ledger its
                                                   process starts at the unit's first turn (R2g)
                                                5 unit_opener over its reach
                                                6 no execution, a read-only set → readonly_tools_for
-                                               7 processes.adopt (driver, opener, /tmp)
+                                               7 processes.adopt(instance): REPL, driver, opener, /tmp
                                                8 join_channel (router)
 ```
 
@@ -1804,7 +1805,8 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   `DEFAULT_RESTART_FAILURES` (3), `DEFAULT_RESTART_WINDOW` (5), `Run.restart_refusal(turns)`.
   Row S1 (a parent's stop): `Spawner.stop(parent, child, *, call, confirm=False) -> ToolOutcome`,
   `SpawnRight.stop(child, *, call, confirm=False)`, `Spawner.stopped` (`{instance: StopMark(by, child, call,
-  at)}`), `Spawner.stopped_by(instance) -> str | None`, `Spawner.seat_closer` (`async (instance)`, row S3),
+  at)}`), `Spawner.stopped_by(instance) -> str | None`, `Spawner.seat_closer` (`async (instance)`: the run's
+  `UnitProcesses.close`, set by `graph.runtime.wire_seats`, row S3),
   `Child.stopped_by`, `Child.since`; lines `STOP_REFUSED` (`stop.refused`), `STOP_WARNED` (`stop.warned`),
   `STOP_END` (`stop.end`), `JOB_STOPPED` (`job.stopped`); in `units.run`: `UNIT_STOP` (`unit.stop`),
   `STOP_KEY` (`stop`), `stopped_instances(rows) -> {instance: {by, child, call, key, open, sequence}}`,
@@ -1902,11 +1904,17 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
     outside a turn), `async start(instance)` (once, every caller awaiting the one start; the server runs
     in a host task of its own, which closes it, since an MCP client's anyio scope is left by the task
     that entered it; a failed start raises again for every caller), `started(instance)`, every unit's
-    driver and opener (`adopt(seats, tmps=())`), `shell(instance)`, `list_kinds`/`describe`/`schema`
+    driver and opener (`adopt(instance, seat, tmp=None)`: its driver, opener and `/tmp` closed with the
+    run's, its REPL `seat.sandbox` held for `close` alone, since the run closes its REPLs with its
+    sandboxes), `shell(instance)`, `list_kinds`/`describe`/`schema`
     (the first shell's listing, for `ToolkitRegistry.load_mcp`), `async shutdown()` (drivers, started
     shells newest first, openers, `/tmp`s, each step whatever the one before did; the first error
     raised at the end, a cancel first; a start still under way, a hung server, is cancelled and closed in
-    its host task). Step 5 R2g (user ruling Q7): nothing starts at wiring; a unit's shell and REPL start
+    its host task), `async close(instance)` (row S3: one unit's alone, as a parent's stop of a starting
+    seat needs, `Spawner.seat_closer`: its REPL and its pool, its driver, its shell, its opener, its
+    `/tmp`, each step whatever the one before did, errors as `shutdown`'s; its shell refuses to start
+    again, "closed at its stop"; the lists are rebound, never changed in place, so a `shutdown` under way
+    keeps its own; idempotent; a jail's last processes may still be exiting, state D, when it returns). Step 5 R2g (user ruling Q7): nothing starts at wiring; a unit's shell and REPL start
     at its first turn (`Unit._start_processes`), an opener at its first read. A start is bounded
     (`shell_start_timeout_s`, 120 s) and one after `shutdown` raises (`closed`), each the turn's recorded
     end. **A shell that failed to start stays failed for that unit** (an agent's crash is not salvaged,
@@ -2063,3 +2071,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-03 — Row S4 (a stopped holder's coding pipeline as one node; plan §2.5, main's rulings after S1): `Spawner.stop` writes a `unit.stop` per coding group whose link is open (`_open_links`), before its holder's; `Chain.close`'s stop arm (`_close_stopped`) closes each open link reconciled by the authoring branch (committed with its receipt minted once, or `stopped`, its work saved as a patch, its credit spent), writes each group's `unit.end` "stopped by <parent>" before its holder's, strands the briefs never opened and records `pipeline.chain.stopped`. Test `tests/test_subtree_stop_pipeline.py` (slow).
 - 2026-12-03 — Row S4 review fixes (logs/dev/reviews/SS4_subtree_stop.md): the stop arm shielded in a task of its own; a close the stop cut closed again (`Chain._closing`) and every commit of the turn minted once (`Chain._committed`); each link closed in its own try; `_close_session` releases only a close that ran to its end.
 - 2026-12-03 — Row S4, main's rulings after review: a link whose coding program never started closes `start_failed` at a stop, its credit given back (`_close_current`); the "opened while the stop cancels" residual removed, the property pinned instead by a quick test that a link's open never yields between its `pipeline.link.open` line and its group's registration.
+- 2026-12-03 — Row S3 (subtree stop, the stopped units' processes): `UnitProcesses.close(instance)` closes one unit's REPL, driver, shell, opener and `/tmp` and refuses its shell's restart; `adopt(instance, seat, tmp)` keyed by instance; `Spawner.seat_closer` wired to it by `wire_seats`; slow `tests/test_subtree_stop_processes.py` (from the OS and the ledger: no process of a stopped starting seat or spawned child left, the peer's live, the stopped units' store keys revoked by a throwaway store).

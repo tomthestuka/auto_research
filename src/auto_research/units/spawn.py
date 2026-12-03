@@ -672,8 +672,9 @@ class Spawner:
         #: The spawn each parent has waiting for the overseer's review, by the name it gives the child.
         self._reviewing: dict[str, str] = {}
         #: How a starting seat's own processes close at a stop (its shell, REPL, driver, opener and
-        #: ``/tmp`` belong to the run's ``UnitProcesses``; row S3 wires it): ``async (instance) -> None``.
-        #: ``None``: they close with the run's.
+        #: ``/tmp`` belong to the run's ``UnitProcesses``): ``async (instance) -> None``, the run's
+        #: ``UnitProcesses.close`` (``graph.runtime.wire_seats``, row S3). ``None`` (a registry built
+        #: outside the run path): they close with the run's, a ✗ on the stop's checklist.
         self.seat_closer: Any = None
         #: The children whose processes did not close cleanly (``spawn.close_error``), read by a stop's checklist.
         self._close_failed: set[str] = set()
@@ -736,7 +737,8 @@ class Spawner:
     async def _seat_life(self, child: Child) -> None:
         """A starting seat's life task: (on a resume, once :meth:`resume_children` lets it go, its current
         brief's turn re-issued when it had not reported) each brief it is handed, as a child's. Its
-        processes are the run's, closed by the run's teardown."""
+        processes are the run's (started in its turns, its shell in a host task of its own), closed by
+        the run's teardown, or by its parent's stop through :attr:`seat_closer` once this task ended."""
         try:
             if child.go is not None:
                 await child.go.wait()
