@@ -1633,6 +1633,9 @@ class Run:
 
         if _check(role) == "reviewer":
             raise ValueError("the reviewer is the root: no parent stops it")
+        if not 1 <= after <= len(script):
+            raise ScriptError(f"after={after}: the stop comes once the model was sent 1..{len(script)} calls "
+                              "(the script's last item, HOLD, is the call it stalls in)")
         name, parent = self._name(role, seat), PARENT_OF[role]
         child = self.spawner.children[name]
         model = self._model(role, seat)
@@ -1672,14 +1675,28 @@ class Run:
                     await asyncio.sleep(0)  # the stopped turn's last steps run
             finally:
                 self.control.set_live(parent, False)
+        if child.task is not None and not child.task.done():
+            # Production's stop awaits the child's task (bounded, then recorded as a failed step): a turn
+            # still running once it answered was not ended, whatever its lines say.
+            raise AssertionError(f"{name}'s turn is still running after {parent}'s stop answered: {answer}")
         self._check_spent(role, model)
         events = self._ledger_events()[line_mark:]
         results = _tool_results(events, name)
-        # Filed: an accepted turn_end in this turn, and a report the registry received from it.
         returned = child.last_report if child.last_report is not filed_before else None
-        report = returned if returned is not None and _accepted_terminal(results) else None
-        if report is not None:
-            self._report_files[(role, seat)] = (self._written_record(name, before, report), type(report))
+        # Filed: an accepted turn_end in this turn (the ledger's own record), and the report production
+        # then holds: the one the registry received, else the newest record the unit wrote this turn, read
+        # as its report class (the registry receives nothing from a stopped unit, so it alone proves nothing).
+        report = None
+        if _accepted_terminal(results):
+            kinds = getattr(self._seat(role, seat), "report_models", ())
+            written = [(p, kind) for p in self._changed_records(name, before) for kind in kinds[:1]
+                       if _stored(p, kind) is not None]
+            if returned is not None:
+                report = returned
+                self._report_files[(role, seat)] = (self._written_record(name, before, report), type(report))
+            elif written:
+                report = _stored(*written[0])
+                self._report_files[(role, seat)] = written[0]
         error = child.last_failure if child.last_failure is not failed_before else None
         stopped = [e["actor"] for e in events if e["event"] == UNIT_STOP
                    and e["data"].get("call") == call_segment(calls[-1])]

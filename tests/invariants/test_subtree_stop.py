@@ -4,7 +4,7 @@ user rulings 2026-12-02/03; main's ruling Q1, 2026-12-03).
 Each cell stops a child seat mid-turn through production's stop (``drivers.Run.stop``: its parent's
 ``rebrief``, then ``units.spawn.Spawner.stop``, the ``stop`` tool's entry, first warned, then confirmed) on
 both legs, per seat kind that has a parent (the librarian and the coordinator under the reviewer, a working
-analyst under the coordinator; the session leg skips the coordinator, as for every coordinator clause):
+analyst under the coordinator; the coordinator runs on both legs, as no seat holds the coding pipeline here):
 
 1. a stopped unit files nothing and nothing is composed for it (§9.3.1: a unit's turn also ends when its
    parent stops it, recorded, nothing filed);
@@ -59,7 +59,7 @@ def test_a_stopped_unit_files_nothing_and_nothing_is_composed_for_it(role, tmp_p
     assert unit in stopped.stopped and stopped.stopped[-1] == unit
     assert not turn.filed and turn.report is None
     assert not turn.outcome.filed
-    assert not [e for e in turn.events if e["event"] == "turn.accepted" and e.get("actor") == unit]
+    assert not [e for e in turn.events if e["event"].endswith(".turn.accepted") and e.get("actor") == unit]
     assert not [e for e in turn.events if e["event"] == "spawn.report" and e["data"].get("instance") == unit]
     assert not [t for t in inbox if t.sender == unit], "something of the stopped unit reached its parent"
     assert len(_lines(run, "unit.stop", unit)) == 1
