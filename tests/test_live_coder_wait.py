@@ -700,9 +700,11 @@ def _lead_run(cell: str, on_parked, monkeypatch):
         observed["leaked_coder_pids"] = sorted(_own_coder_pids())
         ledger = _read_ledger(cell)
         observed["pacing"] = _lead_pacing(ledger)
-        # When the coordinator's turn ended after the action, as the ledger records it (the cancel's
-        # landing, not the run's whole teardown after it).
-        ends = [_parse(e["created_at"]) for e in ledger if e["event"] == "unit.turn.end"
+        # When the coordinator ended after the action, as the ledger records it. A cancelled turn
+        # writes no `unit.turn.end` (it is unfinished, so a resume continues it: `Unit` docs), so
+        # the landing is the coordinator's `unit.end` for the stop, or a turn end when the action
+        # let the turn finish.
+        ends = [_parse(e["created_at"]) for e in ledger if e["event"] in ("unit.turn.end", "unit.end")
                 and e.get("actor") == live_team.COORDINATOR and observed.get("fired_at")
                 and _parse(e["created_at"]) >= _parse(observed["fired_at"])]
         observed["cancelled_at"] = min(ends) if ends else None
@@ -822,7 +824,7 @@ def test_lead_stop_while_parked_in_the_wait_cancels_cleanly(monkeypatch):
         pytest.skip("the lead was never parked in wait_for_reply while its coder worked")
     assert obs.get("interrupted"), "the stop landed but cancelled nothing"
     assert obs["outcome"] == "cancelled", obs["outcome"]
-    assert obs["cancelled_at"] is not None, "the ledger records no end of the coordinator's turn after the stop"
+    assert obs["cancelled_at"] is not None, "the ledger records no end of the coordinator after the stop"
     latency = _seconds_after(_parse(obs["cancelled_at"]), _parse(obs["fired_at"]))
     assert latency < 30, f"the coordinator's turn took {latency:.1f}s to end from inside wait_for_reply"
     assert obs["head_after"] == base, "a non-committed attempt left HEAD off its base ref"

@@ -200,15 +200,20 @@ def _coordinator_turn(cell: str, monkeypatch, *, probe=None, fake: bool) -> dict
         if probe is not None:
             assert lead.model.config.model == probe.model, f"the coordinator runs {lead.model.config.model}"
         return await live_team.child_turn(team, "reviewer", live_team.COORDINATOR,
-                                          _brief(run.run_id, await product_record("ixpe", "01002901", "raw")))
+                                          _brief(run.run_id, await product_record("ixpe", "01002901", "raw")),
+                                          timeout=turn_s)
 
+    # A real authoring cycle (planning, coder, CI, co-lead) ran 46 min in the chain-planning cell
+    # (2026-12-02) and timed out at 30 here; the faked coder's turns end in minutes.
+    turn_s = 1800 if fake else 5400
     record = Record(cell=cell, fake_coder=fake)
     report, raised = None, None
     try:
         edits = {"model": f"analyst/{member}"} if member else {}
         coordinator = live_team.configured_seat(run, live_team.COORDINATOR, edits=edits) if edits else None
         report = live_team.drive(run, monitor, live_team.coordinator_team(run, name="lead_providers",
-                                                                          coordinator=coordinator), step)
+                                                                          coordinator=coordinator), step,
+                                 timeout=turn_s + 600)
     except Exception as exc:  # noqa: BLE001 — recorded, then asserted by the cell
         raised = exc
     rows = live_team.rows_of(run.ledger)
