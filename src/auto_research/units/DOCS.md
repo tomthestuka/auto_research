@@ -420,6 +420,52 @@ further (`units.seats`).
   (`graph.runtime.run_research`, beside `launch_mismatch`). An `ask` the run stopped during is answered from the ledger
   (`guard.channel._interrupted_ask`): the job its call sent, or none.
 
+### A parent's stop of its subtree (`units/spawn.py`, row S1; plan `tmp_plan_subtree_stop.md`; user rulings 2026-12-02/03)
+- **`Spawner.stop(parent, child, *, call, confirm=False) -> ToolOutcome`** (the `stop` tool's entry, row S2;
+  `SpawnRight.stop`). Refused (answered as an error, `stop.refused {parent, instance, call, rule, error}`):
+  the run ending (`stopping`), a caller already stopped or a unit that is not its direct child (`child`), a
+  child already stopped (`stopped`, by whom and how long ago). Never refused by restart intensity, never
+  reviewed by the overseer.
+- **The subtree** is `Run.subtree(child)`: the child and every instance under it by the table's parent
+  pointers (coding groups included), the generations under it deepest first (a starting seat under another
+  counts one below it), the run's order (`teardown_order`) within one.
+- **Confirm.** Open work (`_open_work`): a unit on a brief ("working on your brief brief/1 for 14 min, last
+  step 9 min ago": `Child.since`, `RunMonitor.last_event_at`, display only), a job's answer, a turn a
+  message resumed (`RunControl.resumes_of`), a job it asked of a unit outside the subtree, its spawn
+  waiting for the overseer (`Spawner._reviewing`), an open coding session. With open work, a stop stops
+  only on `confirm` after a warning for that child in the caller's current turn (`Spawner._warned`, emptied
+  at each turn start by `turn_started`); else nothing is stopped, `stop.warned {parent, instance, call,
+  open}` is recorded and the work listed, ending "To stop it, call stop(child=…, confirm=true)." An idle
+  subtree stops at once.
+- **The stop, no model called.** (1) The mark, nothing awaited: every instance of the subtree in
+  `Spawner.stopped` (`StopMark(by, child, call, at)`; `Child.stopped_by`, status `stopped`; `unit.stopped_by`
+  on the unit), the open jobs touching it set `stopped`, `unit.stop {instance, by, child, call, key, open}`
+  per unit leaf to root (`units.run.UNIT_STOP`), one failed `ChildTurn` in the caller's window (the named
+  child's current key, or `stop`; `child_turns(rows)` replays it from the named child's `unit.stop`), and
+  every task running the subtree's work cancelled (`_tasks_of`: life tasks, answer turns of jobs asked of
+  it or by it, message resumes; never the task running the stop). From the mark on nothing of the subtree
+  is spawned, briefed, granted, asked or delivered: `spawn`, `rebrief`, `regrant` and `ask` by or to a
+  stopped unit are refused (rule `stopped`; a spawn's check repeats right before the table records it),
+  `_turn`/`_deliver` deliver nothing of it, `_job_life` answers nothing of a closed job. (2) Per unit leaf to
+  root (`_end_stopped`, each wait bounded by `child_close_timeout_s`): its in-flight tool call aborted
+  (`RunControl.abort`), its tasks awaited (`spawn.close_timeout` on a timeout), its processes closed (a
+  spawned child's in its life task; a starting seat's by `Spawner.seat_closer`, which row S3 wires: until
+  then "they close with the run's"), its store keys revoked (`RunKeys.revoke`), its inbox cleared (reason
+  "stopped by <parent>"), its kept turn dropped, `unit.end` "stopped by <parent>"
+  (`RunMonitor.close_instance`). (3) A job asked of the subtree by a unit outside answered failed once
+  (`job.answer` with `stopped`; "<unit> was stopped by <parent> before it answered job <id>; you may ask
+  another peer[, spawn a subagent on this], or go on with what you have."); a job the subtree asked closed
+  (`job.stopped {job, by}`, its answer turn cancelled, its receiver live); the overseer told
+  (`Overseer.notice(kind="stop", stopped=[…])`); `stop.end {parent, instance, call, steps}`, the checklist
+  `[[what, done, detail], …]`, which the caller reads with what stays citable, the brief the stop answers
+  and its restart window.
+- **A spawn waiting for the overseer** when its caller is stopped: the review runs on and its verdict is
+  recorded (`Overseer._run` registers its `_settle` task in the background instead of cancelling the turn),
+  the hand-out is never performed.
+- Rows S2–S5 plug in: the tool and channel (`stop` declared beside `rebrief`, `message` to a stopped unit
+  refused, waiting senders told), per-unit processes (`seat_closer`), the coding pipeline (`unit.stopped_by`
+  read by `Chain.close`), the resume (`units.run.stopped_instances(rows)`).
+
 ### Unit wiring (`units/wiring.py`, step 5 W1; ruling 2026-11-22)
 An MTA unit is any agent harness inside the membrane, usable under any orchestrator (ruling
 2026-11-22), so one instance is set up by one function of this package, from its definition (its
@@ -1245,10 +1291,11 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   unit's from its turns), the brief or task it works on (a child's `spawn.task` brief, a starting unit's
   latest turn's task receipt, read from the ledger, each cut at `VIEW_TEXT_CHARS`), then the open jobs
   with their briefs; ⟦ ⟧ printed as brackets; the spawn's own brief is shown whole; the new unit's name;
-  the re-briefs since its last review, `rebrief_notices(rows)`: each `overseer.notice {from, to, key,
-  task_receipt}` after the last `overseer.request`, written by `Overseer.notice` at a `rebrief`, which
-  runs no turn and asks no verdict, user ruling 7; a child's brief in the view is its latest
-  `spawn.task`). Its conversation
+  the re-briefs and stops since its last review, `rebrief_notices(rows)`: each `overseer.notice {from, to,
+  key, task_receipt}` (a `rebrief`) or `{from, to, kind: "stop", stopped}` (a parent's stop of its subtree,
+  row S1) after the last `overseer.request`, written by `Overseer.notice`, which runs no turn and asks no
+  verdict, user ruling 7; a child's brief in the view is its latest `spawn.task`, a stopped child's state
+  "stopped by <parent>"). Its conversation
   carries across reviews through the seat's history seed (our compaction bounds it). The turn runs in a
   task of its own, in the run's context captured at wiring (its cost meter), cancelled with its caller.
   One review at a time, the whole of it (`Overseer._lock`: the view, the request line, the turn and the
@@ -1451,7 +1498,8 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
 - `units.overseer`: `OverseerAgent` (`Unit`; `role`/`definition_name` `"overseer"`, `report_models
   (OverseerVerdict,)`; keyed `review(task: str, *, key=None) -> OverseerVerdict`, raising when unfiled);
   `Overseer(unit, spawner)` (`review(caller, call, *, definition, brief, grant, name=None) -> Review`,
-  `notice(caller, child, *, key, task_receipt)`, `restore(rows)`, `resume()`); `rebrief_notices(rows)`; `Review(approved, reasons="", failure=None)` with `answer() ->
+  `notice(caller, child, *, key=None, task_receipt=None, kind=REBRIEF_KIND, stopped=())`, `restore(rows)`,
+  `resume()`); `REBRIEF_KIND`, `STOP_KIND` (`"rebrief"`, `"stop"`); `rebrief_notices(rows)`; `Review(approved, reasons="", failure=None)` with `answer() ->
   ToolOutcome`; `team_view(spawner, rows) -> str`; `review_task(*, caller, definition, brief, grant,
   view, name=None, notices=()) -> str`; `NOTICE` (`"overseer.notice"`); `OverseerDraft`; jobs `overseer_written(turn, verdict)`, `overseer_rules(turn, verdict)`;
   `OVERSEER` (`"overseer"`), `REQUEST` (`"overseer.request"`), `REVIEW` (`"overseer.review"`), `ACTION`
@@ -1692,6 +1740,14 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   `restart_intensity(config) -> (failures, window)`, `check_restart_intensity()`, `SAME_WORK_ACTIONS`,
   `fresh_turn(action)`, `Spawner.turn_started(instance, action)`,
   `DEFAULT_RESTART_FAILURES` (3), `DEFAULT_RESTART_WINDOW` (5), `Run.restart_refusal(turns)`.
+  Row S1 (a parent's stop): `Spawner.stop(parent, child, *, call, confirm=False) -> ToolOutcome`,
+  `SpawnRight.stop(child, *, call, confirm=False)`, `Spawner.stopped` (`{instance: StopMark(by, child, call,
+  at)}`), `Spawner.stopped_by(instance) -> str | None`, `Spawner.seat_closer` (`async (instance)`, row S3),
+  `Child.stopped_by`, `Child.since`; lines `STOP_REFUSED` (`stop.refused`), `STOP_WARNED` (`stop.warned`),
+  `STOP_END` (`stop.end`), `JOB_STOPPED` (`job.stopped`); in `units.run`: `UNIT_STOP` (`unit.stop`),
+  `STOP_KEY` (`stop`), `stopped_instances(rows) -> {instance: {by, child, call, key, open, sequence}}`,
+  `Run.subtree(name) -> [instance]` (leaf to root); `run_control.RunControl.resumes_of(seat)` and
+  `register_background(task, *, seat=None)`.
   Row 6a M: `choosable_members() -> [(<role>/<member>, RoleModelConfig)]` (every member of the unit-facing
   roles: those `config/units/` runs on, less `RUN_ONLY_DEFINITIONS`', in `models.yaml`'s order);
   `ModelChoice(name, member, input_usd, output_usd, images)` with `line()` (the spawn tool's line:
@@ -1939,3 +1995,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   `anthropic._anthropic_usage`). The spawn tool's model prices from litellm (`spawn._listed_price`).
 - 2026-12-02 — Row U1 review fixes: a fork's responses booked as the change in the thread's cumulative usage (main's ruling B4); `runtime_context_usage_timeout_s` a setting (B6).
 - 2026-12-03 — Row S (user ruling 2026-12-01, small tuning numbers are settings): the runtimes', spawn's and wiring's waits (`HOOK_TIMEOUT_S`, `INTERRUPT_FALLBACK_S` now half `runtime_interrupt_timeout_s`, Codex's `START/CLEAN/SETTLE_TIMEOUT_S`, `RESPONSE_GRACE_S`, `MEDIA_MARGIN_S`, `CLOSE_WAIT_S`, `SHELL_START_TIMEOUT_S`) are `orchestration.yaml` settings (`env.runtime_timeouts`, config/DOCS.md "Runtime waits"); defaults unchanged.
+- 2026-12-03 — Row S1 (a parent's stop of its subtree; user rulings 2026-12-02/03): `Spawner.stop` (refusals, the confirm after a warning in the same turn, the mark, `unit.stop` lines, cancels, per-unit end leaf to root, jobs answered or closed, the overseer told, `stop.end`); stopped units refused spawn, rebrief, regrant and ask; `Run.subtree`, `stopped_instances`, a stop one failed turn in `child_turns`; `Overseer.notice(kind="stop")`, a stopped caller's review runs on.

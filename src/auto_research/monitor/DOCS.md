@@ -221,6 +221,11 @@ JSONL line is unchanged.
   (`unit.spawn`; opening a name already open records nothing) and `await
   RunMonitor.close_instances(*, reason) -> list[str]` (`unit.end` for each open instance, once).
   Callers: `graph.runtime.open_unit_instances` / `close_unit_instances` / `end_units`.
+- `await RunMonitor.close_instance(name, *, reason) -> bool`: `unit.end` for one open instance (a parent's
+  stop of its subtree ends each of its instances so, leaf to root, `units.spawn.Spawner.stop`); `False`, and
+  nothing written, for a name never opened or already ended (a reopened ledger knows which).
+- `RunMonitor.last_event_at(actor) -> float | None`: when `actor` last recorded an event in this process
+  (`time.monotonic`), a display clock only (a parent's "last step N ago"); ledger order stays by `sequence`.
 - Instance identity residuals (C3): the starting units' `unit.spawn` lines precede `run.start`;
   the unstamped classes above.
 
@@ -301,3 +306,4 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
   end for its status (S review S1 9); `history.team_of` is the seat's own; the lock's writers named as units and the
   router.
 - 2026-12-02 — Row U1: the `cost.call` payload as `observability.CallCost` now holds it (litellm's dollars, the vendor's usage object).
+- 2026-12-03 — Row S1 (subtree stop): `RunMonitor.close_instance(name, *, reason)` ends one instance (`unit.end`), `last_event_at(actor)` a display clock.
