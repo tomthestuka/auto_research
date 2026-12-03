@@ -366,11 +366,13 @@ class Team:
 
 
 @contextlib.asynccontextmanager
-async def open_team(run: TeamRun, monitor: Any, topology: Any, *, human_handler: Any = None) -> AsyncIterator[Team]:
+async def open_team(run: TeamRun, monitor: Any, topology: Any, *, human_handler: Any = None,
+                    overseer: dict[str, Any] | None = None) -> AsyncIterator[Team]:
     """The run launched and its seats wired on ``topology`` (module docstring); torn down by its own
     teardown (``end_run``, then the launch's end) whatever the block raises, or, when a ``/stop``
     (``RunControl.interrupt``) cancelled the block, by the stop's cleanup (``_interrupt_cleanup``), the
-    block then raising ``UserInterruptionError`` as ``run_research`` does."""
+    block then raising ``UserInterruptionError`` as ``run_research`` does. ``overseer``: the run launched
+    with the overseer, its seat edits (``{}`` for none), as ``run_research(overseer=)`` launches it."""
     from auto_research.graph.runtime import (
         RunLaunch, RunSeats, _interrupt_cleanup, _user_interruption, check_seat_topology, end_run, launch_topology,
         prepare_run_environments, take_stop, wire_seats,
@@ -386,7 +388,7 @@ async def open_team(run: TeamRun, monitor: Any, topology: Any, *, human_handler:
     try:
         orch = await launch.start()
         topology = launch_topology(topology)
-        await check_seat_topology(run.run_id, topology, resume=False, monitor=monitor,
+        await check_seat_topology(run.run_id, topology, resume=False, monitor=monitor, overseer=overseer,
                                   human_attended=human_handler is not None)
         check_database_health()
         settings, env_error = await prepare_run_environments(run.run_id, orch, monitor)
@@ -399,7 +401,7 @@ async def open_team(run: TeamRun, monitor: Any, topology: Any, *, human_handler:
         async with contextlib.AsyncExitStack() as setup:
             await wire_seats(seats, topology=topology, run_id=run.run_id, orch=orch, keys=launch.keys,
                              monitor=monitor, run_control=control, sandbox_settings=settings, closing=setup,
-                             human_handler=human_handler)
+                             human_handler=human_handler, overseer=overseer)
             setup.pop_all()  # the run is under way: its own teardown ends it
         cleaned = False
         try:
@@ -467,6 +469,83 @@ async def watched_child_turn(team: Team, parent: str, child: str, brief: str, *,
                 await turn
 
 
+def add_toolkit_package(package: str, files: dict[str, str]) -> str:
+    """Write ``files`` (path inside ``package`` -> text) into the run's toolkit (the configured toolkit's
+    root, :func:`team_run`'s fixture) as package ``package`` and commit it, so the launch reads a clean
+    checkout holding it (a toolkit receipt stamps a commit, CLAUDE.md §9.5). Before the launch only.
+    Returns the new commit."""
+    from auto_research.config_paths import load_orchestration_config
+    from tests.invariants import drivers
+
+    root = Path(load_orchestration_config()["toolkits"][0]["root"])
+    for rel, text in files.items():
+        path = root / package / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "-c", "user.name=analyst", "-c", "user.email=analyst@localhost", "commit", "-qm", f"add {package}")
+    drivers._clear_config_caches()
+    return _git(root, "rev-parse", "HEAD").strip()
+
+
+def runtime_member(role: str) -> str | None:
+    """The member of ``role`` a cell seats on the runtime ``AUTO_RESEARCH_HARNESS`` selects, as
+    ``<role>/<member>``, for the seats the cell names it on (a seat-level selector; ``tests.live_harness``
+    selects per role, which re-seats every seat of the role): the selector's paired member
+    (``live_harness.paired_seat``) appended to ``role`` in the cell's own ``models.yaml`` under its own
+    name, its runtime set, every configured member kept, so the role's other seats run as configured.
+    ``None`` when no runtime is selected (the seat takes the role as configured). The launch checks the
+    pairing as in production."""
+    import dataclasses
+
+    import yaml
+
+    from auto_research.config_paths import config_dir, models_yaml, repo_config_dir
+    from tests.invariants import drivers
+    from tests.live_harness import OWN, paired_seat, selected_harness
+
+    harness = selected_harness()
+    if harness is None:
+        return None
+    if config_dir().resolve() == repo_config_dir().resolve():
+        raise RuntimeError("runtime_member edits a cell's own configuration (team_run's), never the repository's")
+    seat = paired_seat(role, harness)
+    entry = dataclasses.replace(seat, harness=None if harness == OWN else harness).member()
+    entry["name"] = f"{entry['name']}_{harness.replace('-', '_')}"
+    path = models_yaml()
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    members = data["roles"][role]["members"]
+    if all(m.get("name") != entry["name"] for m in members):
+        members.append(entry)
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    drivers._clear_config_caches()
+    print(f"\n[harness] {role}/{entry['name']}: {entry['provider']}:{entry['model']} under {harness}")
+    return f"{role}/{entry['name']}"
+
+
+def jailed_processes(folders: dict[str, Path]) -> dict[str, list[tuple[int, str]]]:
+    """The live processes whose command line names one of ``folders`` (name -> a unit's own folder) as an
+    argument, the folder itself or a path under it: a unit's jailed processes (each ``bwrap`` binds the
+    unit's reach by its path) and anything started with it. ``{name: [(pid, program), ...]}``; a process
+    gone mid-scan, or a zombie (empty command line), is not listed."""
+    found: dict[str, list[tuple[int, str]]] = {name: [] for name in folders}
+    roots = {name: str(Path(folder).resolve()) for name, folder in folders.items()}
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            argv = (entry / "cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        args = [a.decode("utf-8", "replace") for a in argv if a]
+        if not args:
+            continue
+        for name, root in roots.items():
+            if any(a == root or a.startswith(root + "/") for a in args):
+                found[name].append((int(entry.name), Path(args[0]).name))
+    return found
+
+
 def open_sessions(team: Team) -> list[Any]:
     """The coding sessions open on the run now (``RunControl.authoring_sessions``, by kind B group)."""
     return list(team.control.authoring_sessions.values())
@@ -515,11 +594,12 @@ async def _briefed(team: Team, parent: str, child: str, held: Any, brief: str, t
 
 
 def drive(run: TeamRun, monitor: Any, topology: Any, step: Callable[[Team], Awaitable[Any]], *,
-          human_handler: Any = None, timeout: float = 2400) -> Any:
-    """Open the team on ``topology`` and run ``step(team)`` inside it; returns what ``step`` returns."""
+          human_handler: Any = None, timeout: float = 2400, overseer: dict[str, Any] | None = None) -> Any:
+    """Open the team on ``topology`` (with the overseer when ``overseer`` holds its edits) and run
+    ``step(team)`` inside it; returns what ``step`` returns."""
 
     async def main() -> Any:
-        async with open_team(run, monitor, topology, human_handler=human_handler) as team:
+        async with open_team(run, monitor, topology, human_handler=human_handler, overseer=overseer) as team:
             return await step(team)
 
     return asyncio.run(asyncio.wait_for(main(), timeout=timeout))
@@ -739,9 +819,9 @@ def keep_artifacts(run: TeamRun, *, monitor: Any, report: Any, record: dict) -> 
 
 __all__ = [
     "BRANCH_ENV", "CAPS", "COMMIT_ENV", "COORDINATOR", "LOG_ROOT", "STORE_RECORD", "Team", "TeamRun",
-    "ToolkitClone", "accepted_turn_ends", "analyst_seat", "chain_of", "child_turn", "cited", "closure",
-    "configured_seat", "coordinator_team", "cost_usd", "drive", "fresh_clone", "keep_artifacts", "log_dir",
-    "no_authoring", "open_team", "request_brief", "reviewer_check", "rows_of", "spawn_problems",
+    "ToolkitClone", "accepted_turn_ends", "add_toolkit_package", "analyst_seat", "chain_of", "child_turn", "cited", "closure",
+    "configured_seat", "coordinator_team", "cost_usd", "drive", "fresh_clone", "jailed_processes", "keep_artifacts", "log_dir",
+    "no_authoring", "open_team", "request_brief", "reviewer_check", "rows_of", "runtime_member", "spawn_problems",
     "spawn_records", "team_run", "tool_results", "toolkit_run", "turns_of", "open_sessions",
     "watched_child_turn",
 ]
