@@ -249,7 +249,8 @@ def test_the_coder_harness_derives_the_same_variable_as_the_launch_check():
 def test_runtime_timeouts_read_their_keys_and_ship_their_defaults(monkeypatch):
     """Row S: the runtime's own waits are ``orchestration.yaml`` settings (``env.runtime_timeouts``).
     Each field reads its key; a missing, malformed or non-positive value takes that field's
-    default; both shipped files carry every key at its default (behaviour unchanged)."""
+    default; the template a person copies carries every key at its default (behaviour unchanged;
+    the machine-local ``orchestration.yaml`` may tune them, its keys guarded by ``test_preflight``)."""
     from pathlib import Path
 
     import yaml
@@ -268,8 +269,7 @@ def test_runtime_timeouts_read_their_keys_and_ship_their_defaults(monkeypatch):
     assert env.runtime_timeouts() == defaults
     assert set(env._RUNTIME_TIMEOUT_KEYS) == set(env.RuntimeTimeouts._fields)
 
-    folder = Path(__file__).resolve().parents[1] / "config"
-    for name in ("orchestration.yaml", "orchestration.yaml.example"):
-        shipped = yaml.safe_load((folder / name).read_text(encoding="utf-8")) or {}
-        assert {key: shipped.get(key) for key in env._RUNTIME_TIMEOUT_KEYS.values()} == \
-            {key: getattr(defaults, field) for field, key in env._RUNTIME_TIMEOUT_KEYS.items()}, name
+    template = Path(__file__).resolve().parents[1] / "config" / "orchestration.yaml.example"
+    shipped = yaml.safe_load(template.read_text(encoding="utf-8")) or {}
+    assert {key: shipped.get(key) for key in env._RUNTIME_TIMEOUT_KEYS.values()} == \
+        {key: getattr(defaults, field) for field, key in env._RUNTIME_TIMEOUT_KEYS.items()}
