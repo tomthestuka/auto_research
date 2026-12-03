@@ -1113,6 +1113,12 @@ Each step leaves a **working, documented increment** (DOCS and README updated, c
 ### 9.12 Context and compaction
 
 User rulings 2026-11-19/20; built step 1 (B5b/B5c, `harness/context.py`; record detail in `harness/DOCS.md`).
+- **Context size is the harness's job; billing belongs to an external service** (user ruling 2026-12-02): we own
+  the context size only on our own harness (`auto_research`: each adapter's reading, Anthropic's from
+  `message_start`, `ModelResponse.prompt_size()`); an SDK runtime's unit reads the size its runtime computes for its
+  own compaction. Dollars come from outside: litellm's cost functions over the vendor's own usage object (our harness,
+  Codex units, the coder), Claude Code's own cost for claude-agent-sdk units; we keep no price arithmetic of our own.
+  Context size (the prompt of the latest pass) and billed tokens (every pass of a request) are different quantities.
 - **One mechanism, ours, for every unit and vendor:** provider server compaction off (Anthropic `compact_*`, OpenAI
   Responses); Anthropic context editing off (B12: each clear rewrote the whole prompt cache). **Every runtime too**
   (ruling 2026-11-22: "our deliberate context editing beats any vendor compaction during persistent runs"): an SDK's
