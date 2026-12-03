@@ -94,6 +94,17 @@ class SeatRouter:
     def seat(self, key: str) -> Seat:
         return self._seats[key]
 
+    def stopped_by(self, key: str | None) -> str | None:
+        """The parent whose stop ended ``key`` (``units.spawn.Spawner.stop`` marks the unit
+        ``stopped_by``), or ``None``: a stopped seat stays in the directory (its address declared, its
+        state read), and the channel reaches it no more."""
+        by = getattr(self._seats.get(key or ""), "stopped_by", None)
+        return by if isinstance(by, str) and by else None
+
+    def _reachable(self, sender: str | None) -> list[str]:
+        """Who a text from ``sender`` reaches: the directory but the seats a stop ended."""
+        return [key for key in self.directory(sender) if self.stopped_by(key) is None]
+
     def _busy(self, key: str) -> bool:
         """Whether ``key``'s loop runs now, a resume of it is starting, or (a resumed run, R2h) it is
         in a turn the run stopped in that its caller has yet to re-issue: a text reaches it there,
@@ -105,6 +116,9 @@ class SeatRouter:
 
     def state(self, key: str) -> str:
         """What ``key`` is doing now, as a seat choosing whom to text needs to know it."""
+        by = self.stopped_by(key)
+        if by is not None:
+            return f"stopped by {by}; its filed reports stay citable"
         if self._busy(key):
             return "working now, reads a text at its next step"
         if getattr(self._seats.get(key), "has_kept_turn", lambda: False)():
@@ -134,11 +148,15 @@ class SeatRouter:
         if not text:
             return "message was not sent: write the text you want delivered.", True
         handles = [h.strip() for h in handles if h and h.strip()]
+        stopped = self.stopped_by(sender)
+        if stopped is not None:
+            # A stopped unit's work was cancelled at its stop's mark; a call still in flight sends nothing.
+            return f"message was not sent: you were stopped by {stopped}; your filed reports stay citable.", True
         if to == HUMAN:
             if not self.attended:
                 return (
                     "message was not sent: no human is attending this run. "
-                    f"Seats you can reach: {', '.join(self.directory(sender)) or 'none'}.",
+                    f"Seats you can reach: {', '.join(self._reachable(sender)) or 'none'}.",
                     True,
                 )
             return await self._to_human(
@@ -148,7 +166,14 @@ class SeatRouter:
         if to == sender or to not in self._seats:
             return (
                 f"message was not sent: '{to}' is not a seat you can reach. "
-                f"Seats you can reach: {', '.join(self.directory(sender)) or 'none'}.",
+                f"Seats you can reach: {', '.join(self._reachable(sender)) or 'none'}.",
+                True,
+            )
+        stopped = self.stopped_by(to)
+        if stopped is not None:
+            return (
+                f"message was not sent: {to} was stopped by {'you' if stopped == sender else stopped}; its "
+                f"filed reports stay citable. Seats you can reach: {', '.join(self._reachable(sender)) or 'none'}.",
                 True,
             )
         return await self._to_seat(sender, to, text, handles=handles)
@@ -360,8 +385,8 @@ class SeatRouter:
         (:meth:`_resume_waiting`), as a text reaching an idle seat does. The seats whose texts the
         stopped resume was shown wait for it again and hear how it ended, as they did before."""
         seat = self._seats.get(key)
-        if seat is None or self._busy(key):
-            return  # live, or stopped in a turn its caller re-issues (``_busy``)
+        if seat is None or self._busy(key) or self.stopped_by(key) is not None:
+            return  # live, stopped in a turn its caller re-issues (``_busy``), or ended by a parent's stop
         unfinished = getattr(seat, "unfinished_turn", lambda: None)()
         if unfinished is None:
             self._resume_waiting(key)
@@ -385,6 +410,7 @@ class SeatRouter:
         if (
             seat is None
             or not waiting
+            or self.stopped_by(key) is not None
             or self._busy(key)
             or not getattr(seat, "has_kept_turn", lambda: False)()
         ):
@@ -405,9 +431,18 @@ class SeatRouter:
         ``turn_end``; with none it runs in the background. ``notify`` hears how it ended."""
         self._resuming.add(key)
         task = asyncio.create_task(self._resume(sender, key, seat, notify=notify))
-        # A resume that fails the run re-raises (D6); its exception reached the run through
-        # `RunControl.fail`, so it is read here rather than left for the loop to warn about.
-        task.add_done_callback(lambda t: t.cancelled() or t.exception())
+
+        def ended(t: asyncio.Task) -> None:
+            if t.cancelled():
+                # Cancelled, even before its first step (whose ``finally`` then never ran).
+                self._resuming.discard(key)
+                self._tell_stopped(key, notify)
+            else:
+                # A resume that fails the run re-raises (D6); its exception reached the run through
+                # `RunControl.fail`, so it is read here rather than left for the loop to warn about.
+                t.exception()
+
+        task.add_done_callback(ended)
         for waiter in waiting:
             self.run_control.register_resumed(waiter, key, task)
         if not waiting:
@@ -493,6 +528,22 @@ class SeatRouter:
                 await self._notify_human(outcome)
         # A text that reached the seat as this resume filed, or after its loop ended, is read now.
         self._resume_waiting(key)
+
+    def _tell_stopped(self, key: str, recipients: Iterable[str]) -> None:
+        """A resume of ``key`` cancelled by a parent's stop of it (``units.spawn.Spawner.stop``): each seat
+        it was resumed for hears how it ended, once, as it would of a resume that ended (a cancel by the
+        run's own stop tells nobody: the run is ending). Read when the cancelled task is done
+        (:meth:`_start_resume`), so a resume cancelled before its first step tells them too."""
+        by = self.stopped_by(key)
+        if by is None:
+            return
+        for recipient in dict.fromkeys(recipients):
+            if recipient == key or recipient not in self._seats or self.stopped_by(recipient) is not None:
+                continue  # a seat the same stop ended reads nothing more
+            self.run_control.add_steer(
+                recipient, f"{key}'s resumed turn ended: {'you' if recipient == by else by} stopped it.",
+                sender=key, kind="notice",
+            )
 
     async def record_message(
         self, sender: str, to: str, text: str, *, route: str, is_error: bool = False

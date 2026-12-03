@@ -51,6 +51,9 @@ SPAWN = "spawn"
 REGRANT_TOOL = "regrant"
 #: Hand a child its next brief (row 6a N): declared with ``spawn``, run by :class:`ChannelGuard`.
 REBRIEF_TOOL = "rebrief"
+#: End a child and its subtree (row S2 of the subtree stop): declared with ``rebrief``, run by
+#: :class:`ChannelGuard` with the call's id (``units.spawn.Spawner.stop``).
+STOP_TOOL = "stop"
 #: Ask another unit of the run a job (row RC2): declared beside the channel's tools to a seat holding
 #: an ask right (``Seat.ask``, the run's ``units.spawn.AskRight``: every unit of a run), run by
 #: :class:`ChannelGuard` with the call's id (a job is ``<asker>/<call id>``).
@@ -212,7 +215,7 @@ class Channel:
         if WAIT_FOR_REPLY not in base:
             defs.append(wait_for_reply_tool_def(spawn=spawn))
         if self.seat.spawn is not None:
-            defs.extend(self.seat.spawn.tool_defs())  # spawn, regrant, rebrief
+            defs.extend(self.seat.spawn.tool_defs())  # spawn, regrant, rebrief, stop
         if self.seat.ask is not None:
             from auto_research.agents.react import ask_tool_def
 
@@ -230,7 +233,7 @@ class Channel:
             return await self.list_peers(arguments)
         if name == VIEW_RECEIPT:
             return await self.view_receipt(arguments)
-        if name in (SPAWN, ASK, REGRANT_TOOL, REBRIEF_TOOL):  # every call passes ChannelGuard, with its call id
+        if name in (SPAWN, ASK, REGRANT_TOOL, REBRIEF_TOOL, STOP_TOOL):  # every call passes ChannelGuard, with its call id
             return ToolOutcome(text=f"{name} was not run: it runs only as a call of your turn.", is_error=True)
         if self._coder_working() and self._fallback is not None:
             return await self._fallback(name, arguments)  # the coder is working: its wait
@@ -371,7 +374,7 @@ class ChannelGuard(Hook):
         if harness_answer(run) is not None:
             return await proceed(run)
         channel, name = self.channel, run.call.name
-        by = channel.seat.withdrawn().get(name) if name in (SPAWN, REGRANT_TOOL, REBRIEF_TOOL) else None
+        by = channel.seat.withdrawn().get(name) if name in (SPAWN, REGRANT_TOOL, REBRIEF_TOOL, STOP_TOOL) else None
         if by is not None and channel.seat.spawn is None:
             # A kept turn still declares what a regrant withdrew (its declarations never shrink).
             return ToolOutcome(text=f"{name} was withdrawn by {by}; ask {by} if you need it", is_error=True)
@@ -385,6 +388,9 @@ class ChannelGuard(Hook):
         if name == REBRIEF_TOOL and channel.seat.spawn is not None:
             return await channel.seat.spawn.rebrief(str(run.arguments.get("child") or ""),
                                                     str(run.arguments.get("brief") or ""), call=run.call.id)
+        if name == STOP_TOOL and channel.seat.spawn is not None:
+            return await channel.seat.spawn.stop(str(run.arguments.get("child") or ""), call=run.call.id,
+                                                 confirm=str(run.arguments.get("confirm")).lower() == "true")
         if name == WAIT_FOR_REPLY and not channel._coder_working():
             return await channel.wait_for_reply(run.arguments)
         if name == TURN_END:
@@ -741,6 +747,44 @@ def _interrupted_rebrief(call: Any, rows: Sequence[Mapping[str, Any]]) -> str | 
             "handed the brief. Call rebrief again if you still need it.")
 
 
+def _interrupted_stop(call: Any, rows: Sequence[Mapping[str, Any]]) -> str | None:
+    """A ``stop`` the run stopped during (row S2, as ruling Q8 for ``spawn``), answered with what was done,
+    read from the ledger lines its call recorded (this parent, the call's segment, after the call started):
+    the subtree's ``unit.stop`` lines (stopped; its cleanup finished by ``stop.end``, else at the restart),
+    a ``stop.warned`` (nothing stopped, the work listed), a ``stop.refused`` (its refusal), or none."""
+    from auto_research.units.run import UNIT_STOP
+    from auto_research.units.spawn import STOP_END, STOP_REFUSED, STOP_WARNED, call_segment
+
+    segment = call_segment(call.call_id)
+    child = str((call.arguments or {}).get("child") or "")
+
+    def mine(event: str, who: str) -> list[Mapping[str, Any]]:
+        return [row.get("data") or {} for row in rows if row.get("event") == event
+                and (row.get("data") or {}).get(who) == call.instance
+                and str((row.get("data") or {}).get("call") or "") == segment
+                and (call.sequence is None or (row.get("sequence") or 0) > call.sequence)]
+
+    head = f"stop was interrupted when the run stopped at {call.stopped_at}; "
+    stopped = mine(UNIT_STOP, "by")
+    if stopped:
+        named = str(stopped[-1].get("child") or child)
+        units = ", ".join(str(d.get("instance")) for d in stopped)
+        cleanup = ("its cleanup finished before the run stopped" if mine(STOP_END, "parent")
+                   else "its cleanup finished at the restart")
+        return (head + f"{named} and its subtree ({units}) were stopped, and {cleanup}. Their filed reports "
+                "stay citable; list_peers shows your children now.")
+    warned = mine(STOP_WARNED, "parent")
+    if warned:
+        listed = ";\n".join(f"- {line}" for line in warned[-1].get("open") or ())
+        return (head + f"nothing was stopped: {child}'s subtree held open work:\n{listed}.\nTo stop it, call "
+                f"stop(child=\"{child}\") to read its work as it stands now, then stop(child=\"{child}\", "
+                "confirm=true).")
+    refused = mine(STOP_REFUSED, "parent")
+    if refused:
+        return head + f"it was refused: {refused[-1].get('error')}"  # the error names its rule
+    return head + f"{child or 'the child'} was not stopped. Call stop again if you still need it."
+
+
 def _interrupted_ask(call: Any, rows: Sequence[Mapping[str, Any]]) -> str | None:
     """An ``ask`` the run stopped during (row RC2, as ruling Q8 for ``spawn``), answered with what was
     done, read from the ledger: the job its call sent (the last ``job.task`` of this asker naming the
@@ -770,6 +814,7 @@ def _register_interrupted_answer() -> None:
     answer_interrupted(ASK, _interrupted_ask)
     answer_interrupted(REGRANT_TOOL, _interrupted_regrant)
     answer_interrupted(REBRIEF_TOOL, _interrupted_rebrief)
+    answer_interrupted(STOP_TOOL, _interrupted_stop)
 
 
 _register_interrupted_answer()
@@ -777,5 +822,5 @@ _register_interrupted_answer()
 
 __all__ = [
     "ASK", "CHANNEL_NAMES", "SPAWN", "Channel", "ChannelGuard", "CoderEvent", "CoderLink", "FREE_NAMES", "Inbox",
-    "ParentNotice", "REBRIEF_TOOL", "REGRANT_TOOL", "RESUMED_AUTHORING", "RESUME_CLOSED", "Seat", "coder_event", "coding_session",
+    "ParentNotice", "REBRIEF_TOOL", "REGRANT_TOOL", "RESUMED_AUTHORING", "RESUME_CLOSED", "STOP_TOOL", "Seat", "coder_event", "coding_session",
 ]

@@ -548,6 +548,40 @@ def rebrief_tool_def(max_briefs: int) -> dict:
     }
 
 
+#: The quick channel's stop tool (row S2 of the subtree stop, ``guard.channel.STOP_TOOL``): declared with
+#: ``rebrief`` (it follows having children, row 6a X).
+STOP_TOOL = "stop"
+
+
+def stop_tool_def() -> dict:
+    """Definition of ``stop`` — end a direct child and every unit under it (``units.spawn.Spawner.stop``):
+    two fields, non-strict (CLAUDE.md §13's strict-schema budget untouched)."""
+    return {
+        "name": STOP_TOOL,
+        "description": (
+            "End one of your child units and every unit under it, once its work no longer serves your task "
+            "or it has stalled: list_peers shows how long each child has worked on its brief and when it "
+            "last took a step. Their turns, jobs and coding sessions end and their processes close; the "
+            "reports they filed stay citable, and the stop answers the brief the child was on. When the "
+            "subtree holds work in progress, the first call lists that work and leaves it running; call "
+            "stop again with confirm true in the same turn to end it. A stop counts toward your restart "
+            "limit as one child turn ended without a report."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "child": {"type": "string", "description": "The child's name, as list_peers names it."},
+                "confirm": {
+                    "type": "boolean",
+                    "description": ("true ends the work in progress the previous stop call of this turn "
+                                    "listed for this child; leave it out on the first call."),
+                },
+            },
+            "required": ["child"],
+        },
+    }
+
+
 #: The quick channel's regrant tool (row K6b, ``guard.channel.REGRANT_TOOL``): declared with ``spawn``.
 REGRANT_TOOL = "regrant"
 

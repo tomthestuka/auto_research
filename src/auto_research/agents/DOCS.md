@@ -1127,3 +1127,4 @@ Rulings in force (detail in the body where it states current behaviour):
   its fold line, unbounded (200 origin inputs gave 403 lines).
 - 2026-12-02 — P1: `view_receipt` provenance lists only the first `view_receipt_provenance_origins` (30, `env.compaction_config`) origins, in the walk's newest-first order like the fold, then one `… N more origins` line; the unbounded-origins residual closes.
 - 2026-12-02 — Row C2: `compaction` no longer re-exports `is_discovery_turn` (removed from `harness.context`: no adapter's size sums passes).
+- 2026-12-03 — Subtree stop row S2: `react.STOP_TOOL`, `react.stop_tool_def()` (`child`, `confirm`; non-strict), declared by `units.spawn.SpawnRight.tool_defs` after `rebrief`.

@@ -168,7 +168,7 @@ further (`units.seats`).
   records each starting unit (`Run.start`: counted, reach within the run's scope) and gives a unit
   whose grant lists a definition to spawn, or that has children (a starting seat under it included,
   `has_children`; given as the child is seated, `_regrant_parent`, and after a restore), its `SpawnRight`
-  (`unit.spawn_right`), with which the quick channel declares `regrant` and `rebrief`, and `spawn` only
+  (`unit.spawn_right`), with which the quick channel declares `regrant`, `rebrief` and `stop`, and `spawn` only
   when the grant lists a definition (`SpawnRight.tool_defs`, `guard.channel`; main's ruling, row 6a X:
   re-briefing a child is not spawning). Giving the right renders the unit's prompt again when it is the
   one its definition renders (`held_channel(unit)`: its grant's channel tools, `rebrief` with a right). A
@@ -346,7 +346,10 @@ further (`units.seats`).
   parent naming the call, after the call started) is up, or none was; an interrupted `rebrief` likewise
   (`_interrupted_rebrief`: the `spawn.task` its call recorded). The children table, outside the
   conversation: `SpawnRight.table()` in `list_peers` (each child, its definition, receipts, "brief <n>
-  of <max>" and state); `SpawnRight.working()` counts as outstanding for `wait_for_reply`.
+  of <max>" and state; a child at work with "for <time> on its brief, last step <time> ago",
+  `SpawnRight._at_work`: `Child.since` and `RunMonitor.last_event_at`, display only, subtree stop row S2;
+  a stopped child "stopped by <parent>; its filed reports stay citable"); `SpawnRight.working()` counts as
+  outstanding for `wait_for_reply`.
 
 ### A job to an existing unit (`units/spawn.py`, `units/unit.py`, row RC2; CLAUDE.md §9.7, §9.8; user rulings 2026-11-24)
 - **Who asks whom.** Every unit the registry starts or wires (`Spawner.start`, `_wire`) is admitted
@@ -471,8 +474,14 @@ further (`units.seats`).
 - **A spawn waiting for the overseer** when its caller is stopped: the review runs on and its verdict is
   recorded (`Overseer._run` keeps its `_settle` task in the background, and the next review waits for it,
   one review at a time), the hand-out is never performed.
-- Rows S2–S5 plug in: the tool and channel (`stop` declared beside `rebrief`, `message` to a stopped unit
-  refused, waiting senders told), per-unit processes (`seat_closer`), the coding pipeline (`unit.stopped_by`
+- **The tool and the channel (row S2):** `stop(child, confirm?)` is declared beside `rebrief`
+  (`SpawnRight.tool_defs`, `agents.react.stop_tool_def`) and withdrawn with it (`withdrawn_names`), run by
+  the channel with the call's id (`SpawnRight.stop`), an interrupted call answered from its lines
+  (`guard.channel._interrupted_stop`); `hitl.router.SeatRouter` reads `unit.stopped_by` (set at the mark,
+  on a child still being wired too): a text from or to a stopped unit is refused naming who stopped it,
+  `list_peers` reads it stopped, nothing resumes it, and a sender waiting on a resume the stop cancelled
+  is told once.
+- Rows S3–S5 plug in: per-unit processes (`seat_closer`), the coding pipeline (`unit.stopped_by`
   read by `Chain.close`), the resume (`units.run.stopped_instances(rows)`; a receiver outside the subtree
   whose cancelled answer turn left no `unit.turn.end` must not read as stopped mid-turn).
 
@@ -702,8 +711,9 @@ same-turn call, the coders follow the toolkit).
   and the tools it withdraws (`channel_tools(definition)`: the channel tools a unit holds by its grant,
   `spawn` and `rebrief` when its grant lists a definition (`ask`, `message` every unit holds; `rebrief`
   with children too, `held_channel`, row 6a X);
-  `withdrawn_names(before, after)`: `spawn`, `regrant` and `rebrief` when no definition is left to spawn,
-  `author_chain` when no toolkit is left; `regrant` and `rebrief` stay usable while the unit has children,
+  `withdrawn_names(before, after)`: `spawn`, `regrant`, `rebrief` and `stop` when no definition is left to
+  spawn, `author_chain` when no toolkit is left; `regrant`, `rebrief` and `stop` stay usable while the unit has
+  children,
   `Spawner._not_withdrawn` reading that at the call), refused from then on "withdrawn by <parent>"
   (`Unit.withdrawn`: the spawn registry, the pipeline's `author_chain` and, for a kept turn still
   declaring them, the channel's guard read it). Work started under the old grant keeps running: an open
@@ -1738,7 +1748,8 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   brief, *, call, grant=None, model=None)`, `children`, `model_choices()` (row 6a M, read once per run); R2g: `async restore(rows)`, `async resume_children()`; row 6a
   N: `name_holder(name) -> str | None`, `async brief(parent, child, text, *, key, call=None) -> dict`,
   `async rebrief(parent, child, brief, *, call)`), `SpawnRight(spawner, instance, grant)` (`spawn(definition,
-  name, brief, *, call, grant)`, `regrant`, `rebrief(child, brief, *, call)`, `tool_defs()`, `mine`,
+  name, brief, *, call, grant)`, `regrant`, `rebrief(child, brief, *, call)`, `stop(child, *, call,
+  confirm=False)`, `tool_defs()`, `mine`,
   `working`, `table`), `Child` (instance, parent, definition, source, unit, status
   `starting|working|filed|failed|stopped|unbriefed`, task, briefs, key, answers, queue, go), `BRIEF_KEY =
   "brief"`, `brief_key(n)` (`brief/<n>`), `spawn_name(raw)`, `NAME_MAX` (40) and `RESERVED_NAMES` (both from `schemas.topology`),
@@ -2007,3 +2018,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-03 — Row S (user ruling 2026-12-01, small tuning numbers are settings): the runtimes', spawn's and wiring's waits (`HOOK_TIMEOUT_S`, `INTERRUPT_FALLBACK_S` now half `runtime_interrupt_timeout_s`, Codex's `START/CLEAN/SETTLE_TIMEOUT_S`, `RESPONSE_GRACE_S`, `MEDIA_MARGIN_S`, `CLOSE_WAIT_S`, `SHELL_START_TIMEOUT_S`) are `orchestration.yaml` settings (`env.runtime_timeouts`, config/DOCS.md "Runtime waits"); defaults unchanged.
 - 2026-12-03 — Row S1 (a parent's stop of its subtree; user rulings 2026-12-02/03): `Spawner.stop` (refusals, the confirm after a warning in the same turn, the mark, `unit.stop` lines, cancels, per-unit end leaf to root, jobs answered or closed, the overseer told, `stop.end`); stopped units refused spawn, rebrief, regrant and ask; `Run.subtree`, `stopped_instances`, a stop one failed turn in `child_turns`; `Overseer.notice(kind="stop")`, a stopped caller's review runs on.
 - 2026-12-03 — Row S1 review fixes (logs/dev/reviews/SS1_subtree_stop.md): the mark's lines written with nothing awaited and the kept turn dropped at the mark; jobs answered or closed first, in a shielded task; units already stopped kept; a stopped caller's review holds the overseer's one-at-a-time order; the checklist reads close errors and ends; a stop counts under the brief it answers, else `stop`; refusals of a stopped child say what to do.
+- 2026-12-03 — Subtree stop row S2: `SpawnRight.tool_defs` declares `stop` after `rebrief`; the children table shows a working child's time on its brief and since its last step (`SpawnRight._at_work`); `withdrawn_names` withdraws `stop` with `rebrief`; `Spawner.stop` marks a child still being wired on its unit too (`unit.stopped_by`, read by the channel).

@@ -45,7 +45,7 @@ def test_a_unit_with_children_keeps_rebrief_and_regrant_a_regrant_withdrew():
     from auto_research.units.spawn import Child, Spawner, withdrawn_names
 
     withdrawn = withdrawn_names(Grant(spawn=["analyst"]), Grant())
-    assert withdrawn == ["spawn", "regrant", "rebrief"] and withdrawn_names(Grant(), Grant(spawn=["analyst"])) == []
+    assert withdrawn == ["spawn", "regrant", "rebrief", "stop"] and withdrawn_names(Grant(), Grant(spawn=["analyst"])) == []
     spawner = Spawner(Run(max_agents=20, max_depth=5, scope=RunScope(
         read=frozenset(), write=frozenset(), network=True, environments=frozenset())), context=None)
     spawner.units["lead"] = SimpleNamespace(withdrawn=dict.fromkeys(withdrawn, "reviewer"))

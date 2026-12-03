@@ -78,7 +78,7 @@ def test_the_tools_a_narrowed_grant_withdraws():
     from auto_research.units.spawn import withdrawn_names
 
     full = Grant(spawn=("reviewer",), author_tools=("research_toolkit",))
-    assert withdrawn_names(full, Grant()) == ["spawn", "regrant", "rebrief", "author_chain"]
+    assert withdrawn_names(full, Grant()) == ["spawn", "regrant", "rebrief", "stop", "author_chain"]
     assert withdrawn_names(full, Grant(spawn=("analyst",))) == ["author_chain"]
     assert withdrawn_names(Grant(), full) == []
 
