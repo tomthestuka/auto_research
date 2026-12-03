@@ -258,8 +258,9 @@ def reader(tmp_path, monkeypatch):
     """``reader(store, catalog=False) -> (sandbox, provider)``: a unit's toolkit tools as the run path
     builds them (``SandboxToolProvider``), one tool reading a store ``record``, its pins and named
     versions read through the runtime's ``StoreRecords`` of ``store``. Its catalog half (``retired``)
-    holds no retirement unless ``catalog``: then it asks the store's catalog itself; the tool is the
-    fake (no toolkit runs)."""
+    is stood in, holding no retirement, so the S3 half is reached in a tier with no Postgres, unless
+    ``catalog``: then production's ``retired`` asks the store's catalog itself (the ``catalog`` case);
+    the tool is the fake (no toolkit runs)."""
     from auto_research.agents.react import SandboxToolProvider
     from auto_research.provenance import ReceiptStore
     from auto_research.store.records import StoreRecords

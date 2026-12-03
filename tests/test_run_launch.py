@@ -155,7 +155,8 @@ def test_a_store_that_cannot_serve_is_store_not_ready_and_a_reconciler_fault_is_
     """``start_run_stores`` raises ``StoreNotReady`` only for servers that do not answer (the
     preflight's ``store_servers`` words). A running store without its buckets is a plain
     ``RuntimeError`` (``store_buckets``), and so is a fault of the launch step's own code (the
-    reconciler), which comes through as itself; neither is ever a store refusal."""
+    reconciler), which comes through as itself; neither is ever a store refusal. (Which of
+    ``launch.start`` or ``store_servers`` names the gateway is pinned in ``test_store_servers``.)"""
     import yaml
 
     from auto_research.config_paths import orchestration_yaml

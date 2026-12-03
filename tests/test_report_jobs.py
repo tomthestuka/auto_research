@@ -259,8 +259,9 @@ def test_a_brief_naming_a_record_the_human_retired_reads_the_stores_words(tmp_pa
 
 def test_a_store_that_does_not_answer_the_record_check_is_a_run_incident(tmp_path, monkeypatch):
     """The S3 half of the check through production's ``StoreRecords``: its gateway's port is closed
-    (botocore's transport error once its one attempt is spent); its catalog half answers that nothing
-    is retired (``retired``, a Postgres this tier lacks)."""
+    (botocore's transport error once its one attempt is spent); its catalog half (``retired``, a
+    Postgres this tier lacks) is stood in, answering that nothing is retired: that half's outage is the
+    worker test below, through production's ``retired``."""
     from auto_research import env
     from auto_research.store.records import StoreRecords
 
@@ -494,8 +495,8 @@ def _silent_store_view(tmp_path, monkeypatch, run_id="r1"):
         "admin_env": {"s3_access_key": "RC0_S3_KEY", "s3_secret_key": "RC0_S3_SECRET",
                       "catalog_password": "RC0_CATALOG"},
     }]})
-    real = env.runtime_timeouts  # a 1 s catalog budget: the outage, not the wait, is under test
-    monkeypatch.setattr(env, "runtime_timeouts", lambda: real()._replace(store_catalog_retry_s=1.0))
+    real = env.runtime_timeouts  # one catalog attempt: the outage, not the wait, is under test
+    monkeypatch.setattr(env, "runtime_timeouts", lambda: real()._replace(store_catalog_retry_s=1e-9))
     return StoreRecords(agent="analyst_worker_0", run=run_id, stores=[store])
 
 

@@ -355,14 +355,20 @@ def test_a_start_that_fails_after_its_record_leaves_no_record_and_no_server(make
     the start stops what it started and removes the record (``server.lock`` released), so the next
     start begins afresh and serves. The failure is the fake."""
     store = make_store()
-    real = launch._start_postgres
+    real, real_spawn, spawned = launch._start_postgres, launch._spawn, []
 
     def fails(*args):
         raise RuntimeError("Postgres did not start (the test's)")
 
+    def spawn(*args):
+        spawned.append(real_spawn(*args))
+        return spawned[-1]
+
     monkeypatch.setattr(launch, "_start_postgres", fails)
+    monkeypatch.setattr(launch, "_spawn", spawn)
     with pytest.raises(RuntimeError, match="the test's"):
         launch.start(store)
+    assert len(spawned) == 2 and all(proc.poll() is not None for proc in spawned), "IAM and gateway left running"
     assert not (store.state_dir / "servers.json").exists() and launch.holders(store) == []
     monkeypatch.setattr(launch, "_start_postgres", real)
     assert launch.start(store)["pids"] and launch.down(store) == []

@@ -1171,3 +1171,4 @@ current behaviour; this list keeps each one-line.
   run only as a tool's own error. One race test kept (8 launchers on a stopped store); the RunLaunch race test
   deleted.
 - 2026-12-03 — Row ST (store liveness tests): `store status` on a local store whose servers are not running asks no catalog (`live keys: catalog not read (its servers are not running)`; it waited `store_catalog_retry_s`, 30 s); `store stop` answers `not running` without it, as before. The versitygw dead-IAM observation moved here from its deleted test.
+- 2026-12-03 — Row ST review: residuals recorded: `aconnect` runs PQping in a worker thread, which no test pins since the event-loop gap test was replaced (a ping after a timed-out connection is pinned absent); a held set whose Postgres does not serve still costs `store status`/`store stop` the catalog's retry budget (not a regression; sent to main).
