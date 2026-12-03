@@ -1953,9 +1953,10 @@ class Chain:
         §2.5): its pipeline stops as one node, no model called. Each open link closes, oldest first,
         reconciled by the authoring branch (:meth:`_landed`): one whose commit is on the branch (its
         landing cut by the stop, which the merge queue waits for, or landed before its close ran) closes
-        committed, its ``commit`` receipt minted once (:meth:`_close_landed`); every other closes
-        ``stopped``, its coder disconnected, its tree reset with its work saved as a patch, its credit
-        spent (:meth:`_close_unlanded`). Each group's ``unit.end`` "stopped by <by>" follows its close
+        committed, its ``commit`` receipt minted once (:meth:`_close_landed`); one whose coding program
+        never started closes ``start_failed``, its credit given back (:meth:`_close_current`); every other
+        closes ``stopped``, its coder disconnected, its tree reset with its work saved as a patch, its
+        credit spent (:meth:`_close_unlanded`). Each group's ``unit.end`` "stopped by <by>" follows its close
         (its ``unit.stop`` came at the stop's mark). The links filed and never opened close unopened
         (stranded). :data:`CHAIN_STOPPED` records it; a landed tool is announced as any chain's is."""
         # A link whose close the stop cut (its group already gone, its session not closed): closed again.
@@ -1966,8 +1967,11 @@ class Chain:
         raised: BaseException | None = None
         for group in list(self.groups.values()):
             try:
-                sha = self._landed(group)
-                if sha is not None:
+                if getattr(group.session, "start_failed", None) is not None:
+                    # Its coding program never started: closed start_failed, its credit given back, as
+                    # every start failure is (main's ruling; the credit rule covers programs that ran).
+                    await self._close_current(group)
+                elif (sha := self._landed(group)) is not None:
                     await self._close_landed(group, sha, by)
                 else:
                     await self._close_unlanded(group, by)

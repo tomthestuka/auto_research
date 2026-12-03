@@ -1,6 +1,10 @@
 """A stopped holder's coding pipeline, stopped as one node (row S4 of the subtree-stop plan; user rulings
 2026-12-02/03; ``units.pipeline.Chain.close``'s stop arm, ``units.spawn.Spawner.stop``).
 
+Quick, on a holder's chain over the fixture toolkit (``tests/test_pipeline_restore``'s harness: a real
+session, the scripted author process): a link's open, from its ``pipeline.link.open`` line through its
+group's registration, never yields to the event loop, so no stop can cancel a link half opened.
+
 Slow, through production's run (the oracle's ``open_run``: ``wire_seats``, the run's spawn registry, the
 worker seat granted the coding pipeline, the fixture toolkit as a real git checkout, the real coding
 session in its own worktree, the real CI pipeline in its jail, the real merge queue and commit receipt).
@@ -26,7 +30,10 @@ from pathlib import Path
 
 import pytest
 
-pytestmark = pytest.mark.slow
+from tests.test_pipeline_restore import run  # noqa: F401 — the holder's chain harness
+from tests.test_toolkits_per_unit import configure, two_toolkits  # noqa: F401 — its configured toolkit
+
+slow = pytest.mark.slow
 
 LEAD, WORKER = "analyst_lead", "analyst_worker_0"
 OTHER_TOOL = "band_peaks"
@@ -35,7 +42,7 @@ QUEUED_TOOL = "band_widths"
 #: lines, its coders' disconnects and tree resets), its end and the stop's cleanup.
 CLOSING = ("analyst.tool.link_record", "analyst.tool.authored", "pipeline.chain.", "unit.end",
            "inbox.cleared", "spawn.close_timeout", "spawn.close_error", "coder.", "pipeline.session",
-           "authoring.", "commit", "pipeline.land", "analyst.lead.chain_state")
+           "authoring.", "commit", "pipeline.land", "analyst.lead.chain_state", "pipeline.link.refund")
 
 
 def _run(coro):
@@ -96,7 +103,7 @@ async def _stop_worker(run, seen: dict) -> None:
     seen["stopped"] = await run.spawner.stop(LEAD, WORKER, call="s2", confirm=True)
 
 
-def _go(tmp_path, *, worker_after_open, lead_stop, review: bool = True, queued: bool = False):
+def _go(tmp_path, *, worker_after_open, lead_stop, review: bool = True, queued: bool = False, coders: int = 2):
     """The run: the coordinator re-briefs the worker (two links, then ``worker_after_open``'s steps) and
     stops it with ``lead_stop``; returns ``(run, seen, rows, tip before)``."""
     from tests.invariants.drivers import coder_edit, open_run, review_script
@@ -107,7 +114,7 @@ def _go(tmp_path, *, worker_after_open, lead_stop, review: bool = True, queued: 
         config = {"compaction_cold_min_tokens": 10_000_000}
         async with open_run(tmp_path, pipeline=True, holder="worker", config=config) as run:
             seen["before"] = _tip(run)
-            run._load_aux(coder=[coder_edit(), coder_edit()], colead=review_script(True) if review else None)
+            run._load_aux(coder=[coder_edit() for _ in range(coders)], colead=review_script(True) if review else None)
             run.models["worker"].load([_two_links(queued=queued), *worker_after_open(run)])
 
             async def stop(sent):
@@ -164,6 +171,7 @@ def _check_one_node(rows, groups: list[str]) -> None:
     assert all(any(c in e for c in CLOSING) for e in after), [e for e in after if not any(c in e for c in CLOSING)]
 
 
+@slow
 def test_a_stopped_holders_open_links_close_stopped_their_work_saved_and_their_credits_spent(tmp_path):
     async def stop(run, seen):
         await _until(lambda: _coders_idle(run), what="both coders' first turns")
@@ -196,6 +204,7 @@ def test_a_stopped_holders_open_links_close_stopped_their_work_saved_and_their_c
     assert not _pipeline(run).groups and not run.control.authoring_sessions
 
 
+@slow
 def test_a_link_cut_in_its_landings_fast_forward_closes_committed_with_its_receipt_minted_once(
         tmp_path, monkeypatch):
     from auto_research.sandbox import merge_queue
@@ -247,6 +256,7 @@ def test_a_link_cut_in_its_landings_fast_forward_closes_committed_with_its_recei
     assert [r["data"]["succeeded"] for r in rows if r["event"] == "pipeline.chain.notice"] == [[NEW_TOOL]]
 
 
+@slow
 def test_a_link_waiting_in_the_merge_queue_lands_nothing_and_closes_stopped(tmp_path):
     from auto_research.sandbox import merge_queue
     from tests.fixtures.toolkit import TOOLKIT_NAME
@@ -279,6 +289,7 @@ def test_a_link_waiting_in_the_merge_queue_lands_nothing_and_closes_stopped(tmp_
     assert not run.receipts.receipts(kind="commit")
 
 
+@slow
 def test_a_link_whose_landing_git_refuses_under_the_cancel_lands_nothing_and_closes_stopped(tmp_path, monkeypatch):
     """The fast-forward the cancel arrived during fails (the root holds an untracked file the commit adds,
     so git refuses): the merge queue undoes the session's commit and writes no ``pipeline.land``; the
@@ -321,6 +332,7 @@ def test_a_link_whose_landing_git_refuses_under_the_cancel_lands_nothing_and_clo
     assert not run.receipts.receipts(kind="commit")
 
 
+@slow
 def test_a_stop_cutting_a_committed_links_close_still_mints_its_receipt_once(tmp_path, monkeypatch):
     """The first link landed and its close is disconnecting its coder (the scripted author process is
     slow to disconnect) when the stop arrives: the call that would have minted its ``commit`` receipt
@@ -368,6 +380,7 @@ def test_a_stop_cutting_a_committed_links_close_still_mints_its_receipt_once(tmp
     assert [r["actor"] for r in rows if r["event"] == "unit.stop"] == [other, WORKER]
 
 
+@slow
 def test_a_commit_minted_before_the_stop_is_not_minted_again(tmp_path):
     """The first link landed and its receipt was minted by its own call; the holder then works on: the
     stop closes the other link ``stopped`` and mints nothing more."""
@@ -389,3 +402,76 @@ def test_a_commit_minted_before_the_stop_is_not_minted_again(tmp_path):
     _check_stopped_link(rows, other, seen["sessions"][other])
     (chain,) = [r["data"] for r in rows if r["event"] == "pipeline.chain.stopped"]
     assert chain["groups"] == [other]
+
+
+@slow
+def test_a_link_whose_program_never_started_closes_start_failed_with_its_credit_given_back(tmp_path, monkeypatch):
+    """The second link's coding program failed to start (the scripted author process refuses to connect)
+    and the holder had not waited on it yet when its parent stopped it: that link closes ``start_failed``
+    with its credit given back, as every start failure does (main's ruling); the other closes ``stopped``,
+    its credit spent."""
+    from tests.doubles import ScriptedCoderClient
+
+    real_connect = ScriptedCoderClient.connect
+
+    async def connect(self):
+        if self.worktree.parent.name.endswith(".2"):
+            raise RuntimeError("the coder CLI exited at launch")
+        return await real_connect(self)
+
+    monkeypatch.setattr(ScriptedCoderClient, "connect", connect)
+
+    async def stop(run, seen):
+        await _until(lambda: _coders_idle(run), what="both coders' first turns")
+        await _until(lambda: len(run.models["worker"].sent) == 2, what="the worker's turn going on")
+        await _stop_worker(run, seen)
+
+    run, seen, rows = _go(tmp_path, worker_after_open=lambda run: [_hang], lead_stop=stop, review=False,
+                          coders=1)
+    assert seen["turn"].filed, seen["turn"].error
+    ran, unstarted = _groups(run)
+    _check_stopped_link(rows, ran, seen["sessions"][ran])
+    (record,) = _line(rows, "analyst.tool.link_record", group=unstarted)
+    assert record["data"]["status"] == "failed" and record["data"]["cause"] == "start_failed", record["data"]
+    assert "its author credit refunded" in record["data"]["fact"]
+    (refund,) = _line(rows, "pipeline.link.refund", group=unstarted)
+    assert refund["data"]["reason"] == "start_failed"
+    assert not _line(rows, "pipeline.link.refund", group=ran)
+    _check_one_node(rows, [ran, unstarted])
+
+
+def test_a_links_open_never_yields_between_its_line_and_its_groups_registration(run):
+    """The property a stop's reconcile rests on (main's ruling, row S4): from a link's
+    ``pipeline.link.open`` line to its group in the chain's open groups nothing awaited yields to the event
+    loop, so no cancel lands on a link half opened. A probe task running at every yield sees no link
+    opened on the ledger and not yet a group."""
+    from auto_research.monitor.events import read_rows
+    from tests.invariants.drivers import coder_edit
+
+    run.coder.load([coder_edit()])
+    chain = run.chain()
+    torn: list = []
+
+    async def go():
+        done = asyncio.Event()
+
+        async def probe():
+            while not done.is_set():
+                # The ledger, not the monitor's chatter-filtered memory: the open line is level 5.
+                opened = {r["data"].get("group") for r in read_rows(run.ledger, needles=("pipeline.link.open",))
+                          if r["event"] == "pipeline.link.open"}
+                if opened - set(chain.groups):
+                    torn.append(sorted(opened - set(chain.groups)))
+                await asyncio.sleep(0)
+
+        watcher = asyncio.create_task(probe())
+        await asyncio.sleep(0)
+        session = await run.file_and_open(chain, "t1", "c1")
+        done.set()
+        await watcher
+        return session
+
+    session = asyncio.run(go())
+    run.sessions.append(session)
+    assert list(chain.groups) == [f"{run.holder.agent_key}/c1"]
+    assert torn == [], f"a link stood opened on the ledger and not yet a group at a yield: {torn}"
