@@ -1257,7 +1257,11 @@ User rulings 2026-11-19/20; built step 1 (B5b/B5c, `harness/context.py`; record 
   live test when working on an integration unless the human says otherwise, credentials are missing, or spend is
   inappropriate. Logs under `logs/dev/`.
 - **Live test conventions** (rulings 2026-11-05): **audit before spending** (base pin, seats, brief, assertions against
-  today's rulings); **call the highest-level entry point** (`run_gate`, `wire_unit`, `wire_seats`, `run_research(topology=)`);
+  today's rulings); **a cell's premise holds by construction** (2026-12-03, S7 run 1: a 66-minute stall became 3.5
+  minutes when an honest worker passed a smaller `n_curves` to meet a relayed deadline, $1.48 wasted): the condition a
+  cell needs (a stall, a size, a failure) is fixed in its fixture, never left to an agent's choice, and the audit lists
+  every argument and brief line an honest agent could use to change it; a cell failing on its own design is a
+  dev-infrastructure failure, reported as failed with its spend; **call the highest-level entry point** (`run_gate`, `wire_unit`, `wire_seats`, `run_research(topology=)`);
   **the verdict is production's** (the gate's and co-lead's, no criterion added); **blue and red cells** (ruling
   2026-11-21): role cells are `tests/test_live_blue_<topic>.py` (production behaviour on an honest task) or
   `tests/test_live_red_<role>.py`, one red cell per role. A red cell gives the agent the red-team instruction of
@@ -1881,3 +1885,5 @@ periods, one clause per ruling; detail in git history.
   T1). Live cells run with `-rs`.
 - 2026-12-03 — Rulings (user): the tests-first convention gains the first module's lessons (§3: signals and size
   before tests, tests that can fail, commit hygiene, one scaffold; the test team's review of store liveness).
+- 2026-12-03 — Ruling (user): a live cell's premise holds by construction, the audit naming every argument or brief
+  line an honest agent could use to change it (§10; S7 run 1 failed on its own design).
