@@ -181,6 +181,20 @@ criterion, scratch folder and the documents to read; this part holds what every 
   ledger lines and records it writes) and writes the rows' tests against it, each marked `xfail(strict=True)` naming its
   row; then it spawns one coding agent per row, concurrently. The markers come off when the module's coding is done.
   The coordinator merges the rows onto its module branch and reports to main, which merges and rules.
+  Rules learned from the first module (user ruling 2026-12-03, `logs/dev/reviews/store_liveness_test_team.md`):
+  - **Signals and size before tests:** a row's API names the wheel's or server's signal each decision reads (an
+    exception class, a status, a ping, a lock), and the coordinator sends main each row's behaviours, states and
+    settings, one line each; tests are written once main has ruled the size. A test pins our decision on that signal,
+    never the wheel's own behaviour.
+  - **Tests that can fail:** the coordinator mutation-checks its tests before the rows start (each strict xfail fails on
+    today's code for the reason its name gives, or its docstring calls it a guard); a test for a reported defect
+    reproduces it first; a test of a timeout or a retry budget asserts the elapsed time's upper bound.
+  - **Commit hygiene:** the markers come off in a commit that changes nothing else, the suite passing there; a row that
+    changes its API updates the API document and the coordinator's tests in the same commit, naming the finding; a
+    row's reply names each test it added after its code.
+  - **One scaffold:** a test needing a harness another test built reuses its helper (`tests/` helpers, on `HELPERS`).
+  - **A report-only agent** returns its report's text in its reply: a gitignored file in an unchanged worktree is
+    removed with it.
 - **Worktree:** work in the git worktree you were started in and commit on its branch; main merges. The editable install
   points at the main checkout, so run every test with `PYTHONPATH=<worktree>/src`.
 - **The board** (`tmp_coord_<topic>.md`, main checkout): claim your regions by symbol before editing, edit only what you
@@ -1865,3 +1879,5 @@ periods, one clause per ruling; detail in git history.
   (user: "we do not maintain a db client"); the catalog connection retried with tenacity; a 5xx after botocore's
   retries is the store failing (HTTP: the server's fault); toolkit `storelib` pins botocore's standard retries (row
   T1). Live cells run with `-rs`.
+- 2026-12-03 — Rulings (user): the tests-first convention gains the first module's lessons (§3: signals and size
+  before tests, tests that can fail, commit hygiene, one scaffold; the test team's review of store liveness).
