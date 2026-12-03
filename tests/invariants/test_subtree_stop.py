@@ -21,9 +21,10 @@ import pytest
 
 from tests.invariants import drivers as d
 
-S6 = pytest.mark.xfail(strict=True, reason="row S6: the oracle's Run.stop driver (not built yet)")
 #: The seat kinds a parent can stop (the reviewer is the root).
 STOPPABLE = ("librarian", "lead", "worker")
+#: The seat kind of each stoppable seat's parent (``drivers.PARENT_OF`` names the parent's instance).
+PARENT_ROLE = {"librarian": "reviewer", "lead": "reviewer", "worker": "lead"}
 
 
 def _write(run: d.Run, role: str, claim: str):
@@ -40,7 +41,6 @@ def _lines(run: d.Run, event: str, actor: str | None = None) -> list[dict]:
     return [e for e in run.ledger_events() if e["event"] == event and actor in (None, e.get("actor"))]
 
 
-@S6
 @pytest.mark.parametrize("role", STOPPABLE)
 def test_a_stopped_unit_files_nothing_and_nothing_is_composed_for_it(role, tmp_path):  # §9.3.1
     """The child writes its report's draft, then its model stalls; its parent stops it. No ``turn_end`` was
@@ -49,8 +49,8 @@ def test_a_stopped_unit_files_nothing_and_nothing_is_composed_for_it(role, tmp_p
 
     async def go():
         async with d.open_run(tmp_path) as run:
-            stopped = await run.stop(role, [_write(run, role, d.CLAIM), d.HOLD])
-            parent = d.PARENT_OF[role]
+            stopped = await run.stop(role, [_write(run, role, d.CLAIM), d.HOLD], after=2)
+            parent = PARENT_ROLE[role]
             return run, stopped, run.unit(role), d.SEAT_NAMES.get(parent, parent), run.inbox_of(parent)
 
     run, stopped, unit, parent, inbox = asyncio.run(go())
@@ -67,7 +67,6 @@ def test_a_stopped_unit_files_nothing_and_nothing_is_composed_for_it(role, tmp_p
     assert run.report_file(role) is None, "a report was filed for the stopped unit"
 
 
-@S6
 @pytest.mark.parametrize("role", STOPPABLE)
 def test_a_text_to_a_stopped_unit_resumes_no_turn(role, tmp_path):  # Q1: the channel's resume
     """After the stop, its parent's text to it is refused naming who stopped it, a brief to it is refused,
@@ -76,7 +75,7 @@ def test_a_text_to_a_stopped_unit_resumes_no_turn(role, tmp_path):  # Q1: the ch
     async def go():
         async with d.open_run(tmp_path) as run:
             stopped = await run.stop(role, [d.HOLD])
-            parent = d.PARENT_OF[role]
+            parent = PARENT_ROLE[role]
             parent_unit = d.SEAT_NAMES.get(parent, parent)
             sent_before = len(run.models[role].sent)
             reply, is_error = await run.router.send(parent_unit, run.unit(role), "Please go on.")
@@ -91,7 +90,6 @@ def test_a_text_to_a_stopped_unit_resumes_no_turn(role, tmp_path):  # Q1: the ch
     assert after == before, "a text or a brief resumed the stopped unit"
 
 
-@S6
 @pytest.mark.parametrize("role", ("librarian", "worker"))
 def test_a_stop_never_widens_the_parents_citable_scope(role, tmp_path):  # §9.3.4
     """The child minted evidence of its own (a toolkit result, a paper) and was stopped before it filed.
@@ -104,7 +102,7 @@ def test_a_stop_never_widens_the_parents_citable_scope(role, tmp_path):  # §9.3
             stopped = await run.stop(role, [*run.evidence_steps(role), d.HOLD], after=len(run.evidence_steps(role)) + 1)
             handle = stopped.turn.handles(letter)[0]
             foreign = (f"{{{{{handle}#/ratio}}}}" if role == "worker" else f'{{{{{handle} "4.0" Table 2}}}}')
-            parent = d.PARENT_OF[role]
+            parent = PARENT_ROLE[role]
             result = await run.turn(parent, [_write(run, parent, f"The ratio is {foreign}."), _end(parent),
                                              _write(run, parent, d.CLAIM), _end(parent)])
             return result, handle, parent
