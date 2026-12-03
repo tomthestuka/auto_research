@@ -189,7 +189,8 @@ def _coordinator_turn(cell: str, monkeypatch, *, probe=None, fake: bool) -> dict
     async def recorded(self, messages, **kwargs):
         # The coordinator's requests only (its children's run on their own members), each one's
         # declared tool names, then the real call.
-        if CURRENT_INSTANCE.get() == live_team.COORDINATOR:
+        # The co-lead's review calls run in the holder's instance context; its role tells them apart.
+        if CURRENT_INSTANCE.get() == live_team.COORDINATOR and self.role != "analyst_colead":
             declared.append(frozenset(t["name"] for t in (kwargs.get("tools") or [])))
         return await real_call(self, messages, **kwargs)
 
@@ -204,8 +205,9 @@ def _coordinator_turn(cell: str, monkeypatch, *, probe=None, fake: bool) -> dict
                                           timeout=turn_s)
 
     # A real authoring cycle (planning, coder, CI, co-lead) ran 46 min in the chain-planning cell
-    # (2026-12-02) and timed out at 30 here; the faked coder's turns end in minutes.
-    turn_s = 1800 if fake else 5400
+    # (2026-12-02); here three submissions took 86 min and the 90-min limit fired as the link closed
+    # (2026-12-03); the faked coder's turns end in minutes.
+    turn_s = 1800 if fake else 9000
     record = Record(cell=cell, fake_coder=fake)
     report, raised = None, None
     try:
