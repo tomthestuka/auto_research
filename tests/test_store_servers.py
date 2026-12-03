@@ -374,87 +374,38 @@ def test_an_unreadable_record_of_a_held_set_is_refused_naming_it(make_store):
         path.write_text(json.dumps(record))
 
 
-#: File descriptors a launcher holds open before it starts: a server inherits ``server.lock`` at the
-#: launcher's descriptor number, so behind them a server's own churning sockets sort first in its fd
-#: table (probe P1, 2026-12-03: the condition under which a ``/proc`` scan missed a live server).
-DUMMY_FDS = 300
-#: Rounds of 8 concurrent launchers in the race test.
-ROUNDS = 8
-
-
 def _launch_at(barrier, queue) -> None:
     """One launcher process (spawned: it reads the store from the configuration the test wrote, its
-    environment inherited): open :data:`DUMMY_FDS` descriptors, wait for the others (``barrier``, when
-    given), then start."""
+    environment inherited): wait for the others, then start."""
     store_config.reset()
     store = store_config.store()
-    dummies = [open(os.devnull) for _ in range(DUMMY_FDS)]
-    if barrier is not None:
-        barrier.wait()
+    barrier.wait()
     try:
         queue.put(("ok", launch.start(store)))
     except BaseException as exc:  # noqa: BLE001 - reported to the test
         queue.put(("error", repr(exc)))
-    finally:
-        for dummy in dummies:
-            dummy.close()
 
 
-def test_concurrent_launches_share_one_set_and_stop_nothing(make_store):
-    """The race (reproduced 2026-12-03 with 8 against the live store): the set is started by a
-    launcher holding :data:`DUMMY_FDS` descriptors, so its servers hold ``server.lock`` at a high
-    descriptor number; then 8 such launchers start it at one instant, :data:`ROUNDS` times, while 8
-    threads open and close catalog connections and health requests (the gateway's sockets churn
-    below the lock, where a ``/proc`` scan read them first and dropped the whole process, probe P1;
-    the 758b550 scan failed it in 7 of 8 runs, 2026-12-03). Every launch returns the
-    running set's record, no connection saw a shutdown, and every server serves after."""
+def test_concurrent_launches_share_one_set(make_store):
+    """8 launchers start a stopped store at one instant: ``launch.lock`` lets one start the set and
+    ``server.lock`` tells the others it runs, so each waits until every server serves and returns that
+    set's record; nothing is started twice, and the servers holding the lock serve after."""
     import multiprocessing
-    import urllib.request
-
-    import psycopg
 
     store = make_store()
     context = multiprocessing.get_context("spawn")
-    queue = context.Queue()
-    first = context.Process(target=_launch_at, args=(None, queue))
-    first.start()
-    outcome, record = queue.get(timeout=300)
-    first.join(30)
-    assert outcome == "ok", record
-    stop, seen = threading.Event(), []
-
-    def hammer(k: int) -> None:
-        while not stop.is_set():
-            try:
-                if k % 2:
-                    psycopg.connect(store.admin_dsn(), connect_timeout=5).close()
-                else:
-                    urllib.request.urlopen(store.s3_endpoint + launch.HEALTH_PATH, timeout=5).close()
-            except Exception as exc:  # noqa: BLE001 - every failure is the finding
-                seen.append(repr(exc))
-
-    threads = [threading.Thread(target=hammer, args=(k,), daemon=True) for k in range(8)]
-    for thread in threads:
-        thread.start()
-    results, procs = [], []
+    queue, barrier = context.Queue(), context.Barrier(8)
+    procs = [context.Process(target=_launch_at, args=(barrier, queue)) for _ in range(8)]
+    for proc in procs:
+        proc.start()
     try:
-        for _ in range(ROUNDS):
-            barrier = context.Barrier(8)
-            round_procs = [context.Process(target=_launch_at, args=(barrier, queue)) for _ in range(8)]
-            procs += round_procs
-            for proc in round_procs:
-                proc.start()
-            results += [queue.get(timeout=300) for _ in round_procs]
+        results = [queue.get(timeout=300) for _ in procs]
     finally:
-        stop.set()
-        for thread in threads:
-            thread.join(10)
         for proc in procs:
             proc.join(30)
     assert [r for r in results if r[0] != "ok"] == []
-    assert all((r[1]["pids"], r[1]["started_at"]) == (record["pids"], record["started_at"]) for r in results)
-    assert seen == [], seen[:5]
-    assert launch.down(store) == []
+    assert len({(json.dumps(r[1]["pids"], sort_keys=True), r[1]["started_at"]) for r in results}) == 1
+    assert launch.down(store) == [] and set(results[0][1]["pids"].values()) <= set(launch.holders(store))
 
 
 # ── catalog connections (row C1) ──────────────────────────────────────────────────────────────

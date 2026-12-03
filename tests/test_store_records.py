@@ -568,6 +568,38 @@ def test_a_catalog_whose_connection_breaks_at_the_calls_opening_read_is_a_run_in
     assert world.sandbox.tool_calls == []
 
 
+def test_a_dead_iam_service_is_the_store_failing_for_a_unit_key_and_a_403_is_its_answer(world):
+    """Main's ruling on review F1 (HTTP draws the line): with the IAM service killed, a unit key's request
+    is answered 500 once its client's attempts are spent, which ``unanswered`` reads as the store failing;
+    a 403 (an unknown key, IAM up) stays the store's answer. The admin key needs no IAM and still lists,
+    so the pre-call reads that use it never see the outage (the residual in ``store/DOCS.md``)."""
+    import signal
+
+    from botocore.exceptions import ClientError
+
+    from auto_research.store.config import s3_client
+    from auto_research.store.records import unanswered
+
+    def unit_client(key, secret):  # as a tool process's client: the store's one constructor
+        return s3_client(world.store, read_timeout=10, credentials=(key, secret))
+
+    with pytest.raises(ClientError) as refused:
+        unit_client("AKNOSUCHKEY", "secret").list_object_versions(Bucket="data")
+    assert refused.value.response["ResponseMetadata"]["HTTPStatusCode"] == 403 and not unanswered(refused.value)
+
+    iam = json.loads((world.store.state_dir / "servers.json").read_text())["pids"]["iam"]
+    os.kill(iam, signal.SIGKILL)
+    deadline = time.monotonic() + 10
+    while not launch.down(world.store):
+        assert time.monotonic() < deadline, "the IAM service did not go down"
+        time.sleep(0.1)
+    with pytest.raises(ClientError) as failing:
+        unit_client(world.credentials.access_key_id, world.credentials.secret_access_key).list_object_versions(
+            Bucket="data")
+    assert failing.value.response["ResponseMetadata"]["HTTPStatusCode"] >= 500 and unanswered(failing.value)
+    assert world.admin.list_object_versions(Bucket="data")["ResponseMetadata"]["HTTPStatusCode"] == 200
+
+
 # -- flags across runs (the catalog's product_flag) -------------------------------------------------
 
 

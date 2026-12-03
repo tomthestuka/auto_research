@@ -543,11 +543,13 @@ StoreRecords(agent=<principal>, run, writable=writable_area([...]))   one per un
   way the call does not run. After the call nothing raises: what is lost marks the record `unverified`.
 - **Did not answer** (`records.unanswered(exc)`; user ruling 2026-12-03: the wheels' own signals, no
   classifier of ours): after botocore's standard-mode retries, its transport errors (`ConnectionError`,
-  `HTTPClientError`: endpoint, connect or read timeout, connection closed, proxy, SSL) did not answer; a
-  `ClientError` (a 403, a 503 alike) is the store's answer; anything else is not an outage. A catalog
+  `HTTPClientError`: endpoint, connect or read timeout, connection closed, proxy, SSL) did not answer; HTTP
+  draws the rest (main's ruling, review F1): a `ClientError` with a 5xx status is the store failing, an
+  outage too, and a 4xx (a 403, a 404) its answer; anything else is not an outage. A catalog
   statement did not answer when psycopg marks its connection `broken`; a catalog connection, when libpq's
   ping says `NO_RESPONSE` or `REJECT` (`catalog.connect`). `agents.react.brief_records`, `guard.inputs`
-  and `_begin` read it.
+  and `_begin` read it. Residual (main's ruling, review F1): an IAM outage reaches a run only as a tool's
+  own error (pre-call reads use the admin key).
 - **Log parsing.** The gateway writes AWS's server-access-log format with the key unescaped (spaces
   allowed) and the request URI escaped: `parse_access_line` reads the object from the URI and accepts
   it only where the key field says the same; the window starts at a line boundary and ends at the last
@@ -975,8 +977,9 @@ python -m auto_research.store retire --store S --recipe HASH --reason TEXT   (as
 - `records.LogLine(requester, bucket, op, key, version_id, status, parsed)`; `records.parse_access_line(line)`;
   `records.WRITE_OPS`, `records.READ_OPS`; `records.StoreRecordError`.
 - `records.unanswered(exc) -> bool` — the store did not answer once botocore's own retries were spent:
-  botocore's transport errors (`ConnectionError`, `HTTPClientError`); a `ClientError` (any status) is the
-  store's answer, and anything else (a checksum mismatch, our own exception) → False.
+  botocore's transport errors (`ConnectionError`, `HTTPClientError`), or a `ClientError` whose status is a
+  5xx (the store failing); a 4xx is the store's answer, and anything else (a checksum mismatch, our own
+  exception) → False.
 - `records.store_location_problem(arguments, names, cwd, stores=None) -> str | None`.
 - `records.StoreRecords(..., reconciler=None)`; `.stamp_flags(writes, flags, receipt, window=None) -> [note]`;
   `CallIO.window` (`({store: last event id before the call}, {store: last event id after it})`, the stores
@@ -1157,3 +1160,7 @@ current behaviour; this list keeps each one-line.
   connection; the catalog retry stays tenacity's `stop_after_delay` (main's ruling: an overshoot of one backoff
   accepted); tests for the pin and named-version outages, `_last_events`' broken connection, the ready wait
   and an unreadable record; the `unanswered` and `_confirm_own` entries corrected.
+- 2026-12-03 — Store liveness review F1, F9 (main's rulings): `records.unanswered` reads a `ClientError` with a 5xx
+  status as the store failing (an outage, a run incident), a 4xx as its answer; residual: an IAM outage reaches a
+  run only as a tool's own error. One race test kept (8 launchers on a stopped store); the RunLaunch race test
+  deleted.

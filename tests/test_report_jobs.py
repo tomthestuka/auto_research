@@ -275,11 +275,11 @@ def test_a_store_that_does_not_answer_the_record_check_is_a_run_incident(tmp_pat
     assert not HarnessFault(agent="a", action="b", cause=TypeError("ours")).account_wide
 
 
-@pytest.mark.parametrize("status", [403, 400, 503])
+@pytest.mark.parametrize("status", [403, 400])
 def test_a_store_that_answers_with_a_refusal_is_no_run_incident(tmp_path, status):
     """Review RC0cd F6: only a store that does not answer (botocore's transport error: no connection, a
-    timeout) stops the run; an error it answered (a 503 after botocore's retries too; user ruling
-    2026-12-03), or our own bug, stays what it is."""
+    timeout) or fails (a 5xx after botocore's retries; main's ruling, review F1) stops the run; a refusal
+    it answered (a 4xx), or our own bug, stays what it is."""
     from botocore.exceptions import ClientError
 
     class _Refusing(_Records):
@@ -293,14 +293,18 @@ def test_a_store_that_answers_with_a_refusal_is_no_run_incident(tmp_path, status
         _run(turn_problems(None, UnitTurn(report=workspace, records=_Refusing())))
     assert not isinstance(raised.value, RunIncident)
 
-    class _Busy(_Records):  # botocore's transport error: the store did not answer (user ruling 2026-12-03)
-        def version_problem(self, argument, record):
-            from botocore.exceptions import EndpointConnectionError
+    from botocore.exceptions import EndpointConnectionError
 
-            raise EndpointConnectionError(endpoint_url="http://127.0.0.1:1")
+    for outage in (EndpointConnectionError(endpoint_url="http://127.0.0.1:1"),  # no answer
+                   ClientError({"Error": {"Code": "503"}, "ResponseMetadata": {"HTTPStatusCode": 503}},
+                               "HeadObject")):  # the store failing
 
-    with pytest.raises(StoreUnreachable):
-        _run(turn_problems(None, UnitTurn(report=workspace, records=_Busy())))
+        class _Busy(_Records):
+            def version_problem(self, argument, record, outage=outage):
+                raise outage
+
+        with pytest.raises(StoreUnreachable):
+            _run(turn_problems(None, UnitTurn(report=workspace, records=_Busy())))
 
 
 def test_a_toolkit_whose_branch_does_not_read_is_an_infrastructure_fault_not_an_uncommitted_tool(tmp_path):

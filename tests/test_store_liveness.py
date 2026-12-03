@@ -216,19 +216,19 @@ def pinned_env(monkeypatch):
     monkeypatch.setenv("AWS_CONFIG_FILE", "/nonexistent")
 
 
-@pytest.mark.parametrize("half", ["s3", "catalog", "refused"])
+@pytest.mark.parametrize("half", ["s3", "failing", "catalog", "refused"])
 def test_a_ci_store_marks_a_watched_call_its_store_did_not_answer(s3_settings, pinned_env, stub, half):
     """Row G1 (main's ruling 2026-12-03, S1 review F2): the throwaway store records a watched call
-    whose opening read it did not answer (``StoreUnreachable``: no gateway, or no catalog) as
-    ``"unreachable": true``, so the gate can say the fault lies outside the change; a store that
-    answered with a refusal (403, ``StoreRecordError``) is not marked."""
+    whose opening read it did not answer (``StoreUnreachable``: no gateway, a gateway failing with a 5xx
+    (review F1), or no catalog) as ``"unreachable": true``, so the gate can say the fault lies outside
+    the change; a store that answered with a refusal (403, ``StoreRecordError``) is not marked."""
     import json
 
     from auto_research.store.ci import CIStore
     from auto_research.store.records import Area, StoreRecords
 
-    store = _remote_store(free_ports(1)[0] if half == "s3" else
-                          stub(*{"catalog": (200,), "refused": (403, "AccessDenied")}[half]).port)
+    store = _remote_store(free_ports(1)[0] if half == "s3" else stub(*{
+        "failing": (503, "SlowDown"), "catalog": (200,), "refused": (403, "AccessDenied")}[half]).port)
     ci = CIStore(store)
     ci.records = StoreRecords(agent="ci_producer", run="ci-1", stores=[store], writable=[Area("db", "data")])
     path = Path(tempfile.mkdtemp(prefix="arl-", dir="/dev/shm")) / "calls.sock"
@@ -359,12 +359,14 @@ def _transport(name: str):
 
 @pytest.mark.parametrize("exc,unanswered", [
     ("endpoint", True), ("read_timeout", True), ("connection_closed", True), ("streaming", True),
-    ((503, "SlowDown"), False), ((403, "AccessDenied"), False), ("checksum", False), ("value", False),
+    ((503, "SlowDown"), True), ((500, "InternalError"), True), ((403, "AccessDenied"), False),
+    ((404, "NoSuchKey"), False), ("checksum", False), ("value", False),
 ], ids=lambda v: v if isinstance(v, str) else (f"{v[0]}-{v[1]}" if isinstance(v, tuple) else str(v)))
-def test_the_store_did_not_answer_only_when_botocore_says_its_transport_failed(exc, unanswered):
-    """User ruling 2026-12-03 (the wheels' own signals): botocore's ``ConnectionError`` and
-    ``HTTPClientError`` (refused, timed out, closed, a stream cut) are no answer; a ``ClientError`` (a
-    503 alike) is the store's answer; anything else (a checksum mismatch, our own error) is no outage."""
+def test_the_store_did_not_answer_when_its_transport_failed_or_it_answered_a_5xx(exc, unanswered):
+    """User ruling 2026-12-03 (the wheels' own signals) and main's ruling on review F1 (HTTP draws the
+    line): botocore's ``ConnectionError`` and ``HTTPClientError`` (refused, timed out, closed, a stream
+    cut) are no answer; a ``ClientError`` with a 5xx status, once the attempts are spent, is the store
+    failing; a 4xx is its answer; anything else (a checksum mismatch, our own error) is no outage."""
     from auto_research.store.records import unanswered as classify
 
     error = (_client_error(*exc) if isinstance(exc, tuple)

@@ -220,8 +220,9 @@ uninstalled configuration rather than silently falling back here.
     or rejects connections (startup, shutdown, crash recovery: seconds); past it the store is unreachable,
     a run incident (ruling Q2).
   - `store_s3_attempts` (3) — every S3 request's attempts in all, botocore's standard mode default (the
-    ingest keeps 1: a retried completion is answered without its version id). Once they are spent only
-    botocore's transport errors read as the store not answering; a 5xx is its answer.
+    ingest keeps 1: a retried completion is answered without its version id). Once they are spent,
+    botocore's transport errors read as the store not answering and a 5xx as the store failing (both an
+    outage, a run incident); a 4xx is its answer.
 - `orchestration.yaml.model_silence_timeout_s` (120) and `model_attempt_timeout_s` (900) — the
   two limits on one streamed model call attempt (`env.model_call_timeouts`, read per call; row M1,
   2026-12-01). Silence is the SDK client's timeout on every phase: a stream that sends no byte for
@@ -565,3 +566,5 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   no setting of row G2 (`ci_store_record_wait_s`, never merged); `store_s3_attempts` states the wheel rule.
 - 2026-12-03 — Store liveness, two signals (main's size ruling): `store_ready_timeout_s` ends in a refusal naming
   the servers not serving; a set no longer restarts at its deadline.
+- 2026-12-03 — Store liveness review F1 (main's ruling): `store_s3_attempts` states HTTP's line, a 5xx after the
+  attempts is the store failing, a 4xx its answer.

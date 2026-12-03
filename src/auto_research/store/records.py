@@ -79,11 +79,13 @@ class StoreUnreachable(RunIncident):
 def unanswered(exc: BaseException) -> bool:
     """Whether an S3 call's exception says the store did not answer, once botocore's own retries
     (``store.config.s3_client``) were spent: botocore's transport errors (``ConnectionError``,
-    ``HTTPClientError``) did not; a ``ClientError`` is the store's answer; anything else is not an outage."""
+    ``HTTPClientError``) did not, and HTTP draws the rest (main's ruling, review F1): a ``ClientError``
+    with a 5xx status is the store failing, a 4xx its answer; anything else is not an outage."""
+    from botocore.exceptions import ClientError, HTTPClientError
     from botocore.exceptions import ConnectionError as TransportError
-    from botocore.exceptions import HTTPClientError
 
-    return isinstance(exc, (TransportError, HTTPClientError))
+    return (isinstance(exc, (TransportError, HTTPClientError))
+            or isinstance(exc, ClientError) and (_status(exc) or 0) >= 500)
 
 
 @dataclass(frozen=True)
