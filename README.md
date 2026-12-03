@@ -188,7 +188,7 @@ Your own tools, acting as your own catalog login:
 
 ```bash
 python -m auto_research.store start --create-buckets     # start a new store and create its versioned buckets
-python -m auto_research.store status                     # servers, and the keys runs hold
+python -m auto_research.store status                     # each server serving or not, and the keys runs hold
 python -m auto_research.store stop                       # stop the servers (refused while a run holds keys, unless --force)
 python -m auto_research.store revoke --run ID            # revoke one run's keys
 python -m auto_research.store human-password --store S   # set your catalog password

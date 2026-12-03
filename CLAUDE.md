@@ -506,7 +506,12 @@ REPL; no jail mounts a store; no admin secret reaches a model's process; jailed 
 per environment fingerprint (4a).
 
 **Data store** (step 0b, `store/DOCS.md`): S3 bytes + a Postgres catalog. The launch starts a local store (versitygw,
-Postgres; both outlive the run), revokes dead runs' keys and reconciles before preflight; each unit holds its own S3
+Postgres; both outlive the run; alive is read from `server.lock`, the kernel's lock every server holds, and serving
+from each server's own answer: the health endpoints, Postgres's ping), revokes dead runs' keys and reconciles before
+preflight; whether the store answered is the wheels' signal, never ours (§1: botocore's transport errors or a 5xx
+after its standard-mode retries, psycopg's broken connection, libpq's ping at connect), and every catalog connection
+goes through `store.catalog.connect`/`aconnect`, which retries the connection (never a statement) with tenacity within
+`store_catalog_retry_s`; no answer at a unit's call is a run incident, an answered refusal that call's store error; each unit holds its own S3
 user and login for the run, with the role its definition's `reach.stores` names (the analyst template `producer`, the coordinating seat `reader`). The catalog holds products by recipe hash, "current"
 per (bucket, kind, subject), flags and events, written by agents only through SECURITY DEFINER functions; the
 reconciler verifies by hash, adopts expired complete uploads, flags orphans and disk edits, and moves "current" to the
@@ -1217,7 +1222,7 @@ User rulings 2026-11-19/20; built step 1 (B5b/B5c, `harness/context.py`; record 
     `pytest tests -m "not live and not slow" --ignore=tests/invariants -n 4` (~2 min);
   - **full** — `slow`: real servers or jailed runs (CI runs, store servers, environment builds, launch); the full suite
     is `pytest tests -m "not live" -n 4` (≤ 10 min) and the oracle `pytest tests/invariants -n 4` (≤ 3:00, two legs; user 2026-11-22);
-  - **live** — `live`: real provider APIs, the network or a person, opt-in with `--live`.
+  - **live** — `live`: real provider APIs, the network or a person, opt-in with `--live`, run with `-rs` so a skip names its reason.
 
   A quick test that grows a server or a long wait moves to `slow` (by path or test: `SLOW_FILES`, `SLOW_TESTS` in
   `tests/conftest.py`, so a plain run collects the same tests). Parametrized ids are stable across processes (xdist).
@@ -1522,6 +1527,15 @@ commands on Telegram/Slack only.
   keys never expire (revoked at run end, dead runs swept; logins end after 7 days); a process outliving its call writes
   into the next window; one store per CI run, and a nested read-only manifest call goes undetected; "current" moves only
   at launch; the remote kind has no key adapter and no read records.
+- **Store liveness residuals** (2026-12-03, `store/DOCS.md`): a CI store silent at a watched call's close is still
+  charged to the change (`layer_b.returns.store`), only its opening read is infrastructure (row G1); a change that
+  breaks its own store reads as `infrastructure.store_unanswered`, bounded by the three no-cost submissions; a run
+  stopped as `infrastructure.store_unanswered` hides a real test failure from that run; a catalog that dies while a
+  call closes costs each catalog read of that close one `store_catalog_retry_s` budget; a catalog statement our own
+  `statement_timeout` cuts is the server's answer, never an outage; `ci.validation_problems` reads a real store's 403
+  as "did not answer"; an IAM outage reaches a run only as a tool's own error (pre-call reads use the admin key);
+  whether the set runs on another host is read from `servers.json` alone, so a hostname changed while it runs makes
+  `start` and `stop` refuse.
 
 **Strict schemas** (2026-11-30): Anthropic's limits (20 strict tools, 24 optional and 16 union-typed parameters per
 request) are checked by the quick tier only (`tests/test_schema_limits.py`, every seat and the worst case of every strict
@@ -1575,8 +1589,8 @@ starting children down to nothing (one call can strip the coordinator's spawn li
 narrowing its child is legitimate). **Flaky under load:** two `tests/test_store_reconcile.py`
 cases (pass alone) and
 `test_compaction_layout.py::test_the_human_exchange_inside_a_cut_span_reaches_the_thread_tagged` (passes alone and 3
-of 3 as a file at `-n 4`); a live cell skipped at 34 s when three cells started the local store at once (alone it
-starts; 2026-12-02).
+of 3 as a file at `-n 4`); a live cell skipped at 34 s when three cells started the local store at once (2026-12-02;
+cause not established, not the restart race; the launch's xattr probe race is fixed, row L1).
 
 **Pipeline target (6a row D2):** a target reached only through a spawnable template passes even when caps or the
 overseer would block that spawn; grandchildren never count; a run launched before D2 resumes unchecked.
@@ -1846,3 +1860,8 @@ periods, one clause per ruling; detail in git history.
   classification and retry, orchestration, harness, messaging) and our code keeps only the policy; we do not maintain
   a database client (the store's hand-built answer classification cut, row store liveness); §3 hard rule "wheel first
   outside the core delta".
+- 2026-12-03 — **Store liveness (lean)** merged: alive from `server.lock`, serving from each server's own answer;
+  the wheels' signals decide whether the store answered (botocore, psycopg, libpq), the hand-built classification cut
+  (user: "we do not maintain a db client"); the catalog connection retried with tenacity; a 5xx after botocore's
+  retries is the store failing (HTTP: the server's fault); toolkit `storelib` pins botocore's standard retries (row
+  T1). Live cells run with `-rs`.
