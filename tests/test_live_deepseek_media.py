@@ -50,4 +50,6 @@ def test_flash_takes_an_image_and_a_parsed_pdf_and_refuses_an_inline_pdf(tmp_pat
     reply = httpx.post("https://api.deepseek.com/responses", json=body, timeout=60,
                        headers={"Authorization": "Bearer " + os.environ["DEEPSEEK_API_KEY"]})
     print("inline input_file ->", reply.status_code, reply.text[:300])
-    assert reply.status_code >= 400
+    if reply.status_code in (401, 429) or reply.status_code >= 500:
+        pytest.skip(f"inconclusive: HTTP {reply.status_code}")
+    assert reply.status_code == 400 and "Files API" in reply.text

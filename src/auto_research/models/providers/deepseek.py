@@ -83,7 +83,7 @@ DEEPSEEK_VENDOR = ResponsesVendor(
     # combination, so this is measured, not read.
     resolve_refs_in=frozenset({"anyOf"}),
     # The Responses compatibility table (api-docs.deepseek.com/guides/responses_api, re-read
-    # 2026-11-04): "`function` supported; `web_search` supported with `deepseek-v4-pro`; other types
+    # 2026-11-04): "`function` supported; `web_search` supported with the Pro model (not configured here); other types
     # ignored", and "`file_search` / `code_interpreter` / `computer_use` / `mcp` / other built-in
     # tools | Ignored". This project declares only function tools. The server-side tool-search
     # tool is one of the ignored types, so deferred loading would leave the model unable to resolve a deferred

@@ -75,7 +75,7 @@ roles:
           reasoning: {effort: high}
       # `deepseek-flash` (DeepSeek-V4.1-Flash-1017) is DeepSeek's only model here (user, 2026-12-02);
       # the 2026-08-25 project policy that made every DeepSeek model text-only is retired (2026-11-04).
-      # NOTE: in the grid this member failed 5 of 20 reviews with "provider returned no structured
+      # NOTE: in the grid the since-removed Pro model failed 5 of 20 reviews with "provider returned no structured
       # output for ToolReviewVerdict" -- a 25 per cent hard failure on long ReAct trajectories that
       # a nine-schema probe on short conversations did not reveal. A gate_bench review is a shorter
       # exchange, so it may not recur here; if it does, its n is what suffers and the run must say so.
