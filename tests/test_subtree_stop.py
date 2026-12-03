@@ -514,7 +514,12 @@ def test_a_child_whose_turn_end_was_accepted_before_its_stop_keeps_its_report(tm
     lands in (the coordinator warned while the worker worked, then stops it the moment the worker's
     ``turn_end`` is accepted). The filed report stands: delivered to the coordinator once
     (``spawn.report`` filed, one ``inbox.put``), the report locked by its acceptance, and the worker stopped
-    after it (its ``unit.stop`` after the delivery, the stop answering no brief)."""
+    after it (its ``unit.stop`` after the delivery, the stop answering no brief).
+
+    Each leg pins where the stop lands, read when it is called: on our own loop nothing yields between the
+    acceptance and the delivery, so the worker has filed and its report is delivered by then (the moment is
+    unreachable there, and this pins that); on an SDK session the driver awaits the runtime's interrupt
+    after the acceptance, so the worker is still working, its report undelivered: the case itself."""
     from tests.invariants.drivers import open_run
 
     seen: dict[str, object] = {}
@@ -533,10 +538,15 @@ def test_a_child_whose_turn_end_was_accepted_before_its_stop_keeps_its_report(tm
                 await _until(lambda: len(worker.sent) == 1, what="the worker's turn")
                 seen["warned"] = (await spawner.stop(LEAD, WORKER0, call="s1")).text
                 warned.set()
-                accepted = lambda: any(r["event"].endswith("turn.accepted") and r["actor"] == WORKER0  # noqa: E731
-                                       for r in run._ledger_events())
-                while not accepted():
-                    await asyncio.sleep(0)
+                loop = asyncio.get_running_loop()
+                end = loop.time() + 60
+                while not any(r["event"].endswith("turn.accepted") and r["actor"] == WORKER0
+                              for r in run._ledger_events()):
+                    if loop.time() > end:
+                        raise AssertionError("the worker's turn_end was never accepted")
+                    await asyncio.sleep(0)  # the next step of the loop: the stop lands as early as it can
+                seen["at_stop"] = (spawner.children[WORKER0].status, any(
+                    r["event"] == "spawn.report" and r["data"].get("instance") == WORKER0 for r in run._ledger_events()))
                 seen["stopped"] = (await spawner.stop(LEAD, WORKER0, call="s2", confirm=True)).text
                 return _filed("worker")[0]
 
@@ -548,6 +558,7 @@ def test_a_child_whose_turn_end_was_accepted_before_its_stop_keeps_its_report(tm
             return turn, _rows(run)
 
     turn, rows = _run(go())
+    assert seen["at_stop"] == (("filed", True) if leg == "auto_research" else ("working", False)), seen["at_stop"]
     assert seen["warned"].startswith(f"{WORKER0}'s subtree holds open work"), seen["warned"]
     reports = [r for r in rows if r["event"] == "spawn.report" and r["data"]["instance"] == WORKER0]
     assert [(r["data"]["key"], r["data"]["filed"]) for r in reports] == [("brief/1", True)], reports
