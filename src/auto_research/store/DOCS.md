@@ -203,7 +203,10 @@ orchestration.yaml stores: ──► config.stores()  (bound once per process, l
   `launch.holders(store)` → pids of this user's processes holding `server.lock` (for stopping only).
   `health.check_store_servers` and `ready_problems` read `down` (`not answering: …`,
   `store_servers: not answering: …`). `python -m auto_research.store status` prints one line per
-  server, `  <iam|gateway|postgres>: serving|not serving`, for a running set.
+  server, `  <iam|gateway|postgres>: serving|not serving`, for a running set; for a local store whose
+  servers are not running it asks no catalog (`live keys: catalog not read (its servers are not
+  running)`), and `store stop` answers `not running` the same way, so neither waits the catalog's
+  `store_catalog_retry_s`.
 - `health.check_store_config`, `check_store_servers`, `check_store_admin`, `check_store_buckets`, async
   `check_store_catalog`: preflight items registered as `store_config` … `store_catalog`, each raising one
   `RuntimeError` naming every store's problem and what to do.
@@ -549,7 +552,10 @@ StoreRecords(agent=<principal>, run, writable=writable_area([...]))   one per un
   statement did not answer when psycopg marks its connection `broken`; a catalog connection, when libpq's
   ping says `NO_RESPONSE` or `REJECT` (`catalog.connect`). `agents.react.brief_records`, `guard.inputs`
   and `_begin` read it. Residual (main's ruling, review F1): an IAM outage reaches a run only as a tool's
-  own error (pre-call reads use the admin key).
+  own error (pre-call reads use the admin key). Observed on versitygw 1.11.0 (2026-12-03): with its IAM
+  service killed, a unit key's request is answered 500 once its client's attempts are spent (the store
+  failing, by the line above), an unknown key with IAM up 403, and the admin key, which needs no IAM,
+  still lists.
 - **Log parsing.** The gateway writes AWS's server-access-log format with the key unescaped (spaces
   allowed) and the request URI escaped: `parse_access_line` reads the object from the URI and accepts
   it only where the key field says the same; the window starts at a line boundary and ends at the last
@@ -1164,3 +1170,4 @@ current behaviour; this list keeps each one-line.
   status as the store failing (an outage, a run incident), a 4xx as its answer; residual: an IAM outage reaches a
   run only as a tool's own error. One race test kept (8 launchers on a stopped store); the RunLaunch race test
   deleted.
+- 2026-12-03 — Row ST (store liveness tests): `store status` on a local store whose servers are not running asks no catalog (`live keys: catalog not read (its servers are not running)`; it waited `store_catalog_retry_s`, 30 s); `store stop` answers `not running` without it, as before. The versitygw dead-IAM observation moved here from its deleted test.

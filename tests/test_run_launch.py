@@ -177,16 +177,21 @@ def test_a_store_that_cannot_serve_is_store_not_ready_and_a_reconciler_fault_is_
         with pytest.raises(RuntimeError, match="store db is not ready: store_buckets") as raised:
             asyncio.run(runtime.start_run_stores(RUN, held, monitor))
         assert not isinstance(raised.value, runtime.StoreNotReady)
+        import os
+        import signal
+
         from tests.test_store_servers import set_settings
 
-        real_serving = launch.serving
-        # The S3 gateway not serving (its own answer is the fake); launch.start waits
+        # The S3 gateway not serving (stopped: its port accepts, nothing answers); launch.start waits
         # store_ready_timeout_s for a running set to serve: 1 s here, not the full 30 s.
-        monkeypatch.setattr(launch, "serving", lambda store: {**real_serving(store), "gateway": False})
-        set_settings(store_ready_timeout_s=1)
-        with pytest.raises(runtime.StoreNotReady, match="S3 gateway"):  # launch.start or store_servers
-            asyncio.run(runtime.start_run_stores(RUN, held, monitor))
-        monkeypatch.setattr(launch, "serving", real_serving)
+        gateway = launch.status(made)["pids"]["gateway"]
+        set_settings(store_ready_timeout_s=1, store_connect_timeout_s=0.5)
+        os.kill(gateway, signal.SIGSTOP)
+        try:
+            with pytest.raises(runtime.StoreNotReady, match="S3 gateway"):  # launch.start or store_servers
+                asyncio.run(runtime.start_run_stores(RUN, held, monitor))
+        finally:
+            os.kill(gateway, signal.SIGCONT)
         s3 = made.admin_client("s3")
         for bucket in made.buckets:
             s3.create_bucket(Bucket=bucket)

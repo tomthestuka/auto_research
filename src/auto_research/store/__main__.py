@@ -70,8 +70,10 @@ def _status(store) -> list[str]:
     from auto_research.store.config import LocalStore
 
     lines = [f"store {store.name} ({store.kind}, S3 {store.s3_endpoint})"]
+    running = True
     if isinstance(store, LocalStore):
         record = launch.status(store)
+        running = record is not None
         if record is None:
             lines.append("  servers: not running")
         else:
@@ -82,7 +84,8 @@ def _status(store) -> list[str]:
                 lines.append(f"  servers: running without a record, pids {launch.holders(store)}")
             lines += [f"  {server}: {'serving' if ok else 'not serving'}"
                       for server, ok in launch.serving(store).items()]
-    keys = _live_keys(store)
+    # A stopped local store's catalog is not asked: learning so would cost the catalog's retry budget.
+    keys = _live_keys(store) if running else "catalog not read (its servers are not running)"
     if isinstance(keys, str):
         lines.append(f"  live keys: {keys}")
     else:

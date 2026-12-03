@@ -6,6 +6,7 @@ from __future__ import annotations
 from tests.seats import coordinator_definition
 
 import asyncio
+import contextlib
 import json
 import os
 import shutil
@@ -38,10 +39,13 @@ SOCKETS_PARENT = "/dev/shm"
 def set_settings(**keys) -> None:
     """Write ``keys`` (the store-liveness settings: ``store_ready_timeout_s``, ``store_connect_timeout_s``,
     ``store_catalog_retry_s``, ``store_s3_attempts``) into the ``orchestration.yaml`` this process reads;
-    production reads them at each use."""
+    production reads them at each use. Only a test's own configuration (``make_store``'s, under the temp
+    root) is written, never the repository's."""
     from auto_research.config_paths import orchestration_yaml
 
     path = orchestration_yaml()
+    assert os.environ.get(CONFIG_DIR_ENV) and path.resolve().is_relative_to(Path(tempfile.gettempdir()).resolve()), \
+        f"set_settings would write {path}: declare a store with make_store first"
     path.write_text(yaml.safe_dump({**(yaml.safe_load(path.read_text()) or {}), **keys}))
 
 
@@ -94,6 +98,39 @@ def make_store(tmp_path, monkeypatch):
         for folder in {*sockets_made, *(str(store.socket_dir) for store in made)}:
             shutil.rmtree(folder, ignore_errors=True)
         store_config.reset()
+
+
+@contextlib.contextmanager
+def ended_while_it_waits_on(store, table: str, end: bool = True):
+    """Inside the block, a statement of the code under test that reads ``table`` waits on a lock another
+    session holds; with ``end`` its backend is terminated while it waits (``pg_terminate_backend``),
+    so psycopg marks its connection broken. The lock is released when the block ends."""
+    import psycopg
+
+    dsn = store.admin_dsn()
+    with psycopg.connect(dsn) as holder, psycopg.connect(dsn, autocommit=True) as admin:
+        holder.execute(f"LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE")  # held until the rollback
+        blocker = holder.info.backend_pid
+
+        def end_the_waiting_statement():
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                row = admin.execute("SELECT pid FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
+                                    "AND pid NOT IN (pg_backend_pid(), %s)", (blocker,)).fetchone()
+                if row:
+                    admin.execute("SELECT pg_terminate_backend(%s)", row)
+                    return
+                time.sleep(0.05)
+
+        killer = threading.Thread(target=end_the_waiting_statement) if end else None
+        if killer:
+            killer.start()
+        try:
+            yield
+        finally:
+            if killer:
+                killer.join()
+            holder.rollback()
 
 
 def _check(name: str) -> str | None:
@@ -191,16 +228,29 @@ def _alive(pid: int) -> bool:
     return Path(f"/proc/{pid}/stat").read_text().split(") ", 1)[1][0] != "Z"
 
 
-def test_a_held_set_not_serving_is_refused_naming_its_servers_and_left_untouched(make_store):
-    """``server.lock`` held and a server not serving at ``store_ready_timeout_s`` (the gateway killed):
-    the launch refuses, naming it, stops nothing and restarts nothing; ``stop`` clears the set."""
+def test_a_held_set_is_shared_once_it_serves_within_its_ready_bound_and_refused_past_it(make_store):
+    """``server.lock`` held: a gateway stopped for 1 s as a launch looks (review F4 b) is waited for
+    within ``store_ready_timeout_s`` and the set shared; a gateway that never serves again (killed) is
+    refused at the bound, naming it, and nothing is stopped or restarted; ``stop`` clears the set."""
     store = make_store()
     record = launch.start(store)
-    set_settings(store_ready_timeout_s=1, store_connect_timeout_s=0.5)
-    os.kill(record["pids"]["gateway"], signal.SIGTERM)
-    _wait_for(lambda: not _alive(record["pids"]["gateway"]))
+    set_settings(store_ready_timeout_s=3, store_connect_timeout_s=0.5)
+    gateway = record["pids"]["gateway"]
+    os.kill(gateway, signal.SIGSTOP)
+    timer = threading.Timer(1, os.kill, (gateway, signal.SIGCONT))
+    timer.start()
+    try:
+        assert launch.start(store) == record
+    finally:
+        timer.join()
+        os.kill(gateway, signal.SIGCONT)
+    os.kill(gateway, signal.SIGTERM)
+    _wait_for(lambda: not _alive(gateway))
+    started = time.monotonic()
     with pytest.raises(RuntimeError, match="its servers run but do not serve: S3 gateway"):
         launch.start(store)
+    # the bound, then the round of probes in flight (each at most a 1 s connect), + 1 s slack
+    assert 3 <= time.monotonic() - started < 3 + 3 * 1 + 1
     assert _alive(record["pids"]["iam"]) and _alive(record["pids"]["postgres"]), "a launch stopped the set"
     assert launch.status(store) == record
     assert launch.stop(store) is True
@@ -250,18 +300,34 @@ def test_a_socket_dir_in_the_temp_root_is_refused(make_store):
         shutil.rmtree(sockets, ignore_errors=True)
 
 
-def test_a_held_set_without_a_complete_record_is_shared_while_it_serves(make_store):
+def test_a_held_set_without_its_record_is_shared_reported_and_stopped_by_the_command(make_store, capsys):
     """A start that died after spawning its servers leaves a record without pids (or, removed by hand,
-    none): the lock is held and every server serves, so the next start shares the set; ``stop`` finds
-    its processes by the lock they hold and ends them."""
+    none): the lock is held and every server serves, so the next start shares the set; ``store status``
+    reports it running (its lock's holders, review F2) and ``store stop`` ends them, as the launch's
+    refusal tells the user to. A torn record never passes for "no record" (review F4 c): start, status
+    and stop each raise naming the file."""
+    import re
+
+    from auto_research.store.__main__ import main
+
     store = make_store()
     first = launch.start(store)
-    (store.state_dir / "servers.json").write_text(json.dumps({**first, "pids": {}}))
+    assert main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert all(f"  {server}: serving" in out for server in ("iam", "gateway", "postgres")), out
+    path = store.state_dir / "servers.json"
+    path.write_text("{torn")
+    for call in (launch.start, launch.status, launch.stop):
+        with pytest.raises(RuntimeError, match=f"its record {re.escape(str(path))} cannot be read"):
+            call(store)
+    path.write_text(json.dumps({**first, "pids": {}}))
     assert launch.start(store) == {**first, "pids": {}}
-    (store.state_dir / "servers.json").unlink()
+    path.unlink()
     assert launch.start(store) == {}
     assert set(first["pids"].values()) <= set(launch.holders(store))
-    assert launch.stop(store) is True and launch.holders(store) == [] and launch.status(store) is None
+    assert main(["status"]) == 0 and "servers: running without a record" in capsys.readouterr().out
+    assert main(["stop"]) == 0 and "store db: stopped" in capsys.readouterr().out
+    assert launch.holders(store) == [] and launch.status(store) is None
 
 
 def test_the_record_is_written_before_any_server_starts(make_store, monkeypatch):
@@ -282,6 +348,24 @@ def test_the_record_is_written_before_any_server_starts(make_store, monkeypatch)
     assert first["host"] == socket.gethostname() and first["settings"] == record["settings"]
     assert first["pids"] == {}
     assert set(record["pids"]) == {"iam", "gateway", "postgres"} and all(record["pids"].values())
+
+
+def test_a_start_that_fails_after_its_record_leaves_no_record_and_no_server(make_store, monkeypatch):
+    """Postgres failing to start after the record was written and the gateway and IAM service started:
+    the start stops what it started and removes the record (``server.lock`` released), so the next
+    start begins afresh and serves. The failure is the fake."""
+    store = make_store()
+    real = launch._start_postgres
+
+    def fails(*args):
+        raise RuntimeError("Postgres did not start (the test's)")
+
+    monkeypatch.setattr(launch, "_start_postgres", fails)
+    with pytest.raises(RuntimeError, match="the test's"):
+        launch.start(store)
+    assert not (store.state_dir / "servers.json").exists() and launch.holders(store) == []
+    monkeypatch.setattr(launch, "_start_postgres", real)
+    assert launch.start(store)["pids"] and launch.down(store) == []
 
 
 def test_a_stale_pid_file_naming_a_live_process_is_never_signalled_and_set_aside_at_start(make_store):
@@ -315,63 +399,6 @@ def test_a_stale_pid_file_naming_a_live_process_is_never_signalled_and_set_aside
     finally:
         bystander.kill()
         bystander.wait()
-
-
-def test_the_status_command_says_whether_each_server_serves(make_store):
-    from auto_research.store.__main__ import _status
-
-    store = make_store()
-    launch.start(store)
-    lines = _status(store)
-    for server in ("iam", "gateway", "postgres"):
-        assert f"  {server}: serving" in lines, lines
-
-
-def test_a_held_set_without_a_record_is_reported_and_stopped_by_the_command(make_store):
-    """Review F2: a held set whose record was removed is running to ``store status`` (its lock's
-    holders) and ``store stop`` ends it, as the launch's refusal tells the user to."""
-    from auto_research.store.__main__ import _status, _stop
-
-    store = make_store()
-    launch.start(store)
-    (store.state_dir / "servers.json").unlink()
-    assert any("running without a record" in line for line in _status(store)), _status(store)
-    assert _stop(store, force=False) == "store db: stopped"
-    assert launch.holders(store) == [] and launch.status(store) is None
-
-
-def test_a_held_set_that_serves_within_its_ready_bound_is_shared(make_store):
-    """Review F4 (b): a gateway stopped for 1 s as a launch looks is waited for within
-    ``store_ready_timeout_s`` and the set is shared, never refused or restarted."""
-    store = make_store()
-    record = launch.start(store)
-    set_settings(store_ready_timeout_s=5, store_connect_timeout_s=0.5)
-    gateway = record["pids"]["gateway"]
-    os.kill(gateway, signal.SIGSTOP)
-    timer = threading.Timer(1, os.kill, (gateway, signal.SIGCONT))
-    timer.start()
-    try:
-        assert launch.start(store) == record
-    finally:
-        timer.join()
-        os.kill(gateway, signal.SIGCONT)
-
-
-def test_an_unreadable_record_of_a_held_set_is_refused_naming_it(make_store):
-    """Review F4 (c): a torn ``servers.json`` never passes for "no record": start, status and stop
-    each raise naming the file."""
-    import re
-
-    store = make_store()
-    record = launch.start(store)
-    path = store.state_dir / "servers.json"
-    path.write_text("{torn")
-    try:
-        for call in (launch.start, launch.status, launch.stop):
-            with pytest.raises(RuntimeError, match=f"its record {re.escape(str(path))} cannot be read"):
-                call(store)
-    finally:
-        path.write_text(json.dumps(record))
 
 
 def _launch_at(barrier, queue) -> None:
@@ -449,23 +476,6 @@ def test_a_catalog_that_stalls_for_a_moment_is_ridden_out(make_store):
     finally:
         waker.wait()
         os.kill(postmaster, signal.SIGCONT)
-
-
-def test_a_stopped_catalog_is_unreachable_after_its_budget(make_store):
-    import subprocess
-
-    from auto_research.store import catalog
-    from auto_research.store.records import StoreUnreachable
-
-    store = make_store()
-    launch.start(store)
-    set_settings(store_catalog_retry_s=2, store_connect_timeout_s=0.5)
-    subprocess.run([launch._binary("pg_ctl"), "-D", str(store.state_dir / "postgres"), "-m", "fast", "-w", "stop"],
-                   check=True, capture_output=True)
-    started = time.monotonic()
-    with pytest.raises(StoreUnreachable):
-        catalog.connect(store.admin_dsn())
-    assert 2 * 0.9 <= time.monotonic() - started < 2 + 3
 
 
 def test_a_postgres_that_misses_its_stop_bound_leaves_no_other_server_running(make_store, monkeypatch):

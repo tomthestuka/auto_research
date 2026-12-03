@@ -104,6 +104,13 @@ Nothing under `src/` imports `tests`.
   `filed_chains`), `cited`, `closure`, `spawn_records`, `spawn_problems`, `reviewer_check`, `cost_usd`,
   `keep_artifacts`.
 
+`test_store_servers` (the store's server tests and the store fixtures other store test files import):
+`make_store` (a throwaway local store, its socket folder removed at teardown), `set_settings(**keys)`
+(store-liveness settings into the test's own `orchestration.yaml`; refuses a configuration outside the
+temp root), `ended_while_it_waits_on(store, table, end=True)` (a statement reading `table` waits on a
+lock another session holds; its backend terminated while it waits). `test_store_liveness`: `shm` (a
+`/dev/shm` socket folder, removed at teardown); `NO_RETRY_S` (a catalog budget shorter than any attempt).
+
 `seats`: `seat`, `from_seat`, `configured_seat`, `env_seat`, `parse_seats`, `models_config`,
 `topology_config` (overridden seats re-pinned to the override's first member), `write_config_dir`,
 `seated`, `coordinator_definition`, `worker_topology`, `stand_in`, `no_call_lead`, `NoCallModel`.
@@ -143,3 +150,4 @@ Nothing under `src/` imports `tests`.
 - 2026-12-02 — Row F1a, user rulings: B9's window 130k (forced line 97k); its turn-2 "opens with figures" checks replaced by the ruled principle (a compaction loses nothing: every figure receipt minted before a cut is named in its record or listed by a result the record names, and `view_receipt` returns its image; `_figures_lost`); production's figure carrying unchanged. `test_live_streaming.py`'s import-time `load_dotenv()` removed.
 - 2026-12-03 — Row D (docs pass): the 12-02 live-cell rulings recorded (coder-wait mechanism cells brief the coder as a testing session; the stop cell reads the coordinator's `unit.end`; the real authoring cycle runs one link for 150 min; the vendor cell's declared-set check skips the co-lead's calls, which run in the holder's instance context; a cell failing on its own harness is a dev-infrastructure failure).
 - 2026-12-03 — Row S6 (subtree stop): the oracle's `Run.stop(role, script, *, seat, brief, after)` briefs a child seat by its parent's `rebrief`, its model stalled on `HOLD` (a vendor call that never returns), and stops it through production's `Spawner.stop`, unconfirmed (the warning, read from `stop.warned`) then confirmed; returns `Stopped` (the turn read as `Run.turn` reads one, "filed" from an accepted `turn_end` line; the warning; the answer; the `unit.stop` instances leaf to root), and fails when the stopped turn's task still runs after the stop answered. `tests/invariants/test_subtree_stop.py` unmarked (parent seat kinds through `PARENT_ROLE`, clause 1 `after=2`, its accepted-line check by suffix).
+- 2026-12-03 — Row ST (the store-liveness test team's review): liveness tests pin our decisions, not the wheels' behaviour (S3 clients by their resolved `meta.config`; the classifier one case per decision; PQping REJECT through the catalog module's ping, no fake Postgres; no ping after a timed-out connection, its wait bounded, pinning the catalog's `connect_timeout`); timeout and budget tests assert an upper bound; quick-tier catalog tests take one attempt (`NO_RETRY_S`), the two that wait a budget or psycopg's connect in `SLOW_TESTS`; `/dev/shm` socket folders removed; private entry points replaced by `store.__main__.main` and a closed S3 port (gate G1); the lock-and-terminate scaffold one helper; held-set tests merged; duplicates and a test that could not fail deleted; added: a failed start leaves no record, `PGCONNECT_TIMEOUT` rounding, the S3 half of `brief_records` through `StoreRecords`, the stopped store's `status`/`stop` bounded.
