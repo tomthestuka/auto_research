@@ -371,6 +371,12 @@ def after_stop(rows: list[dict], names: set[str]) -> list[tuple[str, str]]:
     return out
 
 
+def _args(row: dict) -> dict:
+    """A ``.tool_call`` line's arguments: the ledger records them as the JSON text the model sent."""
+    args = (row.get("data") or {}).get("args") or {}
+    return json.loads(args) if isinstance(args, str) else args
+
+
 def stop_records(rows: list[dict]) -> dict[str, Any]:
     """What production recorded of the stop: ``lead``'s ``stop`` calls and answers, the warning(s), each
     ``unit.stop``/``unit.end``, ``stop.end``, the overseer's lines, the briefs handed and the deliveries,
@@ -380,7 +386,7 @@ def stop_records(rows: list[dict]) -> dict[str, Any]:
                 if r["event"] == event and all((r.get("data") or {}).get(k) == v for k, v in match.items())]
 
     return {
-        "calls": [{"at": i, **(r["data"].get("args") or {})} for i, r in enumerate(rows) if r.get("actor") == LEAD
+        "calls": [{"at": i, **_args(r)} for i, r in enumerate(rows) if r.get("actor") == LEAD
                   and r["event"].endswith(".tool_call") and (r.get("data") or {}).get("tool") == "stop"],
         "answers": [{"is_error": a.get("is_error"), "text": str(a.get("text") or "")[:800]}
                     for a in live_team.tool_results(rows, LEAD, "stop")],
