@@ -220,8 +220,10 @@ class _Records:
         self.held, self.down = set(held), down
 
     def version_problem(self, argument, record):
-        if self.down:
-            raise ConnectionError("the gateway did not answer")
+        if self.down:  # botocore's transport error once its retries are spent: no answer
+            from botocore.exceptions import EndpointConnectionError
+
+            raise EndpointConnectionError(endpoint_url="http://127.0.0.1:1")
         return None if record["key"] in self.held else f"argument {argument}: no such version"
 
 
@@ -275,8 +277,9 @@ def test_a_store_that_does_not_answer_the_record_check_is_a_run_incident(tmp_pat
 
 @pytest.mark.parametrize("status", [403, 400])
 def test_a_store_that_answers_with_a_refusal_is_no_run_incident(tmp_path, status):
-    """Review RC0cd F6: only a store that does not answer (no connection, a timeout, a 5xx) stops the run;
-    a refusal it answered, or our own bug, stays what it is."""
+    """Review RC0cd F6: only a store that does not answer (botocore's transport error: no connection, a
+    timeout) or fails (a 5xx after botocore's retries; main's ruling, review F1) stops the run; a refusal
+    it answered (a 4xx), or our own bug, stays what it is."""
     from botocore.exceptions import ClientError
 
     class _Refusing(_Records):
@@ -290,12 +293,18 @@ def test_a_store_that_answers_with_a_refusal_is_no_run_incident(tmp_path, status
         _run(turn_problems(None, UnitTurn(report=workspace, records=_Refusing())))
     assert not isinstance(raised.value, RunIncident)
 
-    class _Busy(_Records):
-        def version_problem(self, argument, record):
-            raise ClientError({"Error": {"Code": "503"}, "ResponseMetadata": {"HTTPStatusCode": 503}}, "HeadObject")
+    from botocore.exceptions import EndpointConnectionError
 
-    with pytest.raises(StoreUnreachable):
-        _run(turn_problems(None, UnitTurn(report=workspace, records=_Busy())))
+    for outage in (EndpointConnectionError(endpoint_url="http://127.0.0.1:1"),  # no answer
+                   ClientError({"Error": {"Code": "503"}, "ResponseMetadata": {"HTTPStatusCode": 503}},
+                               "HeadObject")):  # the store failing
+
+        class _Busy(_Records):
+            def version_problem(self, argument, record, outage=outage):
+                raise outage
+
+        with pytest.raises(StoreUnreachable):
+            _run(turn_problems(None, UnitTurn(report=workspace, records=_Busy())))
 
 
 def test_a_toolkit_whose_branch_does_not_read_is_an_infrastructure_fault_not_an_uncommitted_tool(tmp_path):
@@ -464,6 +473,7 @@ def _silent_store_view(tmp_path, monkeypatch, run_id="r1"):
     """A unit's view of the store's records (production's ``StoreRecords`` and its admin client) over a
     declared store whose gateway does not answer: its S3 port is claimed and nothing listens there (the
     network edge, faked by absence)."""
+    from auto_research import env
     from auto_research.store.config import stores
     from auto_research.store.records import StoreRecords
     from tests.ports import free_ports
@@ -478,6 +488,8 @@ def _silent_store_view(tmp_path, monkeypatch, run_id="r1"):
         "admin_env": {"s3_access_key": "RC0_S3_KEY", "s3_secret_key": "RC0_S3_SECRET",
                       "catalog_password": "RC0_CATALOG"},
     }]})
+    real = env.runtime_timeouts  # a 1 s catalog budget: the outage, not the wait, is under test
+    monkeypatch.setattr(env, "runtime_timeouts", lambda: real()._replace(store_catalog_retry_s=1.0))
     return StoreRecords(agent="analyst_worker_0", run=run_id, stores=[store])
 
 
@@ -522,7 +534,7 @@ def test_a_store_outage_at_a_workers_record_check_ends_its_turn_as_a_run_inciden
     with pytest.raises(HarnessFault) as raised:
         _run(worker.run_brief("q", sender="analyst_lead"))
     assert raised.value.account_wide and isinstance(raised.value.cause, StoreUnreachable)
-    assert "did not answer the check of db data/k/s/a.dat" in str(raised.value.cause)
+    assert "did not answer" in str(raised.value.cause)  # its catalog's retirement check is asked first
     (fault,) = _events(monitor, "analyst.brief.harness_fault")
     assert fault.data.get("tool") == "turn_end"
 

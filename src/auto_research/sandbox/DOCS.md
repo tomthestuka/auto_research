@@ -1474,7 +1474,9 @@ with the runtime's own functions, as Layer-B checks:
   `layer_b.validation_data` (tests job): the brief's validation records, copied from the real store into
   each run's store (`store.ci`), must exist there; checked before any test runs.
   **Faults outside the change** (ruling B): `infrastructure.store_start` (the run's throwaway store did
-  not start, or could not be swept) and `infrastructure.real_store` (the real store did not answer the
+  not start, or could not be swept), `infrastructure.store_unanswered` (`INFRA_STORE_UNANSWERED`: it did
+  not answer a watched call's opening read, a `CIStore.calls` entry marked `unreachable`; checked after
+  pytest, before the sweep, row G1) and `infrastructure.real_store` (the real store did not answer the
   validation precheck) fail the tests job and set `GateReport.infrastructure` (`passing`, `recurring`),
   which the holder's submit refunds (`agents/DOCS.md`) — only when every failing check is one: a run
   that cannot be judged (its store, or the brief's data) ends Layer B with that one check. A run gets a store only when its packages include
@@ -2580,3 +2582,4 @@ says otherwise.
 - 2026-12-02 — Row U1 review: `coder.usage_unbooked` when a Codex turn's usage reached no ledger line.
 - 2026-12-03 — Row S1 review: `PersistentSandbox._call` abandoned by a cancel kills its REPL (the next call starts a fresh one), so a unit whose turn a parent's stop cancelled never reads the abandoned call's result line as its next call's.
 - 2026-12-03 — Row S4 (a stopped holder's pipeline as one node; review fix: no uncommit under a cancel, the session's close saves the commit as a patch): `merge_queue._land` waits, under the lock, for a fast-forward a cancel arrived during, writes `pipeline.land` when the branch moved, then re-raises, so a stop's reconcile reads a settled branch (the "cancel during the fast-forward releases the lock" residual closed).
+- 2026-12-03 — Store liveness row G1 (main's ruling, S1 review F2): a watched call the run's throwaway store did not answer (`StoreUnreachable` at its opening read) stops Layer B with `infrastructure.store_unanswered` (`passing`: not judged, no submission charged) before the sweep.

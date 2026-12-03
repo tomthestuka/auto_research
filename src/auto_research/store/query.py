@@ -17,7 +17,7 @@ from typing import Any, Mapping
 import psycopg
 from psycopg.rows import dict_row
 
-from auto_research.store.catalog import claim_seq_sql
+from auto_research.store.catalog import aconnect, claim_seq_sql
 
 #: What a query can ask for.
 VIEWS = ("products", "current", "objects")
@@ -31,7 +31,6 @@ ARGUMENTS = ("store", "view", "bucket", "kind", "subject", "state", "recipe_hash
 _HASH_PREFIX = re.compile(r"^[0-9a-f]{8,64}$")
 #: Each session is read-only and bounded, whatever the login could do.
 _SESSION_OPTIONS = "-c default_transaction_read_only=on -c statement_timeout=10000"
-_CONNECT_TIMEOUT_S = 10
 
 
 class QueryError(ValueError):
@@ -94,11 +93,18 @@ async def query(conn: psycopg.AsyncConnection, arguments: Mapping[str, Any], *, 
 
 async def run(dsn: str, arguments: Mapping[str, Any], *, store: str) -> dict[str, Any]:
     """:func:`query` on a session of its own over ``dsn`` (a reader-class login, ``Credentials.dsn``),
-    read-only and with a statement timeout."""
-    async with await psycopg.AsyncConnection.connect(
-        dsn, autocommit=True, options=_SESSION_OPTIONS, connect_timeout=_CONNECT_TIMEOUT_S,
-    ) as conn:
-        return await query(conn, arguments, store=store)
+    read-only and with a statement timeout; connected through ``catalog.aconnect`` (the store's connect
+    timeout, a catalog that does not answer retried, then ``StoreUnreachable``); a statement whose
+    connection psycopg marks broken is ``StoreUnreachable`` too, never re-run."""
+    from auto_research.store.records import StoreUnreachable  # records imports this module's users
+
+    async with await aconnect(dsn, autocommit=True, options=_SESSION_OPTIONS) as conn:
+        try:
+            return await query(conn, arguments, store=store)
+        except psycopg.OperationalError as exc:
+            if conn.broken:  # psycopg's own signal: the server stopped answering
+                raise StoreUnreachable(f"the catalog of store {store} stopped answering a query") from exc
+            raise
 
 
 #: What the products and objects views say of a product: its recipe (inputs apart), state, flags

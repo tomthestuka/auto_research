@@ -467,6 +467,36 @@ def test_a_store_that_does_not_start_is_infrastructure_not_the_change(tmp_path, 
     assert "the throwaway store did not start" in check.detail and "lies outside it" in check.detail
 
 
+def test_a_ci_store_that_does_not_answer_a_call_is_infrastructure_not_the_change(tmp_path, store_config, real_store,
+                                                                                  monkeypatch):
+    """Row G1 (main's ruling 2026-12-03, S1 review F2): the run's throwaway store not answering a
+    watched call's opening listing (its gateway's network refusing once, then answering) is a fault
+    outside the change: the run is not judged (no ``layer_b.returns.store`` failure, no write read as
+    written outside a call), the submission is not charged (``passing``)."""
+    import sys
+
+    import botocore.exceptions
+
+    from auto_research.store import records
+
+    listing, failed = records._listing, []
+
+    def gateway_down_once(client, area):  # the gateway's network, as botocore reports a refused connect
+        if not failed and sys._getframe(1).f_code.co_name == "_begin":
+            failed.append(area)
+            raise botocore.exceptions.EndpointConnectionError(endpoint_url="http://127.0.0.1:1")
+        return listing(client, area)
+
+    monkeypatch.setattr(records, "_listing", gateway_down_once)
+    report = _run(_store_repo(tmp_path, _tool(), _CALL, _WRITES), [real_store["plain"]])
+    assert failed, "no watched call's opening listing reached the store"
+    assert not report.passed and report.infrastructure == "passing", report.reason
+    assert not [c for c in _failed(report) if not c.name.startswith("infrastructure.")], \
+        [(c.name, c.detail) for c in _failed(report)]
+    check = next(c for c in report.layer_b if c.name == gate.INFRA_STORE_UNANSWERED)
+    assert "did not answer" in check.detail and "lies outside it" in check.detail, check.detail
+
+
 def test_a_real_store_that_does_not_answer_is_infrastructure_likely_to_recur(tmp_path, store_config, monkeypatch):
     """Ruling B: the validation precheck reaching no real store is outside the change (``recurring``)."""
     for name in ("UNSET_A", "UNSET_B", "UNSET_C"):

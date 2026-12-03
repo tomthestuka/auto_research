@@ -234,22 +234,22 @@ def ready_problems(store) -> list[str]:
 
 
 async def _catalog_problem(store) -> str | None:
-    """Why ``store``'s catalog does not serve: it refuses the admin role, does not answer, or its schema
-    is not the one this code reads (``store.catalog.check_schema``); None when it serves."""
+    """Why ``store``'s catalog does not serve: it refuses the admin role (``catalog.aconnect`` raised the
+    server's answer), does not answer (``StoreUnreachable`` once ``store_catalog_retry_s`` is spent), or
+    its schema is not the one this code reads (``store.catalog.check_schema``); None when it serves."""
     import psycopg
 
-    from auto_research.store.catalog import check_schema
+    from auto_research.store.catalog import aconnect, check_schema
+    from auto_research.store.records import StoreUnreachable
 
     try:
         dsn = store.admin_dsn()
         try:
-            psycopg.connect(dsn, connect_timeout=5).close()
+            await (await aconnect(dsn)).close()
+        except StoreUnreachable as exc:
+            return f"the catalog does not answer: {exc}"
         except psycopg.OperationalError as exc:
-            # A failed connection carries no SQLSTATE: the server's FATAL text says why.
-            refused = any(t in str(exc) for t in ("password authentication failed", "does not exist",
-                                                  "no pg_hba.conf entry"))
-            return ("the catalog " + ("refuses the admin role" if refused else "does not answer")
-                    + f": {str(exc).strip()}")
+            return f"the catalog refuses the admin role: {str(exc).strip()}"
         await check_schema(dsn)
     except Exception as exc:  # noqa: BLE001 - reported as the store's problem
         return str(exc)

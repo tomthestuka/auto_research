@@ -18,15 +18,19 @@ connection expects one in autocommit mode.
 
 from __future__ import annotations
 
+import asyncio
+import math
 import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import psycopg
-from psycopg import sql
+from psycopg import pq, sql
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
+from tenacity import AsyncRetrying, Retrying, retry_if_exception_type, stop_after_delay, wait_exponential_jitter
 
 #: The schema version this code reads and writes; :func:`check_schema` refuses any other.
 SCHEMA_VERSION = 2
@@ -51,6 +55,83 @@ class CatalogError(RuntimeError):
     """The catalog is missing, at another schema version, or a role request was refused."""
 
 
+# -- connections ---------------------------------------------------------------------------------
+
+#: psycopg's own arguments of a connection object; every other keyword is a libpq connection parameter.
+_SESSION_ARGS = frozenset({"autocommit", "prepare_threshold", "context", "row_factory", "cursor_factory"})
+
+
+class _NoAnswer(Exception):
+    """A connection that failed while the server did not answer (the one failure retried)."""
+
+
+def _attempt(conninfo: str, kwargs: dict[str, Any]) -> tuple[dict[str, Any], str, float]:
+    """``(kwargs, target, budget)``: ``connect_timeout`` set unless given (``store_connect_timeout_s`` in
+    whole seconds, libpq's unit), the conninfo libpq's ping asks, and ``store_catalog_retry_s``."""
+    from auto_research.env import runtime_timeouts
+
+    timeouts = runtime_timeouts()
+    kwargs = {"connect_timeout": max(1, math.ceil(timeouts.store_connect_s)), **kwargs}
+    target = make_conninfo(conninfo, **{k: v for k, v in kwargs.items() if k not in _SESSION_ARGS})
+    return kwargs, target, timeouts.store_catalog_retry_s
+
+
+def _classify(error: psycopg.OperationalError, target: str) -> _NoAnswer:
+    """libpq's ping decides (PQping): ``NO_RESPONSE`` or ``REJECT`` (starting, stopping, recovering) did
+    not answer; ``OK`` answered, so ``error`` is a refusal, raised; ``NO_ATTEMPT`` is our bug, raised.
+    psycopg's ``ConnectionTimeout`` did not answer by its type (a ping after it could read a server that
+    resumed as a refusal)."""
+    if isinstance(error, psycopg.errors.ConnectionTimeout):
+        return _NoAnswer()
+    if pq.PGconn.ping(target.encode()) in (pq.Ping.NO_RESPONSE, pq.Ping.REJECT):
+        return _NoAnswer()
+    raise error
+
+
+def _retry(budget: float) -> dict[str, Any]:
+    return {"retry": retry_if_exception_type(_NoAnswer), "stop": stop_after_delay(budget),
+            "wait": wait_exponential_jitter(), "reraise": True}
+
+
+def _unreachable(target: str, budget: float) -> Exception:
+    from auto_research.store.records import StoreUnreachable  # records imports this module's users
+
+    params = conninfo_to_dict(target)
+    where = " ".join(f"{k}={params[k]}" for k in ("host", "port", "dbname") if k in params)
+    return StoreUnreachable(f"the catalog at {where} did not answer within {budget:g} s")
+
+
+def connect(conninfo: str = "", **kwargs: Any) -> psycopg.Connection:
+    """A catalog connection (``with catalog.connect(...) as conn``), ``kwargs`` to psycopg. Only its
+    establishment is retried (tenacity, within ``store_catalog_retry_s``) while the server does not
+    answer (:func:`_classify`), then :class:`~auto_research.store.records.StoreUnreachable`; a statement
+    is never re-run."""
+    kwargs, target, budget = _attempt(conninfo, kwargs)
+    try:
+        for attempt in Retrying(**_retry(budget)):
+            with attempt:
+                try:
+                    return psycopg.Connection.connect(conninfo, **kwargs)
+                except psycopg.OperationalError as exc:
+                    raise _classify(exc, target) from exc
+    except _NoAnswer as failed:
+        raise _unreachable(target, budget) from failed.__cause__
+
+
+async def aconnect(conninfo: str = "", **kwargs: Any) -> psycopg.AsyncConnection:
+    """:func:`connect` for asyncio; the ping runs in a worker thread."""
+    kwargs, target, budget = _attempt(conninfo, kwargs)
+    try:
+        async for attempt in AsyncRetrying(**_retry(budget)):
+            with attempt:
+                try:
+                    return await psycopg.AsyncConnection.connect(conninfo, **kwargs)
+                except psycopg.OperationalError as exc:
+                    raise await asyncio.to_thread(_classify, exc, target) from exc
+    except _NoAnswer as failed:
+        raise _unreachable(target, budget) from failed.__cause__
+
+
 async def apply_schema(dsn: str, *, install: bool = True) -> None:
     """Install the catalog in ``dsn``'s database, upgrade an older one, or confirm it is already at
     :data:`SCHEMA_VERSION`.
@@ -63,7 +144,7 @@ async def apply_schema(dsn: str, *, install: bool = True) -> None:
     refused. ``install=False`` (a store that already serves) upgrades only: a database without the
     catalog is left as it is, for :func:`check_schema` to report.
     """
-    async with await psycopg.AsyncConnection.connect(dsn) as conn:
+    async with await aconnect(dsn) as conn:
         async with conn.transaction():
             # two starts at once (concurrent launches) install or upgrade one after the other
             await conn.execute("SELECT pg_advisory_xact_lock(hashtext('auto_research.catalog.apply_schema'))")
@@ -95,7 +176,7 @@ async def check_schema(dsn: str) -> None:
     log in, and every login holding reader, producer or reconciler has a live credential from this
     catalog. Raises :class:`CatalogError` naming what is wrong.
     """
-    async with await psycopg.AsyncConnection.connect(dsn) as conn:
+    async with await aconnect(dsn) as conn:
         found = await _installed_version(conn)
         if found is None:
             raise CatalogError("no catalog schema in this database; install it with "

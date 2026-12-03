@@ -267,6 +267,7 @@ def test_runtime_timeouts_read_their_keys_and_ship_their_defaults(monkeypatch):
     assert waits.shell_start_s == 7.0
     monkeypatch.setattr(env, "_orch_config", lambda: {})
     assert env.runtime_timeouts() == defaults
+    assert (defaults.store_ready_s, defaults.store_stop_s) == (30.0, 60.0)  # a start's wait, a stop's apart
     assert set(env._RUNTIME_TIMEOUT_KEYS) == set(env.RuntimeTimeouts._fields)
 
     template = Path(__file__).resolve().parents[1] / "config" / "orchestration.yaml.example"

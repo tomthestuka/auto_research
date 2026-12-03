@@ -300,8 +300,9 @@ async def bracket(
 ) -> tuple[Any, Any]:
     """``(raw, CallIO or None)``: run one call inside the unit's store bracket
     (``store.records.StoreRecords.bracket``: the version listing before and after, the access log,
-    the runtime's hashes), or ``(ToolOutcome, None)`` when the store cannot be listed before the
-    call, which then does not run. ``declared``: the stores the tool's manifest names in ``writes``;
+    the runtime's hashes), or ``(ToolOutcome, None)`` when the store refuses the listing before the
+    call, which then does not run; a store that does not answer raises ``StoreUnreachable``, a run
+    incident. ``declared``: the stores the tool's manifest names in ``writes``;
     ``given``: its pinned record arguments. Without a store view the call runs alone."""
     if scope.records is None:
         return await call(), None

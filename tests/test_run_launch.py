@@ -177,14 +177,16 @@ def test_a_store_that_cannot_serve_is_store_not_ready_and_a_reconciler_fault_is_
         with pytest.raises(RuntimeError, match="store db is not ready: store_buckets") as raised:
             asyncio.run(runtime.start_run_stores(RUN, held, monitor))
         assert not isinstance(raised.value, runtime.StoreNotReady)
-        real_down, real_timeout = launch.down, launch.READY_TIMEOUT_S
-        monkeypatch.setattr(launch, "down", lambda store: ["gateway"])  # the S3 gateway stopped answering
-        # launch.start waits READY_TIMEOUT_S for a running set to answer: 1 s here, not the full 30 s.
-        monkeypatch.setattr(launch, "READY_TIMEOUT_S", 1.0)
-        with pytest.raises(runtime.StoreNotReady, match="answer.*gateway"):  # launch.start or store_servers
+        from tests.test_store_servers import set_settings
+
+        real_serving = launch.serving
+        # The S3 gateway not serving (its own answer is the fake); launch.start waits
+        # store_ready_timeout_s for a running set to serve: 1 s here, not the full 30 s.
+        monkeypatch.setattr(launch, "serving", lambda store: {**real_serving(store), "gateway": False})
+        set_settings(store_ready_timeout_s=1)
+        with pytest.raises(runtime.StoreNotReady, match="S3 gateway"):  # launch.start or store_servers
             asyncio.run(runtime.start_run_stores(RUN, held, monitor))
-        monkeypatch.setattr(launch, "down", real_down)
-        monkeypatch.setattr(launch, "READY_TIMEOUT_S", real_timeout)
+        monkeypatch.setattr(launch, "serving", real_serving)
         s3 = made.admin_client("s3")
         for bucket in made.buckets:
             s3.create_bucket(Bucket=bucket)

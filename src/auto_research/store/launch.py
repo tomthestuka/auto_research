@@ -8,13 +8,15 @@ state_dir/                      socket_dir/ (short, local, no jail mounts it)
   logs/       access.log, iam.log, gateway.log, postgres.log
   server.lock held by every server process for its life: one server set per state_dir
   launch.lock serialises start, stop and status
-  servers.json host, pids and settings of the running set
+  servers.json host, settings and start time of the set, written before its first server
+               starts; its pids added once the set is confirmed its own
 ```
 All three listen on 127.0.0.1 only. The servers outlive the process that started them (their own
-session), so concurrent runs share them: ``start`` is idempotent, ``stop`` is explicit. A server
-process is known by what it holds (``server.lock`` among its open files), never by a pid alone. A
-second start against a state_dir whose servers run with other settings, or on another host, is
-refused. A remote store has nothing to start.
+session), so concurrent runs share them: ``start`` is idempotent, ``stop`` is explicit. Whether a
+set runs is the kernel's answer (``server.lock`` held or free); whether each server serves is its own
+(:func:`serving`: the health endpoints, Postgres's PQping); the processes holding ``server.lock``
+(:func:`holders`) are only what a stop signals. A second start against a state_dir whose servers run
+with other settings, or on another host, is refused. A remote store has nothing to start.
 """
 
 from __future__ import annotations
@@ -22,7 +24,9 @@ from __future__ import annotations
 import errno
 import fcntl
 import hashlib
+import http.client
 import json
+import math
 import os
 import secrets
 import shlex
@@ -33,15 +37,13 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.request
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
+from auto_research.env import runtime_timeouts
 from auto_research.store.config import LocalStore, RemoteStore
 
-#: Seconds a server gets to answer after it was started, or to exit after SIGTERM.
-READY_TIMEOUT_S = 30.0
-#: The gateway's health path (GET returns 200 when it serves).
+#: The gateway's and the IAM service's health path (GET returns 200 when it serves).
 HEALTH_PATH = "/health"
 #: How every catalog cluster is made (part of the template's key, :func:`_template`).
 _INITDB_OPTIONS = ("--auth=scram-sha-256", "-E", "UTF8", "--no-locale", "--no-instructions")
@@ -67,10 +69,16 @@ def _settings(store: LocalStore) -> dict:
 
 
 def _read_record(store: LocalStore) -> dict | None:
+    """The set's record, or None when there is none. Any other failure to read it raises: "no record"
+    stops a held set, so an unreadable one must never pass for absent (it is written atomically)."""
+    path = store.state_dir / _RECORD
     try:
-        return json.loads((store.state_dir / _RECORD).read_text())
-    except (OSError, ValueError):
+        return json.loads(path.read_text())
+    except FileNotFoundError:
         return None
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f"store {store.name}: its record {path} cannot be read ({exc}); a set's record is "
+                           "written whole, so repair or remove the file by hand") from exc
 
 
 def _write_record(store: LocalStore, record: dict) -> None:
@@ -102,7 +110,9 @@ def _try_server_lock(store: LocalStore):
 
 def holders(store: LocalStore) -> list[int]:
     """The pids of this user's processes on this host holding the store's ``server.lock`` open: its
-    server processes (each inherited the lock), whatever the record says."""
+    server processes (each inherited the lock), whatever the record says. Only what a stop signals;
+    each file descriptor is read on its own, so one closed mid-scan drops that descriptor, never its
+    process."""
     target = str((store.state_dir / _LOCK).resolve())
     found = []
     for entry in Path("/proc").iterdir():
@@ -111,29 +121,33 @@ def holders(store: LocalStore) -> list[int]:
         try:
             if entry.stat().st_uid != os.getuid():
                 continue
-            if any(os.readlink(fd) == target for fd in (entry / "fd").iterdir()):
-                found.append(int(entry.name))
-        except OSError:
+            fds = list((entry / "fd").iterdir())
+        except OSError:  # the process exited
             continue
+        for fd in fds:
+            try:
+                if os.readlink(fd) == target:
+                    found.append(int(entry.name))
+                    break
+            except OSError:  # this descriptor closed mid-scan; the process's others still count
+                continue
     return sorted(found)
 
 
-def _postgres_pid(store: LocalStore) -> int | None:
+def _postgres_pid_of(pid_file: Path) -> int | None:
     try:
-        return int((store.state_dir / "postgres" / "postmaster.pid").read_text().split("\n", 1)[0])
+        return int(pid_file.read_text().split("\n", 1)[0])
     except (OSError, ValueError):
         return None
 
 
-def _http_ok(url: str) -> bool:
-    try:
-        with urllib.request.urlopen(url, timeout=2) as response:
-            return response.status == 200
-    except OSError:
-        return False
+def _postgres_pid(store: LocalStore) -> int | None:
+    return _postgres_pid_of(store.state_dir / "postgres" / "postmaster.pid")
 
 
 def _port_open(port: int) -> bool:
+    """Whether something accepts connections on 127.0.0.1:``port``: the busy-ports refusal of a fresh
+    start."""
     try:
         with socket.create_connection(("127.0.0.1", port), timeout=1):
             return True
@@ -141,16 +155,53 @@ def _port_open(port: int) -> bool:
         return False
 
 
-def down(store: LocalStore) -> list[str]:
-    """What does not answer now: the IAM service, the gateway, Postgres."""
-    out = []
-    if not (store.iam_socket.exists() and _port_open(store.ports.iam)):
-        out.append(f"IAM service (127.0.0.1:{store.ports.iam}, {store.iam_socket})")
-    if not _http_ok(store.s3_endpoint + HEALTH_PATH):
-        out.append(f"S3 gateway ({store.s3_endpoint}{HEALTH_PATH})")
-    if not (store.catalog_socket.exists() and _port_open(store.ports.catalog)):
-        out.append(f"Postgres (127.0.0.1:{store.ports.catalog}, {store.catalog_socket})")
-    return out
+def _connect_s() -> float:
+    return runtime_timeouts().store_connect_s
+
+
+def _http_serves(port: int, *, any_status: bool) -> bool:
+    """``GET 127.0.0.1:<port>/health``, no proxy, within ``store_connect_timeout_s``: a 200, or any HTTP
+    status when ``any_status``."""
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=_connect_s())
+    try:
+        connection.request("GET", HEALTH_PATH)
+        status = connection.getresponse().status
+    except (OSError, http.client.HTTPException):
+        return False
+    finally:
+        connection.close()
+    return any_status or status == 200
+
+
+def _postgres_serves(store: LocalStore) -> bool:
+    """PQping OK over the catalog's Unix socket, as the runtime connects (PQping needs no password);
+    NO_ATTEMPT (a conninfo libpq cannot use) is our bug, raised."""
+    from psycopg import pq
+    from psycopg.conninfo import make_conninfo
+
+    conninfo = make_conninfo(host=str(store.socket_dir), port=store.ports.catalog, dbname=store.catalog.database,
+                             user=store.catalog.admin_user, connect_timeout=max(1, math.ceil(_connect_s())))
+    answer = pq.PGconn.ping(conninfo.encode())
+    if answer == pq.Ping.NO_ATTEMPT:
+        raise ValueError(f"store {store.name}: libpq cannot use the catalog conninfo ({conninfo})")
+    return answer == pq.Ping.OK
+
+
+def serving(store: LocalStore) -> dict[str, bool]:
+    """Whether each server serves now, by its own answer within ``store_connect_timeout_s``: ``iam``
+    on any HTTP answer from its port (one started without ``--health`` answers 404), ``gateway`` on a
+    200 from its health path, ``postgres`` on PQping OK."""
+    return {"iam": _http_serves(store.ports.iam, any_status=True),
+            "gateway": _http_serves(store.ports.s3, any_status=False), "postgres": _postgres_serves(store)}
+
+
+def down(store: LocalStore, answer: dict[str, bool] | None = None) -> list[str]:
+    """The servers not serving (``answer``, else :func:`serving` now), in the order IAM service, S3
+    gateway, Postgres, each ``"<server> (<where>)"``."""
+    where = {"iam": f"IAM service ({store.iam_endpoint}{HEALTH_PATH})",
+             "gateway": f"S3 gateway ({store.s3_endpoint}{HEALTH_PATH})",
+             "postgres": f"Postgres ({store.catalog_socket})"}
+    return [where[name] for name, ok in (answer or serving(store)).items() if not ok]
 
 
 def _tail(path: Path, lines: int = 15) -> str:
@@ -162,10 +213,13 @@ def _tail(path: Path, lines: int = 15) -> str:
 
 def _refuses_user_xattrs(path: Path) -> OSError | None:
     """Set and remove a ``user.`` xattr on ``path`` (a folder's own inode, no file is made); the error
-    when its file system refuses one. Listing proves nothing: NFS lists ``system.`` ones regardless."""
+    when its file system refuses one. Listing proves nothing: NFS lists ``system.`` ones regardless. The
+    name is this probe's own: concurrent launches probe the same folder before ``launch.lock``, and a
+    shared name let one remove another's (ENODATA, read as a refusal)."""
+    name = f"user.ar_probe.{os.getpid()}.{secrets.token_hex(4)}"
     try:
-        os.setxattr(path, "user.ar_probe", b"1")
-        os.removexattr(path, "user.ar_probe")
+        os.setxattr(path, name, b"1")
+        os.removexattr(path, name)
     except OSError as exc:
         return exc
     return None
@@ -236,14 +290,20 @@ def _spawn(argv: list[str], log: Path, env: dict, lock) -> subprocess.Popen:
 
 
 def _wait(store: LocalStore, what: str, ok, proc: subprocess.Popen | None, log: Path) -> None:
-    deadline = time.monotonic() + READY_TIMEOUT_S
+    ready_s = runtime_timeouts().store_ready_s
+    deadline = time.monotonic() + ready_s
     while not ok():
         if proc is not None and proc.poll() is not None:
             raise RuntimeError(f"store {store.name}: the {what} exited ({proc.returncode}); {log}:\n{_tail(log)}")
         if time.monotonic() > deadline:
-            raise RuntimeError(f"store {store.name}: the {what} did not answer within {READY_TIMEOUT_S:.0f} s; "
+            raise RuntimeError(f"store {store.name}: the {what} did not answer within {ready_s:g} s; "
                                f"{log}:\n{_tail(log)}")
         time.sleep(0.05)
+
+
+def _pg_ctl_wait(seconds: float) -> str:
+    """pg_ctl's ``-t``, in whole seconds."""
+    return str(max(1, math.ceil(seconds)))
 
 
 def template_root() -> Path:
@@ -332,10 +392,17 @@ def _start_postgres(store: LocalStore, lock) -> None:
     env = _env(store, root_key=False)
     if not (data / "PG_VERSION").exists():
         _new_cluster(store, data, env)
+    pid_file = data / "postmaster.pid"
+    if pid_file.exists():  # left by a Postgres that died: the free server.lock proves none of ours runs
+        aside = pid_file.with_name(f"postmaster.pid.stale-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}")
+        os.rename(pid_file, aside)
+        with open(log, "a") as out:
+            out.write(f"auto_research launch: {pid_file} named pid {_postgres_pid_of(aside)} while server.lock "
+                      f"was free; renamed to {aside.name}\n")
     options = f"-p {store.ports.catalog} -h 127.0.0.1 -k {shlex.quote(str(store.socket_dir))}"
     with open(log, "ab") as out:
         done = subprocess.run([_binary("pg_ctl"), "-D", str(data), "-l", str(log), "-w", "-t",
-                               str(int(READY_TIMEOUT_S)), "-o", options, "start"], env=env, stdout=out,
+                               _pg_ctl_wait(runtime_timeouts().store_ready_s), "-o", options, "start"], env=env, stdout=out,
                               stderr=subprocess.STDOUT, start_new_session=True, pass_fds=(lock.fileno(),))
     if done.returncode:
         raise RuntimeError(f"store {store.name}: Postgres did not start (pg_ctl {done.returncode}); "
@@ -345,10 +412,11 @@ def _start_postgres(store: LocalStore, lock) -> None:
 
 
 def _create_database(store: LocalStore) -> None:
-    import psycopg
     from psycopg import sql
 
-    with psycopg.connect(store.admin_dsn(dbname="postgres"), autocommit=True) as conn:
+    from auto_research.store import catalog
+
+    with catalog.connect(store.admin_dsn(dbname="postgres"), autocommit=True) as conn:
         if conn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (store.catalog.database,)).fetchone():
             return
         conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(store.catalog.database)))
@@ -369,11 +437,14 @@ def _apply_schema(store: LocalStore, install: bool = True) -> None:
 
 
 def _stop_postgres(store: LocalStore) -> None:
+    """``pg_ctl stop`` when the pid ``postmaster.pid`` names holds ``server.lock`` (:func:`holders`):
+    pg_ctl signals whatever pid the file names, and a file a dead Postgres left names a pid that does
+    not (after a reboot, any process of this user's), never signalled."""
     pid = _postgres_pid(store)
     if pid is None or pid not in holders(store):
         return
     done = subprocess.run([_binary("pg_ctl"), "-D", str(store.state_dir / "postgres"), "-m", "fast", "-w", "-t",
-                           str(int(READY_TIMEOUT_S)), "stop"], capture_output=True, text=True)
+                           _pg_ctl_wait(runtime_timeouts().store_stop_s), "stop"], capture_output=True, text=True)
     if done.returncode:
         raise RuntimeError(f"store {store.name}: Postgres did not stop: {done.stderr.strip()[-500:]}")
 
@@ -390,7 +461,7 @@ def _released(store: LocalStore) -> bool:
 def _stop_holders(store: LocalStore) -> None:
     """Stop every server process of the store on this host: Postgres through pg_ctl, the rest by
     SIGTERM; return once they are gone and ``server.lock`` is free; raise when one outlives
-    ``READY_TIMEOUT_S``. The lock is waited for itself: an exiting process leaves ``/proc/<pid>/fd``
+    ``store_stop_timeout_s``. The lock is waited for itself: an exiting process leaves ``/proc/<pid>/fd``
     (what :func:`holders` reads) before the kernel releases its lock, a window that widens under load."""
     postgres_failure: RuntimeError | None = None
     try:
@@ -403,7 +474,7 @@ def _stop_holders(store: LocalStore) -> None:
             os.kill(pid, signal.SIGTERM)
     if postgres_failure is not None:
         raise postgres_failure
-    deadline = time.monotonic() + READY_TIMEOUT_S
+    deadline = time.monotonic() + runtime_timeouts().store_stop_s
     while set(pids) & set(holders(store)) or not _released(store):
         if time.monotonic() > deadline:
             remaining = sorted(set(pids) & set(holders(store)))
@@ -415,32 +486,27 @@ def _stop_holders(store: LocalStore) -> None:
     (store.state_dir / _RECORD).unlink(missing_ok=True)
 
 
-def _running(store: LocalStore) -> dict | None:
-    """The running set's record when it is this store's and every server answers (waiting up to
-    ``READY_TIMEOUT_S`` for a busy one); None after stopping a set left without a record or with a
-    server process gone. Raises for a set of another host or other settings, or one whose processes
-    all live but do not answer."""
+def _running(store: LocalStore) -> dict:
+    """The held set's record (``{}`` when it has none) once every server serves (:func:`serving`, asked
+    for up to ``store_ready_timeout_s``). Raises for a set of another host or other settings, read from
+    the record, and naming the servers not serving at the deadline (the set left untouched)."""
     record = _read_record(store)
-    local = holders(store)
-    if not local:
-        host = (record or {}).get("host", "unknown")
-        raise RuntimeError(f"store {store.name}: {store.state_dir} is in use by servers on host {host} "
-                           f"(pids {(record or {}).get('pids', '?')}); stop them there before starting here")
+    if record is not None and record.get("host") != socket.gethostname():
+        raise RuntimeError(f"store {store.name}: {store.state_dir} is in use by servers on host "
+                           f"{record.get('host', 'unknown')} (pids {record.get('pids') or '?'}); stop them there "
+                           "before starting here")
     if record is not None and record.get("settings") != _settings(store):
         raise RuntimeError(f"store {store.name}: {store.state_dir} is in use by servers started with other "
                            f"settings ({record.get('settings')}); stop them (launch.stop) before starting with "
                            "these")
-    gone = [name for name, pid in ((record or {}).get("pids") or {}).items() if pid not in local]
-    if record is None or gone:
-        _stop_holders(store)  # a start that crashed before its record, or a set missing a server
-        return None
-    deadline = time.monotonic() + READY_TIMEOUT_S
-    while (unanswered := down(store)):
+    deadline = time.monotonic() + runtime_timeouts().store_ready_s
+    while not all((answer := serving(store)).values()):
         if time.monotonic() > deadline:
-            raise RuntimeError(f"store {store.name}: its servers run (pids {local}) but do not answer: "
-                               f"{', '.join(unanswered)}; see {store.state_dir / 'logs'}")
+            raise RuntimeError(f"store {store.name}: its servers run but do not serve: "
+                               f"{', '.join(down(store, answer))}; see {store.state_dir / 'logs'}, or stop them "
+                               "(launch.stop) to start afresh")
         time.sleep(0.2)
-    return record
+    return record or {}
 
 
 def _confirm_own(store: LocalStore, servers: dict[str, subprocess.Popen]) -> None:
@@ -467,27 +533,27 @@ def _start_local(store: LocalStore) -> dict:
         lock = _try_server_lock(store)
         if lock is None:
             record = _running(store)
-            if record is not None:
-                _apply_schema(store, install=False)  # a running catalog at an older version is upgraded
-                return record
-            lock = _try_server_lock(store)
-            if lock is None:
-                raise RuntimeError(f"store {store.name}: a process still holds {store.state_dir / _LOCK} "
-                                   f"after its servers stopped (pids {holders(store)})")
+            _apply_schema(store, install=False)  # a running catalog at an older version is upgraded
+            return record
         with lock:
             busy = [f"{name} {port}" for name, port in store.ports.model_dump().items() if _port_open(port)]
             if busy:
                 raise RuntimeError(f"store {store.name}: 127.0.0.1 port(s) {', '.join(busy)} already answer; "
                                    "another server holds them, so choose free ports in stores[].ports")
             env = _env(store, root_key=True)
+            record = {"host": socket.gethostname(), "settings": _settings(store), "started_at": time.time(),
+                      "pids": {}}
             started: list[subprocess.Popen] = []
             try:
+                _write_record(store, record)  # before any server: a start that dies is read from it
                 store.iam_socket.unlink(missing_ok=True)
-                iam = _spawn([_binary("versitygw"), "--port", f"127.0.0.1:{store.ports.iam}", "iam", "--quiet",
-                              "--dir", str(store.state_dir / "iam"), "--private-ports", str(store.iam_socket),
-                              "--private-socket-perm", "0600"], logs / "iam.log", env, lock)
+                iam = _spawn([_binary("versitygw"), "--port", f"127.0.0.1:{store.ports.iam}", "--health",
+                              HEALTH_PATH, "iam", "--quiet", "--dir", str(store.state_dir / "iam"),
+                              "--private-ports", str(store.iam_socket), "--private-socket-perm", "0600"],
+                             logs / "iam.log", env, lock)
                 started.append(iam)
-                _wait(store, "IAM service", lambda: store.iam_socket.exists() and _port_open(store.ports.iam),
+                _wait(store, "IAM service",
+                      lambda: store.iam_socket.exists() and _http_serves(store.ports.iam, any_status=True),
                       iam, logs / "iam.log")
                 gateway = _spawn([_binary("versitygw"), "--port", f"127.0.0.1:{store.ports.s3}", "--quiet",
                                   "--health", HEALTH_PATH, "--access-log", str(store.access_log),
@@ -496,10 +562,12 @@ def _start_local(store: LocalStore) -> dict:
                                   "--versioning-dir", str(store.state_dir / "versions"), str(store.root)],
                                  logs / "gateway.log", env, lock)
                 started.append(gateway)
-                _wait(store, "S3 gateway", lambda: _http_ok(store.s3_endpoint + HEALTH_PATH), gateway,
+                _wait(store, "S3 gateway", lambda: _http_serves(store.ports.s3, any_status=False), gateway,
                       logs / "gateway.log")
                 _start_postgres(store, lock)
                 _confirm_own(store, {"IAM service": iam, "S3 gateway": gateway})
+                record["pids"] = {"iam": iam.pid, "gateway": gateway.pid, "postgres": _postgres_pid(store)}
+                _write_record(store, record)  # completed inside the try: a failed write is a failed start
             except BaseException:
                 with suppress(Exception):
                     _stop_postgres(store)
@@ -507,22 +575,24 @@ def _start_local(store: LocalStore) -> dict:
                     proc.terminate()
                 for proc in started:
                     try:
-                        proc.wait(timeout=READY_TIMEOUT_S)
+                        proc.wait(timeout=runtime_timeouts().store_stop_s)
                     except subprocess.TimeoutExpired:
                         proc.kill()
+                lock.close()  # ours: whether another process still holds it is the question below
+                if _released(store):
+                    (store.state_dir / _RECORD).unlink(missing_ok=True)  # a failed start leaves no record
+                # else a server outlived the cleanup: its record (no pids) stays, so status, stop and the
+                # next start's host and settings checks see the set (Q-L1-2)
                 raise
-            record = {"host": socket.gethostname(), "settings": _settings(store), "started_at": time.time(),
-                      "pids": {"iam": iam.pid, "gateway": gateway.pid, "postgres": _postgres_pid(store)}}
-            _write_record(store, record)
             return record
 
 
 def start(store: LocalStore | RemoteStore) -> dict | None:
-    """Start a local store's servers, or return the running set's record when they already serve with
-    these settings (idempotent; a busy server is waited for, never restarted). A set left by a crashed
-    start, or missing a server process, is stopped and started afresh. Refuses a state_dir whose servers
-    run on another host or with other settings, and ports something else answers on. A remote store:
-    nothing to start (None)."""
+    """Start a local store's servers when ``server.lock`` is free, else return the running set's record
+    once every server serves (:func:`serving`, waited for ``store_ready_timeout_s``, then refused naming
+    the servers, never restarted); decided under ``launch.lock``. Refuses a state_dir whose servers run
+    on another host or with other settings (read from the record), and ports something else answers
+    on. A remote store: nothing to start (None)."""
     if isinstance(store, RemoteStore):
         return None
     return _start_local(store)
@@ -534,21 +604,22 @@ def stop(store: LocalStore | RemoteStore) -> bool:
     if isinstance(store, RemoteStore) or not store.state_dir.is_dir():
         return False
     with _locked(store):
-        if holders(store):
-            _stop_holders(store)
-            return True
         lock = _try_server_lock(store)
-        if lock is None:
-            record = _read_record(store) or {}
+        if lock is not None:
+            lock.close()
+            (store.state_dir / _RECORD).unlink(missing_ok=True)
+            return False
+        record = _read_record(store)
+        if record is not None and record.get("host") != socket.gethostname():
             raise RuntimeError(f"store {store.name}: its servers run on host {record.get('host', 'unknown')}; "
                                "stop them there")
-        lock.close()
-        (store.state_dir / _RECORD).unlink(missing_ok=True)
-        return False
+        _stop_holders(store)
+        return True
 
 
 def status(store: LocalStore | RemoteStore) -> dict | None:
-    """The running set's record while a server process holds the state_dir, else None."""
+    """The running set's record while a server process holds the state_dir (``{}`` when it has none,
+    as :func:`_running` shares it), else None."""
     if isinstance(store, RemoteStore) or not (store.state_dir / _LOCK).exists():
         return None
     with _locked(store):
@@ -556,4 +627,4 @@ def status(store: LocalStore | RemoteStore) -> dict | None:
         if lock is not None:
             lock.close()
             return None
-        return _read_record(store)
+        return _read_record(store) or {}

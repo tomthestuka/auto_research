@@ -1581,6 +1581,11 @@ async def _default_test_runner(
                         "change was not judged; this lies outside it."))) from None
             rc, out, outcomes = _pytest(junit_path, paths, ci_store)
             if ci_store is not None:
+                unanswered = next((c for c in ci_store.calls if c.get("unreachable")), None)
+                if unanswered is not None:  # a fault outside the change: the run is not judged (row G1)
+                    raise _Stopped(CheckResult(name=INFRA_STORE_UNANSWERED, layer="B", passed=False, detail=(
+                        f"the throwaway store did not answer a watched call ({unanswered.get('error', '')}). "
+                        "The change was not judged; this lies outside it.")))
                 try:
                     outside.extend(f"{v['bucket']}/{v['key']} version {v['version_id']}" for v in ci_store.sweep())
                 except Exception as exc:  # noqa: BLE001 — the sweep could not list the store
@@ -2012,6 +2017,8 @@ class _Stopped(Exception):
 #: Faults outside the change (ruling B): the run's throwaway store did not start or could not be
 #: listed (passing: worth a retry), the real store did not answer (likely to recur until a human acts).
 INFRA_STORE_START, INFRA_REAL_STORE = "infrastructure.store_start", "infrastructure.real_store"
+#: The run's throwaway store did not answer a watched call's opening read (passing; row G1).
+INFRA_STORE_UNANSWERED = "infrastructure.store_unanswered"
 
 #: The checks whose name alone does not say their job (the rest go by prefix, ``_job_of``).
 _JOB_OF_CHECK = {

@@ -148,15 +148,15 @@ async def reconciler_session(store: Store, *, run: str) -> AsyncIterator[psycopg
     async with lock:
         password = secrets.token_urlsafe(24)
         admin_dsn = store.admin_dsn()
-        async with await psycopg.AsyncConnection.connect(admin_dsn, autocommit=True) as admin:
+        async with await catalog.aconnect(admin_dsn, autocommit=True) as admin:
             await catalog.issue_role(admin, name=name, role_class="reconciler", run=run, password=password,
                                      valid_until=datetime.now(UTC) + SESSION_LIFETIME)
         try:
-            async with await psycopg.AsyncConnection.connect(
+            async with await catalog.aconnect(
                     make_conninfo(admin_dsn, user=name, password=password), autocommit=True) as conn:
                 yield conn
         finally:
-            async with await psycopg.AsyncConnection.connect(admin_dsn, autocommit=True) as admin:
+            async with await catalog.aconnect(admin_dsn, autocommit=True) as admin:
                 await catalog.end_role(admin, name=name)
 
 
@@ -621,7 +621,7 @@ async def integrity_problems(store: Store) -> list[str]:
     credentials: each object listed, of its recorded size, and with the size and LastModified of its
     last recorded hash (else hashed, nothing recorded). Returns one line per object that disagrees."""
     s3 = _client(store)
-    async with await psycopg.AsyncConnection.connect(store.admin_dsn(), autocommit=True) as conn:
+    async with await catalog.aconnect(store.admin_dsn(), autocommit=True) as conn:
         listed_upto = await _last_object(conn)
         listed = await asyncio.to_thread(_list_versions, s3, store.buckets)
         rows = [r for r in await _rows(conn, store.name) if r["state"] in ("committed", "verified")
@@ -727,21 +727,15 @@ async def _flag(conn, report: Report, action: str, recipe_hash: str | None, deta
 
 
 def _client(store: Store, credentials: Any = None):
-    """An S3 client signed with ``credentials`` (``access_key_id``, ``secret_access_key``), else with the
-    admin key; boto3's own checksum handling is off: the reconciler compares and hashes itself, so a
-    changed object reads back as its bytes rather than as an exception."""
-    import boto3
-    from botocore.config import Config
+    """An S3 client (``store.config.s3_client``, 60 s per read) signed with ``credentials``
+    (``access_key_id``, ``secret_access_key``), else with the admin key; boto3's own checksum handling
+    is off: the reconciler compares and hashes itself, so a changed object reads back as its bytes
+    rather than as an exception."""
+    from auto_research.store.config import s3_client
 
-    if credentials is not None:
-        key, secret = credentials.access_key_id, credentials.secret_access_key
-    else:
-        key, secret = store.admin_s3()
-    return boto3.client("s3", endpoint_url=store.s3_endpoint, region_name=store.region, aws_access_key_id=key,
-                        aws_secret_access_key=secret,
-                        config=Config(s3={"addressing_style": "path"}, connect_timeout=5, read_timeout=60,
-                                      retries={"max_attempts": 2}, request_checksum_calculation="when_required",
-                                      response_checksum_validation="when_required"))
+    pair = (credentials.access_key_id, credentials.secret_access_key) if credentials is not None else None
+    return s3_client(store, read_timeout=60, credentials=pair, request_checksum_calculation="when_required",
+                     response_checksum_validation="when_required")
 
 
 def _list_versions(s3, buckets: Collection[str]) -> dict[tuple[str, str, str], dict]:
