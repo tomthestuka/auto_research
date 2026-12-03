@@ -780,21 +780,43 @@ def command_context(
     units: Any,
     monitor: Any,
     run_id: str,
+    spawner: Any = None,
 ) -> Any:
     """The run-scoped context of the human's slash-commands (``hitl.commands.CommandContext``): the
     live roster (for ``/help`` and ``/steer`` targeting: ``units()``, every unit of the run by instance,
     the run's instance table as the spawn registry holds it, step 6a row S), the ledger (for
     ``/status``), a status model and the run's stop channel. ``status_monitor`` is a required role
-    (``models/registry.py``), so it resolves or the run never launched."""
+    (``models/registry.py``), so it resolves or the run never launched.
+
+    ``spawner`` (``() -> units.spawn.Spawner | None``, the run's spawn registry as it is read; row S5):
+    the roster names each instance a parent's stop ended "stopped by <parent>", also one a resumed run
+    never wired (its model read from its seat file, ``units.spawn.seat_model``), and ``/steer`` refuses it
+    (``CommandContext.stopped_by``)."""
     from auto_research.hitl.commands import CommandContext, make_status_answer
+    from auto_research.units.spawn import seat_model
+
+    def registry() -> Any:
+        return spawner() if spawner is not None else None
+
+    def stopped_by(key: str) -> str | None:
+        held = registry()
+        return held.stopped_by(key) if held is not None and hasattr(held, "stopped_by") else None
 
     def roster() -> list[tuple[str, str, str, str]]:
         entries = []
-        for key, unit in (units() or {}).items():
+        live = units() or {}
+        for key, unit in live.items():
             definition = getattr(unit, "definition", None)
+            by = stopped_by(key)
             entries.append((getattr(definition, "name", None) or getattr(unit, "role", "unit"), key,
                             _model_label(getattr(unit, "model", None)) or "?",
-                            getattr(definition, "summary", None) or ""))
+                            f"stopped by {by}" if by else getattr(definition, "summary", None) or ""))
+        held = registry()
+        for name, child in (getattr(held, "children", None) or {}).items():
+            if name in live or child.stopped_by is None:
+                continue  # a stopped instance the run never wired (a resumed run, Q2)
+            model = seat_model(held.run.instances.get(name))
+            entries.append((child.definition, name, _model_label(model) or "?", f"stopped by {child.stopped_by}"))
         return entries
 
     jsonl_path = getattr(monitor, "jsonl_path", None)
@@ -805,6 +827,7 @@ def command_context(
         status_answer=make_status_answer(resolve("status_monitor").handles[0], jsonl_path, monitor=monitor),
         monitor=monitor,  # commands land in the ledger, like every other actor
         run_id=run_id,  # button payloads carry it, so another run's tap is refused
+        stopped_by=stopped_by,
     )
 
 
@@ -953,7 +976,7 @@ async def wire_seats(
     if hasattr(human_handler, "attach_commands"):
         context = command_context(
             run_control, units=lambda: dict(getattr(seats.spawner, "units", None) or seats.units),
-            monitor=monitor, run_id=run_id)
+            monitor=monitor, run_id=run_id, spawner=lambda: seats.spawner)
         try:
             human_handler.attach_commands(context)
         except Exception:  # noqa: BLE001 — commands are optional; never block the run

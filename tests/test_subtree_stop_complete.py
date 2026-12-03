@@ -117,6 +117,21 @@ def test_a_resumed_registry_wires_no_stopped_instance_and_keeps_its_table_entry(
     for name in (LEAD, HOLDER):
         (line,) = [ln for ln in peers.splitlines() if ln.startswith(f"- {name} ")]
         assert f"({models[name]}); stopped by reviewer." in line, line
+    # The human's roster (/help) names both stopped, with their seat files' models; /steer refuses each.
+    from auto_research.graph.runtime import command_context
+    from auto_research.hitl.commands import dispatch_command
+
+    control = router.run_control
+    context = command_context(control, units=lambda: dict(spawner.units), monitor=None, run_id=run_id,
+                              spawner=lambda: spawner)
+    rows = {key: (model, summary) for _team, key, model, summary in context.roster()}
+    assert {name: rows[name] for name in (LEAD, HOLDER)} == {
+        name: (models[name], "stopped by reviewer") for name in (LEAD, HOLDER)}, rows
+    ids = {key: i for i, (_team, key, _m, _s) in enumerate(context.roster(), start=1)}
+    reply = asyncio.run(dispatch_command(f"/steer {ids[LEAD]} Report what you have.", context))
+    assert "was stopped by reviewer" in str(reply) and not control.peek_inbox(LEAD), reply
+    reply = asyncio.run(dispatch_command("/steer all Report what you have.", context))
+    assert not control.peek_inbox(LEAD) and not control.peek_inbox(HOLDER), reply
     (job,) = spawner.jobs.values()
     assert (job.status, job.task) == ("stopped", None)
 
@@ -216,7 +231,8 @@ def test_completing_a_stop_answers_each_job_once_and_wakes_nobody_before_the_sta
 
 def test_a_stopped_holders_open_links_close_from_the_ledger_and_git_once(tmp_path, monkeypatch):
     """Two links of a stopped holder open on the ledger: one whose landing's intent names a commit the
-    authoring branch holds closes committed, its ``commit`` receipt minted once; the other closes
+    authoring branch holds closes committed, its ``commit`` receipt minted once, the environments its diff
+    concerns handled as K8's adoption handles them (here a deleted definition dropped); the other closes
     ``stopped`` naming the patch the launch saved. Each group ends ``stopped by`` its stopper; no line names
     the holder as its actor; run again over the ledger it wrote, it closes nothing."""
     from auto_research import toolkit_contract
@@ -233,9 +249,15 @@ def test_a_stopped_holders_open_links_close_from_the_ledger_and_git_once(tmp_pat
     toolkit_contract.reset()
     try:
         base = fixture.git(root, "rev-parse", "HEAD").strip()
-        (root / "landed.txt").write_text("landed\n", encoding="utf-8")
-        fixture.git(root, "add", "landed.txt")
+        # The landed commit deletes an environment's definition, whose build the catalogue holds: its
+        # environments step (K8's, ``merge_flow.build_commit_environments``) drops it from the catalogue.
+        from auto_research.env import agent_conda_dir
+
+        fixture.git(root, "rm", "-q", "envs/demo/env.yaml")
         fixture.git(root, "commit", "-q", "-m", "landed")
+        built = agent_conda_dir() / "built" / "ar-demo.json"
+        built.parent.mkdir(parents=True, exist_ok=True)
+        built.write_text("{}", encoding="utf-8")
         sha = fixture.git(root, "rev-parse", "HEAD").strip()
         landed, cut = f"{HOLDER}/c1", f"{HOLDER}/c2"
         kit = fixture.TOOLKIT_NAME
@@ -271,6 +293,8 @@ def test_a_stopped_holders_open_links_close_from_the_ledger_and_git_once(tmp_pat
         # Idempotent over the ledger it wrote: nothing is closed or minted again.
         assert asyncio.run(close(list(read_rows(path)))) == []
         assert len(ReceiptStore.for_run(run_dir("r")).receipts(kind="commit")) == 1
+        forgot = [r["data"] for r in written if r["event"].endswith("env.forget")]
+        assert [(d["env"], d["commit_sha"]) for d in forgot] == [("demo", sha)] and not built.exists(), forgot
     finally:
         toolkit_contract.reset()
 
@@ -310,3 +334,23 @@ def test_a_job_inside_the_subtree_writes_no_turn_end_after_its_receivers_end(tmp
     assert [r["data"]["by"] for r in rows if r["event"] == "job.stopped"] == ["reviewer"]
     (end,) = [r["sequence"] for r in rows if r["event"] == "unit.end" and r["actor"] == WORKER0]
     assert not [r["event"] for r in rows if r["actor"] == WORKER0 and r["sequence"] > end]
+
+
+def test_a_stopped_peer_is_never_named_as_one_that_can_view_an_image():
+    """A text-only seat's note names the peers that can view an image it cannot take (``_image_viewers``):
+    never one a parent's stop ended, wired (stopped live) or not (a resumed run's ``register_stopped``)."""
+    from types import SimpleNamespace
+
+    from auto_research.agents.roles import _image_viewers
+    from auto_research.hitl.router import SeatRouter
+    from auto_research.run_control import RunControl
+    from tests.test_model_inputs import _handle
+
+    router = SeatRouter(RunControl())
+    live = {"analyst_worker_0": (_handle("zai", "glm-5.2"), None),
+            "reviewer": (_handle("anthropic", "claude-fable-5"), None),
+            LEAD: (_handle("openai", "gpt-5.6-sol"), "reviewer")}
+    for key, (handle, by) in live.items():
+        router.register(key, SimpleNamespace(model=handle, agent_key=key, channel=router, stopped_by=by))
+    router.register_stopped(HOLDER, LEAD, role="analyst", model=_handle("anthropic", "claude-fable-5"))
+    assert _image_viewers(router.seat("analyst_worker_0")) == {"viewers": ["reviewer"]}

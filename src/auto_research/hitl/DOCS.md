@@ -126,7 +126,8 @@ fabrication, no silent hang: with no handler wired `human` is not an address, an
   live team/role/model roster), `/status [q]` (the `status_monitor` reporter *investigates* the
   run's ledger through `MonitorToolProvider` and answers — no fallback digest), `/steer <id> <msg>`
   (queue a message for a role's next step — addressed by its **roster id**, the number `/help`
-  prints; `all` broadcasts), `/stop` (interrupt the run now — see `graph/DOCS.md`). **Acks (ruling
+  prints; `all` broadcasts to every live role; a role a parent's stop ended is refused, naming who stopped
+  it, `CommandContext.stopped_by`, row S5), `/stop` (interrupt the run now — see `graph/DOCS.md`). **Acks (ruling
   D8):** `dispatch_command(text, ctx, *, ack=None)` sends `STOP_ACK` ("/stop received, cleaning
   up…") or `STATUS_ACK` ("/status received, monitor agent investigating…") through the connector's
   `ack` before the work starts; `/stop` then returns an empty reply (its outcome is the landing
@@ -339,3 +340,4 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
   through the channel.
 - 2026-12-03 — Subtree stop row S2: `SeatRouter.stopped_by`; `send` refuses a text from or to a stopped seat; `state` reads it stopped; `wake`, `_resume_waiting` and `restart` pass it by; a resume the stop cancels tells the seats it was resumed for (`_tell_stopped`).
 - 2026-12-03 — Subtree stop row S5: `SeatRouter.register_stopped` and `StoppedSeat`: a stopped instance a resumed run never wires keeps its address (directory, state "stopped by <parent>", texts refused naming who stopped it, never restarted or resumed).
+- 2026-12-03 — Subtree stop row S5: `CommandContext.stopped_by`; `/steer` refuses a stopped role naming who stopped it, `/steer all` leaves stopped roles out.

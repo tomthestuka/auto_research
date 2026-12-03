@@ -221,8 +221,11 @@ nothing re-spawns recursively.
   `unit.spawn` for every starting unit (its parent named), and the spawn registry (`Spawner`: the root
   a starting unit, every other seat its parent's child, `Spawner.seat`; its `seat_closer` the run's
   `UnitProcesses.close`, so a parent's stop of a starting seat closes that seat's processes alone, row S3).
-- `command_context(run_control, *, units, monitor, run_id)` — the `/status`, `/steer`, `/stop`,
-  `/help` context; `units` a callable returning every unit the spawn registry holds.
+- `command_context(run_control, *, units, monitor, run_id, spawner=None)` — the `/status`, `/steer`, `/stop`,
+  `/help` context; `units` a callable returning every unit the spawn registry holds; `spawner` (row S5)
+  one returning the registry: the roster names each instance a parent's stop ended "stopped by <parent>",
+  also one a resumed run never wired (its model from its seat file, `units.spawn.seat_model`), and
+  `CommandContext.stopped_by` reads the registry (`/steer` refuses a stopped unit).
 - `async open_unit_instances(seats, monitor)` / `async close_unit_instances(monitor, reason, spawner=None)` —
   `unit.spawn` for each starting unit (instance = its name, its topology parent named, no call) and
   `unit.end` for every instance still open (recorded, never raised, idempotent), leaf to root in
@@ -365,3 +368,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   pre-6a text against the code; a human reply resets no `max_briefs` count.
 - 2026-12-03 — Row S3 (subtree stop): `wire_seats` sets `Spawner.seat_closer` to the run's `UnitProcesses.close`, so a parent's stop closes a starting seat's processes (REPL, driver, shell, opener, `/tmp`) and no one else's.
 - 2026-12-03 — Row S5 (subtree stop, resume): `run_research` reads the stopped set from the ledger before the wiring and passes it to `wire_seats(stopped=)`, which builds no stopped seat (main's ruling Q2); `_restore_run` completes each open stop (`Spawner.complete_stops`) after the inboxes, before `run.resume`.
+- 2026-12-03 — Row S5 (subtree stop): `command_context(spawner=)`: the roster lists stopped instances, unwired ones included, "stopped by <parent>" with their seat-file model; `wire_seats` passes the run's spawn registry.

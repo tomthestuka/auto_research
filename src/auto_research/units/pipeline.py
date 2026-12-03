@@ -2347,6 +2347,7 @@ class Pipeline:
         from auto_research.monitor.events import read_rows
         from auto_research.provenance import ReceiptStore
         from auto_research.sandbox import merge_queue
+        from auto_research.sandbox.merge_flow import build_commit_environments
         from auto_research.sandbox.workspace import run_dir
         from auto_research.toolkit_contract import toolkit_named
 
@@ -2390,8 +2391,14 @@ class Pipeline:
             if sha is not None:
                 status, reason = "committed", f"landed before {by}'s stop"
                 fact = (f"Coding link {name} ('{tool}', brief {opened.get('brief_id')}) had landed {sha[:10]} on "
-                        f"{toolkit} when {by} stopped {holder}; recorded committed at the restart, its "
-                        "environments not built.")
+                        f"{toolkit} when {by} stopped {holder}; recorded committed at the restart.")
+                # Its environments built from its diff, as K8's adoption builds them (AuthoringSession.adopt).
+                try:
+                    manifest = await asyncio.to_thread(merge_queue.commit_manifest, Path(target.root), sha)
+                    fact += await build_commit_environments(Path(target.root), manifest, target, monitor=monitor,
+                                                            commit_sha=sha)
+                except Exception as exc:  # noqa: BLE001 — the commit stands; the fault is a note
+                    fact += f" Its environments were not built ({type(exc).__name__}: {exc})."
                 result = MergeFlowResult(tool_spec_id=tool, status="committed",
                                          branch=getattr(target, "authoring_branch", None), commit_sha=sha,
                                          reason=reason)

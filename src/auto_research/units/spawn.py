@@ -225,7 +225,7 @@ def failure_record(failure: BaseException | None) -> dict[str, str]:
     return {"status": "failed", "summary": " ".join(filter(None, [said, failure_reading(failure)]))}
 
 
-def _seat_model(record: Any) -> Any:
+def seat_model(record: Any) -> Any:
     """The model handle of an instance's seat (its table record's definition, read from its seat file):
     what ``list_peers`` names for a stopped instance a resumed run never wired (row S5). ``None`` when the
     record names no definition or its member does not resolve."""
@@ -290,6 +290,9 @@ class Child:
     #: When its current brief was handed (``time.monotonic``, this process; display only: the time on
     #: its brief a parent reads).
     since: float | None = field(default=None, repr=False)
+    #: The key of the last brief whose report (or recorded failure) reached its parent (its ``spawn.report``
+    #: written): what a parent's stop waits for once the child's ``turn_end`` was accepted (SS6 Q1).
+    delivered: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1408,6 +1411,9 @@ class Spawner:
                 f"{child}'s subtree holds open work:\n" + ";\n".join(f"- {line}" for line in listed) + ".\n"
                 "Stopping ends this work; what they filed stays citable. To stop it, call "
                 f"stop(child=\"{child}\", confirm=true)."))
+        # 0. A unit whose turn's turn_end is accepted has filed (SS6 Q1, main's ruling): its report reaches its
+        # parent before it is stopped, so it is never cancelled between its acceptance and its delivery.
+        await self._await_accepted(units)
         # 1. The mark, its lines and the cancels, written with nothing awaited (``_record_now``), so no other
         # task runs between a unit's mark, its ``unit.stop`` line and the cancel of its work. A unit an earlier
         # stop ended keeps that stop's mark and line (it is not stopped twice).
@@ -1441,7 +1447,9 @@ class Spawner:
             self._record_now(UNIT_STOP, level=2, actor=name,
                              summary=f"{name} stopped by {parent}" + ("" if name == child else f" with {child}"),
                              data={"instance": name, "by": parent, "child": child, "call": segment,
-                                   "key": record.key if record is not None else None,
+                                   # The named child's: the brief the stop answers (None once it filed it,
+                                   # so the ledger counts the stop under ``stop`` as this process does, SS6 Q1).
+                                   "key": unpaired if name == child else record.key if record is not None else None,
                                    "open": [links[name]] if name in links else list(work.get(name, ()))})
         # One failed turn in the caller's window (Q4): under the brief the stop answers, else ``stop``.
         self.child_turns.setdefault(parent, []).append(ChildTurn(child=child, key=unpaired or STOP_KEY, failed=True))
@@ -1456,6 +1464,27 @@ class Spawner:
             control.register_background(finish)
         steps = await asyncio.shield(finish)
         return ToolOutcome(text=self._stop_answer(parent, child, unpaired, units, steps))
+
+    async def _await_accepted(self, units: list[str]) -> list[str]:
+        """Wait, bounded by ``child_close_timeout_s``, for the delivery of each unit of ``units`` working on a
+        brief whose current turn's ``turn_end`` the guard accepted (``Unit.turn_state``; SS6 Q1): on an
+        agent runtime the driver awaits the runtime's interrupt after the acceptance, and a stop landing
+        there would drop a filed report. Returns the units waited for; one still undelivered at the bound
+        is stopped as any working unit is."""
+        from auto_research.env import runtime_timeouts
+
+        def pending(name: str) -> bool:
+            held = self.children.get(name)
+            return held is not None and held.status == "working" and held.delivered != held.key
+
+        waited = [n for n in units if pending(n) and getattr(
+            getattr(self.children[n].unit, "turn_state", None), "accepted", None) is not None]
+        if waited:
+            loop = asyncio.get_running_loop()
+            end = loop.time() + runtime_timeouts().child_close_s
+            while any(pending(n) for n in waited) and loop.time() < end:
+                await asyncio.sleep(0.01)
+        return waited
 
     async def _finish_stop(self, parent: str, child: str, segment: str, units: list[str],
                            tasks: Mapping[str, list[asyncio.Task]], answered: list[Job],
@@ -1849,6 +1878,7 @@ class Spawner:
                                  "answers": answers,
                                  "briefs": {b: brief.sha256 for b, brief in briefs.items()},
                                  **({"error": repr(failure)} if failure is not None else {})})
+        child.delivered = key
         router = self.context.router
         if router is not None and hasattr(router, "wake"):
             router.wake(child.parent, [(child.instance, "report")])
@@ -2207,7 +2237,7 @@ class Spawner:
             for name, child in self.children.items():  # their addresses stay; nothing reaches them
                 if child.status == "stopped" and child.stopped_by is not None:
                     router.register_stopped(name, child.stopped_by, role=child.definition,
-                                            model=_seat_model(self.run.instances.get(name)))
+                                            model=seat_model(self.run.instances.get(name)))
         self._restore_jobs(rows)
         if self.overseer is not None:  # its turns and its reviews (units.overseer), dormant
             self.overseer.restore(rows)
@@ -2329,16 +2359,16 @@ class Spawner:
                 if name in marked or (name in groups and name not in open_groups):
                     continue
                 record = self.children.get(name)
-                key = record.key if record is not None else None  # as the live mark writes it
+                key = record.key if record is not None else None
+                if name == child and key and (name, key) in reported:
+                    key = None  # as the live mark writes it: the brief the stop answers, none once filed
                 await self._record(UNIT_STOP, level=2, actor=name,
                                    summary=f"{name} stopped by {by}" + ("" if name == child else f" with {child}"),
                                    data={"instance": name, "by": by, "child": child, "call": call, "key": key,
                                          "open": [], "resumed": True})
                 newly.append(name)
                 if name == child:  # one failed turn in the caller's window (Q4): the brief the stop answers
-                    unpaired = key if key and (name, key) not in reported else None
-                    self.child_turns.setdefault(by, []).append(ChildTurn(child=child, key=unpaired or STOP_KEY,
-                                                                         failed=True))
+                    self.child_turns.setdefault(by, []).append(ChildTurn(child=child, key=key or STOP_KEY, failed=True))
             # 2. The jobs: asked of the subtree from outside, answered once; asked by it, closed once.
             jobs: list[str] = []
             for job in list(self.jobs.values()):
@@ -2529,7 +2559,7 @@ class Spawner:
             await monitor.record("run", event, level=level, actor=actor, summary=summary, data=data)
 
 
-__all__ = ["JOB_STOPPED", "STOP_END", "STOP_REFUSED", "STOP_WARNED", "StopMark",
+__all__ = ["JOB_STOPPED", "STOP_END", "STOP_REFUSED", "STOP_WARNED", "StopMark", "seat_model",
            "failure_reading", "failure_record", "ALERT", "RESTART", "restart_alert_text", "restart_refusal_text", "REGRANT", "REGRANT_REFUSED", "channel_tools", "withdrawn_names", "AskRight", "BRIEF_KEY", "Child", "NAME_MAX", "REBRIEF_REFUSED", "RESERVED_NAMES", "brief_key", "spawn_name", "JOB_ANSWER", "JOB_REFUSED", "JOB_TASK", "Job", "OUT_OF_TURNS", "OUT_OF_TURNS_NO_SPAWN", "out_of_turns",
            "SpawnRight", "Spawner", "call_segment", "child_grant", "grant_problem",
            "ModelChoice", "choosable_members", "default_model", "model_choices", "model_problem"]

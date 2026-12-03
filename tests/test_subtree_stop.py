@@ -507,8 +507,7 @@ def test_a_subtree_at_work_is_cancelled_leaf_to_root_and_its_outside_asker_answe
     assert steps["turns ended"] and steps["jobs closed"]
 
 
-@pytest.mark.parametrize("leg", ["auto_research", pytest.param("scripted", marks=pytest.mark.xfail(
-    strict=True, reason="SS6 Q1: awaiting main's ruling"))])
+@pytest.mark.parametrize("leg", ["auto_research", "scripted"])
 def test_a_child_whose_turn_end_was_accepted_before_its_stop_keeps_its_report(tmp_path, leg):
     """SS6 Q1 (main's ruling): the worker's ``turn_end`` is accepted in the batch its parent's confirmed stop
     lands in (the coordinator warned while the worker worked, then stops it the moment the worker's
@@ -567,6 +566,10 @@ def test_a_child_whose_turn_end_was_accepted_before_its_stop_keeps_its_report(tm
     (stop,) = [r for r in rows if r["event"] == "unit.stop" and r["actor"] == WORKER0]
     assert stop["sequence"] > reports[0]["sequence"], "the worker was stopped before its filed report reached its parent"
     assert "is answered by this stop" not in str(seen["stopped"]), seen["stopped"]
+    # One turn counted under ``stop`` (the filed brief's report stays a filed turn), on the ledger as in-process.
+    from auto_research.units.run import child_turns
+
+    assert [(t.key, t.failed) for t in child_turns(rows)[LEAD]] == [("brief/1", False), ("stop", True)]
     assert not [r for r in rows if r["actor"] == WORKER0 and r["event"].endswith("report.saved")
                 and r["sequence"] > stop["sequence"]], "the report changed after the stop"
 

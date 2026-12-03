@@ -322,6 +322,7 @@ class SessionDriver:
                 return list(seed_messages), [], []
         reopen = continuing is not None or (resumed and kept is None)
         turn = TurnState()
+        unit.turn_state = turn  # the current turn's record, read by a parent's stop (row S5, SS6 Q1)
         tool_set = loop_hooks.tool_set(tools, free=free_tools, terminal=terminal_tools,
                                        channel=channel, validator=validator, turn=turn)
         opened = await loop_hooks.open_turn(
