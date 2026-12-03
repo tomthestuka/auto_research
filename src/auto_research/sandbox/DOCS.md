@@ -929,7 +929,11 @@ def landing_trailers(session) -> dict[str, str]
   with `landing_trailers`), `pipeline.land.intent {toolkit, link, sha}` (row K8 adopts it at resume when
   the branch holds the SHA, `on_branch`),
   `fast_forward` (`merge --ff-only`, hooks off; a refusal undoes the session commit,
-  `AuthoringSession.uncommit`, and raises), `pipeline.land {toolkit, link, sha, base}`. Events:
+  `AuthoringSession.uncommit`, and raises), `pipeline.land {toolkit, link, sha, base}`. Git moves the
+  branch in a thread a cancel cannot stop, so a cancel during the fast-forward (a parent's stop of the
+  holder, `units.pipeline.Chain`'s stop arm, row S4; the run's `/stop`) waits for it, still under the
+  lock, writes `pipeline.land` when it moved the branch (else undoes the session commit), then re-raises:
+  whoever reconciles next reads a settled branch (a second cancel in that wait leaves it as before). Events:
   `pipeline.land.rebased`, `pipeline.land.returned` (the session's, with the refund), `review.carried`;
   at `land`'s entry, before the lock, `pipeline.land.queue {toolkit, link, verdict, member, patch_id,
   manifest_sha256, brief_sha256}` (`QUEUE_EVENT`, `queued_acceptance`): what the change was accepted on,
@@ -2575,3 +2579,4 @@ says otherwise.
   from `thread/tokenUsage/updated`; its own count mapping deleted.
 - 2026-12-02 — Row U1 review: `coder.usage_unbooked` when a Codex turn's usage reached no ledger line.
 - 2026-12-03 — Row S1 review: `PersistentSandbox._call` abandoned by a cancel kills its REPL (the next call starts a fresh one), so a unit whose turn a parent's stop cancelled never reads the abandoned call's result line as its next call's.
+- 2026-12-03 — Row S4 (a stopped holder's pipeline as one node): `merge_queue._land` waits, under the lock, for a fast-forward a cancel arrived during, writes `pipeline.land` when the branch moved (else undoes the session commit), then re-raises, so a stop's reconcile reads a settled branch (the "cancel during the fast-forward releases the lock" residual closed).

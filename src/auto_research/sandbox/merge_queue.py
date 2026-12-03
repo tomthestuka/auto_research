@@ -511,8 +511,21 @@ async def _land(session: Any, message: str, target: Any, root: Path, branch: str
         await emit(monitor, INTENT_EVENT, level=4,
                    summary=f"{session.link}: landing {sha[:10]} on {target.name}",
                    data={**tags, "sha": sha})
+        # Git moves the branch in a thread a cancel cannot stop: a cancel here (a parent's stop of the
+        # holder, the run's /stop) waits for it under the lock and records where the branch ended, so
+        # whoever reconciles next (``units.pipeline.Chain``'s stop arm, a resume) reads a settled branch.
+        moving = asyncio.ensure_future(asyncio.to_thread(fast_forward, root, sha))
         try:
-            await asyncio.to_thread(fast_forward, root, sha)
+            await asyncio.shield(moving)
+        except asyncio.CancelledError:
+            await asyncio.wait({moving})
+            if moving.exception() is None:
+                await emit(monitor, LAND_EVENT, level=3,
+                           summary=f"{session.link}: {target.name} fast-forwarded to {sha[:10]}",
+                           data={**tags, "sha": sha, "base": head})
+            else:
+                await asyncio.to_thread(session.uncommit)
+            raise
         except Exception as exc:
             await asyncio.to_thread(session.uncommit)
             raise RuntimeError(f"the toolkit checkout could not fast-forward to {sha[:10]}: {exc}") from exc

@@ -443,7 +443,8 @@ further (`units.seats`).
   work: every instance of the subtree in `Spawner.stopped` (`StopMark(by, child, call, at)`;
   `Child.stopped_by`, status `stopped`; `unit.stopped_by` on the unit; its kept turn dropped, so a text
   resumes nothing of it), the open jobs touching it set `stopped`, `unit.stop {instance, by, child, call,
-  key, open}` per unit leaf to root (`units.run.UNIT_STOP`), one failed `ChildTurn` in the caller's window
+  key, open}` per unit and per coding group whose link is open (row S4, below) leaf to root
+  (`units.run.UNIT_STOP`), one failed `ChildTurn` in the caller's window
   (the brief the stop answers, the child's unanswered current one, else `stop`; `child_turns(rows)`
   replays it from the named child's `unit.stop`, whose `key` is the child's current brief), and every
   task running the subtree's work cancelled (`_tasks_of`: life tasks, answer turns of jobs asked of it or
@@ -473,7 +474,7 @@ further (`units.seats`).
   one review at a time), the hand-out is never performed.
 - Rows S2–S5 plug in: the tool and channel (`stop` declared beside `rebrief`, `message` to a stopped unit
   refused, waiting senders told), per-unit processes (`seat_closer`), the coding pipeline (`unit.stopped_by`
-  read by `Chain.close`), the resume (`units.run.stopped_instances(rows)`; a receiver outside the subtree
+  read by `Chain.close`, built row S4: "A holder its parent stopped" under the coding pipeline), the resume (`units.run.stopped_instances(rows)`; a receiver outside the subtree
   whose cancelled answer turn left no `unit.turn.end` must not read as stopped mid-turn).
 
 ### Unit wiring (`units/wiring.py`, step 5 W1; ruling 2026-11-22)
@@ -787,6 +788,25 @@ same-turn call, the coders follow the toolkit).
   brief_id, toolkit, outcome, sha, counters}`; a drive tool's call the run stopped in is answered
   `INTERRUPTED_DRIVE` when its holder had links open (`guard.server.answer_interrupted`). A link that
   cannot be restored closes as a failed link (`_fail_restored`), its credit spent.
+- **A holder its parent stopped** (row S4; plan `tmp_plan_subtree_stop.md` §2.5; ruling Q6): its pipeline
+  stops as one node. At the stop's mark (`Spawner.stop`, nothing awaited) each coding group of the subtree
+  whose link is open (`Spawner._open_links`) gets its `unit.stop` (actor the group, `open` ["its coding link
+  on '<tool>' (brief spec<n>) is open"]) before its holder's; a group whose link closed earlier gets none.
+  The holder's cancelled turn closes its chain (`Chain.close`, which reads `unit.stopped_by` before the
+  run-ending arm): `_close_stopped(by)` closes each open link, oldest first, reconciled by the authoring
+  branch (`_landed`: the session's `last_commit_sha`, else the SHA its landing's intent line names,
+  `_landing_state`, when `on_branch` holds it; the merge queue waits out a fast-forward the cancel cut, so
+  the branch is settled). A link whose commit is on the branch closes **committed** (`_close_landed`: the
+  commit tail its landing did not finish, `AuthoringSession.adopt`, a fault in it a note; the brief locked
+  by the commit; its `commit` receipt minted once, `_commit_minted`; the holder's view not moved). Every
+  other closes **stopped** (`_close_unlanded`: the brief locked `link_end` and minted; result `failed`,
+  reason "stopped by <parent> before it committed"; `analyst.tool.link_record` status `stopped` with its
+  fact; the session closed, so its coder disconnected and its tree reset with the work saved as a patch,
+  `Chain.patches`; its credit stays spent, no refund). Each link's `analyst.tool.authored` carries
+  `stopped: <parent>` and is followed by the group's `unit.end` "stopped by <parent>" (`_end_group`,
+  before its holder's). Briefs filed and never opened close unopened (stranded, the queue emptied). One
+  `pipeline.chain.stopped {holder, by, groups, unopened, committed}` (`CHAIN_STOPPED`) records it, and a
+  landed tool is announced (`announce`). No model is called and no cut applied.
 - **Whether a turn may author** (step 6a row S): every turn of a holder holds the pipeline (above);
   the target is its definition's grant, read per link (`pipeline_target`).
 
@@ -1654,6 +1674,12 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   mid-review leaves its request open until a resume; the `call` on a review line can differ from the
   segment the approved child takes when another spawn took it meanwhile; each review reads the ledger
   twice on the event loop; once its turns pass the compaction floor, each review's seed runs a fork.
+- (Row S4) A link whose session a stop cancels while it opens (`Chain._open`, before it is a group) is
+  closed only at the run's end (`RunControl.unclosed_sessions`), and its `pipeline.link.open` has no close
+  line (row S5 reads it at a resume); an adoption's environment build inside a stopped holder's close can
+  outlast `child_close_timeout_s` (the stop then records `spawn.close_timeout` and the close finishes in the
+  background, the group's `unit.end` after its holder's); whether a CI run in flight in the holder's
+  `submit_for_review` at the stop ends its jailed test process at the cancel is not tested here.
 
 ## Open items for later steps
 - A unit granted the coding pipeline whose reach has no network still drives an author harness whose
@@ -1724,7 +1750,9 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   (`pipeline.link.counts`), `REOPEN_EVENT` (`pipeline.link.reopen`), `FILING_EVENT`
   (`pipeline.chain.filing {call, first}`, written before each `author_chain` runs), `COUNTERS`,
   `INTERRUPTED_DRIVE`, `Group.reopened`, `_carry_counts`, `_adopt_on_record`, `_unknown_brief`,
-  `_close_session`, `_pruned_patch`.
+  `_close_session`, `_pruned_patch`; row S4: `CHAIN_STOPPED` (`pipeline.chain.stopped`), `Chain._close_stopped(by)`,
+  `_landed(group) -> sha | None`, `_close_landed`, `_close_unlanded`, `_closed_result`, `_authored`,
+  `_end_group`, `_record_link(..., status=)`; `Spawner._open_links(names) -> {group: open line}`.
 - `Unit.pipeline` (set by `wire_unit`; lazily built from the definition otherwise) and
   `Unit._chain_driver` (the pipeline's running chain, under its pre-K4 name).
 - `units.reach`: `PLACES` (place name → resolver of one `ReachContext(run_id, instance)`),
@@ -2007,3 +2035,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-03 — Row S (user ruling 2026-12-01, small tuning numbers are settings): the runtimes', spawn's and wiring's waits (`HOOK_TIMEOUT_S`, `INTERRUPT_FALLBACK_S` now half `runtime_interrupt_timeout_s`, Codex's `START/CLEAN/SETTLE_TIMEOUT_S`, `RESPONSE_GRACE_S`, `MEDIA_MARGIN_S`, `CLOSE_WAIT_S`, `SHELL_START_TIMEOUT_S`) are `orchestration.yaml` settings (`env.runtime_timeouts`, config/DOCS.md "Runtime waits"); defaults unchanged.
 - 2026-12-03 — Row S1 (a parent's stop of its subtree; user rulings 2026-12-02/03): `Spawner.stop` (refusals, the confirm after a warning in the same turn, the mark, `unit.stop` lines, cancels, per-unit end leaf to root, jobs answered or closed, the overseer told, `stop.end`); stopped units refused spawn, rebrief, regrant and ask; `Run.subtree`, `stopped_instances`, a stop one failed turn in `child_turns`; `Overseer.notice(kind="stop")`, a stopped caller's review runs on.
 - 2026-12-03 — Row S1 review fixes (logs/dev/reviews/SS1_subtree_stop.md): the mark's lines written with nothing awaited and the kept turn dropped at the mark; jobs answered or closed first, in a shielded task; units already stopped kept; a stopped caller's review holds the overseer's one-at-a-time order; the checklist reads close errors and ends; a stop counts under the brief it answers, else `stop`; refusals of a stopped child say what to do.
+- 2026-12-03 — Row S4 (a stopped holder's coding pipeline as one node; plan §2.5, main's rulings after S1): `Spawner.stop` writes a `unit.stop` per coding group whose link is open (`_open_links`), before its holder's; `Chain.close`'s stop arm (`_close_stopped`) closes each open link reconciled by the authoring branch (committed with its receipt minted once, or `stopped`, its work saved as a patch, its credit spent), writes each group's `unit.end` "stopped by <parent>" before its holder's, strands the briefs never opened and records `pipeline.chain.stopped`. Test `tests/test_subtree_stop_pipeline.py` (slow).
