@@ -329,9 +329,109 @@ def reviewer_only(leg: int, product: Path, human: "Human") -> dict[str, Any]:
             "human": ["done"]}
 
 
+#: The run's id (``install``), so a script item can wait on the run's own ledger (:func:`after`).
+RUN_ID: str | None = None
+
+
+def ledger_rows() -> list[dict[str, Any]]:
+    """The run's ledger as this process reads it now."""
+    from auto_research.monitor.events import read_rows
+    from auto_research.sandbox.workspace import resolve_record
+
+    path = resolve_record(str(RUN_ID), "monitor.jsonl")
+    return list(read_rows(path)) if path.exists() else []
+
+
+def called(member: str) -> bool:
+    """Whether ``member``'s model was sent a call in this leg (the provider network's own log)."""
+    path = Path(os.environ["AR_RESUME_CALLS"])
+    leg = int(os.environ["AR_RESUME_LEG"])
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    return any(c["leg"] == leg and c["member"] == member for c in map(json.loads, lines))
+
+
+def after(*lines: tuple[str, str | None, str], then: Any, calls: tuple[str, ...] = (),
+          timeout: float = 120.0) -> Callable[[Any], Any]:
+    """A script item that waits until the run's ledger holds a line for each ``(event, actor, text)`` (the
+    event's suffix, its actor or any, a text its data holds) and each member of ``calls`` was sent a model
+    call, then answers ``then``: what a model would do once the work it waits on is under way, read from
+    the run's own records rather than a count of calls."""
+
+    def holds(rows: list[dict[str, Any]], event: str, actor: str | None, text: str) -> bool:
+        return any(r["event"].endswith(event) and actor in (None, r.get("actor"))
+                   and text in json.dumps(r.get("data") or {}, default=str) for r in rows)
+
+    async def item(sent: Any) -> Any:
+        loop = asyncio.get_running_loop()
+        end = loop.time() + timeout
+        while not (all(holds(ledger_rows(), *line) for line in lines) and all(map(called, calls))):
+            if loop.time() > end:
+                raise RuntimeError(f"the ledger never held {lines}")
+            await asyncio.sleep(0.2)
+        return then(sent) if callable(then) else then
+
+    return item
+
+
+#: The subtree :func:`subtree_stop` stops: the coordinator's child and the child's own child (row S5).
+STOP_WORKER, STOP_HELPER = "stop_worker", "stop_helper"
+
+
+def subtree_stop(leg: int, product: Path, human: "Human") -> dict[str, Any]:
+    """Row S5: the reviewer briefs the coordinator, which spawns ``stop_worker`` (granted to spawn analysts);
+    the worker spawns ``stop_helper`` (member ``w1``, whose call never returns), asks the librarian a job
+    (its answer turn never returns) and waits; the reviewer asks the worker a job (it waits behind the
+    worker's turn). Once all of it is under way the coordinator stops the worker: warned, then confirmed;
+    the run dies at the kill point the test names. The resumed run completes the stop once; the
+    coordinator files; the reviewer re-briefs the librarian, which files (its answer turn the stop ended no
+    longer holds it), and reports to the human."""
+    from tests.invariants.drivers import handles_shown, report_content
+
+    if leg == 1:
+        spawn_worker = ("spawn", {"definition": "analyst", "name": STOP_WORKER, "grant": {"spawn": ["analyst"]},
+                                  "brief": f"Tabulate the band ratios of {product}, splitting the work with a helper."})
+        ready = after(("unit.turn.start", STOP_HELPER, ""), ("unit.turn.start", "librarian_io", "job/"),
+                      ("job.task", None, f'"to": "{STOP_WORKER}"'), calls=("w1", "lib"),
+                      then=("stop", {"child": STOP_WORKER}))
+        return {"rev": [("rebrief", {"child": "analyst_lead", "brief": "Tabulate the band ratios."}),
+                        after(("unit.spawn", STOP_WORKER, ""), then=("ask", {"to": STOP_WORKER, "brief": JOB})),
+                        WAIT, WAIT, WAIT],
+                "lead": [spawn_worker, ready, ("stop", {"child": STOP_WORKER, "confirm": True}), WAIT, WAIT],
+                "w0": [("spawn", {"definition": "analyst", "name": STOP_HELPER, "model": "analyst/w1",
+                                  "brief": "Tabulate the soft band's ratio."}),
+                       ("ask", {"to": "librarian_io", "brief": JOB}), WAIT, WAIT],
+                "w1": [hold], "lib": [hold]}
+    return {"lead": [_write("lead"), END],
+            "rev": [after(("spawn.report", None, '"instance": "analyst_lead"'),
+                          then=("rebrief", {"child": "librarian_io", "brief": "Find one paper on band ratios."})),
+                    after(("spawn.report", None, '"instance": "librarian_io"'), then=_write("reviewer")), END],
+            "lib": [("search_literature", {"source": "arxiv", "query": QUESTION}), ("read_paper", {"hit": 1}),
+                    lambda sent: ("write_report", {"content": report_content(
+                        "librarian", support=handles_shown(sent, "lib", "p")[-1:])}), END],
+            "human": ["done"]}
+
+
+def subtree_stop_pipeline(leg: int, product: Path, human: "Human") -> dict[str, Any]:
+    """Row S5 (plan §4.1): the reviewer briefs the coordinator (the holder), which briefs one coding link; the
+    coder writes the tool and the link stays open while the holder waits; the reviewer stops the
+    coordinator (warned, then confirmed) and the run dies at the kill point the test names, before the
+    holder's chain closed the link. The resumed run closes the link ``stopped`` without starting a coder,
+    and the reviewer reports to the human."""
+    from tests.invariants.drivers import brief_step, coder_edit
+
+    if leg == 1:
+        ready = after(("coder.turn_end", None, ""), then=("stop", {"child": "analyst_lead"}))
+        return {"rev": [("rebrief", {"child": "analyst_lead", "brief": "Tabulate the band ratios."}), ready,
+                        ("stop", {"child": "analyst_lead", "confirm": True}), WAIT],
+                "lead": [brief_step(), WAIT, WAIT, WAIT], "coder": [coder_edit()]}
+    # A coder started at the restart would read this empty script and fail: none may start.
+    return {"rev": [_write("reviewer"), END], "coder": [], "human": ["done"]}
+
+
 SCENARIOS: dict[str, Callable[[int, Path, "Human"], dict[str, Any]]] = {
     "coordinated": coordinated, "spawn": spawn, "human_query": human_query, "stale_kept": stale_kept, "job": job,
-    "job_queued": job_queued, "pipeline": pipeline, "rebrief": rebrief, "reviewer_only": reviewer_only}
+    "job_queued": job_queued, "pipeline": pipeline, "rebrief": rebrief, "reviewer_only": reviewer_only,
+    "subtree_stop": subtree_stop, "subtree_stop_pipeline": subtree_stop_pipeline}
 
 
 # ── the fakes ───────────────────────────────────────────────────────────────────────────────
@@ -443,8 +543,9 @@ def install(argv: list[str]) -> None:
     from auto_research.sources import WebSource, downloads
     from tests.invariants import drivers
 
+    global RUN_ID
     leg = int(os.environ["AR_RESUME_LEG"])
-    run_id = argv[argv.index("--run-id") + 1]
+    run_id = RUN_ID = argv[argv.index("--run-id") + 1]
     human = Human()
     scripts = SCENARIOS[os.environ["AR_RESUME_SCENARIO"]](leg, run_dir(run_id) / "inputs" / "product.csv", human)
     human.replies = list(scripts.pop("human", ()))
