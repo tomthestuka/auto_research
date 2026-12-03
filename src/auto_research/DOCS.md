@@ -91,7 +91,7 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `observability.prices.check_model_prices` (after it: the price map litellm loaded, its version,
   source and revision and every configured model's entries, bound to the run's cost meter and recorded
   on `run.start`; a member litellm cannot price is refused, naming it and litellm's version; a resume
-  registers the recorded entries; a map litellm fell back to, or a resume whose launch recorded none,
+  prices each call at the recorded entries (nothing is registered into litellm's map); a map litellm fell back to, or a resume whose launch recorded none,
   is a warning),
   `models.media_probe.check_member_media` (registered last: every distinct configured chat
   member answers one tiny image and one tiny PDF through the real call; paid, its cost on the
@@ -459,3 +459,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   the run's state, the resume and `ResearchRun` by the router; `env.model_call_timeouts`.
 - 2026-12-02 — Row U1: preflight `model_prices` reads litellm's loaded map (recorded on `run.start`), refuses a member litellm cannot price; `cost.prices` retired.
 - 2026-12-02 — Row U1: `env.runtime_context_usage_timeout_s` (main's ruling B6).
+- 2026-12-03 — Row D (docs pass): `check_model_prices` described as built (a resume prices at the recorded entries; no registration into litellm's map).

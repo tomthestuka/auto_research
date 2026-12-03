@@ -70,7 +70,9 @@ research question ─► REVIEWER (the root: scope · plan · brief its children
   conversation becomes one bounded record that keeps the first task and your words verbatim, the
   recent thread with the team, each finished coding attempt as one line of facts, the agent's own
   account of where the work stands, and an index of its tool calls, each naming the receipt that
-  opens it. `view_receipt` shows a result's arguments and its full provenance.
+  opens it. `view_receipt` shows a result's arguments and its provenance: the newest calls of its chain (older ones
+  folded into a line naming where to continue), then the calls it started from (past a limit, a count); both limits
+  are settings in `config/orchestration.yaml`.
 
 ### The coding pipeline
 
@@ -161,7 +163,7 @@ put extra read-only software folders under `agent_fs_readonly` instead.
 | `.env` | Never committed (`cp .env.example .env`). Provider keys: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `DEEPSEEK_API_KEY`, `ZAI_API_KEY`, `DASHSCOPE_API_KEY`; optional `<PROVIDER>_API_KEY_FALLBACK` (a key of another organization, used on a rate limit or spent balance; Anthropic and OpenAI). `ADS_DEV_KEY`, `TAVILY_API_KEY`. The data store's admin secrets. Optional LangSmith tracing. Your chat connector's tokens (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`; or `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `SLACK_HUMAN_CHANNEL`). |
 | `config/models.yaml` | Each role's models (below). No model identifier lives in code. |
 | `config/model_capabilities.yaml` | What each model accepts (images, PDFs), from each vendor's model page. A model without an entry is refused at launch. |
-| `config/orchestration.yaml` | Machine-local (gitignored; template `orchestration.yaml.example`): `runtime_dir`, caps (`max_briefs`, `react_loop_cap`, `max_agents`, `max_depth`, `tool_author_cap`), the toolkit block `toolkits:`, `human_envs`, `env_externals`, `test_data`, `stores:`, `agent_fs_readonly`, compaction settings, `report_formats`, `report_jobs` (each report type's validation steps; keep the template's), the chat channel (`human_channel`, `channel_mirror`, `human_response_timeout_s`), provider retry policy. |
+| `config/orchestration.yaml` | Machine-local (gitignored; template `orchestration.yaml.example`): `runtime_dir`, caps (`max_briefs`, `react_loop_cap`, `max_agents`, `max_depth`, `tool_author_cap`), the toolkit block `toolkits:`, `human_envs`, `env_externals`, `test_data`, `stores:`, `agent_fs_readonly`, compaction and `view_receipt` settings, how long to wait for an agent SDK's own context-size reading (`runtime_context_usage_timeout_s`), `report_formats`, `report_jobs` (each report type's validation steps; keep the template's), the chat channel (`human_channel`, `channel_mirror`, `human_response_timeout_s`), provider retry policy. |
 | `config/topology.yaml` | The default team (template `topology.yaml.example`): the starting seats, the root holding the human edge, each seat's definition, model member and edits, and an optional first brief. A run launched without a topology runs it. |
 | `config/units/<name>.yaml` | One template per role: `reviewer`, `librarian_io`, `analyst` (and the opt-in `overseer`). Each agent of a run runs from its own copy, `<runtime_dir>/runs/<run_id>/seats/<instance>.yaml`, written at launch from its template plus its seat's edits in the run's topology (`run_research(topology=…)`, or `--topology FILE`), or at spawn from the template and its parent's choices, so, for example, one analyst can use another toolkit. |
 | `config/code_gate.yaml` | The coding pipeline's no-fabrication scan lists. |
@@ -288,11 +290,11 @@ Everything is under `runtime_dir`, outside both repositories:
 
 - `runs/<run_id>/`: each agent's working folder, figures, products, the reports (one `v<k>/` folder
   per report), each agent's configuration under `seats/`.
-- `prices/`: the cached copies of the online price lists, with the date each was fetched.
 - `ledgers/<run_id>/`: the run's record (`monitor.jsonl`), the receipts and the report records, out
   of every agent's reach. The record holds every turn of every agent and every priced model call
-  with the run's running spend (prices fetched at launch from models.dev, then litellm's live
-  list, `priceMTk` in `models.yaml` last, and recorded on the run); every run ends on a summary block, a crashed one included.
+  with the run's running spend (each call priced by litellm from the vendor's own usage report, at the price list
+  litellm loaded at launch, recorded on the run so a resumed run is priced the same; an agent on the Claude Agent SDK
+  reports Claude Code's own cost); every run ends on a summary block, a crashed one included.
 
 Spend across runs: `python -m auto_research.observability.usage [--since YYYY-MM-DD] [--runs]`.
 A timeline and cost plot of one run: `python -m auto_research.observability.plot_run
@@ -330,8 +332,11 @@ cited value is checked to exist, not that it is the quantity the sentence claims
 
 `config/models.yaml` maps each role to its models; a role runs its first model unless you name
 another. Providers: OpenAI, Anthropic, Google, DeepSeek, Z.AI and Alibaba (Google is not currently
-tested live). Calls stream, except Google's. The launch checks every
-model's key and sends each chat model one tiny image and one tiny PDF (the only paid launch check).
+tested live). Calls stream, except Google's. The launch checks every model's key and sends each chat
+model one tiny image and one tiny PDF (the only paid launch check). Every model in `models.yaml` must have a price in
+litellm's price list (fetched when the launch starts; `LITELLM_LOCAL_MODEL_COST_MAP=True` uses the list bundled with
+the installed litellm), or the launch refuses it. DeepSeek's one configured model is V4.1-Flash
+(`deepseek-flash`): it reads images, and a PDF reaches it as its local parse (text and image crops).
 
 Defaults: reviewer Claude Fable 5 (+ GPT-5.6 Sol); analysts Claude Sonnet 5 (+ GPT-5.6 Terra, Claude
 Opus 5), the coordinating analyst on Claude Opus 5; librarian Claude Sonnet 5; coder DeepSeek

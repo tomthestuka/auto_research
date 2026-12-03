@@ -328,6 +328,10 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   - a steer is placed in the shadow transcript after the request already running when it was sent;
   - a request read at a cap of a turn with no terminal tool is dropped unrecorded (no driven turn
     without a terminal tool exists);
+  - the response is in the shadow transcript before `after_model` records `sent_len`, so the
+    compaction trigger adds to the reported size only what follows it (tool results), never the
+    response's own text, calls and thinking (our loop counts them); small beside the 13k forced
+    margin (C2 review F4, 2026-12-02);
   - the grace notice opened at a request reaches the model with the next one (the countdown on the
     results is the loop's);
   - a spent window is decided when the next request arrives, so that request is made (its calls
@@ -403,7 +407,9 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   note=)` replays both shapes: version 2, and a retired segment boundary's part (under
   `part["note"]`, else `note`).
 - The session dict a context hook reads holds `task_index`, `since`, `prompt_tokens` (the last
-  response's `prompt_size()`, never its billed usage), `sent_len`
+  response's `prompt_size()`, never its billed usage; a response recorded before row C2 decodes with no
+  `prompt_tokens`, so a run resumed across C2 reads an old Anthropic tool-search turn at its summed usage,
+  `_chars_per_token` up to halved, until the first fresh response: C2 review F3), `sent_len`
   (`open_session`; kept keys survive a resume, `sent_len` is reset), `last_call_at`, `key_label`,
   `compactions`, `refills` and `cache_pending`.
 - **Compaction record residuals** (accepted, B5c review 2026-11-20):
@@ -735,3 +741,4 @@ the body (fault routing and the cancel rule, compaction).
   figure): `Runtime.context_size()` (optional), asked by `DrivenTurn._sized` as each request is read and set as its
   `prompt_tokens`. Deleted (main's ruling B2: dead since Codex's requests carry their usage): the `Usage` event,
   `DrivenTurn._late_usage`, `REQUEST_USAGE_EVENT` (`request_usage`) and the reported-size bookkeeping.
+- 2026-12-03 — Row D (docs pass): C2 review residuals F3 (an old Anthropic tool-search turn read at its summed usage after a resume across C2) and F4 (a driven turn's trigger leaves the response itself out of its estimate) recorded.

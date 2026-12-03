@@ -400,8 +400,8 @@ launch (`jail.check_os_jail_available`, with the reason).
 Billing belongs to an external service (user rulings 2026-12-02; `observability/DOCS.md` holds the
 mechanism): every call is priced by litellm's cost functions over the vendor's own usage object, at
 the price map litellm loaded at the launch (its live map, else the one bundled with the pinned
-version), recorded on `run.start` and re-registered at a resume; a Claude Code process reports its
-own cost. No member carries a price: a member litellm cannot price is refused at launch (preflight
+version), recorded on `run.start`, each call priced at its model's recorded entry (a resume too; nothing is registered into
+litellm's map); a Claude Code process reports its own cost. No member carries a price: a member litellm cannot price is refused at launch (preflight
 `model_prices`, naming it and litellm's version). litellm applies the rate structures the vendor
 objects carry: cache-write lifetimes (OpenAI 30-minute and 12-hour, Anthropic 5-minute and 1-hour),
 GPT-5.6's long-context tier above 272k input tokens, DeepSeek's off-peak hours (by the clock at the
@@ -503,3 +503,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   at launch; the two-source and DeepSeek-at-peak rulings retired).
 - 2026-12-02 — Row U1 (main's ruling B6): `runtime_context_usage_timeout_s: 10` added to `orchestration.yaml` (and `.example`).
 - 2026-12-02 — Row DS (user: "use DeepSeek V4.1-Flash for all"): `deepseek-v4-pro` removed from `model_capabilities.yaml` (launch refuses a member naming it). `deepseek-flash` stays `documents: false`: DeepSeek's 2026-11-13 "File Input" is the Files API (`file_id` only, never inline; docs and a live inline `input_file` agree), which the adapter does not use.
+- 2026-12-03 — Row D (docs pass): "Model prices" says a resume prices at the recorded entries (no re-registration since U1's review fixes).

@@ -248,8 +248,10 @@ with any provider (no routing framework).
   librarian needs documents, the status monitor neither; an author is a harness subprocess, never a `ModelHandle`.
   Since `view_receipt` opens any receipt, any role may be handed any medium (ruling 2026-11-04); the sanitiser (§9.3.9)
   makes that safe.
-- **DeepSeek's vision follows its documented model** (ruling 2026-11-04): `deepseek-flash` (V4.1-Flash) takes images,
-  `deepseek-v4-pro` does not, none takes files (documents go as the local parse). Qwen Max follows its documented input.
+- **DeepSeek's only model is `deepseek-flash`** (V4.1-Flash-1017; user, 2026-12-02): it takes images; it takes no
+  inline document (DeepSeek parses a document only as a Files API `file_id`, which this adapter does not use), so
+  documents go as the local parse. `deepseek-v4-pro` is no configured model (launch refuses a member naming it). Qwen
+  Max follows its documented input.
 - **Authoring and review:** every configured seat has passed its live tests and counts as reliable until the human
   says otherwise (ruling 2026-11-21, superseding "only Claude and GPT"); **author and co-lead are
   different vendors** (the rule reads the author's actual vendor; [P2
@@ -388,8 +390,10 @@ backstop `model_attempt_timeout_s` 900 s retried at most once, a vendor's `retry
 off, each client closed after its call, a failed attempt's usage booked; key failover, transient retry, the sanitiser, volume limits quoted
 from vendor docs, provider tool search `defer_loading`, Anthropic context editing off, `schema_limits`: Anthropic's
 documented strict-schema limits, checked over every structured output by the quick test `tests/test_schema_limits.py`); `observability` (LangSmith, cost
-on every ledger line, prices fetched at launch from models.dev then litellm's live map and recorded as `cost.prices`,
-DeepSeek at its peak rate); `storage` (SQLite); `config_paths` (`AUTO_RESEARCH_CONFIG_DIR`); `preflight` (every no-LLM check
+on every ledger line: litellm's cost functions over each vendor's own usage object, at the price map litellm loaded at
+launch (preflight `model_prices` refuses a member it cannot price; the map recorded on `run.start`, a resume priced at
+it), Claude Code's own cost for its processes, no price arithmetic of ours (§9.12); litellm pinned in
+`environment.yml`); `storage` (SQLite); `config_paths` (`AUTO_RESEARCH_CONFIG_DIR`); `preflight` (every no-LLM check
 before any model call; `toolkit_returns` refuses a declared toolkit tool without `returns`, row VB); `provenance`
 (receipts, the citation grammar `citation.lark`, value boxes and the lineage walk `boxes.py`, §7).
 
@@ -1116,8 +1120,10 @@ User rulings 2026-11-19/20; built step 1 (B5b/B5c, `harness/context.py`; record 
 - **Context size is the harness's job; billing belongs to an external service** (user ruling 2026-12-02): we own
   the context size only on our own harness (`auto_research`: each adapter's reading, Anthropic's from
   `message_start`, `ModelResponse.prompt_size()`); an SDK runtime's unit reads the size its runtime computes for its
-  own compaction. Dollars come from outside: litellm's cost functions over the vendor's own usage object (our harness,
-  Codex units, the coder), Claude Code's own cost for claude-agent-sdk units; we keep no price arithmetic of our own.
+  own compaction (Claude Code's `get_context_usage`, else the request's `message_start`; each Codex response's whole
+  input). Dollars come from outside: litellm's cost functions over the vendor's own usage object (our harness, Codex
+  units, the Codex coder), Claude Code's own cost for claude-agent-sdk units and the Claude coder; we keep no price
+  arithmetic of our own.
   Context size (the prompt of the latest pass) and billed tokens (every pass of a request) are different quantities.
 - **One mechanism, ours, for every unit and vendor:** provider server compaction off (Anthropic `compact_*`, OpenAI
   Responses); Anthropic context editing off (B12: each clear rewrote the whole prompt cache). **Every runtime too**
@@ -1507,15 +1513,17 @@ a brief field added later is weighed against this budget first, and no `minItems
 Anthropic's undocumented grammar-size limit, Google's unpublished complexity budget and OpenAI's per-schema limits (two
 orders of magnitude under) are unchecked; SDK runtimes send no strict flag over MCP.
 
-**Compaction record (row C1, 2026-12-02):** `view_receipt`'s provenance lists the origins unbounded (200 inputs →
-403 lines; to cap at 30 then a count); the context size still comes from the summed usage until row C2 reads the
-stream's first event (Anthropic tool search doubles it); a record from an old-format ledger (Phase 2 "earlier
-summaries") can exceed the cap at a turn boundary and fail that turn.
+**Compaction record (rows C1, P1, C2, 2026-12-02):** a record from an old-format ledger (Phase 2 "earlier
+summaries") can exceed the cap at a turn boundary and fail that turn; calls folded past the index's 200 name no receipt,
+so one no later call used may be lost (user ruling 2026-12-02); `view_receipt`'s provenance names origins past
+`view_receipt_provenance_origins` (30) only by count; a run resumed across row C2 reads its older Anthropic tool-search
+turns at their summed usage until the first fresh response (the characters-per-token reading up to halved, the record
+measured up to twice its size); an SDK unit's trigger adds no estimate of the latest response itself, which the
+shadow transcript already holds (our loop counts it; within the 13k forced margin).
 **Providers:** Gemini is out of the live grid since 2026-12-01 (`tests/test_provider_matrix.py` `DROPPED_FROM_LIVE_GRID`;
 the adapter is stale and left as is; bringing it back: `logs/dev/archive/tmp_20261202/tmp_research_gemini.md`). Streaming (row M1): Google's adapter
-does not stream; a Responses attempt that fails mid-stream books nothing (usage comes only on its terminal event); a
-hosted OpenAI tool-search pair replays with a null `call_id` stripped until a live replay shows it unneeded; parked
-`author_bench`/`gate_bench` configs still set `max_tokens` and are refused at their next run. Test isolation: the
+does not stream; a Responses attempt that fails mid-stream books nothing (usage comes only on its terminal event);
+parked `author_bench`/`gate_bench` configs still set `max_tokens` and are refused at their next run. Test isolation: the
 sentinel cannot attribute a change made outside a test's window; the helper/callback guard sees literal keys only.
 Gemini parts captured twice, `thought_signature` [I8] unverified, `epoch` object refused (Google seats no
 role that receives toolkit tools); OpenAI `phase` not replayed ("we don't change openai"); context editing
@@ -1525,6 +1533,11 @@ leaves Google unwired; a cancelled document parse runs to completion (~40 s); me
 near-ceiling document survives (size-aware eviction needs a ruling) [V-6]; capability is checked at
 `ModelHandle.call`, tool-result figures planned by the adapter [V-2]; GLM writes `"null"` [I14]; nested `$ref`
 unmeasured [I20].
+**Billing (row U1, `observability`, `units` `DOCS.md`):** litellm's price map is community-maintained, so a wrong
+entry meets no second source, and a new model can lag it by days (the launch then refuses its member); Chinese public
+holidays lie outside DeepSeek's off-peak windows (booked at peak); a run launched before 2026-12-02 resumes priced at
+the map loaded now (warned); a resume under another installed litellm version is not warned (the pin holds it); a
+dead Codex thread's rollout is booked past a count of responses, not by response id (main's ruling B3).
 
 **Router (6a row S):** a crash before `run.start` leaves seat files a resume reads against their record, not a new
 topology given; a child's report reaching the root after it filed waits for the human's next reply (by design); a kill
@@ -1541,8 +1554,13 @@ resumed (`Spawner.restore`'s `_regrant_parent` tail); `analyst.md`'s re-brief pa
 so an analyst holding children but no spawn list reads the conventions' rebrief guidance alone; a unit whose own spawn
 list is empty is declared `regrant` with no `spawn` property; a reviewer with an empty spawn list may regrant its
 starting children down to nothing (one call can strip the coordinator's spawn list and pipeline; kept, a parent
-narrowing its child is legitimate). **Flaky under load:** `test_one_exit.py::test_a_resumed_turn_that_spends_its_grace_ends_the_run[auto_research-reviewer]` and two `tests/test_store_reconcile.py` cases (pass alone)
-(a `CancelledError` from `Spawner.close` inside `end_run`; passes 8 of 8 alone on an idle machine).
+narrowing its child is legitimate). **Flaky under load:**
+`test_one_exit.py::test_a_resumed_turn_that_spends_its_grace_ends_the_run[auto_research-reviewer]` (a `CancelledError`
+from `Spawner.close` inside `end_run`; passes 8 of 8 alone on an idle machine), two `tests/test_store_reconcile.py`
+cases (pass alone) and
+`test_compaction_layout.py::test_the_human_exchange_inside_a_cut_span_reaches_the_thread_tagged` (passes alone and 3
+of 3 as a file at `-n 4`); a live cell skipped at 34 s when three cells started the local store at once (alone it
+starts; 2026-12-02).
 
 **Pipeline target (6a row D2):** a target reached only through a spawnable template passes even when caps or the
 overseer would block that spawn; grandchildren never count; a run launched before D2 resumes unchecked.
@@ -1560,16 +1578,15 @@ there can still run past their scripts.
 - **Set up 2026-11-21:** HEASoft 6.37.1 (HEASARC conda, XSPEC 13.0.1, python 3.14, + `mcp`) at `~/astro-software/heasoft` as the human `astropy` env; CALDB (IXPE, NuSTAR, geomag) at `~/astro-software/CALDB`; local store under `ar_runtime/store{,.d,.run}`; fixture paper in `ar_runtime/papers/`. **Absent:** `/data/fzhou` (test data, relxill), `lualatex`, XSPEC model data (`ftgetmodeldata` when needed; the toolkit's models need none), a compiler for relxill (the slow fits and `boot.py` report it not loaded); `envs/xspec` re-locked for 6.37.1 / Python 3.14 (toolkit `efff693`; PyXspec loads gsl, fftw, icu and tcl from the HEASoft prefix, which the external's stamp does not cover, §9.6 accepted risk), xspec_utils' Cyg X-1 refusal test marked `slow` (`3826205`); preflight fails only `toolkit_test_data`. `test_live_blue_ref_chain.py` and the provenance-html worker cells need the IXPE data.
 - **Known non-live failures (3, 2026-11-28):** google-genai census ×2, `test_sandbox` unknown-tool exit 127 ×1 (the
   conda Terms-of-Service errors closed: the builder passes `--override-channels -c conda-forge`).
-- **Live cells to re-check:** `test_live_blue_report_form.py`'s lead cell defaults to `gpt-5.6-terra`;
-  `test_live_blue_channel.py` (rewired onto `wire_seats`, each seat filing through its own `turn_end`) and
-  `test_live_blue_lead.py` (seeds stamped, a declared tool) were fixed 2026-11-24, their paid rerun at step 6's end
-  (channel with `AUTO_RESEARCH_CHANNEL_PAIRS`, 2–3 pairs); the co-lead verdict (RC3) is live-untested (cheapest: `test_live_red_coder_pressure.py -k product-1`).
-  The coding and seat cells ported at 6a row LV2 (loader_authoring, coder_wait, lead_providers cell 2,
-  red_coder_pressure, stop_mid_drive, pipeline_holder, seat_probe cell 3, provenance_html, ref_chain,
-  session_compaction B9) reach their first model call in a dry run and are unrun live (about $90 once each, $50
-  without the pressure cells); ref_chain, provenance B2, pressure `product-*` and seat_probe need data absent here.
-  Row VB's live cells (report form, reviewer, ask, input validator, red worker and reviewer, coder CI; ref chain and
-  provenance HTML need the IXPE data) are unrun.
+- **Live cells to re-check:** run on the 6a-tails code (2026-12-02/03, `logs/dev/l6a-tails/`): compaction B9 ($0.80),
+  `test_live_loader_authoring.py` 2 of 2, the vendor cell on all five vendors (DeepSeek on `deepseek-flash`) with
+  their replays, coder-wait's 10 mechanism cells, the coordinator's wait and its stop while parked, and the configured
+  coordinator's real authoring cycle (passed 12-03, $15.80; its committed tool reads only `_rej` event files, which the
+  store's IXPE ObsID does not hold, so it cannot run on the stored data though CI and the co-lead passed it). Earlier:
+  report form, channel, lead, the co-lead's verdict and row VB's cells passed (LVB2, LV6, step 6's close). Ported at
+  6a row LV2 and unrun live: `red_coder_pressure`, `stop_mid_drive`, `pipeline_holder`; needing data absent here:
+  `seat_probe` cell 3, `provenance_html`, `ref_chain`, pressure `product-*`, and the reviewer cells needing a PDF
+  (`lualatex`) or `/data/fzhou`.
 - **Row VB here:** the LaTeX boxes are tested as strings only, never compiled (no `lualatex`).
 
 **Benchmarks:** parked (ruling 2026-11-10): not collected because their briefs name the retired observation fields and
@@ -1790,3 +1807,19 @@ periods, one clause per ruling; detail in git history.
   (told): the doubles rule scoped to shared and live doubles; a `tool_author_submit_cap: 0` chain cell; one real
   authoring cycle kept; the null `call_id` strip kept until a live replay.
 - 2026-12-02 — Changelogs compacted by period (this file's 2026-11-30 → 12-02 entries and the grown module `DOCS.md`).
+- 2026-12-02 → 12-03 — **The tails of 6a** (rows C2, R1, P1, F1a, U1, DS, the live-cell fixes, D; live reruns pass,
+  `logs/dev/l6a-tails/`). Built: compaction reads each adapter's size (Anthropic's `message_start`: input, cache
+  reads and writes), final usage billing only (C2); a hosted tool search's null `call_id` replayed as sent, shown
+  unneeded live (R1); `view_receipt`'s provenance origins capped by `view_receipt_provenance_origins`, then a count
+  (P1); the compaction live cell on a real manifest tool, its requests tagged fork or loop (F1a); billing by litellm
+  over each vendor's usage object at the map recorded on `run.start`, Claude Code's own cost for its processes, each
+  SDK unit's size from its runtime (`runtime_context_usage_timeout_s`), litellm pinned 1.110.2, `priceMTk`, the price
+  book and `cost.prices` deleted (U1); `deepseek-v4-pro` removed (DS). Rulings (user): context size is the harness's
+  job, billing an external service (litellm; Claude Code's own cost for its units), the two-source price and
+  DeepSeek-at-peak rulings retired; DeepSeek's only model is V4.1-Flash; figure carrying unchanged (nothing lost means
+  retrievable and visible by handle and logic within the threshold after a compaction); the index stays 200 and folded
+  calls no later call used may be lost; coder-wait cells brief the coder as a testing session, with no science task,
+  when the coder is not under test; a live cell failing on its own harness is a dev-infrastructure failure. Main's
+  calls on U1's review: the Codex coder's raw events probed live (`coder.usage_unbooked` line), the dead `Usage` event
+  deleted, rollout booking by count kept, a fork booked by the change in the thread's total, a failed attempt set on
+  LangSmith, the context-usage wait a setting, the count-reshaping branch kept.

@@ -52,6 +52,11 @@ restate, so a family cannot drift from the run path:
 - A coding cell works on a fresh clone of the configured toolkit's authoring branch
   (`live_team.toolkit_run`; `AUTO_RESEARCH_LV6_TOOLKIT_BRANCH`/`_COMMIT` choose another) and the real
   store; the coder works in its session's worktree under the run folder (`<run>/authoring/…`).
+- A cell whose coder is not under test briefs it as a testing session (user ruling 2026-12-02;
+  `test_live_coder_wait.py` `CODER_TEST_BRIEF` and its note: no science task, the scripted tasks its
+  whole work), so a coder eager to author cannot outrun the script. A live cell failing on its own
+  harness (a time limit, a recorder reading the wrong actor) is a dev-infrastructure failure, fixed in
+  the cell, never in production (user ruling 2026-12-02).
 
 - **Test doubles** (ruled 2026-12-01, row T1): a double another test file imports, or a live cell uses,
   lives in `doubles.py` and names its real class (`stands_in_for`) and the methods it adds (`test_api`);
@@ -136,3 +141,4 @@ Nothing under `src/` imports `tests`.
   summary fork for a closed coding link, user ruling 2026-12-02).
 - 2026-12-02 — Row F1a: `test_live_session_compaction.py` rewritten: B9 wired by `wire_unit` over a throwaway toolkit whose `tk_plot` is a real manifest entry (record, setting, output folder; production's registry and launch check), only the process faked (`FakeSandbox`, its new `mcp_client` forwarding shell calls to the shell production wired), figures written into the call's own folder and minted by production, the store's records stood in; window 96k (forced line 63k); every adapter request tagged fork (`tool_choice="none"`) or loop and whether it returned; turn 2's opening is its first loop request; the rebuild compared with loop requests, returned forks with error-free fork attempts; its two `load_dotenv` calls removed; `_SteerAtStart` gone (the session cell's `/steer` sent through `dispatch_command` before its brief, queued in the inbox). `test_doubles.py` tests the forwarding.
 - 2026-12-02 — Row F1a, user rulings: B9's window 130k (forced line 97k); its turn-2 "opens with figures" checks replaced by the ruled principle (a compaction loses nothing: every figure receipt minted before a cut is named in its record or listed by a result the record names, and `view_receipt` returns its image; `_figures_lost`); production's figure carrying unchanged. `test_live_streaming.py`'s import-time `load_dotenv()` removed.
+- 2026-12-03 — Row D (docs pass): the 12-02 live-cell rulings recorded (coder-wait mechanism cells brief the coder as a testing session; the stop cell reads the coordinator's `unit.end`; the real authoring cycle runs one link for 150 min; the vendor cell's declared-set check skips the co-lead's calls, which run in the holder's instance context; a cell failing on its own harness is a dev-infrastructure failure).
