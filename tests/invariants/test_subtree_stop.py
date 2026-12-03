@@ -57,6 +57,8 @@ def test_a_stopped_unit_files_nothing_and_nothing_is_composed_for_it(role, tmp_p
     turn = stopped.turn
     assert stopped.warning is not None and "holds open work" in stopped.warning
     assert unit in stopped.stopped and stopped.stopped[-1] == unit
+    write, _, _ = d.report_tools(role)
+    assert [r.is_error for r in turn.results_named(write)] == [False], "the premise: its draft was written"
     assert not turn.filed and turn.report is None
     assert not turn.outcome.filed
     assert not [e for e in turn.events if e["event"].endswith(".turn.accepted") and e.get("actor") == unit]
