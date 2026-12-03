@@ -62,7 +62,6 @@ from types import SimpleNamespace
 from typing import Any
 
 from auto_research.monitor.events import CURRENT_INSTANCE
-from auto_research.harness.driven import INTERRUPT_TIMEOUT_S
 from auto_research.harness.runtime import Failed, Request, Stopped, TextSampled, ToolResult
 from auto_research.models.registry import model_role
 from auto_research.models.providers.anthropic import _anthropic_usage
@@ -96,10 +95,6 @@ NATIVE: Mapping[str, tuple[str, ...]] = {
 SWITCHES = {"DISABLE_COMPACT": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
             "CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK": "1", "MAX_MCP_OUTPUT_TOKENS": "1000000"}
 
-#: How long the CLI waits for one of our hooks (seconds): a hook waits for the driver to read the
-#: request it belongs to, and the stop hook for the driver's stop policy.
-HOOK_TIMEOUT_S = 600
-
 #: The door's tool that attaches a paper (a PDF): on this runtime the paper goes to the unit's ``/tmp``
 #: as the file and the CLI's ``Read`` pages through it (``_PaperDoor``), never as the local parse.
 PAPER_TOOL = "read_paper"
@@ -124,12 +119,6 @@ TURN_OVER = "This turn has ended; the next message starts the next one."
 
 #: What the CLI is told when a turn ends after a door call returned (our interrupt, deferred).
 STOP_REASON = "The turn has ended."
-
-#: How long our interrupt waits for the door call in flight to return before it interrupts the CLI
-#: itself (seconds): the call's result is then recorded as rejected in the CLI's history. Half the
-#: driver's own wait for the interrupt's ``Stopped`` (``harness.driven.INTERRUPT_TIMEOUT_S``), both
-#: counted from our ``interrupt``, so a stop during a long door call ends with the CLI interrupted.
-INTERRUPT_FALLBACK_S = INTERRUPT_TIMEOUT_S / 2
 
 
 class ClaudeTurnError(RuntimeError):
@@ -316,6 +305,7 @@ class ClaudeAgentRuntime:
         from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
 
         from auto_research.agents.roles import _image_viewers
+        from auto_research.env import runtime_timeouts
         from auto_research.guard.server import sdk_mcp_server
         from auto_research.models.providers import media_capability, media_limits
         from auto_research.sandbox import jail
@@ -373,7 +363,9 @@ class ClaudeAgentRuntime:
             tools.append("Read")
         self.definitions = [{"name": tool, "description": f"Claude Code's own {tool} tool.",
                              "input_schema": {"type": "object"}} for tool in tools]
-        hook = dict(timeout=HOOK_TIMEOUT_S)
+        # How long the CLI waits for one of our hooks: a hook waits for the driver to read the request
+        # it belongs to, and the stop hook for the driver's stop policy (``claude_hook_timeout_s``).
+        hook = dict(timeout=runtime_timeouts().claude_hook_s)
         limits = media_limits(member)
         options = ClaudeAgentOptions(
             cwd=cwd, model=member.model, system_prompt=spec.system, setting_sources=[],
@@ -456,8 +448,12 @@ class ClaudeAgentRuntime:
         """Stop our SDK turn. With a door call in flight (the accepted ``turn_end`` among them), the
         stop waits for that call to return: its ``PostToolUse`` hook ends the turn there, so the CLI
         records the call's result (an interrupt would record it as rejected, measured:
-        ``logs/dev/ac/probe_fix2_{a,b}.log``); past :data:`INTERRUPT_FALLBACK_S` the CLI is
-        interrupted. From now on every hook answers at once and every call is denied."""
+        ``logs/dev/ac/probe_fix2_{a,b}.log``); past half the driver's own wait for the interrupt's
+        ``Stopped`` (``runtime_interrupt_timeout_s``; both counted from this call, so a stop during a
+        long door call ends with the CLI interrupted) the CLI is interrupted, the call's result then
+        recorded as rejected. From now on every hook answers at once and every call is denied."""
+        from auto_research.env import runtime_timeouts
+
         if self._client is None or not self._in_turn or self._interrupted:
             return
         self._interrupted = True
@@ -465,7 +461,7 @@ class ClaudeAgentRuntime:
         if self._flight:
             turn = self._turns
             self._fallback = asyncio.get_running_loop().call_later(
-                INTERRUPT_FALLBACK_S, lambda: _observe(asyncio.ensure_future(self._interrupt_cli(turn))))
+                runtime_timeouts().interrupt_s / 2, lambda: _observe(asyncio.ensure_future(self._interrupt_cli(turn))))
             return
         await self._interrupt_cli(self._turns)
 
@@ -491,10 +487,10 @@ class ClaudeAgentRuntime:
         (``tools=[]``, no MCP server, no hook) and ``schema`` as its ``output_format``; the answer
         is the result's ``structured_output`` (spike P1, item 6), ``None`` when the result holds
         none (so it is asked once more). The provider's error, a broken stream or no result within
-        ``FORK_TIMEOUT_S`` raises. Its cost is its own process's."""
+        ``runtime_fork_timeout_s`` raises. Its cost is its own process's."""
         from claude_agent_sdk import ClaudeSDKClient, ResultMessage
 
-        from auto_research.harness.runtime import FORK_TIMEOUT_S
+        from auto_research.env import runtime_timeouts
 
         if self.session_id is None:
             raise RuntimeError(f"the {self.name} session holds no conversation to fork")
@@ -504,7 +500,7 @@ class ClaudeAgentRuntime:
             output_format=fork_output_format(schema))
         client = ClaudeSDKClient(options=options, transport=self._transport_for(options))
         try:
-            async with asyncio.timeout(FORK_TIMEOUT_S):
+            async with asyncio.timeout(runtime_timeouts().fork_s):
                 await client.connect()
                 await client.query(instruction)
                 async for message in client.receive_response():

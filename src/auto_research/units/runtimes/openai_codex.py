@@ -62,6 +62,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -134,10 +135,6 @@ def rollouts(home: Path, relative: Path) -> bool:
     return relative.parts[:2] == (".codex", "sessions") and len(relative.parts) > 2 \
         and relative.name.startswith("rollout-") and relative.name.endswith(".jsonl")
 
-#: How long the app-server may take to start, sign in and open a thread before the session's start
-#: fails (a hung start is the unit's recorded fault, never a hung turn).
-START_TIMEOUT_S = 120.0
-
 #: Codex item types of calls its process runs itself (a request with one is emitted when it
 #: starts; an ``mcpToolCall`` of the server ``codex`` is one of its MCP resource tools); a hosted
 #: ``webSearch`` runs at the provider, inside the streaming request.
@@ -161,19 +158,8 @@ NATIVE_DEFINITIONS: tuple[dict, ...] = tuple(
         ("codex.read_mcp_resource", "Codex's MCP resource reader."),
     ))
 
-#: How long a session's close waits for Codex to end its background commands before it closes the
-#: process (whose jail ends them with it).
-CLEAN_TIMEOUT_S = 10.0
-
-#: How long a door call's item may wait for its response's end before its request is framed at
-#: the call (:meth:`CodexRuntime._frame_late`).
-RESPONSE_GRACE_S = 5.0
-
 #: The ledger kind (``<role>.session.<kind>``) of a request framed at its call.
 LATE_EVENT = "request_framed_at_call"
-
-#: How long a compaction waits for Codex to record the held calls' outputs (:meth:`CodexRuntime.settle`).
-SETTLE_TIMEOUT_S = 30.0
 
 #: The ledger kind (``<role>.session.<kind>``) of a settle that gave up waiting.
 SETTLE_EVENT = "outputs_not_recorded"
@@ -262,9 +248,10 @@ def catalog(launcher: Path, env: dict[str, str], model: str, out: Path) -> Path 
 def door_timeout_s(unit: Any) -> int:
     """Codex's MCP tool timeout for the door (``tool_timeout_sec``): above the longest door call the
     configuration allows (guard/DOCS.md): the unit's longest toolkit call ceiling, the sandbox's
-    default, the longest ``wait_for_reply``; plus :data:`MEDIA_MARGIN_S` for the result's media step
-    (a first Docling parse)."""
-    from auto_research.env import coder_wait_limits_s, sandbox_call_timeout_default
+    default, the longest ``wait_for_reply``; plus ``door_media_margin_s`` (``env.runtime_timeouts``)
+    for the door's result step beyond the call (``guard.server.mcp_content``: a paper's first parse,
+    about 40 s, and the wait behind the process-wide parse lock)."""
+    from auto_research.env import coder_wait_limits_s, runtime_timeouts, sandbox_call_timeout_default
 
     longest = max(sandbox_call_timeout_default(), coder_wait_limits_s()[2])
     registry = getattr(unit, "registry", None) or getattr(getattr(unit, "tools", None), "registry", None)
@@ -272,12 +259,7 @@ def door_timeout_s(unit: Any) -> int:
         for definition in registry.tool_definitions():
             kind = registry.kind_for_function(definition["name"])
             longest = max(longest, registry.call_timeout_ceiling(kind))
-    return longest + MEDIA_MARGIN_S
-
-
-#: The door's result step beyond the call (``guard.server.mcp_content``: a paper's first parse,
-#: about 40 s, and the wait behind the process-wide parse lock).
-MEDIA_MARGIN_S = 600
+    return longest + math.ceil(runtime_timeouts().door_media_margin_s)
 
 
 def _overrides(config: dict[str, Any]) -> list[str]:
@@ -455,8 +437,10 @@ class CodexRuntime:
         return self._thread
 
     async def start(self, spec: Any) -> None:
+        from auto_research.env import runtime_timeouts
+
         await self._begin(spec)
-        await asyncio.wait_for(self._seed_thread(spec.history, spec.reason), START_TIMEOUT_S)
+        await asyncio.wait_for(self._seed_thread(spec.history, spec.reason), runtime_timeouts().codex_start_s)
 
     async def resume(self, spec: Any, session: Mapping[str, Any]) -> None:
         """Reopen a thread an earlier process recorded (``Runtime.resume``; step 5 R2e, probe P12) as a
@@ -471,6 +455,7 @@ class CodexRuntime:
         main 2026-11-23). The old thread is left as it ended. With ``unfinished``, the responses never
         booked are booked from the rollout (past ``booked_through``, the count its close booked; a
         dead process booked each response as it ended). A missing rollout or items Codex refuses is :class:`SessionNotResumable`."""
+        from auto_research.env import runtime_timeouts
         from auto_research.harness.runtime import SessionNotResumable
         from auto_research.units.runtimes import session_home
 
@@ -494,7 +479,7 @@ class CodexRuntime:
         await self._begin(spec)
         try:
             self._thread = (await asyncio.wait_for(asyncio.to_thread(
-                self._client.thread_start, self._params), START_TIMEOUT_S)).thread.id
+                self._client.thread_start, self._params), runtime_timeouts().codex_start_s)).thread.id
             await asyncio.to_thread(self._client._request_raw, "thread/inject_items",
                                     {"threadId": self._thread, "items": items})
         except Exception as exc:  # noqa: BLE001 — Codex would not take the conversation up
@@ -511,6 +496,7 @@ class CodexRuntime:
     async def _begin(self, spec: Any) -> None:
         """The session's process, before its thread: the door's server, the jail and launcher, the
         app-server signed in, and the thread parameters (:meth:`start`, :meth:`resume`)."""
+        from auto_research.env import runtime_timeouts
         from auto_research.guard.server import DoorHttpServer
         from auto_research.sandbox import jail
         from auto_research.units.runtimes import agent_jail, agent_launcher, prune_home
@@ -547,7 +533,8 @@ class CodexRuntime:
             config["model_catalog_json"] = f"{inside}/catalog.json"
         # Bounded: a start that hangs fails the session's start (the unit's recorded fault); the
         # client is already ours to close (``_connect`` sets it first), which ends the waiting thread.
-        await asyncio.wait_for(asyncio.to_thread(self._connect, launcher, env, cell, config), START_TIMEOUT_S)
+        await asyncio.wait_for(asyncio.to_thread(self._connect, launcher, env, cell, config),
+                               runtime_timeouts().codex_start_s)
         # No ``sandbox`` mode: the session's ``default_permissions`` profile (:data:`CONFIG`) holds
         # (a mode would replace it); approvals ``never``, so an escalation a command asks is refused.
         params: dict[str, Any] = {
@@ -689,8 +676,8 @@ class CodexRuntime:
         answers its calls "not run" (``_Gate``, :data:`NOT_RUN_IN_FORK`) and the turn goes on. A
         call of Codex's own (its shell) ends the fork turn at once (its commands cleaned) as no
         answer, as does an answer that does not parse: ``None``, so it is asked once more. A failed
-        turn, or none ending within ``FORK_TIMEOUT_S``, raises."""
-        from auto_research.harness.runtime import FORK_TIMEOUT_S
+        turn, or none ending within ``runtime_fork_timeout_s``, raises."""
+        from auto_research.env import runtime_timeouts
         from auto_research.models.providers._responses import _strict_json_schema_format
 
         # ``excludeTurns``: the answer leaves out the turns (the fork still holds them); Codex 0.171
@@ -705,7 +692,7 @@ class CodexRuntime:
         started = None
         text, native, ended = "", None, None
         try:
-            async with asyncio.timeout(FORK_TIMEOUT_S):
+            async with asyncio.timeout(runtime_timeouts().fork_s):
                 started = await asyncio.to_thread(
                     self._client.turn_start, thread, [{"type": "text", "text": instruction}],
                     {"outputSchema": _strict_json_schema_format(schema)["schema"]})
@@ -753,8 +740,10 @@ class CodexRuntime:
         """Before a compaction interrupts the turn (``harness.driven``; LV2 ruling 2, Codex's own
         order): wait until Codex has recorded each call's output (``function_call_output``, which
         it writes once the door handed the result back; an interrupt first would record a held call
-        as aborted, and the fork would read that). Bounded by :data:`SETTLE_TIMEOUT_S`, the wait
+        as aborted, and the fork would read that). Bounded by ``codex_settle_timeout_s``, the wait
         given up recorded (the interrupt then follows as before)."""
+        from auto_research.env import runtime_timeouts
+
         assert self._cond is not None
         # Only calls Codex records an output for (its function calls, the door's included); a
         # hosted web search records none.
@@ -764,7 +753,7 @@ class CodexRuntime:
             return wanted <= self._outputs or self._ended or self._closed
 
         try:
-            async with asyncio.timeout(SETTLE_TIMEOUT_S):
+            async with asyncio.timeout(runtime_timeouts().codex_settle_s):
                 async with self._cond:
                     await self._cond.wait_for(done)
         except TimeoutError:
@@ -794,6 +783,8 @@ class CodexRuntime:
         await self._seed_thread(history, "compaction")
 
     async def close(self) -> None:
+        from auto_research.env import runtime_timeouts
+
         self._closed = True
         for task in list(self._late):
             task.cancel()
@@ -808,7 +799,7 @@ class CodexRuntime:
                     try:
                         await asyncio.wait_for(asyncio.to_thread(
                             _quietly, client._request_raw, "thread/backgroundTerminals/clean",
-                            {"threadId": self._thread}), CLEAN_TIMEOUT_S)
+                            {"threadId": self._thread}), runtime_timeouts().codex_clean_s)
                     except TimeoutError:
                         pass  # the process's close ends them (its jail's pid 1 dies with it)
                 await asyncio.to_thread(client.close)  # the jail's pid 1 dies with its parent
@@ -983,12 +974,15 @@ class CodexRuntime:
 
     async def _frame_late(self, call_id: str, serial: int) -> None:
         """A door call whose item started with no end of its response within
-        :data:`RESPONSE_GRACE_S` (a provider stream that dropped after the call: Codex sends no
+        ``codex_response_grace_s`` (a provider stream that dropped after the call: Codex sends no
         ``rawResponse/completed`` for that attempt and runs the call before it retries): the draft
         is emitted as its ``Request`` (no usage), so the call runs and is counted rather than
         waiting out the door's timeout; recorded."""
+        from auto_research.env import runtime_timeouts
+
+        grace = runtime_timeouts().codex_response_grace_s
         try:
-            await asyncio.sleep(RESPONSE_GRACE_S)
+            await asyncio.sleep(grace)
             if self._closed or self._ended or self._serial != serial or call_id in self._index:
                 return
             if all(call.id != call_id for call in self._draft.calls):
@@ -998,7 +992,7 @@ class CodexRuntime:
                 self._draft.calls.append(ToolCall(id=call_id, name=entry[0], arguments=json.loads(entry[1])))
             self._request()
             await self._changed()
-            await self._note(LATE_EVENT, f"a call's response did not end within {RESPONSE_GRACE_S:.0f} s; "
+            await self._note(LATE_EVENT, f"a call's response did not end within {grace:g} s; "
                              "its request is framed at the call", {"call": call_id})
         finally:
             self._late.discard(asyncio.current_task())

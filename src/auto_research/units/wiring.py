@@ -278,10 +278,6 @@ class ShellListing:
 #: (:func:`check_shell_servers`), read by the wiring (:func:`shell_listing`).
 _LISTINGS: dict[tuple[str, str, str], ShellListing] = {}
 
-#: How long a unit's shell server may take to start and list its tools (``session.initialize``);
-#: past it the start fails, as the unit's recorded failure.
-SHELL_START_TIMEOUT_S = 120.0
-
 
 async def shell_listing(settings: "SandboxSettings", contract: Any, *, fresh: bool = False) -> ShellListing:
     """The tools the shell server of a unit on ``contract`` declares, in ``settings``' environment
@@ -289,9 +285,9 @@ async def shell_listing(settings: "SandboxSettings", contract: Any, *, fresh: bo
     server started once, jailed as a launch probe (``jail.configured_roots``' read roots, a probe
     folder of its own under the runtime data dir, no network), listed and closed; kept for the
     process by (toolkit, interpreter, probe), so a unit's wiring starts no process. ``fresh``: start
-    it again (the launch's check). A server that does not start (within
-    :data:`SHELL_START_TIMEOUT_S`) raises."""
-    from auto_research.env import runtime_data_dir
+    it again (the launch's check). A server that does not start and list its tools within
+    ``shell_start_timeout_s`` (``env.runtime_timeouts``) raises."""
+    from auto_research.env import runtime_data_dir, runtime_timeouts
     from auto_research.sandbox.jail import configured_roots
     from auto_research.sandbox.mcp_client import MCPToolClient
     from auto_research.units.reach import Reach
@@ -306,7 +302,7 @@ async def shell_listing(settings: "SandboxSettings", contract: Any, *, fresh: bo
     client = MCPToolClient(servers=[_builtin_server_config(settings.environment, contract.root, cwd=folder,
                                                            probe=settings.probe, reach=reach)])
     try:
-        async with asyncio.timeout(SHELL_START_TIMEOUT_S):
+        async with asyncio.timeout(runtime_timeouts().shell_start_s):
             await client.start()
         listing = ShellListing(client)
     finally:
@@ -477,10 +473,13 @@ class UnitProcesses:
 
 async def _host_shell(client: Any, ready: asyncio.Future, stop: asyncio.Event) -> None:
     """A shell server's life in its own task: started (``ready`` answers the start), then held until
-    ``stop`` (or a cancel), then closed here; a start that fails is closed too (a half-started one)."""
+    ``stop`` (or a cancel), then closed here; a start that fails is closed too (a half-started one);
+    a start past ``shell_start_timeout_s`` fails, as the unit's recorded failure."""
+    from auto_research.env import runtime_timeouts
+
     try:
         try:
-            async with asyncio.timeout(SHELL_START_TIMEOUT_S):
+            async with asyncio.timeout(runtime_timeouts().shell_start_s):
                 await client.start()
         except Exception as exc:  # the unit's failure at its first turn (its caller raises it)
             ready.set_exception(exc)

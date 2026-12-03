@@ -265,7 +265,7 @@ ports the guard to other agent SDKs (the step-1 harness plan).
       events;
     - each id is answered once: an id used twice in one turn is the door's fault (`on_fault`),
       never silently shared;
-    - an awaitable answer is waited for `CALL_ID_WAIT_S` (10 s), then the door mints an id; with no
+    - an awaitable answer is waited for `door_call_id_wait_s` (10 s), then the door mints an id; with no
       answer the door mints `door_<8 hex>_<n>`, both lines carrying `call_id_minted: true`;
     - a resolver that raises is the door's fault.
     `Door.call` returns `(call_id, outcome)`, the id it used with the outcome, so the driver keys
@@ -502,7 +502,8 @@ ports the guard to other agent SDKs (the step-1 harness plan).
   text | None)`, `kinds_of(entry)`, `made_products_dir(workdir, folder) -> refusal | None`,
   `store_location_problem(sent, names, cwd, records)`, `pinned_records(args, kinds)`,
   `named_version_problem(records, arguments, schema)`.
-- `RUNTIME_ARGUMENTS` (`env`), `SHELL` (`mcp.builtin.bash_exec`), `STORE_TIMEOUT_S` (60).
+- `RUNTIME_ARGUMENTS` (`env`), `SHELL` (`mcp.builtin.bash_exec`); the store's bound is the setting
+  `store_confirm_timeout_s` (60, `env.runtime_timeouts`).
 
 `guard/receipts.py` (B23):
 - `NotRun(outcome)` — an executor's refusal before any work; never minted.
@@ -536,7 +537,7 @@ ports the guard to other agent SDKs (the step-1 harness plan).
   - `async call(name, arguments, call_id=None, *, iteration=None) -> (call_id, ToolOutcome)` — the chain plus
     the `tool_call`/`tool_result` lines through `ledger` (`iteration` joins both when known; a
     document rides the line of the first result that carried it), returned with the id used. With
-    no `call_id`, `call_ids(name, arguments)` (sync, or awaitable waited `CALL_ID_WAIT_S`) answers
+    no `call_id`, `call_ids(name, arguments)` (sync, or awaitable waited `door_call_id_wait_s`) answers
     `(call_id, iteration)` or `None`; with no answer the door mints `door_<8 hex>_<n>` and both
     lines carry `call_id_minted: true`. An id used twice in one turn, or a resolver raising, is a
     fault (as below). An exception escaping the chain (a
@@ -547,7 +548,7 @@ ports the guard to other agent SDKs (the step-1 harness plan).
     `run.receipt`, `run.ledger`, `run.history`; pins into `ctx.session` (`ctx` default the door's
     `DoorContext`).
   - `fault`, `context` (`DoorContext(session)`), `tools`, `turn`, `omit`.
-- `CALL_ID_WAIT_S` — 10.0, the bound on an awaitable `call_ids` answer.
+- The setting `door_call_id_wait_s` (10, `env.runtime_timeouts`) — the bound on an awaitable `call_ids` answer.
 - `DoorContext(session={}, host=None, turn_id=None)` — what a wrap hook sees when no loop hosts the
   door; `host` the door's `ledger`, `turn_id` its `turn_id` (a `RoleHost`'s), as a loop's context
   offers them.
@@ -741,7 +742,7 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   Streamable HTTP behind a bearer token, for openai-codex; `mcp_content` in a worker thread through the
   adapters' media checks; the MCP servers read the current turn's door at each request; `store` and
   `session` required; `FAULT_TEXT` neutral on whether the call ran; the resolver contract with
-  `CALL_ID_WAIT_S`; the Codex timeout bound including `mcp_content`); the B23
+  `door_call_id_wait_s`; the Codex timeout bound including `mcp_content`); the B23
   ledger-sink residual closed (`receipts.call_record`, written by `ReceiptLedger` and the door); door
   parity on the B23 scenario for both hostings; the re-review found the parity tests had compared
   production with itself, so they now swap production's `DoorHook` for a door writing its own lines,
@@ -794,3 +795,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   spawned unit's fresh-turn fault its spawner's to deliver, `Inbox` attaching a delivered report's figures (main's
   ruling (b): R7 on the delivery path; S); a seat with children holds `rebrief` and `regrant` whatever its spawn list
   (main's ruling a, X); docs name surfaces by provider and the holder, the B1 fixture's pre-6a keys explained (D).
+- 2026-12-03 — Row S (user ruling 2026-12-01, small tuning numbers are settings): `STORE_TIMEOUT_S` and `CALL_ID_WAIT_S` are the settings `store_confirm_timeout_s`, `door_call_id_wait_s` (`env.runtime_timeouts`); defaults unchanged.

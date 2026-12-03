@@ -234,7 +234,7 @@ def _figures_lost(compactions: list, mine: list, store) -> list[str]:
     return list(dict.fromkeys(problems))
 
 
-def test_live_one_seat_two_turns_compaction_and_boundary_eviction(tmp_path, monkeypatch):
+def test_live_one_seat_two_turns_compactions_lose_no_figure(tmp_path, monkeypatch):
     import dataclasses
 
     from auto_research.agents import history

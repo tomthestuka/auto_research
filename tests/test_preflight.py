@@ -416,3 +416,17 @@ def test_no_shipped_orchestration_file_holds_a_retired_key():
     for name in ("orchestration.yaml", "orchestration.yaml.example"):
         keys = set(yaml.safe_load((config / name).read_text(encoding="utf-8")) or {})
         assert not keys & set(RETIRED_KEYS), (name, sorted(keys & set(RETIRED_KEYS)))
+
+
+def test_the_template_carries_every_key_of_the_shipped_configuration():
+    """Row S (main, 12-03): the template a person copies (``orchestration.yaml.example``) names every
+    top-level key the repository's ``orchestration.yaml`` sets, so a copied configuration runs with
+    the same settings present (it once kept two retired compaction keys and lacked four live ones)."""
+    from pathlib import Path
+
+    import yaml
+
+    config = Path(__file__).resolve().parents[1] / "config"
+    shipped, template = (set(yaml.safe_load((config / name).read_text(encoding="utf-8")) or {})
+                         for name in ("orchestration.yaml", "orchestration.yaml.example"))
+    assert not shipped - template, sorted(shipped - template)

@@ -60,10 +60,6 @@ FAULT_TEXT = (
 STILL_RUNNING = "{name} was not run: {running} still running. Call {name} again once {done}."
 
 
-#: How long :meth:`Door.call` waits for an awaitable ``call_ids`` answer before it mints an id.
-CALL_ID_WAIT_S = 10.0
-
-
 @dataclass
 class DoorContext:
     """What a ``wrap_tool`` hook inside the door sees of its host when no loop runs the unit:
@@ -91,7 +87,7 @@ class Door:
     required, so no caller drops a receipt handle or a pin by leaving them out. ``omit``: tool names
     the door does not serve (a runtime's own basic tools, R6): neither listed nor run.
     ``call_ids(name, arguments)``: the runtime's own id for a call :meth:`call` is given none, as
-    ``(call_id, iteration)`` or ``None`` (may be awaitable, waited for :data:`CALL_ID_WAIT_S`). Its
+    ``(call_id, iteration)`` or ``None`` (may be awaitable, waited for ``door_call_id_wait_s``). Its
     contract: it is fed by an event its runtime orders **before** the MCP request (Claude's
     PreToolUse hook, which the CLI awaits before calling the tool; Codex's ``item/started``
     ``mcpToolCall`` notification, awaited), never by a stream read that races the request; two
@@ -159,7 +155,7 @@ class Door:
         by it.
 
         The id: ``call_id`` when given, else the runtime's own from ``call_ids`` (an awaitable
-        answer waited for at most :data:`CALL_ID_WAIT_S`), else one the door mints
+        answer waited for at most ``door_call_id_wait_s``), else one the door mints
         (``door_<8 hex>_<n>``), both lines saying so (``call_id_minted``). An id used twice in one
         turn is a fault, never reused. An exception escaping the call or the resolver becomes
         :attr:`fault`: ``on_fault`` is told, the call is answered with :data:`FAULT_TEXT` and no
@@ -204,12 +200,14 @@ class Door:
 
     async def _resolved(self, name: str, arguments: Mapping[str, Any]) -> tuple[str, int | None] | None:
         """The runtime's own ``(call_id, iteration)`` from ``call_ids``, or ``None`` (no answer, or
-        an awaitable answer later than :data:`CALL_ID_WAIT_S`)."""
+        an awaitable answer later than ``door_call_id_wait_s``, ``env.runtime_timeouts``)."""
+        from auto_research.env import runtime_timeouts
+
         assert self.call_ids is not None
         found = self.call_ids(name, arguments)
         if inspect.isawaitable(found):
             try:
-                found = await asyncio.wait_for(found, CALL_ID_WAIT_S)
+                found = await asyncio.wait_for(found, runtime_timeouts().door_call_id_wait_s)
             except TimeoutError:
                 return None
         return found
@@ -682,7 +680,7 @@ async def record_interrupted(ledger: LoopHost, call: OpenCall,
 
 
 __all__ = [
-    "CALL_ID_WAIT_S", "FAULT_TEXT", "INTERRUPTED_ANSWERS", "INTERRUPTED_TEXT", "NOT_STARTED_TEXT",
+    "FAULT_TEXT", "INTERRUPTED_ANSWERS", "INTERRUPTED_TEXT", "NOT_STARTED_TEXT",
     "STILL_RUNNING", "Door", "DoorContext", "DoorHook", "DoorHttpServer", "InterruptedAnswer",
     "OpenCall", "answer_interrupted", "interrupted_outcome", "mcp_content", "mcp_server", "open_calls",
     "record_interrupted", "result_line", "sdk_mcp_server",

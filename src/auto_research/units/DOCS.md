@@ -301,7 +301,7 @@ further (`units.seats`).
   that filed resumes its kept turn. **Teardown is leaf to root** (user ruling 2026-11-23):
   `Run.teardown_order()` is the run's one order (every spawned instance deepest first, newest first
   within a depth, then the starting units as they started); `Spawner.close()` shuts the spawn door
-  (`SpawnRefused` `stopping`) and cancels and awaits each child in that order (bounded, `CLOSE_WAIT_S`;
+  (`SpawnRefused` `stopping`) and cancels and awaits each child in that order (bounded, `child_close_timeout_s`;
   `spawn.close_timeout`), each closing its processes in its own task. It runs as the run's stop step
   (`RunControl.add_stop_step`: at `/stop` and a channel failure, before the run task's cancel ends the
   starting units' turns), first in `graph.runtime.end_units` (run end, a failed run) and in a stop's
@@ -899,7 +899,7 @@ called `_react_loop`, so the channel, the kept turn, the wake and the turn's out
   turn's (the requests the budget counts), passed on every call. The guard's acceptance
   interrupts the runtime at once (`TurnState.on_accept = DrivenTurn.accepted_now`, ruling C6). For a
   runtime with `pre_tool_hook = False` (Codex) the accepted terminal call's result returns only once
-  the turn has sent that interrupt (`DrivenTurn.interrupt_sent`, bounded by `INTERRUPT_TIMEOUT_S`).
+  the turn has sent that interrupt (`DrivenTurn.interrupt_sent`, bounded by `runtime_interrupt_timeout_s`).
 - **Runtimes.** `RUNTIMES` maps a package name to `"module:attribute"` of a factory `(unit) ->
   harness.runtime.Runtime` (rows AC, AO add theirs); `driver_for` refuses an unregistered runtime
   and a unit granted the coding pipeline (its nested authoring loop edits its message list, step 6);
@@ -976,7 +976,7 @@ a fresh home.
   for it: its `PostToolUse` hook answers `continue: false`, so the CLI records the call's own result and
   ends `success` with no further request (an interrupt instead records it as rejected, and a resumed
   model reads its filing refused: `logs/dev/ac/probe_fix2_{a,b}.log`); after
-  `INTERRUPT_FALLBACK_S` (15 s: half the driver's own wait, so the CLI is interrupted before the driver gives up) the CLI is interrupted. With none, the CLI is interrupted at once.
+  half `runtime_interrupt_timeout_s` (15 s: the driver's own wait, so the CLI is interrupted before the driver gives up) the CLI is interrupted. With none, the CLI is interrupted at once.
 - **Texts.** `send` opens an SDK turn (a fresh session's first `send` carries `SessionSpec.history`
   rendered as text before the opening, and its figures through the sanitiser, `mcp_content`);
   `steer` writes a user message the CLI attaches at its next tool-result boundary. With
@@ -1013,7 +1013,7 @@ a fresh home.
   its transcript `<home>/.claude/projects/<cwd slug>/<session_id>.jsonl`), `tools=[]`, no MCP server,
   no hook, `output_format` the schema's JSON schema; the answer is the result's `structured_output`
   (`None` when it holds none, so the compaction asks once more; the provider's error, a broken stream
-  or `FORK_TIMEOUT_S` raise), its cost under a key of its own. Measured live
+  or `runtime_fork_timeout_s` raise), its cost under a key of its own. Measured live
   (`logs/dev/cx/fork_cache_probe.md`, 2026-11-22): the fork reads none of the session's cache with
   `tools=[]` or with the session's tools kept and denied (the CLI's `StructuredOutput` tool changes
   the tools block either way), and the API takes the history's `tool_use` for undeclared tools. `reseed(history)` ends the CLI process and starts a new one on the
@@ -1094,7 +1094,7 @@ and documents sent with the next opening message through the sanitiser (`_media`
   (`cli_auth_credentials_store="ephemeral"`: no `auth.json`); the shell's environment excludes the
   door's token and the key (`shell_environment_policy`, the shell snapshot off: it replayed the
   process's environment past the policy); start, sign-in and the first thread are bounded by
-  `START_TIMEOUT_S` (120 s). A member's `base_url` is `openai_base_url` for
+  `codex_start_timeout_s` (120 s). A member's `base_url` is `openai_base_url` for
   `openai` (a built-in provider id cannot be redeclared) and a provider block for any other vendor.
 - **Settings** (`CONFIG`, process `--config` overrides; an unknown key is ignored silently, so the
   tests read each one's effect off the request body, the shell's environment and the session's
@@ -1124,10 +1124,10 @@ and documents sent with the next opening message through the sanitiser (`_media`
   in the background (`BACKGROUND`) is a background session: its `commandExecution` item completing
   later is a `ToolResult` of its own, `<call id>:completed` (`COMPLETED_SUFFIX`: the whole output and
   the exit code). Background commands are ended (`thread/backgroundTerminals/clean`) at an interrupt,
-  a reseed (the old thread's) and the close (bounded by `CLEAN_TIMEOUT_S`);
+  a reseed (the old thread's) and the close (bounded by `codex_clean_timeout_s`);
   `definitions` (`NATIVE_DEFINITIONS`) records them on each `model_turn`. Our tools are the door, `DoorHttpServer` named `guard`, minus the unit's basic tools (`basic_tools(definition)`; the gate's `omit` is the turn's door's omit only, so the librarian keeps its literature `web_fetch`); its
   `tool_timeout_sec` is `door_timeout_s(unit)`: the longest toolkit call ceiling, the sandbox default
-  or the longest `wait_for_reply`, plus `MEDIA_MARGIN_S` (600 s) for the result's media step.
+  or the longest `wait_for_reply`, plus `door_media_margin_s` (600 s) for the result's media step.
 - **Requests.** One model response is one `Request`, holding every call it made. The thread starts
   with raw events on (`experimentalRawEvents`, the SDK's `experimentalApi` default): each output
   item of the response (`rawResponseItem/completed`: assistant text, `function_call`,
@@ -1139,7 +1139,7 @@ and documents sent with the next opening message through the sanitiser (`_media`
   frames a request. A runtime call's result that completes before its `Request` is out waits for it.
   The response's end also books its cost, once (below); the usage update only reports the window. A call's output item
   (`function_call_output`) is the runtime call's result and marks the call recorded. A door call
-  whose item started with no end of its response within `RESPONSE_GRACE_S` (5 s; a provider stream
+  whose item started with no end of its response within `codex_response_grace_s` (5 s; a provider stream
   that dropped after the call: Codex sends no end for that attempt and runs the call before it
   retries) frames the request at the call (`_frame_late`, no usage, recorded
   `<role>.session.request_framed_at_call`), so the call runs and is counted at once.
@@ -1155,7 +1155,7 @@ and documents sent with the next opening message through the sanitiser (`_media`
   `False` from then on (the driver hands the text back in full).
 - **The accepted `turn_end`.** `pre_tool_hook = False`: nothing runs before Codex starts a call, so
   `SessionDoor.call` holds the accepted terminal call's result until the turn has sent its interrupt
-  (`DrivenTurn.interrupt_sent`, bounded by `INTERRUPT_TIMEOUT_S`): a call the model put after
+  (`DrivenTurn.interrupt_sent`, bounded by `runtime_interrupt_timeout_s`): a call the model put after
   `turn_end` in the same response never starts (it raced the interrupt before; review LV2 item 4).
 - **Stops and ends.** `stop_hook = False`: Codex's hooks are trusted command hooks, so the driver's
   stop policy continues by a new Codex turn on the thread. `turn/completed` is `Stopped`
@@ -1179,7 +1179,7 @@ and documents sent with the next opening message through the sanitiser (`_media`
 - **Compaction (row CX).** Ours runs in Codex's own order (LV2 ruling 2): the driver hands back the
   counted request's held results (`harness.driven.DrivenTurn._compact`), `settle(call_ids)` waits
   until Codex recorded each output of the calls that record one (its function calls, the door's
-  included; a hosted web search records none) (`SETTLE_TIMEOUT_S`, a give-up recorded as
+  included; a hosted web search records none) (`codex_settle_timeout_s`, a give-up recorded as
   `<role>.session.outputs_not_recorded`), then the interrupt, so the fork reads the real results, never
   an interrupt's "aborted"; a request Codex starts meanwhile counts for nothing (`compaction_dropped`).
   A fork's thread carries no raw events (Codex 0.171 takes them only on `thread/start`; probe
@@ -1196,7 +1196,7 @@ and documents sent with the next opening message through the sanitiser (`_media`
   last agent message, parsed (`None` when it does not parse: asked once more). The fork runs no tool
   of ours: the door answers its calls `NOT_RUN_IN_FORK` (`_Gate`) and the turn goes on; a call of
   Codex's own (its shell) starts before Codex says so, so it ends the fork turn at once (its
-  background commands cleaned) as no answer; a failed turn or `FORK_TIMEOUT_S` raises.
+  background commands cleaned) as no answer; a failed turn or `runtime_fork_timeout_s` raises.
   `contextCompaction` items count on `own_compactions` (the driver records each and runs ours).
   `reseed(history)` starts a new thread on the start's parameters with `history` injected
   (`_seed_thread`, the path a new session's history takes), first ending an old turn still running
@@ -1421,8 +1421,8 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   `fork(instruction, schema) -> dict`, `reseed(history)`; `transport` a transport or a factory
   `(options) -> transport`); `ClaudeTurnError(text, status_code)`;
   `NATIVE` (our basic tool → the CLI's tools), `SERVER` (`"guard"`), `PREFIX` (`"mcp__guard__"`),
-  `SWITCHES` (the CLI's environment switches), `HOOK_TIMEOUT_S`, `TURN_OVER` (a denied call's answer),
-  `STOP_REASON`, `INTERRUPT_FALLBACK_S`; on the runtime also `definitions` (its own tools as offered,
+  `SWITCHES` (the CLI's environment switches), `TURN_OVER` (a denied call's answer),
+  `STOP_REASON` (its waits are settings: `claude_hook_timeout_s`, half `runtime_interrupt_timeout_s`); on the runtime also `definitions` (its own tools as offered,
   recorded on `model_turn` by `harness.driven`). `units.runtimes.agent_launcher(unit, member, binary,
   policy, folder, env, *, name="agent-jailed") -> (launcher, env)`: ruling (a), the SDK process in an
   executing unit's default environment (its REPL's and shell's `Environment`; a pipeline one sourced
@@ -1442,7 +1442,7 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   `CodexTurnFailed(message, status_code=None)`; `turn_failure(error) -> (CodexTurnFailed, by_provider)`;
   `catalog(launcher, env, model, out) -> Path | None`; `door_timeout_s(unit) -> int`;
   `history_items(messages) -> list[dict]`; `CONFIG`, `CATALOG_FIELDS`, `SERVER` (`"guard"`),
-  `MEDIA_MARGIN_S`, `START_TIMEOUT_S`, `NATIVE_DEFINITIONS` (the runtime's `definitions`),
+  `NATIVE_DEFINITIONS` (the runtime's `definitions`),
   `UNCLEAN_EVENT`, `USER_INPUT_ANSWER`, `NOT_RUN`.
 - `UnitTurn(report, cycle=None, lookup=None, budgets=None, render=None, viewable=None, records=None)`
   — what a turn's jobs read (defined in `guard.jobs`, re-exported here; row RC0). `TurnTask(action, messages, base, source, checks, images=(), task_receipt=None,
@@ -1540,7 +1540,7 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   no call) (ruled residual); the request framing reads Codex's experimental raw events
   (`rawResponse/completed`, "internal-only" in its protocol), so a Codex release that drops them
   breaks the runtime loudly (no door call runs: each waits for a `Request`); a response streaming
-  text for more than `RESPONSE_GRACE_S` after a door call's item started is framed in two requests;
+  text for more than `codex_response_grace_s` after a door call's item started is framed in two requests;
   a compaction in Codex's order lets Codex start one more request after the outputs are recorded and
   before the interrupt (accepted trade-off of the "mimic Codex" ruling; measured: none reached the
   scripted provider, none was priced in the live cell's six compactions, 13 priced requests = 7 model
@@ -1790,7 +1790,7 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
     raised at the end, a cancel first; a start still under way, a hung server, is cancelled and closed in
     its host task). Step 5 R2g (user ruling Q7): nothing starts at wiring; a unit's shell and REPL start
     at its first turn (`Unit._start_processes`), an opener at its first read. A start is bounded
-    (`SHELL_START_TIMEOUT_S`, 120 s) and one after `shutdown` raises (`closed`), each the turn's recorded
+    (`shell_start_timeout_s`, 120 s) and one after `shutdown` raises (`closed`), each the turn's recorded
     end. **A shell that failed to start stays failed for that unit** (an agent's crash is not salvaged,
     user ruling 2026-11-23; its parent may spawn another); the REPL's restart inside a turn (a crash, a
     timeout, a changed environment, a commit) is a tool-level restart of a live agent, not a new start.
@@ -1938,3 +1938,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   `prompt_tokens` from `message_start` otherwise, unreported requests booked one row each (`_usage` deleted for
   `anthropic._anthropic_usage`). The spawn tool's model prices from litellm (`spawn._listed_price`).
 - 2026-12-02 — Row U1 review fixes: a fork's responses booked as the change in the thread's cumulative usage (main's ruling B4); `runtime_context_usage_timeout_s` a setting (B6).
+- 2026-12-03 — Row S (user ruling 2026-12-01, small tuning numbers are settings): the runtimes', spawn's and wiring's waits (`HOOK_TIMEOUT_S`, `INTERRUPT_FALLBACK_S` now half `runtime_interrupt_timeout_s`, Codex's `START/CLEAN/SETTLE_TIMEOUT_S`, `RESPONSE_GRACE_S`, `MEDIA_MARGIN_S`, `CLOSE_WAIT_S`, `SHELL_START_TIMEOUT_S`) are `orchestration.yaml` settings (`env.runtime_timeouts`, config/DOCS.md "Runtime waits"); defaults unchanged.

@@ -165,9 +165,11 @@ def test_a_hung_start_is_cut_by_the_teardown_and_closed_in_its_own_task(tmp_path
 
 
 def test_a_start_past_its_bound_is_the_units_failure(tmp_path, monkeypatch):
+    from auto_research import env
     from auto_research.units import wiring
 
-    monkeypatch.setattr(wiring, "SHELL_START_TIMEOUT_S", 0.05)
+    waits = env.runtime_timeouts()._replace(shell_start_s=0.05)
+    monkeypatch.setattr(env, "runtime_timeouts", lambda: waits)
 
     async def scenario():
         processes = wiring.UnitProcesses()

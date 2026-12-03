@@ -1,11 +1,10 @@
-"""One-off live smoke for native structured output + function calling.
+"""One-off live smoke for native structured output + function calling (a dev tool, scripts/DOCS.md).
 
-Exercises both provider mechanisms against each configured provider with tiny
-prompts. Opt-in (spends a few tokens). Writes a JSONL + Markdown log under
-logs/dev/structured-output/.
+Exercises both provider mechanisms against each provider of the configured reviewer members with
+tiny prompts. Opt-in (spends a few tokens). Reads the checkout's ``.env`` when run, never at import.
+Writes a JSONL + Markdown log under logs/dev/structured-output/.
 
-    AUTO_RESEARCH_LIVE_STRUCTURED_SMOKE=1 \\
-      /grad/fzhou/.conda/envs/auto_research/bin/python tests/dev_smoke_structured_output.py
+    AUTO_RESEARCH_LIVE_STRUCTURED_SMOKE=1 python scripts/smoke_structured_output.py
 """
 
 from __future__ import annotations
@@ -56,7 +55,7 @@ async def main() -> None:
     registry = load_registry()
     rows: list[dict] = []
 
-    # One handle per provider (reviewer group spans all three).
+    # One handle per provider of the reviewer's members.
     handles = {h.config.provider: h for h in registry.resolve("reviewer").handles}
 
     for provider, handle in handles.items():

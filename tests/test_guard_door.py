@@ -567,9 +567,10 @@ def test_the_door_returns_its_call_id_and_holds_the_resolvers_contract(monkeypat
     keys results by it; an awaited resolver that never answers is waited for a bound, then the id
     is minted and marked; an id answered twice in one turn, or a resolver that raises, is the
     door's fault (``on_fault``), never a silently shared id."""
-    from auto_research.guard import server
+    from auto_research import env
 
-    monkeypatch.setattr(server, "CALL_ID_WAIT_S", 0.05)
+    waits = env.runtime_timeouts()._replace(door_call_id_wait_s=0.05)
+    monkeypatch.setattr(env, "runtime_timeouts", lambda: waits)
 
     async def never(name, arguments):
         await asyncio.Event().wait()

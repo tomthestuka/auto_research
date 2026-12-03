@@ -296,10 +296,11 @@ def test_no_request_after_a_spent_window(batch, runtime, tmp_path, monkeypatch):
     (``ReactBudgetExhausted``, recorded) with the runtime interrupted before it samples again, so the
     session makes exactly the requests the budget and the grace window allow, as our loop does,
     whether the request's last result is a door result (held) or the runtime's own tool's."""
-    from auto_research.harness import driven
+    from auto_research import env
     from auto_research.harness.loop import ReactBudgetExhausted
 
-    monkeypatch.setattr(driven, "INTERRUPT_TIMEOUT_S", 10.0)  # a circular wait would end at it
+    waits = env.runtime_timeouts()._replace(interrupt_s=10.0)
+    monkeypatch.setattr(env, "runtime_timeouts", lambda: waits)  # a circular wait would end at it
 
     async def go():
         async with open_run(tmp_path, config=_SPENT) as run:
@@ -321,7 +322,7 @@ def test_no_request_after_a_spent_window(batch, runtime, tmp_path, monkeypatch):
     assert notice in turn.sent[_SPENT["react_loop_cap"]].user_text()
     assert notice not in turn.sent[_SPENT["react_loop_cap"] - 1].user_text()
     # The interrupt was answered at once, never after a wait the held result caused.
-    assert getattr(session, "waited", 0.0) < driven.INTERRUPT_TIMEOUT_S / 2
+    assert getattr(session, "waited", 0.0) < waits.interrupt_s / 2
     assert "grace_exhausted" in _kinds(turn) and "after_accept" not in _kinds(turn)
     assert not turn.filed
 

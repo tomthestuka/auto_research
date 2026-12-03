@@ -392,11 +392,12 @@ def test_a_shell_command_after_turn_end_in_its_response_never_runs(tmp_path):
 def test_a_stream_dropped_after_a_door_call_frames_its_request_at_the_call(tmp_path):
     """Review LV2 item 1: the provider's stream drops after a door call's item, so Codex sends no
     end of that response and runs the call before it retries; the request is framed at the call
-    after ``RESPONSE_GRACE_S``, so the call runs and is counted at once instead of waiting out the
+    after ``codex_response_grace_s``, so the call runs and is counted at once instead of waiting out the
     door's timeout (recorded)."""
     from starlette.responses import StreamingResponse
 
-    from auto_research.units.runtimes.openai_codex import LATE_EVENT, RESPONSE_GRACE_S
+    from auto_research.env import runtime_timeouts
+    from auto_research.units.runtimes.openai_codex import LATE_EVENT
 
     class Dropping(FakeResponses):
         async def _responses(self, request: Any) -> Any:
@@ -438,7 +439,7 @@ def test_a_stream_dropped_after_a_door_call_frames_its_request_at_the_call(tmp_p
     assert turn.filed, turn.error
     assert [e["data"]["tool_call_id"] for e in _events(turn, "tool_call")] == ["call_lost", "call_write", "call_end"]
     assert [e["data"]["iteration"] for e in _events(turn, "tool_call")] == [1, 2, 3]
-    assert _events(turn, LATE_EVENT) and took < RESPONSE_GRACE_S + 40
+    assert _events(turn, LATE_EVENT) and took < runtime_timeouts().codex_response_grace_s + 40
 
 
 @pytest.mark.slow

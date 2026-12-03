@@ -244,3 +244,32 @@ def test_the_coder_harness_derives_the_same_variable_as_the_launch_check():
         member=member, worktree=Path("/tmp/wt"), system_prompt="p",
     )
     assert backend._key_env == provider_key_aliases("deepseek")[0]
+
+
+def test_runtime_timeouts_read_their_keys_and_ship_their_defaults(monkeypatch):
+    """Row S: the runtime's own waits are ``orchestration.yaml`` settings (``env.runtime_timeouts``).
+    Each field reads its key; a missing, malformed or non-positive value takes that field's
+    default; both shipped files carry every key at its default (behaviour unchanged)."""
+    from pathlib import Path
+
+    import yaml
+
+    defaults = env.RuntimeTimeouts()
+    config = {key: 7 for key in env._RUNTIME_TIMEOUT_KEYS.values()}
+    monkeypatch.setattr(env, "_orch_config", lambda: config)
+    assert set(env.runtime_timeouts()) == {7.0}
+    config.update({"runtime_interrupt_timeout_s": "x", "runtime_fork_timeout_s": 0,
+                   "claude_hook_timeout_s": True, "codex_start_timeout_s": None})
+    waits = env.runtime_timeouts()
+    assert (waits.interrupt_s, waits.fork_s, waits.claude_hook_s, waits.codex_start_s) == \
+        (defaults.interrupt_s, defaults.fork_s, defaults.claude_hook_s, defaults.codex_start_s)
+    assert waits.shell_start_s == 7.0
+    monkeypatch.setattr(env, "_orch_config", lambda: {})
+    assert env.runtime_timeouts() == defaults
+    assert set(env._RUNTIME_TIMEOUT_KEYS) == set(env.RuntimeTimeouts._fields)
+
+    folder = Path(__file__).resolve().parents[1] / "config"
+    for name in ("orchestration.yaml", "orchestration.yaml.example"):
+        shipped = yaml.safe_load((folder / name).read_text(encoding="utf-8")) or {}
+        assert {key: shipped.get(key) for key in env._RUNTIME_TIMEOUT_KEYS.values()} == \
+            {key: getattr(defaults, field) for field, key in env._RUNTIME_TIMEOUT_KEYS.items()}, name

@@ -275,6 +275,58 @@ def runtime_context_usage_timeout_s() -> float:
     return value if value > 0 else 10.0
 
 
+class RuntimeTimeouts(NamedTuple):
+    """The runtime's own waits, in seconds (the "Runtime waits" keys of config/orchestration.yaml;
+    each key's reason in config/DOCS.md). Field → key: :data:`_RUNTIME_TIMEOUT_KEYS`."""
+
+    interrupt_s: float = 30.0
+    fork_s: float = 600.0
+    claude_hook_s: float = 600.0
+    codex_start_s: float = 120.0
+    codex_clean_s: float = 10.0
+    codex_response_grace_s: float = 5.0
+    codex_settle_s: float = 30.0
+    door_media_margin_s: float = 600.0
+    door_call_id_wait_s: float = 10.0
+    store_confirm_s: float = 60.0
+    child_close_s: float = 30.0
+    shell_start_s: float = 120.0
+
+
+_RUNTIME_TIMEOUT_KEYS = {
+    "interrupt_s": "runtime_interrupt_timeout_s",
+    "fork_s": "runtime_fork_timeout_s",
+    "claude_hook_s": "claude_hook_timeout_s",
+    "codex_start_s": "codex_start_timeout_s",
+    "codex_clean_s": "codex_clean_timeout_s",
+    "codex_response_grace_s": "codex_response_grace_s",
+    "codex_settle_s": "codex_settle_timeout_s",
+    "door_media_margin_s": "door_media_margin_s",
+    "door_call_id_wait_s": "door_call_id_wait_s",
+    "store_confirm_s": "store_confirm_timeout_s",
+    "child_close_s": "child_close_timeout_s",
+    "shell_start_s": "shell_start_timeout_s",
+}
+
+
+def runtime_timeouts() -> RuntimeTimeouts:
+    """The runtime's own waits from config/orchestration.yaml (:class:`RuntimeTimeouts`, keys in
+    :data:`_RUNTIME_TIMEOUT_KEYS`); a missing, malformed or non-positive value takes its field's
+    default, per field."""
+    cfg = _orch_config()
+    defaults = RuntimeTimeouts()
+    values = {}
+    for field, key in _RUNTIME_TIMEOUT_KEYS.items():
+        fallback = getattr(defaults, field)
+        raw = cfg.get(key, fallback)
+        try:
+            value = float(raw) if not isinstance(raw, bool) else fallback
+        except (TypeError, ValueError):
+            value = fallback
+        values[field] = value if value > 0 else fallback
+    return RuntimeTimeouts(**values)
+
+
 class ContextEditingConfig(NamedTuple):
     """Anthropic provider-native context-editing settings (``context_mgmt_*`` keys).
 

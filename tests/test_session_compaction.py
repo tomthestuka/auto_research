@@ -295,7 +295,10 @@ def test_a_runtime_that_does_not_stop_in_time_is_compacted_by_code_and_restarted
             return await super()._model(conversation, definitions)
 
     _compaction(monkeypatch)
-    monkeypatch.setattr("auto_research.harness.driven.INTERRUPT_TIMEOUT_S", 0.5)
+    from auto_research import env
+
+    waits = env.runtime_timeouts()._replace(interrupt_s=0.5)
+    monkeypatch.setattr(env, "runtime_timeouts", lambda: waits)
 
     async def go():
         async with open_run(tmp_path) as run:
@@ -657,7 +660,10 @@ def test_the_request_count_stays_aligned_after_a_reseed_drops_unread_requests(mo
     class Host:
         fork: Any = None
 
-    monkeypatch.setattr(drv, "INTERRUPT_TIMEOUT_S", 0.2)
+    from auto_research import env
+
+    waits = env.runtime_timeouts()._replace(interrupt_s=0.2)
+    monkeypatch.setattr(env, "runtime_timeouts", lambda: waits)
     asked = {"n": 0}
 
     def due(host: Any, messages: Any, session: Any, **kw: Any) -> tuple[str | None, int]:

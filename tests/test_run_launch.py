@@ -368,7 +368,7 @@ _LEAD_SHELLS = {
         "reads the built prompt; no model is called",
     # Step 6a row S: one analyst class, so a working analyst driven over a provider of its own is no lead.
     "test_live_injection_race.py:_worker": "a working analyst's `_react` over the deferred registry surface",
-    "test_live_session_compaction.py:test_live_one_seat_two_turns_compaction_and_boundary_eviction":
+    "test_live_session_compaction.py:test_live_one_seat_two_turns_compactions_lose_no_figure":
         "a working analyst's two turns over a recording provider",
 }
 _SEAM_FIELDS = {"agent_key", "report_dir", "tools", "receipts", "receipt_source", "monitor", "run_control"}

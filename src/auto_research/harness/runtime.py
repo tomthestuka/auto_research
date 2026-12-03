@@ -48,11 +48,6 @@ RUNTIME_TOOL_CALL_EVENT = "runtime_tool_call"
 RUNTIME_TOOL_RESULT_EVENT = "runtime_tool_result"
 
 
-#: How long a compaction fork (``Runtime.fork``) may take before it raises (the record is then
-#: written by code alone, row CX).
-FORK_TIMEOUT_S = 600.0
-
-
 @dataclass(frozen=True)
 class Request:
     """One model request the runtime made, as a neutral turn: its text, every tool call it issued
@@ -144,7 +139,8 @@ class Runtime(Protocol):
         session's own model over its conversation as it stands plus ``instruction``, running no
         tool; the session itself is left unchanged (row CX: the compaction's sections). ``None``
         when the fork gave no structured answer (it is asked once more); a provider or transport
-        failure, or no answer within :data:`FORK_TIMEOUT_S`, raises."""
+        failure, or no answer within ``runtime_fork_timeout_s`` (``env.runtime_timeouts``),
+        raises (the record is then written by code alone, row CX)."""
 
     async def reseed(self, history: list) -> None:
         """Restart the idle session on a fresh conversation: ``history`` (neutral messages, no
@@ -173,6 +169,6 @@ class Runtime(Protocol):
 
 
 __all__ = [
-    "FORK_TIMEOUT_S", "RUNTIME_TOOL_CALL_EVENT", "RUNTIME_TOOL_RESULT_EVENT", "Failed", "Request", "Runtime",
+    "RUNTIME_TOOL_CALL_EVENT", "RUNTIME_TOOL_RESULT_EVENT", "Failed", "Request", "Runtime",
     "RuntimeEvent", "SessionNotResumable", "Stopped", "TextSampled", "ToolResult",
 ]

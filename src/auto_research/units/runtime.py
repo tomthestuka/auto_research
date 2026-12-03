@@ -231,10 +231,10 @@ class SessionDoor:
             # A runtime with no pre-tool hook (Codex) would start a call the model put after
             # ``turn_end`` in the same response as soon as this result is back: it goes back only
             # once the turn's interrupt is out (bounded: a turn that never sends one has ended).
-            from auto_research.harness.driven import INTERRUPT_TIMEOUT_S
+            from auto_research.env import runtime_timeouts
 
             try:
-                await asyncio.wait_for(driven.interrupt_sent(), INTERRUPT_TIMEOUT_S)
+                await asyncio.wait_for(driven.interrupt_sent(), runtime_timeouts().interrupt_s)
             except TimeoutError:
                 pass
         # The result that answered the request's last call waits for the caps check it made due:

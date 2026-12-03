@@ -165,9 +165,6 @@ JOB_REFUSED = "job.refused"
 JOB_TASK = "job.task"
 JOB_ANSWER = "job.answer"
 
-#: How long a teardown waits for one child to close (its REPL, shell and session included).
-CLOSE_WAIT_S = 30.0
-
 #: A call id as an instance's path segment (``units.run._SEGMENT``).
 _SEGMENT_CHARS = re.compile(r"[^A-Za-z0-9_.\-]")
 
@@ -1788,15 +1785,18 @@ class Spawner:
     async def close(self) -> None:
         """Shut the spawn door, then cancel and await each child leaf to root (``Run.teardown_order``),
         each closing its processes in its own task before its parent's turn and processes end.
-        Idempotent; each child's wait is bounded (:data:`CLOSE_WAIT_S`, a timeout recorded). Every open
+        Idempotent; each child's wait is bounded (``child_close_timeout_s``, a timeout recorded). Every open
         job is cancelled first (row RC2): a cancelled answer writes no ``job.answer``, so a resume
         re-issues it."""
+        from auto_research.env import runtime_timeouts
+
+        wait = runtime_timeouts().child_close_s  # one child's close: its REPL, shell and session
         self.closed = True
         jobs = [j.task for j in self.jobs.values() if j.task is not None and not j.task.done()]
         for task in jobs:
             task.cancel()
         if jobs:
-            await asyncio.wait(jobs, timeout=CLOSE_WAIT_S)
+            await asyncio.wait(jobs, timeout=wait)
         for job in self.jobs.values():
             if job.status == "open":
                 job.status = "stopped"  # cancelled, even before its task first ran
@@ -1806,10 +1806,10 @@ class Spawner:
             if task is None or task.done():
                 continue
             task.cancel()
-            done, _ = await asyncio.wait({task}, timeout=CLOSE_WAIT_S)
+            done, _ = await asyncio.wait({task}, timeout=wait)
             if not done:
                 await self._record("spawn.close_timeout", level=2, actor=name,
-                                   summary=f"{name} did not close within {CLOSE_WAIT_S:.0f} s",
+                                   summary=f"{name} did not close within {wait:g} s",
                                    data={"instance": name})
             elif not task.cancelled() and task.exception() is not None:
                 await self._record("spawn.close_error", level=2, actor=name,

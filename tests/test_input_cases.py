@@ -473,10 +473,11 @@ def test_a_refused_call_asks_the_store_nothing(run):
 def test_a_store_that_does_not_answer_is_the_calls_error(tmp_path, monkeypatch):
     import threading
 
-    from auto_research.guard import inputs as guard_inputs
+    from auto_research import env
 
     # The store's bound for naming a record's version (the guard's input stage, B23).
-    monkeypatch.setattr(guard_inputs, "STORE_TIMEOUT_S", 0.2)
+    waits = env.runtime_timeouts()._replace(store_confirm_s=0.2)
+    monkeypatch.setattr(env, "runtime_timeouts", lambda: waits)
     release = threading.Event()
     registry = _Registry(known={READ}, mcp=set())
     sandbox = FakeSandbox(commit=RECORDED_COMMIT)

@@ -29,10 +29,6 @@ RUNTIME_ARGUMENTS = frozenset({"env"})
 #: The builtin shell's producer key: it runs in the unit's working folder.
 SHELL = "mcp.builtin.bash_exec"
 
-#: How long the store has to name or confirm a record's version before the call is refused.
-STORE_TIMEOUT_S = 60
-
-
 @dataclass(frozen=True)
 class Scope:
     """The unit a guarded call runs for: where its receipts go and what it may resolve.
@@ -162,17 +158,21 @@ async def call_context(
 
     if declared_records(schema) and check_arguments(
             entry.producer, arguments or {}, schema, runtime=RUNTIME_ARGUMENTS) is None:
+        from auto_research.env import runtime_timeouts
+
         # Pinned only for a call the validator accepts (a refused one reads no store), within the
-        # bound a read has: a store that does not answer is this call's error.
+        # bound a read has (``store_confirm_timeout_s``): a store that does not answer is this
+        # call's error.
+        limit = runtime_timeouts().store_confirm_s
         try:
             pins = await asyncio.wait_for(asyncio.to_thread(
-                record_pins, arguments or {}, schema, scope.record_versions), timeout=STORE_TIMEOUT_S)
+                record_pins, arguments or {}, schema, scope.record_versions), timeout=limit)
         except RecordPinError as exc:
             return context, None, ToolOutcome(text=f"This call was not run: {exc}.", is_error=True)
         except asyncio.TimeoutError:
             return context, None, ToolOutcome(
                 text=(f"This call was not run: the store did not name the records' current versions "
-                      f"within {STORE_TIMEOUT_S} s; state the store fault in your report, with the "
+                      f"within {limit:g} s; state the store fault in your report, with the "
                       "records you needed."),
                 is_error=True)
         if pins:
@@ -182,9 +182,9 @@ async def call_context(
             try:
                 problem = await asyncio.wait_for(asyncio.to_thread(
                     named_version_problem, scope.records, arguments or {}, schema),
-                    timeout=STORE_TIMEOUT_S)
+                    timeout=limit)
             except asyncio.TimeoutError:
-                problem = (f"the store did not confirm the records' versions within {STORE_TIMEOUT_S} s; "
+                problem = (f"the store did not confirm the records' versions within {limit:g} s; "
                            "state the store fault in your report, with the records you needed")
             except Exception as exc:  # noqa: BLE001 — a store fault is this call's error (§9.3.8)
                 problem = (f"the store did not confirm the records' versions ({type(exc).__name__}); "

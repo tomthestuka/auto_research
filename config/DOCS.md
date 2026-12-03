@@ -172,6 +172,40 @@ uninstalled configuration rather than silently falling back here.
 - `orchestration.yaml.runtime_context_usage_timeout_s` (10) — how long the driver waits for an SDK
   runtime's own context figure (Claude Code's `get_context_usage`, asked as each request is read) before
   the request's own size stands (`env.runtime_context_usage_timeout_s`; row U1, main's ruling B6).
+- **Runtime waits** (`orchestration.yaml`, seconds; `env.runtime_timeouts`, read at each wait, a missing,
+  malformed or non-positive value taking its default; row S, user ruling 2026-12-01 "small tuning numbers are
+  settings"). Each bounds a wait on something that may hang, so a hang becomes a recorded fault, never a hung
+  turn; none is a vendor limit:
+  - `runtime_interrupt_timeout_s` (30) — a driven turn's wait for its runtime to stop after our interrupt
+    (`harness.driven`: an ending turn's settle, the compaction stop, the interrupt's acknowledgement; and
+    `units.runtime`'s hold of an accepted `turn_end`'s result on Codex until the interrupt is out). Past it the
+    compaction record is written by code alone and the session restarts. The Claude runtime interrupts its CLI
+    itself at half of it (a door call still running is then recorded rejected), so the CLI is interrupted
+    before the driver gives up (both counted from our interrupt).
+  - `runtime_fork_timeout_s` (600) — a compaction fork's answer on an SDK runtime (`Runtime.fork`); past it the
+    fork raises and the record is written by code alone (row CX).
+  - `claude_hook_timeout_s` (600) — the Claude Code CLI's wait for one of our hooks (`HookMatcher.timeout`): a
+    PreToolUse hook waits for the driver to read its request, the Stop hook for the stop policy.
+  - `codex_start_timeout_s` (120) — the Codex app-server's start, sign-in and thread open (start, resume,
+    seed); a hung start is the unit's recorded fault.
+  - `codex_clean_timeout_s` (10) — a Codex session's close waits this for Codex to end its background
+    commands, then closes the process (its jail's pid 1 ends them with it).
+  - `codex_response_grace_s` (5) — a door call's item waits this for its response's end before its request
+    is framed at the call (a provider stream that dropped after the call sends no `rawResponse/completed`);
+    recorded `request_framed_at_call`.
+  - `codex_settle_timeout_s` (30) — before a compaction interrupts a Codex turn, the wait for Codex to
+    record each held call's output (an interrupt first would record it aborted); a give-up is recorded.
+  - `door_media_margin_s` (600) — added to Codex's MCP tool timeout (`tool_timeout_sec`) above the longest
+    door call, for the door's result step (a paper's first parse, about 40 s, and the wait behind the
+    process-wide parse lock).
+  - `door_call_id_wait_s` (10) — the door's wait for a runtime's own call id (an awaitable `call_ids`
+    answer) before it mints one, marked on the line.
+  - `store_confirm_timeout_s` (60) — the store's time to name a record's current version (pinning) or
+    confirm a named one before a toolkit call is refused, the model told to state the store fault.
+  - `child_close_timeout_s` (30) — the spawn registry's teardown wait for each open job and each child to
+    close (its REPL, shell and session); a timeout is recorded `spawn.close_timeout`.
+  - `shell_start_timeout_s` (120) — a unit's shell server start and tool listing (the launch probe and each
+    unit's lazy start); past it the start fails, as the unit's recorded failure.
 - `orchestration.yaml.model_silence_timeout_s` (120) and `model_attempt_timeout_s` (900) — the
   two limits on one streamed model call attempt (`env.model_call_timeouts`, read per call; row M1,
   2026-12-01). Silence is the SDK client's timeout on every phase: a stream that sends no byte for
@@ -504,3 +538,8 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-12-02 — Row U1 (main's ruling B6): `runtime_context_usage_timeout_s: 10` added to `orchestration.yaml` (and `.example`).
 - 2026-12-02 — Row DS (user: "use DeepSeek V4.1-Flash for all"): `deepseek-v4-pro` removed from `model_capabilities.yaml` (launch refuses a member naming it). `deepseek-flash` stays `documents: false`: DeepSeek's 2026-11-13 "File Input" is the Files API (`file_id` only, never inline; docs and a live inline `input_file` agree), which the adapter does not use.
 - 2026-12-03 — Row D (docs pass): "Model prices" says a resume prices at the recorded entries (no re-registration since U1's review fixes).
+- 2026-12-03 — Row S (user ruling 2026-12-01, small tuning numbers are settings): the runtime's own waits
+  (`runtime_interrupt_timeout_s`, `runtime_fork_timeout_s`, `claude_hook_timeout_s`, `codex_*`, `door_media_margin_s`,
+  `door_call_id_wait_s`, `store_confirm_timeout_s`, `child_close_timeout_s`, `shell_start_timeout_s`) moved from
+  code constants into `orchestration.yaml` (and `.example`), read by `env.runtime_timeouts`; defaults unchanged.
+- 2026-12-03 — Row S (main): `orchestration.yaml.example` carries every key of `orchestration.yaml` (guard `tests/test_preflight.py`): `compaction_trigger_fraction` and `compaction_server_providers` removed (read by nothing; the second contradicted provider compaction off), `compaction_cache_ttl_s`, `compaction_cold_min_tokens`, `react_grace_rounds` and `gate_layer_b_output_cap` added; `compaction_enabled`'s comment as the real file's. The template keeps its smaller ReAct caps (100/200) and `telegram_rich_messages`.

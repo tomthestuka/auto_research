@@ -829,30 +829,28 @@ def test_a_command_through_the_no_network_prefix_in_the_agent_jail_has_no_networ
     assert open_.splitlines()[0] != "['lo']" and "w" in open_.splitlines()
 
 
-def test_a_deferred_interrupt_reaches_the_cli_before_the_driver_gives_up():
+def test_a_deferred_interrupt_reaches_the_cli_before_the_driver_gives_up(monkeypatch):
     """Re-review item 11: with a door call in flight, the deferred interrupt falls back to the CLI's
-    own interrupt within half the driver's wait (both counted from our interrupt)."""
-    from auto_research.harness.driven import INTERRUPT_TIMEOUT_S
-    from auto_research.units.runtimes import claude_agent_sdk as module
+    own interrupt within half the driver's wait (``runtime_interrupt_timeout_s``, both counted from
+    our interrupt): not yet at a quarter of it, done by three quarters."""
+    from auto_research import env
 
-    assert module.INTERRUPT_FALLBACK_S < INTERRUPT_TIMEOUT_S
+    waits = env.runtime_timeouts()._replace(interrupt_s=0.4)
+    monkeypatch.setattr(env, "runtime_timeouts", lambda: waits)
 
-    async def go(monkeypatch_value: float):
+    async def go():
         runtime = _bare()
         await runtime.send(ModelMessage(role="user", content="OPEN1"))
         runtime._flight.add("t1")  # a door call runs
-        original = module.INTERRUPT_FALLBACK_S
-        module.INTERRUPT_FALLBACK_S = monkeypatch_value
-        try:
-            await runtime.interrupt()
-            early = list(runtime._client.log)
-            await asyncio.sleep(monkeypatch_value * 5)
-        finally:
-            module.INTERRUPT_FALLBACK_S = original
-        return early, runtime._client.log
+        await runtime.interrupt()
+        early = list(runtime._client.log)
+        await asyncio.sleep(0.1)
+        quarter = list(runtime._client.log)
+        await asyncio.sleep(0.2)
+        return early, quarter, runtime._client.log
 
-    early, late = _run(go(0.01))
-    assert ("interrupt",) not in early and ("interrupt",) in late
+    early, quarter, late = _run(go())
+    assert ("interrupt",) not in early and ("interrupt",) not in quarter and ("interrupt",) in late
 
 
 # ── LV2 item 1: large results, papers read natively, a dead session's spend ─────────────────────

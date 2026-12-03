@@ -48,6 +48,20 @@ model_silence_timeout_s: 120         # a model stream silent this long is a dead
 model_attempt_timeout_s: 900         # backstop on one streamed model call attempt (retried once)
 runtime_context_usage_timeout_s: 10  # wait for an SDK runtime's own context figure, else the request's own reading
 
+# ── Runtime waits (seconds; the reasons in config/DOCS.md "Runtime waits") ──
+runtime_interrupt_timeout_s: 30   # an agent runtime's stop after our interrupt; Claude interrupts its CLI at half
+runtime_fork_timeout_s: 600       # a compaction fork's answer; past it the record is written by code alone
+claude_hook_timeout_s: 600        # Claude Code's wait for one of our hooks
+codex_start_timeout_s: 120        # Codex app-server start, sign-in and thread open
+codex_clean_timeout_s: 10         # a Codex session's close waits this for its background commands to end
+codex_response_grace_s: 5         # a Codex door call waits this for its response's end, then its request is framed at the call
+codex_settle_timeout_s: 30        # a compaction waits this for Codex to record the held calls' outputs
+door_media_margin_s: 600          # added to Codex's MCP tool timeout for the door's media step (a paper's first parse)
+door_call_id_wait_s: 10           # the door's wait for a runtime's own call id before it mints one
+store_confirm_timeout_s: 60       # the store's time to name or confirm a record's version before the call is refused
+child_close_timeout_s: 30         # teardown's wait for one child to close
+shell_start_timeout_s: 120        # a unit's shell server start and tool listing
+
 # ── Context management (Anthropic provider-native context editing; beta — clears stale tool results server-side on long loops) ──
 context_mgmt_enabled: false                # off by ruling B12: each clear rewrites the whole prompt cache; compaction is the bound
 context_mgmt_trigger_tokens: 120000        # clear oldest tool results once a request exceeds this many input tokens

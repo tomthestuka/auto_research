@@ -82,10 +82,6 @@ from auto_research.harness.runtime import (
 from auto_research.harness.tools import ToolOutcome, ToolSet
 from auto_research.models.types import ModelMessage, ModelResponse, ToolResultMessage, ToolResultPart
 
-#: How long a driven turn waits for the runtime to stop after its own interrupt, on a path that is
-#: already ending (a failure, a cancel), before it leaves the runtime to its session's close.
-INTERRUPT_TIMEOUT_S = 30.0
-
 #: The ledger kind of a request the runtime made after the turn's terminal call was accepted.
 AFTER_ACCEPT_EVENT = "after_accept"
 #: The shadow transcript's answer to a call of a counted request that never returned (the turn ended).
@@ -351,7 +347,11 @@ class DrivenTurn(TurnRun):
             if not self._closed:
                 self._decided("stopped" if isinstance(exc, asyncio.CancelledError) else "failed")
             try:
-                await asyncio.wait_for(asyncio.shield(self._settle()), INTERRUPT_TIMEOUT_S)
+                from auto_research.env import runtime_timeouts
+
+                # How long a turn already ending waits for the runtime to stop before it leaves the
+                # runtime to its session's close (``runtime_interrupt_timeout_s``).
+                await asyncio.wait_for(asyncio.shield(self._settle()), runtime_timeouts().interrupt_s)
             except asyncio.CancelledError:
                 raise
             except Exception as late:  # noqa: BLE001 — the turn's own failure is the one raised
@@ -705,12 +705,16 @@ class DrivenTurn(TurnRun):
 
     async def _to_stop(self) -> bool:
         """Read the runtime's events up to its turn's ``Stopped`` after our interrupt, within
-        :data:`INTERRUPT_TIMEOUT_S`: a request it made meanwhile counts for nothing (recorded with
-        its text and calls; the door ran none of them), its own tools' calls and results are
-        logged, a failure ends the turn as anywhere else. ``False`` (recorded) when the runtime did
-        not stop in time: the record is then written by code alone and the reseed ends that turn."""
+        ``runtime_interrupt_timeout_s`` (``env.runtime_timeouts``): a request it made meanwhile counts
+        for nothing (recorded with its text and calls; the door ran none of them), its own tools'
+        calls and results are logged, a failure ends the turn as anywhere else. ``False``
+        (recorded) when the runtime did not stop in time: the record is then written by code alone
+        and the reseed ends that turn."""
+        from auto_research.env import runtime_timeouts
+
+        limit = runtime_timeouts().interrupt_s
         try:
-            async with asyncio.timeout(INTERRUPT_TIMEOUT_S):
+            async with asyncio.timeout(limit):
                 while self._in_flight:
                     event = await self._read()
                     if isinstance(event, Stopped):
@@ -732,7 +736,7 @@ class DrivenTurn(TurnRun):
             self._in_flight = False
             await self._record(
                 STOP_TIMEOUT_EVENT, 2,
-                f"{self.host.label}: the runtime did not stop within {INTERRUPT_TIMEOUT_S:.0f} s for "
+                f"{self.host.label}: the runtime did not stop within {limit:.0f} s for "
                 "the compaction; the record is written by code alone and the session restarted",
                 {"iteration": self.ctx.iteration})
             return False
@@ -785,7 +789,7 @@ class DrivenTurn(TurnRun):
     async def _interrupt(self) -> None:
         """Interrupt the runtime's turn in flight: issued first, then every held result goes back
         (a runtime may acknowledge its interrupt only once its call in flight returned), then the
-        acknowledgement is awaited, bounded by :data:`INTERRUPT_TIMEOUT_S`."""
+        acknowledgement is awaited, bounded by ``runtime_interrupt_timeout_s`` (``env.runtime_timeouts``)."""
         try:
             if self._in_flight and not self._interrupted:
                 self._interrupted = True
@@ -793,7 +797,9 @@ class DrivenTurn(TurnRun):
                 await asyncio.sleep(0)  # the interrupt's first step runs: it is issued
                 self._sent_interrupt()
                 self._release_all()
-                await asyncio.wait_for(issued, INTERRUPT_TIMEOUT_S)
+                from auto_research.env import runtime_timeouts
+
+                await asyncio.wait_for(issued, runtime_timeouts().interrupt_s)
         finally:
             self._sent_interrupt()
             self._release_all()
@@ -931,5 +937,5 @@ GRACE_REASON = "exhausted"
 
 __all__ = ["AFTER_ACCEPT_EVENT", "COMPACTION_DROPPED_EVENT", "DrivenTurn",
            "RUNTIME_COMPACTION_EVENT",
-           "STOP_TIMEOUT_EVENT", "INTERRUPT_TIMEOUT_S", "NOT_RETURNED",
+           "STOP_TIMEOUT_EVENT", "NOT_RETURNED",
            "RuntimeStreamEnded"]
