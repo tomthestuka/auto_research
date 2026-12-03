@@ -177,7 +177,6 @@ SEATS = [
     ("zai", "glm-5.3-flash", True, False),
     ("zai", "glm-5.3", False, False),
     ("deepseek", "deepseek-flash", True, False),
-    ("deepseek", "deepseek-v4-pro", False, False),
 ]
 
 
@@ -260,7 +259,7 @@ def test_the_same_request_is_sanitised_to_the_same_bytes(tmp_path, wire):
     crop = _figure(tmp_path / "crop.png", caption="Fig. 3", color=(200, 40, 40))
     paper = _paper(tmp_path / "paper.pdf")
     _seed_parse(paper, crop)
-    for provider, model in (("deepseek", "deepseek-v4-pro"), ("dashscope", "qwen3.8-max")):
+    for provider, model in (("zai", "glm-5.3"), ("dashscope", "qwen3.8-max")):
         handle = _handle(provider, model)
         sent = []
         for _ in range(2):
@@ -287,7 +286,7 @@ def test_a_document_the_parser_cannot_read_is_named_unread_and_parsed_once(
     monkeypatch.setattr(doc_parse, "_run_docling", _fails)
     sent = []
     for _ in range(2):
-        asyncio.run(_handle("deepseek", "deepseek-v4-pro").call(
+        asyncio.run(_handle("zai", "glm-5.3").call(
             [ModelMessage(role="user", content="read", documents=[paper])]))
         sent.append(_sent(wire.request))
     assert "[unavailable] paper.pdf (Paper One) could not be converted to text here" in sent[0]
@@ -297,7 +296,7 @@ def test_a_document_the_parser_cannot_read_is_named_unread_and_parsed_once(
 
 def test_a_text_only_note_names_no_one_when_the_caller_names_no_viewer(tmp_path, wire):
     figure = _figure(tmp_path / "fig.png")
-    asyncio.run(_handle("deepseek", "deepseek-v4-pro").call(
+    asyncio.run(_handle("zai", "glm-5.3").call(
         [ModelMessage(role="user", content="look", figures=[figure])]))
     sent = _sent(wire.request)
     assert ("[withheld] Your model reads text, so the figure 'light curve' (fig.png) is named here "
@@ -314,7 +313,7 @@ def test_the_viewers_are_the_seats_peers_that_take_images(tmp_path):
 
     router = SeatRouter(RunControl(), human_handler=lambda q: "ok")
     seats = {
-        "analyst_worker_0": _handle("deepseek", "deepseek-v4-pro"),
+        "analyst_worker_0": _handle("zai", "glm-5.2"),
         "analyst_worker_1": _handle("zai", "glm-5.3"),
         "reviewer": _handle("anthropic", "claude-fable-5"),
         "analyst_lead": _handle("openai", "gpt-5.6-sol"),
@@ -385,8 +384,8 @@ def test_a_worker_on_a_text_only_seat_views_a_paper_and_a_figure_and_files(tmp_p
     monitor = RunMonitor(jsonl_path=tmp_path / "ledger" / "monitor.jsonl")
     worker = AnalystAgent(
         model=ModelHandle(role="analyst",
-                          config=RoleModelConfig(name="ds", provider="deepseek",
-                                                 model="deepseek-v4-pro"),
+                          config=RoleModelConfig(name="ds", provider="zai",
+                                                 model="glm-5.3"),
                           provider=adapter),
         prompt="p", sandbox=FakeSandbox(tool_fn=lambda m, f, a: {"exit_code": 0, "stdout": ""}),
         registry=FakeRegistry(known=set(), mcp=set()), monitor=monitor,
@@ -420,8 +419,8 @@ def test_a_worker_on_a_text_only_seat_views_a_paper_and_a_figure_and_files(tmp_p
 
 def _text_seat(adapter) -> ModelHandle:
     return ModelHandle(role="analyst",
-                       config=RoleModelConfig(name="ds", provider="deepseek",
-                                              model="deepseek-v4-pro"),
+                       config=RoleModelConfig(name="ds", provider="zai",
+                                              model="glm-5.3"),
                        provider=adapter)
 
 

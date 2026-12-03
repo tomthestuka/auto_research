@@ -344,9 +344,9 @@ def _figure(tmp_path) -> FigureRef:
     )
 
 
-def test_deepseek_flash_receives_an_image_and_pro_gets_a_note(tmp_path):
-    """Z1h: "`deepseek-flash` processes `input_image` parts as real images"; `deepseek-v4-pro` is
-    Vision "Not supported" (its pricing table), so its figure becomes a model-visible note (A2)."""
+def test_deepseek_flash_receives_an_image_and_a_text_only_zai_member_gets_a_note(tmp_path):
+    """Z1h: "`deepseek-flash` processes `input_image` parts as real images"; `glm-5.3` "currently
+    supports text-only inputs" (Z.AI), so its figure becomes a model-visible note (A2)."""
     from auto_research.models.types import ModelHandle
 
     flash = RoleModelConfig(name="m", provider="deepseek", model="deepseek-flash")
@@ -355,8 +355,8 @@ def test_deepseek_flash_receives_an_image_and_pro_gets_a_note(tmp_path):
     sent = json.dumps(_FakeResponses.last["input"])
     assert "input_image" in sent and "data:image/png;base64," in sent
 
-    pro = RoleModelConfig(name="m", provider="deepseek", model="deepseek-v4-pro")
-    asyncio.run(ModelHandle(role="analyst", config=pro, provider=DeepSeekProvider()).call(
+    text_only = RoleModelConfig(name="m", provider="zai", model="glm-5.3")
+    asyncio.run(ModelHandle(role="analyst", config=text_only, provider=ZaiProvider()).call(
         _messages(), images=[_figure(tmp_path)]))
     sent = json.dumps(_FakeResponses.last["input"])
     assert "[withheld] Your model reads text" in sent

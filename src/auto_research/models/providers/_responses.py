@@ -802,7 +802,7 @@ class ResponsesProvider:
                 # DeepSeek's JSON-output guide states "the API may occasionally return empty
                 # content. We are actively working on optimizing this issue"
                 # (api-docs.deepseek.com/guides/json_mode), and deepseek-ai/DeepSeek-V3#1453
-                # reports `deepseek-v4-pro` returning an empty response specifically after tool
+                # reports a DeepSeek V4 model returning an empty response specifically after tool
                 # results are fed back — the long-trajectory shape, which is why this hit 25 per
                 # cent of authoring reviews and 2 per cent of the much shorter gate reviews.
                 #

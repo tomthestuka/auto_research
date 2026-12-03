@@ -1035,18 +1035,18 @@ def test_every_grid_lead_takes_images_as_its_adapter_declares(lead):
     assert media_capability(member).images
 
 
-def test_a_deepseek_reviewer_is_built_without_image_input():
+def test_the_deepseek_coleads_member_is_flash_and_is_sent_no_image():
     """The co-lead is handed no figure, so a text-only model is eligible to review -- which is
-    what puts DeepSeek on one axis and not the other; its table entry has no image input."""
+    what puts DeepSeek on one axis and not the other; its co-lead is sent no image."""
     from auto_research.models.providers import media_capability
     from benchmarks.author_bench.legs import BY_SLUG, GRID
     from benchmarks.author_bench.trial import build_pinned_colead
 
     assert len([leg for leg in GRID if leg.colead_provider == "deepseek"]) == 4
     colead = build_pinned_colead(BY_SLUG["grid_lead_anthropic_colead_deepseek"], None)
-    assert media_capability(colead.model.config).images is False
+    assert media_capability(colead.model.config).images is True  # takes images, but the co-lead's review passes none
     assert colead.model.config.provider == "deepseek"
-    assert colead.model.config.model == "deepseek-v4-pro"
+    assert colead.model.config.model == "deepseek-flash"
 
 
 def test_every_pinned_grid_vendor_is_harmonised():

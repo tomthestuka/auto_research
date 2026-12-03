@@ -54,7 +54,7 @@ def test_several_roles_and_a_two_member_group():
 def test_a_member_is_written_without_capability_flags():
     """A1: what a member may be sent is its adapter's declaration, so the written member carries
     no `vision`/`documents` key (the registry refuses one) and a text-only model needs no flag."""
-    (member,) = parse_seats("analyst_colead=deepseek:deepseek-v4-pro")["analyst_colead"]
+    (member,) = parse_seats("analyst_colead=zai:glm-5.3")["analyst_colead"]
     assert "vision" not in member.member() and "documents" not in member.member()
 
 

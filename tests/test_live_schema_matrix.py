@@ -640,7 +640,7 @@ def test_live_a_tool_calling_turn_is_recognised_by_its_tool_calls(provider_name,
 # omission.** Forcing a truncation needs a per-call output cap, and `max_output_tokens` was
 # **removed from every optional path by human ruling** (2026-09-02): a cap buys no cost protection
 # because a vendor bills what it generated, and its only effect is on the call that hits it, where
-# the failure is total (measured: 8,000 choked a `deepseek-v4-pro` call to an empty 200 billed in
+# the failure is total (measured: 8,000 choked a DeepSeek V4 call to an empty 200 billed in
 # full, while uncapped used 19,772). `ModelHandle.call` therefore accepts no such argument — my
 # first version of this cell invented one and got a clean `TypeError` on all seven vendors, which
 # is the API telling the truth.

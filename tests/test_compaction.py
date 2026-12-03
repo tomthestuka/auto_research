@@ -352,7 +352,7 @@ def test_a_member_that_takes_no_images_has_no_media_cut_for_them(tmp_path):
     plots = [ToolResultMessage(results=[ToolResultPart(tool_call_id=f"c{i}", name="plot", content="ok",
                                                        figures=[figure])]) for i in range(500)]
     task = [ModelMessage(role="user", content="task")]
-    text_only = RoleModelConfig(name="p", provider="deepseek", model="deepseek-v4-pro")
+    text_only = RoleModelConfig(name="p", provider="zai", model="glm-5.3")
     vision = RoleModelConfig(name="f", provider="deepseek", model="deepseek-flash")
     assert _media_trigger(text_only, plots, task) is None
     assert _media_trigger(vision, plots, task) == "media"  # 500 of 600 images, past 80%
