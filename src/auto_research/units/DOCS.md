@@ -423,12 +423,13 @@ further (`units.seats`).
 ### A parent's stop of its subtree (`units/spawn.py`, row S1; plan `tmp_plan_subtree_stop.md`; user rulings 2026-12-02/03)
 - **`Spawner.stop(parent, child, *, call, confirm=False) -> ToolOutcome`** (the `stop` tool's entry, row S2;
   `SpawnRight.stop`). Refused (answered as an error, `stop.refused {parent, instance, call, rule, error}`):
-  the run ending (`stopping`), a caller already stopped or a unit that is not its direct child (`child`), a
-  child already stopped (`stopped`, by whom and how long ago). Never refused by restart intensity, never
-  reviewed by the overseer.
+  the run ending (`stopping`), a caller already stopped or a child already stopped (`stopped`, by whom and
+  how long ago), a unit that is not the caller's direct child (`child`). Never refused by restart intensity,
+  never reviewed by the overseer.
 - **The subtree** is `Run.subtree(child)`: the child and every instance under it by the table's parent
   pointers (coding groups included), the generations under it deepest first (a starting seat under another
-  counts one below it), the run's order (`teardown_order`) within one.
+  counts one below it), the run's order (`teardown_order`) within one. A unit an earlier stop ended keeps
+  that stop's mark and line and is not stopped again.
 - **Confirm.** Open work (`_open_work`): a unit on a brief ("working on your brief brief/1 for 14 min, last
   step 9 min ago": `Child.since`, `RunMonitor.last_event_at`, display only), a job's answer, a turn a
   message resumed (`RunControl.resumes_of`), a job it asked of a unit outside the subtree, its spawn
@@ -437,34 +438,43 @@ further (`units.seats`).
   at each turn start by `turn_started`); else nothing is stopped, `stop.warned {parent, instance, call,
   open}` is recorded and the work listed, ending "To stop it, call stop(child=…, confirm=true)." An idle
   subtree stops at once.
-- **The stop, no model called.** (1) The mark, nothing awaited: every instance of the subtree in
-  `Spawner.stopped` (`StopMark(by, child, call, at)`; `Child.stopped_by`, status `stopped`; `unit.stopped_by`
-  on the unit), the open jobs touching it set `stopped`, `unit.stop {instance, by, child, call, key, open}`
-  per unit leaf to root (`units.run.UNIT_STOP`), one failed `ChildTurn` in the caller's window (the named
-  child's current key, or `stop`; `child_turns(rows)` replays it from the named child's `unit.stop`), and
-  every task running the subtree's work cancelled (`_tasks_of`: life tasks, answer turns of jobs asked of
-  it or by it, message resumes; never the task running the stop). From the mark on nothing of the subtree
-  is spawned, briefed, granted, asked or delivered: `spawn`, `rebrief`, `regrant` and `ask` by or to a
-  stopped unit are refused (rule `stopped`; a spawn's check repeats right before the table records it),
-  `_turn`/`_deliver` deliver nothing of it, `_job_life` answers nothing of a closed job. (2) Per unit leaf to
-  root (`_end_stopped`, each wait bounded by `child_close_timeout_s`): its in-flight tool call aborted
-  (`RunControl.abort`), its tasks awaited (`spawn.close_timeout` on a timeout), its processes closed (a
-  spawned child's in its life task; a starting seat's by `Spawner.seat_closer`, which row S3 wires: until
-  then "they close with the run's"), its store keys revoked (`RunKeys.revoke`), its inbox cleared (reason
-  "stopped by <parent>"), its kept turn dropped, `unit.end` "stopped by <parent>"
-  (`RunMonitor.close_instance`). (3) A job asked of the subtree by a unit outside answered failed once
-  (`job.answer` with `stopped`; "<unit> was stopped by <parent> before it answered job <id>; you may ask
-  another peer[, spawn a subagent on this], or go on with what you have."); a job the subtree asked closed
-  (`job.stopped {job, by}`, its answer turn cancelled, its receiver live); the overseer told
+- **The stop, no model called.** (1) The mark, written with nothing awaited (`_record_now`, through
+  `RunMonitor.record_now`), so no other task runs between a unit's mark, its line and the cancel of its
+  work: every instance of the subtree in `Spawner.stopped` (`StopMark(by, child, call, at)`;
+  `Child.stopped_by`, status `stopped`; `unit.stopped_by` on the unit; its kept turn dropped, so a text
+  resumes nothing of it), the open jobs touching it set `stopped`, `unit.stop {instance, by, child, call,
+  key, open}` per unit leaf to root (`units.run.UNIT_STOP`), one failed `ChildTurn` in the caller's window
+  (the brief the stop answers, the child's unanswered current one, else `stop`; `child_turns(rows)`
+  replays it from the named child's `unit.stop`, whose `key` is the child's current brief), and every
+  task running the subtree's work cancelled (`_tasks_of`: life tasks, answer turns of jobs asked of it or
+  by it, message resumes; never the task running the stop). From the mark on nothing of the subtree is
+  spawned, briefed, granted, asked or delivered: `spawn`, `rebrief`, `regrant` and `ask` by or to a stopped
+  unit are refused (rule `stopped`; to a parent reaching a stopped child the refusal adds what to do: spawn
+  a new unit, or carry on with its filed reports; a spawn's and an ask's checks repeat right before they
+  record), `_turn`/`_deliver` deliver nothing of it, `_job_life` answers nothing of a closed job. (2) The
+  rest runs in a task of its own (`_finish_stop`, shielded: a cancel of the call leaves no job unanswered
+  and no unit unended), first the jobs: one asked of the subtree by a unit outside answered failed once
+  (`job.answer` with `stopped`; "<unit> was stopped by <parent | you> before it answered job <id>; you may
+  ask another peer[, spawn a subagent on this], or go on with what you have."), one the subtree asked closed
+  (`job.stopped {job, by}`, its answer turn cancelled, its receiver live: a REPL call a cancel abandons
+  kills that REPL, `sandbox.persistent.PersistentSandbox._call`, so the receiver's next call never reads the
+  abandoned call's line). (3) Per unit leaf to root (`_end_stopped`, each wait bounded by
+  `child_close_timeout_s`): its in-flight tool call aborted (`RunControl.abort`), its tasks awaited, a
+  resume started meanwhile cancelled with them (`spawn.close_timeout` on a timeout), its processes closed
+  (a spawned child's in its life task, ✗ on a `spawn.close_error` or a task still running; a starting
+  seat's by `Spawner.seat_closer`, which row S3 wires: until then "they close with the run's"), its store
+  keys revoked (`RunKeys.revoke`), its inbox cleared (reason "stopped by <parent>"), `unit.end` "stopped by
+  <parent>" (`RunMonitor.close_instance`; the checklist names the units it ended). (4) The overseer told
   (`Overseer.notice(kind="stop", stopped=[…])`); `stop.end {parent, instance, call, steps}`, the checklist
   `[[what, done, detail], …]`, which the caller reads with what stays citable, the brief the stop answers
   and its restart window.
 - **A spawn waiting for the overseer** when its caller is stopped: the review runs on and its verdict is
-  recorded (`Overseer._run` registers its `_settle` task in the background instead of cancelling the turn),
-  the hand-out is never performed.
+  recorded (`Overseer._run` keeps its `_settle` task in the background, and the next review waits for it,
+  one review at a time), the hand-out is never performed.
 - Rows S2–S5 plug in: the tool and channel (`stop` declared beside `rebrief`, `message` to a stopped unit
   refused, waiting senders told), per-unit processes (`seat_closer`), the coding pipeline (`unit.stopped_by`
-  read by `Chain.close`), the resume (`units.run.stopped_instances(rows)`).
+  read by `Chain.close`), the resume (`units.run.stopped_instances(rows)`; a receiver outside the subtree
+  whose cancelled answer turn left no `unit.turn.end` must not read as stopped mid-turn).
 
 ### Unit wiring (`units/wiring.py`, step 5 W1; ruling 2026-11-22)
 An MTA unit is any agent harness inside the membrane, usable under any orchestrator (ruling
@@ -1996,3 +2006,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-02 — Row U1 review fixes: a fork's responses booked as the change in the thread's cumulative usage (main's ruling B4); `runtime_context_usage_timeout_s` a setting (B6).
 - 2026-12-03 — Row S (user ruling 2026-12-01, small tuning numbers are settings): the runtimes', spawn's and wiring's waits (`HOOK_TIMEOUT_S`, `INTERRUPT_FALLBACK_S` now half `runtime_interrupt_timeout_s`, Codex's `START/CLEAN/SETTLE_TIMEOUT_S`, `RESPONSE_GRACE_S`, `MEDIA_MARGIN_S`, `CLOSE_WAIT_S`, `SHELL_START_TIMEOUT_S`) are `orchestration.yaml` settings (`env.runtime_timeouts`, config/DOCS.md "Runtime waits"); defaults unchanged.
 - 2026-12-03 — Row S1 (a parent's stop of its subtree; user rulings 2026-12-02/03): `Spawner.stop` (refusals, the confirm after a warning in the same turn, the mark, `unit.stop` lines, cancels, per-unit end leaf to root, jobs answered or closed, the overseer told, `stop.end`); stopped units refused spawn, rebrief, regrant and ask; `Run.subtree`, `stopped_instances`, a stop one failed turn in `child_turns`; `Overseer.notice(kind="stop")`, a stopped caller's review runs on.
+- 2026-12-03 — Row S1 review fixes (logs/dev/reviews/SS1_subtree_stop.md): the mark's lines written with nothing awaited and the kept turn dropped at the mark; jobs answered or closed first, in a shielded task; units already stopped kept; a stopped caller's review holds the overseer's one-at-a-time order; the checklist reads close errors and ends; a stop counts under the brief it answers, else `stop`; refusals of a stopped child say what to do.

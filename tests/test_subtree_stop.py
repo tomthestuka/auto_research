@@ -150,15 +150,19 @@ def test_one_instance_ends_on_the_ledger_once_and_the_run_end_skips_it(tmp_path)
         monitor = RunMonitor(chatter=10, jsonl_path=tmp_path / "monitor.jsonl", run_id="r")
         for name in ("a", "b"):
             await monitor.open_instance(name, definition="analyst")
+        await monitor.record("run", "door.call", level=3, actor="a", summary="a's step", data={})
+        stepped = monitor.last_event_at("a")
+        await monitor.record("run", "inbox.put", level=3, actor="a", summary="a text for a", data={})
         first = await monitor.close_instance("a", reason="stopped by p")
         again = await monitor.close_instance("a", reason="stopped by p")
         never = await monitor.close_instance("z", reason="stopped by p")
         rest = await monitor.close_instances(reason="the run ended")
-        return first, again, never, rest, monitor.last_event_at("a"), monitor.last_event_at("z")
+        return first, again, never, rest, (stepped, monitor.last_event_at("a")), monitor.last_event_at("z")
 
-    first, again, never, rest, last, unknown = _run(go())
+    first, again, never, rest, (stepped, last), unknown = _run(go())
     assert (first, again, never, rest) == (True, False, False, ["b"])
-    assert last is not None and unknown is None
+    # A unit's last step is its own: a text put in its inbox and its end are not.
+    assert stepped is not None and last == stepped and unknown is None
     reopened = __import__("auto_research.monitor", fromlist=["RunMonitor"]).RunMonitor(
         jsonl_path=tmp_path / "monitor.jsonl", run_id="r")
     assert _run(reopened.close_instance("a", reason="again")) is False, "a reopened ledger knows it ended"
@@ -205,6 +209,9 @@ def test_the_run_ending_refuses_a_stop_and_records_why():
 
     class Monitor:
         async def record(self, team, event, *, level, actor, summary, data):
+            rows.append({"event": event, "actor": actor, "data": data})
+
+        def record_now(self, team, event, *, level, actor, summary, data):
             rows.append({"event": event, "actor": actor, "data": data})
 
     spawner = Spawner(_registry(), context=SimpleNamespace(run_id=None, run_control=None, monitor=Monitor(),
@@ -284,6 +291,9 @@ def test_a_warning_holds_for_the_turn_it_was_read_in():
         async def record(self, team, event, *, level, actor, summary, data):
             rows.append({"event": event, "actor": actor, "data": data})
 
+        def record_now(self, team, event, *, level, actor, summary, data):
+            rows.append({"event": event, "actor": actor, "data": data})
+
     async def go():
         spawner = Spawner(_registry(), context=SimpleNamespace(run_id=None, run_control=None, monitor=Monitor(),
                                                                router=None))
@@ -295,6 +305,11 @@ def test_a_warning_holds_for_the_turn_it_was_read_in():
         second = await spawner.stop("lead", "kid", call="c2", confirm=True)
         held = task.done()
         third = await spawner.stop("lead", "kid", call="c3", confirm=True)
+        # The lead's own parent stops the lead's subtree next: a unit an earlier stop ended keeps that stop.
+        spawner.children["lead"] = Child(instance="lead", parent="root", definition="reviewer", source="lead",
+                                         status="idle")
+        rows.append({"event": "mark"})
+        await spawner.stop("root", "lead", call="c4")
         return first, second, held, third, task.cancelled(), spawner
 
     first, second, held, third, cancelled, spawner = _run(go())
@@ -305,8 +320,13 @@ def test_a_warning_holds_for_the_turn_it_was_read_in():
     assert not held, "a warning cancels nothing"
     assert third.text.startswith("Stopped kid and its subtree (grandkid, kid), leaf to root:") and cancelled
     assert [r["event"] for r in rows].count("stop.warned") == 2
-    assert [r["actor"] for r in rows if r["event"] == "unit.stop"] == ["grandkid", "kid"]
-    assert set(spawner.stopped) == {"grandkid", "kid", "kid/c3"}, "the coding group is marked with its holder"
+    earlier = rows[:rows.index({"event": "mark"})]
+    assert [r["actor"] for r in earlier if r["event"] == "unit.stop"] == ["grandkid", "kid"]
+    assert {"grandkid", "kid", "kid/c3"} <= set(spawner.stopped), "the coding group is marked with its holder"
+    later = rows[rows.index({"event": "mark"}):]
+    assert [r["actor"] for r in later if r["event"] == "unit.stop"] == ["helper", "lead"]
+    assert spawner.stopped_by("grandkid") == spawner.stopped_by("kid") == "lead"
+    assert spawner.stopped_by("helper") == "root"
 
 
 def test_a_stalled_child_is_stopped_on_a_confirm_after_its_warning_and_counts_toward_the_restart_limit(tmp_path):
@@ -476,8 +496,11 @@ def test_a_subtree_at_work_is_cancelled_leaf_to_root_and_its_outside_asker_answe
     assert answers == [{"job": asked, "to": "reviewer", "msg_id": f"answer/{asked}", "filed": False, "handles": [],
                         "answers": answers[0]["answers"], "stopped": "reviewer"}]
     puts = [r["data"] for r in rows if r["event"] == "inbox.put" and r["data"].get("msg_id") == f"answer/{asked}"]
-    assert len(puts) == 1 and puts[0]["text"].startswith(f"{LEAD} was stopped by reviewer before it answered job")
+    assert len(puts) == 1 and puts[0]["text"].startswith(f"{LEAD} was stopped by you before it answered job")
     assert [r["data"] for r in rows if r["event"] == "job.stopped"] == [{"job": outward, "by": "reviewer"}]
+    # The jobs are settled before any unit's end, so a cancel of the stop call leaves none of them open.
+    settled = [r["sequence"] for r in rows if r["event"] in ("job.answer", "job.stopped")]
+    assert max(settled) < min(r["sequence"] for r in ends)
     assert not [r for r in rows if r["event"] == "unit.stop" and r["actor"] == LIBRARIAN]
     (end,) = [r["data"] for r in rows if r["event"] == "stop.end"]
     steps = {what: done for what, done, _detail in end["steps"]}

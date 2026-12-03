@@ -713,6 +713,12 @@ class PersistentSandbox:
                     "stdout": "",
                 }
             return json.loads(line.decode())
+        except asyncio.CancelledError:
+            # The call was abandoned (its turn cancelled: a parent's stop of a subtree cancels the answer turn
+            # of a unit outside it, which lives on). The REPL may still write this call's result line, which
+            # the next call would read as its own: it is killed, and the next call starts a fresh REPL.
+            await asyncio.shield(self._kill_current())
+            raise
         except asyncio.TimeoutError:
             restart_error = await self._restart_for_failure()
             return {"exit_code": 124, "stderr": f"Timed out after {timed}s{restart_error}", "stdout": ""}

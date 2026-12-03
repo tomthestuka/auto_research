@@ -662,6 +662,8 @@ class Spawner:
         #: ``/tmp`` belong to the run's ``UnitProcesses``; row S3 wires it): ``async (instance) -> None``.
         #: ``None``: they close with the run's.
         self.seat_closer: Any = None
+        #: The children whose processes did not close cleanly (``spawn.close_error``), read by a stop's checklist.
+        self._close_failed: set[str] = set()
 
     def model_choices(self) -> tuple[ModelChoice, ...]:
         """The models a spawn may choose (:func:`model_choices`), read from config once per run (at the
@@ -983,7 +985,7 @@ class Spawner:
             if held is None or held.parent != parent:
                 raise SpawnRefused("grant", f"{child} is not a child unit of {parent}; a unit regrants only its "
                                             "own children")
-            self._not_stopped(child, by_caller=False)
+            self._not_stopped(child, by_caller=False, caller=parent)
             if held.unit is None or held.status in ("failed", "stopped"):
                 raise SpawnRefused("grant", f"{child} has ended ({held.status}); its grant stays as it was")
             unit = held.unit
@@ -1178,7 +1180,7 @@ class Spawner:
             self._not_stopped(parent)
             self._not_withdrawn(parent, "rebrief")
             if held is not None and held.parent == parent:
-                self._not_stopped(child, by_caller=False)
+                self._not_stopped(child, by_caller=False, caller=parent)
             self._restart_check(parent)
             if not str(brief or "").strip():
                 raise SpawnRefused("brief", "write the child's brief, its whole next task")
@@ -1232,10 +1234,15 @@ class Spawner:
         return (f"{who} stopped by {mark.by}{under} {_ago(time.monotonic() - mark.at)} ago; "
                 + ("its" if not by_caller else "your") + " filed reports stay citable")
 
-    def _not_stopped(self, instance: str, *, by_caller: bool = True) -> None:
-        """Raise :class:`SpawnRefused` (rule ``stopped``) when a parent's stop ended ``instance``."""
+    def _not_stopped(self, instance: str, *, by_caller: bool = True, caller: str | None = None) -> None:
+        """Raise :class:`SpawnRefused` (rule ``stopped``) when a parent's stop ended ``instance``; to a
+        ``caller`` reaching a stopped child, the refusal says what to do instead."""
         if instance in self.stopped:
-            raise SpawnRefused("stopped", self._stopped_text(instance, by_caller=by_caller))
+            text = self._stopped_text(instance, by_caller=by_caller)
+            if caller is not None:
+                text += ("; spawn a new unit for this work" if self._spawns(caller)
+                         else "; carry on with what its filed reports give you")
+            raise SpawnRefused("stopped", text)
 
     def _open_work(self, names: list[str], caller: str) -> dict[str, list[str]]:
         """What each unit of ``names`` (a subtree of ``caller``'s) is doing that a stop would end, by unit,
@@ -1266,7 +1273,8 @@ class Spawner:
                 if job.receiver == name:
                     items.append(f"answering {job.requester}'s job {job.id}{step(name)}")
                 elif job.requester == name and job.receiver not in inside:
-                    items.append(f"waits on its job {job.id} asked of {job.receiver}, whose answer turn ends with "
+                    items.append(f"waits on its job {job.id} asked of you" if job.receiver == caller else
+                                 f"waits on its job {job.id} asked of {job.receiver}, whose answer turn ends with "
                                  "this stop")
             if control is not None and hasattr(control, "resumes_of") and control.resumes_of(name):
                 items.append(f"in a turn a message resumed{step(name)}")
@@ -1311,20 +1319,21 @@ class Spawner:
         recorded (``stop.warned {parent, instance, call, open}``) and answered, listing the work. An idle
         subtree stops at once. Then, no model called:
 
-        1. **mark** (nothing awaited): every instance of the subtree (``Run.subtree``, its coding groups
-           included) stopped, so from here no spawn, brief, grant, ask or delivery is made by or to it, the
-           open jobs touching it closed; ``unit.stop {instance, by, child, call, key, open}`` for each
-           unit, leaf to root; the caller's restart window takes one failed child turn (the named child's
-           current brief, or ``stop``; Q4); every task running the subtree's work cancelled
+        1. **mark** (nothing awaited, its lines through ``record_now``): every instance of the subtree
+           (``Run.subtree``, its coding groups included; one an earlier stop ended keeps that stop) stopped,
+           its kept turn dropped, so from here no spawn, brief, grant, ask, resume or delivery is made by or
+           to it; the open jobs touching it closed; ``unit.stop {instance, by, child, call, key, open}`` for
+           each unit, leaf to root; the caller's restart window takes one failed child turn (the brief the
+           stop answers, else ``stop``; Q4); every task running the subtree's work cancelled
            (:meth:`_tasks_of`), so nothing of it acts after its ``unit.stop``;
-        2. per unit, leaf to root: its in-flight tool call aborted (``RunControl.abort``), its tasks awaited
-           (each bounded by ``child_close_timeout_s``; ``spawn.close_timeout``), its processes closed (a spawned
-           child's in its own task; a starting seat's by :attr:`seat_closer`), its store keys revoked, its
-           inbox cleared, its kept turn dropped, ``unit.end`` "stopped by <parent>";
-        3. the jobs: each asked of the subtree by a unit outside answered failed once (``job.answer``), each
-           the subtree asked closed (``job.stopped {job, by}``); the overseer told (``overseer.notice`` kind
-           ``stop``); ``stop.end {parent, instance, call, steps}`` closes the call, whose answer is its
-           checklist."""
+        2. in a task of its own the call waits for (:meth:`_finish_stop`, shielded: a cancel of the call
+           leaves nothing half done): each job asked of the subtree by a unit outside answered failed once
+           (``job.answer``), each the subtree asked closed (``job.stopped {job, by}``); then per unit, leaf
+           to root (:meth:`_end_stopped`): its in-flight tool call aborted, its tasks awaited (each bounded by
+           ``child_close_timeout_s``; ``spawn.close_timeout``), its processes closed (a spawned child's in its
+           own task; a starting seat's by :attr:`seat_closer`), its store keys revoked, its inbox cleared,
+           ``unit.end`` "stopped by <parent>"; the overseer told (``overseer.notice`` kind ``stop``);
+           ``stop.end {parent, instance, call, steps}`` closes the call, whose answer is its checklist."""
         from auto_research.units.run import STOP_KEY, UNIT_STOP
 
         segment = call_segment(call)
@@ -1355,7 +1364,11 @@ class Spawner:
                 f"{child}'s subtree holds open work:\n" + ";\n".join(f"- {line}" for line in listed) + ".\n"
                 "Stopping ends this work; what they filed stays citable. To stop it, call "
                 f"stop(child=\"{child}\", confirm=true)."))
-        # 1. The mark, its lines and the cancels: nothing below is awaited until every task is cancelled.
+        # 1. The mark, its lines and the cancels, written with nothing awaited (``_record_now``), so no other
+        # task runs between a unit's mark, its ``unit.stop`` line and the cancel of its work. A unit an earlier
+        # stop ended keeps that stop's mark and line (it is not stopped twice).
+        names = [n for n in names if n not in self.stopped]
+        units = [n for n in units if n in names]
         unpaired = held.key if held.status in ("starting", "working") else None  # the brief the stop answers
         mark = StopMark(by=parent, child=child, call=segment, at=time.monotonic())
         for name in names:
@@ -1366,33 +1379,48 @@ class Spawner:
             unit = self.units.get(name)
             if unit is not None:
                 unit.stopped_by = parent
+                if getattr(unit, "_kept_turn", None) is not None:
+                    unit._kept_turn = None  # a text resumes nothing of it from here
         answered = [j for j in self.jobs.values() if j.status == "open" and j.receiver in names
                     and j.requester not in names]
         closed = [j for j in self.jobs.values() if j.status == "open" and j.requester in names]
         tasks = self._tasks_of(units)
         for job in (*answered, *closed):
             job.status = "stopped"
-        key = held.key
         for name in units:
             record = self.children.get(name)
-            await self._record(UNIT_STOP, level=2, actor=name,
-                               summary=f"{name} stopped by {parent}" + ("" if name == child else f" with {child}"),
-                               data={"instance": name, "by": parent, "child": child, "call": segment,
-                                     "key": record.key if record is not None else None,
-                                     "open": list(work.get(name, ()))})
-        self.child_turns.setdefault(parent, []).append(ChildTurn(child=child, key=key or STOP_KEY, failed=True))
+            self._record_now(UNIT_STOP, level=2, actor=name,
+                             summary=f"{name} stopped by {parent}" + ("" if name == child else f" with {child}"),
+                             data={"instance": name, "by": parent, "child": child, "call": segment,
+                                   "key": record.key if record is not None else None,
+                                   "open": list(work.get(name, ()))})
+        # One failed turn in the caller's window (Q4): under the brief the stop answers, else ``stop``.
+        self.child_turns.setdefault(parent, []).append(ChildTurn(child=child, key=unpaired or STOP_KEY, failed=True))
         for held_tasks in tasks.values():
             for task in held_tasks:
                 task.cancel()
-        # 2. Each unit, leaf to root.
-        steps = await self._end_stopped(units, tasks, parent)
-        # 3. The jobs, the overseer, the call's end.
+        # 2. The rest runs in a task of its own, so a cancel of the call (the run's /stop, the caller's own
+        # stop by its parent) leaves no job unanswered and no unit unended; the call waits for it.
+        finish = asyncio.ensure_future(self._finish_stop(parent, child, segment, units, tasks, answered, closed))
+        control = getattr(self.context, "run_control", None)
+        if control is not None:
+            control.register_background(finish)
+        steps = await asyncio.shield(finish)
+        return ToolOutcome(text=self._stop_answer(parent, child, unpaired, units, steps))
+
+    async def _finish_stop(self, parent: str, child: str, segment: str, units: list[str],
+                           tasks: Mapping[str, list[asyncio.Task]], answered: list[Job],
+                           closed: list[Job]) -> list[list[Any]]:
+        """:meth:`stop` after its mark: the jobs answered and closed first (nothing waits on the units'
+        ends for them), each unit ended leaf to root (:meth:`_end_stopped`), the overseer told, ``stop.end``.
+        Returns the checklist."""
         for job in answered:
             await self._answer_stopped(job, parent)
         for job in closed:
             await self._record(JOB_STOPPED, level=3, actor=job.requester,
                                summary=f"{job.requester}'s job {job.id} of {job.receiver} closed: stopped by {parent}",
                                data={"job": job.id, "by": parent})
+        steps = await self._end_stopped(units, tasks, parent)
         if answered or closed:
             steps.append(["jobs closed", True, ", ".join(j.id for j in (*answered, *closed))])
         if self.overseer is not None:
@@ -1403,12 +1431,20 @@ class Spawner:
                 steps.append(["overseer told", False, f"{type(exc).__name__}: {exc}"[:200]])
         await self._record(STOP_END, level=2, actor=parent, summary=f"{parent} stopped {child} and its subtree",
                            data={"parent": parent, "instance": child, "call": segment, "steps": steps})
-        return ToolOutcome(text=self._stop_answer(parent, child, unpaired, units, steps))
+        return steps
+
+    def _record_now(self, event: str, *, level: int, actor: str, summary: str, data: dict) -> None:
+        """A line written before this returns (``RunMonitor.record_now``): what :meth:`stop` writes between
+        its mark and its cancels, so nothing else runs between them."""
+        monitor = getattr(self.context, "monitor", None)
+        if monitor is not None:
+            monitor.record_now("run", event, level=level, actor=actor, summary=summary, data=data)
 
     async def _end_stopped(self, units: list[str], tasks: Mapping[str, list[asyncio.Task]],
                            parent: str) -> list[list[Any]]:
-        """:meth:`stop`'s step 2 over the stopped ``units`` (leaf to root), their cancelled ``tasks``
-        awaited; returns the checklist ``[[what, done, detail], ...]``, one line per kind of step."""
+        """:meth:`stop`'s per-unit end over the stopped ``units`` (leaf to root), their cancelled ``tasks``
+        awaited (with any turn a message resumed meanwhile); returns the checklist ``[[what, done, detail],
+        ...]``, one line per kind of step, ✗ with the units it failed for."""
         from auto_research.env import runtime_timeouts
 
         control = getattr(self.context, "run_control", None)
@@ -1416,6 +1452,7 @@ class Spawner:
         reason = f"stopped by {parent}"
         wait = runtime_timeouts().child_close_s  # one unit's close: its REPL, shell and session
         failed: dict[str, list[str]] = {}
+        ended: list[str] = []
 
         def fail(what: str, name: str, why: str) -> None:
             failed.setdefault(what, []).append(f"{name}: {why}")
@@ -1426,7 +1463,12 @@ class Spawner:
                     await asyncio.wait_for(control.abort(name), timeout=wait)
                 except (TimeoutError, asyncio.TimeoutError):
                     fail("tool calls aborted", name, f"the abort took over {wait:.0f} s")
-            held = tasks.get(name, [])
+            held = list(tasks.get(name, []))
+            if control is not None and hasattr(control, "resumes_of"):
+                late = [t for t in control.resumes_of(name) if t not in held]
+                for task in late:  # a resume started before its kept turn was dropped
+                    task.cancel()
+                held += late
             if held:
                 _done, pending = await asyncio.wait(held, timeout=wait)
                 if pending:
@@ -1443,6 +1485,12 @@ class Spawner:
                         await asyncio.wait_for(self.seat_closer(name), timeout=wait)
                     except Exception as exc:  # noqa: BLE001 — on the checklist; the stop goes on
                         fail("processes closed", name, f"{type(exc).__name__}: {exc}"[:200])
+            elif name in self._close_failed:
+                fail("processes closed", name, "spawn.close_error recorded")
+            else:
+                life = getattr(self.children.get(name), "task", None)
+                if life is not None and not life.done():
+                    fail("processes closed", name, f"its task still running after {wait:.0f} s")
             credentials = getattr(control, "credentials", None)
             if credentials is not None:
                 try:
@@ -1451,16 +1499,15 @@ class Spawner:
                     fail("store keys revoked", name, f"{type(exc).__name__}: {exc}"[:200])
             if control is not None:
                 control.clear_inbox(name, reason=reason)
-            unit = self.units.get(name)
-            if unit is not None and getattr(unit, "_kept_turn", None) is not None:
-                unit._kept_turn = None  # a text resumes nothing of it
             closer = getattr(monitor, "close_instance", None)
-            if closer is not None:
-                await closer(name, reason=reason)
+            if closer is not None and await closer(name, reason=reason):
+                ended.append(name)
         listed = ", ".join(units)
         return [[what, what not in failed, "; ".join(failed.get(what, ())) or listed]
                 for what in ("tool calls aborted", "turns ended", "processes closed", "store keys revoked")] + [
-            ["inboxes cleared", True, listed], ["ended on the ledger", True, listed]]
+            ["inboxes cleared", True, listed],
+            # A unit stopped while it was being wired was never opened on the ledger: nothing to end.
+            ["ended on the ledger", True, ", ".join(ended) or "none was open"]]
 
     async def _answer_stopped(self, job: Job, by: str) -> None:
         """A job asked of a unit ``by``'s stop ended, by a unit outside that subtree: answered failed once
@@ -1469,7 +1516,8 @@ class Spawner:
         more = ("you may ask another peer, spawn a subagent on this, or go on with what you have"
                 if "spawn" in channel_tools(getattr(asker, "definition", None))
                 else "you may ask another peer, or go on with what you have")
-        text = f"{job.receiver} was stopped by {by} before it answered job {job.id}; {more}."
+        who = "you" if job.requester == by else by
+        text = f"{job.receiver} was stopped by {who} before it answered job {job.id}; {more}."
         msg_id = f"answer/{job.id}"
         control = self.context.run_control
         if control is not None:
@@ -1597,6 +1645,7 @@ class Spawner:
                 await sandbox.shutdown()
             await context.processes.shutdown()
         except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 — recorded; the teardown goes on
+            self._close_failed.add(child.instance)
             await self._record("spawn.close_error", level=2, actor=child.instance,
                                summary=f"{child.instance}'s processes did not close cleanly: {exc!r}",
                                data={"instance": child.instance, "error": repr(exc)})

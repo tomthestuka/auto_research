@@ -284,6 +284,12 @@ def _ledger_line(event: MonitorEvent) -> str:
     return json.dumps(data, sort_keys=True)
 
 
+#: Lines whose actor is the unit a thing was done to, not the unit doing it: never its "last step"
+#: (:meth:`RunMonitor.last_event_at`): a text put in its inbox, a brief or grant handed to it.
+_NOT_A_STEP = frozenset({"inbox.put", "inbox.cleared", "spawn.task", "unit.regrant", "unit.seat", "unit.spawn",
+                         "unit.stop", "unit.end"})
+
+
 class RunMonitor:
     """Collect and render run events at an XSPEC-like chatter level."""
 
@@ -403,7 +409,7 @@ class RunMonitor:
         if self.jsonl_path is not None:
             with self.jsonl_path.open("a", encoding="utf-8") as stream:
                 stream.write(_ledger_line(monitor_event) + "\n")
-        if actor is not None:
+        if actor is not None and event not in _NOT_A_STEP:
             self._last_at[actor] = time.monotonic()
         if level > self.chatter:
             return None

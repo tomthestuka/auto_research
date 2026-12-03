@@ -435,6 +435,7 @@ class Overseer:
             # the hand-out is not performed (its caller's turn is over).
             if control is not None:
                 control.register_background(settled)
+            self._resumed.append(settled)  # the next review waits for it: one review at a time
             raise
 
     async def _settle(self, key: str, turn: asyncio.Task, line: Mapping[str, Any], *, resumed: bool) -> Review:

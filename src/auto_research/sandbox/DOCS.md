@@ -2574,3 +2574,4 @@ says otherwise.
   and books each response once from `rawResponse/completed` (OpenAI's usage object, priced by litellm), no longer
   from `thread/tokenUsage/updated`; its own count mapping deleted.
 - 2026-12-02 — Row U1 review: `coder.usage_unbooked` when a Codex turn's usage reached no ledger line.
+- 2026-12-03 — Row S1 review: `PersistentSandbox._call` abandoned by a cancel kills its REPL (the next call starts a fresh one), so a unit whose turn a parent's stop cancelled never reads the abandoned call's result line as its next call's.

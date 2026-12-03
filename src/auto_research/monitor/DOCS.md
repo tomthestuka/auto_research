@@ -225,7 +225,7 @@ JSONL line is unchanged.
   stop of its subtree ends each of its instances so, leaf to root, `units.spawn.Spawner.stop`); `False`, and
   nothing written, for a name never opened or already ended (a reopened ledger knows which).
 - `RunMonitor.last_event_at(actor) -> float | None`: when `actor` last recorded an event in this process
-  (`time.monotonic`), a display clock only (a parent's "last step N ago"); ledger order stays by `sequence`.
+  (`time.monotonic`), a display clock only (a parent's "last step N ago"); lines whose actor is the unit a thing was done to (`inbox.put`, `inbox.cleared`, `spawn.task`, `unit.regrant`, `unit.seat`, `unit.spawn`, `unit.stop`, `unit.end`) are not its steps; ledger order stays by `sequence`.
 - Instance identity residuals (C3): the starting units' `unit.spawn` lines precede `run.start`;
   the unstamped classes above.
 
