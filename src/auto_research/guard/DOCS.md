@@ -150,7 +150,7 @@ ports the guard to other agent SDKs (the step-1 harness plan).
   through `SpawnRight.stop` (`units.spawn.Spawner.stop`; `confirm` true when given as `true`); a `stop` the
   run stopped during is answered from the ledger (`_interrupted_stop`, over the lines its call recorded:
   the subtree's `unit.stop` lines, stopped, "its cleanup finished before the run stopped" with the call's
-  `stop.end`, else "at the restart"; a `stop.warned`, nothing stopped and the work it listed; a
+  `stop.end` (naming the steps it recorded undone), else "at the restart"; a `stop.warned`, nothing stopped and the work it listed; a
   `stop.refused`, its refusal; none, not stopped). `_parent_of(seat)` is the unit's parent pointer
   (`spawned_parent`: `Unit.parent_instance`, set for every unit under the root, a starting seat's included), else
   the human (the root's), for `ParentNotice` and `SeatRouter._resume`; `ParentNotice` leaves a spawned unit's fresh

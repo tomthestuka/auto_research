@@ -104,21 +104,19 @@ def test_an_idle_child_is_stopped_by_the_tool_and_the_channel_reaches_it_no_more
     assert seen["stop"].startswith(f"Stopped {LIBRARIAN} and its subtree ({LIBRARIAN}), leaf to root:"), seen["stop"]
     assert [r["data"]["call"] for r in rows if r["event"] == "unit.stop"] and \
         [r["actor"] for r in rows if r["event"] == "unit.stop"] == [LIBRARIAN]
-    assert seen["state"] == "stopped by reviewer; its filed reports stay citable"
-    assert seen["from_stopped"] == ("message was not sent: you were stopped by reviewer; your filed reports stay "
-                                    "citable.", True)
+    assert seen["state"] == "stopped by reviewer"
+    assert seen["from_stopped"] == ("message was not sent: you were stopped by reviewer.", True)
     # The stopping parent's own text, and a peer's.
-    assert seen["own_message"].startswith(f"message was not sent: {LIBRARIAN} was stopped by you; its filed "
-                                          "reports stay citable. Seats you can reach: "), seen["own_message"]
+    assert seen["own_message"].startswith(f"message was not sent: {LIBRARIAN} was stopped by you. Seats you can "
+                                          "reach: "), seen["own_message"]
     reach = seen["lead_message"].split("Seats you can reach: ", 1)
-    assert reach[0] == (f"message was not sent: {LIBRARIAN} was stopped by reviewer; its filed reports stay "
-                        "citable. "), seen["lead_message"]
+    assert reach[0] == f"message was not sent: {LIBRARIAN} was stopped by reviewer. ", seen["lead_message"]
     assert LIBRARIAN not in reach[1] and "reviewer" in reach[1], reach[1]
     assert not [r for r in rows if r["event"] == "channel.message" and r["data"]["to"] == LIBRARIAN]
     (line,) = [ln for ln in str(seen["lead_peers"]).splitlines() if ln.startswith(f"- {LIBRARIAN} — ")]
-    assert line.endswith("; stopped by reviewer; its filed reports stay citable."), line
+    assert line.endswith("; stopped by reviewer."), line
     (child,) = [ln for ln in str(seen["peers"]).splitlines() if ln.startswith(f"- {LIBRARIAN} — librarian_io,")]
-    assert child.endswith("; stopped by reviewer; its filed reports stay citable."), child
+    assert child.endswith("; stopped by reviewer; what it reported to you stays citable."), child
 
 
 def test_a_working_childs_time_shows_in_the_table_and_its_stop_waits_for_a_confirm(tmp_path):
@@ -283,15 +281,17 @@ def test_an_interrupted_stop_is_answered_with_what_its_call_recorded(tmp_path):
     text = answer_cut_before("stop.end")
     assert text.startswith(head) and text.endswith(
         f"; {LIBRARIAN} and its subtree ({LIBRARIAN}) were stopped, and its cleanup finished at the restart. "
-        "Their filed reports stay citable; list_peers shows your children now."), text
+        "What they reported to you stays citable; list_peers shows your children now."), text
     # Killed after its end, before its result line.
     end_at = next(i for i, r in enumerate(rows) if r["event"] == "stop.end")
     after_end = rows[:next(i for i in tool_results if i > end_at)]
     (call,) = [c for (actor, _t), found in open_calls(after_end).items() if actor == "reviewer"
                for c in found if c.tool == "stop"]
+    # A starting seat's processes close with the run's until row S3: its end records that step undone.
     assert interrupted_outcome(call, after_end).text.endswith(
-        "were stopped, and its cleanup finished before the run stopped. Their filed reports stay citable; "
-        "list_peers shows your children now.")
+        "were stopped, and its cleanup finished before the run stopped, these steps undone: processes closed "
+        f"({LIBRARIAN}: they close with the run's). What they reported to you stays citable; list_peers shows "
+        "your children now.")
     # A refused stop (the worker is the coordinator's child), killed after its refusal.
     refused_at = next(i for i, r in enumerate(rows) if r["event"] == "stop.refused")
     after_refusal = rows[:next(i for i in tool_results if i > refused_at)]

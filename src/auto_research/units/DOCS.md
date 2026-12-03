@@ -348,7 +348,7 @@ further (`units.seats`).
   conversation: `SpawnRight.table()` in `list_peers` (each child, its definition, receipts, "brief <n>
   of <max>" and state; a child at work with "for <time> on its brief, last step <time> ago",
   `SpawnRight._at_work`: `Child.since` and `RunMonitor.last_event_at`, display only, subtree stop row S2;
-  a stopped child "stopped by <parent>; its filed reports stay citable"); `SpawnRight.working()` counts as
+  a stopped child "stopped by <parent>; what it reported to you stays citable"); `SpawnRight.working()` counts as
   outstanding for `wait_for_reply`.
 
 ### A job to an existing unit (`units/spawn.py`, `units/unit.py`, row RC2; CLAUDE.md §9.7, §9.8; user rulings 2026-11-24)

@@ -21,15 +21,16 @@ fabrication, no silent hang: with no handler wired `human` is not an address, an
 - **`router.py`** — the quick channel between any two seats, the human one endpoint (E12).
   `SeatRouter(run_control, human_handler=None, *, monitor=None, mirror=True, store=None)`:
   `register(key, seat)`, `directory(sender)` (every other seat, then `human` when attended),
-  `seat(key)`, `state(key)` (working / finished / not started, or "stopped by <parent>; its filed
-  reports stay citable", for `list_peers`), `stopped_by(key)` (the parent whose stop ended the seat:
+  `seat(key)`, `state(key)` (working / finished / not started, or "stopped by <parent>", for
+  `list_peers`), `stopped_by(key)` (the parent whose stop ended the seat:
   `units.spawn.Spawner.stop` marks the unit `stopped_by`, row S2 of the subtree stop),
   `record_message(sender, to, text, *, route)` (ledgers a holder's text to its coder),
   `send(sender, to, text, *, handles, receipt_source, reply_dir, kind, model) -> (text,
-  is_error)` (never blocks; a text from or to a stopped seat is refused, naming who stopped it, the seats
-  it may reach listed without the stopped ones: "message was not sent: <unit> was stopped by <parent | you>;
-  its filed reports stay citable. Seats you can reach: …"; a stopped seat stays in the directory, so its
-  address stays declared and `list_peers` reads its state), `ask_human(query, *, deliver, receipt_source)` (the background wait;
+  is_error)` (never blocks; a text from a stopped seat is refused, "message was not sent: you were stopped
+  by <parent>."; a text to one is refused naming who stopped it, the seats the sender may reach listed
+  without the stopped ones: "message was not sent: <unit> was stopped by <parent | you>. Seats you can
+  reach: …"; a stopped seat stays in the directory, so its address stays declared and `list_peers` reads
+  its state), `ask_human(query, *, deliver, receipt_source)` (the background wait;
   raises `HumanInputRequired` unattended), `outstanding(key)`, `deliver_reply(key, text, *,
   handles=(), kind="reply")` (the human's answer to a seat's query into its inbox, resuming a seat
   that filed meanwhile; the production path the invariant drivers deliver a reply through, C3). Routes: live seat →

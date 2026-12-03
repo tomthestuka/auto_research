@@ -400,7 +400,7 @@ class SpawnRight:
         cap = self.spawner.run.max_briefs
         return "Your child units:\n" + "\n".join(
             f"- {c.instance} — {c.definition}, receipts {c.source}:…; brief {c.briefs} of {cap}; "
-            + (f"stopped by {c.stopped_by}; its filed reports stay citable" if c.stopped_by
+            + (f"stopped by {c.stopped_by}; what it reported to you stays citable" if c.stopped_by
                else states.get(c.status, c.status) + self._at_work(c)) + "." for c in mine)
 
     def _at_work(self, child: Child) -> str:

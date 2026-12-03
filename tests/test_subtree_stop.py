@@ -275,7 +275,7 @@ def test_an_idle_child_stops_at_once_and_is_refused_every_later_brief_grant_and_
     assert seen["ask"].startswith(f"ask was not sent: {LIBRARIAN} was stopped by reviewer"), seen["ask"]
     assert seen["ask"].endswith("; ask another unit, or answer from what you have."), seen["ask"]
     (line,) = [ln for ln in seen["list_peers"].splitlines() if ln.startswith(f"- {LIBRARIAN} — librarian_io, receipts")]
-    assert line.endswith("; brief 0 of 100; stopped by reviewer; its filed reports stay citable."), line
+    assert line.endswith("; brief 0 of 100; stopped by reviewer; what it reported to you stays citable."), line
     assert spawner.stopped_by(LIBRARIAN) == "reviewer" and spawner.children[LIBRARIAN].status == "stopped"
 
 

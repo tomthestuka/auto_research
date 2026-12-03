@@ -118,7 +118,7 @@ class SeatRouter:
         """What ``key`` is doing now, as a seat choosing whom to text needs to know it."""
         by = self.stopped_by(key)
         if by is not None:
-            return f"stopped by {by}; its filed reports stay citable"
+            return f"stopped by {by}"
         if self._busy(key):
             return "working now, reads a text at its next step"
         if getattr(self._seats.get(key), "has_kept_turn", lambda: False)():
@@ -151,7 +151,7 @@ class SeatRouter:
         stopped = self.stopped_by(sender)
         if stopped is not None:
             # A stopped unit's work was cancelled at its stop's mark; a call still in flight sends nothing.
-            return f"message was not sent: you were stopped by {stopped}; your filed reports stay citable.", True
+            return f"message was not sent: you were stopped by {stopped}.", True
         if to == HUMAN:
             if not self.attended:
                 return (
@@ -172,8 +172,8 @@ class SeatRouter:
         stopped = self.stopped_by(to)
         if stopped is not None:
             return (
-                f"message was not sent: {to} was stopped by {'you' if stopped == sender else stopped}; its "
-                f"filed reports stay citable. Seats you can reach: {', '.join(self._reachable(sender)) or 'none'}.",
+                f"message was not sent: {to} was stopped by {'you' if stopped == sender else stopped}. "
+                f"Seats you can reach: {', '.join(self._reachable(sender)) or 'none'}.",
                 True,
             )
         return await self._to_seat(sender, to, text, handles=handles)
@@ -434,9 +434,11 @@ class SeatRouter:
 
         def ended(t: asyncio.Task) -> None:
             if t.cancelled():
-                # Cancelled, even before its first step (whose ``finally`` then never ran).
-                self._resuming.discard(key)
-                self._tell_stopped(key, notify)
+                if self.stopped_by(key) is not None:
+                    # Cancelled by a parent's stop, maybe before its first step (whose ``finally`` then
+                    # never ran): no resume of the seat follows, so its busy mark goes with it.
+                    self._resuming.discard(key)
+                    self._tell_stopped(key, notify)
             else:
                 # A resume that fails the run re-raises (D6); its exception reached the run through
                 # `RunControl.fail`, so it is read here rather than left for the loop to warn about.

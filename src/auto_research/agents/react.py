@@ -561,8 +561,8 @@ def stop_tool_def() -> dict:
         "description": (
             "End one of your child units and every unit under it, once its work no longer serves your task "
             "or it has stalled: list_peers shows how long each child has worked on its brief and when it "
-            "last took a step. Their turns, jobs and coding sessions end and their processes close; the "
-            "reports they filed stay citable, and the stop answers the brief the child was on. When the "
+            "last took a step. Their turns, jobs and coding sessions end and their processes close; what "
+            "they reported to you stays citable, and the stop answers the brief the child was on. When the "
             "subtree holds work in progress, the first call lists that work and leaves it running; call "
             "stop again with confirm true in the same turn to end it. A stop counts toward your restart "
             "limit as one child turn ended without a report."
