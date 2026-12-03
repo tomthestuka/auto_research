@@ -207,8 +207,8 @@ uninstalled configuration rather than silently falling back here.
   - `shell_start_timeout_s` (120) — a unit's shell server start and tool listing (the launch probe and each
     unit's lazy start); past it the start fails, as the unit's recorded failure.
   - `store_ready_timeout_s` (30) — a local store's servers' time to serve when a launch finds a set running
-    (then a server not running restarts the set, one alive but not serving refuses it) and to answer after a
-    start (`pg_ctl start -t` too) (store-liveness plan, D4; was `launch.READY_TIMEOUT_S`).
+    (a server still not serving then refuses the launch, naming it) and to answer after a start
+    (`pg_ctl start -t` too) (store-liveness plan, D4; was `launch.READY_TIMEOUT_S`).
   - `store_stop_timeout_s` (60) — a local store's servers' time to exit on a stop: `pg_ctl stop -t`, the
     SIGTERM wait, and the wait on what a failed start had spawned. Apart from `store_ready_timeout_s`
     (main's ruling 2026-12-03, row L1): waiting for a busy set and waiting out Postgres's shutdown
@@ -563,3 +563,5 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-12-03 — Store liveness row L1 (main's ruling): `store_stop_timeout_s` (60) bounds a local store's stop (`pg_ctl stop -t`, the SIGTERM wait, a failed start's cleanup), apart from `store_ready_timeout_s`, which now bounds only waits to serve.
 - 2026-12-03 — Store liveness, the lean cut (user ruling): the four store settings and `store_stop_timeout_s` kept;
   no setting of row G2 (`ci_store_record_wait_s`, never merged); `store_s3_attempts` states the wheel rule.
+- 2026-12-03 — Store liveness, two signals (main's size ruling): `store_ready_timeout_s` ends in a refusal naming
+  the servers not serving; a set no longer restarts at its deadline.

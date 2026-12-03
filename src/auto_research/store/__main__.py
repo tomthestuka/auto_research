@@ -77,7 +77,8 @@ def _status(store) -> list[str]:
         else:
             started = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(record.get("started_at", 0)))
             lines.append(f"  servers: running on {record.get('host')} since {started}, pids {record.get('pids')}")
-            lines += [f"  {server}: {outcome}" for server, outcome in launch.liveness(store).items()]
+            lines += [f"  {server}: {'serving' if ok else 'not serving'}"
+                      for server, ok in launch.serving(store).items()]
     keys = _live_keys(store)
     if isinstance(keys, str):
         lines.append(f"  live keys: {keys}")

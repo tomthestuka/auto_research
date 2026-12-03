@@ -123,6 +123,10 @@ def test_start_serves_and_a_second_start_is_the_same_servers(make_store):
     pg_version = store.state_dir / "postgres" / "PG_VERSION"
     stamp = pg_version.stat().st_mtime_ns
 
+    import urllib.request
+
+    with urllib.request.urlopen(store.iam_endpoint + launch.HEALTH_PATH, timeout=5) as response:
+        assert response.status == 200, "a new IAM service is started with --health (ruling Q3 a)"
     assert launch.start(store) == record, "a second start started other servers"
     assert launch.stop(store) is True
     assert launch.status(store) is None and len(launch.down(store)) == 3
@@ -187,38 +191,19 @@ def _alive(pid: int) -> bool:
     return Path(f"/proc/{pid}/stat").read_text().split(") ", 1)[1][0] != "Z"
 
 
-def test_liveness_is_each_servers_own_answer(make_store):
-    """Each server is asked directly (its health endpoint, PQping): not running before a start, serving
-    after it; ``down`` names the servers not serving with their outcome."""
-    store = make_store()
-    set_settings(store_connect_timeout_s=1)
-    assert launch.liveness(store) == {"iam": launch.NOT_RUNNING, "gateway": launch.NOT_RUNNING,
-                                      "postgres": launch.NOT_RUNNING}
-    assert [d.split(" (")[0] for d in launch.down(store)] == ["IAM service", "S3 gateway", "Postgres"]
-    launch.start(store)
-    assert launch.liveness(store) == {"iam": launch.SERVING, "gateway": launch.SERVING, "postgres": launch.SERVING}
-    assert launch.down(store) == []
-
-
-def test_a_new_iam_service_answers_200_on_its_health_path(make_store):
-    """Ruling Q3 (a): new starts pass ``--health /health`` to the IAM service too."""
-    import urllib.request
-
-    store = make_store()
-    launch.start(store)
-    with urllib.request.urlopen(store.iam_endpoint + launch.HEALTH_PATH, timeout=5) as response:
-        assert response.status == 200
-
-
-def test_a_set_with_a_server_down_is_started_afresh(make_store):
-    """A server not running (nothing on its port) at the deadline: the set lost it, so a launch stops the
-    set and starts it afresh."""
+def test_a_held_set_not_serving_is_refused_naming_its_servers_and_left_untouched(make_store):
+    """``server.lock`` held and a server not serving at ``store_ready_timeout_s`` (the gateway killed):
+    the launch refuses, naming it, stops nothing and restarts nothing; ``stop`` clears the set."""
     store = make_store()
     record = launch.start(store)
-    set_settings(store_ready_timeout_s=2, store_connect_timeout_s=1)
+    set_settings(store_ready_timeout_s=1, store_connect_timeout_s=0.5)
     os.kill(record["pids"]["gateway"], signal.SIGTERM)
-    _wait_for(lambda: launch.liveness(store)["gateway"] == launch.NOT_RUNNING)
-    assert any(d.startswith("S3 gateway") and d.endswith(launch.NOT_RUNNING) for d in launch.down(store))
+    _wait_for(lambda: not _alive(record["pids"]["gateway"]))
+    with pytest.raises(RuntimeError, match="its servers run but do not serve: S3 gateway"):
+        launch.start(store)
+    assert _alive(record["pids"]["iam"]) and _alive(record["pids"]["postgres"]), "a launch stopped the set"
+    assert launch.status(store) == record
+    assert launch.stop(store) is True
     fresh = launch.start(store)
     assert launch.down(store) == [] and fresh["pids"]["gateway"] != record["pids"]["gateway"]
 
@@ -265,81 +250,18 @@ def test_a_socket_dir_in_the_temp_root_is_refused(make_store):
         shutil.rmtree(sockets, ignore_errors=True)
 
 
-def test_a_set_left_without_its_record_is_found_and_stopped(make_store):
-    """A start killed between spawning its servers and writing their record leaves processes holding
-    the lock: the next start finds them by the lock they hold and starts afresh; stop ends them."""
+def test_a_held_set_without_a_complete_record_is_shared_while_it_serves(make_store):
+    """A start that died after spawning its servers leaves a record without pids (or, removed by hand,
+    none): the lock is held and every server serves, so the next start shares the set; ``stop`` finds
+    its processes by the lock they hold and ends them."""
     store = make_store()
     first = launch.start(store)
+    (store.state_dir / "servers.json").write_text(json.dumps({**first, "pids": {}}))
+    assert launch.start(store) == {**first, "pids": {}}
     (store.state_dir / "servers.json").unlink()
+    assert launch.start(store) == {}
     assert set(first["pids"].values()) <= set(launch.holders(store))
-    fresh = launch.start(store)
-    assert not set(first["pids"].values()) & set(launch.holders(store))
-    assert launch.down(store) == [] and fresh["pids"] != first["pids"]
-    (store.state_dir / "servers.json").unlink()
     assert launch.stop(store) is True and launch.holders(store) == [] and launch.status(store) is None
-
-
-def test_a_busy_set_is_waited_for_and_never_restarted(make_store):
-    """A gateway alive but not serving (SIGSTOPped: the kernel still accepts its connections) is
-    waited for ``store_ready_timeout_s``, then the launch refuses, naming it, and stops nothing."""
-    store = make_store()
-    record = launch.start(store)
-    set_settings(store_ready_timeout_s=1, store_connect_timeout_s=0.5)
-    os.kill(record["pids"]["gateway"], signal.SIGSTOP)
-    try:
-        assert launch.liveness(store)["gateway"] == launch.NOT_SERVING
-        with pytest.raises(RuntimeError, match=f"its servers run but do not serve: S3 gateway .*{launch.NOT_SERVING}"):
-            launch.start(store)
-        assert all(_alive(pid) for pid in record["pids"].values()), "a busy server was stopped"
-        assert launch.status(store) == record
-    finally:
-        os.kill(record["pids"]["gateway"], signal.SIGCONT)
-    assert launch.start(store) == record
-
-
-def test_a_postgres_shutting_down_is_alive_not_serving_and_never_stopped_by_a_launch(make_store):
-    """Postgres in smart shutdown, held by an open session, rejects new connections (PQping REJECT):
-    the launch refuses naming it and stops nothing; once the session closes and Postgres exits, it is
-    not running and the next launch starts the set afresh."""
-    import subprocess
-
-    import psycopg
-
-    store = make_store()
-    record = launch.start(store)
-    set_settings(store_ready_timeout_s=1, store_connect_timeout_s=1)
-    session = psycopg.connect(store.admin_dsn())
-    try:
-        subprocess.run([launch._binary("pg_ctl"), "-D", str(store.state_dir / "postgres"), "-m", "smart",
-                        "-W", "stop"], check=True, capture_output=True)
-        _wait_for(lambda: launch.liveness(store)["postgres"] == launch.NOT_SERVING)
-        with pytest.raises(RuntimeError, match=f"its servers run but do not serve: Postgres .*{launch.NOT_SERVING}"):
-            launch.start(store)
-        assert _alive(record["pids"]["iam"]) and _alive(record["pids"]["gateway"]), "a launch stopped the set"
-        assert launch.status(store) == record
-    finally:
-        session.close()
-    _wait_for(lambda: launch.liveness(store)["postgres"] == launch.NOT_RUNNING, 30)
-    set_settings(store_ready_timeout_s=10)
-    fresh = launch.start(store)
-    assert fresh["started_at"] != record["started_at"] and launch.down(store) == []
-
-
-def test_a_set_whose_process_table_scan_misses_a_server_is_still_shared(make_store, monkeypatch):
-    """The defect, deterministically: a ``/proc`` scan that misses a server (a file descriptor closed
-    mid-scan, the kernel's race) never decides liveness, so a launch shares the healthy set and stops
-    nothing."""
-    store = make_store()
-    record = launch.start(store)
-    real = launch.holders
-
-    def no_stop(s):
-        pytest.fail("a launch stopped a healthy set")
-
-    with monkeypatch.context() as scan:  # undone before the fixture's teardown stops the servers
-        scan.setattr(launch, "holders", lambda s: [p for p in real(s) if p != record["pids"]["gateway"]])
-        scan.setattr(launch, "_stop_holders", no_stop)
-        assert launch.start(store) == record
 
 
 def test_the_record_is_written_before_any_server_starts(make_store, monkeypatch):
@@ -362,38 +284,12 @@ def test_the_record_is_written_before_any_server_starts(make_store, monkeypatch)
     assert set(record["pids"]) == {"iam", "gateway", "postgres"} and all(record["pids"].values())
 
 
-def test_a_held_set_whose_record_has_no_pids_is_started_afresh(make_store):
-    """A start that died after writing its record and before completing it: its servers are stopped
-    and the set started afresh."""
-    store = make_store()
-    record = launch.start(store)
-    (store.state_dir / "servers.json").write_text(json.dumps({**record, "pids": {}}))
-    fresh = launch.start(store)
-    assert fresh["pids"] and fresh["pids"] != record["pids"] and launch.down(store) == []
-    assert not any(_alive(pid) for pid in record["pids"].values())
-
-
-def test_a_stop_ends_postgres_whatever_the_process_scan_finds(make_store, monkeypatch):
-    """D3: ``pg_ctl stop`` runs whenever ``postmaster.pid`` exists (pg_ctl checks its own pid file), so a
-    scan that missed the postmaster stops it all the same."""
-    store = make_store()
-    launch.start(store)
-    set_settings(store_ready_timeout_s=3, store_connect_timeout_s=1)
-    postmaster = int((store.state_dir / "postgres" / "postmaster.pid").read_text().split()[0])
-    real = launch.holders
-    with monkeypatch.context() as scan:  # undone before the fixture's teardown stops the servers
-        scan.setattr(launch, "holders", lambda s: [p for p in real(s) if p != postmaster])
-        assert launch.stop(store) is True
-    assert launch.liveness(store)["postgres"] == launch.NOT_RUNNING and not _alive(postmaster)
-
-
 def test_a_stale_pid_file_naming_a_live_process_is_never_signalled_and_set_aside_at_start(make_store):
     """Main's ruling on review finding 1 (2026-12-03): after an unclean shutdown ``postmaster.pid`` can
     name a live process of this user's that is not Postgres (pg_ctl signals whatever pid the file names).
-    A Postgres not running by its own answer (its socket refuses or is absent) is never signalled, by a
-    stop or by a start; the next start renames the file aside (never deleted, its pid logged) and
-    Postgres starts. The postmaster is SIGKILLed (its pid file stays) and the file then names a sleep this
-    test owns."""
+    A stop signals it only when that pid holds ``server.lock``; a start with the lock free renames the
+    file aside (never deleted, its pid logged) and Postgres starts. The postmaster is SIGKILLed (its pid
+    file stays) and the file then names a sleep this test owns."""
     import subprocess
 
     store = make_store()
@@ -401,7 +297,7 @@ def test_a_stale_pid_file_naming_a_live_process_is_never_signalled_and_set_aside
     data = store.state_dir / "postgres"
     postmaster = record["pids"]["postgres"]
     os.kill(postmaster, signal.SIGKILL)
-    _wait_for(lambda: launch.liveness(store)["postgres"] == launch.NOT_RUNNING, 30)
+    _wait_for(lambda: not _alive(postmaster), 30)
     bystander = subprocess.Popen(["sleep", "300"])
     try:
         lines = (data / "postmaster.pid").read_text().split("\n")
@@ -421,14 +317,14 @@ def test_a_stale_pid_file_naming_a_live_process_is_never_signalled_and_set_aside
         bystander.wait()
 
 
-def test_the_status_command_names_each_servers_liveness(make_store):
+def test_the_status_command_says_whether_each_server_serves(make_store):
     from auto_research.store.__main__ import _status
 
     store = make_store()
     launch.start(store)
     lines = _status(store)
     for server in ("iam", "gateway", "postgres"):
-        assert f"  {server}: {launch.SERVING}" in lines, lines
+        assert f"  {server}: serving" in lines, lines
 
 
 #: File descriptors a launcher holds open before it starts: a server inherits ``server.lock`` at the
@@ -464,9 +360,7 @@ def test_concurrent_launches_share_one_set_and_stop_nothing(make_store):
     threads open and close catalog connections and health requests (the gateway's sockets churn
     below the lock, where a ``/proc`` scan read them first and dropped the whole process, probe P1;
     the 758b550 scan failed it in 7 of 8 runs, 2026-12-03). Every launch returns the
-    running set's record, no connection saw a shutdown, and every server serves after. Unmarked: a
-    regression guard beside the deterministic form
-    (``test_a_set_whose_process_table_scan_misses_a_server_is_still_shared``)."""
+    running set's record, no connection saw a shutdown, and every server serves after."""
     import multiprocessing
     import urllib.request
 

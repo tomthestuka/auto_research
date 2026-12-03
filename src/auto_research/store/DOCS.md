@@ -24,36 +24,34 @@ orchestration.yaml stores: ──► config.stores()  (bound once per process, l
 ```
 - **One server set per state_dir.** Every server process inherits an exclusive `flock` on
   `state_dir/server.lock` and holds it for its life, so a free lock means no server of the store runs
-  anywhere: NFS carries the lock to the server unless mounted `nolock` or `local_lock=flock|all`, which
-  `start` refuses for state_dir (cross-host behaviour on `/xray02` not yet probed). A process to stop
-  is known by holding that file open (`holders`, from `/proc/*/fd`, each descriptor read on its own so
-  one closed mid-scan never drops its process; ruling Q1 a), never by a recorded pid, so a recycled pid
-  is never signalled; the scan only names what a stop signals, never whether a server is alive.
-  Stopping waits for the lock itself to come free, not only for the holders to leave `/proc/*/fd`: an
-  exiting process drops its fd table before the kernel releases its lock. Postgres is stopped by
-  `pg_ctl stop` whenever `postmaster.pid` exists and Postgres is alive by its own answer (`liveness`:
-  PQping OK or REJECT, or NO_RESPONSE while its socket accepts; a refusal that `pg_ctl status` reads as
-  no server running, exit 3, is stopped; D3). pg_ctl signals whatever pid the file names, so the pid
-  file of a Postgres not running is stale and never signalled, by a stop, a launch or a failed start's
-  cleanup; a fresh start renames it aside to `postmaster.pid.stale-<UTC stamp>` (never deleted) with a
-  line in `logs/postgres.log` naming its pid, since Postgres refuses to start over a pid file whose pid
-  is alive (an unclean host shutdown leaves one, its pid reused by any process; main's ruling
-  2026-12-03, review finding 1). `state_dir/servers.json`
-  (written atomically) records host, settings (folders, ports, database, admin user, admin key id) and
-  start time **before the first server is spawned**, with `pids: {}`, and is completed with the pids
-  (`iam`, `gateway`, `postgres`) once the set is confirmed its own (D2), inside the start's cleanup scope,
-  so a failed completion is a failed start; a failed start removes it, unless a server outlived the
-  cleanup and still holds `server.lock`: then the record (no pids) stays, so `status` and `stop` see the
-  set and the next start stops it (main's ruling Q-L1-2). Only a missing file reads as no
-  record; one that cannot be read or parsed raises ("no record" stops a held set).
-- **Liveness is each server's own answer** (`liveness`, store-liveness plan §3.1): the gateway serves on
-  a 200 from `GET /health`; the IAM service on any HTTP answer from its port (ruling Q3 a: one started
-  without `--health` answers 404; new starts pass `--health /health`, so it answers 200); Postgres on
-  PQping OK over its Unix socket (no password). A connection the kernel accepts and the server never
-  answers (stopped, busy, shutting down: PQping REJECT, or NO_RESPONSE with the socket accepting) is
-  **alive, not serving**; a refused connection (or an absent Postgres socket) is **not running** (main's
-  ruling 2026-12-03). Each probe is bounded by `store_connect_timeout_s` (libpq: whole seconds, at
-  least 1).
+  anywhere: whether a set runs is the kernel's answer, never a process scan or a socket probe. NFS
+  carries the lock to the server unless mounted `nolock` or `local_lock=flock|all`, which `start`
+  refuses for state_dir (cross-host behaviour on `/xray02` not yet probed). A process to stop is known
+  by holding that file open (`holders`, from `/proc/*/fd`, each descriptor read on its own so one
+  closed mid-scan never drops its process; ruling Q1 a), never by a recorded pid, so a recycled pid is
+  never signalled; the scan only names what a stop signals. Stopping waits for the lock itself to come
+  free, not only for the holders to leave `/proc/*/fd`: an exiting process drops its fd table before
+  the kernel releases its lock. Postgres is stopped by `pg_ctl stop` only when the pid `postmaster.pid`
+  names holds `server.lock` (main's ruling 2026-12-03): pg_ctl signals whatever pid the file names, and
+  a file a dead Postgres left (an unclean host shutdown, a killed postmaster) names a pid that does
+  not, possibly reused by any process of this user's, so it is never signalled (review finding 1). A
+  fresh start (the lock free, so no Postgres of ours runs) renames a leftover `postmaster.pid` aside
+  to `postmaster.pid.stale-<UTC stamp>` (never deleted), unconditionally, with a line in
+  `logs/postgres.log` naming its pid, since Postgres refuses to start over a pid file whose pid is
+  alive. `state_dir/servers.json` (written atomically) records host, settings (folders, ports,
+  database, admin user, admin key id) and start time **before the first server is spawned**, with
+  `pids: {}`, and is completed with the pids (`iam`, `gateway`, `postgres`) once the set is confirmed
+  its own (D2), inside the start's cleanup scope, so a failed completion is a failed start; a failed
+  start removes it, unless a server outlived the cleanup and still holds `server.lock`: then the
+  record (no pids) stays, so `status`, `stop` and the next start's host and settings checks see the
+  set (main's ruling Q-L1-2). Only a missing file reads as no record; one that cannot be read or
+  parsed raises.
+- **Serving is each server's own answer** (`serving`, two states): the gateway serves on a 200 from
+  `GET /health`; the IAM service on any HTTP answer from its port (ruling Q3 a: one started without
+  `--health` answers 404; new starts pass `--health /health`, so it answers 200); Postgres on PQping OK
+  over its Unix socket (no password). Anything else (refused, no answer, a timeout, another status,
+  PQping REJECT or NO_RESPONSE) is not serving. Each probe is bounded by `store_connect_timeout_s`
+  (libpq: whole seconds, at least 1).
 - **A started set is confirmed to be its own** (`_confirm_own`, S7 follow-up, main's ruling D): a port
   free when checked can be bound by another process first (seen under concurrent starts), whose server
   then answers the health check. Before the record is written, every started versitygw process must be
@@ -61,16 +59,15 @@ orchestration.yaml stores: ──► config.stores()  (bound once per process, l
   stopped and `start` raises, naming the ports.
   Residual: two configured stores sharing one admin key are told apart only by the losing server's
   exit (it exits within 0.1 s on a taken port; the check runs after Postgres starts).
-- **`start` is idempotent and never stops a healthy or busy set** (§3.2, all under `launch.lock`, which
-  serialises start, stop and status). `server.lock` free: start a new set. Held, and the record names
-  another host: refused. Other settings (a rotated admin key included): refused until `stop`. Held with
-  no record or a record without pids (a start that died): stop the set and start afresh. Held with a
-  complete record: ask `liveness` until every server serves, for `store_ready_timeout_s` (plus the
-  round of probes in flight at the deadline, at most 3 × `store_connect_timeout_s`); all
-  serving → share the set; at the deadline any server not running → the set lost it: stop and start
-  afresh; else (alive, not serving) refused, the set left untouched ("its servers run but do not
-  serve: …"). No process-table scan decides any of it (D1). Ports something else already answers on:
-  refused. The share deadline, each started server's wait and `pg_ctl start -t` read
+- **`start` is idempotent and never stops a set** (all under `launch.lock`, which serialises start,
+  stop and status). `server.lock` free: start a new set. Held, and the record names another host:
+  refused. Other settings (a rotated admin key included): refused until `stop`. Otherwise ask
+  `serving` until every server serves, for `store_ready_timeout_s` (plus the round of probes in flight
+  at the deadline, at most 3 × `store_connect_timeout_s`): all serving → share the set, also one whose
+  record has no pids or is missing (a start that died: shared as it is, its record returned, `{}` for
+  none; main's ruling 2026-12-03); else refused naming the servers not serving, the set left untouched
+  ("its servers run but do not serve: …"), which `stop` clears. Ports something else already answers
+  on: refused. The share deadline, each started server's wait and `pg_ctl start -t` read
   `store_ready_timeout_s`; `pg_ctl stop -t`, the SIGTERM wait and a failed start's cleanup wait read
   `store_stop_timeout_s` (a shutdown checkpoint, measured up to 10.7 s here); both at each use.
 - **The servers outlive the starting process** (their own session): concurrent runs share them, and
@@ -197,14 +194,14 @@ orchestration.yaml stores: ──► config.stores()  (bound once per process, l
   lock can be taken, since an exiting process leaves its fd table before the kernel frees its flock;
   when Postgres misses its stop bound, the gateway and IAM still receive SIGTERM and the Postgres
   failure is raised after). `launch.status(store)` → the record while a server holds the state_dir,
-  else None. `launch.liveness(store)` → `{"iam", "gateway", "postgres"}` → `SERVING` ("serving"),
-  `NOT_SERVING` ("alive, not serving") or `NOT_RUNNING` ("not running"); a conninfo libpq cannot use
-  (PQping NO_ATTEMPT) raises `ValueError`. `launch.down(store)` → the servers not serving, in the order
-  IAM, gateway, Postgres, each `"<IAM service|S3 gateway|Postgres> (<where>): <outcome>"`.
+  else None. `launch.serving(store)` → `{"iam", "gateway", "postgres"}` → bool; a conninfo libpq cannot
+  use (PQping NO_ATTEMPT) raises `ValueError`. `launch.down(store, answer=None)` → the servers not
+  serving (in `answer`, else asked now), in the order IAM, gateway, Postgres, each
+  `"<IAM service|S3 gateway|Postgres> (<where>)"`.
   `launch.holders(store)` → pids of this user's processes holding `server.lock` (for stopping only).
   `health.check_store_servers` and `ready_problems` read `down` (`not answering: …`,
   `store_servers: not answering: …`). `python -m auto_research.store status` prints one line per
-  server, `  <iam|gateway|postgres>: <outcome>`, for a running set.
+  server, `  <iam|gateway|postgres>: serving|not serving`, for a running set.
 - `health.check_store_config`, `check_store_servers`, `check_store_admin`, `check_store_buckets`, async
   `check_store_catalog`: preflight items registered as `store_config` … `store_catalog`, each raising one
   `RuntimeError` naming every store's problem and what to do.
@@ -1002,14 +999,13 @@ python -m auto_research.store retire --store S --recipe HASH --reason TEXT   (as
   refuses one in a child's environment, both
   author harnesses blank them in the env their SDK overlays, the LaTeX compile runs without them (S5,
   2026-11-10). Two stores may share no name, folder or port.
-- `launch.HEALTH_PATH = "/health"` — the gateway's and the IAM service's health path; `launch.SERVING`,
-  `NOT_SERVING`, `NOT_RUNNING` — `liveness`'s outcomes. The start-up budget is the setting
+- `launch.HEALTH_PATH = "/health"` — the gateway's and the IAM service's health path. The start-up budget is the setting
   `store_ready_timeout_s`, the stop budget `store_stop_timeout_s` (`env.runtime_timeouts()`, read at
   each use).
 - `launch.template_root() -> Path` — the folder of the catalog cluster templates (`$XDG_CACHE_HOME`, else
   `~/.cache`, `/auto_research/pg-template`), one `<key>/` cluster per Postgres version and admin user; made
   mode 0700, refused when not the user's alone. Safe to delete while no store is starting.
-- `launch.start`, `stop`, `status`, `liveness`, `down`, `holders` — above.
+- `launch.start`, `stop`, `status`, `serving`, `down`, `holders` — above.
 - `health.config_defects() -> list[str]` — what `store_config` refuses that no host fixes by
   providing the store: no default store, a folder a jail may bind, a toolkit manifest naming an
   undeclared store (a block that does not parse raises `ValueError`); unset admin variables are left
@@ -1146,3 +1142,9 @@ current behaviour; this list keeps each one-line.
   answer; botocore's private retry tables no longer read); a catalog statement did not answer when psycopg marks
   its connection `broken`; no exception text in the outage and refusal messages; `StoreRecords._close_connect`
   and its memo removed (`_catalog` connects); row G2 (an unanswered close as infrastructure) not built.
+- 2026-12-03 — Store liveness, two signals (main's size ruling: "L1 has grown into a hand-built process supervisor"):
+  alive is `server.lock` (the kernel), serving each server's own answer (`serving` → bool, `down` names the rest);
+  a held set is shared once every server serves, else refused naming them, never restarted (the "start that died"
+  and "server not running" restarts cut); `NOT_SERVING`, `NOT_RUNNING`, `liveness`, `_described`, `_probes`,
+  Postgres's socket fallback, the stale-pid probe (a fresh start sets the file aside unconditionally) and
+  `pg_ctl status`'s exit-3 branch deleted; `pg_ctl stop` only when `postmaster.pid`'s pid holds `server.lock`.

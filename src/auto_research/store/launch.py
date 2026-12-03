@@ -13,10 +13,10 @@ state_dir/                      socket_dir/ (short, local, no jail mounts it)
 ```
 All three listen on 127.0.0.1 only. The servers outlive the process that started them (their own
 session), so concurrent runs share them: ``start`` is idempotent, ``stop`` is explicit. Whether a
-server is alive is asked of the server itself (:func:`liveness`: the health endpoints, Postgres's
-PQping), never read from a process table; the processes holding ``server.lock`` (:func:`holders`)
-are only what a stop signals. A second start against a state_dir whose servers run with other
-settings, or on another host, is refused. A remote store has nothing to start.
+set runs is the kernel's answer (``server.lock`` held or free); whether each server serves is its own
+(:func:`serving`: the health endpoints, Postgres's PQping); the processes holding ``server.lock``
+(:func:`holders`) are only what a stop signals. A second start against a state_dir whose servers run
+with other settings, or on another host, is refused. A remote store has nothing to start.
 """
 
 from __future__ import annotations
@@ -45,11 +45,6 @@ from auto_research.store.config import LocalStore, RemoteStore
 
 #: The gateway's and the IAM service's health path (GET returns 200 when it serves).
 HEALTH_PATH = "/health"
-#: What :func:`liveness` says of a server: it answers; it accepts connections and does not answer
-#: (stopped, busy, starting, shutting down); nothing listens where it should.
-SERVING = "serving"
-NOT_SERVING = "alive, not serving"
-NOT_RUNNING = "not running"
 #: How every catalog cluster is made (part of the template's key, :func:`_template`).
 _INITDB_OPTIONS = ("--auth=scram-sha-256", "-E", "UTF8", "--no-locale", "--no-instructions")
 
@@ -115,9 +110,9 @@ def _try_server_lock(store: LocalStore):
 
 def holders(store: LocalStore) -> list[int]:
     """The pids of this user's processes on this host holding the store's ``server.lock`` open: its
-    server processes (each inherited the lock), whatever the record says. What a stop signals, never
-    whether a server is alive (:func:`liveness`); each file descriptor is read on its own, so one closed
-    mid-scan drops that descriptor, never its process."""
+    server processes (each inherited the lock), whatever the record says. Only what a stop signals;
+    each file descriptor is read on its own, so one closed mid-scan drops that descriptor, never its
+    process."""
     target = str((store.state_dir / _LOCK).resolve())
     found = []
     for entry in Path("/proc").iterdir():
@@ -152,7 +147,7 @@ def _postgres_pid(store: LocalStore) -> int | None:
 
 def _port_open(port: int) -> bool:
     """Whether something accepts connections on 127.0.0.1:``port``: the busy-ports refusal of a fresh
-    start, never a liveness test."""
+    start."""
     try:
         with socket.create_connection(("127.0.0.1", port), timeout=1):
             return True
@@ -164,78 +159,49 @@ def _connect_s() -> float:
     return runtime_timeouts().store_connect_s
 
 
-def _http_probe(port: int, timeout: float, *, any_status: bool) -> str:
-    """``GET 127.0.0.1:<port>/health``, no proxy: serving on a 200, or on any HTTP status when
-    ``any_status``; a refused connection is not running; anything else (accepted, then a timeout, a
-    reset, a non-HTTP answer, another status) is alive, not serving."""
-    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+def _http_serves(port: int, *, any_status: bool) -> bool:
+    """``GET 127.0.0.1:<port>/health``, no proxy, within ``store_connect_timeout_s``: a 200, or any HTTP
+    status when ``any_status``."""
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=_connect_s())
     try:
         connection.request("GET", HEALTH_PATH)
         status = connection.getresponse().status
-    except ConnectionRefusedError:
-        return NOT_RUNNING
     except (OSError, http.client.HTTPException):
-        return NOT_SERVING
+        return False
     finally:
         connection.close()
-    return SERVING if any_status or status == 200 else NOT_SERVING
+    return any_status or status == 200
 
 
-def _postgres_probe(store: LocalStore, timeout: float) -> str:
-    """PQping over the catalog's Unix socket, as the runtime connects (no password: PQping needs none).
-    OK serving; REJECT (startup, shutdown, recovery) alive, not serving; NO_RESPONSE is not running only
-    when the socket refuses a connection or is absent, else (accepted, no answer) alive, not serving;
+def _postgres_serves(store: LocalStore) -> bool:
+    """PQping OK over the catalog's Unix socket, as the runtime connects (PQping needs no password);
     NO_ATTEMPT (a conninfo libpq cannot use) is our bug, raised."""
     from psycopg import pq
     from psycopg.conninfo import make_conninfo
 
     conninfo = make_conninfo(host=str(store.socket_dir), port=store.ports.catalog, dbname=store.catalog.database,
-                             user=store.catalog.admin_user, connect_timeout=max(1, math.ceil(timeout)))
+                             user=store.catalog.admin_user, connect_timeout=max(1, math.ceil(_connect_s())))
     answer = pq.PGconn.ping(conninfo.encode())
-    if answer == pq.Ping.OK:
-        return SERVING
-    if answer == pq.Ping.REJECT:
-        return NOT_SERVING
     if answer == pq.Ping.NO_ATTEMPT:
         raise ValueError(f"store {store.name}: libpq cannot use the catalog conninfo ({conninfo})")
-    with socket.socket(socket.AF_UNIX) as probe:
-        probe.settimeout(timeout)
-        try:
-            probe.connect(str(store.catalog_socket))
-        except (ConnectionRefusedError, FileNotFoundError):
-            return NOT_RUNNING
-        except OSError:  # a full backlog or a timeout: something holds the socket
-            return NOT_SERVING
-    return NOT_SERVING
+    return answer == pq.Ping.OK
 
 
-def _probes(store: LocalStore) -> dict:
-    """Each server's own question, keyed as the record's pids: ``probe(timeout) -> outcome``."""
-    return {"iam": lambda t: _http_probe(store.ports.iam, t, any_status=True),
-            "gateway": lambda t: _http_probe(store.ports.s3, t, any_status=False),
-            "postgres": lambda t: _postgres_probe(store, t)}
+def serving(store: LocalStore) -> dict[str, bool]:
+    """Whether each server serves now, by its own answer within ``store_connect_timeout_s``: ``iam``
+    on any HTTP answer from its port (one started without ``--health`` answers 404), ``gateway`` on a
+    200 from its health path, ``postgres`` on PQping OK."""
+    return {"iam": _http_serves(store.ports.iam, any_status=True),
+            "gateway": _http_serves(store.ports.s3, any_status=False), "postgres": _postgres_serves(store)}
 
 
-def liveness(store: LocalStore) -> dict[str, str]:
-    """Each server's answer now, asked of the server itself: ``iam``, ``gateway``, ``postgres`` →
-    :data:`SERVING`, :data:`NOT_SERVING` or :data:`NOT_RUNNING`. The IAM service serves when its port
-    answers HTTP at all (one started without ``--health`` answers 404); the gateway with a 200 on its
-    health path; Postgres when PQping says OK. Each probe is bounded by ``store_connect_timeout_s``."""
-    timeout = _connect_s()
-    return {name: probe(timeout) for name, probe in _probes(store).items()}
-
-
-def _described(store: LocalStore, answer: dict[str, str]) -> list[str]:
+def down(store: LocalStore, answer: dict[str, bool] | None = None) -> list[str]:
+    """The servers not serving (``answer``, else :func:`serving` now), in the order IAM service, S3
+    gateway, Postgres, each ``"<server> (<where>)"``."""
     where = {"iam": f"IAM service ({store.iam_endpoint}{HEALTH_PATH})",
              "gateway": f"S3 gateway ({store.s3_endpoint}{HEALTH_PATH})",
              "postgres": f"Postgres ({store.catalog_socket})"}
-    return [f"{where[name]}: {outcome}" for name, outcome in answer.items() if outcome != SERVING]
-
-
-def down(store: LocalStore) -> list[str]:
-    """The servers not serving now (:func:`liveness`), in the order IAM service, S3 gateway, Postgres,
-    each ``"<server> (<where>): <outcome>"``."""
-    return _described(store, liveness(store))
+    return [where[name] for name, ok in (answer or serving(store)).items() if not ok]
 
 
 def _tail(path: Path, lines: int = 15) -> str:
@@ -426,7 +392,13 @@ def _start_postgres(store: LocalStore, lock) -> None:
     env = _env(store, root_key=False)
     if not (data / "PG_VERSION").exists():
         _new_cluster(store, data, env)
-    _set_aside_stale_pid_file(store, data, log)
+    pid_file = data / "postmaster.pid"
+    if pid_file.exists():  # left by a Postgres that died: the free server.lock proves none of ours runs
+        aside = pid_file.with_name(f"postmaster.pid.stale-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}")
+        os.rename(pid_file, aside)
+        with open(log, "a") as out:
+            out.write(f"auto_research launch: {pid_file} named pid {_postgres_pid_of(aside)} while server.lock "
+                      f"was free; renamed to {aside.name}\n")
     options = f"-p {store.ports.catalog} -h 127.0.0.1 -k {shlex.quote(str(store.socket_dir))}"
     with open(log, "ab") as out:
         done = subprocess.run([_binary("pg_ctl"), "-D", str(data), "-l", str(log), "-w", "-t",
@@ -464,35 +436,16 @@ def _apply_schema(store: LocalStore, install: bool = True) -> None:
         pool.submit(asyncio.run, apply_schema(store.admin_dsn(), install=install)).result()
 
 
-def _set_aside_stale_pid_file(store: LocalStore, data: Path, log: Path) -> None:
-    """A ``postmaster.pid`` left by a Postgres that is not running (:func:`liveness`: its socket refuses
-    or is absent; an unclean host shutdown leaves one) is renamed aside to
-    ``postmaster.pid.stale-<UTC stamp>``, never deleted, with a line in the Postgres log naming its pid:
-    Postgres refuses to start over a pid file whose pid is alive, which after a reboot can be any
-    process of this user's."""
-    pid_file = data / "postmaster.pid"
-    if not pid_file.exists() or _postgres_probe(store, _connect_s()) != NOT_RUNNING:
-        return
-    aside = pid_file.with_name(f"postmaster.pid.stale-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}")
-    os.rename(pid_file, aside)
-    with open(log, "a") as out:
-        out.write(f"auto_research launch: {pid_file} named pid {_postgres_pid_of(aside)} while Postgres was not "
-                  f"running (its socket {store.catalog_socket} refused); renamed to {aside.name}\n")
-
-
 def _stop_postgres(store: LocalStore) -> None:
-    """``pg_ctl stop`` whenever ``postmaster.pid`` exists and Postgres is alive by its own answer
-    (:func:`liveness`: PQping OK or REJECT, or NO_RESPONSE while its socket accepts). The pid file of a
-    Postgres not running is stale, and its pid is never signalled (pg_ctl signals whatever pid the file
-    names). A refused stop that ``pg_ctl status`` reads as no server running (exit 3) is stopped."""
-    data = store.state_dir / "postgres"
-    if not (data / "postmaster.pid").exists() or _postgres_probe(store, _connect_s()) == NOT_RUNNING:
+    """``pg_ctl stop`` when the pid ``postmaster.pid`` names holds ``server.lock`` (:func:`holders`):
+    pg_ctl signals whatever pid the file names, and a file a dead Postgres left names a pid that does
+    not (after a reboot, any process of this user's), never signalled."""
+    pid = _postgres_pid(store)
+    if pid is None or pid not in holders(store):
         return
-    pg_ctl = _binary("pg_ctl")
-    done = subprocess.run([pg_ctl, "-D", str(data), "-m", "fast", "-w", "-t",
-                           _pg_ctl_wait(runtime_timeouts().store_stop_s), "stop"],
-                          capture_output=True, text=True)
-    if done.returncode and subprocess.run([pg_ctl, "-D", str(data), "status"], capture_output=True).returncode != 3:
+    done = subprocess.run([_binary("pg_ctl"), "-D", str(store.state_dir / "postgres"), "-m", "fast", "-w", "-t",
+                           _pg_ctl_wait(runtime_timeouts().store_stop_s), "stop"], capture_output=True, text=True)
+    if done.returncode:
         raise RuntimeError(f"store {store.name}: Postgres did not stop: {done.stderr.strip()[-500:]}")
 
 
@@ -533,12 +486,10 @@ def _stop_holders(store: LocalStore) -> None:
     (store.state_dir / _RECORD).unlink(missing_ok=True)
 
 
-def _running(store: LocalStore) -> dict | None:
-    """The held set's record once every server serves (asked of each, :func:`liveness`, for up to
-    ``store_ready_timeout_s``). Raises for a set of another host or other settings, read from the
-    record, and for one whose servers are alive and do not serve at the deadline (left untouched).
-    Stops the set and returns None when it has no complete record (a start that died before finishing)
-    or a server is not running at the deadline (the set lost it)."""
+def _running(store: LocalStore) -> dict:
+    """The held set's record (``{}`` when it has none) once every server serves (:func:`serving`, asked
+    for up to ``store_ready_timeout_s``). Raises for a set of another host or other settings, read from
+    the record, and naming the servers not serving at the deadline (the set left untouched)."""
     record = _read_record(store)
     if record is not None and record.get("host") != socket.gethostname():
         raise RuntimeError(f"store {store.name}: {store.state_dir} is in use by servers on host "
@@ -548,22 +499,14 @@ def _running(store: LocalStore) -> dict | None:
         raise RuntimeError(f"store {store.name}: {store.state_dir} is in use by servers started with other "
                            f"settings ({record.get('settings')}); stop them (launch.stop) before starting with "
                            "these")
-    if record is None or not record.get("pids"):
-        _stop_holders(store)
-        return None
     deadline = time.monotonic() + runtime_timeouts().store_ready_s
-    while True:
-        answer = liveness(store)
-        if all(outcome == SERVING for outcome in answer.values()):
-            return record
+    while not all((answer := serving(store)).values()):
         if time.monotonic() > deadline:
-            break
+            raise RuntimeError(f"store {store.name}: its servers run but do not serve: "
+                               f"{', '.join(down(store, answer))}; see {store.state_dir / 'logs'}, or stop them "
+                               "(launch.stop) to start afresh")
         time.sleep(0.2)
-    if NOT_RUNNING in answer.values():
-        _stop_holders(store)
-        return None
-    raise RuntimeError(f"store {store.name}: its servers run but do not serve: "
-                       f"{', '.join(_described(store, answer))}; see {store.state_dir / 'logs'}")
+    return record or {}
 
 
 def _confirm_own(store: LocalStore, servers: dict[str, subprocess.Popen]) -> None:
@@ -590,20 +533,14 @@ def _start_local(store: LocalStore) -> dict:
         lock = _try_server_lock(store)
         if lock is None:
             record = _running(store)
-            if record is not None:
-                _apply_schema(store, install=False)  # a running catalog at an older version is upgraded
-                return record
-            lock = _try_server_lock(store)
-            if lock is None:
-                raise RuntimeError(f"store {store.name}: a process still holds {store.state_dir / _LOCK} "
-                                   f"after its servers stopped (pids {holders(store)})")
+            _apply_schema(store, install=False)  # a running catalog at an older version is upgraded
+            return record
         with lock:
             busy = [f"{name} {port}" for name, port in store.ports.model_dump().items() if _port_open(port)]
             if busy:
                 raise RuntimeError(f"store {store.name}: 127.0.0.1 port(s) {', '.join(busy)} already answer; "
                                    "another server holds them, so choose free ports in stores[].ports")
             env = _env(store, root_key=True)
-            probes = _probes(store)
             record = {"host": socket.gethostname(), "settings": _settings(store), "started_at": time.time(),
                       "pids": {}}
             started: list[subprocess.Popen] = []
@@ -616,7 +553,7 @@ def _start_local(store: LocalStore) -> dict:
                              logs / "iam.log", env, lock)
                 started.append(iam)
                 _wait(store, "IAM service",
-                      lambda: store.iam_socket.exists() and probes["iam"](_connect_s()) == SERVING,
+                      lambda: store.iam_socket.exists() and _http_serves(store.ports.iam, any_status=True),
                       iam, logs / "iam.log")
                 gateway = _spawn([_binary("versitygw"), "--port", f"127.0.0.1:{store.ports.s3}", "--quiet",
                                   "--health", HEALTH_PATH, "--access-log", str(store.access_log),
@@ -625,7 +562,7 @@ def _start_local(store: LocalStore) -> dict:
                                   "--versioning-dir", str(store.state_dir / "versions"), str(store.root)],
                                  logs / "gateway.log", env, lock)
                 started.append(gateway)
-                _wait(store, "S3 gateway", lambda: probes["gateway"](_connect_s()) == SERVING, gateway,
+                _wait(store, "S3 gateway", lambda: _http_serves(store.ports.s3, any_status=False), gateway,
                       logs / "gateway.log")
                 _start_postgres(store, lock)
                 _confirm_own(store, {"IAM service": iam, "S3 gateway": gateway})
@@ -644,20 +581,18 @@ def _start_local(store: LocalStore) -> dict:
                 lock.close()  # ours: whether another process still holds it is the question below
                 if _released(store):
                     (store.state_dir / _RECORD).unlink(missing_ok=True)  # a failed start leaves no record
-                # else a server outlived the cleanup: its record (no pids) stays, so status and stop see the
-                # set, and the next start stops it as a start that died (Q-L1-2)
+                # else a server outlived the cleanup: its record (no pids) stays, so status, stop and the
+                # next start's host and settings checks see the set (Q-L1-2)
                 raise
             return record
 
 
 def start(store: LocalStore | RemoteStore) -> dict | None:
-    """Start a local store's servers, or return the running set's record when every server serves
-    (:func:`liveness`; idempotent; a server alive and not serving is waited for
-    ``store_ready_timeout_s``, then refused, never restarted). Decided under ``launch.lock``: a set left
-    by a start that died (no complete record), or with a server not running at the deadline, is stopped
-    and started afresh. Refuses a state_dir whose servers run on another host or with other settings
-    (read from the record), and ports something else answers on. A remote store: nothing to start
-    (None)."""
+    """Start a local store's servers when ``server.lock`` is free, else return the running set's record
+    once every server serves (:func:`serving`, waited for ``store_ready_timeout_s``, then refused naming
+    the servers, never restarted); decided under ``launch.lock``. Refuses a state_dir whose servers run
+    on another host or with other settings (read from the record), and ports something else answers
+    on. A remote store: nothing to start (None)."""
     if isinstance(store, RemoteStore):
         return None
     return _start_local(store)
