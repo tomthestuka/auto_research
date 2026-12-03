@@ -408,8 +408,9 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   `part["note"]`, else `note`).
 - The session dict a context hook reads holds `task_index`, `since`, `prompt_tokens` (the last
   response's `prompt_size()`, never its billed usage; a response recorded before row C2 decodes with no
-  `prompt_tokens`, so a run resumed across C2 reads an old Anthropic tool-search turn at its summed usage,
-  `_chars_per_token` up to halved, until the first fresh response: C2 review F3), `sent_len`
+  `prompt_tokens`, so a run resumed across C2 reads an old Anthropic server-tool turn (tool search, web
+  search) at its summed usage, `_chars_per_token` up to halved, until the first fresh response: C2 review
+  F3), `sent_len`
   (`open_session`; kept keys survive a resume, `sent_len` is reset), `last_call_at`, `key_label`,
   `compactions`, `refills` and `cache_pending`.
 - **Compaction record residuals** (accepted, B5c review 2026-11-20):

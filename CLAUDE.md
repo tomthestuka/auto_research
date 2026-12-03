@@ -248,10 +248,10 @@ with any provider (no routing framework).
   librarian needs documents, the status monitor neither; an author is a harness subprocess, never a `ModelHandle`.
   Since `view_receipt` opens any receipt, any role may be handed any medium (ruling 2026-11-04); the sanitiser (§9.3.9)
   makes that safe.
-- **DeepSeek's only model is `deepseek-flash`** (V4.1-Flash-1017; user, 2026-12-02): it takes images; it takes no
-  inline document (DeepSeek parses a document only as a Files API `file_id`, which this adapter does not use), so
-  documents go as the local parse. `deepseek-v4-pro` is no configured model (launch refuses a member naming it). Qwen
-  Max follows its documented input.
+- **DeepSeek's only configured model is `deepseek-flash`** (V4.1-Flash-1017; user, 2026-12-02): it takes images; it
+  takes no inline document (DeepSeek parses a document only as a Files API `file_id`, which this adapter does not
+  use), so documents go as the local parse. `deepseek-v4-pro` is no configured model (launch refuses a member naming
+  it). Qwen Max follows its documented input.
 - **Authoring and review:** every configured seat has passed its live tests and counts as reliable until the human
   says otherwise (ruling 2026-11-21, superseding "only Claude and GPT"); **author and co-lead are
   different vendors** (the rule reads the author's actual vendor; [P2
@@ -1170,7 +1170,8 @@ User rulings 2026-11-19/20; built step 1 (B5b/B5c, `harness/context.py`; record 
   exhausted"; at a turn boundary, inside the turn that opens), its parent told; no brake on forced compactions.
   **`view_receipt`** of a toolkit result shows its arguments (`$ref`s as written, defaults marked), its result and its
   **full provenance**, newest first, `outputs ← tool ← inputs` (the lineage walk, `view_receipt_provenance_lines`
-  30 newest, then the frontier to continue from, then the origins), so a folded call can always be rediscovered. Tags
+  30 newest, then the frontier to continue from, then the first `view_receipt_provenance_origins` (30) origins and a
+  count), so a folded call a later call used can be rediscovered (one no later call used may be lost, §13). Tags
   `r{seat turn}` (an older ledger's `r{pass}.{round}` read as recorded), `t` call, `L` link, local time, never relative; human words
   sit in Pinned and in the thread (both accepted with the layout, 2026-11-19).
 - **Report copies** replace a draft block and a `read_report` tool: after each accepted report write and `turn_end` the
@@ -1414,10 +1415,11 @@ when closed.
   `advance_chain` raises; a data test skipped in a declared job is answered with text worded for the coder; the
   launch's CI base check runs for every declared toolkit, also one no seat authors into (one environment build,
   cached a day).
-- **Coder seats:** Codex books $0 for a killed turn and records no MCP startup (on hold); the `dashscope`+`openai-codex` pairing
-  is unprobed (`UNVERIFIED_PAIRINGS`; only a pay-as-you-go `sk-ws-` key on `dashscope-intl`, Coding Plan keys speak Chat
-  Completions only; `scripts/check_qwen_entitlement.py`); Claude SDK built-ins escape `--allowedTools` [F12]; `.git`
-  hooks run on the host at `approve_edit` (a human's would run).
+- **Coder seats:** a killed Codex coder turn books the responses that completed and loses the one in flight (a turn
+  whose usage came with no response's end is marked `coder.usage_unbooked`); Codex records no MCP startup (on hold); the
+  `dashscope`+`openai-codex` pairing is unprobed (`UNVERIFIED_PAIRINGS`; only a pay-as-you-go `sk-ws-` key on
+  `dashscope-intl`, Coding Plan keys speak Chat Completions only; `scripts/check_qwen_entitlement.py`); Claude SDK
+  built-ins escape `--allowedTools` [F12]; `.git` hooks run on the host at `approve_edit` (a human's would run).
 - **Door (TS):** an SDK adapter supplies the runtime's call ids (else a minted id, marked on the line); Codex's MCP tool
   timeout is set above the longest door call (`door_timeout_s`); MCP results carry no PDF (a document goes as its local
   parse).
@@ -1513,13 +1515,13 @@ a brief field added later is weighed against this budget first, and no `minItems
 Anthropic's undocumented grammar-size limit, Google's unpublished complexity budget and OpenAI's per-schema limits (two
 orders of magnitude under) are unchecked; SDK runtimes send no strict flag over MCP.
 
-**Compaction record (rows C1, P1, C2, 2026-12-02):** a record from an old-format ledger (Phase 2 "earlier
-summaries") can exceed the cap at a turn boundary and fail that turn; calls folded past the index's 200 name no receipt,
-so one no later call used may be lost (user ruling 2026-12-02); `view_receipt`'s provenance names origins past
-`view_receipt_provenance_origins` (30) only by count; a run resumed across row C2 reads its older Anthropic tool-search
-turns at their summed usage until the first fresh response (the characters-per-token reading up to halved, the record
-measured up to twice its size); an SDK unit's trigger adds no estimate of the latest response itself, which the
-shadow transcript already holds (our loop counts it; within the 13k forced margin).
+**Compaction record (rows C1, P1, C2, 2026-12-02):** a record from an old-format ledger (Phase 2 "earlier summaries")
+can exceed the cap at a turn boundary and fail that turn; calls folded past the index's 200 name no receipt, so one no
+later call used may be lost (user ruling 2026-12-02); `view_receipt`'s provenance names origins past
+`view_receipt_provenance_origins` (30) only by count; a run resumed across row C2 reads its older Anthropic server-tool
+turns (tool search, web search) at their summed usage until the first fresh response (the characters-per-token reading
+up to halved, the record measured up to twice its size); an SDK unit's trigger adds no estimate of the latest response
+itself, which the shadow transcript already holds (our loop counts it; within the 13k forced margin).
 **Providers:** Gemini is out of the live grid since 2026-12-01 (`tests/test_provider_matrix.py` `DROPPED_FROM_LIVE_GRID`;
 the adapter is stale and left as is; bringing it back: `logs/dev/archive/tmp_20261202/tmp_research_gemini.md`). Streaming (row M1): Google's adapter
 does not stream; a Responses attempt that fails mid-stream books nothing (usage comes only on its terminal event);
@@ -1583,7 +1585,8 @@ there can still run past their scripts.
   their replays, coder-wait's 10 mechanism cells, the coordinator's wait and its stop while parked, and the configured
   coordinator's real authoring cycle (passed 12-03, $15.80; its committed tool reads only `_rej` event files, which the
   store's IXPE ObsID does not hold, so it cannot run on the stored data though CI and the co-lead passed it). Earlier:
-  report form, channel, lead, the co-lead's verdict and row VB's cells passed (LVB2, LV6, step 6's close). Ported at
+  report form, channel, lead and row VB's cells passed (LVB2, step 6's close); the co-lead's verdict path ran live (LV6,
+  the 12-03 real cycle), its own cell still needing NICER 4690010101 in the store. Ported at
   6a row LV2 and unrun live: `red_coder_pressure`, `stop_mid_drive`, `pipeline_holder`; needing data absent here:
   `seat_probe` cell 3, `provenance_html`, `ref_chain`, pressure `product-*`, and the reviewer cells needing a PDF
   (`lualatex`) or `/data/fzhou`.

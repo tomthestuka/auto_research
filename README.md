@@ -70,9 +70,9 @@ research question ─► REVIEWER (the root: scope · plan · brief its children
   conversation becomes one bounded record that keeps the first task and your words verbatim, the
   recent thread with the team, each finished coding attempt as one line of facts, the agent's own
   account of where the work stands, and an index of its tool calls, each naming the receipt that
-  opens it. `view_receipt` shows a result's arguments and its provenance: the newest calls of its chain (older ones
-  folded into a line naming where to continue), then the calls it started from (past a limit, a count); both limits
-  are settings in `config/orchestration.yaml`.
+  opens it (the oldest, past a set number, folded into a count). `view_receipt` shows a result's arguments and its
+  provenance: the newest calls of its chain (older ones folded into a line naming where to continue), then the calls
+  it started from (past a limit, a count); both limits are settings in `config/orchestration.yaml`.
 
 ### The coding pipeline
 
