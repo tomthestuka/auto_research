@@ -1300,6 +1300,21 @@ class Spawner:
                 out[name] = items
         return out
 
+    def _open_links(self, names: list[str]) -> dict[str, str]:
+        """The coding groups of ``names`` whose link is open now (row S4: each stops as one node with its
+        holder, its own ``unit.stop`` before the holder's), each with the line its ``open`` names."""
+        out: dict[str, str] = {}
+        for name in names:
+            record = self.run.instances.get(name)
+            if getattr(record, "kind", "unit") != "group":
+                continue
+            pipeline = getattr(self.units.get(record.parent), "__dict__", {}).get("_pipeline")
+            group = (getattr(pipeline, "groups", None) or {}).get(name)
+            if group is not None:
+                tool = getattr(group.spec, "proposed_tool_name", "?")
+                out[name] = f"its coding link on '{tool}' (brief {getattr(group.brief, 'id', '?')}) is open"
+        return out
+
     def _tasks_of(self, names: list[str]) -> dict[str, list[asyncio.Task]]:
         """The tasks running work of each unit of ``names``: its life task (its brief turns), the answer
         turns of jobs asked of it, the turns a message resumed (``RunControl.resumes_of``), and the answer
@@ -1336,7 +1351,8 @@ class Spawner:
            (``Run.subtree``, its coding groups included; one an earlier stop ended keeps that stop) stopped,
            its kept turn dropped, so from here no spawn, brief, grant, ask, resume or delivery is made by or
            to it; the open jobs touching it closed; ``unit.stop {instance, by, child, call, key, open}`` for
-           each unit, leaf to root; the caller's restart window takes one failed child turn (the brief the
+           each unit and each coding group whose link is open (:meth:`_open_links`; its holder's chain closes
+           it, ``units.pipeline.Chain.close``, row S4), leaf to root; the caller's restart window takes one failed child turn (the brief the
            stop answers, else ``stop``; Q4); every task running the subtree's work cancelled
            (:meth:`_tasks_of`), so nothing of it acts after its ``unit.stop``;
         2. in a task of its own the call waits for (:meth:`_finish_stop`, shielded: a cancel of the call
@@ -1402,13 +1418,16 @@ class Spawner:
         tasks = self._tasks_of(units)
         for job in (*answered, *closed):
             job.status = "stopped"
-        for name in units:
+        links = self._open_links(names)
+        for name in names:
+            if name not in units and name not in links:
+                continue  # a coding group whose link closed earlier: nothing of it to stop
             record = self.children.get(name)
             self._record_now(UNIT_STOP, level=2, actor=name,
                              summary=f"{name} stopped by {parent}" + ("" if name == child else f" with {child}"),
                              data={"instance": name, "by": parent, "child": child, "call": segment,
                                    "key": record.key if record is not None else None,
-                                   "open": list(work.get(name, ()))})
+                                   "open": [links[name]] if name in links else list(work.get(name, ()))})
         # One failed turn in the caller's window (Q4): under the brief the stop answers, else ``stop``.
         self.child_turns.setdefault(parent, []).append(ChildTurn(child=child, key=unpaired or STOP_KEY, failed=True))
         for held_tasks in tasks.values():

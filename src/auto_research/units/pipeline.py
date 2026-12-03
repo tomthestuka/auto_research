@@ -82,6 +82,11 @@ LINK_REFUND = "pipeline.link.refund"
 #: reads ``text`` at its next fresh turn (``units.unit.Unit.landing_notices``); a text, minting nothing.
 CHAIN_NOTICE = "pipeline.chain.notice"
 
+#: The ledger line of a holder's pipeline its parent stopped (row S4): ``{holder, by, groups, unopened,
+#: committed}``: the groups closed (each with its ``analyst.tool.authored`` and ``unit.end``), the briefs
+#: filed and never opened, the commits a cut landing had put on the branch.
+CHAIN_STOPPED = "pipeline.chain.stopped"
+
 
 def chain_notice_text(holder: str, chain: Sequence[str], succeeded: Sequence[str]) -> str:
     """The ruled notice (user ruling 5, 2026-11-28), word for word: ``<seat_id>`` the holder's instance,
@@ -688,6 +693,12 @@ class Chain:
         self.result_of: dict[str, Any] = {}
         #: Whether the holder's view moved to the landing of the link closing now (``_reload_holder``).
         self._holder_moved = False
+        #: The links whose close (:meth:`_close_current`) is under way, by group: their group has left
+        #: :attr:`groups` and their session is not closed yet (a stop arriving then closes it again, row S4).
+        self._closing: dict[str, tuple[Group, Any]] = {}
+        #: Each commit a link of this turn landed, its session by SHA: a stop mints any whose ``commit``
+        #: receipt the cancelled call never minted (row S4).
+        self._committed: dict[str, Any] = {}
 
     # ── the pipeline's layout (row K6) ──────────────────────────────────────────────────────────
 
@@ -1240,6 +1251,8 @@ class Chain:
             self.result_of[brief_id] = result
         if result.status == "committed":
             self.outcome.committed += 1
+            self._committed[str(result.commit_sha)] = session
+        self._closing[group.name] = (group, session)
         fact = ""
         if (getattr(session, "start_failed", None) is not None or getattr(result, "cause", None) == START_FAILED
                 or result.reason == START_FAILED):
@@ -1283,6 +1296,7 @@ class Chain:
             # again, leaf to root (D8), and the next link's `_open` cannot overwrite it.
             control = self.lead.run_control
             self._release(group, session)
+            self._closing.pop(group.name, None)
             if control is not None:
                 control.unclosed_sessions.append(session)
             try:
@@ -1307,6 +1321,7 @@ class Chain:
         # Released only once it closed (D8): a /stop landing mid-close leaves the handle, and the
         # stop's cleanup closes it again, resetting the branch.
         self._release(group, session)
+        self._closing.pop(group.name, None)
         return fact
 
     async def _outcome_for(self, group: Group, result: Any) -> str:
@@ -1348,12 +1363,12 @@ class Chain:
             int(getattr(session, "submit_cap", 0) or 0),
         )
 
-    async def _record_link(self, group: Group, result: Any, fact: str = "") -> None:
+    async def _record_link(self, group: Group, result: Any, fact: str = "", status: str | None = None) -> None:
         """The closed link's record (B5c), written by code: its group, number and brief, the outcome,
         the commit, the submissions, the CI pipeline's last result with its failing checks and the
         co-lead's last verdict with its issues, and ``fact``, a sentence code wrote for a link closed
-        outside a review (a program that never started, a landing adopted at a resume). A
-        compaction restates it."""
+        outside a review (a program that never started, a landing adopted at a resume). ``status``: the
+        record's status when it is not the result's (``stopped``, row S4). A compaction restates it."""
         session, spec = group.session, group.spec
         tags = dict(getattr(session, "link_tags", None) or {})
         gate, review = getattr(session, "last_gate", None), getattr(session, "last_review", None)
@@ -1367,10 +1382,10 @@ class Chain:
 
         await self.lead._record(
             "analyst.tool.link_record", level=5,
-            summary=f"Coding link {tags.get('link', '?')} closed: {spec.proposed_tool_name} {result.status}",
+            summary=f"Coding link {tags.get('link', '?')} closed: {spec.proposed_tool_name} {status or result.status}",
             data={"link": tags.get("link", group.number), "group": group.name,
                   "brief_id": tags.get("brief_id"), "tool": spec.proposed_tool_name,
-                  "status": result.status, "reason": getattr(result, "reason", None),
+                  "status": status or result.status, "reason": getattr(result, "reason", None),
                   "cause": getattr(result, "cause", None),
                   "commit_sha": getattr(result, "commit_sha", None),
                   "submissions_used": used, "submission_cap": cap,
@@ -1903,10 +1918,10 @@ class Chain:
             if control is not None:
                 control.unclosed_sessions.append(session)
             await self.lead._record("analyst.tool.close_failed", level=2,
-                                    summary=f"Closing the restored coding session {group.name} failed",
+                                    summary=f"Closing the coding session {group.name} failed",
                                     data={"error": repr(exc), "group": group.name})
-        finally:
-            self._release(group, session)
+        # A close a cancel cut stays registered (D8): the run's teardown closes it again.
+        self._release(group, session)
 
     async def _fail_restored(self, name: str, brief: Any, why: str) -> str:
         """A link the restart could not restore: closed as a failed link (its credit stays spent), what
@@ -1931,16 +1946,207 @@ class Chain:
         return (f"Coding link {name} ('{spec.proposed_tool_name}', brief {brief.id}) could not be restored at the "
                 f"restart ({why}); it is recorded as a failed link.")
 
+    # ── a holder its parent stopped: its pipeline stops as one node (row S4) ──────────────────
+
+    async def _close_stopped(self, by: str) -> None:
+        """The holder was stopped by ``by`` (``units.spawn.Spawner.stop``; plan tmp_plan_subtree_stop.md
+        §2.5): its pipeline stops as one node, no model called. Each open link closes, oldest first,
+        reconciled by the authoring branch (:meth:`_landed`): one whose commit is on the branch (its
+        landing cut by the stop, which the merge queue waits for, or landed before its close ran) closes
+        committed, its ``commit`` receipt minted once (:meth:`_close_landed`); one whose coding program
+        never started closes ``start_failed``, its credit given back (:meth:`_close_current`); every other
+        closes ``stopped``, its coder disconnected, its tree reset with its work saved as a patch, its
+        credit spent (:meth:`_close_unlanded`). Each group's ``unit.end`` "stopped by <by>" follows its close
+        (its ``unit.stop`` came at the stop's mark). The links filed and never opened close unopened
+        (stranded). :data:`CHAIN_STOPPED` records it; a landed tool is announced as any chain's is."""
+        # A link whose close the stop cut (its group already gone, its session not closed): closed again.
+        for name, (group, _session) in list(self._closing.items()):
+            await self._close_session(group)
+            self._closing.pop(name, None)
+        closed: list[str] = []
+        raised: BaseException | None = None
+        for group in list(self.groups.values()):
+            try:
+                if getattr(group.session, "start_failed", None) is not None:
+                    # Its coding program never started: closed start_failed, its credit given back, as
+                    # every start failure is (main's ruling; the credit rule covers programs that ran).
+                    await self._close_current(group)
+                elif (sha := self._landed(group)) is not None:
+                    await self._close_landed(group, sha, by)
+                else:
+                    await self._close_unlanded(group, by)
+            except Exception as exc:  # noqa: BLE001 — one link's fault never leaves the others open
+                if getattr(exc, "account_wide", False) and raised is None:
+                    raised = exc
+                await self.lead._record("analyst.tool.close_failed", level=2,
+                                        summary=f"Closing the stopped coding link {group.name} failed",
+                                        data={"error": repr(exc), "group": group.name})
+            finally:
+                self.groups.pop(group.name, None)
+                await self._end_group(group.name, by)
+            closed.append(group.name)
+        # Every commit of the turn holds its receipt, minted once: a stop can cut the call that would
+        # have minted it (``guard.receipts.guard_commit`` after ``submit_for_review`` returns).
+        from auto_research.guard.receipts import mint_commit
+
+        scope = self.provider.scope() if self.provider is not None and hasattr(self.provider, "scope") else None
+        for sha, session in self._committed.items():
+            if scope is not None and not _commit_minted(scope, sha):
+                mint_commit(scope, session, None, ToolOutcome(text=""))
+        unopened = list(self.queue)
+        self._strand_queue()
+        self.queue.clear()
+        await self.lead._record(
+            CHAIN_STOPPED, level=3, summary=f"{self._holder()}'s coding pipeline stopped by {by}",
+            data={"holder": self._holder(), "by": by, "groups": closed, "unopened": unopened,
+                  "committed": [self.result_of[b].commit_sha for b in self.closed
+                                if getattr(self.result_of.get(b), "status", None) == "committed"]})
+        await self.announce()
+        if raised is not None:
+            raise raised
+
+    def _landed(self, group: Group) -> str | None:
+        """The commit of ``group``'s link on the authoring branch, or ``None``: the session's own (it
+        landed, its close not yet run), else the one its landing's intent line names (row K8's reading,
+        :func:`_landing_state`) when the branch holds it."""
+        from auto_research.sandbox.merge_queue import on_branch
+
+        sha = getattr(group.session, "last_commit_sha", None)
+        if sha is not None:
+            return str(sha)
+        if self.toolkit_root is None or self.direct_branch is None:
+            return None
+        try:
+            rows = self.lead._ledger_rows()
+        except Exception:  # noqa: BLE001 — no ledger to read: no landing is on record
+            return None
+        opened = max((int(r.get("sequence") or 0) for r in rows if r.get("event") == LINK_OPEN
+                      and (r.get("data") or {}).get("group") == group.name), default=None)
+        if opened is None:
+            return None
+        own = [r for r in rows if isinstance(r.get("data"), Mapping) and r["data"].get("group") == group.name
+               and int(r.get("sequence") or 0) >= opened]
+        state, sha, _queued = _landing_state(own)
+        if state == "intent" and sha and on_branch(Path(self.toolkit_root), self.direct_branch, sha):
+            return sha
+        return None
+
+    async def _close_landed(self, group: Group, sha: str, by: str) -> None:
+        """Close ``group``, whose commit ``sha`` is on the authoring branch, committed: the commit tail its
+        landing did not finish (``AuthoringSession.adopt``: base, brief lock, environments), its result and
+        record, its ``commit`` receipt minted once, its session closed. The holder's view is not moved."""
+        session, spec, brief = group.session, group.spec, group.brief
+        tool = spec.proposed_tool_name
+        fact = (f"Coding link {group.name} ('{tool}', brief {getattr(brief, 'id', '?')}) had landed {sha[:10]} on "
+                f"{self._target_name()} when {by} stopped {self._holder()}; it is recorded committed.")
+        if getattr(session, "last_commit_sha", None) is None:
+            try:
+                await session.adopt(sha)
+            except Exception as exc:  # noqa: BLE001 — the commit stands; the fault is a note
+                if getattr(exc, "account_wide", False):
+                    raise
+                fact += f" Recording it hit a fault ({type(exc).__name__}: {exc}); its environments were not built."
+        if brief is not None:
+            brief.bound = False
+            if brief.locked_by is None:
+                brief.lock("commit")
+            self._mint_brief(brief)
+        result = (authoring_result(session, spec) if getattr(session, "last_commit_sha", None) == sha else
+                  MergeFlowResult(tool_spec_id=getattr(spec, "id", None) or tool, status="committed",
+                                  branch=self.direct_branch, commit_sha=sha, reason=f"landed before {by}'s stop"))
+        self._closed_result(group, result)
+        if getattr(session, "last_commit_sha", None) == sha:
+            self._committed[sha] = session  # its receipt minted with the turn's others (_close_stopped)
+        else:
+            from types import SimpleNamespace
+
+            from auto_research.guard.receipts import mint_commit
+
+            # The commit tail never set the session's SHA: the receipt from the facts, as at a resume.
+            record = SimpleNamespace(tool_spec=spec, last_commit_sha=sha, branch=self.direct_branch, brief=brief,
+                                     reviewed_spec_sha=getattr(session, "reviewed_spec_sha", None),
+                                     submits_used=getattr(session, "submits_used", None),
+                                     submit_cap=getattr(session, "submit_cap", None))
+            scope = self.provider.scope() if self.provider is not None and hasattr(self.provider, "scope") else None
+            if scope is not None and not _commit_minted(scope, sha):
+                mint_commit(scope, record, None, ToolOutcome(text=fact))
+        await self._record_link(group, result, fact)
+        await self._authored(group, result, by)
+        await self._close_session(group)
+
+    async def _close_unlanded(self, group: Group, by: str) -> None:
+        """Close ``group``'s link ``stopped``, uncommitted: its brief locked, its result and record
+        (status ``stopped``), its session closed (coder disconnected, tree reset, its work saved as a
+        patch); its credit stays spent (Q6)."""
+        session, spec, brief = group.session, group.spec, group.brief
+        tool = spec.proposed_tool_name
+        if brief is not None:
+            brief.bound = False
+            brief.lock("link_end")
+            self._mint_brief(brief)
+        result = MergeFlowResult(tool_spec_id=getattr(getattr(session, "tool_spec", None), "id", None) or tool,
+                                 status="failed", branch=getattr(session, "branch", None),
+                                 gate_report=getattr(session, "last_gate", None),
+                                 review=getattr(session, "last_review", None),
+                                 reason=f"stopped by {by} before it committed")
+        self._closed_result(group, result)
+        fact = (f"Coding link {group.name} ('{tool}', brief {getattr(brief, 'id', '?')}) closed uncommitted: {by} "
+                f"stopped {self._holder()}; its author credit stays spent.")
+        await self._record_link(group, result, fact, status="stopped")
+        await self._authored(group, result, by)
+        await self._close_session(group)
+        if brief is not None:
+            self.patches[brief.id] = (getattr(session, "reset_patch", None),
+                                      bool(getattr(session, "reset_failed", False)))
+
+    def _closed_result(self, group: Group, result: Any) -> None:
+        """``result`` is ``group``'s link's: on the turn's outcome and under its brief."""
+        self.outcome.authored.append(result)
+        self.outcome.committed += result.status == "committed"
+        if group.brief is not None:
+            self.closed.append(group.brief.id)
+            self.result_of[group.brief.id] = result
+
+    async def _authored(self, group: Group, result: Any, by: str) -> None:
+        """The stopped link's close line (``analyst.tool.authored`` naming its brief: a resume reads the
+        link closed, :func:`stopped_links`), naming the stop."""
+        await self.lead._record(
+            "analyst.tool.authored", level=5,
+            summary=f"Tool authoring {result.status}: {group.spec.proposed_tool_name}",
+            data={"result": result.model_dump(mode="json"), "brief_id": getattr(group.brief, "id", None),
+                  "group": group.name, "stopped": by})
+
+    async def _end_group(self, name: str, by: str) -> None:
+        """The group's ``unit.end`` "stopped by <by>" (its holder's comes after it: leaf to root)."""
+        monitor = getattr(self.lead, "monitor", None)
+        if monitor is not None:
+            reason = f"stopped by {by}"
+            await monitor.record("run", "unit.end", level=3, actor=name, summary=f"{name} ended: {reason}",
+                                 data={"instance": name, "reason": reason})
+
     async def close(self) -> None:
         """Release whatever is still open when the turn ends, however it ended.
 
         A link closed in the loop's last batch is not cut: the turn is over (a filed batch must
         stay as the validator accepted it), and the next turn's opening transcript bounds it.
 
-        When the run is being stopped (or a channel failure ends it), an open group is left to the
-        stop's cleanup (ruling D8): it resets the branch after the sandboxes are killed, in
-        order, and no model is called on the way out (the link's summary would call one).
+        A holder its parent stopped (``stopped_by``, row S4) stops its pipeline as one node
+        (:meth:`_close_stopped`). When the run is being stopped (or a channel failure ends it), an open
+        group is left to the stop's cleanup (ruling D8): it resets the branch after the sandboxes are
+        killed, in order, and no model is called on the way out (the link's summary would call one).
         """
+        stopped = getattr(self.lead, "stopped_by", None)
+        if stopped is not None and (self.groups or self.queue or self._closing or self._committed):
+            # In a task of its own, shielded: a second cancel (the run's /stop, the run's end reaching a
+            # close that outlived the stop's wait) leaves no link, receipt or session half closed.
+            work = asyncio.ensure_future(self._close_stopped(stopped))
+            try:
+                await asyncio.shield(work)
+            finally:
+                self.pending_cuts = []
+                if getattr(self.lead, "_segment_cut", None) == self.apply_cut:
+                    self.lead._segment_cut = None
+            return
         if self.groups and _run_ending(self.lead.run_control):
             # Each open link's record says it ended with the run (B5c), so a resume never reads it
             # as open; no model is called on the way out.
@@ -2315,7 +2521,7 @@ def coder_link_for(tools: Any) -> Any:
 
 
 __all__ = [
-    "CHAIN_DRIVING_TOOLS", "CODER_ARG", "COUNTERS", "COUNTS_EVENT", "Chain", "Group", "INTERRUPTED_DRIVE",
+    "CHAIN_DRIVING_TOOLS", "CHAIN_STOPPED", "CODER_ARG", "COUNTERS", "COUNTS_EVENT", "Chain", "Group", "INTERRUPTED_DRIVE",
     "LINK_OPEN", "LINK_REFUND", "REOPEN_EVENT",
     "FILING_EVENT", "OPEN_GROUP", "PIPELINE_TOOLS", "Pipeline", "START_FAILED", "ToolkitQueue", "TurnChainOutcome", "authoring_result", "recorded_links",
     "chain_decision", "coder_link_for", "compact_coding_span", "default_queue", "execute_wait_coders",
