@@ -287,11 +287,10 @@ def test_an_interrupted_stop_is_answered_with_what_its_call_recorded(tmp_path):
     after_end = rows[:next(i for i in tool_results if i > end_at)]
     (call,) = [c for (actor, _t), found in open_calls(after_end).items() if actor == "reviewer"
                for c in found if c.tool == "stop"]
-    # A starting seat's processes close with the run's until row S3: its end records that step undone.
+    # Every step of its end done (a starting seat's processes closed for it alone, row S3).
     assert interrupted_outcome(call, after_end).text.endswith(
-        "were stopped, and its cleanup finished before the run stopped, these steps undone: processes closed "
-        f"({LIBRARIAN}: they close with the run's). What they reported to you stays citable; list_peers shows "
-        "your children now.")
+        "were stopped, and its cleanup finished before the run stopped. What they reported to you stays "
+        "citable; list_peers shows your children now.")
     # A refused stop (the worker is the coordinator's child), killed after its refusal.
     refused_at = next(i for i, r in enumerate(rows) if r["event"] == "stop.refused")
     after_refusal = rows[:next(i for i in tool_results if i > refused_at)]

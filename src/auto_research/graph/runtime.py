@@ -960,6 +960,8 @@ async def wire_seats(
     # The run's spawn registry (step 5): the root a starting unit, every other seat its parent's child
     # (step 6a row S: the human's spawns), each counted; a granted one gets its spawn right.
     seats.spawner = spawner = Spawner(table, run)
+    # A parent's stop of a starting seat closes that seat's processes alone (row S3): the run holds them.
+    spawner.seat_closer = processes.close
     for spec in topology.seats:
         if spec.parent is None:
             spawner.start(spec.name, seats.units[spec.name])

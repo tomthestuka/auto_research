@@ -216,7 +216,8 @@ nothing re-spawns recursively.
   the seat files, the workspace folders, the run's context (`units.wiring.RunContext`, its table under
   the topology's caps), each seat through `wire_unit`, the human's commands, the run's registry,
   `unit.spawn` for every starting unit (its parent named), and the spawn registry (`Spawner`: the root
-  a starting unit, every other seat its parent's child, `Spawner.seat`).
+  a starting unit, every other seat its parent's child, `Spawner.seat`; its `seat_closer` the run's
+  `UnitProcesses.close`, so a parent's stop of a starting seat closes that seat's processes alone, row S3).
 - `command_context(run_control, *, units, monitor, run_id)` — the `/status`, `/steer`, `/stop`,
   `/help` context; `units` a callable returning every unit the spawn registry holds.
 - `async open_unit_instances(seats, monitor)` / `async close_unit_instances(monitor, reason, spawner=None)` —
@@ -359,3 +360,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   path, the setup's order, the launch steps, `run_research_nohup`'s clauses, the events this package
   writes and the residuals (outer cancel, liveness, a fresh ledger, a re-publish) restored from the
   pre-6a text against the code; a human reply resets no `max_briefs` count.
+- 2026-12-03 — Row S3 (subtree stop): `wire_seats` sets `Spawner.seat_closer` to the run's `UnitProcesses.close`, so a parent's stop closes a starting seat's processes (REPL, driver, shell, opener, `/tmp`) and no one else's.

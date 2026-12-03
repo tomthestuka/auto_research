@@ -268,8 +268,8 @@ def test_an_idle_child_stops_at_once_and_is_refused_every_later_brief_grant_and_
     (end,) = [r["data"] for r in rows if r["event"] == "stop.end"]
     steps = {what: (done, detail) for what, done, detail in end["steps"]}
     assert steps["turns ended"][0] and steps["ended on the ledger"][0] and steps["inboxes cleared"][0]
-    # A starting seat's processes belong to the run's until row S3 closes them per unit.
-    assert steps["processes closed"] == (False, f"{LIBRARIAN}: they close with the run's")
+    # A starting seat's processes are the run's, closed for it alone (row S3, ``UnitProcesses.close``).
+    assert steps["processes closed"] == (True, LIBRARIAN)
     for tool in ("rebrief", "regrant"):
         assert seen[tool].startswith(f"{tool} was refused: stopped: {LIBRARIAN} was stopped by reviewer"), seen[tool]
     assert seen["ask"].startswith(f"ask was not sent: {LIBRARIAN} was stopped by reviewer"), seen["ask"]

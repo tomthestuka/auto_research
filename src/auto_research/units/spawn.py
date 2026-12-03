@@ -672,8 +672,9 @@ class Spawner:
         #: The spawn each parent has waiting for the overseer's review, by the name it gives the child.
         self._reviewing: dict[str, str] = {}
         #: How a starting seat's own processes close at a stop (its shell, REPL, driver, opener and
-        #: ``/tmp`` belong to the run's ``UnitProcesses``; row S3 wires it): ``async (instance) -> None``.
-        #: ``None``: they close with the run's.
+        #: ``/tmp`` belong to the run's ``UnitProcesses``): ``async (instance) -> None``, the run's
+        #: ``UnitProcesses.close`` (``graph.runtime.wire_seats``, row S3). ``None`` (a registry built
+        #: outside the run path): they close with the run's, a ✗ on the stop's checklist.
         self.seat_closer: Any = None
         #: The children whose processes did not close cleanly (``spawn.close_error``), read by a stop's checklist.
         self._close_failed: set[str] = set()
@@ -736,7 +737,8 @@ class Spawner:
     async def _seat_life(self, child: Child) -> None:
         """A starting seat's life task: (on a resume, once :meth:`resume_children` lets it go, its current
         brief's turn re-issued when it had not reported) each brief it is handed, as a child's. Its
-        processes are the run's, closed by the run's teardown."""
+        processes are the run's (started in its turns, its shell in a host task of its own), closed by
+        the run's teardown, or by its parent's stop through :attr:`seat_closer` once this task ended."""
         try:
             if child.go is not None:
                 await child.go.wait()
@@ -1515,9 +1517,21 @@ class Spawner:
                 if self.seat_closer is None:
                     fail("processes closed", name, "they close with the run's")
                 else:
-                    try:
-                        await asyncio.wait_for(self.seat_closer(name), timeout=wait)
-                    except Exception as exc:  # noqa: BLE001 — on the checklist; the stop goes on
+                    # Its own task, waited for up to the bound: a close runs each of its steps whatever
+                    # the one before did, a cancel included, so only a wait bounds it. Past the bound it
+                    # goes on as one of the run's background tasks and the checklist says so.
+                    closing = asyncio.ensure_future(self.seat_closer(name))
+                    closing.add_done_callback(lambda t: t.cancelled() or t.exception())
+                    done, _pending = await asyncio.wait({closing}, timeout=wait)
+                    if not done:
+                        fail("processes closed", name, f"still closing after {wait:.0f} s")
+                        await self._record("spawn.close_timeout", level=2, actor=name,
+                                           summary=f"{name}'s processes did not close within {wait:.0f} s",
+                                           data={"instance": name, "what": "processes"})
+                        if control is not None:
+                            control.register_background(closing)
+                    elif closing.cancelled() or closing.exception() is not None:
+                        exc = closing.exception() if not closing.cancelled() else asyncio.CancelledError()
                         fail("processes closed", name, f"{type(exc).__name__}: {exc}"[:200])
             elif name in self._close_failed:
                 fail("processes closed", name, "spawn.close_error recorded")
