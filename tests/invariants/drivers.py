@@ -1447,6 +1447,7 @@ class Run:
                 # cancels this task, and the cancel lands here.
                 for _ in range(3):
                     await asyncio.sleep(0)
+                await self._incident_cancel()
             if end["event"] == "channel.resume.error":
                 error = ResumedTurnFailed(end["data"].get("error", ""))
         except asyncio.CancelledError:
@@ -1551,6 +1552,16 @@ class Run:
         async with _held_in_turn(self.spawner.units.get(parent) or self.units.get(parent)):
             return await self._briefed(parent, name, child, brief)
 
+    async def _incident_cancel(self) -> None:
+        """A run incident (``RunControl.fail``, ruling D6) cancels the run task (this one) only once the
+        run's stop steps ran (``Spawner.close``: every child cancelled and awaited, leaf to root), which
+        can take many loop turns: wait for that cancel here, so it lands in the entry the incident ended,
+        as it lands in ``run_research``'s, never later in the run's own teardown. Nothing to wait for
+        without an incident, or once the steps ended."""
+        stopping = getattr(self.control, "_stopping", None)
+        if self.control.fatal is not None and stopping is not None and not stopping.done():
+            await asyncio.shield(stopping)
+
     async def _briefed(self, parent: str, name: str, child: Any, brief: str) -> Any:
         """The parent's ``rebrief`` of ``name`` and the wait for its delivery (:meth:`_child_turn`)."""
         self.control.set_live(parent, True)
@@ -1565,6 +1576,7 @@ class Run:
                 await asyncio.sleep(0.01)
             for _ in range(3):
                 await asyncio.sleep(0)  # the delivery's last steps (its wake) run
+            await self._incident_cancel()  # a child's run incident ends the run here, as in run_research
         finally:
             self.control.set_live(parent, False)
         if child.status == "filed" and child.last_report is not None:
