@@ -177,7 +177,9 @@ def _coordinator_turn(cell: str, monkeypatch, *, probe=None, fake: bool) -> dict
     if probe is not None:
         analyst, member = _analyst_with(probe)
         seats = {"analyst": analyst, **_decorrelated(probe.provider)}
-    overrides = {"tool_author_cap": 2, **({"tool_author_submit_cap": 0} if fake else {})}
+    # The real cycle proves one link end to end: one credit, so a queued second link closes unopened
+    # (2026-12-03: link 1 took 78 min and spec2 waited behind it).
+    overrides = {"tool_author_cap": 2 if fake else 1, **({"tool_author_submit_cap": 0} if fake else {})}
     run, _toolkit = live_team.toolkit_run(monkeypatch, f"lead_providers_{cell}", seats=seats,
                                           folder=dev_log_path("lead-providers", cell, "").parent, **overrides)
     run.ledger = dev_log_path("lead-providers", f"{cell}_monitor", ".jsonl")
