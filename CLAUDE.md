@@ -1425,13 +1425,13 @@ when closed.
   parse).
 - **SDK runtimes (AC, AO, CX):** Codex has no post-tool hook, so after its own tool's result it can sample once past a
   spent window; a Codex response still streaming text 5 s after a door call's item started is framed as two
-  requests (`RESPONSE_GRACE_S`, the guard against a dropped stream); Codex may start one request between recording the
+  requests (`codex_response_grace_s`, the guard against a dropped stream); Codex may start one request between recording the
   held outputs and our compaction interrupt (unpriced when cut mid-stream); the framing rests on Codex's raw events,
   marked internal-only upstream; Claude's paged PDF reads need the host's `pdftoppm` (`poppler-utils`; preflight `pdf_pager` refuses a launch without it); the coder
   keeps network in its shell; Codex's per-session `keeps_unsampled` may hand a steer back twice (never loses one); Codex models
   without a bundled catalog entry run on its defaults; the app-server's own environment still holds the door token and
   the key (`/proc`, same user); under the 15 s fallback
-  (`INTERRUPT_FALLBACK_S`, half the driver's 30 s interrupt wait) a Claude door call still running is recorded rejected; native image results are logged as text; an SDK fork shares no cache with
+  (half `runtime_interrupt_timeout_s`, the driver's interrupt wait, 30 s) a Claude door call still running is recorded rejected; native image results are logged as text; an SDK fork shares no cache with
   its session (measured); a Codex fork that runs its own shell is ended as no answer after the command started; forks
   and the compaction stop are time-bounded, then the record is code-only; the turn-boundary record of an SDK unit is
   forked by our own adapter over the ledger-rebuilt turn.
