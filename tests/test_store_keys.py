@@ -820,10 +820,13 @@ def test_the_launch_step_starts_reconciles_and_issues_each_units_keys(make_store
 
         asyncio.run(wire())
         unit_keys = {c.unit: c for c in held.held() if c.unit != runtime.RECONCILER_UNIT}
+        # The coordinator is a plain analyst (user ruling Q6, row E1): producer keys.
         assert {u: c.role_class for u, c in unit_keys.items()} == {"analyst_worker_0": "producer",
-                                                                    "analyst_lead": "reader"}
+                                                                    "analyst_lead": "producer"}
         mine = unit_keys["analyst_worker_0"]
-        assert run.sandboxes == [worker.sandbox] and worker.sandbox._store_env == mine.env()
+        assert run.sandboxes[0] is worker.sandbox and len(run.sandboxes) == 2  # the lead's REPL too (row E1)
+        assert worker.sandbox._store_env == mine.env()
+        assert run.sandboxes[1]._store_env == unit_keys["analyst_lead"].env()  # each REPL its own unit's keys
         assert worker.store_records.agent == mine.principal and worker.store_records.run == RUN
         assert {(a.store, a.bucket) for a in worker.store_records.writable} == {("db", b) for b in made.buckets}
     finally:
@@ -930,7 +933,8 @@ def test_run_research_revokes_every_key_it_issued_however_it_ends(make_store, mo
     events = _ledger(tmp_path)
     issued = [e["data"] for e in events if e["event"] == "store.credentials.issue"]
     # The lead holds a reader login of its own (S9); the worker its producer keys.
-    assert sorted((d["unit"], d["role"]) for d in issued) == [("analyst_lead", "reader"),
+    # The coordinator is a plain analyst (user ruling Q6, row E1): producer keys.
+    assert sorted((d["unit"], d["role"]) for d in issued) == [("analyst_lead", "producer"),
                                                               ("analyst_worker_0", "producer")]
     assert [e["event"] for e in events if e["event"].startswith("store.")][:2] == ["store.launch", "store.reconcile"]
     assert _live(store) == [], "a key outlived its run"

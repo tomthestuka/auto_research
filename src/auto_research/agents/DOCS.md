@@ -1141,7 +1141,11 @@ Rulings in force (detail in the body where it states current behaviour):
   extra tools (`librarian_tools.text_search_tool`, receipted as before); the librarian's
   `LibrarianToolProvider(extra_tools=)` holds its execution source's granted tools before its own
   (`LibrarianIOAgent._backend_tools`), one `text_search` definition and run for both
-  (`text_search_definition`, `run_text_search`); the analyst's non-executing branch deleted.
+  (`text_search_definition`, `run_text_search`); the analyst's non-executing branch deleted. Review
+  fixes: the librarian's backend tools are read at each reading (`roles._LiveTools`), so a toolkit view
+  the turn moves to is what it declares (F1); `SandboxToolProvider`'s `read_file` description and
+  refusal name the unit's reach as its opener mounts it ("Your reach: …", F3) and the PDF reader the turn
+  declares; the librarian's support refusal says a tool's value is cited in the claim (F7).
   `SandboxToolProvider(store_roles=)` refuses a store-writing tool for a reader before it runs.
   `SPAN_TERMS` loses `execution`, `load_prompt` its `execution` argument. R3: model-read texts name "the
   toolkit's catalog tool (data_catalog)" (`report_edit`'s `validation_data` and `start_from` hints).

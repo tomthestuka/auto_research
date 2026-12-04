@@ -3745,7 +3745,7 @@ class SandboxToolProvider:
             f"at {', '.join(roots)}, "
             "the analysis software); a relative path is read from your folder. The toolkit's "
             "README.md files (its root and each package) brief its domain. Files your shell wrote "
-            "to /tmp are its own: read those with bash_exec."
+            "to /tmp are its own: read those with bash_exec." + self._reach_text()
             + (f" Read a local PDF with {READ_PAPER_TOOL} instead." if pdf else ""),
             path_hint="Path to the file: absolute, or relative to your folder.",
         ))
@@ -3760,6 +3760,13 @@ class SandboxToolProvider:
             defs.append(use_env_tool_def())
         defs.extend(definition for definition, _ in getattr(self, "extra_tools", ()))
         return defs
+
+    def _reach_text(self) -> str:
+        """The folders the unit reads, as its opener mounts them (its reach: a reviewer's run folder and
+        papers, an analyst's runs and papers, row E1), for its read_file's description and refusal; empty
+        for a provider without an opener that names its roots."""
+        roots = [root for root in getattr(self.opener, "roots", None) or () if root != "/tmp"]
+        return f" Your reach: {', '.join(roots)}." if roots else ""
 
     #: How the guard receipts each in-process tool's outcome (``guard.receipts.Mint``): every read
     #: here is the record of where the worker looked, its error outcomes minted flagged failed.
@@ -3812,7 +3819,7 @@ class SandboxToolProvider:
                 refused.append(True)
                 return ToolOutcome(
                     text=(f"path not permitted: {raw or '(none)'} — outside the agent filesystem "
-                          "allow-list (your folder, the toolkit, the analysis software)."),
+                          "allow-list (your folder, the toolkit, the analysis software)." + self._reach_text()),
                     is_error=True,
                 )
 

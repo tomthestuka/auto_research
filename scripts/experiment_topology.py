@@ -1028,8 +1028,7 @@ def child_prompts(arm: str) -> int:
         runtime = resolve(definition.model).handles[0].config.runtime
         channel = channel_tools(definition) | ({"rebrief"} if name in parents else set())
         out[name] = load_prompt(UNIT_PROMPTS[definition.prompt], runtime=runtime, tools=note_tools(definition),
-                                pipeline=bool(definition.author_toolkit), channel=channel,
-                                execution=bool(definition.execution))
+                                pipeline=bool(definition.author_toolkit), channel=channel)
     print(json.dumps(out))
     return 0
 

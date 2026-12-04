@@ -2116,4 +2116,5 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   `web_source`); `Unit.read_only_source`, `wiring.readonly_tools_for`, `READ_ONLY_SETS`, `_reach_read`
   and `wire_unit`'s read-only branch deleted (`wire_unit` sets `unit.retrieval` and `unit.web_source`);
   `granted_tools` reads the unit's registry when the source holds none. `check_reach_excludes_other_toolkits`
-  and its preflight item deleted (D11).
+  and its preflight item deleted (D11). The librarian's literature provider reads its backend's granted
+  tools at each reading (`agents.roles._LiveTools`, review F1).

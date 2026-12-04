@@ -281,3 +281,19 @@ def test_a_seat_whose_definition_does_not_load_fails_as_it_is_wired(tmp_path, mo
     with pytest.raises(DefinitionError, match=f"{cls.definition_name}.yaml"):
         _wire(role, seat, tmp_path)
     assert "_definition" not in seat.__dict__
+
+
+def test_every_team_units_turn_source_holds_its_store_role():
+    """Row E1 review F5: each team unit's turn source is built with the store role its definition's
+    ``reach.stores`` names (``Unit.execution_source``), so a reader's call of a store-writing tool is
+    refused before it runs: the reviewer and the librarian read, every analyst (the coordinator
+    included, user ruling Q6) produces."""
+    from auto_research.agents.roles import LibrarianIOAgent, ReviewerAgent
+    from tests.doubles import FakeStorage, NoCallModel
+    from tests.seats import give_backend, no_call_lead
+
+    reviewer = give_backend(ReviewerAgent(model=NoCallModel(), prompt="p"))
+    librarian = give_backend(LibrarianIOAgent(sources={}, storage=FakeStorage(), model=NoCallModel()))
+    assert reviewer._review_source(None, None).store_roles == {"db": "reader"}
+    assert librarian.execution_source().store_roles == {"db": "reader"}
+    assert give_backend(no_call_lead()).execution_source().store_roles == {"db": "producer"}

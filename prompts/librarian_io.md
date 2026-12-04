@@ -44,6 +44,8 @@ A later brief builds on what earlier passes found, so its questions are sharper.
    for that work and read it too.
 5. **Check against the data.** When the request concerns data, read what the team's data store
    holds with the toolkit's catalog tool, and say in the summary which data exists for the request.
+   The toolkit's `README.md` files (its root and each package), read in your shell, say what its
+   tools compute and what the store's buckets hold.
    When a published value can be checked on a record the store holds with a quick toolkit tool, run
    that tool on the record and state the comparison as a finding: the paper's value attributed, your
    tool's value cited as its reference, `{{lib:r2#/rate}}`, and the paper in `support`. Your store

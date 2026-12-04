@@ -110,7 +110,7 @@ class LibrarianToolProvider:
         # The unit's execution backend's tools (its shell, environment and toolkit tools), declared
         # before its own so the report tools follow its own (``guard.report``), each run by the
         # backend's provider, which validates, brackets and receipts it under the unit's source.
-        self.extra_tools = list(extra_tools)
+        self.extra_tools = extra_tools  # iterated at each reading (a live view is read again)
         self.storage = storage
         self.store = store
         self.report_path = report_path
@@ -565,7 +565,9 @@ def librarian_support(turn: Any, report: LiteratureReport) -> list[str]:
     provider = turn.report
     return [
         f"Finding {n} cites '{handle}', which is not a document you opened in this "
-        "pass. Open it in this pass with read_paper (or web_fetch) to cite it. " + provider._opened_text()
+        "pass. Open it in this pass with read_paper (or web_fetch) to cite it. A finding's support names "
+        "papers and pages; cite a value your toolkit tools returned in the finding's claim. "
+        + provider._opened_text()
         for n, finding in enumerate(report.findings, 1)
         for handle in finding.support if handle not in provider.captures
     ]

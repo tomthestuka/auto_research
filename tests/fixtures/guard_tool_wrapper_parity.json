@@ -1666,7 +1666,7 @@
      "is_error": true,
      "iteration": 2,
      "model": "fake",
-     "text": "path not permitted: /etc/passwd — outside the agent filesystem allow-list (your folder, the toolkit, the analysis software).",
+     "text": "path not permitted: /etc/passwd — outside the agent filesystem allow-list (your folder, the toolkit, the analysis software). Your reach: <root>/runtime/runs/freeze-<12:0>, <root>/runtime/papers, <root>/toolkit, /home/tomth/miniconda3/envs/auto_research, <root>/runtime/runs/freeze-<12:0>/reviewer.",
      "tool": "read_file",
      "tool_call_id": "c2_0"
     }
@@ -2707,7 +2707,7 @@
      "is_error": true,
      "iteration": 17,
      "model": "fake",
-     "text": "path not permitted: /etc/passwd — outside the agent filesystem allow-list (your folder, the toolkit, the analysis software).",
+     "text": "path not permitted: /etc/passwd — outside the agent filesystem allow-list (your folder, the toolkit, the analysis software). Your reach: <root>/runtime/runs, /home/tomth/miniconda3/envs/auto_research, <root>/runtime/papers, <root>/toolkit, <root>/runtime/runs/freeze-<12:0>/analyst_worker_0.",
      "tool": "read_file",
      "tool_call_id": "c17_0"
     }
@@ -3063,7 +3063,7 @@
      "is_error": true,
      "iteration": 2,
      "model": "fake",
-     "text": "path not permitted: /etc/passwd — outside the agent filesystem allow-list (your folder, the toolkit, the analysis software).",
+     "text": "path not permitted: /etc/passwd — outside the agent filesystem allow-list (your folder, the toolkit, the analysis software). Your reach: <root>/runtime/runs, /home/tomth/miniconda3/envs/auto_research, <root>/runtime/papers, <root>/toolkit, <root>/runtime/runs/freeze-<12:0>/analyst_lead.",
      "tool": "read_file",
      "tool_call_id": "c2_0"
     }

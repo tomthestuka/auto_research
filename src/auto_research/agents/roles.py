@@ -7,7 +7,7 @@ import functools
 import hashlib
 import json
 from dataclasses import dataclass, field
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
@@ -880,17 +880,16 @@ class LibrarianIOAgent(Unit):
         # report cites: the spawn registry's delivery, ``cited_receipts``).
         self.last_receipts: dict[str, Receipt] = {}
 
-    def _backend_tools(self) -> list[Any]:
-        """Its execution backend's tools, each run by its execution source (``Unit.execution_source``:
-        validated, bracketed and receipted under its source), as extra tools of its literature provider:
-        every tool that source declares and its definition grants (its shell, environment and toolkit
-        tools; user rulings 2026-12-04 1, Q5). None without a backend wired (a librarian built alone)."""
+    def _backend_tools(self) -> Any:
+        """Its execution backend's tools as extra tools of its literature provider (user rulings
+        2026-12-04 1, Q5): every tool its execution source (``Unit.execution_source``: validated,
+        bracketed and receipted under its source) declares and its definition grants (its shell,
+        environment and toolkit tools), read again at each reading (:class:`_LiveTools`), so a toolkit
+        view the turn moves to (``Unit.take_toolkit``, after the source is built) is what it declares.
+        None without a backend wired (a librarian built alone)."""
         if self.sandbox is None or self.registry is None:
-            return []
-        backend = self.execution_source()
-        granted = self.granted_tools(backend)
-        return [(definition, functools.partial(backend.execute, definition["name"]))
-                for definition in backend.tool_definitions() if definition.get("name") in granted]
+            return ()
+        return _LiveTools(self, self.execution_source())
 
     def _literature_provider(self, name: str) -> Any:
         """A librarian turn's source: its ``literature`` tool set, its execution backend's tools
@@ -1024,6 +1023,21 @@ class LibrarianIOAgent(Unit):
                     "librarian_io.memory.error", level=3,
                     summary=f"could not store memory for {handle}", data={"error": repr(exc)},
                 )
+
+
+class _LiveTools:
+    """A unit's execution source's granted tools as ``ExtraTool`` pairs, read from the source each time
+    they are iterated (its registry is the unit's, re-pinned in place when the unit's toolkit view
+    moves), so a provider holding them as extra tools declares what the source declares now."""
+
+    def __init__(self, unit: Any, backend: Any) -> None:
+        self.unit, self.backend = unit, backend
+
+    def __iter__(self) -> Iterator[tuple[dict, Any]]:
+        granted = self.unit.granted_tools(self.backend)
+        for definition in self.backend.tool_definitions():
+            if definition.get("name") in granted:
+                yield definition, functools.partial(self.backend.execute, definition["name"])
 
 
 #: The media trigger of a segment boundary (R3), moved into the harness (B5); the old name stays.
