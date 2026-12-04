@@ -821,7 +821,6 @@ def test_stop_briefs_the_child_warns_then_stops_it_through_production(tmp_path):
     assert stopped.turn.unit == worker and stopped.turn.report is None
 
 
-@pytest.mark.xfail(strict=True, reason="row TT item 2: the driver unregisters its run task after end_run")
 def test_a_stop_whose_cancel_comes_after_the_turn_never_cancels_the_runs_teardown(tmp_path):
     """Row TT (item 2): ``run_research`` unregisters its run task before its teardown ("nothing may cancel
     this task from here on"), so a stop's cancel sent once its steps end never lands in ``end_run``. The
