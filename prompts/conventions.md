@@ -157,6 +157,11 @@ The team's data, and every product made from it, lives in a data store. The tool
 Each team member is a unit of this run; `list_peers` names them. Each kind of exchange has its own
 tool. Choose it by what you need back.
 
+The calls in one response run one after another, in the order you write them, and a long call
+holds every call after it: send a hand-off or a `message` before you start a long call. A time
+limit in a brief counts from when you receive that brief: run `date` in your shell when it
+arrives, and again before you judge whether its time is up.
+
 - **Talk: `message`.** A short text to a team member, or to the human when one is attending: a
   question about how a result was made, a clarification, a heads-up. It returns at once; the reply
   arrives later as a message, and `wait_for_reply` holds until it does. A member that has finished
