@@ -6,14 +6,13 @@ from auto_research.agents import FORBIDDEN_RUNTIME_REFERENCES, PROMPT_FILENAMES,
 
 
 #: The prompts as their units read them (step 6a row S): every prompt file, the ``analyst`` file as a working
-#: analyst reads it (its template: execution, no pipeline), and ``coordinator``, the ``analyst`` file as the
-#: default topology's coordinating seat reads it (its seat edits: the pipeline, no execution).
+#: analyst reads it (its template: no pipeline), and ``coordinator``, the ``analyst`` file as the
+#: default topology's coordinating seat reads it (its seat edits: the pipeline).
 READERS = (*PROMPT_FILENAMES, "coordinator")
 
 
 def _as_loaded(role: str) -> str:
-    """A role's prompt as its unit reads it: a unit reads the spans its definition holds (execution) and,
-    granted the coding pipeline, ``coding_pipeline.md`` after its own file (row K4); ``coordinator`` is the
+    """A role's prompt as its unit reads it: a unit granted the coding pipeline reads ``coding_pipeline.md`` after its own file (row K4); ``coordinator`` is the
     default topology's coordinating analyst; every other prompt as it loads."""
     from auto_research.agents.prompts import UNIT_ROLES
     from auto_research.units.definitions import definition_of
@@ -22,8 +21,8 @@ def _as_loaded(role: str) -> str:
     if role not in UNIT_ROLES and role != "coordinator":
         return load_prompt(role)  # type: ignore[arg-type]
     definition = coordinator_definition() if role == "coordinator" else definition_of(role)
-    return load_prompt(definition.prompt.removesuffix(".md"), pipeline=definition.author_toolkit is not None,
-                       execution=definition.execution)  # type: ignore[arg-type]
+    return load_prompt(definition.prompt.removesuffix(".md"),
+                       pipeline=definition.author_toolkit is not None)  # type: ignore[arg-type]
 
 
 def test_a_granted_unit_reads_the_coding_pipeline_guidance_after_its_own_file(tmp_path: Path) -> None:
@@ -46,17 +45,16 @@ def test_a_granted_unit_reads_the_coding_pipeline_guidance_after_its_own_file(tm
     assert "**`author_chain` is a brief, not a decision.**" in lead and "## Driving the coder" in lead
 
 
-def test_the_coordinator_reads_the_pipeline_guidance_and_a_working_analyst_its_execution_spans() -> None:
-    """The unit's own prompt (``Unit._default_prompt``) follows its definition: the grant's pipeline, the
-    execution spans of ``analyst.md`` (step 6a row S)."""
+def test_the_coordinator_reads_the_pipeline_guidance_and_a_working_analyst_its_own_file() -> None:
+    """The unit's own prompt (``Unit._default_prompt``) follows its definition: the grant's pipeline (step
+    6a row S); every analyst executes, so no span of ``analyst.md`` turns on its backend (row E1)."""
     from tests.seats import no_call_lead
     from tests.doubles import NoCallModel
 
     from auto_research.agents.roles import AnalystAgent
 
     assert no_call_lead().prompt == load_prompt("analyst", pipeline=True) == _as_loaded("coordinator")
-    assert AnalystAgent(model=NoCallModel()).prompt == load_prompt("analyst", execution=True) == _as_loaded("analyst")
-    assert load_prompt("analyst", execution=True) != load_prompt("analyst")
+    assert AnalystAgent(model=NoCallModel()).prompt == load_prompt("analyst") == _as_loaded("analyst")
 
 
 @pytest.mark.parametrize("role", READERS)
@@ -403,7 +401,7 @@ def test_the_tool_definitions_the_roles_get_state_positive_actions_and_the_ci_pi
             except TypeError:
                 continue
     for label, provider in (("reviewer", ReadOnlyToolProvider(roots=[tmp_path])),
-                            ("lead", holder_source([tmp_path])[0])):
+                            ("lead", holder_source()[0])):
         surfaces[label] = json.dumps(provider.tool_definitions(), ensure_ascii=False)
     # Every brief's layout and purpose, as the report tools' target argument carries them (§9.8).
     surfaces["briefs"] = json.dumps(react.edit_report_tool_def(briefs=tuple(react.BRIEF_TYPES), specs=True),
@@ -595,16 +593,16 @@ def test_a_unit_whose_grant_spawns_nothing_reads_no_spawn_guidance_and_a_regrant
 
     worker = AnalystAgent(model=NoCallModel())
     assert channel_tools(worker.definition) == {"spawn", "rebrief"}
-    assert "**A formal task: `spawn`.**" in worker.prompt and worker.prompt == load_prompt("analyst", execution=True)
+    assert "**A formal task: `spawn`.**" in worker.prompt and worker.prompt == load_prompt("analyst")
     bare = worker.definition.model_copy(update={"grant": worker.definition.grant.model_copy(update={"spawn": ()})})
     run_on_seat(worker, Seat("analyst_worker_0/c1", Path("child.yaml"), bare, "0"))
     assert channel_tools(bare) == set()
-    assert worker.prompt == load_prompt("analyst", channel=(), execution=True)
+    assert worker.prompt == load_prompt("analyst", channel=())
     assert "`spawn`" not in worker.prompt and "spawn a child" not in worker.prompt
     assert "**A quick job: `ask`.**" in worker.prompt and "Give a job a separable" in worker.prompt
     regranted = bare.model_copy(update={"grant": bare.grant.model_copy(update={"spawn": ("analyst",)})})
     run_on_seat(worker, Seat("analyst_worker_0/c1", Path("child.v2.yaml"), regranted, "0"))
-    assert worker.prompt == load_prompt("analyst", execution=True)
+    assert worker.prompt == load_prompt("analyst")
 
 
 def test_what_a_unit_without_spawn_reads_names_no_child_unit_and_no_spawn_option() -> None:

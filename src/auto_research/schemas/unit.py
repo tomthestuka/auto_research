@@ -179,7 +179,8 @@ class UnitDefinition(BaseModel):
     )
     execution: bool = Field(
         strict=True,
-        description="Whether the unit has an execution backend: a persistent REPL and a shell, jailed.",
+        description=("Whether the unit has an execution backend: a persistent REPL and a shell, jailed; true for "
+                     "every unit of the team (only a unit the launch alone starts, the overseer, has none)."),
     )
     toolkits: tuple[str, ...] = Field(
         description="The toolkits (orchestration.yaml `toolkits:` names) whose tools the unit runs.",
@@ -208,6 +209,12 @@ class UnitDefinition(BaseModel):
         if self.reach.environments and not self.execution:
             raise ValueError("reach.environments are named, so execution must be true: an environment runs the "
                              "unit's REPL and shell; write [] for a unit without execution")
+        if self.reach.stores and not self.execution:
+            raise ValueError("reach.stores are named, so execution must be true: a unit's store keys reach only "
+                             "its REPL; write {} for a unit without execution")
+        if self.execution and not self.toolkits:
+            raise ValueError("execution is true, so toolkits must name one: the unit's REPL and shell start on its "
+                             "toolkit")
         return self
 
 

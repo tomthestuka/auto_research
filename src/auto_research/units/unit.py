@@ -7,7 +7,7 @@ granted come from there. It holds the seat machinery every graph role
 shares: the quick channel (E12), the kept turn a text resumes, one turn at a time, the history seed,
 the turn's figures. :meth:`Unit.run_turn` runs one fresh turn: the turn's in-process source (an
 existing provider, built for this turn by the role's task adapter through
-:meth:`Unit.read_only_source` or :meth:`Unit.execution_source`, never mutated) composed with the
+:meth:`Unit.execution_source`, never mutated) composed with the
 report tools (``guard.report``) and the channel (``guard.channel``) on the harness loop, exit only by
 an accepted ``turn_end`` whose validator runs every report of the turn through its class's jobs
 (§2b, §9.3.1; row RC0).
@@ -480,6 +480,10 @@ class Unit(AgentRole):
     #: Starts the unit's shell server (``units.wiring.UnitProcesses.start``), set by its wiring for
     #: an executing unit; called as each turn starts (:meth:`_start_processes`).
     shell_start: Any | None = None
+    #: The paper knowledge base and the web source its turns' tools read (``units.wiring.wire_unit``,
+    #: the run's); ``None``: each tool builds its default (``SqliteRetrievalBackend``, ``WebSource``).
+    retrieval: Any | None = None
+    web_source: Any | None = None
     #: A spawned instance's parent (its instance name) and its own receipt source, set by the run's
     #: spawn registry (``units.spawn``, step 5); ``None`` for a starting unit, whose parent is the
     #: graph's (``guard.channel._parent_of``) and whose source is its definition's or its name.
@@ -592,8 +596,7 @@ class Unit(AgentRole):
         return roles.load_prompt(UNIT_PROMPTS[self.definition.prompt], runtime=runtime_name(self),
                                  tools=note_tools(self.definition),
                                  pipeline=bool(self.definition.author_toolkit),
-                                 channel=held_channel(self),
-                                 execution=bool(self.definition.execution))
+                                 channel=held_channel(self))
 
     @property
     def pipeline(self) -> Any:
@@ -1619,35 +1622,24 @@ class Unit(AgentRole):
             ModelMessage(role="user", content=_payload_text(payload)),
         ]
 
-    def read_only_source(self, **turn: Any) -> Any:
-        """This turn's read-only tools: the configured ``ReadOnlyToolProvider`` (``tools``) built
-        again with the definition's sets (``papers``: ``text_search``; ``web``) and
-        the turn's fields (``report_workspace``, ``cycle``, ``extra_tools``), minting under the
-        unit's store and source. The configured provider is never changed."""
-        definition = self.definition
-        return self.tools.for_turn(
-            include_text_search="papers" in definition.tool_sets,
-            include_open_paper=False,
-            web=("web" in definition.tool_sets),
-            receipts=self.receipts,
-            receipt_source=self.source,
-            **turn,
-        )
-
     def execution_source(self, **turn: Any) -> Any:
-        """This turn's execution tools: a ``SandboxToolProvider`` over the unit's registry and
-        sandbox, in its work folder, with the web tools when the definition grants ``web``, minting
-        under the unit's store and source; ``turn`` holds the turn's fields (``figure_sink``,
-        ``report_workspace``). Its reads and input hashing go through the unit's opener
+        """This turn's tools, the one provider of every team unit (user ruling 2026-12-04, D9): a
+        ``SandboxToolProvider`` over the unit's registry and sandbox, in its work folder, with the web
+        tools when the definition grants ``web`` (the unit's web source), minting under the unit's
+        store and source, refusing a store-writing tool where the unit holds reader keys (its
+        ``reach.stores``); ``turn`` holds the turn's fields (``figure_sink``, ``report_workspace``,
+        ``extra_tools``: a role's own tools). Its reads and input hashing go through the unit's opener
         (``unit.opener``, set at its wiring)."""
         from auto_research.agents import roles
 
+        web = "web" in self.definition.tool_sets
         return roles.SandboxToolProvider(
             self.registry, self.sandbox, cwd=self.report_dir, opener=getattr(self, "opener", None),
-            web_source=roles.WebSource() if "web" in self.definition.tool_sets else None,
+            web_source=(self.web_source or roles.WebSource()) if web else None,
             receipts=self.receipts,
             receipt_source=self.source if self.receipts is not None else None,
             store_records=self.store_records,
+            store_roles=dict(self.definition.reach.stores),
             **turn,
         )
 
@@ -1703,7 +1695,9 @@ class Unit(AgentRole):
             from auto_research.guard.channel import ASK
 
             granted.add(ASK)
-        registry = getattr(source, "registry", None)
+        # The turn's source's registry, else the unit's own (the librarian's provider holds its backend's
+        # tools as extra tools, ``agents.roles.LibrarianIOAgent``).
+        registry = getattr(source, "registry", None) or self.registry
         if definition.toolkits and registry is not None:
             # Every tool but another declared toolkit's (`toolkit_contract.owner`: the declared
             # toolkit a tool's key names): the toolkits the definition names, the backend's MCP

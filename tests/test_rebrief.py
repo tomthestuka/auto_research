@@ -63,7 +63,7 @@ def test_a_child_whose_life_ended_takes_no_brief_and_a_name_the_run_folder_holds
             rows.append({"event": event, "data": data})
 
     spawner = Spawner(Run(max_agents=20, max_depth=5, scope=RunScope(
-        read=frozenset({"run", "papers", "toolkits"}), write=frozenset({"own"}), network=True,
+        read=frozenset({"run", "runs", "papers", "toolkits", "software"}), write=frozenset({"own"}), network=True,
         environments=frozenset())), context=SimpleNamespace(run_id="rb", run_control=None, monitor=Monitor()))
     spawner.run.start(definition_of("reviewer"), instance="reviewer")
 

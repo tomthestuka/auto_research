@@ -145,7 +145,8 @@ TOOLSPEC_BLOCKS: tuple[Block, ...] = (
           Dependency, '{"link": "spec1"}'),
     Block("observed_issue", "observed_issue", "text", "for fix_existing: the symptom observed"),
     Block("validation_data", "validation_data", "jsonl",
-          "the store records the checks run on, at least one, as the catalog query lists them",
+          "the store records the checks run on, at least one, as the toolkit's catalog tool (data_catalog) "
+          "lists them",
           ValidationDataset, '{"store": "db", "bucket": "raw", "key": "obs/1/evt.fits", "version_id": "v1"}'),
     Block("proposed_checks", "proposed_checks", "jsonl",
           "the must-have tests; tolerance only when one applies",
@@ -174,7 +175,7 @@ JOB_BLOCKS: tuple[Block, ...] = (
     Block("wanted", "wanted", "text", "what the answer must hold: the quantity, its form, its unit"),
     Block("start_from", "start_from", "jsonl",
           "optional: what the receiver opens first, a receipt as {\"handle\": ...} or a store record as "
-          "the catalog query lists it ({\"store\", \"bucket\", \"key\", \"version_id\"})",
+          "the toolkit's catalog tool (data_catalog) lists it ({\"store\", \"bucket\", \"key\", \"version_id\"})",
           JobInput, '{"handle": "spectral_fit:r12"}'),
 )
 #: The answer to a job (``AnswerReport``, row RC2), filed by the asked unit in a turn of its own.

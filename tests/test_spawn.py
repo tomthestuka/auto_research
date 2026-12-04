@@ -73,7 +73,7 @@ def test_a_name_the_run_holds_is_refused_naming_its_holder():
     from auto_research.units.spawn import Spawner
 
     spawner = Spawner(Run(max_agents=20, max_depth=5, scope=RunScope(
-        read=frozenset({"run", "papers", "toolkits"}), write=frozenset({"own"}), network=True,
+        read=frozenset({"run", "runs", "papers", "toolkits", "software"}), write=frozenset({"own"}), network=True,
         environments=frozenset())), context=None)
     reviewer = definition_of("reviewer")
     spawner.run.start(reviewer, instance="reviewer")

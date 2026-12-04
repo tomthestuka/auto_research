@@ -11,6 +11,7 @@ turn, and that no conversation carries two schemas.
 from __future__ import annotations
 
 import ast
+import json
 from pathlib import Path
 
 
@@ -64,7 +65,8 @@ def test_no_role_composes_over_its_loop() -> None:
 
 def test_the_leads_cycle_declares_one_tool_set_across_its_coding_link(tmp_path) -> None:
     """The lead's turn opens a coding link, steers it to a commit and files, and every model call
-    of that turn is offered one declared tool set (one ``tools_json`` in the ledger). A second
+    of that turn is offered one declared tool set (one ``tools_json`` in the ledger), grown only by
+    the tool each commit adds to the holder's registry (row K7; the holder executes, row E1). A second
     provider built mid-turn would change the set between calls — a replayed trajectory could then
     name a tool the request no longer declares, the "Tool reference 'x' not found in available
     tools" run-killer (2026-07-29). One source per turn, swapped internally (the live
@@ -80,9 +82,21 @@ def test_the_leads_cycle_declares_one_tool_set_across_its_coding_link(tmp_path) 
     assert chain.lead.filed and chain.lead.commits(), chain.lead.error
     # The lead's own model calls (the co-lead's review loop records its own, under its own actor).
     turns = chain.lead.unit_events(".model_turn")
-    offered = {part["tools_sha256"] for event in turns for part in event["data"].values()
-               if isinstance(part, dict) and part.get("tools_sha256")}
-    assert len(turns) > 2 and len(offered) == 1, (len(turns), offered)
+    offered: list[list[str]] = []  # each distinct declared set's names, in the order first offered
+    for event in turns:
+        for part in event["data"].values():
+            if isinstance(part, dict) and part.get("tools_json"):
+                names = [d["name"] for d in json.loads(part["tools_json"])]
+                if names not in offered:
+                    offered.append(names)
+    assert len(turns) > 2 and offered, len(turns)
+    # The one change allowed (row E1: the holder executes): its registry reloads at its commit (row K7),
+    # so the set grows by the committed tool and never loses a tool.
+    for before, after in zip(offered, offered[1:]):
+        added = [name for name in after if name not in before]
+        assert set(before) <= set(after) and added, (before, after)
+        assert all(name.startswith("research_toolkit_") for name in added), added
+    assert len(offered) <= 1 + len(chain.lead.commits()), offered
 
 
 def test_the_leads_cycle_has_no_compose() -> None:

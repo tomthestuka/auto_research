@@ -76,8 +76,7 @@ so the data tool writes no figures. Brief no chain at all when the "missing
 capability" was an existing tool the worker mis-called, and say which tool covers it and how to
 call it — write your report instead and say so. Briefing `author_chain` means at least one link — it asks for the chain because
 that is what the runtime acts on. Before requesting a data-acquisition tool, list what the store
-already holds with the toolkit's catalog tool (an analyst runs it for you when you hold no toolkit
-tools), and acquire only the data it lacks.
+already holds with the toolkit's catalog tool, and acquire only the data it lacks.
 
 ## Writing the brief
 

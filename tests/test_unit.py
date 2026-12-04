@@ -72,7 +72,7 @@ def test_a_unit_whose_store_the_run_binds_is_refused_at_wiring_without_its_keys(
 
     monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
     lead = no_call_lead()
-    assert dict(lead.definition.reach.stores) == {"db": "reader"}
+    assert dict(lead.definition.reach.stores) == {"db": "producer"}  # a plain analyst's (user ruling Q6)
     run = RunContext(run_id="w1-keys", keys=keys, stores=(SimpleNamespace(name="db"),))
     with pytest.raises(RuntimeError, match=r"analyst_lead: .*names store db in reach\.stores, which the run binds"):
         asyncio.run(wire_unit(lead, "analyst_lead", run))
@@ -154,7 +154,7 @@ def test_a_unit_wired_and_its_packages_imported_load_no_pipeline(tmp_path):
         "reviewer = ReviewerAgent(model=NoCallModel())\n"
         "run = RunContext(run_id='w1-boundary')\n"
         "asyncio.run(wire_unit(reviewer, 'reviewer', run))\n"
-        "assert reviewer.tools is not None and reviewer.opener is not None\n"
+        "assert reviewer.sandbox is not None and reviewer.opener is not None\n"
         "reviewer.opener.close()\n"
         "from auto_research.agents.roles import AnalystAgent\n"
         "from tests.seats import coordinator_definition\n"

@@ -246,33 +246,6 @@ def check_reach_excludes_repo(definitions: Mapping[str, Any] | None = None) -> N
                          "entry outside it.")
 
 
-def check_reach_excludes_other_toolkits(definitions: Mapping[str, Any] | None = None) -> None:
-    """Launch preflight ``reach_excludes_other_toolkits``: no folder an executing unit reads equals or
-    holds a declared toolkit's checkout the unit does not name (a ``software`` entry over a toolkit's
-    parent would hand a worker another toolkit's code and its own tools' sources). Checked on every
-    definition's reach, resolved for a stand-in run as :func:`check_reach_excludes_repo` does. The
-    ``runs`` place holds the coding pipeline's authoring worktrees (``<run>/authoring``), a residual.
-    ``definitions``: as :func:`check_reach_excludes_repo`'s."""
-    from auto_research.toolkit_contract import toolkits
-    from auto_research.units.definitions import load_definitions
-
-    problems: list[str] = []
-    for name, definition in sorted((load_definitions() if definitions is None else definitions).items()):
-        if not definition.execution:
-            continue
-        reach = resolve_reach(definition, run_id="preflight", instance=name)
-        for contract in toolkits():
-            if contract.name in definition.toolkits:
-                continue
-            checkout = contract.root.resolve()
-            problems += [f"{name}: {path} {'is' if path.resolve() == checkout else 'holds'} toolkit "
-                         f"{contract.name}'s checkout ({checkout})" for path in reach.read
-                         if checkout.is_relative_to(path.resolve())]
-    if problems:
-        raise ValueError("an executing unit's reach would include a toolkit it does not name: " + "; ".join(problems)
-                         + ". Move that toolkit, or the agent_fs_readonly entry, so neither holds the other.")
-
-
 __all__ = [
     "PLACES",
     "RUNTIME_PLACES",
@@ -281,7 +254,6 @@ __all__ = [
     "Reach",
     "ReachContext",
     "RunScope",
-    "check_reach_excludes_other_toolkits",
     "check_reach_excludes_repo",
     "make_runtime_roots",
     "reach_beyond",

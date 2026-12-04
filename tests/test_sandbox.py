@@ -421,7 +421,7 @@ class TestWorkerReactLoop:
 
         model = _PlainModel()
         w = AnalystAgent(model=model)  # no sandbox/registry
-        with pytest.raises(RuntimeError, match="an analyst with an execution backend needs a sandbox"):
+        with pytest.raises(RuntimeError, match="an analyst needs a sandbox and a toolkit registry"):
             asyncio.run(w.run_brief("q", sender="analyst_lead"))
         assert model.calls == 0
 

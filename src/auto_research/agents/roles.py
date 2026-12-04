@@ -572,9 +572,9 @@ class ReviewerAgent(Unit):
         from auto_research.provenance.bindings import escape_reserved
         from auto_research.units.spawn import held_channel
 
-        if self.tools is None or self.receipts is None or self.report_dir is None:
+        if self.sandbox is None or self.registry is None or self.receipts is None or self.report_dir is None:
             raise RuntimeError(
-                "the reviewer needs its tools, the run's receipt store and a report folder; "
+                "the reviewer needs its execution backend, the run's receipt store and a report folder; "
                 "the runtime wires all three (units.wiring.wire_unit)"
             )
         store = self.receipts
@@ -663,15 +663,18 @@ class ReviewerAgent(Unit):
             viewable=self._viewable_by_message,
         )
 
-    def _review_source(self, lookup: Any, workspace: ReportWorkspace) -> Any:
-        """A reviewer turn's tools: its read-only set with this turn's paper reader (its ``papers``
-        set), the configured provider never changed."""
+    def _review_source(self, lookup: Any, workspace: ReportWorkspace | None) -> Any:
+        """A reviewer turn's tools: its execution source (the shell, its toolkit's tools, its read and
+        web tools; user ruling 2026-12-04 1, D9) with its ``papers`` set as extra tools: this turn's
+        paper reader and the knowledge base's ``text_search``."""
+        from auto_research.agents.librarian_tools import text_search_tool
         from auto_research.agents.paper_tools import PaperReader
         from auto_research.env import papers_dir as _papers_dir
+        from auto_research.guard.inputs import Scope
 
-        # The knowledge base the reader takes titles and identifiers from: the provider's, or the
+        # The knowledge base the reader takes titles and identifiers from: the unit's, or the
         # default database `text_search` itself falls back to, so the two never disagree.
-        storage = getattr(getattr(self.tools, "retrieval", None), "storage", None) or Storage()
+        storage = getattr(self.retrieval, "storage", None) or Storage()
         papers = _papers_dir().resolve()
         reader = PaperReader(
             # A paper receipt is evidence: only a PDF in the papers folder becomes one, never a file
@@ -681,7 +684,12 @@ class ReviewerAgent(Unit):
             storage=storage,
             unreadable_action="state it as a limitation if the review depended on it",
         )
-        return self.read_only_source(report_workspace=workspace, extra_tools=[reader.tool()])
+        extra = [reader.tool()]
+        if "papers" in self.definition.tool_sets:
+            # Its searches are receipted under its source, the record of where it looked.
+            scope = Scope(store=self.receipts, source=self.source, opener=getattr(self, "opener", None))
+            extra.append(text_search_tool(self.retrieval, storage, scope))
+        return self.execution_source(report_workspace=workspace, extra_tools=extra)
 
     async def _brief_turn(self, payload: dict[str, Any], *, answer: Any = None) -> tuple[Any, UnitTurn, Any]:
         """A turn from a brief (a spawned reviewer's, or a starting seat under a parent): the reviewer's
@@ -691,9 +699,9 @@ class ReviewerAgent(Unit):
         job, row RC2) the same tools and scope write that answer, its review count unmoved."""
         from auto_research.provenance import ScopedLookup
 
-        if self.tools is None or self.receipts is None or self.report_dir is None:
-            raise RuntimeError("a reviewer needs its tools, the run's receipt store and a report folder; "
-                               "the runtime wires all three (units.wiring.wire_unit)")
+        if self.sandbox is None or self.registry is None or self.receipts is None or self.report_dir is None:
+            raise RuntimeError("a reviewer needs its execution backend, the run's receipt store and a report "
+                               "folder; the runtime wires all three (units.wiring.wire_unit)")
         admitted = [payload["brief_receipt"]] if payload.get("brief_receipt") else []
         lookup = self.citable(ScopedLookup(self.receipts, own_source=self.source, admitted=admitted))
         if answer is not None:
@@ -872,11 +880,23 @@ class LibrarianIOAgent(Unit):
         # report cites: the spawn registry's delivery, ``cited_receipts``).
         self.last_receipts: dict[str, Receipt] = {}
 
+    def _backend_tools(self) -> list[Any]:
+        """Its execution backend's tools, each run by its execution source (``Unit.execution_source``:
+        validated, bracketed and receipted under its source), as extra tools of its literature provider:
+        every tool that source declares and its definition grants (its shell, environment and toolkit
+        tools; user rulings 2026-12-04 1, Q5). None without a backend wired (a librarian built alone)."""
+        if self.sandbox is None or self.registry is None:
+            return []
+        backend = self.execution_source()
+        granted = self.granted_tools(backend)
+        return [(definition, functools.partial(backend.execute, definition["name"]))
+                for definition in backend.tool_definitions() if definition.get("name") in granted]
+
     def _literature_provider(self, name: str) -> Any:
-        """A librarian turn's source: its ``literature`` tool set and its report (its own editor, the
-        literature report's: ``report_models``), minting under the unit's source; its citable scope
-        widened by what its children's reports cite (``Unit.citable``). ``name``: the report record's
-        file."""
+        """A librarian turn's source: its ``literature`` tool set, its execution backend's tools
+        (:meth:`_backend_tools`) and its report (its own editor, the literature report's:
+        ``report_models``), minting under the unit's source; its citable scope widened by what its
+        children's reports cite (``Unit.citable``). ``name``: the report record's file."""
         import tempfile
 
         from auto_research.agents.librarian_tools import LibrarianToolProvider
@@ -892,6 +912,7 @@ class LibrarianIOAgent(Unit):
             papers_dir=papers_dir(),
             source_key=self.source,
             record=self._record,
+            extra_tools=self._backend_tools(),
         )
         self.citable(provider.scope)
         return provider
@@ -1015,8 +1036,8 @@ class AnalystAgent(Unit):
     One definition, class, report and prompt for every analyst (step 6a row S, user rulings
     2026-11-30): what a unit does is its brief, and what it may do is its seat (its execution
     backend, tool sets, reach and grant). An analyst with an execution backend runs the toolkit's
-    tools in its jailed REPL (``SandboxToolProvider``, :meth:`Unit.execution_source`); one without
-    reads and coordinates (its read tools, :meth:`Unit.read_only_source`); one whose grant lists
+    tools in its jailed REPL (``SandboxToolProvider``, :meth:`Unit.execution_source`), every analyst
+    (user ruling 2026-12-04 1); one whose grant lists
     definitions spawns children and re-briefs them inside its own turn; one whose grant names a toolkit
     holds that toolkit's coding pipeline for every turn (``Unit._seat_react``, row K6).
 
@@ -1025,7 +1046,7 @@ class AnalystAgent(Unit):
     starts from the earlier turns rebuilt from it. Its figure catalog holds its own figures (``self``)
     and, one slot per child, the figures each child's delivered report placed
     (:meth:`receive_child_report`), so ``[<child>:k]`` places a child's figure. A turn whose backend or
-    read tools are not wired refuses as a wiring error (ruling Q3, 2026-11-21): nothing composes a
+    backend is not wired refuses as a wiring error (ruling Q3, 2026-11-21): nothing composes a
     report on its behalf (§9.3.1).
     """
 
@@ -1098,41 +1119,31 @@ class AnalystAgent(Unit):
         return workspace
 
     async def _brief_turn(self, payload: dict[str, Any], *, answer: Any = None) -> tuple[Any, UnitTurn, Any]:
-        """A turn from a brief: with an execution backend, its execution source (started as the turn
-        starts, ``Unit._start_processes``) and the environment named in the task; without one, its read
-        tools. With ``answer`` (a job, row RC2) the same tools write that answer; its turn count, tool
-        results, figure catalog and last report are unmoved (the answer's figures go to a list of the
-        turn's own)."""
-        executing = bool(self.definition.execution)
-        if executing and (self.sandbox is None or self.registry is None):
+        """A turn from a brief: its execution source (started as the turn starts,
+        ``Unit._start_processes``) and the environment named in the task. With ``answer`` (a job, row
+        RC2) the same tools write that answer; its turn count, tool results, figure catalog and last
+        report are unmoved (the answer's figures go to a list of the turn's own)."""
+        if self.sandbox is None or self.registry is None:
             raise RuntimeError(
-                "an analyst with an execution backend needs a sandbox and a toolkit registry; "
+                "an analyst needs a sandbox and a toolkit registry, its execution backend; "
                 "the runtime wires both (units.wiring.wire_unit)"
             )
-        if not executing and self.tools is None:
-            raise RuntimeError("an analyst needs its read tools; the runtime wires them (units.wiring.wire_unit)")
-        if executing:
-            payload["environment"] = _environment_brief(self.sandbox)
+        payload["environment"] = _environment_brief(self.sandbox)
         catalogue = self._catalogue()
         if catalogue:
-            # What it can run (an executing analyst: its own toolkit's tools, as its registry serves them),
-            # or what the analysts it briefs can run (every declared toolkit's), read at the turn's start.
-            payload["tools"] = (f"Available sandbox tools:\n{catalogue}" if executing else
-                                f"The toolkits' tools, which an analyst with an execution backend runs:\n{catalogue}")
+            # What it can run: its own toolkit's tools, as its registry serves them at the turn's start.
+            payload["tools"] = f"Available sandbox tools:\n{catalogue}"
         if answer is not None:
             held = answer(self.citable(_receipt_scope(self.receipts, self.agent_key and self.source)))
-            source = self.execution_source(figure_sink=[]) if executing else self.read_only_source()
+            source = self.execution_source(figure_sink=[])
             source.answer_workspace = held
             return (source, UnitTurn(report=held, viewable=self._viewable_by_message),
                     lambda: held.written_report)
         self.last_tool_results = []
         self._round += 1
         workspace = self._make_report_workspace()
-        if executing:
-            provider = self.execution_source(figure_sink=self._figure_catalog.setdefault("self", []),
-                                             report_workspace=workspace)
-        else:
-            provider = self.read_only_source(report_workspace=workspace)
+        provider = self.execution_source(figure_sink=self._figure_catalog.setdefault("self", []),
+                                         report_workspace=workspace)
         if self._figure_catalog.get("self"):
             # B18: the citable label of every figure an earlier turn produced (a new one is labelled in
             # the tool result that makes it); text only, the images are not resent.
@@ -1148,19 +1159,8 @@ class AnalystAgent(Unit):
         return provider, UnitTurn(report=workspace, viewable=self._viewable_by_message), filed
 
     def _catalogue(self) -> str | None:
-        """The tool catalogue its turn names: an executing analyst's own registry's (its toolkit, a
-        reload shown); else every declared toolkit's, read again when a checkout moved (row K7)."""
-        registry = self.registry
-        if not self.definition.execution:
-            registry = self.__dict__.get("_toolkits_registry")
-            if registry is None:
-                from auto_research.sandbox.registry import ToolkitRegistry
-                from auto_research.toolkit_contract import toolkits
-
-                registry = self._toolkits_registry = ToolkitRegistry(toolkits())
-            else:
-                registry.refresh()
-        catalogue = getattr(registry, "tool_catalogue", None)
+        """The tool catalogue its turn names: its own registry's (its toolkit, a reload shown)."""
+        catalogue = getattr(self.registry, "tool_catalogue", None)
         return catalogue() if catalogue is not None else None
 
     def receive_child_report(self, child: str, report: Any) -> list[str]:

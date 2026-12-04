@@ -3682,9 +3682,14 @@ class SandboxToolProvider:
         record_versions: Callable[[str, str, str], str] | None = None,
         store_records: Any | None = None,
         opener: Any | None = None,
+        store_roles: Mapping[str, str] | None = None,
     ) -> None:
         self.registry = registry
         self.sandbox = sandbox
+        # The store role the unit's keys hold in each store (its definition's ``reach.stores``): a tool
+        # whose manifest ``writes`` a store where it holds ``reader`` keys is refused before it runs
+        # (:meth:`refused`; user ruling 2026-12-04, D8). Empty: no store role is known, nothing refused.
+        self.store_roles = dict(store_roles or {})
         # The unit's opener (``sandbox.opener.Opener``, step 3): its ``read_file`` and the hashing of
         # its calls' inputs are answered inside its own jail. ``None``: it reads nothing, and so it
         # may mint nothing: a receipt without its inputs would lose its ancestry unseen.
@@ -3731,12 +3736,17 @@ class SandboxToolProvider:
         # The one paged read every role has (the builtin server's 64 KB read is gone, 2026-10-17).
         contracts = getattr(self.registry, "contracts", None)
         roots = _toolkit_roots_text(contracts() if callable(contracts) else None)
+        # It names the PDF reader the turn declares (the reviewer's read_paper), none when it declares none.
+        from auto_research.agents.paper_tools import READ_PAPER_TOOL
+
+        pdf = any(d.get("name") == READ_PAPER_TOOL for d, _ in getattr(self, "extra_tools", ()))
         defs.append(read_file_tool_def(
             f"Give a path inside the allow-list (your folder, the toolkit{'s' if len(roots) > 1 else ''} "
             f"at {', '.join(roots)}, "
             "the analysis software); a relative path is read from your folder. The toolkit's "
             "README.md files (its root and each package) brief its domain. Files your shell wrote "
-            "to /tmp are its own: read those with bash_exec.",
+            "to /tmp are its own: read those with bash_exec."
+            + (f" Read a local PDF with {READ_PAPER_TOOL} instead." if pdf else ""),
             path_hint="Path to the file: absolute, or relative to your folder.",
         ))
         if self.web_source is not None:
@@ -3823,8 +3833,16 @@ class SandboxToolProvider:
                          fn=spec.get("fn"), writes=tuple(spec.get("writes") or ()), returns=spec.get("returns"))
 
     def refused(self, entry: ToolEntry, arguments: Mapping[str, Any]) -> ToolOutcome | None:
-        """No call is refused here before it is prepared: ``bash_exec`` runs in the unit's shell
-        server, whose jail is its fence, and a toolkit tool's paths are checked by its jail."""
+        """A toolkit tool whose manifest ``writes`` a store where the unit holds ``reader`` keys
+        (:attr:`store_roles`), refused before anything is prepared (the tool stays declared, CLAUDE.md
+        §3; user ruling 2026-12-04, D8): its keys could not write, so the call would only fail inside
+        the store. Nothing else is refused here: ``bash_exec`` runs in the unit's shell server, whose
+        jail is its fence, and a toolkit tool's paths are checked by its jail."""
+        roles = getattr(self, "store_roles", None) or {}  # a provider built without __init__ (tests): none
+        for store in entry.writes:
+            if roles.get(store) == "reader":
+                return ToolOutcome(text=(f"this tool writes store {store}, where you hold reader keys; brief or "
+                                         "ask an analyst that produces it"), is_error=True)
         return None
 
     async def shell_environment(self) -> tuple[Any | None, ToolOutcome | None]:

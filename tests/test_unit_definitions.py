@@ -84,7 +84,8 @@ def test_the_four_definitions_load_on_the_default_config(definitions):
 
 
 def test_the_definitions_are_read_from_the_configured_directory(tmp_path, monkeypatch):
-    for name in ("models.yaml", "model_capabilities.yaml"):
+    # The reviewer names its toolkit (row E1), so its configuration declares one.
+    for name in ("models.yaml", "model_capabilities.yaml", "orchestration.yaml"):
         shutil.copy(repo_config_dir() / name, tmp_path / name)
     (tmp_path / "units").mkdir()
     shutil.copy(repo_config_dir() / "units" / "reviewer.yaml", tmp_path / "units" / "reviewer.yaml")
@@ -141,7 +142,7 @@ REFUSALS = [
     ("reviewer", "source", "rev:d1", "should match pattern"),
     ("analyst", "execution", _DROP, "Field required"),
     ("analyst", "execution", "yes", "valid boolean"),
-    ("reviewer", "toolkits", ["research_toolkit"], "execution must be true"),
+    ("overseer", "toolkits", ["research_toolkit"], "execution must be true"),
     ("reviewer", "tool_sets", ["read_file", "web", "papers", "literature"], "more than once"),
 ]
 

@@ -64,7 +64,7 @@ def _worker(folder):
     from auto_research.sandbox.registry import ToolkitRegistry
 
     handle = _RecordingHandle(load_registry().resolve("analyst").handles[0])
-    worker = AnalystAgent(model=handle, prompt=load_prompt("analyst", execution=True))
+    worker = AnalystAgent(model=handle, prompt=load_prompt("analyst"))
     worker.agent_key = "analyst_worker_0"
     worker.report_dir = folder
     toolkit_root = configured_toolkit_root()

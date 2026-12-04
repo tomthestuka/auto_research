@@ -327,8 +327,11 @@ def test_turn_end_locks_and_mints_every_brief_of_the_turn(tmp_path):
 
     from tests.seats import holder_source
 
+    from auto_research.agents.react import ReadOnlyToolProvider
+
     store = ReceiptStore(tmp_path / "receipts")
-    holder, cycle = holder_source()
+    # A provider whose turn_end reads its own validator (the result report is not under test here).
+    holder, cycle = holder_source(source=ReadOnlyToolProvider(roots=[]))
     holder.receipts, holder.receipt_source, holder.turn_end_validator = store, "analyst_lead", lambda: []
     lead = with_report_tools(holder)
     lead.report_workspace = ReportWorkspace(
@@ -355,9 +358,11 @@ def test_turn_end_refuses_a_turn_whose_brief_is_invalid(tmp_path, monkeypatch):
     from tests.test_chain_advance import _link
 
     def lead_with_brief(root: Path):
+        from auto_research.agents.react import ReadOnlyToolProvider
         from tests.seats import holder_source
 
-        lead, cycle = holder_source()
+        # A provider whose turn_end reads its own validator (the result report is not under test here).
+        lead, cycle = holder_source(source=ReadOnlyToolProvider(roots=[]))
         lead.turn_end_validator = lambda: []
         lead.report_workspace = ReportWorkspace(
             report_path=root / "r.jsonl", report_model=AnalystReport, catalog={},
