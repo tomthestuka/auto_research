@@ -104,24 +104,6 @@ def test_launch_accepts_a_registered_runtime_on_a_unit(monkeypatch):
 # ── a turn on a session ────────────────────────────────────────────────────────────────────
 
 
-def test_a_worker_files_on_a_session_and_the_runtime_is_interrupted_at_acceptance(tmp_path):
-    """The door serves the seat's tools (its lines, its receipts); the accepted ``turn_end`` is the
-    last thing the runtime sees (ruling C6): interrupted, no request after it, the turn filed."""
-    async def go():
-        async with open_run(tmp_path) as run:
-            factory = _on_session(run, "worker")
-            turn = await run.turn("worker", run.file_script("worker"))
-            return turn, factory.sessions
-
-    turn, sessions = asyncio.run(go())
-    assert turn.filed, turn.error
-    (session,) = sessions
-    _, _, end = report_tools("worker")
-    assert session.interrupts == 1 and session.requests == 2 and not session.closed
-    assert [r.name for r in turn.tool_results] == [report_tools("worker")[0], end]
-    assert "filed" in _kinds(turn) and "no_report" not in _kinds(turn)
-
-
 def test_the_same_turn_records_alike_on_our_loop_and_on_a_session(tmp_path):
     """Cross-runtime parity: one script on ``auto_research`` and on a scripted session files the
     same report through the same tool results, ending in the same record."""
@@ -402,16 +384,30 @@ def test_an_unfiled_fresh_turn_drops_the_kept_turn_and_its_own_session(tmp_path,
 
 
 def test_a_fresh_turn_closes_the_session_the_last_filed_turn_kept(tmp_path):
+    """Two filed worker turns on a session: the second closes the session the first kept.
+
+    Since row TT (main's ruling on consolidating tests over one setup), the first turn also makes the
+    assertions of ``test_a_worker_files_on_a_session_and_the_runtime_is_interrupted_at_acceptance``: the
+    door serves the seat's tools (its lines, its receipts); the accepted ``turn_end`` is the last thing
+    the runtime sees (ruling C6): interrupted, no request after it, the turn filed, its session kept."""
     async def go():
         async with open_run(tmp_path) as run:
             factory = _on_session(run, "worker")
+            turn = await run.turn("worker", run.file_script("worker"))
+            (session,) = factory.sessions
+            after_first = (session.interrupts, session.requests, session.closed)
             await run.turn("worker", run.file_script("worker"))
-            await run.turn("worker", run.file_script("worker"))
-            return factory.sessions
+            return turn, after_first, factory.sessions
 
-    first, second = asyncio.run(go())
+    turn, (interrupts, requests, closed), (first, second) = asyncio.run(go())
+    # (absorbed) The first turn files on its session, interrupted at its acceptance, the session kept.
+    assert turn.filed, turn.error
+    _, _, end = report_tools("worker")
+    assert interrupts == 1 and requests == 2 and not closed
+    assert [r.name for r in turn.tool_results] == [report_tools("worker")[0], end]
+    assert "filed" in _kinds(turn) and "no_report" not in _kinds(turn)
+    # The second, fresh turn closes the session the first kept.
     assert first.closed and not second.closed
-
 
 def test_a_resume_with_its_session_closed_ends_recorded_and_leaves_the_text(tmp_path):
     """The kept session is gone (closed by a teardown): the resume ends at once with a record,

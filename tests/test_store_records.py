@@ -638,8 +638,17 @@ def test_a_retried_claim_that_dies_before_its_commit_is_stamped_through_it(world
 def test_a_window_the_catalog_did_not_close_reaches_no_later_call(world, monkeypatch, silent_at_close):
     """Review (recency) F1: a stamp retried after the next call searches only its own window: up to the
     id read at its close, or, when the catalog was silent then, no events at all; so the next call's
-    product never carries this call's flag."""
+    product never carries this call's flag. The catalog's silence at the close spends its retry budget
+    (``store_catalog_retry_s``), which this test does not bound: set short through production's
+    settings, as its neighbours do (row TT), and put back after."""
+    import yaml
+
+    from auto_research.config_paths import orchestration_yaml
     from auto_research.store import records as records_module
+    from tests.test_store_servers import set_settings
+
+    before = (yaml.safe_load(orchestration_yaml().read_text()) or {}).get("store_catalog_retry_s", 30)
+    set_settings(store_catalog_retry_s=3)
 
     real_last, real_stamp = records_module.StoreRecords._last_events, records_module.StoreRecords._stamp
     real_dsn, seen = records_module.StoreRecords._dsn, {"closed": False, "stamps": 0}
@@ -663,10 +672,13 @@ def test_a_window_the_catalog_did_not_close_reaches_no_later_call(world, monkeyp
 
     monkeypatch.setattr(records_module.StoreRecords, "_last_events", silent_once_at_close)
     monkeypatch.setattr(records_module.StoreRecords, "_stamp", first_stamp_fails)
-    out, first = world.call(PRODUCE, {"subject": f"s25d{silent_at_close}", "fail": True})
-    assert ("unverified" in first.flags and "objects only" in out.text) is silent_at_close
-    _out, second = world.call(PRODUCE, {"subject": f"s25e{silent_at_close}"})  # a clean call; the pending stamp lands here
-    assert _flags_of(world, _product_of(world, second.writes[0].key)) == []
+    try:
+        out, first = world.call(PRODUCE, {"subject": f"s25d{silent_at_close}", "fail": True})
+        assert ("unverified" in first.flags and "objects only" in out.text) is silent_at_close
+        _out, second = world.call(PRODUCE, {"subject": f"s25e{silent_at_close}"})  # a clean call; the pending stamp lands here
+        assert _flags_of(world, _product_of(world, second.writes[0].key)) == []
+    finally:
+        set_settings(store_catalog_retry_s=before)
 
 
 def test_a_stamp_that_cannot_reach_the_catalog_is_retried_with_the_next_call(world, monkeypatch):
