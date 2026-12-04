@@ -1754,6 +1754,10 @@ there can still run past their scripts.
 `config/observations.yaml`; they move to store records at the next rerun (a new baseline); the 2026-08-26 pruning cache
 leak stands as ruled.
 
+**Housekeeping after Phase 3** (user, 2026-12-04, parked): working conventions move out of this file and git into a
+local, untracked file beside the memory items (§3's "Coding subagents" and process items, §13 "This machine", their
+changelog lines); this file keeps repository information and the working rules every contributor needs.
+
 ## Changelog
 
 Phases 1–2: `CLAUDE_p1.md`, `CLAUDE_p2.md` (last entry 2026-09-25). Compacted 2026-11-21, 2026-11-30 and 2026-12-02:
