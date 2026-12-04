@@ -1031,7 +1031,8 @@ state under the data dir).
   per link, `<holder>_l<n>_colead`, a member of its holder (in no cap, off the channel, never listed by `list_peers`,
   ended by a subtree stop, its seat file written at `pipeline.link.open` with the link's chosen member), each review
   a fresh keyed turn `review/<k>` through its own door over the place `submission`; a shell only (no REPL: it runs
-  no toolkit tool, so all it runs is navigation; user's D2 pending), no network or web, a throwaway CI store per review
+  no toolkit tool as a registered call, so all it runs is navigation; it runs the submitted tree's code, new
+  tool included, through its shell; user D2, 2026-12-04), no network or web, a throwaway CI store per review
   turn for a tree with a store tool, no store keys; a shell or CI store that fails to start is the review's
   infrastructure failure (no credit); a review in flight at a crash is re-run as a new keyed turn. A unit is told the
   landings of the toolkits it runs and of its author target only; a holder's task catalogue lists its own toolkits and
