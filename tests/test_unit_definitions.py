@@ -165,6 +165,23 @@ def test_each_refusal_names_the_file_and_the_field(tmp_path, name, field, value,
     assert field in message and says in message, message
 
 
+@pytest.mark.parametrize("name", ["reviewer", "librarian_io", "analyst"])
+def test_a_team_definition_turned_to_no_execution_is_refused_even_when_its_schema_allows_it(tmp_path, name):
+    """Row E1 (user ruling 2026-12-04 1): every team unit executes. A definition the schema alone accepts
+    without execution (no toolkit, no environment, no store) is refused at load naming ``execution``;
+    only the run's own units (``RUN_ONLY_DEFINITIONS``, the overseer) run no process."""
+    folder = _copy_units(tmp_path)
+    path = folder / f"{name}.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data.update(execution=False, toolkits=[])
+    data["reach"].update(environments=[], stores={})
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    with pytest.raises(DefinitionError) as refused:
+        load_definitions(folder)
+    message = str(refused.value)
+    assert message.startswith(f"{path}: ") and "execution: false, and every unit of the team executes" in message, message
+
+
 def test_a_file_that_is_not_a_mapping_is_refused(tmp_path):
     folder = _copy_units(tmp_path)
     (folder / "reviewer.yaml").write_text("- reviewer\n", encoding="utf-8")
