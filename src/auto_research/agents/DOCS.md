@@ -1173,3 +1173,5 @@ Rulings in force (detail in the body where it states current behaviour):
   `prompts.UNIT_PROMPT_ROLES` gains `analyst_colead`. The parked benchmark's `drive_authoring` is adapted
   (its loop text names `read_file` only; it lists no folder).
 - 2026-12-04 — `conventions.md` "How the team talks": a response's calls run in order and a long call holds the rest (send a hand-off or `message` first); a brief's time limit counts from its arrival, read with `date` in the shell (user ruling; the S7 audit's prompt gaps).
+- 2026-12-04 — Row TT: `Role.stop_gate` (the unit's `guard.stop.StopGate` over its run_control, recording
+  `unit.stop.held` through `_record`), passed to its loop (`gate=`) and its door (`role_door`).

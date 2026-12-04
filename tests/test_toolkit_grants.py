@@ -20,9 +20,8 @@ import pytest
 
 from auto_research import toolkit_contract
 from auto_research.config_paths import CONFIG_DIR_ENV
-from auto_research.env import RUNTIME_DIR_ENV
 from tests.fixtures import toolkit as fixture
-from tests.fixtures.reach import own_folder
+from tests.fixtures.reach import own_folder, own_runtime_dir
 
 ANALYSIS_PREFIX = Path(sys.prefix)
 OTHER = "other_toolkit"  # the second fixture toolkit's name: registered for no unit
@@ -204,7 +203,7 @@ def test_run_research_refuses_a_renamed_resume_before_its_preflight(tmp_path, co
 
     root = _toolkit(tmp_path)
     configure(root)
-    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    own_runtime_dir(monkeypatch, tmp_path / "runtime")
     run_id = "resume-renamed"
     store = ReceiptStore.for_run(runtime.run_dir(run_id))
     store.mint(source="analyst_worker_0", kind="result", produced_by=f"old_name.{fixture.PKG_NAME}.x",

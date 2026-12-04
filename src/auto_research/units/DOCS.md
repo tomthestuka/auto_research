@@ -214,7 +214,7 @@ further (`units.seats`).
   seat file holds the choice, so a resume runs the child on it); its first brief handed through the
   one transport (`Spawner.brief`, key `brief/1`, below). All of this runs in the child's own task, which
   owns its life: wired over processes of its own (`dataclasses.replace(context,
-  processes=UnitProcesses(), sandboxes=[])`; none starts at wiring, each at the child's first turn), then
+  processes=UnitProcesses(), sandboxes=[])`; none starts at wiring: its REPL at the child's first turn, its shell at its first shell call), then
   each brief it is handed, one keyed turn each in order (`Child.queue`, `_briefs`), for the run's life;
   its REPL, driver, shell, opener and `/tmp` close in its `finally` (`spawn.close_error` recorded, never
   raised). The answer returns once the child is wired: its name, its address and receipt source; a child
@@ -526,7 +526,8 @@ a child (the name its parent gave it), then opens the instance on the ledger its
  orch · sandbox_settings (first toolkit)       3 reach.stores → issue_unit_keys (store.credentials.issue)
  retrieval · web_source · router               4 execution → fresh /tmp, its shell (not started), its toolkit's
  registries {instance} · sandboxes [REPL]         registry (its own, row K7), its REPL, store_records, aborter; every
-                                                  process starts at the unit's first turn (R2g)
+                                                  REPL starts at the unit's first turn (R2g), its
+                                                  shell, built then, at its first shell call (TT)
                                                5 unit_opener over its reach
                                                6 unit.retrieval, unit.web_source (the run's)
                                                7 processes.adopt(instance): REPL, driver, opener, /tmp
@@ -2014,8 +2015,13 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
     shell refuses to start again, "closed at its stop"; each process closed once: its driver, opener and
     `/tmp` leave the run's lists (rebound) before anything is awaited, and while a `shutdown` is under way,
     which holds them, it closes the REPL alone; idempotent; a jail's last processes may still be exiting,
-    state D, when it returns). Step 5 R2g (user ruling Q7): nothing starts at wiring; a unit's shell and REPL start
-    at its first turn (`Unit._start_processes`), an opener at its first read. A start is bounded
+    state D, when it returns). Step 5 R2g (user ruling Q7): nothing starts at wiring; a unit's REPL starts
+    at its first turn (`Unit._start_processes`), an opener at its first read; its shell server is built
+    (its command: the activation sourced, a new environment state's bytecode cache seeded, each a process)
+    and started at its first shell-server call (`_Shell.call_tool` → `UnitProcesses.start`; row TT, main's
+    ruling 2026-12-04: lazy start at first use, as another toolkit's REPL), a start failure raising out of
+    that call as the turn's recorded failure; `add_shell(instance, make, tmp, listing)` holds the builder
+    (`make() -> MCPToolClient`), run in a thread by the shell's host task. A start is bounded
     (`shell_start_timeout_s`, 120 s) and one after `shutdown` raises (`closed`), each the turn's recorded
     end. **A shell that failed to start stays failed for that unit** (an agent's crash is not salvaged,
     user ruling 2026-11-23; its parent may spawn another), and so does a toolkit REPL that never ran
@@ -2222,3 +2228,11 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   (2026-11-18). A stop completed at a resume leaves pipeline members out (`units.run.ledger_parents`, so
   `stopped_set`): no `unit.stop` for a co-lead; `Pipeline.close_stopped` ends each closed link's co-lead
   "stopped by" its stopper before the group's end, as live (review C1 F5).
+- 2026-12-04 — Row TT (main's rulings): a unit's shell server is built and started at its first shell-server call,
+  never at a turn's start (`Unit._start_processes` starts the REPL alone; a start failure raises out of that call
+  as the turn's recorded failure, kept for the unit); its command (activation sourced, bytecode cache seeded) is
+  built at that start, so wiring starts no process (`UnitProcesses.add_shell(instance, make, ...)`, the builder
+  run in a thread by the host task). Tests: `test_lazy_start.py` (the wiring watched through `subprocess.Popen`;
+  the spawned worker's shell at its first shell call; the reviewer starts none).
+- 2026-12-04 — Row TT: `SessionDriver` hands its `DrivenTurn` the unit's stop gate (`Role.stop_gate`): after
+  the run's stop no request is framed and the session is interrupted (`harness.driven`, `guard.stop`).

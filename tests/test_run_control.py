@@ -106,25 +106,20 @@ def test_react_injects_steer_before_next_model_call():
     assert rc.drain_steer("w") == []  # consumed
 
 
-def test_react_does_not_consult_the_stop_flag():
-    """A stop is an interrupt, not a flag the loop polls (2026-07-31).
-
-    The cooperative wind-down this used to drive stopped a role's *tool use* and then let it —
-    and the whole pipeline behind it — keep making model calls. `/stop` now cancels the run task,
-    so `_react` has nothing to notice: with the flag set and no cancellation, the loop is
-    byte-identical to an ordinary one.
-    """
+def test_react_starts_nothing_once_the_runs_stop_is_requested():
+    """Row TT (main's ruling 2026-12-04, superseding this test's 2026-07-31 form, "the flag alone changes
+    nothing"): a stop is still an interrupt, never a cooperative wind-down that let roles keep making model
+    calls; and from its request until the run task's cancel nothing new starts. With the flag set and no
+    cancel to come (no run task), the loop sends no request and its turn ends cancelled."""
     rc = RunControl()
     rc.request_stop("human stop")
     model = _FakeModel()
     role = _bare_role(model, run_control=rc, agent_key="w")
 
-    asyncio.run(
-        role._react(seed_messages=_seed(), tools=_FakeTools(), action="analyze", cap=5)
-    )
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(role._react(seed_messages=_seed(), tools=_FakeTools(), action="analyze", cap=5))
 
-    assert len(model.calls) == 1  # the flag alone changes nothing
-
+    assert model.calls == []  # no request after the stop
 
 def test_react_cancellation_propagates_out_of_the_loop():
     """The interrupt reaches a role mid-await and is not swallowed on the way out."""
@@ -189,24 +184,21 @@ def _batched_response(names):
     )
 
 
-def test_stop_flag_mid_batch_does_not_skip_calls():
-    """The mid-batch skip went with the cooperative wind-down: an interrupt cancels the awaits
-    instead, so nothing has to synthesize a result for a call it declined to make."""
-    from auto_research.models.types import ToolResultMessage
-
+def test_a_stop_mid_batch_runs_none_of_the_batchs_later_calls():
+    """Row TT (main's ruling 2026-12-04, superseding this test's earlier form, "the flag no longer
+    short-circuits"): a stop requested while the batch's first call runs leaves the call in flight to end
+    as it would, and the door runs none of the later calls (each answered "not run: the run is
+    stopping"); no further request is sent and the turn ends cancelled."""
     rc = RunControl()
     tools = _BatchTools(on_first=lambda: rc.request_stop("human /stop"))
     model = _FakeModel([_batched_response(["slow", "slow", "slow"])])
     role = _bare_role(model, run_control=rc, agent_key="w")
 
-    messages, _, _ = asyncio.run(
-        role._react(seed_messages=_seed(), tools=tools, action="analyze", cap=5)
-    )
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(role._react(seed_messages=_seed(), tools=tools, action="analyze", cap=5))
 
-    assert tools.dispatched == ["slow", "slow", "slow"]  # the flag no longer short-circuits
-    results = [m for m in messages if isinstance(m, ToolResultMessage)][-1].results
-    assert [r.is_error for r in results] == [False, False, False]
-
+    assert tools.dispatched == ["slow"]  # the calls after the stop did not run
+    assert len(model.calls) == 1
 
 def test_steer_arriving_mid_batch_reaches_the_next_model_call():
     """A steer queued while a batch is running is delivered right after that batch."""

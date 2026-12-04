@@ -244,3 +244,19 @@ def test_the_suite_runs_in_a_private_runtime_dir(_runtime_dir_in_tmp):
     from auto_research import env
 
     assert env.runtime_data_dir() == _runtime_dir_in_tmp
+
+
+def test_the_runtime_reads_yaml_with_libyamls_parser_and_it_reads_our_configuration_alike():
+    """Row TT (main's ruling): configuration is re-read at each call by design, so the runtime parses
+    YAML with PyYAML's libyaml loader (``config_paths.load_yaml``), never the pure-Python one; a PyYAML
+    built without libyaml fails at import. Every YAML file of the repository's configuration and
+    unit templates parses to the same value as the pure-Python safe loader gives."""
+    import yaml
+
+    assert yaml.__with_libyaml__ and config_paths.YAML_LOADER is yaml.CSafeLoader
+    files = sorted(config_paths._REPO_CONFIG_DIR.rglob("*.yaml")) + sorted(
+        config_paths._REPO_CONFIG_DIR.rglob("*.yaml.example"))
+    assert files
+    for path in files:
+        text = path.read_text(encoding="utf-8")
+        assert config_paths.load_yaml(text) == yaml.safe_load(text), path

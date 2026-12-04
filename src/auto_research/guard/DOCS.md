@@ -343,6 +343,19 @@ ports the guard to other agent SDKs (the step-1 harness plan).
     a line, ignored at a resume); the fault ends the unit's turn as its recorded failure anyway.
 
 ## Interfaces / Contracts
+
+- **The run's stop gate** (`guard/stop.py`, row TT, main's ruling 2026-12-04): `StopGate(run_control,
+  record=None)`; `requested()` is true once the run's stop (or a failure ending the run) is requested,
+  for the rest of the run (a run ends at its stop; a resume is a fresh `RunControl`); `async hold()` returns
+  at once otherwise, else records `unit.stop.held` once (`HELD_EVENT`), awaits the stop's own task
+  (`RunControl.stopping`, shielded) and raises `CancelledError` if no cancel reached the task. Read by our
+  loop before each model call (`harness.loop`'s `gate`), by each runtime's driver at each request
+  (`harness.driven`), and by `Door.dispatch` (`gate=`), which answers a call arriving while it holds
+  `NOT_RUN` ("<name> was not run: the run is stopping.", nothing runs, no receipt). A unit's gate is
+  `roles.Role.stop_gate` (its run_control's; none without one); `loop_hooks.role_door` hands it to the
+  door. A parent's subtree stop keeps its own path; the gate holds new work only and drops nothing
+  filed. It also holds at the top of each loop iteration and at a turn's start (`Unit._history_seed`), whose
+  compaction may fork on the model (review TT 1).
 - **Tool-boundary parity (B23's contract).** For each role, driven through the freeze suite's
   drivers, the receipts minted, the ledger's `tool_call`/`tool_result` lines, `ledger_calls` and
   every tool result text equal the pre-B23 capture (`tests/test_guard_tool_wrapper.py`, fixture
@@ -815,3 +828,6 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   as the bracket's opening read does; `receipts.bracket`'s docstring names it.
 - 2026-12-03 — Subtree stop row S5: `_interrupted_stop` reads a `stop.end` the resume wrote (`resumed`) as cleanup finished at the restart.
 - 2026-12-04 — Row D1 (module unit_repl, user ruling 2026-12-04 3): `_READ_ONLY_FOLLOWS` loses `catalog_query`; the report-tool fixture's `lead_catalog` variant dropped and the fixture re-recorded; the tool-wrapper parity fixture re-recorded (folder reads in place of the listings).
+- 2026-12-04 — Row TT: `guard/stop.py` (`StopGate`, `NOT_RUN`, `HELD_EVENT`); `Door(gate=)` answers a call
+  arriving during the run's stop not run (the measured race: the root sent model requests between a /stop
+  and the run task's cancel, which waits for the stop's steps).

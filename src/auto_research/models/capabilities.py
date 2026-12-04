@@ -14,7 +14,7 @@ from typing import get_args
 
 import yaml
 
-from auto_research.config_paths import model_capabilities_yaml
+from auto_research.config_paths import YAML_LOADER, model_capabilities_yaml
 
 
 @dataclass(frozen=True)
@@ -33,11 +33,11 @@ class MissingModelCapability(ValueError):
 _FIELDS = ("images", "documents")
 
 
-class _UniqueKeyLoader(yaml.SafeLoader):
+class _UniqueKeyLoader(YAML_LOADER):
     """A safe loader that refuses a key given twice (a second entry would silently win)."""
 
 
-def _unique_mapping(loader: yaml.SafeLoader, node: yaml.MappingNode, deep: bool = False) -> dict:
+def _unique_mapping(loader: YAML_LOADER, node: yaml.MappingNode, deep: bool = False) -> dict:
     keys = [loader.construct_object(key, deep=deep) for key, _ in node.value]
     duplicate = next((key for key in keys if keys.count(key) > 1), None)
     if duplicate is not None:

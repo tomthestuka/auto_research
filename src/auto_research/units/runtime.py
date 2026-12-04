@@ -414,7 +414,7 @@ class SessionDriver:
                 grace_rounds=react_grace_rounds() if terminal_tools else 0, hooks=hooks,
                 session=opened.session, notices=loop_hooks.NOTICES,
                 accepted=lambda: turn.accepted, close=turn.close, prepare=prepare,
-                context=session_context(unit, runtime),
+                context=session_context(unit, runtime), gate=getattr(unit, "stop_gate", None),
             )
             if continuing is not None:
                 # The turn's counters as its record left them, so a crash grants no budget.

@@ -14,6 +14,8 @@ import os
 import re
 from pathlib import Path
 
+import pytest
+
 from auto_research.agents import compaction, history
 from auto_research.agents.roles import AnalystAgent
 from auto_research.harness import context
@@ -267,8 +269,11 @@ def test_a_link_the_runs_stop_ended_writes_its_record_and_reads_as_closed(tmp_pa
     control = RunControl()
     monitor = RunMonitor(run_id="r1", jsonl_path=tmp_path / "monitor.jsonl", chatter=3)
 
+    held: dict = {}
+
     def stop_during_the_link(lead, model):
         real, calls = model.call, [0]
+        held["lead"] = lead
 
         async def call(messages, **kwargs):
             calls[0] += 1
@@ -278,12 +283,15 @@ def test_a_link_the_runs_stop_ended_writes_its_record_and_reads_as_closed(tmp_pa
         model.call = call
 
     look = ("read_file", {"path": str(tmp_path)})
-    outcome, model, *_ = _cycle(tmp_path, monkeypatch, [[CHAIN], [look], *FINISH], verdicts=[],
-                                monitor=monitor, run_control=control, setup=stop_during_the_link)
+    # Since row TT nothing new starts once the run's stop is requested (guard.stop): the lead's next
+    # request is held and its turn ends cancelled, as the stop's cancel would end it.
+    with pytest.raises(asyncio.CancelledError):
+        _cycle(tmp_path, monkeypatch, [[CHAIN], [look], *FINISH], verdicts=[],
+               monitor=monitor, run_control=control, setup=stop_during_the_link)
     (record,) = [r["data"] for r in _rows(monitor.jsonl_path) if r["event"] == "analyst.tool.link_record"]
     assert (record["link"], record["brief_id"], record["status"]) == (1, "spec1", "stopped")
-    model.lead._ledger_source = monitor.jsonl_path
-    assert [k["status"] for k in compaction.seat_links(model.lead)] == ["stopped"]
+    held["lead"]._ledger_source = monitor.jsonl_path
+    assert [k["status"] for k in compaction.seat_links(held["lead"])] == ["stopped"]
 
 
 # ── a forced compaction while a coding link is open (user ruling 2026-11-20) ────────────────

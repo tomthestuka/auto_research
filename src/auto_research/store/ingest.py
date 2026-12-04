@@ -124,8 +124,10 @@ def load_mapping(path: Path | str) -> IngestMapping:
     import yaml
     from pydantic import ValidationError
 
+    from auto_research.config_paths import load_yaml
+
     try:
-        data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+        data = load_yaml(Path(path).read_text(encoding="utf-8"))
         return IngestMapping.model_validate(data)
     except (OSError, yaml.YAMLError, ValidationError) as exc:
         raise IngestError(f"mapping {path}: {exc}") from None

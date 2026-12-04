@@ -26,6 +26,7 @@ import ast
 from pathlib import Path
 
 import pytest
+from tests.fixtures.reach import own_runtime_dir
 from tests.seats import no_call_lead
 
 REPO = Path(__file__).resolve().parents[1]
@@ -442,7 +443,7 @@ def _runs_in(tmp_path, monkeypatch):
     lands beside ``runs/``); returns the ``runs`` folder."""
     from auto_research import env as app_env
 
-    monkeypatch.setenv(app_env.RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    own_runtime_dir(monkeypatch, tmp_path / "runtime")
     monkeypatch.setattr(app_env, "agent_conda_dir", lambda: tmp_path / "conda")
     return tmp_path / "runtime" / "runs"
 
@@ -498,6 +499,8 @@ def test_wire_unit_builds_one_shell_per_executing_unit_over_its_reach(tmp_path, 
     async def wire():
         for i, seat in enumerate(seats):
             await wire_unit(seat, f"analyst_worker_{i}", run)
+        for key in sorted(run.processes.shells):  # each shell's command is built at its start (row TT)
+            await run.processes.start(key)
 
     asyncio.run(wire())
     processes = run.processes

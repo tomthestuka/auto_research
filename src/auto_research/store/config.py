@@ -17,10 +17,9 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated, Literal
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator, model_validator
 
-from auto_research.config_paths import orchestration_yaml
+from auto_research.config_paths import load_yaml, orchestration_yaml
 
 #: The store a unit uses unless it names another (human ruling 2026-11-10: "obsdb" is renamed "db").
 DEFAULT_STORE = "db"
@@ -335,7 +334,7 @@ def stores(config: dict | None = None) -> list[LocalStore | RemoteStore]:
         path = orchestration_yaml()
         try:
             with path.open("r", encoding="utf-8") as handle:
-                data = yaml.safe_load(handle) or {}
+                data = load_yaml(handle) or {}
         except OSError as exc:
             raise ValueError(f"{path}: cannot read the stores ({exc})") from exc
         _BOUND = _parse(data, str(path))

@@ -28,11 +28,11 @@ from tests.test_pipeline_holder import _launch_holder, _pipeline_research, _rows
 
 
 def _seeded(tmp_path, monkeypatch):
-    from auto_research.env import RUNTIME_DIR_ENV
+    from tests.fixtures.reach import own_runtime_dir
     from auto_research.units.definitions import definition_of
     from auto_research.units.seats import add_seat
 
-    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    own_runtime_dir(monkeypatch, tmp_path / "runtime")
     worker = definition_of("analyst")
     return worker, add_seat("rg", "kid", worker)
 
@@ -308,14 +308,14 @@ def _registry(tmp_path, monkeypatch, parent_grant, child_definition="analyst", c
     it; the child unit stands in for the wired one (its seat and withdrawn tools are what a regrant reads)."""
     from types import SimpleNamespace
 
-    from auto_research.env import RUNTIME_DIR_ENV
+    from tests.fixtures.reach import own_runtime_dir
     from auto_research.schemas.unit import Grant
     from auto_research.units import Run, RunScope
     from auto_research.units.definitions import definition_of
     from auto_research.units.seats import add_seat
     from auto_research.units.spawn import Child, Spawner
 
-    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    own_runtime_dir(monkeypatch, tmp_path / "runtime")
     run = Run(max_agents=20, max_depth=5, scope=RunScope(
         read=frozenset({"run", "papers", "toolkits", "runs", "software"}), write=frozenset({"own"}), network=True,
         environments=frozenset({"ar-analysis"})))

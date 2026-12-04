@@ -40,6 +40,10 @@ PARSED_TEXT = "The polarization degree rises with energy (Table 2)."
 def _env(monkeypatch, tmp_path):
     monkeypatch.setenv("AUTO_RESEARCH_RUNTIME_DIR", str(tmp_path / "runtime"))
     monkeypatch.setenv("LANGCHAIN_TRACING_V2", "false")
+    # A parse cache of this test's own: these tests seed a parse (`_seed_parse`) or need a miss (row TT,
+    # P4: the suite's cache is shared per worker, and no test changes what another reads).
+    monkeypatch.setattr("auto_research.models.providers._doc_parse.cache_root",
+                        lambda: (tmp_path / "parsed_docs").resolve())
 
 
 # ── media ──────────────────────────────────────────────────────────────────────

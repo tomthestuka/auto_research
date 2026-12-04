@@ -83,6 +83,8 @@ from auto_research.harness.tools import ToolOutcome, ToolSet
 from auto_research.models.types import ModelMessage, ModelResponse, ToolResultMessage, ToolResultPart
 
 #: The ledger kind of a request the runtime made after the turn's terminal call was accepted.
+#: A request read once the run's stop was requested (row TT): recorded, not framed.
+AFTER_STOP_EVENT = "after_stop"
 AFTER_ACCEPT_EVENT = "after_accept"
 #: The shadow transcript's answer to a call of a counted request that never returned (the turn ended).
 NOT_RETURNED = "{name} was not run: the turn ended."
@@ -110,13 +112,17 @@ class DrivenTurn(TurnRun):
                  accepted: Callable[[], tuple[str, dict] | None],
                  close: Callable[[str], bool],
                  prepare: Callable[[], Awaitable[None]] | None = None,
-                 context: Any = None) -> None:
+                 context: Any = None, gate: Any = None) -> None:
         super().__init__(messages=messages, tools=tools, host=host, action=action,
                          turn_id=turn_id, cap=cap, absolute_cap=absolute_cap,
                          grace_rounds=grace_rounds, hooks=list(hooks),
                          session=session if session is not None else {}, notices=notices,
                          held=lambda messages: False)
         self.runtime = runtime
+        #: The run's stop (any object with ``requested()`` and an awaitable ``hold()``; a unit's
+        #: ``guard.stop.StopGate``, row TT): a request read once it is requested is not framed, the
+        #: session is interrupted there and the turn holds (:meth:`_after_stop`).
+        self.gate = gate
         #: Run first, inside the turn's fault routing (the driver brings its session up there:
         #: a session that fails to start is the unit's recorded ``HarnessFault``).
         self.prepare = prepare
@@ -502,6 +508,8 @@ class DrivenTurn(TurnRun):
         if self._past_acceptance():
             await self._after_accept(response)
             return False
+        if self.gate is not None and self.gate.requested():
+            await self._after_stop(response)  # holds until the stop's cancel
         response = await self._sized(response)
         # The runtime's own calls are logged first: they are already running, so a caps check that
         # ends the turn here must not leave them out of the ledger.
@@ -565,6 +573,26 @@ class DrivenTurn(TurnRun):
         )
         await self._runtime_calls(response)
         await self._interrupt()
+
+    async def _after_stop(self, response: ModelResponse) -> None:
+        """A request the runtime made once the run's stop was requested (row TT): as one after the
+        acceptance, it spends nothing and is not framed (its calls are answered not run by the door,
+        and dropped); one line records it; the session is interrupted there, and the turn holds at
+        the gate (``gate.hold()``) for the stop's cancel: nothing new starts."""
+        self._dropped.update(call.id for call in response.tool_calls)
+        await self._record(
+            AFTER_STOP_EVENT, 4,
+            f"{self.host.label} made a model request after the run's stop was requested; it counts for "
+            "nothing, the door runs none of its calls, and the session is interrupted",
+            {"request": self._requests, "stop": response.stop,
+             "tools": [call.name for call in response.tool_calls], "calls": _calls_of(response)},
+        )
+        await self._runtime_calls(response)
+        await self._interrupt()
+        await self.gate.hold()
+        # The stop's cancel was sent while this request was recorded (the gate open again): the request
+        # stays unframed and the turn ends as the stop ends it.
+        raise asyncio.CancelledError("the run is stopping")
 
     async def _native_result(self, event: ToolResult) -> None:
         """A result of the runtime's own tool: logged; into the shadow transcript unless its request

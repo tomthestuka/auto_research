@@ -74,7 +74,7 @@ from typing import Any, NamedTuple
 
 import yaml
 
-from auto_research.config_paths import code_gate_yaml, orchestration_yaml
+from auto_research.config_paths import code_gate_yaml, load_yaml, orchestration_yaml
 from auto_research.sandbox import returns
 from auto_research.sandbox.registry import manifest_literal, manifest_rebinding
 from auto_research.schemas import GATE_JOBS, CheckResult, GateJob, GateReport, ToolSpec
@@ -101,7 +101,7 @@ def _load_yaml(path: Path) -> dict:
     """Read one config file, cached on its path (best-effort: absent reads as empty)."""
     try:
         with path.open("r", encoding="utf-8") as f:
-            return yaml.safe_load(f) or {}
+            return load_yaml(f) or {}
     except OSError:
         return {}
 
@@ -1245,7 +1245,7 @@ def _package_env(package_root: Path) -> str | None:
     if not path.is_file():
         return None
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        data = load_yaml(path.read_text(encoding="utf-8")) or {}
     except Exception:  # noqa: BLE001 — a malformed config fails resolution, visibly
         return "<tool_config.yaml does not parse>"
     if not isinstance(data, dict) or data.get("env") is None:
@@ -1978,7 +1978,7 @@ def _gate_test_timeout(worktree: Path, targets: dict[Path, set[int] | None],
         pkg_cfg = pkg_root / "tool_config.yaml"
         try:
             with pkg_cfg.open("r", encoding="utf-8") as f:
-                data = yaml.safe_load(f) or {}
+                data = load_yaml(f) or {}
             val = data.get("gate_test_timeout_s")
             if val is not None:
                 best = max(best, int(val))

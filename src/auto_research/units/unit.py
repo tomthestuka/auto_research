@@ -477,9 +477,6 @@ class Unit(AgentRole):
     sandbox: Any | None = None
     registry: Any | None = None
     store_records: Any | None = None
-    #: Starts the unit's shell server (``units.wiring.UnitProcesses.start``), set by its wiring for
-    #: an executing unit; called as each turn starts (:meth:`_start_processes`).
-    shell_start: Any | None = None
     #: The paper knowledge base and the web source its turns' tools read (``units.wiring.wire_unit``,
     #: the run's); ``None``: each tool builds its default (``SqliteRetrievalBackend``, ``WebSource``).
     retrieval: Any | None = None
@@ -960,16 +957,15 @@ class Unit(AgentRole):
         return result
 
     async def _start_processes(self, tools: Any) -> None:
-        """The unit's processes, started at its first turn and held after (step 5 R2g, user ruling
-        Q7: one lazy start for every unit, starting units included): its shell server
-        (:attr:`shell_start`, set by its wiring), then its REPL (``sandbox``, the turn's tools' own
-        when they hold another); a REPL that died since is started again. Inside the turn, so a start
-        that fails is the turn's recorded failure; a toolkit REPL that never ran and could not start
-        stays failed for the unit (``PersistentSandbox.start_for_unit``, main's ruling on row T1's F5:
-        each other toolkit's REPL starts at its first call, the same way). An agent runtime's process
-        starts in its driver's loop; an opener at its first read."""
-        if self.shell_start is not None:
-            await self.shell_start()
+        """The unit's REPL, started at its first turn and held after (step 5 R2g, user ruling Q7: one
+        lazy start for every unit, starting units included): ``sandbox``, the turn's tools' own when
+        they hold another; a REPL that died since is started again. Inside the turn, so a start that
+        fails is the turn's recorded failure; a toolkit REPL that never ran and could not start stays
+        failed for the unit (``PersistentSandbox.start_for_unit``, main's ruling on row T1's F5: each
+        other toolkit's REPL starts at its first call, the same way). Its shell server starts at its
+        first shell-server call (``units.wiring.UnitProcesses.start``; row TT, main's ruling), a start
+        that fails raising out of that call as the turn's recorded failure, kept for the unit. An agent
+        runtime's process starts in its driver's loop; an opener at its first read."""
         for sandbox in dict.fromkeys(s for s in (self.sandbox, getattr(tools, "sandbox", None)) if s is not None):
             start = getattr(sandbox, "start_for_unit", None)
             if start is not None:
@@ -1562,7 +1558,9 @@ class Unit(AgentRole):
             self.admit_received(tuple(getattr(entry, "handles", ()) or ()))
 
     async def _history_seed(self) -> tuple[list, dict | None]:
-        """This seat's opening messages for its next turn, and the base to record (B2).
+        """This seat's opening messages for its next turn, and the base to record (B2). A turn starting
+        while the run's stop is under way holds first (``guard.stop``, row TT): its record may fork on
+        the model.
 
         Every unit is one session across its turns (human ruling 2026-10-18): each brief turn and
         the reviewer's route turn open with this, then that turn's own task.
@@ -1580,6 +1578,9 @@ class Unit(AgentRole):
         The mechanism is the harness's (``harness.context.history_seed``); the ledger read of the
         earlier turns is this role's (``compaction.earlier_turns``).
         """
+        gate = getattr(self, "stop_gate", None)
+        if gate is not None:
+            await gate.hold()
         from auto_research.agents import compaction
         from auto_research.harness import context
 

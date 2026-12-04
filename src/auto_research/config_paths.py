@@ -32,6 +32,18 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import IO, Any
+
+import yaml
+from yaml import CSafeLoader as YAML_LOADER  # libyaml's parser: a PyYAML built without it fails here, at import
+
+
+def load_yaml(source: str | bytes | IO[str] | IO[bytes]) -> Any:
+    """``source`` (a YAML text or an open stream) parsed as ``yaml.safe_load`` parses it, by libyaml's
+    C parser (:data:`YAML_LOADER`): the one way the runtime reads a YAML file. Configuration is re-read
+    at each call by design, so the parse is on hot paths (row TT: ~13x faster than the pure-Python
+    parser, the same values)."""
+    return yaml.load(source, Loader=YAML_LOADER)
 
 #: Set this to a directory holding ``orchestration.yaml``, ``models.yaml`` and ``code_gate.yaml``
 #: to configure a process against it instead of the repository's own.
@@ -70,8 +82,6 @@ def load_orchestration_config(path: str | Path | None = None) -> dict:
     than captured as a default argument, since a default argument is evaluated at import and would
     pin the answer before a caller could set it.
     """
-    import yaml
-
     path = Path(path) if path is not None else orchestration_yaml()
     if not path.exists():
         raise RuntimeError(
@@ -79,7 +89,7 @@ def load_orchestration_config(path: str | Path | None = None) -> dict:
             f"{path.name}.example to {path.name} and edit it."
         )
     with path.open("r", encoding="utf-8") as stream:
-        return yaml.safe_load(stream) or {}
+        return load_yaml(stream) or {}
 
 
 def models_yaml() -> Path:

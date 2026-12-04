@@ -87,7 +87,13 @@ def _cache_of(environment) -> Path:
 def test_a_jailed_shell_start_reads_the_environments_modules_from_the_read_only_cache(host, tmp_path):
     """The server process's prefix is the cache the runtime compiled, which holds the server's imports
     (none compiled from source); the jail binds the cache root read-only, so no folder of it can be
-    written from inside."""
+    written from inside.
+
+    Since row TT (main's ruling on consolidating tests over one costly setup: one seed, one server), it
+    also makes the assertions of ``test_a_shell_commands_bytecode_persists_for_the_servers_life``: a
+    command keeps the server's private writable prefix, so what one command compiles (a module the seed
+    did not cover), the next command of the same server loads, compiling nothing."""
+    from auto_research.sandbox.builtin_server import COMMAND_PYCACHE
     from auto_research.units.wiring import _builtin_server_config
 
     (tmp_path / "toolkit").mkdir()
@@ -97,15 +103,19 @@ def test_a_jailed_shell_start_reads_the_environments_modules_from_the_read_only_
     argv = [server["command"], *server["args"]]
     assert ("--ro-bind", str(cache.parent), str(cache.parent)) in list(zip(argv, argv[1:], argv[2:]))
     prefix = str(Path(sys.prefix))
+    module = "wave"  # stdlib, imported by neither the REPL nor the server's stack
+    assert not any(cache.rglob(f"{module}.*.pyc")), f"the seed covers {module}; pick another"
+    trace = f"python -v -c 'import {module}' 2>&1 | grep '^# code object from .*{module}'"
     # The server's own imports, as the server reads them: its prefix (from its process), same interpreter.
     imports = f"PYTHONPYCACHEPREFIX={cache} python -v -c 'import mcp.server.fastmcp' 2>&1"
-    seen, loaded, compiled, wrote_in, wrote_beside = asyncio.run(_bash(
+    seen, loaded, compiled, wrote_in, wrote_beside, command_prefix, first, second = asyncio.run(_bash(
         server,
         "tr '\\0' '\\n' < /proc/$PPID/environ | grep '^PYTHONPYCACHEPREFIX='",
         f"{imports} | grep -c \"^# code object from '{cache}/\"",
         f"{imports} | grep -c '^# code object from {prefix}/'",
         f"touch {cache}/planted.pyc",
         f"mkdir {cache.parent}/planted",
+        "echo $PYTHONPYCACHEPREFIX", trace, trace,
     ))
     assert seen["stdout"].strip() == f"PYTHONPYCACHEPREFIX={cache}", seen
     assert int(loaded["stdout"]) > 100, loaded  # the stdlib and mcp's stack, from the cache
@@ -114,23 +124,9 @@ def test_a_jailed_shell_start_reads_the_environments_modules_from_the_read_only_
     assert wrote_beside["exit_code"] != 0 and "Read-only" in wrote_beside["stderr"], wrote_beside
     assert not (cache / "planted.pyc").exists() and not (cache.parent / "planted").exists()
 
-
-def test_a_shell_commands_bytecode_persists_for_the_servers_life(host, tmp_path):
-    """A command keeps the server's private writable prefix: what one command compiles (a module the
-    seed did not cover), the next command of the same server loads, compiling nothing."""
-    from auto_research.units.wiring import _builtin_server_config
-    from auto_research.sandbox.builtin_server import COMMAND_PYCACHE
-
-    (tmp_path / "toolkit").mkdir()
-    server = _builtin_server_config(host, tmp_path / "toolkit", cwd=tmp_path / "run", reach=own_folder(tmp_path / "run"))
-    cache = _cache_of(host)
-    module = "wave"  # stdlib, imported by neither the REPL nor the server's stack
-    assert not any(cache.rglob(f"{module}.*.pyc")), f"the seed covers {module}; pick another"
-    trace = f"python -v -c 'import {module}' 2>&1 | grep '^# code object from .*{module}'"
-    prefix, first, second = asyncio.run(_bash(server, "echo $PYTHONPYCACHEPREFIX", trace, trace))
-    assert prefix["stdout"].strip() == COMMAND_PYCACHE, prefix
-    source = str(Path(sys.prefix))
-    assert first["stdout"].strip().startswith(f"# code object from {source}/"), first  # compiled
+    # (absorbed) A command's bytecode persists for the server's life, never in the read-only cache.
+    assert command_prefix["stdout"].strip() == COMMAND_PYCACHE, command_prefix
+    assert first["stdout"].strip().startswith(f"# code object from {prefix}/"), first  # compiled
     assert second["stdout"].strip().startswith(f"# code object from '{COMMAND_PYCACHE}/"), second
     assert not any(cache.rglob(f"{module}.*.pyc")), "a command wrote into the read-only cache"
 

@@ -86,16 +86,35 @@ def _lines(turn, kind: str) -> list[dict]:
 def test_a_worker_files_through_the_door_over_the_sdks_mcp_server(tmp_path):
     """Each report call reaches the door over the SDK's MCP server after the CLI's ``PreToolUse``
     hook, under the CLI's own call id; the accepted ``turn_end`` interrupts the session (ruling C6),
-    the turn files, and the session is kept for a resume."""
+    the turn files, and the session is kept for a resume.
+
+    One filed worker turn on the Claude runtime carries, since row TT (main's ruling on consolidating
+    tests that set up the same scenario), the assertions of three tests it absorbed:
+    ``test_the_door_serves_no_basic_tool_and_the_agent_gets_claude_codes_own`` (ruling R6: the worker's
+    ``read_file``, web tools and shell are Claude Code's, ``tools=[...]`` the only limiter [F12], the door
+    lists none of them), ``test_the_cost_of_each_sdk_turn_reaches_the_runs_meter`` (the run's meter,
+    installed at its launch, books the turn), and
+    ``test_the_session_hands_the_cli_its_shell_prefix_bound_in_the_jail`` (the session's options carry the
+    prefix, a script in its runtime-owned launch folder, which the CLI's jail binds read-only)."""
+    from pathlib import Path
+
+    from auto_research.models.providers.anthropic import MAX_TOKENS
+
     write, _, end = report_tools("worker")
 
     async def go():
         async with open_run(tmp_path) as run:
             sessions = _on_claude(run)
+            # The run's meter, installed at its launch as run_research installs it; a child's turn runs
+            # in the task its spawn started, so it books there (step 6a row S).
+            meter = run.monitor.cost_meter
             turn = await run.turn("worker", run.file_script("worker"))
-            return turn, sessions
+            (runtime, _), = sessions
+            prefix = Path(runtime._options.env["CLAUDE_CODE_SHELL_PREFIX"])
+            launcher = Path(runtime._options.cli_path).read_text()
+            return turn, sessions, meter, prefix, prefix.read_text(), launcher
 
-    turn, [(runtime, cli)] = _run(go())
+    turn, [(runtime, cli)], meter, prefix, script, launcher = _run(go())
     assert turn.filed, turn.error
     assert [r.name for r in turn.tool_results] == [write, end]
     calls = _lines(turn, "tool_call")
@@ -117,29 +136,20 @@ def test_a_worker_files_through_the_door_over_the_sdks_mcp_server(tmp_path):
                 if p.name == end]
     assert not filed.is_error and filed.content == turn.tool_results[-1].text
     assert "filed" in _kinds(turn) and "no_report" not in _kinds(turn)
-
-
-def test_the_door_serves_no_basic_tool_and_the_agent_gets_claude_codes_own(tmp_path):
-    """Ruling R6: the worker's ``read_file``, web tools and shell are Claude Code's
-    (``tools=[...]``, the only limiter, [F12]); the door lists none of them over MCP."""
-    async def go():
-        async with open_run(tmp_path) as run:
-            sessions = _on_claude(run)
-            await run.turn("worker", run.file_script("worker"))
-            return sessions
-
-    [(runtime, cli)] = _run(go())
+    # (absorbed) The door serves no basic tool; the agent gets Claude Code's own.
     assert not set(cli.tools) & BASIC_TOOLS and "turn_end" in cli.tools
     options = runtime._client.options
     assert sorted(options.tools) == ["Bash", "Grep", "Read", "WebFetch", "WebSearch"]
     assert options.setting_sources == [] and options.env["DISABLE_COMPACT"] == "1"
     assert options.system_prompt == runtime.spec.system and options.cli_path.endswith("claude-jailed")
     # The CLI writes as long as our own adapter would for the member (Anthropic's code constant).
-    from auto_research.models.providers.anthropic import MAX_TOKENS
-
     assert runtime.unit.model.config.provider == "anthropic"
     assert options.env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] == str(MAX_TOKENS)
-
+    # (absorbed) The cost of the SDK turn reaches the run's meter.
+    assert meter.total_usd == pytest.approx(0.01)
+    # (absorbed) The session hands the CLI its shell prefix, bound read-only in its jail.
+    assert prefix.parent == runtime._launch and "unset" in script and "ANTHROPIC_API_KEY" in script
+    assert f"--ro-bind {prefix.parent.resolve()} {prefix.parent.resolve()}" in launcher
 
 def test_the_runtimes_own_tool_calls_are_logs_and_mint_nothing(tmp_path):
     """Ruling R3: a ``Bash`` call is recorded as ``runtime_tool_call``/``runtime_tool_result``, never
@@ -250,21 +260,6 @@ def test_a_provider_error_is_the_units_model_call_failed(tmp_path):
     turn, [(runtime, cli)] = _run(go())
     assert isinstance(turn.error, ModelCallFailed) and turn.error.account_wide, turn.error
     assert runtime._client is None and "model_call_failed" in _kinds(turn)
-
-
-def test_the_cost_of_each_sdk_turn_reaches_the_runs_meter(tmp_path):
-    async def go():
-        async with open_run(tmp_path) as run:
-            _on_claude(run)
-            # The run's meter, installed at its launch as run_research installs it; a child's turn runs
-            # in the task its spawn started, so it books there (step 6a row S).
-            meter = run.monitor.cost_meter
-            turn = await run.turn("worker", run.file_script("worker"))
-            return turn, meter
-
-    turn, meter = _run(go())
-    assert turn.filed, turn.error
-    assert meter.total_usd == pytest.approx(0.01)
 
 
 def test_launch_refuses_a_unit_member_pairing_claude_agent_sdk_with_another_vendor():
@@ -749,25 +744,6 @@ def test_the_shell_prefix_hides_the_model_key_from_the_clis_shell(tmp_path):
     assert done.returncode == 0 and "ran" in done.stdout, done.stderr
     assert "k1" not in done.stdout and "k2" not in done.stdout and "k3" not in done.stdout
     assert "AR_KEEP=kept" in done.stdout
-
-
-def test_the_session_hands_the_cli_its_shell_prefix_bound_in_the_jail(tmp_path):
-    """The session's options carry the prefix, a script in its runtime-owned launch folder, which
-    the CLI's jail binds read-only."""
-    from pathlib import Path
-
-    async def go():
-        async with open_run(tmp_path) as run:
-            sessions = _on_claude(run)
-            await run.turn("worker", run.file_script("worker"))
-            (runtime, _), = sessions
-            prefix = Path(runtime._options.env["CLAUDE_CODE_SHELL_PREFIX"])
-            launcher = Path(runtime._options.cli_path).read_text()
-            return runtime, prefix, prefix.read_text(), launcher
-
-    runtime, prefix, script, launcher = _run(go())
-    assert prefix.parent == runtime._launch and "unset" in script and "ANTHROPIC_API_KEY" in script
-    assert f"--ro-bind {prefix.parent.resolve()} {prefix.parent.resolve()}" in launcher
 
 
 def test_a_unit_without_network_gets_a_shell_prefix_that_cuts_it(tmp_path):

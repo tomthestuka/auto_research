@@ -30,9 +30,9 @@ from tests.test_toolkits_per_unit import BETA, BETA_PKG, _contract, _entry, buil
 
 @pytest.fixture
 def runtime(tmp_path, monkeypatch):
-    from auto_research.env import RUNTIME_DIR_ENV
+    from tests.fixtures.reach import own_runtime_dir
 
-    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    own_runtime_dir(monkeypatch, tmp_path / "runtime")
     return tmp_path / "runtime"
 
 

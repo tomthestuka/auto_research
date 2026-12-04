@@ -16,7 +16,7 @@ from typing import Any, NamedTuple
 
 from dotenv import load_dotenv
 
-from auto_research.config_paths import models_yaml, orchestration_yaml
+from auto_research.config_paths import load_yaml, models_yaml, orchestration_yaml
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 # The secrets file stays with the repository whatever a run is configured with: an API key is a
@@ -90,7 +90,7 @@ def _model_key_groups() -> tuple[tuple[tuple[str, ...], ...], dict[tuple[str, ..
 
     try:
         with models_yaml().open("r", encoding="utf-8") as stream:
-            config = yaml.safe_load(stream) or {}
+            config = load_yaml(stream) or {}
     except (FileNotFoundError, OSError, yaml.YAMLError):
         return _FALLBACK_MODEL_KEYS, {}
 
@@ -148,11 +148,9 @@ def check_required_env() -> None:
 
 
 def _orch_config() -> dict:
-    import yaml  # local import — yaml not needed at module load time
-
     try:
         with orchestration_yaml().open("r", encoding="utf-8") as f:
-            return yaml.safe_load(f) or {}
+            return load_yaml(f) or {}
     except FileNotFoundError:
         return {}
 

@@ -162,7 +162,7 @@ async def _scenario(tmp_path: Path, store=None) -> dict:
             seen["peer_shell"] = await run.units[WORKER1].sandbox.call_mcp_tool(
                 "mcp.builtin.bash_exec", {"command": "echo still here"})
             try:
-                await run.units[WORKER0].shell_start()
+                await run.units[WORKER0].sandbox.call_mcp_tool("mcp.builtin.bash_exec", {"command": "true"})
             except RuntimeError as exc:
                 seen["restart"] = str(exc)
             if store is not None:

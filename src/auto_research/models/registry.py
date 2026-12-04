@@ -2,10 +2,9 @@
 
 from pathlib import Path
 
-import yaml
 from pydantic import ValidationError
 
-from auto_research.config_paths import models_yaml
+from auto_research.config_paths import load_yaml, models_yaml
 from auto_research.models.providers import provider_for
 from auto_research.models.types import ModelGroupHandle, ModelHandle, ModelsConfig
 
@@ -47,7 +46,7 @@ class ModelRegistry:
 
         path = Path(path) if path is not None else models_yaml()
         with Path(path).open("r", encoding="utf-8") as stream:
-            data = yaml.safe_load(stream)
+            data = load_yaml(stream)
         config = ModelsConfig.model_validate(data)
         missing = REQUIRED_ROLES - set(config.roles)
         if missing:
