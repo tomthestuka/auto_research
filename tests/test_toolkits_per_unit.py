@@ -201,7 +201,8 @@ def test_the_launch_refuses_a_toolkit_tool_without_returns_as_its_own_preflight_
 
 def test_an_executing_unit_names_one_or_more_toolkits_at_launch(tmp_path, configure):
     """Row T1 (user ruling 2026-12-04 2): a unit naming two toolkits passes ``toolkit_grants``; an
-    executing unit naming none is refused there (its REPL and shell run on its default toolkit)."""
+    executing unit naming none is refused at its definition's load (row E1's schema rule; its REPL and
+    shell run on its default toolkit); one naming a toolkit twice is refused by ``toolkit_grants``."""
     import yaml as _yaml
 
     a = fixture.build_toolkit(tmp_path / "a", env_base=ANALYSIS_PREFIX.name)
@@ -210,8 +211,10 @@ def test_an_executing_unit_names_one_or_more_toolkits_at_launch(tmp_path, config
     _check("toolkit_grants")()
     worker = _yaml.safe_load((config / "units" / f"{WORKER_B}.yaml").read_text(encoding="utf-8"))
     (config / "units" / f"{WORKER_B}.yaml").write_text(_yaml.safe_dump({**worker, "toolkits": []}), encoding="utf-8")
-    with pytest.raises(RuntimeError, match=rf"unit {WORKER_B} runs its tools in its toolkits' processes; name "
-                                           r"at least one toolkit under toolkits"):
+    # Refused first by the definition's schema (row E1), as the launch loads it.
+    from auto_research.units import DefinitionError
+
+    with pytest.raises(DefinitionError, match=r"execution is true, so toolkits must name one"):
         _check("toolkit_grants")()
     # A toolkit named twice (one REPL per toolkit; review T1 F1): refused, naming it.
     (config / "units" / f"{WORKER_B}.yaml").write_text(
