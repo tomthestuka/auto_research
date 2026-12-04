@@ -26,7 +26,6 @@ def _held(rows: list[dict], unit: str) -> bool:
     return any(r["event"] == "unit.stop.held" and r.get("actor") == unit for r in rows)
 
 
-@pytest.mark.xfail(strict=True, reason="row TT: the run's stop gate, not wired yet")
 @pytest.mark.parametrize("leg", [OWN_LEG, SESSION_LEG])
 def test_a_stop_during_a_held_child_close_sends_no_second_model_request(leg, tmp_path):
     """The reviewer's first request sends ``/stop`` and calls ``web_fetch``. While the stop's step is
@@ -84,7 +83,6 @@ def test_a_stop_during_a_held_child_close_sends_no_second_model_request(leg, tmp
         assert after[0]["data"]["tools"] == ["web_fetch"]
 
 
-@pytest.mark.xfail(strict=True, reason="row TT: the run's stop gate, not wired yet")
 def test_the_door_runs_no_call_once_a_stop_is_requested():
     """``guard.server.Door``: a call arriving once the run's stop is requested is answered not run and
     reaches no tool, ``turn_end`` included; before it, the same call runs."""
