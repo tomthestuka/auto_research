@@ -146,16 +146,21 @@ orchestration.yaml stores: ──► config.stores()  (bound once per process, l
   Every agent class (`reader`, `producer`, `reconciler`) is refused `AccessDenied` on every destructive or
   reconfiguring S3 call: `DeleteObject` (also by version), `DeleteObjects` (refused per key), object and bucket
   tagging, ACLs, CORS, bucket policy, ownership controls, versioning, object lock configuration, retention, legal
-  hold, `CreateBucket`, `DeleteBucket` (lifecycle answers `NotImplemented`: versitygw has none); its Postgres
-  login is refused `insufficient_privilege` on all DDL, every direct row change on every catalog table (a view
-  is not updatable), every catalog function outside its class's grant, and `SET ROLE` to another class; a
-  producer's `commit` or `fail` of another login's claim is refused by the function. Residuals (user ruling Q16,
+  hold, `RestoreObject`, a put carrying lock headers or into an undeclared bucket, `CreateBucket`, `DeleteBucket`
+  (lifecycle answers `NotImplemented` to everyone: versitygw v1.11.0 has none, so that row guards the server's
+  gap, not the deny); its Postgres login is refused `insufficient_privilege` on the DDL the test lists (tables,
+  schemas, roles, databases, functions, views, indexes, triggers, row policies, extensions, comments, default
+  privileges, `ALTER SYSTEM`, `COPY … TO PROGRAM`, `pg_reload_conf`), on the catalog's sequences, on every
+  direct row change on every catalog table (a view is not updatable), on every catalog function outside its
+  class's grant, and on `SET ROLE` to another class; a producer's `commit` or `fail` of another login's claim
+  is refused by the function. Residuals (user ruling Q16,
   2026-12-04: the clients agents use stay natively compatible with real S3, a local server's gap is closed on
   the service side): a producer's **unconditional put over an existing key adds a version**, the old version
   still reading by id (a policy denying puts without `If-None-Match` would also refuse
   `CreateMultipartUpload` on versitygw v1.11.0, which reads the condition only on requests that carry it, so
   storelib's large-file path could not start); a `CopyObject` of a pinned version is refused here
-  (versitygw authorizes its source as `s3:GetObject`), on AWS it would add a version too; one producer can
+  (versitygw authorizes its source as `s3:GetObject`, which no agent holds; AWS documents
+  `s3:GetObjectVersion` for it, so there it would add a version too, untested); one producer can
   **abort another's multipart upload** (IAM cannot scope `AbortMultipartUpload` by uploader; no stored byte is
   lost, the writer's completion fails).
 - **Where the keys go.** `units.wiring.wire_unit` issues them (`RunKeys`, the run's from `graph.runtime`) and hands each unit's `env()` to its own
@@ -459,6 +464,9 @@ recipe (its object rows name deleted versions).
 - **An agent login may create temporary tables and large objects** (Postgres grants `TEMP` and large-object
   creation to every role by default; main's ruling on row S1, 2026-12-04: no fix under the honest-agent threat
   model). They hold no catalog fact; temporary tables end with the session.
+- **An agent session can hold row locks** (`SELECT … FOR SHARE` needs only `SELECT`), stalling the runtime's
+  catalog updates on those rows until the session ends; agent logins have no statement or idle timeout (row S1
+  review, honest-agent threat model).
 - **`fail(..., nondeterministic := true)` is terminal for its recipe.** Only the owner reverses it.
 
 ## Catalog query (item S9)

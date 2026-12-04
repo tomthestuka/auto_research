@@ -298,7 +298,8 @@ def _state(admin, version: str) -> dict:
         "markers": admin.list_object_versions(Bucket="ixpe").get("DeleteMarkers", []),
         "bytes": admin.get_object(**obj, VersionId=version)["Body"].read(),
         "object_tags": _answer(lambda: admin.get_object_tagging(**obj, VersionId=version)),
-        "object_acl": _answer(lambda: admin.get_object_acl(**obj, VersionId=version)),
+        "uploads": [(u["Key"], u["UploadId"]) for b in ("ixpe", "nicer")
+                    for u in admin.list_multipart_uploads(Bucket=b).get("Uploads", [])],
         "retention": _answer(lambda: admin.get_object_retention(**obj, VersionId=version)),
         "legal_hold": _answer(lambda: admin.get_object_legal_hold(**obj, VersionId=version)),
         **{f"{bucket}.{name}": _answer(lambda b=bucket, f=read: getattr(admin, f)(Bucket=b))
@@ -322,8 +323,9 @@ def _per_key(answer: dict) -> dict:
 
 
 #: Every destructive or reconfiguring S3 call, one row each: (name, call on a client given the stored
-#: version). Each is refused ``AccessDenied`` for every agent role. The lifecycle row names the one
-#: other answer accepted: versitygw implements no lifecycle at all (``NotImplemented``, probe Q16 d).
+#: version). Each is refused ``AccessDenied`` for every agent role. The lifecycle row is the one
+#: exception: versitygw v1.11.0 implements no lifecycle for anyone (``NotImplemented``, probe Q16 d),
+#: so that row guards the server's gap, not the policy's deny (no lifecycle can be set at all).
 _S3_REFUSED = (
     ("DeleteObject", lambda c, v: c.delete_object(Bucket="ixpe", Key="k/a.txt")),
     ("DeleteObject(version)", lambda c, v: c.delete_object(Bucket="ixpe", Key="k/a.txt", VersionId=v)),
@@ -358,6 +360,14 @@ _S3_REFUSED = (
     ("PutBucketLifecycleConfiguration", lambda c, v: c.put_bucket_lifecycle_configuration(
         Bucket="ixpe", LifecycleConfiguration={"Rules": [{"ID": "expire", "Status": "Enabled", "Filter": {"Prefix": ""},
                                                           "Expiration": {"Days": 1}}]})),
+    ("DeleteBucketCors", lambda c, v: c.delete_bucket_cors(Bucket="ixpe")),
+    ("DeleteBucketOwnershipControls", lambda c, v: c.delete_bucket_ownership_controls(Bucket="ixpe")),
+    ("RestoreObject", lambda c, v: c.restore_object(Bucket="ixpe", Key="k/a.txt", VersionId=v,
+                                                    RestoreRequest={"Days": 1})),
+    ("PutObject(lock headers)", lambda c, v: c.put_object(
+        Bucket="ixpe", Key="k/s/0a1b2c3d/locked", Body=b"x", IfNoneMatch="*", ObjectLockMode="GOVERNANCE",
+        ObjectLockRetainUntilDate=datetime.now(timezone.utc) + timedelta(days=1))),
+    ("PutObject(undeclared bucket)", lambda c, v: c.put_object(Bucket="elsewhere", Key="k/x", Body=b"x")),
     ("CreateBucket", lambda c, v: c.create_bucket(Bucket="made-by-an-agent")),
     ("DeleteBucket", lambda c, v: c.delete_bucket(Bucket="nicer")),
 )
@@ -433,7 +443,7 @@ def test_a_producer_can_abort_another_units_upload_and_no_stored_byte_is_lost(st
             == "allowed"
         assert _code(lambda: w.complete_multipart_upload(
             Bucket="ixpe", Key="k/s/0a1b2c3d/big", UploadId=upload, IfNoneMatch="*",
-            MultipartUpload={"Parts": [{"ETag": part["ETag"], "PartNumber": 1}]})) != "allowed"
+            MultipartUpload={"Parts": [{"ETag": part["ETag"], "PartNumber": 1}]})) == "NoSuchUpload"
     finally:
         asyncio.run(keys.revoke(store, "analyst_a", RUN))
         asyncio.run(keys.revoke(store, "analyst_b", RUN))
@@ -486,7 +496,20 @@ def test_no_agent_login_changes_the_catalogs_shape_or_rows_except_through_its_fu
         "CREATE FUNCTION public.made_by_an_agent() RETURNS int LANGUAGE sql AS 'SELECT 1'",
         "CREATE VIEW public.made_by_an_agent AS SELECT 1",
         "SET ROLE owner", "SET ROLE reconciler", "SET ROLE producer",
+        "ALTER DEFAULT PRIVILEGES FOR ROLE owner GRANT INSERT ON TABLES TO PUBLIC",
+        "COMMENT ON TABLE catalog.product IS 'made by an agent'", "DROP SCHEMA catalog CASCADE",
+        "CREATE EXTENSION IF NOT EXISTS pgcrypto", "ALTER SYSTEM SET work_mem = '1MB'",
+        "COPY (SELECT 1) TO PROGRAM 'true'", "SELECT pg_reload_conf()",
+        "CREATE TRIGGER made_by_an_agent BEFORE INSERT ON catalog.product FOR EACH ROW "
+        "EXECUTE FUNCTION catalog.refuse_change()",
+        "CREATE POLICY made_by_an_agent ON catalog.product USING (true)",
     ]
+    with psycopg.connect(store.admin_dsn()) as conn:
+        sequences = [r[0] for r in conn.execute(
+            "SELECT sequencename FROM pg_sequences WHERE schemaname = 'catalog' ORDER BY 1").fetchall()]
+    assert sequences
+    statements += [f"SELECT {f}" for name in sequences
+                   for f in (f"nextval('catalog.{name}')", f"setval('catalog.{name}', 1)")]
     on_views = set()  # a row change on a view no rule makes updatable is refused 55000 before any grant is read
     for name, kind, column in relations:
         if kind == "v":
@@ -549,6 +572,8 @@ def test_a_producer_commits_or_fails_only_its_own_claim(store):
         with psycopg.connect(store.admin_dsn()) as conn:
             assert conn.execute("SELECT state, owner FROM catalog.product WHERE recipe_hash = %s",
                                 (recipe_hash,)).fetchone() == ("claimed", holder.principal)
+        with psycopg.connect(holder.dsn(), autocommit=True) as conn:
+            assert conn.execute("SELECT catalog.fail(%s, 'mine')", (recipe_hash,)).fetchone()[0]["status"] == "failed"
     finally:
         asyncio.run(keys.revoke_run(store, RUN))
 
