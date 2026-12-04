@@ -3865,10 +3865,26 @@ class SandboxToolProvider:
                     call.shell_env, str(call.args.get("command", "")), self._root_of(entry.producer),
                 )
             return await self.sandbox.call_mcp_tool(entry.producer, sent, timeout_s=timeout)
+        toolkit = self._toolkit_repl(entry.producer)[0]
         return await self.sandbox.call_tool(
             entry.module, entry.fn, call.sent, timeout_s=timeout,
             **({"environment": call.route} if call.route is not None else {}),
+            **({"toolkit": toolkit} if toolkit is not None else {}),
         )
+
+    def _toolkit_repl(self, kind: str) -> tuple[str | None, Any]:
+        """``(toolkit, repl)`` for toolkit tool ``kind`` (row T1): the toolkit serving it, when the unit's
+        REPL runs it in another toolkit's REPL (``PersistentSandbox.repl_of``), and that REPL; else
+        ``(None, sandbox)``, the unit's own REPL (its default toolkit, or a sandbox naming no toolkit)."""
+        toolkit_of = getattr(self.registry, "toolkit_of", None)
+        toolkit = toolkit_of(kind) if callable(toolkit_of) else None
+        own = getattr(self.sandbox, "toolkit", None)
+        if toolkit is None or own is None or toolkit == own:
+            return None, self.sandbox
+        try:
+            return toolkit, self.sandbox.repl_of(toolkit)
+        except KeyError:  # a toolkit the unit runs no REPL of: the call names it and is refused there
+            return toolkit, self.sandbox
 
     async def stamps(self, entry: ToolEntry, ran: bool) -> Stamps:
         """Where the call ran: the sandbox's environment for a toolkit tool and the builtin shell
@@ -3936,11 +3952,12 @@ class SandboxToolProvider:
     ) -> tuple[Any | None, str | None, bool]:
         """Where a toolkit call runs (env plan B3b): ``(environment or None for the REPL's own,
         error text or None, untested)``. The tested environment is the one the tool's package names
-        (``tool_config.yaml`` ``env:`` → ``ar-<env>``), else the REPL's own; the caller's ``env``
-        (when the tool declares no argument of that name) picks another from the catalogue and
-        marks the call untested. A pipeline environment runs only in the jail: its activation is
-        coder-written."""
-        own = getattr(self.sandbox, "environment", None)
+        (``tool_config.yaml`` ``env:`` → ``ar-<env>``), else its own toolkit's default (row T1: the
+        environment of that toolkit's REPL, :meth:`_toolkit_repl`); the caller's ``env`` (when the
+        tool declares no argument of that name) picks another from the catalogue (the union of the
+        unit's toolkits') and marks the call untested. A pipeline environment runs only in the jail:
+        its activation is coder-written."""
+        own = getattr(self._toolkit_repl(kind)[1], "environment", None)
         tool_env = getattr(self.registry, "tool_env", None)
         tested_id = tool_env(kind) if callable(tool_env) else None
         tested = f"ar-{tested_id}" if tested_id else (own.name if own is not None else None)

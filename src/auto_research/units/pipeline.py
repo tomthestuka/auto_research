@@ -814,7 +814,7 @@ class Chain:
         if not self.runs_target() or not hasattr(self.lead, "move_toolkit"):
             return ""
         try:
-            head = await self.lead.move_toolkit(why="commit")
+            head = await self.lead.move_toolkit(why="commit", toolkit=self._target_name())
         except Exception as exc:  # noqa: BLE001 — the landing stands; the holder is told what did not move
             return (f"Your view of {self._target_name()} could not move to the landed commit "
                     f"({type(exc).__name__}: {exc}); the tool becomes callable at your next turn.")

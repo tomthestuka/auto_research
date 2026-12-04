@@ -41,8 +41,11 @@ TEAM_LABELS = {
 #: 6a row S, 2026-12-01): the run's team is a topology (``run.start`` ``topology``) run by the router
 #: (``route.turn``, ``route.end``; the root's turns keyed ``route@<n>``; no ``orch.node.*`` lines), a
 #: starting seat under a parent opens with it (``unit.spawn`` with ``parent``, no ``call``), one ``analyst``
-#: definition and ``analyst_report`` class, and no ``follow_up`` or ``what_to_probe`` brief.
-LEDGER_FORMAT = 6
+#: definition and ``analyst_report`` class, and no ``follow_up`` or ``what_to_probe`` brief. 7 (row T1,
+#: module unit_repl, 2026-12-04): a unit may run several toolkits; ``unit.turn.start`` records the commit
+#: each toolkit's REPL reads (``toolkits``, by name; no single ``toolkit``) and ``unit.toolkit.view``
+#: names the toolkit whose view moved, one line per toolkit.
+LEDGER_FORMAT = 7
 
 #: The event recording the torn lines a reopened ledger (or receipt store) skipped:
 #: ``{"file": <name>, "lines": [{"offset", "bytes", "after"}]}``, each line once.

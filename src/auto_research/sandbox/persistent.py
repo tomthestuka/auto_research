@@ -11,6 +11,7 @@ import signal
 import sys
 import textwrap
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
 from typing import Any
@@ -245,7 +246,7 @@ class _EnvironmentRestartFailed(Exception):
 
 
 class PersistentSandbox:
-    """Persistent REPL subprocess for one analyst worker.
+    """Persistent REPL subprocess of one unit, on one toolkit.
 
     XSPEC session state (loaded spectra, fitted models, plots) survives across
     all debate rounds and rework cycles within one research run.  The subprocess
@@ -254,6 +255,13 @@ class PersistentSandbox:
     If the subprocess exits unexpectedly or times out, ``call_tool()`` returns
     the non-zero result for that call and starts a fresh REPL for subsequent
     calls. The replacement process has a clean XSPEC session.
+
+    A unit naming several toolkits (row T1, module unit_repl) holds one REPL per (toolkit,
+    environment): this one runs its default toolkit (``toolkit``) in its default environment, its pool
+    that toolkit in the other environments a call is routed to, and ``other_toolkits`` holds the REPL
+    of each other toolkit it names (a ``PersistentSandbox`` on that toolkit's checkout, in its default
+    environment, with a pool of its own), started at that toolkit's first call. Each imports its own
+    toolkit only, at its own pinned commit, and hands its tools that commit (``AR_TOOLKIT_COMMIT``).
     """
 
     def __init__(
@@ -270,8 +278,15 @@ class PersistentSandbox:
         reach: Any,
         tmp: Path | str | None = None,
         view_owner: str | None = None,
+        toolkit: str | None = None,
+        other_toolkits: Mapping[str, "PersistentSandbox"] | None = None,
     ) -> None:
         self._toolkit_root = Path(toolkit_root)
+        #: The name of the toolkit this REPL runs (``None``: one unnamed toolkit, a caller outside a unit).
+        self.toolkit = toolkit
+        #: The REPL of each other toolkit its unit names, by name (row T1): a call of that toolkit's tool
+        #: runs there (``call_tool(toolkit=)``); each is started at its first call and closed with this one.
+        self.other_toolkits: dict[str, PersistentSandbox] = dict(other_toolkits or {})
         #: The toolkit commit this REPL reads (row K7, the pinned view): taken from the checkout's HEAD
         #: at its first start, kept across every restart (a failure, a timeout, an environment change)
         #: and moved only by :meth:`move_to` (a fresh turn of its unit, or its own commit landing).
@@ -309,6 +324,19 @@ class PersistentSandbox:
         self._pool: dict[str, PersistentSandbox] = {}
         #: The environment the last ``call_tool`` ran in (this REPL's, or a pool REPL's).
         self.call_environment = self.environment
+
+    def repl_of(self, toolkit: str | None) -> "PersistentSandbox":
+        """The REPL running ``toolkit`` (``None`` or this one's name: this one). Raises ``KeyError`` for
+        a toolkit its unit does not name."""
+        if toolkit is None or toolkit == self.toolkit:
+            return self
+        return self.other_toolkits[toolkit]
+
+    @property
+    def pinned_commits(self) -> dict[str, str | None]:
+        """The commit each toolkit's REPL reads, by toolkit name (its default's first)."""
+        return {name: repl.pinned_commit for name, repl in ((self.toolkit, self), *self.other_toolkits.items())
+                if name is not None}
 
     @property
     def reach(self) -> Any:
@@ -452,9 +480,10 @@ class PersistentSandbox:
         # stamp (a store write carries both): a file in this REPL's own home, never a
         # command line (the REPL reads and removes it at boot). Every start takes them afresh, so a
         # restart after a commit hands the new commit on.
-        if self._store_env:
-            stamp = self.booted_fingerprint if self.booted_lock_written else None
-            keyed = keyed_env(self._store_env, commit=self.booted_commit, fingerprint=stamp)
+        # Without keys, the stamp alone (row T1: each REPL hands its tools its own toolkit's commit).
+        stamp = self.booted_fingerprint if self.booted_lock_written else None
+        keyed = keyed_env(self._store_env, commit=self.booted_commit, fingerprint=stamp)
+        if keyed:
             # In this REPL's own home, never the unit's /tmp: its shell and its opener read that one.
             secrets_file = write_store_env(keyed, home)
             env[STORE_ENV_VARIABLE] = f"{jail.JAIL_HOME_AT}/{secrets_file.name}"
@@ -529,9 +558,10 @@ class PersistentSandbox:
         await self.start()
 
     async def move_to(self, commit: str) -> bool:
-        """Pin the toolkit at ``commit`` (row K7): a running REPL restarts on it (the pool's REPLs go and
-        start again at their next call, on it too); one not started takes it at its start. Returns
-        whether the pin moved (an unchanged one restarts nothing)."""
+        """Pin this REPL's toolkit at ``commit`` (row K7): a running REPL restarts on it (the pool's REPLs
+        go and start again at their next call, on it too); one not started takes it at its start; the
+        other toolkits' REPLs are untouched (move one with ``repl_of(name).move_to``). Returns whether
+        the pin moved (an unchanged one restarts nothing)."""
         if commit == self.pinned_commit:
             return False
         self.pinned_commit = commit
@@ -598,6 +628,8 @@ class PersistentSandbox:
         for child in list(self._pool.values()):
             await child._kill_current()
         await self._kill_current()
+        for other in list(self.other_toolkits.values()):
+            was_alive = await other.abort() or was_alive
         return was_alive
 
     async def kill_now(self) -> None:
@@ -611,6 +643,8 @@ class PersistentSandbox:
         for child in list(self._pool.values()):
             await child._kill_current()
         await self._kill_current()
+        for other in list(self.other_toolkits.values()):
+            await other.kill_now()
 
     async def _restart_for_failure(self) -> str:
         """Restart after a tool-call failure; return a suffix on restart failure."""
@@ -628,6 +662,7 @@ class PersistentSandbox:
         *,
         timeout_s: int | None = None,
         environment: Any | None = None,
+        toolkit: str | None = None,
     ) -> dict:
         """Send one tool call to the persistent subprocess and return the result dict.
 
@@ -637,8 +672,21 @@ class PersistentSandbox:
 
         ``environment`` (env plan B3b): another environment to run the call in — the tool package's
         tested one, or the caller's choice — on its own REPL from the pool; ``call_environment``,
-        ``call_stamp`` and the notice then name that REPL's.
+        ``call_stamp``, ``call_commit`` and the notice then name that REPL's. ``toolkit`` (row T1): the
+        toolkit whose tool this is, run in that toolkit's REPL (``other_toolkits``; ``environment``
+        ``None`` is that toolkit's default); ``None`` or this one's name: this REPL's.
         """
+        if toolkit is not None and toolkit != self.toolkit:
+            other = self.other_toolkits.get(toolkit)
+            if other is None:
+                self.call_environment, self.call_stamp, self.call_commit = self.environment, None, None
+                return {"exit_code": 1, "stdout": "",
+                        "stderr": f"toolkit {toolkit} is not one this unit runs ({self.toolkit})"}
+            result = await other.call_tool(module, fn, args, timeout_s=timeout_s, environment=environment)
+            self._notice = other.take_notice()
+            self.call_environment, self.call_stamp, self.call_commit = (
+                other.call_environment, other.call_stamp, other.call_commit)
+            return result
         if environment is not None and environment.name != self.environment.name:
             child = self._pool.get(environment.name)
             if child is not None and child.environment != environment:  # rebuilt: a fresh record
@@ -648,7 +696,7 @@ class PersistentSandbox:
                 child = PersistentSandbox(
                     self._toolkit_root, self._workdir, environment=environment,
                     default_timeout_s=self._default_timeout_s,
-                    label=f"repl-{environment.name}", store_env=self._store_env,
+                    label=f"{self._label}-{environment.name}", store_env=self._store_env,
                     reach=self._reach, tmp=self._unit_tmp, view_owner=self._view_owner,
                 )
                 self._pool[environment.name] = child
@@ -760,8 +808,11 @@ class PersistentSandbox:
         return await self.mcp_client.call_tool(kind, args)
 
     async def shutdown(self) -> None:
-        """Gracefully stop the subprocess; kill if it does not exit within 5 s."""
+        """Gracefully stop the subprocess (its pool's and the other toolkits' REPLs too); kill if it
+        does not exit within 5 s."""
         await self._close_pool()
+        for other in list(self.other_toolkits.values()):
+            await other.shutdown()
         if self._proc is None:
             return
         try:

@@ -178,8 +178,8 @@ def topology_definitions(
 def _launch_problems(seats: Mapping[str, UnitDefinition], classes: Mapping[str, Any],
                      members: Mapping[str, Any], children: Mapping[str, Any]) -> None:
     """The launch's checks of the templates, run over the seats (a seat's edit must pass what its
-    template passed): ``toolkit_contract.unit_toolkit`` for an executing seat (preflight
-    ``toolkit_grants``'s per-unit check; every declared toolkit's checkout is that item's), the reach
+    template passed): every toolkit a seat names is declared (``toolkit_contract.unit_toolkits``;
+    every declared toolkit's checkout is preflight ``toolkit_grants``'s), the reach
     checks (``units.reach``), the runtimes the seats' model roles name
     (``sandbox.coder.harness.check_unit_runtimes``), a report each seat's role class files
     (``report_problem``), and for each seat holding a coding pipeline grant (any seat, row K6): a
@@ -190,7 +190,7 @@ def _launch_problems(seats: Mapping[str, UnitDefinition], classes: Mapping[str, 
     from auto_research.models import resolve
     from auto_research.sandbox.coder.harness import check_unit_runtimes
     from auto_research.sandbox.review import PipelineVendorRefused, holder_provider, select_pipeline_pair
-    from auto_research.toolkit_contract import unit_toolkit
+    from auto_research.toolkit_contract import unit_toolkits
     from auto_research.units.reach import check_reach_excludes_other_toolkits, check_reach_excludes_repo
 
     problems: list[str] = []
@@ -202,7 +202,7 @@ def _launch_problems(seats: Mapping[str, UnitDefinition], classes: Mapping[str, 
         member = members.get(instance) or resolve(definition.model).handles[0].config
         if definition.execution:
             try:
-                unit_toolkit(definition)
+                unit_toolkits(definition)
             except ValueError as exc:
                 problems.append(f"seat {instance}: {exc}")
         target = definition.author_toolkit

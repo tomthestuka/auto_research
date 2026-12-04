@@ -123,7 +123,7 @@ files); the torn/NUL rule covers the lost tail itself; a resume re-runs from the
 ends its unfinished line with a newline (`_terminate_partial_line`), splitting that event into two
 torn lines; `ReceiptStore._load` in a process other than the run's would cut a receipt line the run
 is still writing (only the run's process opens its store today).
-`run.start` carries `ledger_format` (`LEDGER_FORMAT = 6`): the ledger is the run's checkpoint from
+`run.start` carries `ledger_format` (`LEDGER_FORMAT = 7`): the ledger is the run's checkpoint from
 format 1 on (CLAUDE.md §9.7, Resume); 2 (row BR) records briefs as reports of their own; 3 (row RC0)
 records each report class's jobs; 4 (2026-11-30) records an `author_chain` call's chain as one list,
 `links`; 5 (row 6a N) names a spawned unit by the name its parent gave it, keys its briefs `brief/<n>`
@@ -237,7 +237,7 @@ JSONL line is unchanged.
 
 ## Dictionary-level reference
 - `TEAM_ORDER` - canonical team grouping order for reports.
-- `LEDGER_FORMAT = 6` - the ledger format `run.start` carries (`data["ledger_format"]`); 2 since row BR, 3 since row RC0, 4 since 2026-11-30 (`author_chain` files `links`), 5 since row 6a N (children named by their parents, briefs keyed `brief/<n>`, `answers` stamps, the `brief` report class), 6 since step 6a row S (the topology on `run.start`, `route.*` lines, one `analyst` report class); what each changed, as a resume refusal says it: `graph.router.FORMAT_CHANGES`.
+- `LEDGER_FORMAT = 7` - the ledger format `run.start` carries (`data["ledger_format"]`); 2 since row BR, 3 since row RC0, 4 since 2026-11-30 (`author_chain` files `links`), 5 since row 6a N (children named by their parents, briefs keyed `brief/<n>`, `answers` stamps, the `brief` report class), 6 since step 6a row S (the topology on `run.start`, `route.*` lines, one `analyst` report class), 7 since row T1 (`unit.turn.start` `toolkits {name: commit}`, `unit.toolkit.view` one line per toolkit); what each changed, as a resume refusal says it: `graph.router.FORMAT_CHANGES`.
 - `TORN_EVENT = "run.resume.torn"` - the event recording skipped torn lines, `{file, lines}`.
 - `ledger_end(path) -> int` - the byte after the last newline (0 for an absent or line-less file):
   where a window over a growing ledger ends.
@@ -309,3 +309,4 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
 - 2026-12-02 — Row U1: the `cost.call` payload as `observability.CallCost` now holds it (litellm's dollars, the vendor's usage object).
 - 2026-12-03 — Row S1 (subtree stop): `RunMonitor.close_instance(name, *, reason)` ends one instance (`unit.end`), `last_event_at(actor)` a display clock.
 - 2026-12-03 — Row S5 (subtree stop, resume): `RunMonitor.open_instance` writes nothing for a name holding a `unit.stop` line (`STOPPED_EVENT`; tracked live and read back by `_instances_of`, which now also returns the stopped names).
+- 2026-12-04 — `LEDGER_FORMAT` 7 (row T1, module unit_repl): a unit may run several toolkits; `unit.turn.start` records `toolkits {name: commit}` in place of `toolkit`, `unit.toolkit.view` names its toolkit, one line per moved toolkit; a format-6 ledger is refused at resume.

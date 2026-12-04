@@ -97,7 +97,7 @@ def test_a_pinned_registry_reads_its_commit_and_an_unpinned_one_follows_the_chec
     contract = toolkit_contract.toolkit_named(BETA)
     first = fixture.git(root, "rev-parse", "HEAD").strip()
     pinned, follows = ToolkitRegistry(contract), ToolkitRegistry(contract)
-    assert pinned.pin(first) and not pinned.pin(first)
+    assert pinned.pin({BETA: first}) == [BETA] and pinned.pin({BETA: first}) == []
     follows.load()
     manifest = root / BETA_PKG / "skills" / "__init__.py"
     manifest.write_text("TOOL_MANIFEST: dict = {\n" + _entry(BETA, BETA_PKG, "count_words")
@@ -106,11 +106,13 @@ def test_a_pinned_registry_reads_its_commit_and_an_unpinned_one_follows_the_chec
     second = fixture.git(root, "rev-parse", "HEAD").strip()
     added = f"{BETA}.{BETA_PKG}.count_lines"
     pinned.reload()
-    assert added not in pinned.list_tools() and pinned.pinned == first  # it reads its commit, not the checkout
+    assert added not in pinned.list_tools() and pinned.pinned == {BETA: first}  # its commit, not the checkout
     assert not pinned.refresh()  # a pinned registry moves only by pin
     assert added not in follows.list_tools() and follows.refresh() and added in follows.list_tools()
     assert not follows.refresh()  # nothing moved since
-    assert pinned.pin(second) and added in pinned.list_tools()
+    assert pinned.pin({BETA: second}) == [BETA] and added in pinned.list_tools()
+    with pytest.raises(ValueError, match="serves beta_toolkit, not gamma"):
+        pinned.pin({"gamma": second})
 
 
 def test_the_jail_binds_a_view_at_its_checkouts_own_path(tmp_path, runtime):
@@ -138,42 +140,51 @@ def test_the_jail_binds_a_view_at_its_checkouts_own_path(tmp_path, runtime):
     assert plain_argv[j - 1:j + 2] == ["--ro-bind", root, root]
 
 
-def test_a_resumed_unit_reads_its_toolkit_at_the_commit_its_last_turn_read(tmp_path, runtime, configure):
-    """``Unit.restore``: the latest of its turn starts' ``toolkit`` and its ``unit.toolkit.view`` lines."""
+def test_a_resumed_unit_reads_each_toolkit_at_the_commit_its_last_turn_read(tmp_path, runtime, configure):
+    """``Unit.restore`` (rows K7, T1): per toolkit the unit runs, the latest of its turn starts'
+    ``toolkits`` entry and its ``unit.toolkit.view`` line for that toolkit; both views restored, each
+    REPL and the registry pinned at its own commit."""
     from auto_research.agents.roles import AnalystAgent
     from auto_research.sandbox.registry import ToolkitRegistry
 
-    root = build_mini(tmp_path / "beta")
-    configure(_contract(BETA, root, BETA_PKG, "beta"))
-    contract = toolkit_contract.toolkit_named(BETA)
+    gamma = "gamma_toolkit"
+    beta_root = build_mini(tmp_path / "beta")
+    gamma_root = build_mini(tmp_path / "gamma", toolkit=gamma, package="gamma_utils", env="gamma")
+    configure(_contract(BETA, beta_root, BETA_PKG, "beta"), _contract(gamma, gamma_root, "gamma_utils", "gamma"))
 
     from auto_research.sandbox.envs import Environment
     from auto_research.sandbox.persistent import PersistentSandbox
     from tests.fixtures.reach import own_folder
 
-    sandbox = PersistentSandbox(  # never started: a restore pins, and the REPL starts at the turn
-        root, tmp_path / "wd", environment=Environment(name="host", prefix=Path(sys.prefix)),
-        reach=own_folder(tmp_path / "wd"), view_owner="r1")
+    def repl(root, name, **others):  # never started: a restore pins, and each REPL starts at its call
+        return PersistentSandbox(root, tmp_path / "wd", environment=Environment(name="host", prefix=Path(sys.prefix)),
+                                 reach=own_folder(tmp_path / "wd"), view_owner="r1", toolkit=name, **others)
+
+    sandbox = repl(beta_root, BETA, other_toolkits={gamma: repl(gamma_root, gamma)})
     worker = AnalystAgent.__new__(AnalystAgent)
     worker.__dict__.update(agent_key="analyst_worker_0", role="analyst_worker", sandbox=sandbox,
-                           registry=ToolkitRegistry(contract))
-    first = fixture.git(root, "rev-parse", "HEAD").strip()
-    (root / "NOTES.md").write_text("a later commit\n", encoding="utf-8")
-    fixture.git(root, "add", "-A")
-    fixture.git(root, "commit", "-qm", "later")
-    second = fixture.git(root, "rev-parse", "HEAD").strip()
-    rows = [{"actor": "analyst_worker_0", "event": "unit.turn.start", "data": {"toolkit": first}},
-            {"actor": "analyst_worker_1", "event": "unit.toolkit.view", "data": {"commit": second}},
-            {"actor": "analyst_worker_0", "event": "unit.toolkit.view", "data": {"commit": second}}]
+                           registry=ToolkitRegistry(toolkit_contract.toolkits()))
+
+    def later(root):
+        first = fixture.git(root, "rev-parse", "HEAD").strip()
+        (root / "NOTES.md").write_text("a later commit\n", encoding="utf-8")
+        fixture.git(root, "add", "-A")
+        fixture.git(root, "commit", "-qm", "later")
+        return first, fixture.git(root, "rev-parse", "HEAD").strip()
+
+    (b1, b2), (g1, g2) = later(beta_root), later(gamma_root)
+    rows = [{"actor": "analyst_worker_0", "event": "unit.turn.start", "data": {"toolkits": {BETA: b1, gamma: g1}}},
+            {"actor": "analyst_worker_1", "event": "unit.toolkit.view", "data": {"toolkit": BETA, "commit": b2}},
+            {"actor": "analyst_worker_0", "event": "unit.toolkit.view", "data": {"toolkit": gamma, "commit": g2}}]
     worker._restore_toolkit_view(rows)
-    assert worker.sandbox.pinned_commit == second and worker.registry.pinned == second
+    assert worker.sandbox.pinned_commits == {BETA: b1, gamma: g2} == worker.registry.pinned
     worker._restore_toolkit_view(rows[:2])  # another unit's line is not its own
-    assert worker.sandbox.pinned_commit == first and worker.registry.pinned == first
-    # A recorded commit the checkout no longer holds: the resume goes on, its pin left as it was
-    # (none for a resumed process: its view follows the head at its start).
+    assert worker.sandbox.pinned_commits == {BETA: b1, gamma: g1} == worker.registry.pinned
+    # A recorded commit the checkout no longer holds: the resume goes on, that toolkit's pin left as it
+    # was (none for a resumed process: its view follows the head at its start), the other restored.
     worker._restore_toolkit_view([{"actor": "analyst_worker_0", "event": "unit.turn.start",
-                                   "data": {"toolkit": "a" * 40}}])
-    assert worker.sandbox.pinned_commit == first and worker.registry.pinned == first
+                                   "data": {"toolkits": {BETA: "a" * 40, gamma: g2}}}])
+    assert worker.sandbox.pinned_commits == {BETA: b1, gamma: g2} == worker.registry.pinned
 
 
 # ── quick: the coder's tree follows the toolkit at each turn's start (ruling 2026-11-29) ──────

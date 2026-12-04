@@ -151,11 +151,14 @@ class ToolkitRegistry:
 
 **Pinned (row K7; CLAUDE.md §9.7 Kind B, ruling Q1).** An executing unit's registry is its own
 (`units.wiring._wire_execution`, one per instance in `RunContext.registries`) and reads its toolkit at
-the commit its REPL pins: `pin(commit)` reads the manifests and `tool_config.yaml` files from that
+the commit each toolkit's REPL pins: `pin(commits: Mapping[str, str], *, owner) -> list[str]` (toolkit
+name → commit; returns the names whose view moved, reloading once; refuses a name it does not serve;
+`pinned` is `{toolkit: commit}`, empty when unpinned; `toolkit_of(tool)` names the toolkit serving a
+tool; row T1) reads each named toolkit's manifests and `tool_config.yaml` files from that
 commit's view (`toolkit_view.toolkit_view`, the folder its REPL's jail binds), so the tools it
 declares are the ones its REPL runs, and a peer's landing declares nothing new under a running turn;
 it moves only by `pin` (`units.unit.Unit.move_toolkit`, at a fresh turn or the holder's own commit).
-A pin needs a registry serving one toolkit. An unpinned registry (the run's catalogue, a coordinating analyst's)
+An unpinned registry (the run's catalogue, a coordinating analyst's)
 reads each checkout as it stands and records each one's HEAD at a load; `refresh()` reloads it when a
 HEAD moved (a coordinating analyst's turn, before its catalogue: `AnalystAgent._catalogue`).
 
@@ -2585,3 +2588,4 @@ says otherwise.
 - 2026-12-03 — Store liveness row G1 (main's ruling, S1 review F2): a watched call the run's throwaway store did not answer (`StoreUnreachable` at its opening read) stops Layer B with `infrastructure.store_unanswered` (`passing`: not judged, no submission charged) before the sweep.
 - 2026-12-03 — Subtree stop row S5: `build_commit_environments` (the body of `AuthoringSession._build_environments`, unchanged for `commit` and `adopt`) is the one build of a landed commit's environments, also run for a stopped holder's commit adopted at a resume.
 - 2026-12-04 — Row D1 (module unit_repl, user ruling 2026-12-04 3): `builtin_server.list_dir` deleted: the shell server serves `bash_exec` alone; `runner.normalize_tool_raw`'s docstring names no listing tool.
+- 2026-12-04 — Row T1 (module unit_repl): several toolkits per unit. `PersistentSandbox(..., toolkit=, other_toolkits={name: PersistentSandbox})`: the default toolkit's REPL holds each other toolkit's REPL (own checkout, own default environment, own pool, own pinned view, started at its first call; pool labels `<label>-<env>`); `call_tool(..., toolkit=)` runs a tool in its toolkit's REPL and names that REPL's `call_environment`/`call_stamp`/`call_commit`; `repl_of(name)`, `pinned_commits`; `move_to(commit)` moves one REPL; `shutdown`, `abort`, `kill_now` reach every toolkit's REPL; every REPL start hands `AR_TOOLKIT_COMMIT` (and the fingerprint) through its keys file, keys or none. `ToolkitRegistry.pin` takes `{toolkit: commit}` and returns the moved names; `pinned` a mapping; `toolkit_of`.

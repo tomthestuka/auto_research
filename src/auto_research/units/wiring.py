@@ -65,6 +65,7 @@ def _builtin_server_config(
     reach: Any,
     tmp: Path | None = None,
     catalogue: Any = None,
+    other_toolkits: Sequence[Path] = (),
 ) -> dict:
     """Build the default builtin-MCP-server config dict: one unit's shell (step 3, L1c).
 
@@ -75,6 +76,10 @@ def _builtin_server_config(
     start). Its home is its unit's own (keyed by the reach's first written folder, else ``cwd``).
     ``tmp``: the unit's private ``/tmp`` (:func:`unit_tmp`), shared with its REPLs and left for its
     starter to remove; default, the server's own, removed with it.
+
+    ``toolkit_root`` is the unit's default toolkit, the one on the shell's ``PYTHONPATH``;
+    ``other_toolkits`` the checkouts of the other toolkits it names, bound read-only as they stand (row
+    T1: navigation; their tools run in their own REPLs).
 
     The server runs in ``environment`` (the toolkit's default one, ``env.analysis_environment``),
     started as the REPL is: a pipeline environment through the shared launcher
@@ -156,7 +161,8 @@ def _builtin_server_config(
     cache = bytecode_cache(environment, runtime_data_dir() / "pycache")
     mine = tuple(str(folder) for folder in writable)
     policy = jail.unit_policy(
-        kind="shell", read=tuple(map(str, reach.read)), write=mine, toolkits=(str(toolkit_root),),
+        kind="shell", read=tuple(map(str, reach.read)), write=mine,
+        toolkits=(str(toolkit_root), *map(str, other_toolkits)),
         extra_ro=(str(authoring), *(str(folder) for folder in built), *own,
                   *((str(cache.parent),) if cache else ())),
         # Its unit's own home, outside every agent-writable folder (keyed by the unit's folder).
@@ -833,9 +839,9 @@ class RunContext:
         return self.orch if self.orch is not None else config_paths.load_orchestration_config()
 
     def settings_for(self, contract: Any) -> SandboxSettings:
-        """Where a unit on ``contract`` (a ``ToolkitContract``) runs its REPL and shell: the prepared
-        ``sandbox_settings`` for the first declared toolkit, another's from the configuration, built
-        once per toolkit."""
+        """Where a unit's REPLs of ``contract`` (a ``ToolkitContract``) run by default, and its shell when
+        that toolkit is the unit's default (row T1): the prepared ``sandbox_settings`` for the first
+        declared toolkit, another's from the configuration, built once per toolkit."""
         from auto_research.toolkit_contract import toolkit
 
         if contract.name not in self._settings:
@@ -870,44 +876,73 @@ def _identify(unit: Any, instance: str, run: RunContext) -> None:
     _attach_monitor(unit, run.monitor)
 
 
+def _union_catalogue(catalogues: Sequence[Any]) -> Any:
+    """``() -> list[Environment]``: every environment the ``catalogues`` (each ``SandboxSettings.catalogue``,
+    one per toolkit a unit runs) list, each name once, the first toolkit's first (row T1: ``list_env``
+    lists the union of a unit's toolkits' environments; its reach filters it)."""
+    def listed() -> list[Any]:
+        seen: dict[str, Any] = {}
+        for catalogue in catalogues:
+            for environment in (catalogue() if catalogue is not None else ()):
+                seen.setdefault(environment.name, environment)
+        return list(seen.values())
+
+    return listed
+
+
 async def _wire_execution(unit: Any, instance: str, run: RunContext, held: Any | None) -> Path:
     """An executing unit's backend (``execution: true``), wired and not started (step 5 R2g: it
     starts at the unit's first turn, ``Unit._react``): its ``/tmp`` made fresh (:func:`unit_tmp`);
-    its shell server (the builtin one, jailed over its reach, in its toolkit's default environment,
-    the run folder its working directory) held in ``run.processes``; its toolkit's registry (one per
-    toolkit, loaded with the shell's tools as the launch probe listed them, :func:`shell_listing`); its
-    REPL (``PersistentSandbox`` on its toolkit's checkout, in that environment, over its reach and
-    ``/tmp``, its store keys in its environment only), its view of the store's records and its
-    aborter on the run's stop channel. Its registry is its own (row K7): it reads the toolkit at the
-    commit its REPL pins, moved at the unit's fresh turns (``Unit.take_toolkit``), so a peer's landing
-    declares nothing new under a running turn. Returns its ``/tmp``."""
+    its shell server (the builtin one, jailed over its reach, in its default toolkit's default
+    environment, the run folder its working directory, every toolkit it names bound read-only, the
+    default alone on its ``PYTHONPATH``) held in ``run.processes``; its registry over the toolkits it
+    names (``toolkit_contract.unit_toolkits``, loaded with the shell's tools as the launch probe listed
+    them, :func:`shell_listing`); its REPLs (row T1: one ``PersistentSandbox`` per toolkit it names,
+    the default's holding the others', each on its toolkit's checkout in that toolkit's default
+    environment, over its reach and ``/tmp``, its store keys in their environment only; the others
+    start at their toolkit's first call), its view of the store's records and its aborter on the run's
+    stop channel. ``list_env`` lists the union of its toolkits' environments (:func:`_union_catalogue`).
+    Its registry is its own (row K7): it reads each toolkit at the commit that toolkit's REPL pins,
+    moved at the unit's fresh turns (``Unit.take_toolkit``), so a peer's landing declares nothing new
+    under a running turn. Returns its ``/tmp``."""
     from auto_research.sandbox.mcp_client import MCPToolClient
     from auto_research.sandbox.persistent import PersistentSandbox
     from auto_research.sandbox.registry import ToolkitRegistry
-    from auto_research.toolkit_contract import unit_toolkit
+    from auto_research.toolkit_contract import unit_toolkits
 
     run_id = run.run_id
-    contract = unit_toolkit(unit.definition)
-    settings = run.settings_for(contract)
+    contracts = unit_toolkits(unit.definition)
+    contract, settings = contracts[0], run.settings_for(contracts[0])
+    catalogue = (settings.catalogue if len(contracts) == 1
+                 else _union_catalogue([run.settings_for(c).catalogue for c in contracts]))
     reach = unit_reach(unit, run_id=run_id, instance=instance)
     tmp = unit_tmp(run_id, instance, fresh=True)
     server = _builtin_server_config(settings.environment, contract.root, cwd=run_dir(run_id),
-                                    probe=settings.probe, reach=reach, tmp=tmp, catalogue=settings.catalogue)
+                                    probe=settings.probe, reach=reach, tmp=tmp, catalogue=catalogue,
+                                    other_toolkits=[c.root for c in contracts[1:]])
     listing = await shell_listing(settings, contract)
     shell = run.processes.add_shell(instance, MCPToolClient(servers=[server]), tmp, listing)
     registry = run.registries[instance] = ToolkitRegistry(
-        contract, disabled_tools=run.config().get("disabled_tools") or [])
-    registry.load_mcp(listing)  # its own toolkit's shell's tools
+        contracts, disabled_tools=run.config().get("disabled_tools") or [])
+    registry.load_mcp(listing)  # its default toolkit's shell's tools
+    store_env = held.env() if held is not None else None
+    others = {other.name: PersistentSandbox(
+        toolkit_root=other.root, workdir=unit.report_dir, environment=run.settings_for(other).environment,
+        environments=catalogue, store_env=store_env, reach=reach, tmp=tmp, view_owner=run_id,
+        label=f"repl-{other.name}", toolkit=other.name,
+    ) for other in contracts[1:]}
     sandbox = PersistentSandbox(
         toolkit_root=contract.root,
         workdir=unit.report_dir,
         mcp_client=shell,
         environment=settings.environment,
-        environments=settings.catalogue,
-        store_env=held.env() if held is not None else None,
+        environments=catalogue,
+        store_env=store_env,
         reach=reach,
         tmp=tmp,
         view_owner=run_id,
+        toolkit=contract.name,
+        other_toolkits=others,
     )
     unit.sandbox, unit.registry = sandbox, registry
     unit.shell_start = functools.partial(run.processes.start, instance)

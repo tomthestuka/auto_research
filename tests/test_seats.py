@@ -226,7 +226,8 @@ def test_a_fresh_turn_refuses_a_seat_file_changed_outside_the_runtime(tmp_path):
 
 
 @pytest.mark.parametrize("edit, says", [
-    ({"toolkits": []}, "seat analyst_worker_0: unit analyst runs its tools in one toolkit"),
+    ({"toolkits": []}, "seat analyst_worker_0: unit analyst runs its tools in its toolkits' processes; name at "
+                       "least one toolkit"),
     ({"reach": {"read": ["runs", "software", "toolkits"], "write": ["own"], "stores": {"db": "producer"},
                 "network": True, "environments": "all"}},
      "seats: an executing unit's reach would include a toolkit it does not name"),

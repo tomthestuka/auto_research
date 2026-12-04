@@ -18,7 +18,7 @@ import asyncio
 
 import pytest
 
-from tests.fixtures.toolkit import git
+from tests.fixtures.toolkit import TOOLKIT_NAME, git
 from tests.invariants.drivers import (
     NEW_TOOL, brief_step, coder_edit, open_run, review_script, submit_step, tool_named,
 )
@@ -86,7 +86,7 @@ def test_a_peer_keeps_its_view_mid_turn_and_takes_the_landing_with_the_ruled_not
     assert lead.filed and len(lead.commits()) == 1 and tip != head
     assert first.filed and _commits(first) == [head]
     (started,) = [e["data"] for e in first.events if e["event"] == "unit.turn.start"]
-    assert started["toolkit"] == head  # the turn's start names the commit its REPL reads
+    assert started["toolkits"] == {TOOLKIT_NAME: head}  # the turn's start names the commit its REPL reads
     # Mid-turn (a kept turn resumed by a text): the landed tool is not declared, and the call stamps
     # the commit the REPL pinned, not the checkout's new HEAD.
     assert resumed.error is None and not _declares(resumed, NEW_TOOL)
@@ -161,7 +161,7 @@ def test_a_resumed_process_restores_the_pin_its_last_turn_read(tmp_path):
             worker = run.seats["worker"]
             await worker.sandbox.shutdown()  # the new process: no REPL, no pin, an unpinned registry
             worker.sandbox.pinned_commit = None
-            worker.registry.pinned, worker.registry._view = None, None
+            worker.registry.pinned, worker.registry._views = {}, {}
             worker.registry.reload()
             _fresh_process(worker, _rows(run.ledger))
             restored = (worker.sandbox.pinned_commit, worker.registry.pinned)
@@ -170,7 +170,7 @@ def test_a_resumed_process_restores_the_pin_its_last_turn_read(tmp_path):
             return head, tip, restored, resumed
 
     head, tip, restored, resumed = asyncio.run(go())
-    assert tip != head and restored == (head, head)
+    assert tip != head and restored == (head, {TOOLKIT_NAME: head})
     assert resumed.error is None and _commits(resumed) == [head] and not _declares(resumed, NEW_TOOL)
 
 

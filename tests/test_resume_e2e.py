@@ -793,12 +793,15 @@ def test_a_run_launched_before_report_jobs_were_recorded_is_refused_and_keeps_it
     seats_dir("r1").mkdir(parents=True)
     (seats_dir("r1") / "analyst_lead.yaml").write_text("name: analyst_lead\nvalidators: [lead_turn_problems]\n")
     result.write_text('{"status": "interrupted"}', encoding="utf-8")
-    with pytest.raises(ResumeRefused, match="recorded in ledger format 2, this runtime reads format 6"):
+    from auto_research.graph.router import FORMAT_CHANGES
+    from auto_research.monitor.events import LEDGER_FORMAT
+
+    with pytest.raises(ResumeRefused, match=f"recorded in ledger format 2, this runtime reads format {LEDGER_FORMAT}"):
         main(["--run-id", "r1", "--resume", "--human", "none"])
     assert result.read_text(encoding="utf-8") == '{"status": "interrupted"}'
     (refused,) = [json.loads(line) for line in ledger.read_text().splitlines()
                   if json.loads(line)["event"] == "run.resume.refused"]
-    assert "a run's team is a topology of seats run by the router" in refused["data"]["error"]
+    assert FORMAT_CHANGES[LEDGER_FORMAT] in refused["data"]["error"]  # what the current format changed
 
 
 def test_a_resume_of_a_run_whose_process_still_runs_is_refused_and_writes_nothing(tmp_path, monkeypatch):

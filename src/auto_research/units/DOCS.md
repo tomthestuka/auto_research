@@ -548,9 +548,9 @@ process that imports them and wires a unit holds none of it in `sys.modules` (`a
   validated by `UnitDefinition` and resolved like a definition (`resolve_problems`; the stem is the
   instance's, so the `name` = stem check is the template's only). An edit replaces a field whole (e.g.
   all of `caps`); `name` is not editable (a seat instantiates its definition).
-- **Checked as the templates are** (`seat_definitions` → `_launch_problems`): an executing seat names
-  exactly one toolkit (`toolkit_contract.unit_toolkit`, preflight `toolkit_grants`'s per-unit check;
-  every declared toolkit's checkout is that item's); no seat's reach holds this repository or a toolkit
+- **Checked as the templates are** (`seat_definitions` → `_launch_problems`): every toolkit a seat names is
+  declared and an executing seat names at least one (`toolkit_contract.unit_toolkits`, row T1; every
+  declared toolkit's checkout is preflight `toolkit_grants`'s); no seat's reach holds this repository or a toolkit
   an executing seat does not name (`units.reach`, each check taking the seats); each seat's model role
   names a runtime it can run on (`sandbox.coder.harness.check_unit_runtimes`); each seat's report is
   one its role class files (`report_problem`, `classes`); any seat may hold `grant.author_tools` (row
@@ -634,27 +634,31 @@ same-turn call, the coders follow the toolkit).
 
 ```
  holder's submit_for_review lands a tool ─► Chain.advance ─► _reload_holder: runs the target?
-                                                              Unit.move_toolkit(why="commit"): registry.pin(HEAD),
-                                                              sandbox.move_to(HEAD) (REPL restarts) → callable now
+                                                              Unit.move_toolkit(why="commit", toolkit=target):
+                                                              registry.pin({target: HEAD}), the target's REPL
+                                                              move_to(HEAD) (it restarts) → callable now
                        chain closed (nothing open, nothing queued; or the turn's close) ─► Chain.announce:
                        ≥ 1 landed → pipeline.chain.notice {toolkit, holder, chain, succeeded, text}
  every other unit, at its next FRESH turn (Unit.run_turn, a turn not answered from its record;
  an analyst's brief turn first, before its catalogue):
-   Unit.take_toolkit ─► move_toolkit(why="fresh_turn")  (an executing unit's view to its toolkit's HEAD)
+   Unit.take_toolkit ─► move_toolkit(why="fresh_turn")  (each toolkit's view to that toolkit's HEAD)
                      └► landing_notices(): the notices after its last fresh unit.turn.start (its first
                         fresh turn: after its own first unit.spawn), of toolkits it sees, not its own
                         ─► appended to the turn's first (task) message
  a kept turn a text resumes, or a turn continued after a stop, keeps its view and reads no notice
 ```
 
-- **The pinned view** (Q1): an executing unit's REPL reads its toolkit at `PersistentSandbox.pinned_commit`
-  through the commit's view bound at the checkout's path, and its own registry reads the same commit
-  (`ToolkitRegistry.pin`); both move only at the unit's fresh turn or its own commit
-  (`Unit.move_toolkit`, recorded `unit.toolkit.view {toolkit, commit, from, why}` when it moved from an
-  earlier commit, with `analyst.toolkit.load_error` when the new commit's manifests leave a tool
-  unserved). Every turn start names the commit its REPL reads (`unit.turn.start` `toolkit`), so
-  `Unit.restore` pins a resumed unit there (`_restore_toolkit_view`, the latest of its turn starts and
-  view lines; a commit the checkout no longer holds leaves it to follow the head).
+- **The pinned views** (Q1; row T1: one per toolkit): each REPL of an executing unit reads its toolkit at
+  its `PersistentSandbox.pinned_commit` (`sandbox.pinned_commits` by name) through the commit's view bound
+  at the checkout's path, and the unit's registry reads the same commits (`ToolkitRegistry.pin({name:
+  commit})`); each moves only at the unit's fresh turn (every toolkit whose HEAD moved) or its own commit
+  (the target alone: `Unit.move_toolkit(why, toolkit=None)`, one `unit.toolkit.view {toolkit, commit,
+  from, why}` line per toolkit that moved from an earlier commit, with `analyst.toolkit.load_error` when
+  the new commits' manifests leave a tool unserved; it returns that toolkit's new commit, the default's
+  when none is named). Every turn start names the commit each toolkit's REPL reads (`unit.turn.start`
+  `toolkits {name: commit}`), so `Unit.restore` pins a resumed unit's every view there
+  (`_restore_toolkit_view`, per toolkit the latest of its turn starts and view lines; a commit the
+  checkout no longer holds leaves that view to follow the head).
 - **Who sees a toolkit** (`Unit.toolkits_seen`): the toolkits its definition runs, the one its grant
   authors into, and every declared one when its reach reads the `toolkits` place.
 - **The notice**, word for word (`pipeline.chain_notice_text`): "<seat_id> has proposed addition of
@@ -2108,3 +2112,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-03 — Row S5 follow-ups (main's rulings): a stop waits for the delivery of a child whose `turn_end` was accepted (`Unit.turn_state`, `Child.delivered`, `Spawner._await_accepted`; SS6 Q1), the named child's `unit.stop` key the brief the stop answers (none once filed); `Pipeline.close_stopped` builds an adopted commit's environments (`sandbox.merge_flow.build_commit_environments`); `seat_model`; a stopped instance's model in `list_peers` and the roster.
 - 2026-12-03 — Row S5 (main's call): a stop's wait for an accepted child is bounded by `runtime_interrupt_timeout_s + child_close_timeout_s`, so an agent runtime slow to stop (past `child_close_timeout_s`, within its own interrupt wait) still delivers the filed report; test `test_an_accepted_childs_report_outlasts_a_slow_interrupt`.
 - 2026-12-04 — Row D1 (module unit_repl, user ruling 2026-12-04 3): `TOOL_SETS` loses `list_dir` and `catalog`, `EXECUTION_TOOLS` loses `mcp_builtin_list_dir` (a definition naming either set is refused at load as an unknown name); the store-keys rule for a non-executing unit deleted (its keys read the store's records for its briefs); `readonly_tools_for` drops `catalog=` and builds `ReadOnlyToolProvider(list_dir=False)`; `READ_ONLY_SETS` `{read_file, web, papers}`; `BASIC_TOOLS`/`BASIC_SETS` and the claude-agent-sdk `NATIVE` map lose the listing (`Glob`); `Unit.read_only_source` passes no catalog flag.
+- 2026-12-04 — Row T1 (module unit_repl): a unit may run several toolkits. `_wire_execution` wires one REPL per toolkit it names (the default's `PersistentSandbox` holding the others', each in its toolkit's default environment), one registry over them, the shell in the first toolkit's default environment with every named toolkit bound read-only (the default alone on `PYTHONPATH`), `list_env` over the union of their catalogues (`_union_catalogue`); `Unit.move_toolkit(why, toolkit=None)` moves each view on its own (a holder's commit its target's alone, `Pipeline._reload_holder`); `unit.turn.start` `toolkits {name: commit}`; `_restore_toolkit_view` restores every toolkit's view; `_launch_problems` reads `unit_toolkits`.

@@ -817,7 +817,7 @@ class FakeSandbox:
             return await self.mcp_client.call_tool(kind, args)
         return self._mcp_fn(kind, args)
 
-    async def call_tool(self, module, fn, args, *, timeout_s=None, environment=None):
+    async def call_tool(self, module, fn, args, *, timeout_s=None, environment=None, toolkit=None):
         self.tool_calls.append((module, fn, dict(args)))
         return self._tool_fn(module, fn, args)
 
@@ -1629,7 +1629,7 @@ class RefusingSandbox:
     stands_in_for = "auto_research.sandbox.persistent.PersistentSandbox"
     test_api = ()
 
-    async def call_tool(self, module, fn, args, *, timeout_s=None, environment=None):
+    async def call_tool(self, module, fn, args, *, timeout_s=None, environment=None, toolkit=None):
         return {
             "stdout": "",
             "stderr": (

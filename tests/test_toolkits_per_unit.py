@@ -199,12 +199,19 @@ def test_the_launch_refuses_a_toolkit_tool_without_returns_as_its_own_preflight_
     _check("toolkit_returns")()
 
 
-def test_an_executing_unit_naming_two_toolkits_is_refused_at_launch(tmp_path, configure):
+def test_an_executing_unit_names_one_or_more_toolkits_at_launch(tmp_path, configure):
+    """Row T1 (user ruling 2026-12-04 2): a unit naming two toolkits passes ``toolkit_grants``; an
+    executing unit naming none is refused there (its REPL and shell run on its default toolkit)."""
+    import yaml as _yaml
+
     a = fixture.build_toolkit(tmp_path / "a", env_base=ANALYSIS_PREFIX.name)
     b = build_mini(tmp_path / "b")
-    configure(A_CONTRACT(a), B_CONTRACT(b), worker_b=[fixture.TOOLKIT_NAME, BETA])
-    with pytest.raises(RuntimeError, match=rf"unit {WORKER_B} runs its tools in one toolkit's processes; name "
-                                           r"exactly one toolkit under toolkits \(found 2\)"):
+    config = configure(A_CONTRACT(a), B_CONTRACT(b), worker_b=[fixture.TOOLKIT_NAME, BETA])
+    _check("toolkit_grants")()
+    worker = _yaml.safe_load((config / "units" / f"{WORKER_B}.yaml").read_text(encoding="utf-8"))
+    (config / "units" / f"{WORKER_B}.yaml").write_text(_yaml.safe_dump({**worker, "toolkits": []}), encoding="utf-8")
+    with pytest.raises(RuntimeError, match=rf"unit {WORKER_B} runs its tools in its toolkits' processes; name "
+                                           r"at least one toolkit under toolkits"):
         _check("toolkit_grants")()
 
 
