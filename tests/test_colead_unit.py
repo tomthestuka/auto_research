@@ -261,7 +261,7 @@ def test_the_coleads_shell_reaches_no_network_and_no_store_and_its_turn_leaves_n
 
 
 @pytest.mark.slow
-def test_a_ci_store_that_does_not_start_is_the_reviews_failure_outside_the_change(tmp_path, monkeypatch):
+def test_a_ci_store_that_does_not_start_answers_the_coleads_shell_calls_as_errors(tmp_path, monkeypatch):
     """Review C1 F1: a CI store (or shell) that does not start is a tool fault of the co-lead's (§9.3.8): each
     shell call of its turn is answered with it as an error, the start tried once, and the co-lead still files
     its verdict, so the holder's turn never ends on it; nothing of the turn is left."""
