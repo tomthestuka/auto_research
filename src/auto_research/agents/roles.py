@@ -1864,11 +1864,11 @@ def _react_loop_absolute_cap() -> int:
 
 @lru_cache(maxsize=4)
 def _load_orchestration(config_path: Path) -> dict:
-    import yaml
+    from auto_research.config_paths import load_yaml
 
     try:
         with config_path.open("r", encoding="utf-8") as f:
-            return yaml.safe_load(f) or {}
+            return load_yaml(f) or {}
     except FileNotFoundError:
         return {}
 

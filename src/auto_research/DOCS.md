@@ -53,6 +53,13 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `graph.runtime` (step 5 W1) so units and the sandbox read it without importing the pipeline. A
   test standing a configuration in patches it here (`graph.runtime`, `units.wiring`, `sandbox.jail`
   and `sandbox.registry` read it through this module's attribute).
+- `auto_research.config_paths.load_yaml(source) -> Any` and `YAML_LOADER` (`yaml.CSafeLoader`) — the one
+  way the runtime parses a YAML text or stream (row TT, main's ruling 2026-12-04): what `yaml.safe_load`
+  gives, parsed by libyaml's C parser (~13x faster; configuration is re-read at each call by design, so
+  the parse sat on hot paths: ~350 s of the oracle's 1,081 s of test time). A PyYAML without libyaml
+  fails at import (`environment.yml`'s conda-forge `pyyaml` links it; pinned by
+  `tests/test_config_paths.py`). A loader of our own derives from `YAML_LOADER` (the capability table's
+  duplicate-key loader). The installer (`setup.py`, frozen) keeps its own `yaml.safe_load`.
 - `auto_research.config_paths.config_dir()` / `orchestration_yaml()` / `models_yaml()` /
   `code_gate_yaml()` / `model_capabilities_yaml()` — the configuration
   directory and the four files in it, resolved **per call** (the capability table, Z1d, describes
@@ -475,3 +482,5 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-12-03 — `RunControl.note_owed`/`owed_by`: a text to a working seat is owed until it texts back or
   ends its turn (read by `SeatRouter.outstanding`, so `wait_for_reply` holds for it).
 - 2026-12-04 — Row T1 (module unit_repl): a unit may run several toolkits. `unit_toolkit` retired for `unit_toolkits(definition)` (in order, the first the default; an executing unit names at least one, each name once); `check_toolkit_grants` drops "exactly one" and keeps every refusal of a name that is not a toolkit.
+- 2026-12-04 — Row TT: `config_paths.load_yaml`/`YAML_LOADER` (libyaml's C parser) for every runtime YAML read
+  (the installer excepted, frozen); `config_paths` imports PyYAML at module load.

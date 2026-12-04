@@ -43,7 +43,7 @@ from auto_research.agents.reviewer_tools import (
     REVIEWER_REPORT_FIELDS,
     REVIEWER_STATUS_VALUES,
 )
-from auto_research.config_paths import config_dir, orchestration_yaml
+from auto_research.config_paths import config_dir, load_yaml, orchestration_yaml
 from auto_research.sandbox.registry import ToolkitRegistry
 from auto_research.schemas import AnalystReport, OverseerVerdict, ReviewerReport, ToolReviewVerdict
 from auto_research.schemas.literature import LiteratureReport
@@ -356,7 +356,7 @@ def pipeline_target_problem(definition: UnitDefinition, *, children: Any = (),
 def _load(path: Path, toolkit_names: Callable[[], frozenset[str]]) -> UnitDefinition:
     path = Path(path)
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data = load_yaml(path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
         raise DefinitionError(f"{path}: cannot read the definition ({exc})") from exc
     if not isinstance(data, dict):

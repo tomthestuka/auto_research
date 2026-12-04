@@ -37,7 +37,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict
 
-import yaml
+from auto_research.config_paths import load_yaml
 
 _log = logging.getLogger(__name__)
 
@@ -500,7 +500,7 @@ class ToolkitRegistry:
         if not cfg_path.is_file():
             return
         try:
-            cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+            cfg = load_yaml(cfg_path.read_text(encoding="utf-8")) or {}
         except Exception as exc:  # noqa: BLE001 — recorded: its tools would run outside their environment
             self.import_errors[pkg] = f"tool_config.yaml unreadable: {type(exc).__name__}: {exc}"
             return

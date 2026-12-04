@@ -434,9 +434,9 @@ class RunLaunch:
 
 def read_topology(path: str | Path) -> Topology:
     """The topology a YAML or JSON file holds (``Topology``'s serialized form), validated."""
-    import yaml
+    from auto_research.config_paths import load_yaml
 
-    return Topology.model_validate(yaml.safe_load(Path(path).read_text(encoding="utf-8")))
+    return Topology.model_validate(load_yaml(Path(path).read_text(encoding="utf-8")))
 
 
 def configured_topology() -> Topology:

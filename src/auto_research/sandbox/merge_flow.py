@@ -39,9 +39,8 @@ from functools import lru_cache, partial
 from pathlib import Path
 from typing import Any, NamedTuple
 
-import yaml
 
-from auto_research.config_paths import orchestration_yaml
+from auto_research.config_paths import load_yaml, orchestration_yaml
 from auto_research.agents.prompts import load_prompt
 from auto_research.hitl import HumanHandler, HumanInputRequired, resolve_human
 from auto_research.models.types import RoleModelConfig
@@ -83,7 +82,7 @@ ReviewHook = Callable[[Path, ToolSpec, GateReport], Awaitable[ToolReviewVerdict]
 def _load_orchestration(path: Path) -> dict:
     try:
         with path.open("r", encoding="utf-8") as f:
-            return yaml.safe_load(f) or {}
+            return load_yaml(f) or {}
     except OSError:
         return {}
 

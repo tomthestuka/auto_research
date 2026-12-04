@@ -30,7 +30,7 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from auto_research.config_paths import orchestration_yaml
+from auto_research.config_paths import load_yaml, orchestration_yaml
 
 
 #: The toolkit's top-level folder of environment definitions (``envs/<name>/``): never a package.
@@ -196,7 +196,7 @@ def toolkits(config: dict | None = None) -> list[ToolkitContract]:
         path = orchestration_yaml()
         try:
             with path.open("r", encoding="utf-8") as handle:
-                data = yaml.safe_load(handle) or {}
+                data = load_yaml(handle) or {}
         except OSError as exc:
             raise ValueError(f"{path}: cannot read the toolkit contract ({exc})") from exc
         _BOUND = _parse(data, str(path))
@@ -346,7 +346,7 @@ def read_ci(contract: ToolkitContract) -> ToolkitCi:
     sha = hashlib.sha256(data).hexdigest()
     where = f"toolkit {contract.name}: {contract.root / CI_FILE}"
     try:
-        block = yaml.safe_load(data.decode("utf-8"))
+        block = load_yaml(data.decode("utf-8"))
         if not isinstance(block, dict) or set(block) != {"jobs"} or not isinstance(block["jobs"], list):
             raise ValueError("the file holds one key, `jobs:`, a list of jobs {name, tests, marks, env}")
         jobs = [CiJob.model_validate(entry) for entry in block["jobs"]]
@@ -588,7 +588,7 @@ def check_toolkit_stores() -> None:
             contract = toolkit_named(toolkit_name)
             declared = None
             try:
-                data = yaml.safe_load((contract.root / "storelib" / "tool_config.yaml").read_text(encoding="utf-8"))
+                data = load_yaml((contract.root / "storelib" / "tool_config.yaml").read_text(encoding="utf-8"))
                 declared = data.get("stores") if isinstance(data, dict) else None
             except (OSError, UnicodeDecodeError, yaml.YAMLError):
                 pass
@@ -695,7 +695,7 @@ def test_data(config: dict | None = None) -> dict[str, Path]:
     that is not lowercase ``[a-z][a-z0-9_]*`` or a folder that is not an absolute path."""
     if config is None:
         with orchestration_yaml().open("r", encoding="utf-8") as handle:
-            config = yaml.safe_load(handle) or {}
+            config = load_yaml(handle) or {}
     block = config.get("test_data") or {}
     if not isinstance(block, dict):
         raise ValueError(f"test_data is a mapping of data set name to folder (found {type(block).__name__})")

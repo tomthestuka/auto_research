@@ -35,6 +35,7 @@ from typing import Any
 import yaml
 from pydantic import ValidationError
 
+from auto_research.config_paths import load_yaml
 from auto_research.schemas.topology import Topology
 from auto_research.schemas.unit import UnitDefinition
 from auto_research.units.definitions import (RUN_ONLY_DEFINITIONS, DefinitionError, load_definitions,
@@ -349,7 +350,7 @@ def read_seat(path: Path, *, sha256: str | None = None) -> Seat:
         raise SeatError(f"{path}: the seat's file changed outside the runtime (sha256 {digest[:12]}, "
                         f"recorded {sha256[:12]}); a seat's file changes only through the runtime")
     try:
-        loaded = yaml.safe_load(data.decode("utf-8"))
+        loaded = load_yaml(data.decode("utf-8"))
         definition = UnitDefinition.model_validate(loaded)
     except (UnicodeDecodeError, yaml.YAMLError) as exc:
         raise SeatError(f"{path}: the seat's file cannot be read ({exc})") from exc
