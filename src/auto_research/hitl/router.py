@@ -159,10 +159,12 @@ class SeatRouter:
         self, sender: str, to: str, text: str, *, handles: list[str]
     ) -> tuple[str, bool]:
         shown, problems = self._named(handles, text)
+        answering = sender in self.run_control.owed_by(to)  # an answer owes its answerer nothing
         self.run_control.add_steer(to, text, sender=sender, kind="message", handles=tuple(shown))
         seat = self._seats[to]
         if self._busy(to):
-            self.run_control.note_owed(sender, to)
+            if not answering:
+                self.run_control.note_owed(sender, to)
             route, reply = "live", (
                 f"Delivered to {to}, which is working now and reads it at its next step."
             )

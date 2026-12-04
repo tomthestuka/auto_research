@@ -564,6 +564,7 @@ class RunControl:
             self._live.add(agent_key)
         else:
             self._live.discard(agent_key)
+            self._owed.pop(agent_key, None)  # its own waits end with its turn
             for seats in self._owed.values():  # a turn's end settles what it owed
                 seats.pop(agent_key, None)
 
@@ -589,7 +590,7 @@ class RunControl:
 
     def note_owed(self, sender: str, seat: str) -> None:
         """Record that ``sender`` texted ``seat`` while it worked: ``seat`` owes it a reply until
-        it texts ``sender`` back or its turn ends (``set_live(seat, False)``)."""
+        it texts ``sender`` back or either one's turn ends (``set_live(…, False)``)."""
         self._owed.setdefault(sender, {})[seat] = None
 
     def owed_by(self, sender: str | None) -> list[str]:

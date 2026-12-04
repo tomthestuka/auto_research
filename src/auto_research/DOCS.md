@@ -221,8 +221,8 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   nothing. Both cancel through `_cancel_run`, which reads the run task when it fires (none once the
   router has returned and unregistered it) and never cancels a task twice. `set_live`/`is_live` mark a running loop; `register_resumed(sender, seat,
   task)` / `resumed_by(sender)` track seats a message resumed; `note_owed(sender, seat)` / `owed_by(sender)` track seats a
-  message reached while they worked, settled by a text from `seat` to `sender` (`add_steer`) or `seat`'s
-  turn ending (`set_live(seat, False)`), in this process only; `register_background(task)` holds
+  message reached while they worked (none for a text answering one owed), settled by a text from `seat` to
+  `sender` (`add_steer`) or either one's turn ending (`set_live(…, False)`), in this process only; `register_background(task)` holds
   awaited human replies; `cancel_resumed()` cancels both (the interrupt cleanup's first step).
   **The inbox on the ledger (step 5 R2c; design R1 §1, the channel's row):** the run binds its
   ledger where it builds its run control (`RunControl(ledger=run_monitor)` in `run_research`;

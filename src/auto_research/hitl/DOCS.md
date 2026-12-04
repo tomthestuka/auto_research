@@ -326,5 +326,6 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
   figures (`InboxEntry.figures`, recorded and restored), attached as images where shown; every unit reaches the human
   through the channel.
 - 2026-12-03 — A text to a working seat is a reply owed (`_to_seat` → `RunControl.note_owed`), counted by
-  `outstanding` until that seat texts the sender back or ends its turn, so `wait_for_reply` holds for it (S7 run 1b:
+  `outstanding` until that seat texts the sender back or either one's turn ends (an answer to an owed text owes
+  nothing back), so `wait_for_reply` holds for it (S7 run 1b:
   a helper's waits on a busy worker and lead returned at once); kept in-process only, a resumed run starts with none.

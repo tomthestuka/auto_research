@@ -345,6 +345,7 @@ def test_a_message_to_a_working_seat_is_owed_until_it_texts_back_or_ends_its_tur
         for key in ("worker", "lead"):
             router.register(key, SimpleNamespace(has_kept_turn=lambda: False))
             control.set_live(key, True)  # mid-call: working now
+        control.set_live("helper", True)  # the sender is in its own turn, as in production
         tools = SeatSurface(_SeatTools(), role=helper)
         await router.send("helper", "worker", "which store record?")
         await router.send("helper", "lead", "which store record?")
@@ -356,10 +357,16 @@ def test_a_message_to_a_working_seat_is_owed_until_it_texts_back_or_ends_its_tur
         woke = await tools.execute("wait_for_reply", {"timeout_s": 60})
         assert "A message for you has arrived" in woke.text
         assert router.outstanding("helper") == ["lead"]  # worker texted back
+        assert router.outstanding("worker") == []  # an answer owes its answerer nothing (review F1)
 
         control.set_live("lead", False)  # lead ends its turn without texting back
         assert router.outstanding("helper") == []
         control.set_live("lead", True)  # a later turn owes nothing for the earlier text
+        assert router.outstanding("helper") == []
+
+        await router.send("helper", "lead", "and the band?")
+        control.set_live("helper", False)  # the sender's own turn ends: it waits for nothing more
+        control.set_live("helper", True)
         assert router.outstanding("helper") == []
 
     _run(scenario())
