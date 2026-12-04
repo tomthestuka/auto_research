@@ -3665,6 +3665,8 @@ class SandboxToolProvider:
     #: ``None``: this provider reaches no store.
     store_records: Any | None = None
     cwd: Path | None = None
+    #: The unit's opener (set at ``__init__``); ``None``: it reads nothing, and names no reach.
+    opener: Any | None = None
 
     def __init__(
         self,
