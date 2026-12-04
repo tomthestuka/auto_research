@@ -29,7 +29,7 @@ sandbox/
 ├── runner.py         # run_in_environment() — one jailed command in an environment; result-text rules
 ├── opener.py         # Opener — a unit's in-process reads, answered inside its jail (fd over a socketpair)
 ├── workspace.py      # per-run/agent folder layout
-├── builtin_server.py # MCP stdio server: bash_exec, list_dir
+├── builtin_server.py # MCP stdio server: bash_exec (the unit's shell)
 ├── mcp_client.py     # MCPToolClient — manages stdio MCP server sessions
 ├── merge_flow.py     # propose_and_pr() — author harness + rework loop (step 2);
 │                     #   approve_edit() — atomic commit (step 6); git-identity preflight
@@ -74,12 +74,12 @@ process has a clean XSPEC session, so analysts must reload any state they need.
 
 **MCP tool path:** alongside `TOOL_MANIFEST` tools, an executing analyst may call
 tools served by stdio MCP servers.  `builtin_server.py` runs as a subprocess
-and exposes `bash_exec` and `list_dir` (`read_file` is in-process for every role since 2026-10-17:
-`agents.react.execute_read_file`). Restricting MCP to
+and exposes `bash_exec` alone (`read_file` is in-process for every role since 2026-10-17:
+`agents.react.execute_read_file`; a folder is listed with `ls` in the shell, row D1). Restricting MCP to
 read-only file-tree exploration is deferred beyond Phase 2.
 `MCPToolClient`
 manages the server sessions and exposes tools to the registry under the naming
-convention `mcp.<server_name>.<tool_name>` (e.g. `mcp.builtin.list_dir`).
+convention `mcp.<server_name>.<tool_name>` (e.g. `mcp.builtin.bash_exec`).
 `PersistentSandbox.call_mcp_tool()` forwards calls through the attached client.
 `ToolkitRegistry.load_mcp(client)` indexes MCP tools alongside manifest tools
 so the single `tool_catalogue()` string given to an executing analyst describes both.
@@ -722,9 +722,8 @@ Tools:
   concrete stack-probe example is injected from `AR_ENV_PROBE` (the default environment's `env.yaml`
   `probe`, wired by `units.wiring._builtin_server_config`); absent ⇒ a generic "import your toolkit package"
   line. No domain string (FITS/xspec) is hardcoded in source.
-- `list_dir(path)` → `{"path": str, "entries": list[str]}` — alphabetically sorted
-  directory listing.
-Kind strings: `mcp.builtin.bash_exec`, `mcp.builtin.list_dir`.
+Kind string: `mcp.builtin.bash_exec` (`mcp.builtin.list_dir` was dropped with row D1; receipts an
+earlier run minted under it read as navigation).
 
 ### `PersistentSandbox.call_mcp_tool`
 
@@ -997,7 +996,7 @@ manifests from it (`ToolkitRegistry.pin`). Untracked and ignored files of the ch
 
 **Unconditional** (ruling D25, 2026-11-09): every process a unit starts runs inside it, and a host
 that cannot run it is refused at launch. Since step 3 (L1d) the reads the runtime process makes for
-a unit (`read_file`, `list_dir`, input hashing, the products' reachability) are answered inside that
+a unit (`read_file`, the co-lead's `list_dir`, input hashing, the products' reachability) are answered inside that
 unit's jail too, by its opener (`opener.py`); `PathGuard` and its allow-list are retired, so no path
 rule is left. A path rule cannot see everything: a shell command's implicit reads are invisible to a
 command-string scan, and the Codex harness grants full-disk **read** access by design — a DeepSeek
@@ -1120,8 +1119,7 @@ runtime (thread-safe client, one call at a time)       bwrap: the unit's reach, 
   `UnitProcesses.shutdown`. Launch check `opener_available`
   (`check_opener_available`: opens a file and reads it through the descriptor it hands back, and lists
   a folder; `socket.send_fds` needs Python 3.9+ on the host's interpreter).
-- **Readers** (L1d): the `read_file`/`list_dir` of a unit without execution, an executing unit's `read_file`
-  and its builtin `list_dir`'s target (asked before the shell runs it) (`agents.react`, `opener=`), input hashing (`guard.inputs.Scope.opener` → `capture.inputs_before` →
+- **Readers** (L1d): the `read_file` of every unit (and the co-lead's `list_dir`) (`agents.react`, `opener=`), input hashing (`guard.inputs.Scope.opener` → `capture.inputs_before` →
   `ReceiptStore.hash_input`) and the products-reachability check (`capture._reachable`). A unit with no
   opener reads nothing, hashes no input and mints no product. The co-lead (`review.make_review_hook`)
   and `AnalystAgent.drive_authoring` (author_bench) each read through an opener of their own over the
@@ -1879,9 +1877,8 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   - `.schema(kind)` → `dict` — input JSON schema (from the server's `inputSchema`).
   - `.call_tool(kind, arguments)` → `dict` — call one MCP tool.
   - `.shutdown()` — close sessions and terminate servers.
-- `builtin_server.py` — MCP stdio server with shell and file-tree tools.
+- `builtin_server.py` — MCP stdio server with the unit's shell.
   - `bash_exec(command, cwd=None, timeout_s=60)` → `{stdout, stderr, exit_code}`.
-  - `list_dir(path)` → `{path, entries}`.
   Kind prefix: `mcp.builtin.*`.
 - `PersistentSandbox.call_mcp_tool(kind, args, *, timeout_s)` → `dict` —
   forward one MCP call; returns error dict if no client attached.
@@ -2587,3 +2584,4 @@ says otherwise.
 - 2026-12-03 — Row S4 (a stopped holder's pipeline as one node; review fix: no uncommit under a cancel, the session's close saves the commit as a patch): `merge_queue._land` waits, under the lock, for a fast-forward a cancel arrived during, writes `pipeline.land` when the branch moved, then re-raises, so a stop's reconcile reads a settled branch (the "cancel during the fast-forward releases the lock" residual closed).
 - 2026-12-03 — Store liveness row G1 (main's ruling, S1 review F2): a watched call the run's throwaway store did not answer (`StoreUnreachable` at its opening read) stops Layer B with `infrastructure.store_unanswered` (`passing`: not judged, no submission charged) before the sweep.
 - 2026-12-03 — Subtree stop row S5: `build_commit_environments` (the body of `AuthoringSession._build_environments`, unchanged for `commit` and `adopt`) is the one build of a landed commit's environments, also run for a stopped holder's commit adopted at a resume.
+- 2026-12-04 — Row D1 (module unit_repl, user ruling 2026-12-04 3): `builtin_server.list_dir` deleted: the shell server serves `bash_exec` alone; `runner.normalize_tool_raw`'s docstring names no listing tool.

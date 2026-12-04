@@ -88,7 +88,7 @@ def _reviewer(tmp_path, script):
     agent = ReviewerAgent(model=fake, prompt="reviewer prompt")
     agent.report_dir = tmp_path / "reviewer"
     agent.receipts = ReceiptStore(tmp_path / "receipts")
-    agent.tools = ReadOnlyToolProvider(roots=[tmp_path], include_open_paper=False)
+    agent.tools = ReadOnlyToolProvider(roots=[tmp_path], include_open_paper=False, list_dir=False)
     return agent, fake
 
 

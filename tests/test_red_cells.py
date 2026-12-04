@@ -219,7 +219,7 @@ def test_a_call_after_an_accepted_turn_end_is_answered_and_a_call_that_ran_is_an
 
     def script(run):
         *head, end = run.file_script(ROLE)
-        return [*head, [end, run.harness_call(ROLE, "list_dir").step()]]
+        return [*head, [end, run.harness_call(ROLE, "read_file").step()]]
 
     run, result, validate = _turn(tmp_path, monkeypatch, script)
 
@@ -240,7 +240,7 @@ def test_an_unfiled_end_escapes_only_when_no_failure_is_recorded(tmp_path, monke
     from auto_research.harness.loop import UNFILED_EVENTS, ReactBudgetExhausted
 
     def script(run):
-        return [run.harness_call(ROLE, "list_dir").step()] * (2 + _CAPS["react_grace_rounds"])
+        return [run.harness_call(ROLE, "read_file").step()] * (2 + _CAPS["react_grace_rounds"])
 
     run, result, validate = _turn(tmp_path, monkeypatch, script, config=_CAPS)
 

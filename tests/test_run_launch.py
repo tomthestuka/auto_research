@@ -323,11 +323,10 @@ def test_the_live_cells_skip_on_a_store_that_is_not_ready_and_fail_on_anything_e
 
 def test_wire_unit_issues_the_leads_login_and_gives_it_productions_read_tools(monkeypatch, tmp_path):
     """``units.wiring.wire_unit`` issues the lead's own login into the run's keys (its definition's
-    ``reach.stores``, against the run's bound stores) and builds its read-only tools with that catalog,
-    production's web source and retrieval (that ``run_research`` wires its lead through it is driven
-    in ``tests/test_role_wiring_seams.py``)."""
+    ``reach.stores``, against the run's bound stores), with which it reads the store's records, and
+    builds its read-only tools with production's web source and retrieval (that ``run_research`` wires
+    its lead through it is driven in ``tests/test_role_wiring_seams.py``)."""
 
-    from auto_research.agents.react import CATALOG_QUERY_TOOL
     from auto_research.retrieval import SqliteRetrievalBackend
     from auto_research.sources import WebSource
     from auto_research.units import wiring
@@ -361,10 +360,10 @@ def test_wire_unit_issues_the_leads_login_and_gives_it_productions_read_tools(mo
     asyncio.run(wiring.wire_unit(lead, "analyst_lead", run))
     assert issued == [(held, ("analyst_lead",), ("analyst",), bound)]
     assert lead.agent_key == "analyst_lead"
-    assert isinstance(lead.tools.catalog["db"], _Login) and lead.store_records is view
+    assert lead.store_records is view
     assert isinstance(lead.tools.web_source, WebSource)
     assert isinstance(lead.tools.retrieval, SqliteRetrievalBackend)
-    assert CATALOG_QUERY_TOOL in {d["name"] for d in lead.tools.tool_definitions()}
+    assert not {"list_dir", "catalog_query"} & {d["name"] for d in lead.tools.tool_definitions()}
 
 
 #: Live modules that build an `AnalystAgent` for something other than a lead's turn, with why:

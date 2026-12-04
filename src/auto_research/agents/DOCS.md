@@ -63,16 +63,18 @@ every *registry* tool `defer_loading: true` so its schema loads on demand via th
 tool search, while the harness tools it appends stay resident — see `models/DOCS.md`.
 Live-verified 2026-07-28 and enabled), `ReadOnlyToolProvider` (reviewer, an analyst without execution,
 co-lead — in-process
-`read_file`/`list_dir` answered by the unit's **opener** (`opener=`, `sandbox.opener.Opener`, step 3):
+`read_file`, and `list_dir` for the co-lead and the authoring driver alone (`list_dir=True`, the default;
+a team unit's provider is built with `list_dir=False`, row D1), answered by the unit's **opener** (`opener=`, `sandbox.opener.Opener`, step 3):
 the file is opened in the unit's own jail, which mounts exactly its reach, and read here from the
 descriptor it hands back; no path rule is left in this process (`PathGuard` retired, L1d). `roots`
 names the reach's folders in each tool's description and in the `path not permitted` answer a path
 outside the reach gets, so the model self-corrects instead of guessing; without an opener nothing is
 readable. An executing analyst's `read_file` goes through its own opener the same way (`SandboxToolProvider`,
-`opener=`), its `/tmp` the unit's own ([F29]); its `list_dir` runs in its own shell server's jail,
-its target first asked of the same opener (`SandboxToolProvider.refused`): a path the reach does not
-answer is refused before anything runs, so `read_file` and `list_dir` answer one reach (ruling
-2026-11-22; `bash_exec` keeps what its jail mounts).
+`opener=`), its `/tmp` the unit's own ([F29]); it lists folders in its shell (`bash_exec`, which keeps
+what its jail mounts). `read_file` on a folder answers `<path> is a folder; list it in your shell (ls)`
+(`FOLDER_HINT_SHELL`), or, from a provider declaring `list_dir`, `... list it with list_dir`
+(`FOLDER_HINT_LIST_DIR`); `SandboxToolProvider.refused` refuses nothing today (row D1 removed the
+builtin listing's reach check with the listing).
 A path the opener answers absent that names no root of the reach (as configured or resolved, nor
 the unit's `/tmp`) is refused as before (`OutsideReach`; an executing unit's refusal mints nothing); one
 inside the reach is answered as a missing file. A `SandboxToolProvider` given `receipts` and no
@@ -96,15 +98,10 @@ tools are gated by
 toolkit worktree instead, read through an opener over that tree alone, `sandbox.review`; `open_paper`
 also opens and hashes through the opener), plus the shared **web pair** `web_search` + `web_fetch`, present
 whenever a `web_source` (Tavily) is attached — standard on the reviewer, every analyst and the
-co-lead (an executing analyst's via `SandboxToolProvider`); and, for a unit whose tool sets hold
-`catalog` (the default topology's coordinating analyst), the
-**catalog query** `catalog_query` (`catalog=`: store name → the unit's own reader-class login,
-`store.keys.Credentials`): the runtime runs `store.query` on a read-only session of that login and
-answers products by bucket/kind/subject/state/recipe-hash prefix (newest first, with state, flags and the
-current mark), the current pointer per (bucket, kind, subject), or one product's objects as records
-`{store, bucket, key, version_id}` + sha256 + size. Its receipt (producer `catalog_query`) is
-navigation, never evidence. A malformed query or a refusal is an error result; a catalog that does not
-answer within `store_catalog_retry_s` (`StoreUnreachable`) is raised, a run incident. `web_search` returns the top-k
+co-lead (an executing analyst's via `SandboxToolProvider`). No unit queries a store's catalog
+in-process: `catalog_query` and `store/query.py` were dropped (row D1, user ruling 2026-12-04); stored
+data is found through the toolkit's catalog tool (navigation), and receipts an earlier run minted under
+`catalog_query` still read as "a catalog listing". `web_search` returns the top-k
 results (title/URL + the provider's query-aware teaser, uncapped by us — the `limit` is the only
 cap); `web_fetch(url, offset, limit, depth)` reads one page in full as Markdown (Tavily Extract,
 `depth="advanced"` default) and pages it exactly like `read_file` (shared `_page_text_lines` +
@@ -349,8 +346,8 @@ Current role capability surfaces:
 |---|---|---|
 | Librarian I/O | `LibrarianToolProvider`: arXiv/ADS/web search, full-text reading of papers and pages (each minted as a receipt), local text search, `write_report`/`edit_report`/`turn_end`. | One research pass: a `LiteratureReport` whose findings cite, by handle, the documents it read. |
 | Local retrieval | Pure-Python `text_search_paths()` over SQLite. | No runtime LLM role; returns local paper paths for reviewer attachments. |
-| Analyst (executing) | `SandboxToolProvider` over the declared toolkit's manifest tools in a persistent REPL per environment, the builtin shell server's `bash_exec` / `list_dir`, `list_env` / `use_env`, `read_file`, `web_search` + `web_fetch`. | Runs the analysis tool chain inside its brief turn, then files a grounded `AnalystReport` with its figures. |
-| Analyst (coordinating) | `ReadOnlyToolProvider` over run artifacts, papers, and `research_toolkit`; `web_search` + `web_fetch`; `catalog_query` over the stores it holds a reader login to; the coding pipeline's tools (`units.pipeline`, row K4): `author_chain` + `submit_for_review` / `respond_to_review` and `message` to `coder` while its turn holds the pipeline; `spawn`/`rebrief` of its working analysts. | One brief: cut it into tasks, spawn analysts on them, weigh their reports, drive the coding chain when a tool is missing, and file through `turn_end` the analysis that answers the brief. Also answers author questions. |
+| Analyst (executing) | `SandboxToolProvider` over the declared toolkit's manifest tools in a persistent REPL per environment, the builtin shell server's `bash_exec`, `list_env` / `use_env`, `read_file`, `web_search` + `web_fetch`. | Runs the analysis tool chain inside its brief turn, then files a grounded `AnalystReport` with its figures. |
+| Analyst (coordinating) | `ReadOnlyToolProvider` over run artifacts, papers, and `research_toolkit`; `web_search` + `web_fetch`; the coding pipeline's tools (`units.pipeline`, row K4): `author_chain` + `submit_for_review` / `respond_to_review` and `message` to `coder` while its turn holds the pipeline; `spawn`/`rebrief` of its working analysts. | One brief: cut it into tasks, spawn analysts on them, weigh their reports, drive the coding chain when a tool is missing, and file through `turn_end` the analysis that answers the brief. Also answers author questions. |
 | Analyst co-lead | `ReadOnlyToolProvider` over the **toolkit worktree** (`include_text_search=False`) + `web_search` + `web_fetch`. | Provider-decorrelated **code review** of one authored tool: brief-match, Layer-B check adequacy, no-fabrication second pass, subtle bugs (§9.3 step 4). |
 | Reviewer | `ReadOnlyToolProvider` over run artifacts, figures, papers and the toolkit (to read tool source and `TOOL_MANIFEST`), plus `read_paper`, `text_search`, `web_search` + `web_fetch`. | Hands its children their work inside its turn (`spawn`, `rebrief`), reviews their reports, and files the report the router sends to the human. |
 
@@ -1138,3 +1135,4 @@ Rulings in force (detail in the body where it states current behaviour):
   telling the model to call again.
 - 2026-12-03 — Subtree stop row S5: `_image_viewers` names no peer a parent's stop ended; `turn_state` set on the unit where our loop opens a turn (read by a parent's stop, SS6 Q1).
 - 2026-12-03 — Row ST: `brief_records` names the record when its catalog half (the retirement check) does not answer too, not only its S3 half.
+- 2026-12-04 — Row D1 (module unit_repl, user ruling 2026-12-04 3): `catalog_query_tool_def`, `execute_catalog_query` and `CATALOG_QUERY_TOOL` deleted; `ReadOnlyToolProvider(list_dir=True)` keeps `list_dir` for the co-lead and the authoring driver until row C1, `catalog=` gone; `FOLDER_HINT_SHELL`/`FOLDER_HINT_LIST_DIR` and `folder_hint=` on `execute_read_file`, `_read_lines`, `_open_in_reach`; `SandboxToolProvider.refused` returns None (the builtin listing's reach check gone with the listing); `author_chain`'s description sends listings to the shell.

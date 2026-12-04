@@ -45,7 +45,7 @@ def _spend(run, role):
     """One call that costs the role's budget."""
     if role == "librarian":
         return ("search_literature", {"source": "arxiv", "query": QUESTION})
-    return run.harness_call(role, "list_dir").step()
+    return run.harness_call(role, "read_file").step()
 
 
 def _edit(old: str, new: str):

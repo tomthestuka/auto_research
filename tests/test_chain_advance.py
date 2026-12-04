@@ -205,7 +205,7 @@ def _wire(tmp_path, monkeypatch, script, verdicts, submit_cap=None, broken_disco
     model.lead = lead
     lead.run_control = run_control
     lead.report_dir = tmp_path / "reports"
-    lead.tools = ReadOnlyToolProvider(roots=[tmp_path])
+    lead.tools = ReadOnlyToolProvider(roots=[tmp_path], list_dir=False)
     # The toolkit's credit pool for the run (row K5): three credits.
     from auto_research.units.pipeline import ToolkitQueue
 

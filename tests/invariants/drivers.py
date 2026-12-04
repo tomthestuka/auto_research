@@ -791,7 +791,7 @@ class HarnessCall:
     """One harness tool of a role whose return the runtime mints as a navigation receipt."""
 
     kind: str
-    """What it does, the same for every role: ``read_file``, ``list_dir``, ``web_fetch``,
+    """What it does, the same for every role: ``read_file``, ``web_fetch``,
     ``web_search``, ``text_search`` (the knowledge base), ``shell``, ``list_env`` or ``use_env``."""
     tool: str
     """The tool's declared name for this role."""
@@ -816,16 +816,15 @@ class HarnessCall:
 
 #: Per role, the harness tools that mint a navigation receipt: (kind, tool, letter, producer).
 _HARNESS = {
-    "reviewer": [("read_file", "read_file", "r", "read_file"), ("list_dir", "list_dir", "r", "list_dir"),
+    "reviewer": [("read_file", "read_file", "r", "read_file"),
                  ("web_fetch", "web_fetch", "w", "web_fetch"), ("web_search", "web_search", "r", "web_search"),
                  ("text_search", "text_search", "r", "text_search")],
     "librarian": [("web_fetch", "web_fetch", "w", "web_fetch")],
     "worker": [("read_file", "read_file", "r", "read_file"),
-               ("list_dir", "mcp_builtin_list_dir", "r", "mcp.builtin.list_dir"),
                ("web_fetch", "web_fetch", "w", "web_fetch"), ("web_search", "web_search", "r", "web_search"),
                ("shell", "mcp_builtin_bash_exec", "r", "mcp.builtin.bash_exec"),
                ("list_env", "list_env", "r", "list_env"), ("use_env", "use_env", "r", "use_env")],
-    "lead": [("read_file", "read_file", "r", "read_file"), ("list_dir", "list_dir", "r", "list_dir"),
+    "lead": [("read_file", "read_file", "r", "read_file"),
              ("web_fetch", "web_fetch", "w", "web_fetch"), ("web_search", "web_search", "r", "web_search")],
 }
 
@@ -1757,7 +1756,7 @@ class Run:
         minimal valid arguments in this run (the product, its folder, a web address, a query, a
         shell command)."""
         arguments = {
-            "read_file": {"path": str(self.product)}, "list_dir": {"path": str(self.product.parent)},
+            "read_file": {"path": str(self.product)},
             "web_fetch": {"url": "https://example.org/a"}, "web_search": {"query": "band ratios"},
             "text_search": {"query": "band ratios"}, "shell": {"command": "ls"}, "list_env": {}, "use_env": {},
         }

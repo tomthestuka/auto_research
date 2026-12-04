@@ -96,7 +96,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 #: ``-m "not slow"`` gives the quick tier. A file here keeps running in the full suite.
 SLOW_FILES = frozenset({
     "test_gate_returns.py", "test_gate_store.py", "test_toolkit_store.py",
-    "test_store_records.py", "test_store_keys.py", "test_store_query.py", "test_store_reconcile.py",
+    "test_store_records.py", "test_store_keys.py", "test_store_reconcile.py",
     "test_store_ingest.py", "test_store_servers.py", "test_store_catalog.py",
     "test_doubles_contract.py",
 })

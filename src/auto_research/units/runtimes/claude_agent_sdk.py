@@ -16,7 +16,7 @@ driver (``units.runtime.SessionDriver``, ``harness.driven.DrivenTurn``) reads it
   the door the call's own id (:meth:`ClaudeAgentRuntime.call_ids`);
 - **its own tools** (ruling R6) are Claude Code's, mapped from the unit's basic tools
   (:data:`NATIVE`; the door omits those, ``units.runtimes.BASIC_TOOLS``): ``Read``/``Grep`` for
-  ``read_file``, ``Glob`` for ``list_dir``, ``WebSearch``/``WebFetch`` for the web tools, ``Bash`` for
+  ``read_file``, ``WebSearch``/``WebFetch`` for the web tools, ``Bash`` for
   the shell. ``tools=[...]`` is the only list that limits them ([F12]); their calls and results are
   logs (``runtime_tool_call``/``runtime_tool_result``), minting nothing (R3);
 - **requests**: the CLI streams each content block as its own message; with the partial stream
@@ -82,8 +82,6 @@ PREFIX = f"mcp__{SERVER}__"
 #: for the ones its door omits (``units.runtimes.BASIC_TOOLS``), and no other built-in tool.
 NATIVE: Mapping[str, tuple[str, ...]] = {
     "read_file": ("Read", "Grep"),
-    "list_dir": ("Glob",),
-    "mcp_builtin_list_dir": ("Glob",),
     "web_search": ("WebSearch",),
     "web_fetch": ("WebFetch",),
     "mcp_builtin_bash_exec": ("Bash",),

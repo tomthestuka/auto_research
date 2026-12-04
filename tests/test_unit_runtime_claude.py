@@ -120,7 +120,7 @@ def test_a_worker_files_through_the_door_over_the_sdks_mcp_server(tmp_path):
 
 
 def test_the_door_serves_no_basic_tool_and_the_agent_gets_claude_codes_own(tmp_path):
-    """Ruling R6: the worker's ``read_file``, web tools, shell and listing are Claude Code's
+    """Ruling R6: the worker's ``read_file``, web tools and shell are Claude Code's
     (``tools=[...]``, the only limiter, [F12]); the door lists none of them over MCP."""
     async def go():
         async with open_run(tmp_path) as run:
@@ -131,7 +131,7 @@ def test_the_door_serves_no_basic_tool_and_the_agent_gets_claude_codes_own(tmp_p
     [(runtime, cli)] = _run(go())
     assert not set(cli.tools) & BASIC_TOOLS and "turn_end" in cli.tools
     options = runtime._client.options
-    assert sorted(options.tools) == ["Bash", "Glob", "Grep", "Read", "WebFetch", "WebSearch"]
+    assert sorted(options.tools) == ["Bash", "Grep", "Read", "WebFetch", "WebSearch"]
     assert options.setting_sources == [] and options.env["DISABLE_COMPACT"] == "1"
     assert options.system_prompt == runtime.spec.system and options.cli_path.endswith("claude-jailed")
     # The CLI writes as long as our own adapter would for the member (Anthropic's code constant).

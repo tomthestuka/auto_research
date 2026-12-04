@@ -170,7 +170,7 @@ COORDINATOR_BRIEF = (
 )
 COORDINATOR_EDITS: dict[str, Any] = {
     "summary": "Coordinates the analysts: cuts the work into tasks, weighs their reports, and briefs new tools.",
-    "tool_sets": ["read_file", "list_dir", "web", "catalog"],
+    "tool_sets": ["read_file", "web"],
     "execution": False,
     "toolkits": [],
     "grant": {"spawn": ["analyst"], "author_tools": ["research_toolkit"]},

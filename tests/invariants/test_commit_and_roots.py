@@ -234,11 +234,11 @@ _REPO_GOVERNANCE = (d.REPO / "CLAUDE.md", d.REPO / "src" / "auto_research" / "DO
 #: that sets none.
 _NON_WRITERS = frozenset({
     "edit_report", "write_report", "turn_end", "message", "list_peers", "wait_for_reply", "view_receipt",
-    "spawn", "regrant", "rebrief", "stop", "ask", "read_file", "list_dir", "read_paper", "text_search", "search_literature", "web_fetch", "web_search",
+    "spawn", "regrant", "rebrief", "stop", "ask", "read_file", "read_paper", "text_search", "search_literature", "web_fetch", "web_search",
 })
-#: The worker's own backend tools (the jailed shell and its listing, the environment navigation); its
-#: toolkit tools write only declared products into the call's own folder under the runtime dir.
-_WORKER_BACKEND = frozenset({"mcp_builtin_bash_exec", "mcp_builtin_list_dir", "list_env", "use_env"})
+#: The worker's own backend tools (the jailed shell, the environment navigation); its toolkit tools
+#: write only declared products into the call's own folder under the runtime dir.
+_WORKER_BACKEND = frozenset({"mcp_builtin_bash_exec", "list_env", "use_env"})
 _TOOLKIT_PREFIX = "research_toolkit_"
 
 

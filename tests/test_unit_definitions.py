@@ -33,7 +33,6 @@ from auto_research.config_paths import CONFIG_DIR_ENV, repo_config_dir
 from auto_research.guard.report import REPORT_TOOLS
 from auto_research.schemas import AnalystReport, ReviewerReport, UnitDefinition
 from auto_research.schemas.artifacts import HANDLE_PATTERN
-from auto_research.units.wiring import readonly_tools_for
 from auto_research.schemas.literature import LiteratureReport
 from auto_research.toolkit_contract import toolkits
 from auto_research.units import DefinitionError, definition_json_schema, load_definitions
@@ -143,7 +142,7 @@ REFUSALS = [
     ("analyst", "execution", _DROP, "Field required"),
     ("analyst", "execution", "yes", "valid boolean"),
     ("reviewer", "toolkits", ["research_toolkit"], "execution must be true"),
-    ("reviewer", "tool_sets", ["read_file", "list_dir", "web", "papers", "literature"], "more than once"),
+    ("reviewer", "tool_sets", ["read_file", "web", "papers", "literature"], "more than once"),
 ]
 
 
@@ -223,7 +222,7 @@ def _record_jobs(monkeypatch, calls: list[str]) -> None:
 
 def _spend(run, role):
     """One call that costs the seat's budget (the librarian's reads in its filing script spend it)."""
-    return run.harness_call(role, "list_dir").step()
+    return run.harness_call(role, "read_file").step()
 
 
 _GRACE = 4  # enough for a librarian whose two reads fall inside the window
@@ -289,22 +288,10 @@ def test_the_tool_sets_execution_toolkits_and_pipeline_are_what_each_seat_offers
     assert (set(EXECUTION_TOOLS) <= own) == definition.execution
     own -= set(EXECUTION_TOOLS)
     declared = {tool for s in definition.tool_sets for tool in TOOL_SETS[s]}
-    # The drivers wire no store, so the lead's catalog query is checked below.
-    assert own == declared - set(TOOL_SETS["catalog"])
+    assert own == declared
     with_pipeline = set(offered.get(f"{seat}_pipeline", {}).get("names", ())) - set(offered[seat]["names"])
     assert (with_pipeline == set(CODING_PIPELINE_TOOLS)) == (definition.author_toolkit is not None)
     assert not set(CODING_PIPELINE_TOOLS) & set(names)
-
-
-def test_only_the_coordinator_queries_the_catalog_and_it_does_with_a_store(definitions, tmp_path):
-    # Step 6a row S: no template holds the catalog; the default topology's coordinating seat does (its edits).
-    from tests.seats import coordinator_definition
-
-    coordinator = coordinator_definition()
-    lead = readonly_tools_for(coordinator, roots=[tmp_path], catalog={"db": object()})
-    assert "catalog" in coordinator.tool_sets
-    assert set(TOOL_SETS["catalog"]) <= {d["name"] for d in lead.tool_definitions()}
-    assert [n for n, d in definitions.items() if "catalog" in d.tool_sets] == []
 
 
 # -- the JSON Schema ---------------------------------------------------------------------------

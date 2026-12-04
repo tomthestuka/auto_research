@@ -1621,7 +1621,7 @@ class Unit(AgentRole):
 
     def read_only_source(self, **turn: Any) -> Any:
         """This turn's read-only tools: the configured ``ReadOnlyToolProvider`` (``tools``) built
-        again with the definition's sets (``papers``: ``text_search``; ``web``; ``catalog``) and
+        again with the definition's sets (``papers``: ``text_search``; ``web``) and
         the turn's fields (``report_workspace``, ``cycle``, ``extra_tools``), minting under the
         unit's store and source. The configured provider is never changed."""
         definition = self.definition
@@ -1629,7 +1629,6 @@ class Unit(AgentRole):
             include_text_search="papers" in definition.tool_sets,
             include_open_paper=False,
             web=("web" in definition.tool_sets),
-            catalog=("catalog" in definition.tool_sets),
             receipts=self.receipts,
             receipt_source=self.source,
             **turn,

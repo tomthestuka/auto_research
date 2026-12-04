@@ -28,7 +28,6 @@ from typing import Any
 
 from auto_research.agents.react import (
     AUTHOR_CHAIN_TOOL,
-    CATALOG_QUERY_TOOL,
     EDIT_REPORT_TOOL,
     LIST_ENV_TOOL,
     READ_FILE_TOOL,
@@ -343,7 +342,7 @@ _WORKER_FOLLOWS = frozenset({READ_FILE_TOOL, WEB_SEARCH_TOOL, WEB_FETCH_TOOL})
 #: `ReadOnlyToolProvider` declares, bar the extra tools.
 _READ_ONLY_FOLLOWS = frozenset({
     READ_FILE_TOOL, "list_dir", "text_search", "open_paper", WEB_SEARCH_TOOL, WEB_FETCH_TOOL,
-    CATALOG_QUERY_TOOL, WAIT_FOR_REPLY_TOOL, SUBMIT_TOOL, RESPOND_TO_REVIEW_TOOL, AUTHOR_CHAIN_TOOL,
+    WAIT_FOR_REPLY_TOOL, SUBMIT_TOOL, RESPOND_TO_REVIEW_TOOL, AUTHOR_CHAIN_TOOL,
 })
 #: The librarian's own tools, every one before the report tools.
 _LIBRARIAN_FOLLOWS = frozenset({"search_literature", "read_paper", "web_fetch", "text_search"})

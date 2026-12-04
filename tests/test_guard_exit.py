@@ -12,7 +12,7 @@ build the four seats as ``run_research`` does) and through the production provid
 - the parity pin of Phase 3 step 1 C2 (captured 2026-11-21 from the tree before C2 moved anything):
   the sha256 of each seat's whole declared set as the ledger hashes it (``tools_json``), with the
   run's own paths and id written as placeholders, for every seat and for a worker whose sandbox has
-  no environment and a lead that reads a store catalog;
+  no environment;
 - a call after an accepted ``turn_end`` in its batch is answered and never run;
 - an accepted ``turn_end`` locks every report of the turn, a brief included (minted once);
 - the librarian keeps its own editor, validator and lock behind the shared tools.
@@ -144,26 +144,20 @@ def test_the_lead_whose_cycle_authors_is_offered_the_brief_target_as_before(tmp_
 
 
 async def _variant_turns(run) -> dict[str, object]:
-    """The two seats the plain run does not show: a worker whose sandbox has no environment (no
-    ``list_env``/``use_env``) and a lead that reads a store catalog (``catalog_query``; the drivers
-    wire no store, so a stand-in login sits in the configured provider's catalog, never called)."""
-    worker = await run.turn("worker", run.file_script("worker"))
+    """The seat the plain run does not show: a worker whose sandbox has no environment (no
+    ``list_env``/``use_env``), after a turn with it, which starts its processes (a lead reading a store
+    catalog went with ``catalog_query``, row D1)."""
+    await run.turn("worker", run.file_script("worker"))
     sandbox = run.seats["worker"].sandbox
     environment, sandbox.environment = sandbox.environment, None
     try:
         bare = await run.turn("worker", run.file_script("worker"))
     finally:
         sandbox.environment = environment
-    lead = run.seats["lead"]
-    configured, lead.tools.catalog = lead.tools.catalog, {"db": object()}
-    try:
-        catalog = await run.turn("lead", run.file_script("lead"), handed=[worker])
-    finally:
-        lead.tools.catalog = configured
-    return {"worker_no_env": bare, "lead_catalog": catalog}
+    return {"worker_no_env": bare}
 
 
-def test_a_worker_without_environment_and_a_lead_with_a_catalog_are_offered_their_sets_as_before(tmp_path):
+def test_a_worker_without_environment_is_offered_its_set_as_before(tmp_path):
     async def go():
         async with open_run(tmp_path) as run:
             return await _variant_turns(run), run

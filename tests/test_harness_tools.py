@@ -59,7 +59,7 @@ def _lead_provider(tmp_path):
 
     root = tmp_path / "ro"
     root.mkdir(exist_ok=True)
-    return readonly_tools_for(coordinator_definition(), roots=[root], catalog={})
+    return readonly_tools_for(coordinator_definition(), roots=[root])
 
 
 class _InProcessMcp:

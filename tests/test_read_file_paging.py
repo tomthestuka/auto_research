@@ -169,29 +169,3 @@ def test_a_nul_in_a_read_only_roles_path_is_answered(tmp_path):
     assert out.is_error and "not permitted" in out.text
 
 
-def test_the_workers_listing_answers_the_same_reach_as_its_read(tmp_path):
-    """The builtin list_dir runs in the worker's shell, but its target is asked of the worker's opener
-    first: a path the reach does not answer is refused before anything runs (ruling 2026-11-22)."""
-    from auto_research.sandbox.opener import Opener
-
-    allowed = tmp_path / "allowed"
-    (allowed / "w0").mkdir(parents=True)
-    listed: list[str] = []
-    sandbox = FakeSandbox(mcp_fn=lambda kind, args: listed.append(args["path"]) or
-                           {"exit_code": 0, "stdout": "[]", "stderr": ""})
-    registry = FakeRegistry(known={"mcp.builtin.list_dir"}, mcp={"mcp.builtin.list_dir"})
-    opener = Opener.for_unit(read=(allowed,), tmp=tmp_path / "unit_tmp", label="opener-test")
-    try:
-        provider = SandboxToolProvider(registry, sandbox, cwd=allowed / "w0", opener=opener)
-        from auto_research.units.reach import repo_root
-
-        for path in ("/etc", str(repo_root()), "relative"):
-            out = asyncio.run(provider.execute("mcp.builtin.list_dir", {"path": path}))
-            assert out.is_error and "not permitted" in out.text, (path, out.text)
-        for path in (str(allowed / "w0"), str(allowed / "missing")):  # a missing one: the shell says so
-            assert not asyncio.run(provider.execute("mcp.builtin.list_dir", {"path": path})).is_error
-        assert listed == [str(allowed / "w0"), str(allowed / "missing")]
-        bare = SandboxToolProvider(registry, sandbox, cwd=allowed / "w0")  # no opener: nothing is listed
-        assert asyncio.run(bare.execute("mcp.builtin.list_dir", {"path": str(allowed / "w0")})).is_error
-    finally:
-        opener.close()

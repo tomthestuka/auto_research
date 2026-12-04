@@ -35,8 +35,8 @@ further (`units.seats`).
 | `model` | `models.yaml` role, or `<role>/<member>` | every role (`reviewer`, `librarian_io`, `analyst`); the coordinating seat `analyst/claude_opus_5` |
 | `prompt` | file in `prompts/` (a unit role's) | every role (`conventions.md` is loaded before each) |
 | `report` | report kind name | every role: `reviewer_report`, `literature_report`, `analyst_report` (`AnalystReport`) |
-| `tool_sets` | names | reviewer `[read_file, list_dir, web, papers]` vs librarian `[literature]` vs analyst `[read_file, web]` (the coordinating seat's edits `[read_file, list_dir, web, catalog]`) |
-| `execution` | strict bool | analyst `true` (REPL + the builtin shell server's `bash_exec` and `list_dir`; the coordinating seat's edits `false`) vs the others `false` |
+| `tool_sets` | names | reviewer `[read_file, web, papers]` vs librarian `[literature]` vs analyst `[read_file, web]` (the coordinating seat's edits `[read_file, web]`) |
+| `execution` | strict bool | analyst `true` (REPL + the builtin shell server's `bash_exec`; the coordinating seat's edits `false`) vs the others `false` |
 | `toolkits` | `toolkits:` names | analyst `[research_toolkit]` vs the others `[]` (the coordinating seat's edits `[]`) |
 | `caps.react_loop` | `orchestration.yaml` key | librarian `librarian_react_loop_cap` vs the others `react_loop_cap` |
 | `reach.read` | place names | reviewer and the coordinating seat `[run, papers, toolkits]` vs analyst `[runs, software]` vs librarian `[]` |
@@ -103,11 +103,11 @@ further (`units.seats`).
 - **Tool sets are tool names for now.** `TOOL_SETS` maps each set to the tool names it declares; a
   set groups in-process tools of one implementation (the librarian's `read_paper`, `web_fetch`,
   `text_search` are its own provider's, so they form `literature`). `execution: true` brings
-  `EXECUTION_TOOLS` under the names the model is offered: the builtin shell server's `bash_exec` and
-  `list_dir` (`mcp_builtin_bash_exec`, `mcp_builtin_list_dir`, run jailed) and the REPL's `list_env`,
-  `use_env`. So an executing analyst lists folders through its backend and names only `read_file` in-process,
-
-  which is why `read_file` and `list_dir` are separate sets. `grant.author_tools: [<toolkit>]` brings
+  `EXECUTION_TOOLS` under the names the model is offered: the builtin shell server's `bash_exec`
+  (`mcp_builtin_bash_exec`, run jailed) and the REPL's `list_env`, `use_env`. No set lists folders or
+  queries a store's catalog (row D1, user ruling 2026-12-04): a unit lists folders in its shell (`ls`)
+  and finds stored data through its toolkit's catalog tool; a definition naming `list_dir` or `catalog`
+  is refused at load as an unknown name. `grant.author_tools: [<toolkit>]` brings
   `CODING_PIPELINE_TOOLS`; two sources declaring one tool name fail the load. The tools behind the
   names are today's providers, configured per turn from the definition (ruling Q2 (a), 2026-11-21);
   a unit's granted names are checked at each fresh turn's start (`Unit.check_granted`).
@@ -531,8 +531,8 @@ a child (the name its parent gave it), then opens the instance on the ledger its
 ```
 
 Every decision reads the definition's fields (`execution`, `tool_sets`, `reach`, `toolkits`), never a
-role's name: a catalog login is `reach.stores` with the `catalog` set (the coordinating seat's), an
-executing analyst's REPL is `execution`, the reviewer's paper search the `papers` set. A duck-typed seat
+role's name: a store login is `reach.stores` (a non-executing unit's keys read the store's records for
+its briefs' records, `store_records`), an executing analyst's REPL is `execution`, the reviewer's paper search the `papers` set. A duck-typed seat
 that is no unit gets its identity and the channel only. No role-specific seam remains; tests and live
 cells wire through `wire_unit` (an executing unit always with its shell, on its contract-bound toolkit). A definition naming a store the run binds (`run.stores`) is
 refused at wiring, naming the instance and the store, when the run holds no key issuer or issues it no
@@ -608,8 +608,8 @@ process that imports them and wires a unit holds none of it in `sys.modules` (`a
 
 - **No provider mutation.** A turn's source is built for that turn, with its fields as constructor
   arguments: `Unit.read_only_source(**turn)` (the reviewer, an analyst without execution) is the configured
-  `ReadOnlyToolProvider`'s `for_turn` with the definition's sets (`papers` → `text_search`, `web`,
-  `catalog`; never `open_paper`), minting under the unit's store and source;
+  `ReadOnlyToolProvider`'s `for_turn` with the definition's sets (`papers` → `text_search`, `web`;
+  never `open_paper` nor `list_dir`), minting under the unit's store and source;
   `Unit.execution_source(**turn)` (an executing analyst) is a `SandboxToolProvider` over the unit's registry and
   sandbox; the librarian builds its own `LibrarianToolProvider` under `Unit.source`. A kept turn holds
   its own source and validator, so a resume reinstalls nothing.
@@ -1073,7 +1073,7 @@ a fresh home.
 - **Tools.** Our tools come only through the door, the SDK's in-process MCP server named `guard`; the
   CLI's own (ruling R6) are mapped from the unit's basic tools the door omits (`omit =
   basic_tools(definition)`, by its tool sets,
-  `NATIVE`): `read_file` → `Read`, `Grep`; `list_dir`, `mcp_builtin_list_dir` → `Glob`; `web_search`
+  `NATIVE`): `read_file` → `Read`, `Grep`; `web_search`
   → `WebSearch`; `web_fetch` → `WebFetch`; `mcp_builtin_bash_exec` → `Bash`. `tools=[...]` is the only
   limiter ([F12]); no `Edit`/`Write` (no unit holds an edit tool), no subagent, no other built-in.
   `permission_mode="bypassPermissions"`: the jail is the wall.
@@ -1143,7 +1143,7 @@ a fresh home.
 ### What the SDK runtimes share (`units/runtimes/__init__.py`, step 3 rows AC, AO)
 
 - `BASIC_TOOLS`: our tool names a runtime's own basic tools replace (ruling R6): `read_file`,
-  `list_dir`, `web_search`, `web_fetch`, `mcp_builtin_bash_exec`, `mcp_builtin_list_dir` (read from
+  `web_search`, `web_fetch`, `mcp_builtin_bash_exec` (read from
   `TOOL_SETS` and `EXECUTION_TOOLS`). Each runtime's `omit`; the door omits those the unit holds through its basic sets (`basic_tools`).
 - `agent_jail(unit, *, label) -> AgentJail(policy, home, cwd)`: the runtime process's jail,
   `jail.unit_policy(kind="agent")` over the unit's reach (`units.wiring.unit_reach`, which makes the
@@ -1419,9 +1419,7 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
 - Reach checks at load: an unknown place (`reach.read: unknown place 'x' (known: …)`), a read-only
   place under `write` or `own` under `read`, a place named twice, a store no `stores:` entry declares
   (checked only when the configuration declares stores: a run without stores issues no keys), more
-  than one store, a role other than `reader`/`producer`, and a store on a definition with neither
-  `execution` nor the `catalog` tool set (its keys would reach nothing: only a unit's REPLs and a
-  unit's catalog query use them, so a named store is never silently ignored); `network: false` beside
+  than one store, a role other than `reader`/`producer`; `network: false` beside
   a `NETWORK_TOOL_SETS` set or a store on an executing unit; `environments` (non-empty or `all`)
   without `execution`.
 - `resolve_reach(definition, *, run_id, instance) -> Reach(read, write, stores, network, environments)`
@@ -1548,9 +1546,9 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   executing unit's default environment (its REPL's and shell's `Environment`; a pipeline one sourced
   inside the jail through `envs.in_environment`, a human one sourced clean here), the member's
   pass-list kept; a unit that does not execute gets the plain `jail.launcher`.
-- `units.runtimes`: `BASIC_TOOLS` (frozenset), `BASIC_SETS` (`("read_file", "list_dir", "web")`, the tool sets
+- `units.runtimes`: `BASIC_TOOLS` (frozenset), `BASIC_SETS` (`("read_file", "web")`, the tool sets
   a runtime's own tools replace), `basic_tools(definition) -> frozenset[str]` (the tools of the definition's
-  basic sets, plus `bash_exec` and `list_dir` when it executes: the omit set of its door),
+  basic sets, plus `bash_exec` when it executes: the omit set of its door),
   `note_tools(definition) -> frozenset[str]` (`basic_tools` plus `use_env` when it executes: what its runtime
   note is rendered for), `AgentJail(policy, home, cwd)` (frozen), `agent_jail(unit, *, label) -> AgentJail`,
   `agent_launcher(unit, member, binary, policy, folder, env, *, name="agent-jailed") -> (launcher, env)`.
@@ -1905,11 +1903,11 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   `literature_report` (`LiteratureReport`, the fields of `LIBRARIAN_BLOCKS`, `succeeded | failed`),
   `analyst_report` (`AnalystReport`, `ANALYST_REPORT_FIELDS`, `ANALYST_STATUS_VALUES`, briefs
   `("tool_request",)`).
-- `TOOL_SETS` — `read_file` (`read_file`), `list_dir` (`list_dir`), `web` (`web_search`, `web_fetch`), `papers`
+- `TOOL_SETS` — `read_file` (`read_file`), `web` (`web_search`, `web_fetch`), `papers`
   (`text_search`, `read_paper`), `literature` (`search_literature`, `read_paper`, `web_fetch`,
-  `text_search`), `catalog` (`catalog_query`).
-- `EXECUTION_TOOLS` — `mcp_builtin_bash_exec`, `mcp_builtin_list_dir` (the registry's served names of
-  `mcp.builtin.bash_exec` / `mcp.builtin.list_dir`), `list_env`, `use_env`.
+  `text_search`).
+- `EXECUTION_TOOLS` — `mcp_builtin_bash_exec` (the registry's served name of `mcp.builtin.bash_exec`),
+  `list_env`, `use_env`.
 - `CODING_PIPELINE_TOOLS` — `author_chain`, `submit_for_review`, `respond_to_review`.
 - `CAP_KEYS` — `react_loop_cap` → `roles._react_loop_cap`, `librarian_react_loop_cap` →
   `roles._librarian_react_loop_cap`.
@@ -1972,9 +1970,9 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   - `store_records(credentials, reconciler=None)`, `run_reconciler(keys, store)`, `RECONCILER_UNIT`.
   - `bind_definition(unit)` — its definition loaded and its driver built at wiring; `run_on_seat(unit, seat)` — the
     unit runs from its seat file (the definition, and a changed model role's first member or prompt).
-  - `readonly_tools_for(definition, *, roots, retrieval=None, web_source=None, catalog=None,
-    opener=None)` — by the definition's tool sets (`papers` → `text_search`; `catalog` → the catalog
-    query; never `open_paper`); `ValueError` for an executing definition or one with no read-only set
+  - `readonly_tools_for(definition, *, roots, retrieval=None, web_source=None, opener=None)` — by the
+    definition's tool sets (`papers` → `text_search`; never `open_paper`, never `list_dir`:
+    `ReadOnlyToolProvider(list_dir=False)`, its `read_file` on a folder pointing to the shell); `ValueError` for an executing definition or one with no read-only set
     (`READ_ONLY_SETS`).
   - `channel_router(*, run_id, run_control, human_handler=None, monitor=None, orch=None)`,
     `join_channel(seat, router, run_control)`, `attach_channel(seats, *, run_id, run_control,
@@ -2109,3 +2107,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-03 — Row S5 (a stop survives the run's death; main's rulings Q2–Q4): `units.run.open_stops`, `ledger_parents`, `stopped_set`; `Spawner.restore` marks and never wires a stopped instance (a stopped starting seat its table entry from its seat file; its address kept by `SeatRouter.register_stopped`), `_restore_jobs` reads `job.stopped`; `Spawner.complete_stops` completes an open stop once; the live stop writes the outside receiver's `unit.turn.end` (outcome `stopped`, Q3); `units.pipeline.open_links`, `Pipeline.close_stopped` (a stopped holder's open links closed from the ledger and git, no coder started, its lines the stopper's). Tests `tests/test_subtree_stop_resume.py`, `tests/test_subtree_stop_complete.py` (quick), `tests/test_resume_e2e.py` S5 cells (slow).
 - 2026-12-03 — Row S5 follow-ups (main's rulings): a stop waits for the delivery of a child whose `turn_end` was accepted (`Unit.turn_state`, `Child.delivered`, `Spawner._await_accepted`; SS6 Q1), the named child's `unit.stop` key the brief the stop answers (none once filed); `Pipeline.close_stopped` builds an adopted commit's environments (`sandbox.merge_flow.build_commit_environments`); `seat_model`; a stopped instance's model in `list_peers` and the roster.
 - 2026-12-03 — Row S5 (main's call): a stop's wait for an accepted child is bounded by `runtime_interrupt_timeout_s + child_close_timeout_s`, so an agent runtime slow to stop (past `child_close_timeout_s`, within its own interrupt wait) still delivers the filed report; test `test_an_accepted_childs_report_outlasts_a_slow_interrupt`.
+- 2026-12-04 — Row D1 (module unit_repl, user ruling 2026-12-04 3): `TOOL_SETS` loses `list_dir` and `catalog`, `EXECUTION_TOOLS` loses `mcp_builtin_list_dir` (a definition naming either set is refused at load as an unknown name); the store-keys rule for a non-executing unit deleted (its keys read the store's records for its briefs); `readonly_tools_for` drops `catalog=` and builds `ReadOnlyToolProvider(list_dir=False)`; `READ_ONLY_SETS` `{read_file, web, papers}`; `BASIC_TOOLS`/`BASIC_SETS` and the claude-agent-sdk `NATIVE` map lose the listing (`Glob`); `Unit.read_only_source` passes no catalog flag.

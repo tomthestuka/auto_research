@@ -418,8 +418,8 @@ ports the guard to other agent SDKs (the step-1 harness plan).
   and in order, the list the pre-B1 provider declared. `tests/test_guard_exit.py` pins this against
   `tests/fixtures/report_tool_definitions.json`, captured from the pre-B1 tree through the freeze
   suite's drivers: each role's tool names and its three report definitions, the fixture's keys kept
-  from before step 6a (`worker`, `lead`, `lead_pipeline`, `lead_catalog`, `worker_no_env`: an executing
-  analyst and an analyst without execution, with and without authoring and the catalog). Regenerate
+  from before step 6a (`worker`, `lead`, `lead_pipeline`, `worker_no_env`: an executing analyst and an
+  analyst without execution, with and without authoring; `lead_catalog` went with `catalog_query`, row D1). Regenerate
   it only for a definition change that is meant:
   `REGEN_REPORT_TOOL_DEFINITIONS=1 pytest tests/test_guard_exit.py -k regenerate` (the fixture's
   `_regenerate` key says the same). Run on the B1 tree, it reproduces the pre-B1 capture byte for
@@ -814,3 +814,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   `StoreUnreachable` for a store that does not answer (`_raise_if_unanswered`, or past `store_confirm_timeout_s`),
   as the bracket's opening read does; `receipts.bracket`'s docstring names it.
 - 2026-12-03 — Subtree stop row S5: `_interrupted_stop` reads a `stop.end` the resume wrote (`resumed`) as cleanup finished at the restart.
+- 2026-12-04 — Row D1 (module unit_repl, user ruling 2026-12-04 3): `_READ_ONLY_FOLLOWS` loses `catalog_query`; the report-tool fixture's `lead_catalog` variant dropped and the fixture re-recorded; the tool-wrapper parity fixture re-recorded (folder reads in place of the listings).

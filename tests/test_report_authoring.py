@@ -265,9 +265,9 @@ def _lead(tmp_path):
     model = _LeadModel()
     lead = AnalystAgent(model=model, prompt="p")
     lead.definition = lead.definition.model_copy(update={"execution": False, "toolkits": (),
-                                                         "tool_sets": ("read_file", "list_dir", "web")})
+                                                         "tool_sets": ("read_file", "web")})
     lead.report_dir = tmp_path
-    lead.tools = ReadOnlyToolProvider(roots=[tmp_path])
+    lead.tools = ReadOnlyToolProvider(roots=[tmp_path], list_dir=False)
     return lead, model
 
 

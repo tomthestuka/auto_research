@@ -305,7 +305,7 @@ def test_no_request_after_a_spent_window(batch, runtime, tmp_path, monkeypatch):
     async def go():
         async with open_run(tmp_path, config=_SPENT) as run:
             factory = _on_session(run, "worker", runtime=runtime)
-            step = run.harness_call("worker", "list_dir").step()
+            step = run.harness_call("worker", "list_env").step()
             item = {"door": step, "door+door": [step, step], "door+native": [step, ("Read", {})],
                     "native+door": [("Read", {}), step]}[batch]
             turn = await run.turn("worker", [item] * (_SPENT["react_loop_cap"] + _SPENT["react_grace_rounds"]))

@@ -78,7 +78,7 @@ def test_a_unit_whose_store_the_run_binds_is_refused_at_wiring_without_its_keys(
         asyncio.run(wire_unit(lead, "analyst_lead", run))
     unbound = no_call_lead()
     asyncio.run(wire_unit(unbound, "analyst_lead", RunContext(run_id="w1-keys", keys=keys)))
-    assert unbound.tools.catalog == {}
+    assert unbound.store_records is None  # no store bound, no keys, no view of its records
 
 
 # ── import boundary: the unit is usable under any orchestrator (W1) ─────────────────────────
@@ -200,7 +200,7 @@ def test_the_graph_roles_are_units_and_the_bare_actors_are_not():
 
 #: Per seat, a tool set its source always declares, and a tool of that set.
 _WITHHELD = {"reviewer": ("papers", "read_paper"), "librarian": ("literature", "search_literature"),
-             "worker": ("read_file", "read_file"), "lead": ("list_dir", "list_dir")}
+             "worker": ("read_file", "read_file"), "lead": ("read_file", "read_file")}
 
 
 @pytest.mark.parametrize("role", sorted(_WITHHELD))

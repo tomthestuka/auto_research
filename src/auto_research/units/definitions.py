@@ -28,7 +28,6 @@ from auto_research.agents.react import (
     ANALYST_REPORT_FIELDS,
     ANALYST_STATUS_VALUES,
     AUTHOR_CHAIN_TOOL,
-    CATALOG_QUERY_TOOL,
     LIST_ENV_TOOL,
     OVERSEER_FIELDS,
     READ_FILE_TOOL,
@@ -91,16 +90,14 @@ REPORTS: Mapping[str, ReportKind] = {
 
 #: The harness tool sets, by name, each the tool names it declares. A set holds tools of one
 #: implementation, run in-process: the librarian's ``read_paper``, ``web_fetch`` and ``text_search``
-#: are its own provider's, so they form ``literature``, apart from ``papers`` and ``web``; a unit
-#: with an execution backend lists its folders through the backend's ``list_dir`` (below), so
-#: ``read_file`` and ``list_dir`` are separate sets.
+#: are its own provider's, so they form ``literature``, apart from ``papers`` and ``web``. A unit lists
+#: folders in its shell (``ls``) and finds stored data through its toolkit's ``data_catalog`` tool, so
+#: no set lists folders or queries a store's catalog (row D1, user ruling 2026-12-04).
 TOOL_SETS: Mapping[str, tuple[str, ...]] = {
     "read_file": (READ_FILE_TOOL,),
-    "list_dir": ("list_dir",),
     "web": (WEB_SEARCH_TOOL, WEB_FETCH_TOOL),
     "papers": (TEXT_SEARCH_TOOL, READ_PAPER_TOOL),
     "literature": (SEARCH_LITERATURE_TOOL, READ_PAPER_TOOL, WEB_FETCH_TOOL, TEXT_SEARCH_TOOL),
-    "catalog": (CATALOG_QUERY_TOOL,),
 }
 
 #: The tool sets whose tools reach the network from the orchestrator's process, which no jail holds:
@@ -108,11 +105,10 @@ TOOL_SETS: Mapping[str, tuple[str, ...]] = {
 NETWORK_TOOL_SETS: frozenset[str] = frozenset({"web", "literature"})
 
 #: The tools ``execution: true`` brings, by the names the model is offered: the builtin shell
-#: server's ``bash_exec`` and ``list_dir`` (served jailed, as ``mcp.builtin.<tool>``), and the
-#: environment tools of the unit's REPL.
+#: server's ``bash_exec`` (served jailed, as ``mcp.builtin.bash_exec``), and the environment tools of
+#: the unit's REPL.
 EXECUTION_TOOLS: tuple[str, ...] = (
     ToolkitRegistry._function_name("mcp.builtin.bash_exec"),
-    ToolkitRegistry._function_name("mcp.builtin.list_dir"),
     LIST_ENV_TOOL,
     USE_ENV_TOOL,
 )
@@ -251,12 +247,6 @@ def resolve_problems(definition: UnitDefinition, toolkit_names: Callable[[], fro
         for name, _role in definition.reach.stores:
             if declared_stores is not None and name not in declared_stores:
                 unknown("reach.stores", name, declared_stores)
-        # A store's keys reach only what uses them: the unit's REPLs (execution) and the lead's catalog
-        # query (units.wiring.issue_unit_keys feeds those two); a store named for anything else would
-        # be issued to nothing, so it is refused rather than ignored.
-        if not definition.execution and "catalog" not in definition.tool_sets:
-            problems.append("reach.stores: a store's keys are used only by an execution backend "
-                            "(execution: true) or the catalog tool set; this definition has neither")
     if not definition.reach.network:
         # The jail holds the REPL and shell; the network a tool set or a store reaches stays outside it.
         fetching = sorted(set(definition.tool_sets) & NETWORK_TOOL_SETS)

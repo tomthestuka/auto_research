@@ -302,11 +302,11 @@ def test_the_leads_next_cycle_continues_its_session(tmp_path):
     lead = AnalystAgent(model=model, prompt="lead", monitor=monitor)
     # An analyst running no tools of its own (its read tools only), as a coordinating seat is.
     lead.definition = lead.definition.model_copy(update={"execution": False, "toolkits": (),
-                                                         "tool_sets": ("read_file", "list_dir", "web")})
+                                                         "tool_sets": ("read_file", "web")})
     lead.agent_key = "analyst_lead"
     lead.report_dir = tmp_path / "runs" / "r1" / "analyst_lead"
     lead.report_dir.mkdir(parents=True)
-    lead.tools = ReadOnlyToolProvider(roots=[tmp_path])
+    lead.tools = ReadOnlyToolProvider(roots=[tmp_path], list_dir=False)
     first = asyncio.run(lead.run_brief("first question", sender="reviewer"))
     assert first.status == "succeeded"
     second_start = len(model.sent)
@@ -360,7 +360,7 @@ def test_the_reviewer_continues_and_is_handed_only_this_turns_reply(tmp_path):
     reviewer.agent_key = "reviewer"
     reviewer.report_dir = tmp_path / "reviewer"
     reviewer.receipts = ReceiptStore.for_run(tmp_path / "runs" / "r1")
-    reviewer.tools = ReadOnlyToolProvider(roots=[tmp_path], include_open_paper=False)
+    reviewer.tools = ReadOnlyToolProvider(roots=[tmp_path], include_open_paper=False, list_dir=False)
     request = ResearchRequest(question="what is the spin")
     asyncio.run(reviewer.route_turn(request, brief="Answer it."))
     start = len(model.sent)

@@ -167,9 +167,9 @@ orchestration.yaml stores: ──► config.stores()  (bound once per process, l
   jailed tool processes only: its REPLs (`PersistentSandbox(store_env=)`, pool REPLs included) and a
   one-shot jailed process that is given them (`runner.run_in_environment(store_env=)`, its jail home
   and `/tmp` then the keys' own; no production caller passes keys yet). Keys are issued to every executing
-  analyst, the units with jailed tool processes today, and to a unit holding the `catalog` tool set (the
-  coordinating seat), a `reader` by its seat's `reach.stores` (S9 ruling 5): the runtime runs its catalog queries (`query`, below) on its login to the
-  default store and hands its keys to no process. They travel in a mode-0600 file in the
+  analyst, the units with jailed tool processes today, and to a unit naming a store without execution (the
+  coordinating seat), a `reader` by its seat's `reach.stores` (S9 ruling 5): the runtime reads the store's
+  records on its login (its briefs' records) and hands its keys to no process. They travel in a mode-0600 file in the
   jail's private `/tmp` (`runner.write_store_env`), read and removed at the process's start, never on a
   command line (`/proc/*/cmdline` is world-readable) or through the launcher's clean start. Beside them
   each keyed process receives `AR_TOOLKIT_COMMIT` and `AR_ENV_FINGERPRINT`, the commit and environment
@@ -469,43 +469,13 @@ recipe (its object rows name deleted versions).
   review, honest-agent threat model).
 - **`fail(..., nondeterministic := true)` is terminal for its recipe.** Only the owner reverses it.
 
-## Catalog query (item S9)
-`query.py`: a unit's read-only query of a store's catalog, run by the runtime as the unit's own
-reader-class login (`keys.issue(..., "reader")`; the `catalog_query` tool of a unit holding the `catalog` set,
-`agents.react.execute_catalog_query`). Domain-neutral: kind, subject, bucket and key are the
-toolkit's strings.
-```
-check(arguments) ─► {view, store?, bucket?, kind?, subject?, state?, recipe_hash?, limit}   (QueryError: what to write)
-run(login.dsn(), asked, store=name)   one session: default_transaction_read_only, statement_timeout 10 s
-  products  catalog.product: tool, algorithm version, settings, input count, state, flags
-            (product_flag), current mark, object count; newest claim first (claim event id)
-  current   catalog.current per (bucket, kind, subject)
-  objects   one product (recipe hash or a prefix of >= 8 hex, unique), in full with its recipe inputs,
-            flags and current mark → its object rows
-→ {store, view, matched, shown, rows[, product]}   times as ISO 8601 strings
-```
-- `VIEWS = ("products", "current", "objects")`; `STATES` (the product states, `retired` included: a retired
-  product is listed with its state and reason; no pointer names one); `ARGUMENTS`;
-  `DEFAULT_LIMIT = 50`, `MAX_LIMIT = 200`.
-- `check(arguments) -> dict` — the normalised query; raises `QueryError` for an unknown argument, a
-  view or state outside its list, an empty string, a recipe hash that is not 8–64 hex digits (any
-  case, lowered), a limit outside 1–200 (null is the default), `objects` without a recipe hash or with
-  another filter, `current` with a state or hash filter. Bucket, kind and subject match exactly as written.
-  A product has its bucket once its objects are recorded, so a bucket filter leaves out claimed products
-  and failed ones without objects.
-- `async query(conn, asked, *, store) -> dict`, `async run(dsn, asked, *, store) -> dict` — the answer;
-  `objects` raises `QueryError` when no product, or more than one, starts with the hash given; `run` raises
-  `records.StoreUnreachable` for a statement whose connection psycopg marks `broken` (as `retired` and a
-  call's opening read do), a run incident.
-- An object row (`store, bucket, key, version_id`, plus `sha256`, `size`) is the record a `record`
-  argument and a brief's `validation_data` (`schemas.ValidationDataset`) name.
-- The answer is the receipt of a harness read (producer `catalog_query`): navigation, never evidence.
-- Residuals: a product's flags are its own live ones (`catalog.live_flag`); its ancestors' flags reach a
-  result through the receipts of the calls that read it. A catalog reader's issue makes an S3 user
-  and access key it never uses (`keys.issue` makes both; the runtime uses the Postgres login only);
-  revoked with the run's keys. Only the default store (`DEFAULT_STORE`) is issued; a configuration
-  without a store named `db` is refused by `store_config` (ruling 6: never a silent absence). The answer is bounded by rows (at
-  most 200), not by characters; a product's settings are shown whole.
+## Catalog query (item S9): dropped (row D1, user ruling 2026-12-04)
+`query.py` and the `catalog_query` tool are gone: the catalog is read by the toolkit's catalog tool
+(`data_catalog`, `returns: "navigation"`, SR1), run in a unit's REPL on its own keys, whose answer is
+the store's records. A receipt an earlier run minted under `catalog_query` still reads as navigation
+("a catalog listing", `provenance.store.NOT_EVIDENCE_NAMES`). A non-executing unit naming a store
+(the default topology's coordinating seat, `reader`) holds a login only for its view of the store's
+records (`units.wiring.store_records`: a brief's `validation_data` checked to exist).
 
 ## Records (receipts from the store's records, item S5)
 `records.py`: what one unit's toolkit call read and wrote in a store, from the store's own records,
@@ -899,8 +869,8 @@ produce --unit U --env E [--toolkit NAME] [--readonly DIR ...] [--timeout S] -- 
   output printed (a timeout's partial output too, exit 124) · keys.revoke on every way out
 ```
 - **An ingested product** is verified by the reconciler like any other and never made `current` by it (its
-  tool, `ingest.TOOL`, is no manifest key); a tool reads it by its record (`data_catalog`, `catalog_query`
-  list it); the human may point `current` at it (`move-current`). Its provenance fields (toolkit commit,
+  tool, `ingest.TOOL`, is no manifest key); a tool reads it by its record (`data_catalog` lists
+  it); the human may point `current` at it (`move-current`). Its provenance fields (toolkit commit,
   environment) read `ingest.PROVENANCE`. The settings name every file with its SHA-256, so other bytes
   under the same names make another product; the same files again are answered `reused`. A product's own
   `settings` (text only: a YAML `1.0` or `yes` is refused, never coerced) are facts the human records about the files (S11: the versions a kept
@@ -955,8 +925,8 @@ python -m auto_research.store retire --store S --recipe HASH --reason TEXT   (as
   recipe, a product being made (a live claim; an abandoned, expired claim is retired, main's ruling Q4). No agent role may retire (the functions check the human's own
   login) and agents keep their `DeleteObject` deny.
 - After it: `claim` answers `retired`, so the toolkit's helper refuses the recipe ("a human decides"); the
-  toolkit's `data_catalog` lists only committed and verified products, so it drops out; `catalog_query`
-  lists it as `retired`; every pinned read is refused with the date and reason (`records`); the reconciler
+  toolkit's `data_catalog` lists only committed and verified products, so it drops out; the catalog
+  records it as `retired` with its reason; every pinned read is refused with the date and reason (`records`); the reconciler
   flags nothing about it; receipts that cite it are untouched (append-only; the lineage walk reads receipts).
 - Interfaces (`__main__`): `_retire(store, recipe, reason, password_file)`, `_retire_in_catalog(conn, store,
   product, reason)`, `_delete_retired(store, recipe, objects, rows) -> (deleted, absent, left)`,
@@ -1206,3 +1176,4 @@ current behaviour; this list keeps each one-line.
   claim); no gap found, no policy or grant changed. Residuals recorded: unconditional overwrite adds a version
   (user ruling Q16: no server deny, it would block multipart on versitygw v1.11.0), copy of a pinned version
   refused by versitygw, abort of another's multipart upload, temporary tables and large objects.
+- 2026-12-04 — Row D1 (module unit_repl, user ruling 2026-12-04 3): `query.py` deleted with the `catalog_query` tool (the catalog is read by the toolkit's catalog tool); its tests deleted (`tests/test_store_query.py`, the liveness and recency cases), the retire test reads the product row; `tests/live_store.product_record` reads the catalog through `store.catalog`'s readers.

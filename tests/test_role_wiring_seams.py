@@ -227,25 +227,22 @@ def test_the_seat_probe_uses_the_factories_it_should():
 def test_the_lead_and_reviewer_loops_differ_the_way_production_says():
     """The two read-only loops are not interchangeable, and the difference is the point.
 
-    The lead investigates toolkit source and the stores' catalogs; the reviewer is the paper
-    surface. A probe that gave the lead the reviewer's loop would measure a role the pipeline does
-    not have, and nothing would fail. Both are offered the same login; only the lead declares it.
+    The lead investigates toolkit source; the reviewer is the paper surface. A probe that gave the
+    lead the reviewer's loop would measure a role the pipeline does not have, and nothing would
+    fail. Neither lists folders or queries a store's catalog in-process (row D1: the shell lists, the
+    toolkit's catalog tool finds stored data).
     """
-    from auto_research.store.keys import Credentials
     from auto_research.units.definitions import definition_of
     from auto_research.units.wiring import readonly_tools_for
 
-    login = {"db": Credentials(store="db", unit="analyst_lead", run="r", role_class="reader",
-                               principal="ar_r_analyst_lead_0", access_key_id="k", secret_access_key="s",
-                               pg_password="p")}
-    lead = readonly_tools_for(coordinator_definition(), roots=[REPO], catalog=login)
-    reviewer = readonly_tools_for(definition_of("reviewer"), roots=[REPO], catalog=login)
+    lead = readonly_tools_for(coordinator_definition(), roots=[REPO])
+    reviewer = readonly_tools_for(definition_of("reviewer"), roots=[REPO])
     lead_tools = {definition["name"] for definition in lead.tool_definitions()}
     reviewer_tools = {definition["name"] for definition in reviewer.tool_definitions()}
 
     assert lead_tools != reviewer_tools
-    assert any("catalog" in name for name in lead_tools), "the lead lost the data catalog"
-    assert not any("catalog" in name for name in reviewer_tools)
+    assert "text_search" in reviewer_tools and "text_search" not in lead_tools, "the reviewer lost the papers"
+    assert not {"list_dir", "catalog_query"} & (lead_tools | reviewer_tools)
     # Headless, neither gets a human channel: a role must not be handed a tool nobody can answer.
     assert not any("human" in name or "debate" in name for name in lead_tools | reviewer_tools)
 

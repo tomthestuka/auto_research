@@ -429,7 +429,7 @@ def test_a_childs_failure_reaches_its_parent_and_the_run_goes_on(how, tmp_path, 
         write,
         ("turn_end", {"summary": "filed"}),
     ])
-    look = ("list_dir", {"path": str(product.parent)})
+    look = ("read_file", {"path": str(product)})
     child_net.load([_bad_request()] if how == "crash" else [look] * 3)
 
     result = asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path), timeout=300))

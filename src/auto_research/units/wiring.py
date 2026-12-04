@@ -34,7 +34,7 @@ RECONCILER_UNIT = "reconciler"
 
 #: The tool sets a unit without an execution backend reads through a ``ReadOnlyToolProvider``
 #: (:func:`readonly_tools_for`); the librarian's ``literature`` is its own provider's.
-READ_ONLY_SETS: frozenset[str] = frozenset({"read_file", "list_dir", "web", "papers", "catalog"})
+READ_ONLY_SETS: frozenset[str] = frozenset({"read_file", "web", "papers"})
 
 
 def environment_binds(reach: Any, environment: Any, catalogue: Any) -> list[Path]:
@@ -611,8 +611,8 @@ async def issue_unit_keys(
     (``reach.stores``), issued into ``keys`` (the run's ``store.keys.RunKeys``): ``units`` maps each
     instance name to its ``UnitDefinition``, ``stores`` are the run's bound stores
     (``store.config`` entries; the run path's ``graph.runtime.bound_stores()``); returns
-    ``{instance: Credentials}`` (:func:`wire_unit` hands them to the unit's REPLs and its catalog
-    query), without the units whose definition names no store. Recorded per unit
+    ``{instance: Credentials}`` (:func:`wire_unit` hands them to the unit's REPLs and its view of the
+    store's records, :func:`store_records`), without the units whose definition names no store. Recorded per unit
     (``store.credentials.issue``: role, principal, key id; never a secret). Empty when the run binds
     no store; raises when it binds stores without the one a definition names (never a silent
     absence: the unit would run without its store)."""
@@ -704,7 +704,6 @@ def readonly_tools_for(
     roots: Sequence[Path],
     retrieval: Any = None,
     web_source: Any = None,
-    catalog: Mapping[str, Any] | None = None,
     opener: Any = None,
 ) -> Any:
     """The read-only inspection tools (``agents.react.ReadOnlyToolProvider``) of a unit of
@@ -712,11 +711,10 @@ def readonly_tools_for(
     :func:`unit_opener`), ``roots`` naming its reach's folders in the tools' descriptions.
 
     What it declares follows the definition's tool sets: the paper knowledge base (``text_search``)
-    with ``papers``, the stores' catalogs (``catalog``: store name → the unit's own login,
-    :func:`issue_unit_keys`) with ``catalog``; ``open_paper`` never (a unit reads papers through its
-    receipted ``read_paper``). Refused for a definition with an execution backend (its reads are the
-    backend's) or without a read-only set (:data:`READ_ONLY_SETS`): no unit is handed a default
-    loop."""
+    with ``papers``; ``open_paper`` never (a unit reads papers through its receipted ``read_paper``);
+    ``list_dir`` never (a unit lists folders in its shell, row D1). Refused for a definition with an
+    execution backend (its reads are the backend's) or without a read-only set
+    (:data:`READ_ONLY_SETS`): no unit is handed a default loop."""
     from auto_research.agents.react import ReadOnlyToolProvider
 
     sets = set(definition.tool_sets)
@@ -727,9 +725,9 @@ def readonly_tools_for(
         roots=list(roots),
         retrieval=retrieval,
         web_source=web_source,
-        catalog=catalog if "catalog" in sets else None,
         include_text_search="papers" in sets,
         include_open_paper=False,
+        list_dir=False,
         opener=opener,
     )
 
@@ -934,8 +932,8 @@ async def wire_unit(unit: Any, instance: str, run: RunContext) -> None:
     4. with ``execution``: its shell, registry and REPL (:func:`_wire_execution`), none started:
        every process of a unit starts at its first turn (``Unit._react``; user ruling Q7);
     5. its opener over its reach (:func:`unit_opener`; its ``/tmp`` when it executes);
-    6. without ``execution``, with a read-only set: its read-only tools (:func:`readonly_tools_for`,
-       its catalog logins with ``catalog``), minting into the run's store under its source;
+    6. without ``execution``, with a read-only set: its read-only tools (:func:`readonly_tools_for`),
+       minting into the run's store under its source;
     7. its driver, opener and ``/tmp`` closed with ``run.processes`` (:meth:`UnitProcesses.adopt`;
        one unit's alone, its REPL included, by :meth:`UnitProcesses.close`);
     8. on the quick channel (:func:`join_channel`) when the run has one;
@@ -986,7 +984,6 @@ async def wire_unit(unit: Any, instance: str, run: RunContext) -> None:
                 roots=_reach_read(unit, run_id=run.run_id, instance=instance),
                 retrieval=run.retrieval if run.retrieval is not None else SqliteRetrievalBackend(),
                 web_source=run.web_source if run.web_source is not None else WebSource(),
-                catalog={held.store: held} if held is not None else {},
                 opener=opener,
             )
         # What it reads is receipted under its source, so it can ground its report.

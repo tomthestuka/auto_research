@@ -22,7 +22,7 @@ seats:
     edits:
       summary: "Coordinates the analysts: cuts the work into tasks, weighs their reports, and briefs new tools."
       model: analyst/claude_opus_5
-      tool_sets: [read_file, list_dir, web, catalog]
+      tool_sets: [read_file, web]
       execution: false
       toolkits: []
       grant: {spawn: [analyst], author_tools: [research_toolkit]}

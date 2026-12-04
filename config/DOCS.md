@@ -568,3 +568,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   the servers not serving; a set no longer restarts at its deadline.
 - 2026-12-03 — Store liveness review F1 (main's ruling): `store_s3_attempts` states HTTP's line, a 5xx after the
   attempts is the store failing, a 4xx its answer.
+- 2026-12-04 — Row D1 (module unit_repl, user ruling 2026-12-04 3): `topology.yaml` (and `.example`) coordinating seat tool sets `[read_file, web]`; `units/reviewer.yaml` tool sets `[read_file, web, papers]`.

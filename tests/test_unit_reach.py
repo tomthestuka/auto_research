@@ -131,9 +131,6 @@ REFUSALS = [
     ("analyst", _r(read=[], write=[], stores={"db": "reader", "other": "reader"}), "at most 1 item"),
     ("analyst", _r(read=["runs"], write=["own"], stores={}, spawn=True), "Extra inputs are not permitted"),
     ("librarian_io", {"read": [], "write": [], "network": True, "environments": []}, "reach.stores: Field required"),
-    # Keys a unit holds reach only its REPLs (execution) or its catalog query: a store named for neither is refused.
-    ("reviewer", _r(read=["run"], write=[], stores={"db": "reader"}), "reach.stores: a store's keys are used only"),
-    ("librarian_io", _r(read=[], write=[], stores={"db": "producer"}), "reach.stores: a store's keys are used only"),
     ("librarian_io", None, "reach: Field required"),
     # Step 5: the network and the environments are required fields of the reach.
     ("librarian_io", {"read": [], "write": [], "stores": {}, "environments": []}, "reach.network: Field required"),

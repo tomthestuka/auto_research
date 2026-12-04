@@ -297,27 +297,6 @@ def test_every_unit_reads_the_data_store_conventions() -> None:
             assert taught in content, f"{role}: the store conventions no longer teach {taught!r}"
 
 
-def test_the_prompts_name_catalog_query_only_where_production_declares_it(tmp_path) -> None:
-    """The lead's catalog read is the runtime tool ``catalog_query`` (step 0b S9): its prompt names
-    the tool production declares to it (``units.wiring.readonly_tools_for``), and the reviewer's
-    prompt, whose loop has no catalog, names none."""
-    from auto_research.agents.react import CATALOG_QUERY_TOOL
-    from auto_research.units.definitions import definition_of
-    from auto_research.units.wiring import readonly_tools_for
-
-    from tests.seats import coordinator_definition
-
-    def declared(role: str) -> set[str]:
-        definition = coordinator_definition() if role == "coordinator" else definition_of(role)
-        provider = readonly_tools_for(definition, roots=[tmp_path], catalog={"db": object()})
-        return {tool["name"] for tool in provider.tool_definitions()}
-
-    assert CATALOG_QUERY_TOOL in declared("coordinator")
-    assert f"`{CATALOG_QUERY_TOOL}`" in _as_loaded("coordinator")
-    assert CATALOG_QUERY_TOOL not in declared("reviewer")
-    assert CATALOG_QUERY_TOOL not in _as_loaded("reviewer")
-
-
 #: The obs-db store that step 0b retired (S3, S5, S8, S9): its catalog file and writer, the
 #: auto-filled location arguments and the synthetic folder names, plus the toolkit's catalog tool's
 #: name (a toolkit name, which a prompt leaves to the toolkit's README).

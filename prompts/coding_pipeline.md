@@ -75,8 +75,9 @@ plottable result the reviewer must see, include that companion plotter as the ch
 so the data tool writes no figures. Brief no chain at all when the "missing
 capability" was an existing tool the worker mis-called, and say which tool covers it and how to
 call it — write your report instead and say so. Briefing `author_chain` means at least one link — it asks for the chain because
-that is what the runtime acts on. Before requesting a data-acquisition tool, read the store's
-catalog with `catalog_query` for what it already holds, and acquire only the data it lacks.
+that is what the runtime acts on. Before requesting a data-acquisition tool, list what the store
+already holds with the toolkit's catalog tool (an analyst runs it for you when you hold no toolkit
+tools), and acquire only the data it lacks.
 
 ## Writing the brief
 
@@ -94,8 +95,8 @@ setting, output or record — and its type and default where they apply), `retur
 tool returns, with its type and meaning) and, for a link that builds on others, `depends_on` (an
 earlier link of this chain by brief id, `{"link": "spec1"}`, or a committed tool, `{"tool":
 "<name>"}`). Write `[]` in `arguments` or `returns` for a tool that takes no arguments or returns no
-keys. `validation_data` holds the store records from `catalog_query`, and `proposed_checks` one
-check per line. The coder and the co-lead see each link this one builds on with its state
+keys. `validation_data` holds store records the toolkit's catalog tool listed, copied exactly, and
+`proposed_checks` one check per line. The coder and the co-lead see each link this one builds on with its state
 (`spec1: committed` or `spec1: not committed`).
 
 Make `expected_behavior` **plan-mode-grade — detailed down to the algorithm.** The coder is a
@@ -155,7 +156,7 @@ providers define, made with their recommended settings only — is stored in the
 tool whose manifest declares that store under `writes`, once per recipe, and the tool returns its
 record; the catalog then lists it for every later analysis. **Scratch** (parameter files, caches,
 temporary files) is the program's own. Validation data is an input, kept out of the tool's code:
-point the brief's checks at real records from `catalog_query` (its `validation_data`), and when a
+point the brief's checks at real records the toolkit's catalog tool listed (its `validation_data`), and when a
 check needs synthetic input, say in the brief what that input must contain. The coding session's
 tests build it: a store tool's tests store it in the CI pipeline's throwaway store as a synthetic
 product, so every result computed on it is flagged synthetic, and another tool's tests write it

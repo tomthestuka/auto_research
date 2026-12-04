@@ -12,8 +12,8 @@ argument) are frozen deterministically (``tests/test_refs.py``,
 * ``test_every_configured_vendor_accepts_the_kind_schemas`` — each configured worker member is sent
   the real toolkit's tool definitions, as the registry rewrites them (``provider_schema``: data and
   parameter arguments untyped, record arguments as the store's record shape, ``kind``/``default``
-  removed), and each lead member its own tool set as ``readonly_tools_for`` builds it, which carries
-  ``catalog_query`` (the lead reads the store's catalog, step 0b); each must answer without a refusal.
+  removed), and each lead member its own tool set as ``readonly_tools_for`` builds it; each must
+  answer without a refusal.
 * ``test_a_worker_passes_data_by_reference_and_types_a_parameter_with_its_reason`` — a worker,
   wired by ``units.wiring.wire_unit`` over a throwaway toolkit with declared kinds,
   makes bins and fits a limit at a confidence level of its choosing, and files its report. The
@@ -39,8 +39,7 @@ import pytest
 pytestmark = pytest.mark.live
 
 LOG = Path(__file__).resolve().parents[1] / "logs" / "dev" / "input-validator"
-#: The roles a toolkit's tool definitions reach: the workers (every tool). The lead reads the store's
-#: catalog through `catalog_query` instead (step 0b). (Gemini, seated only in the reviewer and
+#: The roles a toolkit's tool definitions reach: the workers (every tool). (Gemini, seated only in the reviewer and
 #: librarian groups, refuses `load_data`'s `epoch` object with `additionalProperties`, which predates
 #: argument kinds: Google is not an active seat, §13.)
 ROLES = ("analyst",)  # every analyst (step 6a): workers and the coordinator
@@ -55,11 +54,8 @@ def _record(cell: str, payload: dict) -> Path:
 
 
 def test_every_configured_vendor_accepts_the_kind_schemas():
-    from auto_research.agents.react import CATALOG_QUERY_TOOL
     from auto_research.env import toolkit_root
-    from auto_research.units.definitions import definition_of
     from auto_research.units.wiring import readonly_tools_for
-    from auto_research.store.config import DEFAULT_STORE
     from auto_research.models import ModelMessage
     from auto_research.models.registry import resolve
     from auto_research.sandbox.registry import ToolkitRegistry
@@ -71,12 +67,9 @@ def test_every_configured_vendor_accepts_the_kind_schemas():
     for role in ROLES:
         for handle in resolve(role).handles:
             seen.setdefault((handle.config.provider, handle.config.model), handle)
-    # The lead's tool set as production builds it (`readonly_tools_for`), over the default store's
-    # catalog: the login is read only when a query runs, and these probes run none.
+    # The lead's tool set as production builds it (`readonly_tools_for`).
     lead = {(h.config.provider, h.config.model): h for h in resolve("analyst").handles}
-    catalog = readonly_tools_for(coordinator_definition(), roots=[toolkit_root()],
-                                 catalog={DEFAULT_STORE: None}).tool_definitions()
-    assert CATALOG_QUERY_TOOL in {d["name"] for d in catalog}, "the lead was given no catalog_query"
+    catalog = readonly_tools_for(coordinator_definition(), roots=[toolkit_root()]).tool_definitions()
     results: dict[str, str] = {}
 
     async def probe(key, handle, tools):

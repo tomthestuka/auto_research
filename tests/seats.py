@@ -448,7 +448,7 @@ def holder_source(roots: Any = (), *, authoring: bool = True, author_budget: int
 
     lead = lead if lead is not None else no_call_lead()
     if getattr(lead, "tools", None) is None:
-        lead.tools = ReadOnlyToolProvider(roots=list(roots), include_text_search=False)
+        lead.tools = ReadOnlyToolProvider(roots=list(roots), include_text_search=False, list_dir=False)
     provider = lead.read_only_source(report_workspace=report_workspace)
     chain = lead.pipeline.open_turn(provider, report_workspace, [])
     chain.authoring_enabled = authoring

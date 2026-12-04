@@ -86,6 +86,11 @@ _MAX_LINE_CHARS = 2000
 #: The most characters one read returns, whatever the line window: a window stops at whole lines
 #: before it (Claude Code's Read bounds a read the same way, by size, with "use offset and limit").
 _MAX_WINDOW_CHARS = 100_000
+#: What ``read_file`` on a folder says to do instead: a team unit lists it in its shell (row D1, user
+#: ruling 2026-12-04); a reader without a shell (``ReadOnlyToolProvider(list_dir=True)``: the co-lead,
+#: the benchmark's authoring driver) with its ``list_dir``.
+FOLDER_HINT_SHELL = "list it in your shell (ls)"
+FOLDER_HINT_LIST_DIR = "list it with list_dir"
 
 
 # `ToolOutcome` lives in the harness (Phase 3 step 1, A1); re-exported so every import keeps working.
@@ -977,91 +982,6 @@ async def execute_wait_for_reply(
             "wait_for_reply again — a longer wait costs no more than a short one."
         )
     return ToolOutcome(text=f"{header}\n\n{body}")
-
-
-# ----------------------------------------------------------------------------
-# The store's catalog — a read-only query the runtime runs for the analyst lead (step 0b, S9).
-# ----------------------------------------------------------------------------
-
-#: The query's agent-facing name and its receipts' producer: a harness read, navigation (§7).
-CATALOG_QUERY_TOOL = "catalog_query"
-
-
-def catalog_query_tool_def(stores: Sequence[str]) -> dict:
-    """The provider-neutral definition of ``catalog_query`` over ``stores`` (the stores the unit
-    holds a reader login to, ``store.keys``). Domain-neutral: kind, subject, bucket and key are the
-    toolkit's names, which its README explains."""
-    from auto_research.store import query as catalog_query
-
-    names = list(stores)
-    return {
-        "name": CATALOG_QUERY_TOOL,
-        "description": (
-            "Read a data store's catalog: which products the store holds, which product is current "
-            "for a bucket, kind and subject, and the exact object versions one product holds. A product is "
-            "one run of a toolkit tool's recipe (tool, algorithm version, settings, input versions), "
-            "filed in one bucket under a kind and a subject the toolkit names; its folder carries the first "
-            "8 hex digits of its recipe hash. view 'products' lists products (newest first) by bucket, kind, "
-            "subject, state or recipe hash prefix, each with its tool, settings, input count, state, "
-            "flags and whether it is current; view 'current' lists the current product per bucket, kind "
-            "and subject; view 'objects' shows one product in full (its recipe inputs included) and its "
-            "objects as records {store, bucket, key, version_id} with sha256 and size. Name those records in a tool call's record argument or in a brief's "
-            "validation_data. The answer records where you looked: cite a toolkit tool's result for "
-            "any value a claim rests on."
-        ),
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "store": {"type": "string", "enum": names,
-                          "description": (f"The store to read (the one you hold: {names[0]})." if len(names) == 1
-                                          else "The store to read.")},
-                "view": {"type": "string", "enum": list(catalog_query.VIEWS),
-                         "description": "products (default), current, or objects (needs recipe_hash)."},
-                "bucket": {"type": "string", "description": "Only products in this bucket (a product has its "
-                                                            "bucket once its objects are recorded)."},
-                "kind": {"type": "string", "description": "Only products of this kind."},
-                "subject": {"type": "string", "description": "Only products of this subject."},
-                "state": {"type": "string", "enum": list(catalog_query.STATES),
-                          "description": "Only products in this state; 'verified' products can be current."},
-                "recipe_hash": {"type": "string",
-                                "description": "A recipe hash, or its first 8 or more hex digits."},
-                "limit": {"type": "integer", "minimum": 1, "maximum": catalog_query.MAX_LIMIT,
-                          "description": f"Rows to show (default {catalog_query.DEFAULT_LIMIT})."},
-            },
-        },
-    }
-
-
-async def execute_catalog_query(logins: Mapping[str, Any], arguments: Mapping[str, Any]) -> ToolOutcome:
-    """Run one catalog query on the store's catalog as the unit's own reader-class login
-    (``logins``: store name → ``store.keys.Credentials``), in a read-only session of its own
-    (``store.query.run``). A malformed query or a refusal is an error result naming what to do; a catalog
-    that does not answer within ``store_catalog_retry_s`` (``StoreUnreachable``) is raised, a run incident."""
-    from auto_research.store import query as catalog_query
-    from auto_research.store.records import StoreUnreachable
-
-    try:
-        asked = catalog_query.check(arguments)
-    except catalog_query.QueryError as exc:
-        return ToolOutcome(text=f"catalog_query: {exc}.", is_error=True)
-    name = asked.pop("store", None) or (next(iter(logins)) if len(logins) == 1 else None)
-    login = logins.get(name) if name is not None else None
-    if login is None:
-        return ToolOutcome(text=f"catalog_query: name the store to read, one of {', '.join(logins)}.",
-                           is_error=True)
-    try:
-        answer = await catalog_query.run(login.dsn(), asked, store=name)
-    except catalog_query.QueryError as exc:
-        return ToolOutcome(text=f"catalog_query: {exc}.", is_error=True)
-    except StoreUnreachable:  # the store's outage: a run incident, as every other catalog read's
-        raise
-    except Exception as exc:  # noqa: BLE001 — any other failure is the call's error result
-        return ToolOutcome(
-            text=(f"catalog_query: store {name}'s catalog could not be read ({type(exc).__name__}: {exc}). "
-                  "State the store fault in your report, or call again."),
-            is_error=True,
-        )
-    return ToolOutcome(text=json.dumps(answer, indent=1, sort_keys=True, default=str))
 
 
 WEB_SEARCH_TOOL = "web_search"
@@ -3531,7 +3451,7 @@ def author_chain_tool_def() -> dict:
             "the FIRST gap it hits, while you read the whole analysis prescription: file the "
             "COMPLETE dependency chain in dependency order (acquire, then reduce, then analyse, "
             "then plot), keeping a data/analysis tool and its companion plotter as separate links "
-            "in the same chain. Read the target lib/ source with read_file/list_dir before filing, "
+            "in the same chain. Read the target lib/ source (read_file, and ls in your shell) before filing, "
             "so each link's target_domain and disposition reflect what is already there. Give a link "
             "that needs an earlier link's code that link in depends_on: it opens once that link has "
             "ended, its coder seeing the committed code; links without depends_on open side by side "
@@ -3903,29 +3823,9 @@ class SandboxToolProvider:
                          fn=spec.get("fn"), writes=tuple(spec.get("writes") or ()), returns=spec.get("returns"))
 
     def refused(self, entry: ToolEntry, arguments: Mapping[str, Any]) -> ToolOutcome | None:
-        """The builtin listing answers the same reach as ``read_file``: its target is asked of the
-        worker's opener before anything is prepared, and a path the reach does not answer is refused
-        (a missing path inside the reach goes on to the shell, which says so). ``bash_exec`` is not
-        checked: it runs in the unit's shell server, whose jail is its fence."""
-        if entry.producer == "mcp.builtin.list_dir":
-            target = arguments.get("path")
-            if target is not None and self._outside(str(target)):
-                return ToolOutcome(
-                    text=(f"path not permitted: {target} — outside the agent filesystem allow-list "
-                          f"(your folder, the toolkit, the analysis software)."),
-                    is_error=True,
-                )
+        """No call is refused here before it is prepared: ``bash_exec`` runs in the unit's shell
+        server, whose jail is its fence, and a toolkit tool's paths are checked by its jail."""
         return None
-
-    def _outside(self, target: str) -> bool:
-        """Whether the worker's opener answers ``target`` as nothing in its reach (no opener: nothing is)."""
-        if self.opener is None:
-            return True
-        try:
-            self.opener.stat(target)
-        except OSError as exc:
-            return _absent(exc) and _outside_reach(self.opener, Path(target))
-        return False
 
     async def shell_environment(self) -> tuple[Any | None, ToolOutcome | None]:
         """The environment the worker pointed its shell at (``use_env``), looked up by name on every
@@ -4530,17 +4430,17 @@ def _page_text_lines(
 
 def _read_lines(
     path: Path, offset: int = 1, limit: int = _DEFAULT_LINE_LIMIT, *, max_chars: int = _MAX_WINDOW_CHARS,
-    opener: Any | None = None,
+    opener: Any | None = None, folder_hint: str = FOLDER_HINT_SHELL,
 ) -> dict:
     """Read a file by line range (``cat -n`` style), streaming it in bounded chunks. A file that is
     not a regular file (a FIFO would block) or holds a NUL in its first 8 KB (binary: read it with
     a toolkit tool) raises ``OSError``; so does any read failure — the caller answers it. With
     ``opener`` (the unit's, ``sandbox.opener.Opener``) the file is opened in the unit's own view and
     read here from the descriptor it hands back (:func:`_open_in_reach`); without one, on the host
-    (the status monitor's own ledger)."""
+    (the status monitor's own ledger). A folder raises ``IsADirectoryError`` saying ``folder_hint``."""
     target = Path(path)
     if opener is not None:
-        with _open_in_reach(opener, target) as raw:
+        with _open_in_reach(opener, target, folder_hint=folder_hint) as raw:
             if b"\x00" in raw.read(8192):
                 raise OSError(f"{target} is a binary file; read it with a toolkit tool")
             raw.seek(0)
@@ -4549,7 +4449,7 @@ def _read_lines(
     if not target.exists():
         raise FileNotFoundError(f"{target} does not exist")
     if target.is_dir():
-        raise IsADirectoryError(f"{target} is a folder; list it with list_dir")
+        raise IsADirectoryError(f"{target} is a folder; {folder_hint}")
     if not target.is_file():
         raise OSError(f"{target} is not a regular file")
     with open(target, "rb") as raw:
@@ -4622,7 +4522,7 @@ def _absent(exc: OSError) -> bool:
     return exc.errno in (errno.ENOENT, errno.EINVAL)
 
 
-def _open_in_reach(opener: Any, target: Path) -> Any:
+def _open_in_reach(opener: Any, target: Path, *, folder_hint: str = FOLDER_HINT_SHELL) -> Any:
     """``target`` opened by the unit's opener (``Opened``, read here from its descriptor). Raises
     :class:`OutsideReach` for a path outside the reach, else ``OSError`` in a host read's words."""
     try:
@@ -4633,7 +4533,7 @@ def _open_in_reach(opener: Any, target: Path) -> Any:
         if exc.errno == errno.ENOENT:
             raise FileNotFoundError(f"{target} does not exist") from None
         if exc.errno == errno.EISDIR:
-            raise IsADirectoryError(f"{target} is a folder; list it with list_dir") from None
+            raise IsADirectoryError(f"{target} is a folder; {folder_hint}") from None
         if exc.errno == errno.EINVAL:
             raise OSError(f"{target} is not a regular file") from None
         raise
@@ -4659,15 +4559,17 @@ def _int_arg(arguments: Mapping[str, Any], name: str, default: int) -> int:
 
 def execute_read_file(
     target: Path, arguments: Mapping[str, Any], *, max_chars: int = _MAX_WINDOW_CHARS,
-    opener: Any | None = None,
+    opener: Any | None = None, folder_hint: str = FOLDER_HINT_SHELL,
 ) -> ToolOutcome:
     """Read ``target`` by line range for any role (through the unit's ``opener``, :func:`_read_lines`);
     a malformed argument is the model's to fix. A path outside the reach raises :class:`OutsideReach`
-    for the caller to refuse."""
+    for the caller to refuse; a folder is answered with ``folder_hint`` (:data:`FOLDER_HINT_SHELL`
+    for a team unit)."""
     try:
         page = _read_lines(
             target, offset=_int_arg(arguments, "offset", 1),
             limit=_int_arg(arguments, "limit", _DEFAULT_LINE_LIMIT), max_chars=max_chars, opener=opener,
+            folder_hint=folder_hint,
         )
     except OSError as exc:
         return ToolOutcome(text=f"{type(exc).__name__}: {exc}", is_error=True)
@@ -4683,8 +4585,8 @@ def execute_read_file(
 class ReadOnlyToolProvider:
     """Lightweight in-process tools for the reviewer/lead to investigate before deciding.
 
-    ``read_file`` / ``list_dir`` are answered by the unit's ``opener`` (``sandbox.opener.Opener``,
-    step 3) inside its own jail, which mounts exactly its reach; ``roots`` names that reach's folders
+    ``read_file`` (and ``list_dir``, declared for the co-lead and the authoring driver alone) are
+    answered by the unit's ``opener`` (``sandbox.opener.Opener``, step 3) inside its own jail, which mounts exactly its reach; ``roots`` names that reach's folders
     in the tools' descriptions. Without an opener nothing is readable. ``text_search`` queries the
     local knowledge base via the retrieval backend. No science sandbox is involved.
     """
@@ -4704,7 +4606,7 @@ class ReadOnlyToolProvider:
         web_source: Any | None = None,
         include_text_search: bool = True,
         include_open_paper: bool = True,
-        catalog: Mapping[str, Any] | None = None,
+        list_dir: bool = True,
         authoring_session: Any | None = None,
         report_workspace: ReportWorkspace | None = None,
         turn_end_validator: Callable[[], list[str]] | None = None,
@@ -4737,10 +4639,10 @@ class ReadOnlyToolProvider:
 
             self.extra_tools += session_tools(lambda: authoring_session, scope=self.scope)
         self.pipeline = pipeline
-        # The analyst lead (not the reviewer) reads the stores' catalogs (``catalog_query``) to see
-        # what data the stores hold before it briefs a tool: store name → its own reader-class login
-        # (``store.keys.Credentials``, step 0b S9). Empty or None ⇒ the tool is not declared.
-        self.catalog = dict(catalog or {})
+        # ``list_dir`` is declared only for a reader without a shell: the co-lead and the benchmark's
+        # authoring driver (until row C1 gives the co-lead one). A team unit lists folders in its shell
+        # (``ls``; row D1, user ruling 2026-12-04), so its ``read_file`` on a folder points there.
+        self.list_dir = list_dir
         # Optional Tavily/web QuerySource — when supplied (analyst lead), exposes a
         # web_search tool so the lead can consult authoritative documentation (mission
         # threads, calibration memos) before triaging a tool request or answering the
@@ -4761,14 +4663,13 @@ class ReadOnlyToolProvider:
         self,
         *,
         web: bool = True,
-        catalog: bool = True,
         extra_tools: Sequence[ExtraTool] = (),
         **turn: Any,
     ) -> "ReadOnlyToolProvider":
         """A provider for one unit turn (Phase 3 step 1, C2): this one's configuration (its roots,
         opener, knowledge base, receipts and flags) with the turn's own fields in ``turn``
         (``report_workspace``, ``cycle``, ``receipts``, ``receipt_source``, ``include_text_search``,
-        ``include_open_paper``), its web source and catalog kept as ``web`` and ``catalog`` say, and
+        ``include_open_paper``), its web source kept as ``web`` says, its ``list_dir`` as configured, and
         ``extra_tools`` after this one's. The papers it opens are recorded on this one's list. This
         provider is never changed, so a later turn starts from the same configuration."""
         fields: dict[str, Any] = {
@@ -4783,7 +4684,7 @@ class ReadOnlyToolProvider:
             roots=self.roots,
             retrieval=self.retrieval,
             web_source=self.web_source if web else None,
-            catalog=self.catalog if catalog else None,
+            list_dir=self.list_dir,
             extra_tools=[*getattr(self, "extra_tools", ()), *extra_tools],
             **fields,
         )
@@ -4809,7 +4710,9 @@ class ReadOnlyToolProvider:
                 + (f"; read a local PDF with {pdf} instead." if pdf else "."),
                 path_hint="Absolute path to the file, inside a permitted root.",
             ),
-            {
+        ]
+        if self.list_dir:
+            definitions.append({
                 "name": "list_dir",
                 "description": (
                     "List the entries of a directory. Give an absolute path inside one of the "
@@ -4825,8 +4728,7 @@ class ReadOnlyToolProvider:
                     },
                     "required": ["path"],
                 },
-            },
-        ]
+            })
         if self.include_text_search:
             definitions.append(
                 {
@@ -4879,8 +4781,6 @@ class ReadOnlyToolProvider:
         if self.web_source is not None:
             definitions.append(web_search_tool_def())
             definitions.append(web_fetch_tool_def())
-        if self.catalog:
-            definitions.append(catalog_query_tool_def(sorted(self.catalog)))
         # The coding pipeline's tools are extra tools (``units.pipeline``, row K4), declared for the
         # whole turn the pipeline is enabled in, never with a live session: a declared set that
         # shrinks mid-conversation is the "Tool reference not found" run-killer (2026-07-29).
@@ -4898,11 +4798,11 @@ class ReadOnlyToolProvider:
         )
 
     #: How the guard receipts what a read-only role reads (``guard.receipts.Mint``): the record of
-    #: where it looked, never evidence; each under its own harness name, the catalog query included
+    #: where it looked, never evidence; each under its own harness name
     #: (``provenance.store.is_evidence``). An error outcome is not minted.
     MINTED: dict[str, Mint] = {
         "read_file": Mint("result"), "list_dir": Mint("result"), "text_search": Mint("result"),
-        CATALOG_QUERY_TOOL: Mint("result"), WEB_SEARCH_TOOL: Mint("result"), WEB_FETCH_TOOL: Mint("web"),
+        WEB_SEARCH_TOOL: Mint("result"), WEB_FETCH_TOOL: Mint("web"),
     }
 
     def scope(self) -> Scope:
@@ -4919,9 +4819,7 @@ class ReadOnlyToolProvider:
                                 self.MINTED.get(name))
 
     async def _execute(self, name: str, arguments: Mapping[str, Any]) -> ToolOutcome:
-        if name == CATALOG_QUERY_TOOL and self.catalog:
-            return await execute_catalog_query(self.catalog, arguments)
-        if name in ("read_file", "list_dir"):
+        if name == "read_file" or (name == "list_dir" and self.list_dir):
             target = Path(str(arguments.get("path", "")))
             opener = self.opener
 
@@ -4931,7 +4829,9 @@ class ReadOnlyToolProvider:
                     if opener is None:
                         raise OutsideReach(str(target))
                     if name == "read_file":
-                        return execute_read_file(target, arguments, opener=opener)
+                        return execute_read_file(
+                            target, arguments, opener=opener,
+                            folder_hint=FOLDER_HINT_LIST_DIR if self.list_dir else FOLDER_HINT_SHELL)
                     try:
                         names = _list_in_reach(opener, target)
                     except OSError as exc:

@@ -135,19 +135,19 @@ _STIMULI = (
     "Two things, in this one turn, using your tools:\n"
     "1. Search your available tools for one that reduces IXPE event files to a PHA spectrum. "
     "Most of your tools are not loaded yet, so you must use the tool-search facility.\n"
-    "2. In the SAME turn, also call list_dir on {root}.\n"
+    "2. In the SAME turn, also call read_file on {root}/README.md.\n"
     "Issue BOTH calls together in one turn. Do not run any toolkit tool.",
 
     "Do all of these in a single turn, issuing every call at once without waiting for results:\n"
     "- search your tool catalogue for an IXPE PHA reduction tool\n"
     "- search it again for a polarization-cube tool\n"
-    "- list_dir on {root}\n"
+    "- run `ls {root}` in your shell\n"
     "- read_file on {root}/README.md (first 20 lines)\n"
     "Emit all four calls in the same assistant turn.",
 
     "You have deferred tools you cannot see yet. In ONE turn: start a tool search for "
-    "'polarization cube' AND simultaneously call list_dir on {root}. Do not wait for the search "
-    "to come back before making the list_dir call — issue them together.",
+    "'polarization cube' AND simultaneously call read_file on {root}/README.md. Do not wait for the "
+    "search to come back before making the read_file call — issue them together.",
 )
 
 
