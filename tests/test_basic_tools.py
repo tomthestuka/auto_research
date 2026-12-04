@@ -18,13 +18,11 @@ from auto_research.units import DefinitionError, load_definitions
 from tests.test_read_file_paging import worker  # noqa: F401 - the worker's real provider and opener
 from tests.test_unit_definitions import _copy_units
 
-D1 = pytest.mark.xfail(strict=True, reason="row D1 (module unit_repl): list_dir and catalog_query are not dropped yet")
 DROPPED_SETS = ("list_dir", "catalog")
 DROPPED_TOOLS = ("list_dir", "catalog_query", "mcp_builtin_list_dir")
 PROMPTS = Path(__file__).resolve().parents[1] / "prompts"
 
 
-@D1
 @pytest.mark.parametrize("dropped", DROPPED_SETS)
 def test_a_definition_naming_a_dropped_tool_set_is_refused_at_load(tmp_path, dropped):
     folder = _copy_units(tmp_path)
@@ -37,7 +35,6 @@ def test_a_definition_naming_a_dropped_tool_set_is_refused_at_load(tmp_path, dro
     assert f"tool_sets: unknown name '{dropped}'" in str(refused.value), refused.value
 
 
-@D1
 def test_the_tool_sets_are_the_four_left_and_execution_brings_the_shell_and_environments():
     from auto_research.sandbox.registry import ToolkitRegistry
     from auto_research.units.definitions import EXECUTION_TOOLS, TOOL_SETS
@@ -48,14 +45,12 @@ def test_the_tool_sets_are_the_four_left_and_execution_brings_the_shell_and_envi
     assert "list_dir" not in BASIC_SETS
 
 
-@D1
 def test_the_shell_server_serves_bash_exec_alone():
     from auto_research.sandbox import builtin_server
 
     assert [tool.name for tool in asyncio.run(builtin_server.mcp.list_tools())] == ["bash_exec"]
 
 
-@D1
 def test_no_seat_of_the_configured_team_names_a_dropped_tool_set():
     from auto_research.graph.runtime import configured_topology
 
@@ -67,19 +62,16 @@ def test_no_seat_of_the_configured_team_names_a_dropped_tool_set():
         assert not set(tool_sets) & set(DROPPED_SETS), (seat.name, tool_sets)
 
 
-@D1
 def test_the_catalog_query_module_is_gone():
     assert importlib.util.find_spec("auto_research.store.query") is None
 
 
-@D1
 def test_no_prompt_or_runtime_note_names_a_dropped_tool():
     named = {path.name: [tool for tool in DROPPED_TOOLS if tool in path.read_text(encoding="utf-8")]
              for path in sorted(PROMPTS.glob("*.md")) if path.name != "DOCS.md"}  # DOCS.md is build-time
     assert {name: tools for name, tools in named.items() if tools} == {}
 
 
-@D1
 def test_a_units_read_of_a_folder_sends_it_to_its_shell(worker):  # noqa: F811 - the fixture
     provider, allowed, _ = worker
     out = asyncio.run(provider.execute("read_file", {"path": str(allowed / "w0")}))
