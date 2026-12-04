@@ -2234,3 +2234,5 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   built at that start, so wiring starts no process (`UnitProcesses.add_shell(instance, make, ...)`, the builder
   run in a thread by the host task). Tests: `test_lazy_start.py` (the wiring watched through `subprocess.Popen`;
   the spawned worker's shell at its first shell call; the reviewer starts none).
+- 2026-12-04 — Row TT: `SessionDriver` hands its `DrivenTurn` the unit's stop gate (`Role.stop_gate`): after
+  the run's stop no request is framed and the session is interrupted (`harness.driven`, `guard.stop`).

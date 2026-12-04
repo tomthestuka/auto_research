@@ -358,6 +358,12 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   one at a time through it.
 
 ## Interfaces / Contracts
+
+- `run_loop(..., gate=None)`: any object with an awaitable `hold()`, awaited immediately before each
+  `model.call` (nothing awaited between it and the request; row TT); `DrivenTurn(..., gate=None)`: an
+  object with `requested()` and `hold()`; a request read while `requested()` is recorded `after_stop`
+  (`AFTER_STOP_EVENT`: spends nothing, not framed, its calls dropped), the session interrupted, then
+  `hold()`. The harness imports nothing of the gate (a unit's `guard.stop.StopGate`).
 - `Tool.definition()` is the provider-neutral dict the model layer takes (`models/DOCS.md`):
   `{name, description, input_schema, **extra}`. For a tool read through `from_provider` it equals
   the provider's dict key for key, in the provider's key order: `roles._record_turn` hashes the
@@ -744,3 +750,5 @@ the body (fault routing and the cancel rule, compaction).
   `DrivenTurn._late_usage`, `REQUEST_USAGE_EVENT` (`request_usage`) and the reported-size bookkeeping.
 - 2026-12-03 — Row D (docs pass): C2 review residuals F3 (an old Anthropic tool-search turn read at its summed usage after a resume across C2) and F4 (a driven turn's trigger leaves the response itself out of its estimate) recorded.
 - 2026-12-03 — Row S (user ruling 2026-12-01, small tuning numbers are settings): the interrupt and fork bounds (`INTERRUPT_TIMEOUT_S`, `FORK_TIMEOUT_S`) are the settings `runtime_interrupt_timeout_s`, `runtime_fork_timeout_s` (`env.runtime_timeouts`); defaults unchanged.
+- 2026-12-04 — Row TT: the duck-typed stop `gate` on `run_loop` (before each model call) and `DrivenTurn`
+  (a request after the run's stop recorded `after_stop`, the session interrupted, then held).

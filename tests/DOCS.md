@@ -157,3 +157,13 @@ lock another session holds; its backend terminated while it waits). `test_store_
   drivers' pattern), so an environment state is seeded once per run; `test_bytecode_cache.py` keeps caches of its
   own. `test_lazy_start.py` follows main's rulings (a shell starts at its first shell call; wiring starts no
   process, watched through `subprocess.Popen`); `test_config_paths.py` pins libyaml.
+- 2026-12-04 — Row TT, later: P4 the local-parse cache one per xdist worker (`conftest._parse_cache`,
+  content-addressed; `test_model_inputs.py` keeps a private one); `test_stop_gate.py` (the run's stop gate,
+  a held stop step standing in for a slow child close, both legs); the oracle driver unregisters its run
+  task before `end_run` and waits for a /stop's cancel as for an incident's (`drivers.py`,
+  `test_drivers.py::test_a_stop_whose_cancel_comes_after_the_turn_never_cancels_the_runs_teardown`);
+  consolidated by main's ruling: `test_unit_runtime_claude.py` (four tests of one filed worker turn into
+  `test_a_worker_files_through_the_door_over_the_sdks_mcp_server`), `test_bytecode_cache.py` (the
+  command-bytecode test into the shell-start test), `test_unit_driver.py` (the acceptance-interrupt test
+  into `test_a_fresh_turn_closes_the_session_the_last_filed_turn_kept`), each docstring naming what it
+  absorbed; `test_store_records.py` [unclosed] sets `store_catalog_retry_s` to 3.

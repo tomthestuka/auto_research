@@ -1172,3 +1172,5 @@ Rulings in force (detail in the body where it states current behaviour):
   `_list_in_reach` and `FOLDER_HINT_LIST_DIR` deleted): a folder's read sends the reader to its shell.
   `prompts.UNIT_PROMPT_ROLES` gains `analyst_colead`. The parked benchmark's `drive_authoring` is adapted
   (its loop text names `read_file` only; it lists no folder).
+- 2026-12-04 — Row TT: `Role.stop_gate` (the unit's `guard.stop.StopGate` over its run_control, recording
+  `unit.stop.held` through `_record`), passed to its loop (`gate=`) and its door (`role_door`).
