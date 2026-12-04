@@ -1604,6 +1604,11 @@ commands on Telegram/Slack only.
   pattern (immutable names + the catalog as commit point); a policy denying unconditional puts is not added: versitygw
   v1.11.0 then refuses `CreateMultipartUpload` (no `s3:ObjectCreationOperation` key), and it has no lifecycle rule for
   incomplete multipart uploads (`logs/dev/research/s3_no_overwrite_20261204.md`).
+- **Agent store keys** (row S1, 2026-12-04, `store/DOCS.md`): every destructive or reconfiguring S3 call and every
+  Postgres DDL, row change, role switch and function outside a role's grant is refused (tested per role); open by the
+  honest-agent threat model: a producer's unconditional put or copy over a key adds a version (Q16), a producer may
+  abort another's multipart upload, Postgres TEMP, large objects and row locks are open to agent logins, and every
+  agent reads every key id in `catalog.credential` (no secrets in it).
 - **Store liveness residuals** (2026-12-03, `store/DOCS.md`): a CI store silent at a watched call's close is still
   charged to the change (`layer_b.returns.store`), only its opening read is infrastructure (row G1); a change that
   breaks its own store reads as `infrastructure.store_unanswered`, bounded by the three no-cost submissions; a run
