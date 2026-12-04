@@ -391,6 +391,8 @@ def _parse_cache(monkeypatch: pytest.MonkeyPatch, _session_parse_cache: Path) ->
     TT, P4); a test whose subject is the parse or its cache sets a private root of its own
     (``tests/test_model_inputs.py``; ``tests/test_provenance.py`` passes ``root``)."""
     monkeypatch.setattr("auto_research.models.providers._doc_parse.cache_root", lambda: _session_parse_cache)
+    # The parses that failed are kept per cache path: a failure stays this test's own (review TT 7).
+    monkeypatch.setattr("auto_research.models.providers._doc_parse._FAILED", set())
 
 
 #: Stand-in model ids the deterministic tests build members with (``fake``, ``fake-model``, ``m``, ...),

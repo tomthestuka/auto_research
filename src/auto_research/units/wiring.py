@@ -910,7 +910,6 @@ async def _wire_execution(unit: Any, instance: str, run: RunContext, held: Any |
         other_toolkits=others,
     )
     unit.sandbox, unit.registry = sandbox, registry
-    unit.shell_start = functools.partial(run.processes.start, instance)
     unit.store_records = (store_records(held, run_reconciler(run.keys, held.store))
                           if held is not None else None)
     run.sandboxes.append(sandbox)

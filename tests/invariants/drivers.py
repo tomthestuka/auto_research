@@ -888,6 +888,16 @@ def _clear_config_caches() -> None:
     roles._react_loop_cap.cache_clear()
 
 
+def _stop_served(control: Any) -> None:
+    """A stop's cancel has landed in the turn it ended: the run's stop state put back, so the oracle's run
+    serves the next turn (a cell reuses one run after a stop; a production run ends at its stop, and a
+    resume starts a fresh ``RunControl``). Without this, the run's stop gate (``guard.stop``, row TT),
+    which holds new work for the rest of a stopped run, would hold the next turn too."""
+    control.stop_requested, control.stop_reason, control.stopped_by = False, "", ""
+    control.stop_event.clear()
+    control._cancel_sent, control._stopping = False, None
+
+
 def _set_env(stack: contextlib.ExitStack | contextlib.AsyncExitStack, name: str, value: str) -> None:
     """Set an environment variable for the run (its subprocesses inherit it); restored on close."""
     previous = os.environ.get(name)
@@ -1372,6 +1382,7 @@ class Run:
             # run_research takes it (`take_stop`), so nothing counted is left for a later await.
             if self.control.stop_requested:
                 take_stop(asyncio.current_task())
+                _stop_served(self.control)
                 raise  # a stop ends the turn: the entry point did not contain the cancel
             if self.control.fatal is None:
                 raise
@@ -1491,6 +1502,7 @@ class Run:
             # The resumed turn exhausted its caps and failed the run (ruling D6), as in `turn`.
             if self.control.stop_requested:
                 take_stop(asyncio.current_task())
+                _stop_served(self.control)
                 raise
             if self.control.fatal is None:
                 raise

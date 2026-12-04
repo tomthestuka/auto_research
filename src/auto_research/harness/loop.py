@@ -581,9 +581,10 @@ async def run_loop(
     returns extra keyword arguments for each model call. ``counters`` continues a turn a run
     resumed mid-turn (step 5 R2d): its iteration, spent budget and grace window as the ledger
     recorded them (:func:`replay_counters`), so a crash grants no budget. ``gate`` (any object with
-    an awaitable ``hold()``; a unit's ``guard.stop.StopGate``) is awaited immediately before each model
-    call: it returns at once, or holds so that no request is sent (row TT: after the run's stop
-    nothing new starts). The harness reads nothing else of it.
+    an awaitable ``hold()``; a unit's ``guard.stop.StopGate``) is awaited at the top of each iteration
+    (before the caps check and the hooks, whose compaction may fork on the model) and immediately
+    before each model call: it returns at once, or holds so that no request is sent (row TT: after the
+    run's stop nothing new starts). The harness reads nothing else of it.
     """
     loop = _Loop(model=model, messages=messages, tools=tools, host=host, action=action,
                  turn_id=turn_id, cap=cap, absolute_cap=absolute_cap, grace_rounds=grace_rounds,
@@ -1074,6 +1075,8 @@ class _Loop(TurnRun):
         silent_turns = 0
         label, action = self.host.label, self.action
         while True:
+            if self.gate is not None:  # before the caps and the hooks: a compaction fork is a request too
+                await self.gate.hold()
             if await self._caps():
                 break
             for hook in self.hooks:

@@ -150,11 +150,67 @@ def test_a_task_the_stop_never_cancels_ends_cancelled_once_the_stop_steps_end():
         control.register_run_task(asyncio.ensure_future(asyncio.Event().wait()))  # the run task, elsewhere
         assert control.interrupt("test")
         waiting = asyncio.ensure_future(gate.hold())
+        again = asyncio.ensure_future(gate.hold())  # a second hold of the same unit: no second line
         await asyncio.sleep(0.05)
-        assert not waiting.done(), "the hold returned while the stop's step was held"
+        assert not waiting.done() and not again.done(), "a hold returned while the stop's step was held"
         release.set()
-        with pytest.raises(asyncio.CancelledError):
-            await waiting
+        for held in (waiting, again):
+            with pytest.raises(asyncio.CancelledError):
+                await held
         return stepped
 
     assert asyncio.run(go()) == ["closed"] and lines == [HELD_EVENT]
+
+
+def test_the_loop_holds_before_its_hooks_so_a_compaction_fork_sends_no_request_after_the_stop():
+    """Review TT 1: a hook's ``before_turn`` may fork on the unit's model (``harness.context``'s
+    compaction); the loop's gate holds at the top of each iteration, before the caps check and the hooks,
+    so once the stop is requested (here during the iteration's tool call) neither the hook nor a second
+    model call runs."""
+    from auto_research.harness.loop import Hook, run_loop
+    from auto_research.harness.tools import Tool, ToolOutcome, ToolSet
+    from auto_research.models.types import ModelHandle, ModelMessage, ModelResponse, RoleModelConfig, ToolCall
+    from tests.doubles import RecordingLoopHost
+
+    class Gate:  # the duck-typed gate the harness reads (guard.stop.StopGate's hold)
+        def __init__(self):
+            self.stopping = False
+
+        async def hold(self):
+            if self.stopping:
+                raise asyncio.CancelledError("the run is stopping")
+
+    class Provider:  # the network
+        def __init__(self):
+            self.calls = 0
+
+        async def call(self, messages, config, **kwargs):
+            self.calls += 1
+            return ModelResponse(stop="tool_use", tool_calls=[ToolCall(id=f"c{self.calls}", name="probe",
+                                                                       arguments={})])
+
+    class Forking(Hook):  # stands where a compaction would fork on the model, at the iteration's top
+        def __init__(self):
+            self.tops = 0
+
+        async def before_turn(self, ctx):
+            self.tops += 1
+
+    gate, provider, hook = Gate(), Provider(), Forking()
+
+    async def probe(arguments):
+        gate.stopping = True  # the stop arrives while the call runs
+        return ToolOutcome(text="probed")
+
+    tools = ToolSet([Tool(name="probe", description="p", input_schema={"type": "object", "properties": {}},
+                          execute=probe)])
+    model = ModelHandle(role="t", provider=provider,
+                        config=RoleModelConfig(name="fake", provider="anthropic", model="fake"))
+
+    async def go():
+        await run_loop(model=model, messages=[ModelMessage(role="user", content="the task")], tools=tools,
+                       host=RecordingLoopHost(), action="act", turn_id="t1", cap=5, hooks=[hook], gate=gate)
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(go())
+    assert provider.calls == 1 and hook.tops == 1, (provider.calls, hook.tops)

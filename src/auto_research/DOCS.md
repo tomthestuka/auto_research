@@ -484,5 +484,3 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-12-04 — Row T1 (module unit_repl): a unit may run several toolkits. `unit_toolkit` retired for `unit_toolkits(definition)` (in order, the first the default; an executing unit names at least one, each name once); `check_toolkit_grants` drops "exactly one" and keeps every refusal of a name that is not a toolkit.
 - 2026-12-04 — Row TT: `config_paths.load_yaml`/`YAML_LOADER` (libyaml's C parser) for every runtime YAML read
   (the installer excepted, frozen); `config_paths` imports PyYAML at module load.
-- 2026-12-04 — Row TT: `RunControl.cancel_sent` (read-only): whether a stop's or failure's cancel of the run
-  task has gone out; `guard.stop.StopGate` holds new work until then.

@@ -83,12 +83,12 @@ def _stop_run(tmp_path, monkeypatch, *, stops: int = 1, shell_command: str | Non
 
     class Reviewer:
         async def route_turn(self, request, **_):
-            # Units start their processes at their first turn (step 5 R2g): the ones a first turn
-            # would start, started here as the units' own seams start them (the lead's opener at its
-            # first read, a worker's shell at its turn's start).
+            # Units start their processes at first use (step 5 R2g, row TT): started here as the units'
+            # own seams start them (the lead's opener at its first read, a worker's shell at its first
+            # shell call).
             lead.opener.start()
             for unit in workers:
-                await unit.shell_start()
+                await unit.sandbox.call_mcp_tool("mcp.builtin.bash_exec", {"command": "true"})
             # What the run started: its units' processes (each worker's shell, each unit's opener:
             # the lead's, with no worker) and anything under them.
             seen["servers"] = sorted(_children() - seen["before"])

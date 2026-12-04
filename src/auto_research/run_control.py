@@ -345,12 +345,6 @@ class RunControl:
             task.cancel()
 
     @property
-    def cancel_sent(self) -> bool:
-        """Whether the stop's (or failure's) cancel of the run task has gone out (``_cancel_run``):
-        until then a requested stop is under way (``guard.stop.StopGate``, row TT). Read-only."""
-        return self._cancel_sent
-
-    @property
     def stopping(self) -> asyncio.Task | None:
         """The task running the stop steps of a stop or a failure (``interrupt``, ``fail``), which cancels
         the run task when they end; ``None`` before any (or with no stop steps registered: the cancel then

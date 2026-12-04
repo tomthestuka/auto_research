@@ -590,6 +590,9 @@ class DrivenTurn(TurnRun):
         await self._runtime_calls(response)
         await self._interrupt()
         await self.gate.hold()
+        # The stop's cancel was sent while this request was recorded (the gate open again): the request
+        # stays unframed and the turn ends as the stop ends it.
+        raise asyncio.CancelledError("the run is stopping")
 
     async def _native_result(self, event: ToolResult) -> None:
         """A result of the runtime's own tool: logged; into the shadow transcript unless its request

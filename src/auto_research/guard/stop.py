@@ -1,8 +1,8 @@
 """The run's stop gate (row TT, main's ruling 2026-12-04): once the run's stop is requested (a ``/stop``,
 or a channel failure ending the run), nothing new starts in any unit: no model request is sent and no
 tool runs, while the stop's steps still close the children leaf to root before the run task's cancel.
-What a unit had in flight is answered at that cancel, as before; a turn whose ``turn_end`` was accepted
-delivers its filed report (the gate holds new work only). A parent's subtree stop keeps its own path
+What a unit had in flight is answered at that cancel, as before: the gate holds new work only and
+drops nothing already filed. A parent's subtree stop keeps its own path
 (``units.spawn``): this gate reads the run's stop alone.
 
 Our loop awaits :meth:`StopGate.hold` right before each model call (``harness.loop``'s ``gate``); an
@@ -33,12 +33,11 @@ class StopGate:
         self._held = False
 
     def requested(self) -> bool:
-        """Whether the run's stop (or a failure ending the run) is under way: requested, and its cancel of
-        the run task not yet sent (``RunControl.cancel_sent``). Past that cancel the run is ending; a unit
-        a caller keeps serving after it (the root, in the oracle's drivers) is not held."""
+        """Whether the run's stop (or a failure ending the run) has been requested: from then on nothing
+        new starts for the rest of the run (main's ruling: a run ends at its stop; a resume is a new
+        process with a fresh ``RunControl``)."""
         control = self.run_control
-        ending = bool(getattr(control, "stop_requested", False)) or getattr(control, "fatal", None) is not None
-        return ending and not getattr(control, "cancel_sent", False)
+        return bool(getattr(control, "stop_requested", False)) or getattr(control, "fatal", None) is not None
 
     async def hold(self) -> None:
         """Return at once while no stop is requested; else start nothing: record the hold once, wait
