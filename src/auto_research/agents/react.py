@@ -2918,7 +2918,8 @@ def _colead_failure(
     cause = f"{type(exc.cause).__name__}: {str(exc.cause)[:300]}"
     unfiled = isinstance(exc, VerdictUnfiled)
     if unfiled:
-        what, passing = f"ended without a verdict: {exc.reason}", exc.stop == "transient"
+        # Its shell or CI store not starting (row C1-fix) lies outside the change, as a vendor's stop does.
+        what, passing = f"ended without a verdict: {exc.reason}", exc.stop in ("transient", "infrastructure")
     else:
         # A call past its backstop is likely to recur: counted, never refunded (user ruling
         # 2026-12-02); it falls to the counted text below, which names its limit.

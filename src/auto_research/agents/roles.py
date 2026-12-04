@@ -1735,6 +1735,8 @@ class VerdictUnfiled(ModelCallFailed):
             self.reason = "the co-lead's vendor ended its response early (a transient stop) before it filed one"
         elif stop == "refusal":
             self.reason = "the co-lead's model refused to answer before it filed one"
+        elif stop == "infrastructure":  # its shell or CI store did not start (row C1-fix)
+            self.reason = f"{str(cause)[:300]} before it filed one, a fault outside the change"
         else:
             self.reason = f"the co-lead stopped (stop {stop!r}) without filing one"
         UnitTurnFailed.__init__(

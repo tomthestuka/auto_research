@@ -530,7 +530,8 @@ def open_stops(rows: Any) -> list[dict[str, Any]]:
 def ledger_parents(rows: Any) -> dict[str, str]:
     """Each instance's parent by the run's ledger ``rows`` alone (no instance table): a ``unit.spawn``
     line's ``parent`` (a starting seat's or a child's) and a coding group's holder (the
-    ``pipeline.link.open`` line naming its ``group``)."""
+    ``pipeline.link.open`` line naming its ``group``). A pipeline's member (a link's co-lead, row C1) is left
+    out: its link's close ends it, so a stop completed at a resume never marks or ends it as a unit."""
     from auto_research.units.pipeline import LINK_OPEN
 
     out: dict[str, str] = {}
@@ -539,6 +540,8 @@ def ledger_parents(rows: Any) -> dict[str, str]:
         if not isinstance(data, Mapping):
             continue
         if row.get("event") == "unit.spawn" and row.get("actor") and data.get("parent"):
+            if str(data.get("definition") or "") == "colead":
+                continue
             out.setdefault(str(row["actor"]), str(data["parent"]))
         elif row.get("event") == LINK_OPEN and data.get("group") and row.get("actor"):
             out.setdefault(str(data["group"]), str(row["actor"]))

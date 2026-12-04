@@ -2488,6 +2488,15 @@ class Pipeline:
             await record("analyst.tool.authored", by, f"Tool authoring {result.status}: {tool}",
                          {"result": result.model_dump(mode="json"), "brief_id": opened.get("brief_id"),
                           "group": name, "stopped": by, "holder": holder, "resumed": True})
+            # Its co-lead (row C1) ends first, as a live stop ends it: leaf to root.
+            segment = name[len(holder) + 1:].replace("/", "_")
+            for colead in [str(r.get("actor")) for r in rows if r.get("event") == "unit.spawn"
+                           and (r.get("data") or {}).get("definition") == "colead"
+                           and (r.get("data") or {}).get("parent") == holder
+                           and (r.get("data") or {}).get("call") == segment]:
+                closer = getattr(monitor, "close_instance", None)
+                if closer is not None:
+                    await closer(colead, reason=f"stopped by {by}")
             await record("unit.end", name, f"{name} ended: stopped by {by}",
                          {"instance": name, "reason": f"stopped by {by}"})
             closed.append(name)

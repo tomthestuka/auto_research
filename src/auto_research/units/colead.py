@@ -173,11 +173,16 @@ def review_task(tool_spec: Any, *, diff: str, gate: Any, worktree: Path,
 # ── one review turn's processes ─────────────────────────────────────────────────────────────
 
 
+class ShellStartFailed(RuntimeError):
+    """A co-lead's shell, or its CI store, did not start: its review turn's recorded failure, classified
+    infrastructure (:meth:`LinkReviews.__call__`), so its holder spends no submission on it."""
+
+
 class _ReviewShell:
     """The turn's shell server (``units.wiring._builtin_server_config``), started once, at its first call,
-    with the turn's CI store when the tree holds a store tool; a start that fails answers every call of
-    the turn as an error the co-lead reads (a tool fault, §9.3.8; review C1 F1); :meth:`close` ends both,
-    a store whose start raised included."""
+    with the turn's CI store when the tree holds a store tool; a start that fails raises
+    :class:`ShellStartFailed`, ending the review turn as its recorded failure (main's ruling on row C1's F1,
+    as for a REPL that cannot start); :meth:`close` ends both, a store whose start raised included."""
 
     def __init__(self, make_config: Any, ci_spec: Mapping[str, Any] | None, plugins: Path) -> None:
         self._make_config, self._ci_spec, self._plugins = make_config, ci_spec, plugins
@@ -192,11 +197,10 @@ class _ReviewShell:
         if self._started is None:
             self._started = asyncio.ensure_future(self._start())
         try:
-            await asyncio.shield(self._started)  # one start per turn; a failed one is kept
-        except Exception as exc:  # noqa: BLE001 — a tool that did not start is that call's error (§9.3.8)
-            return {"exit_code": 1, "stdout": "", "stderr": (
-                f"your shell did not start ({type(exc).__name__}: {str(exc)[:300]}); review the tree with "
-                "read_file, and name what you could not run in your verdict's rationale.")}
+            await asyncio.shield(self._started)  # one start per turn
+        except Exception as exc:  # noqa: BLE001 — the review turn's recorded failure (main's ruling, C1-fix 2)
+            raise ShellStartFailed(f"the co-lead's shell did not start ({type(exc).__name__}: "
+                                   f"{str(exc)[:300]})") from exc
         return await self._client.call_tool(kind, arguments)
 
     async def _start(self) -> None:
@@ -309,6 +313,14 @@ class LinkReviews:
         try:
             shell = await self._begin(worktree, ci_spec)
             return await self.unit.review(task, key=self.next_key())
+        except Exception as exc:
+            started = getattr(exc, "cause", None)
+            if not isinstance(started, ShellStartFailed):
+                raise
+            # A backend that did not start lies outside the change: infrastructure, no submission spent.
+            provider = getattr(getattr(self.unit.model, "config", None), "provider", "") or ""
+            raise VerdictUnfiled(agent=self.instance, cause=started, provider=provider,
+                                 stop="infrastructure") from exc
         finally:
             try:
                 await self._end(shell)
@@ -496,4 +508,5 @@ def standalone_reviews(unit: AnalystColeadAgent, *, target: Any, monitor: Any = 
 
 
 __all__ = ["COLEAD", "INTERRUPTED", "REVIEW_ACTION", "REVIEW_KEY", "AnalystColeadAgent", "LinkReviews",
+           "ShellStartFailed",
            "close_interrupted", "colead_instance", "open_link_colead", "review_task", "standalone_reviews"]

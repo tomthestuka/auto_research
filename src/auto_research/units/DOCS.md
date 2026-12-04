@@ -1367,7 +1367,7 @@ team: the run-only definition `colead` (`config/units/colead.yaml`: model role `
   over that reach, a registry of its shell's tools only (no toolkit tool: what it runs is navigation),
   an unstarted `PersistentSandbox` carrying its shell (no REPL: a REPL pins a toolkit view at a commit,
   the base, never the submitted tree; main told). The shell (`_ReviewShell`) starts once, at the turn's
-  first shell call (a start that fails answers each shell call of the turn as an error, review C1 F1), jailed over the reach without network, the tree read-only and on its `PYTHONPATH`, in the
+  first shell call (a start that fails raises `ShellStartFailed`: the review turn's recorded failure, answered to the holder as `VerdictUnfiled` stop `infrastructure`, no submission spent; main's ruling, row C1-fix), jailed over the reach without network, the tree read-only and on its `PYTHONPATH`, in the
   changed package's environment (`_package_environment`); a tree holding a store tool first starts a
   throwaway CI store (`store.ci.CIStore`, the brief's validation records copied in, its socket folder
   bound, its relay plugin in `/tmp/ar-ci-plugins`, `AR_CI_PLUGINS`). At the turn's end (`_end`) the
@@ -2215,3 +2215,10 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   skipping a co-lead's `unit.spawn`; `Unit._turn_start_fields` (the start line's role fields);
   `wiring._builtin_server_config(extra_ro=, extra_env=)`; the pipeline opens and ends each link's co-lead
   (`Chain._open_colead`, `Chain._end_colead`). No REPL for the co-lead (decided, main told).
+- 2026-12-04 — Row C1-fix (main's rulings): a co-lead shell or CI store that does not start is the review
+  turn's recorded failure (`units.colead.ShellStartFailed`), answered to the holder as `VerdictUnfiled` stop
+  `infrastructure` (`roles.VerdictUnfiled`; `react._colead_failure` refunds it as a vendor's transient stop),
+  never an error answered per shell call; a fault in the co-lead's own code still ends the holder's turn
+  (2026-11-18). A stop completed at a resume leaves pipeline members out (`units.run.ledger_parents`, so
+  `stopped_set`): no `unit.stop` for a co-lead; `Pipeline.close_stopped` ends each closed link's co-lead
+  "stopped by" its stopper before the group's end, as live (review C1 F5).
