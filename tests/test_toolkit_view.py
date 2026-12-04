@@ -187,6 +187,115 @@ def test_a_resumed_unit_reads_each_toolkit_at_the_commit_its_last_turn_read(tmp_
     assert worker.sandbox.pinned_commits == {BETA: b1, gamma: g2} == worker.registry.pinned
 
 
+GAMMA = "gamma_toolkit"
+
+
+def _two_toolkit_unit(tmp_path, configure, *, first: str = BETA, stamp: bool = False):
+    """``(worker, roots)``: a bare analyst running beta_toolkit and gamma_toolkit (``first`` its default),
+    each with its REPL (never started; the default's holding the other's), one registry over both, a
+    ledger of its own; ``roots`` by toolkit name. ``stamp``: beta also holds a package naming no
+    environment (``tests.test_unit_toolkits.add_stamp_package``)."""
+    from auto_research.agents.roles import AnalystAgent
+    from auto_research.monitor import RunMonitor
+    from auto_research.sandbox.envs import Environment
+    from auto_research.sandbox.persistent import PersistentSandbox
+    from auto_research.sandbox.registry import ToolkitRegistry
+    from auto_research.units.definitions import definition_of
+    from tests.fixtures.reach import own_folder
+    from tests.test_toolkits_per_unit import WORKER_B
+
+    roots = {BETA: build_mini(tmp_path / "beta"),
+             GAMMA: build_mini(tmp_path / "gamma", toolkit=GAMMA, package="gamma_utils", env="gamma")}
+    if stamp:
+        from tests.test_unit_toolkits import add_stamp_package
+
+        add_stamp_package(roots[BETA])
+    second = GAMMA if first == BETA else BETA
+    configure(_contract(BETA, roots[BETA], BETA_PKG, "beta"), _contract(GAMMA, roots[GAMMA], "gamma_utils", "gamma"),
+              worker_b=[first, second])
+    envs = {BETA: Environment(name="ar-beta", prefix=Path(sys.prefix)),
+            GAMMA: Environment(name="ar-gamma", prefix=Path(sys.prefix))}
+
+    def repl(name, **others):
+        return PersistentSandbox(roots[name], tmp_path / "wd", environment=envs[name], reach=own_folder(tmp_path / "wd"),
+                                 view_owner="r1", toolkit=name, environments=lambda: list(envs.values()), **others)
+
+    worker = AnalystAgent.__new__(AnalystAgent)
+    worker.__dict__.update(agent_key="analyst_worker_0", role="analyst_worker", model=None,
+                           sandbox=repl(first, other_toolkits={second: repl(second)}),
+                           registry=ToolkitRegistry(toolkit_contract.toolkits()), _definition=definition_of(WORKER_B),
+                           monitor=RunMonitor(chatter=10, jsonl_path=tmp_path / "m.jsonl", run_id="r1"))
+    return worker, roots
+
+
+def test_a_holders_commit_moves_its_targets_view_alone_and_a_fresh_turn_every_toolkit_that_moved(
+        tmp_path, runtime, configure):
+    """``Unit.move_toolkit`` (rows K7, T1): a holder's commit (``toolkit=`` its target) moves that
+    toolkit's REPL and registry view alone and returns its new commit; a fresh turn moves each toolkit
+    whose checkout moved, one ``unit.toolkit.view`` line per toolkit."""
+    import json
+
+    worker, roots = _two_toolkit_unit(tmp_path, configure)
+    assert asyncio.run(worker.move_toolkit(why="fresh_turn")) is None  # a first pin: nothing moved
+    b1, g1 = (fixture.git(roots[name], "rev-parse", "HEAD").strip() for name in (BETA, GAMMA))
+    assert worker.sandbox.pinned_commits == {BETA: b1, GAMMA: g1} == worker.registry.pinned
+    for root in roots.values():
+        (root / "NOTES.md").write_text("a later commit\n", encoding="utf-8")
+        fixture.git(root, "add", "-A")
+        fixture.git(root, "commit", "-qm", "later")
+    b2, g2 = (fixture.git(roots[name], "rev-parse", "HEAD").strip() for name in (BETA, GAMMA))
+    assert asyncio.run(worker.move_toolkit(why="commit", toolkit=GAMMA)) == g2
+    assert worker.sandbox.pinned_commits == {BETA: b1, GAMMA: g2} == worker.registry.pinned
+    assert asyncio.run(worker.move_toolkit(why="fresh_turn")) == b2  # the default's new commit
+    assert worker.sandbox.pinned_commits == {BETA: b2, GAMMA: g2} == worker.registry.pinned
+    lines = [json.loads(line)["data"] for line in (tmp_path / "m.jsonl").read_text().splitlines()
+             if json.loads(line)["event"] == "unit.toolkit.view"]
+    assert [(d["toolkit"], d["from"], d["commit"], d["why"]) for d in lines] == [
+        (GAMMA, g1, g2, "commit"), (BETA, b1, b2, "fresh_turn")]
+
+
+def test_a_package_naming_no_environment_is_tested_in_its_own_toolkits_default(tmp_path, runtime, configure):
+    """``SandboxToolProvider`` (row T1, ruling D4): a tool of the unit's second toolkit runs in that
+    toolkit's REPL; one whose package names no environment is tested in that toolkit's default
+    environment, so naming it is no untested choice and naming the unit's default one is."""
+    from auto_research.agents.react import SandboxToolProvider
+    from auto_research.guard.receipts import Call, ToolEntry
+
+    worker, _roots = _two_toolkit_unit(tmp_path, configure, first=GAMMA, stamp=True)
+    provider = SandboxToolProvider(worker.registry, worker.sandbox)
+    stamp, own = f"{BETA}.stamp_utils.stamp", f"{GAMMA}.gamma_utils.count_words"
+    beta_repl = worker.sandbox.other_toolkits[BETA]
+    assert provider._toolkit_repl(stamp) == (BETA, beta_repl)
+    assert provider._toolkit_repl(own) == (None, worker.sandbox)
+
+    def route(kind, args):
+        environment, error, untested = asyncio.run(provider._route_environment(kind, args, {}))
+        return (environment.name if environment is not None else None), error, untested
+
+    assert route(stamp, {}) == (None, None, False)  # beta's REPL in its own default
+    assert route(stamp, {"env": "ar-beta"}) == (None, None, False)
+    assert route(stamp, {"env": "ar-gamma"}) == ("ar-gamma", None, True)
+    assert route(own, {}) == (None, None, False)
+    assert route(own, {"env": "ar-beta"}) == ("ar-beta", None, True)
+
+    # The call goes to beta's REPL, and the result's stamps name that REPL's.
+    calls = []
+
+    async def ran(module, fn, args, *, timeout_s=None, environment=None):
+        calls.append((module, fn, environment))
+        beta_repl.call_environment, beta_repl.call_stamp, beta_repl.call_commit = beta_repl.environment, "fp", "c" * 40
+        return {"exit_code": 0, "stdout": "ok"}
+
+    beta_repl.call_tool = ran
+    spec = worker.registry.spec(stamp)
+    call = Call(entry=ToolEntry(producer=stamp, module=spec["module"], fn=spec["fn"]), call_id="c1", context={},
+                args={"path": "x"}, sent={"path": "x"})
+    assert asyncio.run(provider.run(call)) == {"exit_code": 0, "stdout": "ok"}
+    assert calls == [("stamp_utils.lib.words", "stamp", None)]
+    assert (worker.sandbox.call_environment.name, worker.sandbox.call_stamp, worker.sandbox.call_commit) == (
+        "ar-beta", "fp", "c" * 40)
+
+
 # ── quick: the coder's tree follows the toolkit at each turn's start (ruling 2026-11-29) ──────
 
 

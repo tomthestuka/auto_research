@@ -65,7 +65,6 @@ def _builtin_server_config(
     reach: Any,
     tmp: Path | None = None,
     catalogue: Any = None,
-    other_toolkits: Sequence[Path] = (),
 ) -> dict:
     """Build the default builtin-MCP-server config dict: one unit's shell (step 3, L1c).
 
@@ -77,8 +76,8 @@ def _builtin_server_config(
     ``tmp``: the unit's private ``/tmp`` (:func:`unit_tmp`), shared with its REPLs and left for its
     starter to remove; default, the server's own, removed with it.
 
-    ``toolkit_root`` is the unit's default toolkit, the one on the shell's ``PYTHONPATH``;
-    ``other_toolkits`` the checkouts of the other toolkits it names, bound read-only as they stand (row
+    ``toolkit_root`` is the unit's default toolkit, the one on the shell's ``PYTHONPATH``; the other
+    toolkits it names are in its reach (``units.resolve_reach``), so bound read-only as they stand (row
     T1: navigation; their tools run in their own REPLs).
 
     The server runs in ``environment`` (the toolkit's default one, ``env.analysis_environment``),
@@ -161,8 +160,7 @@ def _builtin_server_config(
     cache = bytecode_cache(environment, runtime_data_dir() / "pycache")
     mine = tuple(str(folder) for folder in writable)
     policy = jail.unit_policy(
-        kind="shell", read=tuple(map(str, reach.read)), write=mine,
-        toolkits=(str(toolkit_root), *map(str, other_toolkits)),
+        kind="shell", read=tuple(map(str, reach.read)), write=mine, toolkits=(str(toolkit_root),),
         extra_ro=(str(authoring), *(str(folder) for folder in built), *own,
                   *((str(cache.parent),) if cache else ())),
         # Its unit's own home, outside every agent-writable folder (keyed by the unit's folder).
@@ -894,8 +892,8 @@ async def _wire_execution(unit: Any, instance: str, run: RunContext, held: Any |
     """An executing unit's backend (``execution: true``), wired and not started (step 5 R2g: it
     starts at the unit's first turn, ``Unit._react``): its ``/tmp`` made fresh (:func:`unit_tmp`);
     its shell server (the builtin one, jailed over its reach, in its default toolkit's default
-    environment, the run folder its working directory, every toolkit it names bound read-only, the
-    default alone on its ``PYTHONPATH``) held in ``run.processes``; its registry over the toolkits it
+    environment, the run folder its working directory, every toolkit it names bound read-only through
+    its reach, the default alone on its ``PYTHONPATH``) held in ``run.processes``; its registry over the toolkits it
     names (``toolkit_contract.unit_toolkits``, loaded with the shell's tools as the launch probe listed
     them, :func:`shell_listing`); its REPLs (row T1: one ``PersistentSandbox`` per toolkit it names,
     the default's holding the others', each on its toolkit's checkout in that toolkit's default
@@ -918,8 +916,7 @@ async def _wire_execution(unit: Any, instance: str, run: RunContext, held: Any |
     reach = unit_reach(unit, run_id=run_id, instance=instance)
     tmp = unit_tmp(run_id, instance, fresh=True)
     server = _builtin_server_config(settings.environment, contract.root, cwd=run_dir(run_id),
-                                    probe=settings.probe, reach=reach, tmp=tmp, catalogue=catalogue,
-                                    other_toolkits=[c.root for c in contracts[1:]])
+                                    probe=settings.probe, reach=reach, tmp=tmp, catalogue=catalogue)
     listing = await shell_listing(settings, contract)
     shell = run.processes.add_shell(instance, MCPToolClient(servers=[server]), tmp, listing)
     registry = run.registries[instance] = ToolkitRegistry(
