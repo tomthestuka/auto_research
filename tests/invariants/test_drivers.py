@@ -819,3 +819,32 @@ def test_stop_briefs_the_child_warns_then_stops_it_through_production(tmp_path):
     assert stopped.stopped == [e["actor"] for e in events if e["event"] == "unit.stop"] == [worker]
     assert len(stopped.turn.sent) == 2 and stopped.turn.handles("r") and not stopped.turn.filed
     assert stopped.turn.unit == worker and stopped.turn.report is None
+
+
+@pytest.mark.xfail(strict=True, reason="row TT item 2: the driver unregisters its run task after end_run")
+def test_a_stop_whose_cancel_comes_after_the_turn_never_cancels_the_runs_teardown(tmp_path):
+    """Row TT (item 2): ``run_research`` unregisters its run task before its teardown ("nothing may cancel
+    this task from here on"), so a stop's cancel sent once its steps end never lands in ``end_run``. The
+    driver does the same: here a turn files, then a ``/stop`` whose step is held and released only as the
+    run's teardown begins, so its cancel is sent while the teardown runs; the teardown completes (the
+    worker's REPL closed), no ``CancelledError`` escaping it."""
+    seen: dict = {}
+
+    async def go():
+        async with open_run(tmp_path) as run:
+            filed = await run.turn("worker", run.file_script("worker"))
+            release = asyncio.Event()
+
+            async def held_step():
+                await release.wait()
+
+            run.control.add_stop_step(held_step)
+            await run.command("/stop")
+            seen["repl"] = run.workers[0].sandbox
+            # Released on the loop's next turn: the teardown below has begun, its first await pending.
+            asyncio.get_running_loop().call_soon(release.set)
+            return filed
+
+    filed = asyncio.run(go())
+    assert filed.filed
+    assert not seen["repl"].is_alive, "the worker's REPL outlived the run's teardown"
