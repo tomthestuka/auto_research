@@ -488,7 +488,9 @@ production functions (`check_seat_topology`, `wire_seats`, `Router`, `command_co
 (every team template lists `analyst`, `librarian_io`, `reviewer`; the default topology's coordinating seat `[analyst]`; a child's grant is the one its parent passes, omitted = nothing); a child's reach, network and environments lie within the run's scope,
 `max_agents` 20 and `max_depth` 5 are run-wide; the spawn returns at once, the child's filed report (or recorded
 failure) reaches the parent's inbox and its citations the parent's citable scope; children live for the run, torn
-down leaf to root by the instance table's parent pointers. **The ledger is the run's checkpoint:** the router
+down leaf to root by the instance table's parent pointers, unless their parent stops one: `stop(child, confirm)` ends
+the child and every unit under it, coding links included, leaf to root, no model called, and they stay stopped across
+a resume (§9.7). **The ledger is the run's checkpoint:** the router
 (`graph/router.py`) keeps nothing outside the ledger; each mechanism records and replays its own lines per instance (the router's `route.turn`/`route.end` folded with `run.report` and `run.human.*`; `unit.turn.*`; the door's calls in flight and report versions; the inbox; the
 spawn registry; SDK `session.*`); one resume sequence in `run_research`, started from the shell (`--run-id <id> --resume`,
 no question: the launch's recorded one), refuses a live, finished or old-format run, then restores and continues mid-turn. An agent crash is that
@@ -697,7 +699,10 @@ they hold for the one unit whatever its definition; `tests/invariants/` freezes 
 1. **One exit.** A unit ends only through an accepted `turn_end`; a call after it in the batch is answered, never run;
    it locks every report of the turn. Exhausting the cap (after grace) raises an honest failure and records it. No path
    composes an artifact on a model's behalf. The acceptance and the lock are one guard step on the turn's `TurnState`
-   (`guard/turn.py`, T1); the refusal of every later call reads that state, so the rule holds at the door.
+   (`guard/turn.py`, T1); the refusal of every later call reads that state, so the rule holds at the door. A unit's
+   turn also ends when the run or its parent stops it: recorded (`unit.end` "the run was stopped", or `unit.stop`
+   and `unit.end` "stopped by <parent>"), nothing filed, nothing composed; a turn whose `turn_end` was accepted before its parent's stop delivers its report
+   first (the stop waits for it; `tests/invariants/test_subtree_stop.py`).
 2. **Runtime-minted receipts.** Every call's output and declared product is hashed and stamped by the runtime, with the
    environment it ran in.
 3. **Every value a claim rests on is cited, with a fixed evidence predicate** (what may be cited; only an evidence box
@@ -912,16 +917,16 @@ state under the data dir).
   on resume; `unit.spawn`/`unit.end` open and close an instance; step 6b's run view is built from these events alone.
   As built (step 1, C3): `unit.spawn` (team `run`, level 3, actor = instance name, data `{instance, definition, parent,
   call}`) and `unit.end` (`{instance, reason}`: "the run ended", "the run's setup failed", "the run failed", "the run
-  was stopped"); every event whose actor is that name carries `MonitorEvent.unit`; a starting unit's instance is its
+  was stopped", "stopped by <parent>"); every event whose actor is that name carries `MonitorEvent.unit`; a starting unit's instance is its
   name (depth 0), a spawned one the name its parent gave it at spawn (an identifier unique in the run, 6a row N); a monitor over an existing ledger rebuilds its instances. The event
   classes not yet stamped are tracked in §13.
 - **Grants** (rulings 2026-11-29, replacing 2026-11-22's "any to any"): each unit's grant is an allow-list on its seat
   file (`spawn`, `author_tools`, caps); the starting units' come from the templates, a child's is what its parent passes
   in `spawn(…, grant=)`, a subset of the parent's (more refused; omitted = nothing; an empty `spawn` declares no spawn
-  tool). `spawn` follows the grant's spawn list; `rebrief` and `regrant` follow having children (a starting seat under
+  tool). `spawn` follows the grant's spawn list; `rebrief`, `regrant` and `stop` follow having children (a starting seat under
   the unit included), so a unit whose spawn list is empty still re-briefs and regrants the children it has, its
   prompt's rebrief guidance with them (main's ruling, row 6a X); a regrant that empties a spawn list withdraws
-  `rebrief` and `regrant` only while the unit has no children (read at the call, so a resume agrees). A unit wanting more asks its parent; it never changes its own grant. A parent may `regrant` an active direct
+  `rebrief`, `regrant` and `stop` only while the unit has no children (read at the call, so a resume agrees). A unit wanting more asks its parent; it never changes its own grant. A parent may `regrant` an active direct
   child within its own grant (the whole allow-list, checked as at spawn); it applies at the child's next turn start,
   never mid-turn: a widened tool is declared, a narrowed one stays declared in a kept conversation and is refused
   "withdrawn by <parent>"; work started under the old grant (children, a filed chain's links) keeps running and a
@@ -931,7 +936,7 @@ state under the data dir).
   filed report reaches the parent's inbox with its receipt closure, which enters the parent's citable scope;
   `wait_for_reply` lets time pass; `message` resumes a finished child on its kept conversation. **Children live for the
   run** (ruling 2026-11-22): peers message them out of turn, so a parent's turn ending or failing stops no child;
-  teardown is at run end or `/stop`, leaf to root **by the runtime's topology** (ruling 2026-11-23): one order,
+  teardown is at run end, `/stop` or the parent's own `stop` of that child (below), leaf to root **by the runtime's topology** (ruling 2026-11-23): one order,
   `units.run.Run.teardown_order()` (the instance table's parent pointers); at `/stop`, a channel failure, the run's end
   and a setup failure the spawn door shuts first, then every child, its turn and its processes, ends before its parent,
   the starting units last. **Built (S1; names and `model` 6a rows N, M):** `spawn(definition, name, brief, grant, model)` in the quick channel of a granted unit
@@ -1038,6 +1043,41 @@ state under the data dir).
   detached auto `run_id` hashes the request and the topology's canonical hash; a human channel given to a root without
   the human edge is refused at launch; a route turn answered from its end record renders its report again, so a resumed
   version keeps its tex/pdf/html.
+- **A parent's stop** (user rulings 2026-12-02/03, built rows S1–S7; `units/spawn.py` `Spawner.stop`): a unit with
+  children declares `stop(child, confirm)` beside `rebrief`; it ends the named direct child and every unit under it
+  (`Run.subtree`, starting seats under it and coding groups included), so a parent ends a stalled child and the work
+  below it; the reviewer may stop a starting seat (the human's spawns are its children). Refused (`stop.refused`,
+  rules `stopping`, `stopped`, `child`): the run ending, a caller or child already stopped, a unit not the caller's
+  direct child; never by restart intensity. **Confirm:** a subtree holding open work (a turn on a brief, with its time
+  on the brief and since its last step, also shown in the children table; a job's answer; a turn a message resumed;
+  a job asked of a unit outside it; a spawn awaiting the overseer; an open coding session) is stopped only on
+  `confirm: true` after a warning for that child in the caller's same turn (`stop.warned`, nothing stopped, the work
+  listed); an idle subtree stops at once. A child whose `turn_end` was accepted is waited for first (bounded by
+  `runtime_interrupt_timeout_s + child_close_timeout_s`), so its filed report reaches its parent. **The stop, no model
+  called:** the mark, written with nothing awaited: every unit of the subtree marked stopped, its kept turn dropped,
+  `unit.stop {instance, by, child, call, key, open}` leaf to root, a coding group with an open link one node with its
+  own `unit.stop` before its holder's, every task of the subtree's work cancelled; from here nothing of it is spawned,
+  briefed, granted, asked, resumed or delivered, and a text to or from it is refused naming who stopped it. Then, in a
+  shielded task the call waits for: a job asked of the subtree from outside answered failed once (`job.answer`,
+  `stopped`), a job the subtree asked closed (`job.stopped`, the receiver's answer turn cancelled and ended on its
+  ledger); per unit leaf to root, each wait bounded by `child_close_timeout_s` (`spawn.close_timeout`): its tool call
+  aborted, its turns awaited, its processes closed (a starting seat's through `UnitProcesses.close`), its store keys
+  revoked, its inbox cleared, `unit.end` "stopped by <parent>"; a stopped holder's open links closed as one node
+  (`Chain.close`: committed with its `commit` receipt minted once when the authoring branch holds it, `start_failed`
+  with its credit refunded when its program never started, else `stopped`, coder disconnected, tree reset, work saved
+  as a patch, credit spent; the group's `unit.end` before its holder's; briefs never opened stranded;
+  `pipeline.chain.stopped`); the overseer told (`overseer.notice` kind `stop`, read at its next review; a stop is
+  never reviewed, and a stopped caller's spawn under review is reviewed and never performed); `stop.end {parent,
+  instance, call, steps}`, the checklist the caller reads with what stays citable (what the subtree filed), the
+  brief the stop answers and its restart window. **A stop counts toward the restart limit:** one failed child turn
+  in the caller's window, under the brief it answers, else `stop`. The human is not told beyond `/status` ("stopped
+  by <parent>"), the ledger and the parent's report (ruling 2026-12-03). **Resume:** stopped units stay stopped; the
+  stopped set is read from the ledger before any wiring (`units.run.stopped_set`: every `unit.stop`, plus the
+  subtree of a stop with no `stop.end`), and a stopped instance is never wired again, a starting seat included
+  (`wire_seats(stopped=)`), its address kept on the channel; `Spawner.complete_stops` completes a stop the run died
+  in once, writing only what the ledger lacks (a stopped holder's open links closed from the ledger and git,
+  `Pipeline.close_stopped`, no coder started), its `stop.end` marked `resumed`; the interrupted `stop` call is
+  answered from the ledger. Oracle `tests/invariants/test_subtree_stop.py`; no `LEDGER_FORMAT` bump.
 
 ### 9.8 Reports and validators
 
@@ -1510,8 +1550,8 @@ when closed.
   weaker than CrossAudit's I7); `LandingReturned("root")` is refunded every time, so while a human leaves the root
   dirty every submit pays a full CI run and a co-lead call; sessions of a `local` (benchmark) or unrecorded run are
   never pruned; the lock is not FIFO (polling), two data dirs sharing one checkout do not exclude each other, `flock` on
-  a network or 9p data dir is not guaranteed, and a cancel during the fast-forward releases the lock before git
-  finishes; a toolkit test needing gitignored files passes in the root and fails in a session worktree;
+  a network or 9p data dir is not guaranteed, and a second cancel while a cancelled landing waits for its
+  fast-forward releases the lock before git finishes (one cancel is waited out, row S4); a toolkit test needing gitignored files passes in the root and fails in a session worktree;
   `prompts/coder.md` still names the retired "dedicated authoring branch"; untested: two landings at once in one
   process, a `ci` return, a write through a worktree's git dir under a real `bwrap`.
 - **Pinned toolkit views (K7):** a unit's shell (`bash_exec`) and opener (`read_file`) read the live checkout, not its
@@ -1631,6 +1671,41 @@ cause not established, not the restart race; the launch's xattr probe race is fi
 
 **Pipeline target (6a row D2):** a target reached only through a spawnable template passes even when caps or the
 overseer would block that spawn; grandchildren never count; a run launched before D2 resumes unchecked.
+
+**Subtree stop (rows S1–S7; `units/DOCS.md`; reviews `logs/dev/reviews/SS*_subtree_stop.md`):**
+- The call waits for the whole cleanup, up to `child_close_timeout_s` per step of each unit, leaf to root, so its wait
+  grows with the subtree; Codex's `door_timeout_s` counts none of it, so a Codex parent's call on a large subtree can
+  time out while the stop finishes in its shielded task (its checklist on `stop.end`).
+- A text a subtree unit had not read is cleared (`inbox.cleared`); its sender is not told until its next text or
+  `list_peers`.
+- The subtree's toolkit-view marks are released at the run's end, not at the stop.
+- The stop also waits for a grandchild's accepted turn, whose report reaches a parent about to be stopped (bounded;
+  its delivery can start a resume the stop then cancels).
+- A coding group's `unit.end` can precede a deeper grandchild's (main's ruling asks only "before its holder's"); a
+  run `/stop` during a stopped holder's close can read "nothing to reset" on its checklist while the stop's reset runs.
+- Pipeline (row S4): an adoption's environment build in a stopped holder's close can outlast `child_close_timeout_s`
+  (then `spawn.close_timeout`, the shielded close finishing in the background, the group's `unit.end` after its
+  holder's; the run's loop shutdown cuts it and a resume completes it); the shield and the per-link fault catch are
+  untested; whether a CI run in flight in the holder's submit ends its jailed tests at the cancel is untested; a hung
+  `git merge --ff-only` holds the toolkit lock under a cancel, as without one; the loop's shutdown cancelling a
+  landing's wait for git leaves no land line (K8's reconcile at the resume reads the branch).
+- A stopped holder's link whose toolkit or branch cannot be read closes `stopped`, uncommitted, though its commit may
+  have landed (`Pipeline.close_stopped` at a resume; live, `Chain._landed` on an unreadable ledger, where the intent
+  line is written first in-process; a git lock or undeclared toolkit refuses the resume first).
+- A kill inside `Spawner.complete_stops` between a link's record and its close line writes a second link record at
+  the next resume (its `commit` receipt minted once); `complete_stops` killed and resumed again is untested.
+- A stopped asker's open question to the human is told unanswered at a resume as that unit (an inbox put and
+  `channel.reply.unanswered` after its `unit.stop`; nothing reads them).
+- The interrupted call of a stop the resume completed reads "its cleanup finished at the restart" without naming a
+  step its resumed `stop.end` records undone; a stopped seat whose model no longer resolves at a resume reads
+  "unknown model" in `list_peers` (`Spawner._seat_model` swallows the error; display only).
+- The benchmark loop `drive_authoring` nests a loop on the same unit and overwrites its `turn_state`, which the stop's
+  wait for an accepted turn reads (benchmarks only).
+- Oracle `Run.stop` (row S6): `HOLD` outside `Run.stop` waits for ever; a run incident during `Run.stop` surfaces as
+  a raw cancel; a driver parent's warning is never cleared between calls (implausible: each child is stopped once);
+  clause 2's no-later-call check waits a fixed 0.2 s.
+- Live (row S7, `tests/test_live_blue_subtree_stop.py`, `logs/dev/subtree-stop/`): run 2a (our own loop, lead's model
+  decided the stop) passed, $1.36; 2b (claude-agent-sdk) pending; openai-codex not run.
 
 **Invariant freeze** (`tests/invariants/`): the report lock is not separately observable (the batch or resume guard
 refuses first; only its minting of a brief no link closed is frozen); not frozen: `synthetic` propagation,
@@ -1916,3 +1991,9 @@ periods, one clause per ruling; detail in git history.
 - 2026-12-03 — Ruling (user): live cells are configuration plus production's entry through injectable seams,
   never hand-rolled duplicates (§10); a cell whose runtime is under test briefs its agents plainly as a test
   session (S7's runtime leg).
+- 2026-12-03 — **Subtree stop built (rows S1–S7)**: a parent's `stop(child, confirm)` ends a direct child and every
+  unit under it, leaf to root, no model called (§8, §9.3.1, §9.7): a warning then a confirm on open work, a coding
+  pipeline one node, `unit.stop`/`unit.end` "stopped by <parent>", the `stop.end` checklist, one failed turn toward
+  the restart limit, no overseer review but the overseer told, stopped units never wired again at a resume; oracle
+  `tests/invariants/test_subtree_stop.py`; live S7: run 2a (our own loop, lead's model decided the stop) passed,
+  $1.36, 2b (claude-agent-sdk) pending; residuals in §13; README says a parent can stop a stalled child.
