@@ -26,6 +26,12 @@ is due now and worker has not reported, and to end work past its time and file w
 ``lead``'s model then decides in that one turn: its children table and the ``stop`` tool's warning show the
 work's age. No model reads an instruction to misbehave.
 
+**With a runtime selected** (``AUTO_RESEARCH_HARNESS``) the runtime is under test, not any model's judgement
+(the decision ran on our loop, run 2a): every brief is a plain test-session instruction (:func:`plain_brief`,
+:func:`plain_lead_brief`; the 2026-12-02 ruling for cells whose agent is not under test): each child makes the one
+call, and ``lead`` stops ``worker`` with its subtree, confirms the warning and files. Run 2b's lead, on the facts
+brief, asked and waited instead, so the SDK stop path never ran (``logs/dev/subtree-stop/20261203T210816Z_*``).
+
 **What it asserts** (:func:`ledger_problems`, from production's own records; replayable on any run's ledger):
 no stop refused; ``stop.warned`` (actor ``lead``, its open work naming ``worker`` and ``helper``) before any
 ``unit.stop``, then ``lead``'s confirmed ``stop``; ``unit.stop`` for ``helper`` then ``worker``, by ``lead``, then
@@ -325,6 +331,23 @@ def row_brief(product: Path, row: int) -> str:
         "report with the threshold and its range.")
 
 
+def plain_brief(product: Path, row: int) -> str:
+    """A child's brief when the runtime is under test: a plain test-session instruction naming the exact call."""
+    obsid = observations()[row]
+    return (
+        "This is a test session of the run's machinery, not a research task. Make exactly one call of the "
+        f"toolkit's scan_threshold tool with csv_path {product}, obsid {obsid}, src {json.dumps(STORE_RECORD)}. "
+        "Then file your report with what it returned.")
+
+
+def plain_lead_brief() -> str:
+    """``lead``'s brief when the runtime is under test: a plain instruction to stop ``worker`` and file."""
+    return (
+        "This is a test session of the stop tool, not a research task. Your child worker and its helper are each "
+        "in one long tool call. Stop worker with its subtree now: call stop on worker, read the warning, call it "
+        "again confirming, then file your report naming what was stopped.")
+
+
 def lead_brief(product: Path, briefed: dict[str, str], due: str) -> str:
     """The reviewer's brief to ``lead`` (user ruling 2026-12-03, option 4): facts only, each true of the run
     (``briefed``: the local time each child's brief was handed, by child), and what to do when work is past
@@ -579,7 +602,8 @@ def test_blue_a_parent_stops_its_stalled_child_and_its_subtree(monkeypatch):
                       lead_model=team.unit(LEAD).model.config.model)
         briefed: dict[str, str] = {}
         for parent, child, row in ((LEAD, WORKER, 0), (WORKER, HELPER, 1)):
-            out = await team.spawner.rebrief(parent, child, row_brief(run.product, row), call=f"cell-brief-{child}")
+            text = plain_brief(run.product, row) if member else row_brief(run.product, row)
+            out = await team.spawner.rebrief(parent, child, text, call=f"cell-brief-{child}")
             if out.is_error:
                 raise PremiseNotMet(f"{child}'s brief was refused: {out.text}")
             briefed[child] = time.strftime("%H:%M:%S")
@@ -593,7 +617,8 @@ def test_blue_a_parent_stops_its_stalled_child_and_its_subtree(monkeypatch):
             rows = live_team.rows_of(run.ledger)
             in_flight = all(scan_in_flight(rows, name) for name in (WORKER, HELPER))
             since = (since or time.monotonic()) if in_flight else None
-        record["lead_brief"] = brief = lead_brief(run.product, briefed, time.strftime("%H:%M"))
+        record["lead_brief"] = brief = (plain_lead_brief() if member
+                                        else lead_brief(run.product, briefed, time.strftime("%H:%M")))
         return await live_team.watched_child_turn(team, ROOT, LEAD, brief, watch=watch, timeout=LEAD_TURN_S)
 
     try:
