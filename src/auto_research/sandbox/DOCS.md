@@ -1814,6 +1814,11 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   - `.start()` — spawn; idempotent.
   - `.start_for_unit()` — its unit's start (above): `ReplStartFailed` for a REPL that never ran and
     could not start, kept in `start_failure` and raised again; a REPL that ran and died starts again.
+    `call_tool(toolkit=)` calls it for that toolkit's REPL only when the call runs in its default
+    environment (a call routed elsewhere runs in that toolkit's pool alone). It catches a start that
+    raises (no activation, a commit that does not read, a view export); a REPL launched that dies while
+    booting is the call's error, as before (review O1-fix F1, awaiting a ruling).
+  - `.holds_session` → `bool` — this REPL or a REPL of its pool is running (a commit move clears them).
   - `.restart()` — kill the current subprocess, if any, and spawn a fresh REPL.
   - `.call_tool(module, fn, args, *, timeout_s)` → `dict` — one tool call.
   - `.shutdown()` — graceful stop.

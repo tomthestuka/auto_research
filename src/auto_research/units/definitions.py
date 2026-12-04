@@ -325,9 +325,12 @@ def pipeline_target_problem(definition: UnitDefinition, *, children: Any = (),
     target = definition.author_toolkit
     if target is None:
         return None
+    children = list(children.values()) if isinstance(children, Mapping) else list(children)
+    # The holder and its children first, so the templates are read only when they leave the target out.
+    if target in toolkits_reached(definition, children=children, templates=templates or {}):
+        return None
     if templates is None:
         templates = load_definitions()
-    children = list(children.values()) if isinstance(children, Mapping) else list(children)
     if target in toolkits_reached(definition, children=children, templates=templates):
         return None
 

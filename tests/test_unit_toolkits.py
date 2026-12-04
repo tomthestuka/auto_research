@@ -372,6 +372,22 @@ def test_a_units_environments_tools_and_shell_across_its_toolkits(one_unit_two_t
     assert Path(second_prefix).resolve() == Path(prefixes[f"ar-{BETA_ENV}"])
 
 
+def test_toolkits_reached_names_children_by_instance_once_each_and_never_relabels_its_own(tmp_path, configure):
+    """``toolkits_reached`` (E1-F4): children given as a mapping are named by instance; a toolkit the unit
+    runs keeps no runner though a child runs it too; one a child and a spawnable definition both run names
+    the child, then the definition, each once."""
+    from auto_research.schemas.unit import Grant
+    from auto_research.units.definitions import definition_of, toolkits_reached
+
+    a = fixture.build_toolkit(tmp_path / "a", env_base=fixture_env_base())
+    b = build_mini(tmp_path / "b")
+    configure(A_CONTRACT(a), B_CONTRACT(b))
+    holder = definition_of("analyst").model_copy(update={"grant": Grant(spawn=(WORKER_B,))})
+    on_a, on_b = definition_of("analyst"), definition_of(WORKER_B)
+    assert toolkits_reached(holder, children={"k1": on_a, "k2": on_b, "k3": on_b}) == {
+        fixture.TOOLKIT_NAME: (), BETA: ("k2", "k3", WORKER_B)}
+
+
 def test_a_coordinators_catalogue_lists_every_toolkit_it_reaches_naming_who_runs_it(tmp_path, monkeypatch,
                                                                                     configure):
     """E1-F4 (main's ruling): an analyst's turn catalogue lists its own toolkit's tools, then each toolkit
@@ -405,17 +421,21 @@ def test_a_coordinators_catalogue_lists_every_toolkit_it_reaches_naming_who_runs
         return dict(re.findall(r"^Available tools in (\w+)(.*):$", text, flags=re.M))
 
     shown = coordinator._catalogue()
-    assert blocks(shown) == {fixture.TOOLKIT_NAME: "", BETA: f", run by {WORKER_B} (brief one of them to call "
-                                                            "these; your own calls run the toolkits above)"}, shown
+    assert blocks(shown) == {fixture.TOOLKIT_NAME: "", BETA: f", run by the definitions {WORKER_B} your grant may "
+                                                            "spawn (spawn one to call these)"}, shown
     assert f"  {BETA}.{BETA_PKG}.count_words: " in shown and GAMMA not in shown
-    # A child whose seat runs gamma: gamma's tools join, named by the child's instance.
+    # A child whose seat runs gamma: gamma's tools join, named by the child's instance; one that failed
+    # counts for nothing.
     gk = definition_of("analyst").model_copy(update={"toolkits": (GAMMA,), "grant": Grant()})
     spawner.run.spawn("lead", gk, call="c2", name="gk")
     spawner.children["gk"] = Child(instance="gk", parent="lead", definition="analyst", source="gk",
-                                   unit=SimpleNamespace(seat=add_seat("pt", "gk", gk)), status="filed")
+                                   unit=SimpleNamespace(seat=add_seat("pt", "gk", gk)), status="failed")
+    assert GAMMA not in coordinator._catalogue()
+    spawner.children["gk"].status = "filed"
     shown = coordinator._catalogue()
     assert set(blocks(shown)) == {fixture.TOOLKIT_NAME, BETA, GAMMA}, shown
-    assert blocks(shown)[GAMMA].startswith(", run by gk ") and f"  {GAMMA}.{GAMMA_PKG}.count_words: " in shown
+    assert blocks(shown)[GAMMA] == ", run by your children gk (brief one to call these)", shown
+    assert f"  {GAMMA}.{GAMMA_PKG}.count_words: " in shown
 
 
 class _CallsBeta:

@@ -364,6 +364,12 @@ class PersistentSandbox:
             self._alive = False
         return self._alive
 
+    @property
+    def holds_session(self) -> bool:
+        """Whether this REPL or a REPL of its pool is running, so a move of its commit clears session
+        state (``move_to``: it restarts, its pool closes)."""
+        return self.is_alive or any(child.is_alive for child in self._pool.values())
+
     async def start(self) -> None:
         """Spawn the REPL subprocess.  Idempotent if already running."""
         if self.is_alive:
@@ -714,9 +720,11 @@ class PersistentSandbox:
                 self.call_environment, self.call_stamp, self.call_commit = self.environment, None, None
                 return {"exit_code": 1, "stdout": "",
                         "stderr": f"toolkit {toolkit} is not one this unit runs ({self.toolkit})"}
-            if not other._ran or other.start_failure is not None:
+            in_default = environment is None or environment.name == other.environment.name
+            if in_default and (not other._ran or other.start_failure is not None):
                 # Its first start, as the default's at the unit's first turn: a failure is the turn's
-                # (ReplStartFailed raised out of the call), kept for the unit (T1-F5).
+                # (ReplStartFailed raised out of the call), kept for the unit (T1-F5). A call routed to
+                # another environment runs in that toolkit's pool alone and starts nothing else.
                 await other.start_for_unit()
             result = await other.call_tool(module, fn, args, timeout_s=timeout_s, environment=environment)
             self._notice = other.take_notice()

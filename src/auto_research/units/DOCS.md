@@ -668,8 +668,10 @@ same-turn call, the coders follow the toolkit).
   told only to the units that run it (main's ruling on row E1's F10, 2026-12-04).
 - **The holder's answer at its commit** (`Chain._reload_holder`, row T1's F7): "Your toolkit <target> now
   reads at <sha10>: the tool is declared to you and callable in this turn." then "Your <target> REPL
-  restarted on it, so its earlier variables are gone." when that REPL was running, else "Your <target>
-  REPL starts on it at its first call." (its other REPLs untouched). `analyst.toolkit.load_error` lists the
+  restarted on it, so its earlier variables are gone." when that REPL or a REPL of its pool was running
+  (`PersistentSandbox.holds_session`), else "Your <target> REPL starts on it at its first call." (its
+  other REPLs untouched); a target REPL whose start failed for good (T1-F5) reads "the tool is declared to
+  you. Your <target> REPL could not start (<why>); brief a unit running <target> to call it." `analyst.toolkit.load_error` lists the
   problems of the toolkits that moved alone (`ToolkitRegistry.problems_of`, row T1's F8).
 - **The notice**, word for word (`pipeline.chain_notice_text`): "<seat_id> has proposed addition of
   the toolkit: <chain>, of which <succeeded_chain> were added and available now." (`<seat_id>` the
@@ -2152,3 +2154,10 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   first call, `ReplStartFailed` out of the call: a `HarnessFault`). T1-F7: `_reload_holder` names the
   target's REPL and says "restarted" only for a running one. T1-F8: `analyst.toolkit.load_error` reads
   `ToolkitRegistry.problems_of(moved)`.
+- 2026-12-04 — Row O1-fix review (`unit_repl_O1fix.md`): F2 a call routed to another environment of a second
+  toolkit starts that toolkit's pool alone; F4 `pipeline_target_problem` reads the templates only when the
+  holder and its children leave the target out; F6 `_reload_holder` counts pool REPLs as running and words a
+  target REPL whose start failed; F9 the catalogue labels children (brief) apart from spawnable definitions
+  (spawn); F7 tests added. Awaiting a ruling: F1 (a REPL launched that dies while booting is the call's
+  error), F3 (the catalogue built before a regrant applies), F5 (`_children_seats` beside
+  `Spawner.children_of`).

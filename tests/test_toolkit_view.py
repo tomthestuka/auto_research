@@ -293,6 +293,12 @@ def test_a_package_naming_no_environment_is_tested_in_its_own_toolkits_default(t
     spec = worker.registry.spec(stamp)
     call = Call(entry=ToolEntry(producer=stamp, module=spec["module"], fn=spec["fn"]), call_id="c1", context={},
                 args={"path": "x"}, sent={"path": "x"})
+    # A call routed to another environment runs in beta's pool alone: beta's default REPL is not started.
+    gamma_env = worker.sandbox.other_toolkits[BETA].environments()[-1]
+    routed = Call(entry=call.entry, call_id="c0", context={}, args={"path": "x"}, sent={"path": "x"}, route=gamma_env)
+    assert gamma_env.name == "ar-gamma" and asyncio.run(provider.run(routed)) == {"exit_code": 0, "stdout": "ok"}
+    assert calls == [("stamp_utils.lib.words", "stamp", gamma_env)]
+    calls.clear()
     assert asyncio.run(provider.run(call)) == {"exit_code": 0, "stdout": "ok"}
     assert calls == ["start", ("stamp_utils.lib.words", "stamp", None)]
     assert (worker.sandbox.call_environment.name, worker.sandbox.call_stamp, worker.sandbox.call_commit) == (
@@ -339,6 +345,13 @@ def test_a_holders_commit_names_the_repl_that_moved_and_says_restarted_only_for_
     said = asyncio.run(Chain(lead=worker)._reload_holder())
     assert restarted == [head]
     assert said.endswith(f"Your {GAMMA} REPL restarted on it, so its earlier variables are gone."), said
+    # A REPL whose start failed for good (T1-F5): the tool is declared, and a unit running gamma calls it.
+    gamma._alive, gamma.start_failure = False, "the gamma_toolkit REPL could not start (OSError: no)"
+    head = _later_commit(roots[GAMMA])
+    said = asyncio.run(Chain(lead=worker)._reload_holder())
+    assert said == (f"Your toolkit {GAMMA} now reads at {head[:10]}: the tool is declared to you. Your {GAMMA} REPL "
+                    f"could not start (the gamma_toolkit REPL could not start (OSError: no)); brief a unit running "
+                    f"{GAMMA} to call it."), said
 
 
 def test_a_moved_toolkits_load_error_lists_its_own_problems_never_another_toolkits(tmp_path, runtime, configure):

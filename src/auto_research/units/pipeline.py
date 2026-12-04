@@ -818,9 +818,11 @@ class Chain:
         # when it was running, and the holder's other REPLs keep their variables (T1-F7).
         repl_of = getattr(getattr(self.lead, "sandbox", None), "repl_of", None)
         try:
-            alive = bool(getattr(repl_of(target), "is_alive", False)) if repl_of is not None else False
+            moving = repl_of(target) if repl_of is not None else None
         except KeyError:
-            alive = False
+            moving = None
+        alive = bool(getattr(moving, "holds_session", False))
+        failed = getattr(moving, "start_failure", None)
         try:
             head = await self.lead.move_toolkit(why="commit", toolkit=target)
         except Exception as exc:  # noqa: BLE001 — the landing stands; the holder is told what did not move
@@ -829,6 +831,9 @@ class Chain:
         if head is None:
             return ""
         self._holder_moved = True
+        if failed:  # its REPL never started (T1-F5): the tool runs in a unit whose REPL on it does
+            return (f"Your toolkit {target} now reads at {head[:10]}: the tool is declared to you. Your "
+                    f"{target} REPL could not start ({failed}); brief a unit running {target} to call it.")
         repl = (f"Your {target} REPL restarted on it, so its earlier variables are gone." if alive else
                 f"Your {target} REPL starts on it at its first call.")
         return (f"Your toolkit {target} now reads at {head[:10]}: the tool is declared to "

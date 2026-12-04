@@ -1187,10 +1187,11 @@ class AnalystAgent(Unit):
         templates = self.__dict__.get("_spawn_templates")
         if templates is None and self.definition.grant is not None and self.definition.grant.spawn:
             templates = self._spawn_templates = load_definitions()  # frozen for the run: read once
+        children = self._children_seats()
         others = {kit: runners for kit, runners in toolkits_reached(
-            self.definition, children=self._children_seats(), templates=templates).items() if runners}
+            self.definition, children=children, templates=templates).items() if runners}
         if others:
-            parts.append(self._reached_catalogue(others))
+            parts.append(self._reached_catalogue(others, children=set(children)))
         return "\n".join(part for part in parts if part) or None
 
     def _children_seats(self) -> dict[str, Any]:
@@ -1211,10 +1212,11 @@ class AnalystAgent(Unit):
                 found[held.instance] = definition
         return found
 
-    def _reached_catalogue(self, others: Mapping[str, tuple[str, ...]]) -> str:
+    def _reached_catalogue(self, others: Mapping[str, tuple[str, ...]], *, children: set[str]) -> str:
         """The tools of each toolkit in ``others`` (toolkit -> who runs it), which this unit does not run
-        itself: one block per toolkit naming who runs it, from a registry over those checkouts kept for
-        the unit's life and read again when a checkout's HEAD moved."""
+        itself: one block per toolkit naming its runners (those in ``children`` its children, to brief;
+        the others definitions its grant may spawn, to spawn), from a registry over those checkouts kept
+        for the unit's life and read again when a checkout's HEAD moved."""
         from auto_research.sandbox.registry import ToolkitRegistry
         from auto_research.toolkit_contract import toolkit_named
 
@@ -1228,8 +1230,12 @@ class AnalystAgent(Unit):
         for kit, runners in others.items():
             tools = [registry.describe_tool(name) for name in registry.list_tools() if registry.toolkit_of(name) == kit]
             if tools:
-                lines.append(f"Available tools in {kit}, run by {', '.join(runners)} (brief one of them to "
-                             "call these; your own calls run the toolkits above):")
+                kids = [r for r in runners if r in children]
+                spawnable = [r for r in runners if r not in children]
+                said = ([f"your children {', '.join(kids)} (brief one to call these)"] if kids else []) + (
+                    [f"the definitions {', '.join(spawnable)} your grant may spawn (spawn one to call these)"]
+                    if spawnable else [])
+                lines.append(f"Available tools in {kit}, run by {'; and by '.join(said)}:")
                 lines += [f"  {tool}" for tool in tools]
         return "\n".join(lines)
 

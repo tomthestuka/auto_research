@@ -794,8 +794,9 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
     from the ledger (`Unit._history_seed`), then its brief and its catalogue (`_catalogue`: the tools of
     every toolkit `units.definitions.toolkits_reached` gives it, its own registry's first, then each toolkit
     only a child or a definition its grant may spawn runs, from an unpinned registry over those checkouts
-    refreshed when a HEAD moved, each block "Available tools in <toolkit>, run by <names> (brief one of
-    them to call these; ...)"; a toolkit no unit it reaches runs is left out, main's ruling on E1's F4); runs
+    refreshed when a HEAD moved, each block "Available tools in <toolkit>, run by your children <instances>
+    (brief one to call these)" and/or "the definitions <names> your grant may spawn (spawn one to call
+    these)"; a toolkit no unit it reaches runs is left out, main's ruling on E1's F4); runs
     one unit turn over its execution source (`Unit.execution_source`, a `SandboxToolProvider`) and returns
     the `AnalystReport` it filed. An analyst without a sandbox and a registry raises `RuntimeError` before
     any model call (a wiring error, ruling Q3). Its `$ref`s
