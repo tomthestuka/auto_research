@@ -529,7 +529,9 @@ private `/tmp`, no API credentials); a unit's store keys reach only its
 REPL; no jail mounts a store; no admin secret reaches a model's process; jailed Python reads a read-only bytecode cache
 per environment fingerprint (4a).
 
-**Data store** (step 0b, `store/DOCS.md`): S3 bytes + a Postgres catalog. The launch starts a local store (versitygw,
+**Data store** (step 0b, `store/DOCS.md`): S3 bytes + a Postgres catalog. The clients agents use (the toolkit's `storelib`, boto3)
+stay natively compatible with real online S3: a local server's gap is closed on the service side (its configuration,
+a server-side component, or upstream), never by a client special case (user ruling 2026-12-04). The launch starts a local store (versitygw,
 Postgres; both outlive the run; alive is read from `server.lock`, the kernel's lock every server holds, and serving
 from each server's own answer: the health endpoints, Postgres's ping), revokes dead runs' keys and reconciles before
 preflight; whether the store answered is the wheels' signal, never ours (§1: botocore's transport errors or a 5xx
@@ -1597,6 +1599,11 @@ commands on Telegram/Slack only.
   keys never expire (revoked at run end, dead runs swept; logins end after 7 days); a process outliving its call writes
   into the next window; one store per CI run, and a nested read-only manifest call goes undetected; "current" moves only
   at launch; the remote kind has no key adapter and no read records.
+- **Overwrite** (Q16, user ruling 2026-12-04): writes are create-once by the helper's `If-None-Match: *`; a writer
+skipping it adds a version over an existing key (the old version kept; receipts pin versions). Kept as the production
+pattern (immutable names + the catalog as commit point); a policy denying unconditional puts is not added: versitygw
+v1.11.0 then refuses `CreateMultipartUpload` (no `s3:ObjectCreationOperation` key), and it has no lifecycle rule for
+incomplete multipart uploads (`logs/dev/research/s3_no_overwrite_20261204.md`).
 - **Store liveness residuals** (2026-12-03, `store/DOCS.md`): a CI store silent at a watched call's close is still
   charged to the change (`layer_b.returns.store`), only its opening read is infrastructure (row G1); a change that
   breaks its own store reads as `infrastructure.store_unanswered`, bounded by the three no-cost submissions; a run
@@ -2001,3 +2008,6 @@ periods, one clause per ruling; detail in git history.
   the restart limit, no overseer review but the overseer told, stopped units never wired again at a resume; oracle
   `tests/invariants/test_subtree_stop.py`; live S7: run 2a (our own loop, lead's model decided the stop) passed,
   $1.36, 2b (claude-agent-sdk) passed $0.46; residuals in §13; README says a parent can stop a stalled child.
+- 2026-12-04 — Rulings (user): the store's clients stay natively compatible with real online S3, a local server's
+  gap closed on the service side; the overwrite residual kept (production pattern, no deny policy, no reconciler flag);
+  memory: a REPL per unit starts at its first turn, budget 60% of RAM for 20 units (M0: idle 1.5–6.1 GiB).
