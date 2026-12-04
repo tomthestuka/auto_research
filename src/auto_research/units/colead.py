@@ -99,7 +99,11 @@ class AnalystColeadAgent(Unit):
             status_values=(), report_class=VERDICT_CLASS, edit_description="",
         )
         source = self.execution_source(report_workspace=workspace)
-        messages = [ModelMessage(role="system", content=self.prompt), ModelMessage(role="user", content=task)]
+        # Where the tree lies is the turn's reach (on its start line), told with the turn's instructions; the
+        # minted task names no folder, so it is the same bytes in every run.
+        where = (self.binding or {}).get("submission")
+        system = f"{self.prompt}\n\nThis review's submitted tree: {where}" if where else self.prompt
+        messages = [ModelMessage(role="system", content=system), ModelMessage(role="user", content=task)]
         self.last_response = None  # the stop an unfiled end reads is this turn's
         try:
             end = await self.run_turn(TurnTask(action=REVIEW_ACTION, messages=messages, base=None, source=source,
@@ -121,17 +125,21 @@ class AnalystColeadAgent(Unit):
         self._reviews = int(state.get("reviews") or 0)
 
 
-def review_task(tool_spec: Any, *, diff: str, gate: Any, worktree: Path,
+def review_task(tool_spec: Any, *, diff: str, gate: Any,
                 prior_review: ToolReviewVerdict | None = None, lead_rebuttal: str | None = None,
                 dependencies: Sequence[str] = (), ci_store: bool = False) -> str:
-    """A review's task: the brief, the diff, the CI pipeline's report, the tree it may run, and with a
-    rebuttal the prior verdict and the holder's answer to it."""
+    """A review's task: the brief, the diff, the CI pipeline's report, how to run the tree, and with a
+    rebuttal the prior verdict and the holder's answer to it. It names no folder: the minted task holds only
+    what the review is about, the same in every run; where the tree lies is the turn's reach, told beside it
+    (:meth:`AnalystColeadAgent.review`)."""
     payload: dict[str, Any] = {
-        "tool_spec": tool_spec.model_dump(mode="json"),
+        # The brief as written: its run-made id and clock time are no part of it, so the minted task is the same
+        # bytes for the same review in every run.
+        "tool_spec": tool_spec.model_dump(mode="json", exclude={"id", "created_at"}),
         **({"links_this_builds_on": list(dependencies)} if dependencies else {}),
         "diff": diff,
-        "submitted_tree": (f"{worktree} (read-only, on your shell's Python path; run its tests and the tool "
-                           "there, with bash_exec)"),
+        "submitted_tree": ("read-only, on your shell's Python path, at the folder your instructions name; run "
+                           "its tests and the tool there, with bash_exec"),
         "gate_report": {
             "passed": gate.passed,
             "jobs": [j.model_dump(mode="json") for j in gate.jobs],
@@ -306,7 +314,7 @@ class LinkReviews:
             validation = [v.model_dump() if hasattr(v, "model_dump") else dict(v) for v in (self.validation() or ())]
             ci_spec = {"mirror": ci.mirror_of(config_paths.load_orchestration_config()), "writes": tools.writes,
                        "validation": validation, "tools": tools.entries}
-        task = review_task(tool_spec, diff=build_diff_bundle(worktree, self.target), gate=gate, worktree=worktree,
+        task = review_task(tool_spec, diff=build_diff_bundle(worktree, self.target), gate=gate,
                            prior_review=prior_review, lead_rebuttal=lead_rebuttal, dependencies=dependencies,
                            ci_store=ci_spec is not None)
         shell = _ReviewShell(None, ci_spec, Path())

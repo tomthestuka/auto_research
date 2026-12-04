@@ -3721,13 +3721,13 @@
     "defaulted": [],
     "args": null,
     "returned": null,
-    "data": "{\"diff\": \"### NEW FILE: demo_utils/lib/demo_totals.py\\n```python\\n\\\"\\\"\\\"Total counts per band over a reduced product CSV.\\\"\\\"\\\"\\n\\nfrom pathlib import Path\\n\\nfrom demo_utils.lib.demo_help import read_band_rows\\n\\n\\ndef band_totals(csv_path, out_dir):\\n    \\\"\\\"\\\"Total low and high counts, written to ``<out_dir>/band_totals.csv`` and declared as a product.\\\"\\\"\\\"\\n    rows = read_band_rows(csv_path)\\n    low = sum(r[\\\"low_counts\\\"] for r in rows)\\n    high = sum(r[\\\"high_counts\\\"] for r in rows)\\n    table = Path(out_dir) / \\\"band_totals.csv\\\"\\n    table.write_text(f\\\"band,counts\\\\nlow,{low!r}\\\\nhigh,{high!r}\\\\n\\\", encoding=\\\"utf-8\\\")\\n    return {\\\"stdout\\\": f\\\"low={low!r} high={high!r}\\\",\\n            \\\"products\\\": [{\\\"path\\\": str(table), \\\"caption\\\": \\\"Total counts per band\\\"}]}\\n\\n```\\n\\n### MODIFIED: demo_utils/skills/__init__.py\\n```diff\\ndiff --git a/demo_utils/skills/__init__.py b/demo_utils/skills/__init__.py\\nindex c83ff41..343c746 100644\\n--- a/demo_utils/skills/__init__.py\\n+++ b/demo_utils/skills/__init__.py\\n@@ -116,4 +116,19 @@ TOOL_MANIFEST: dict = {\\n         },\\n         \\\"returns\\\": {\\\"$stdout\\\": \\\"measured\\\"},\\n     },\\n+    \\\"research_toolkit.demo_utils.band_totals\\\": {\\n+        \\\"module\\\": \\\"demo_utils.lib.demo_totals\\\",\\n+        \\\"fn\\\": \\\"band_totals\\\",\\n+        \\\"description\\\": \\\"Total counts per band of a reduced product CSV, as a table.\\\",\\n+        \\\"args_schema\\\": {\\n+            \\\"type\\\": \\\"object\\\",\\n+            \\\"properties\\\": {\\n+                \\\"csv_path\\\": {\\\"kind\\\": \\\"path\\\", \\\"type\\\": \\\"string\\\", \\\"description\\\": \\\"Path of the product CSV.\\\"},\\n+                \\\"out_dir\\\": {\\\"kind\\\": \\\"output\\\", \\\"shape\\\": \\\"folder\\\", \\\"type\\\": \\\"string\\\",\\n+                            \\\"description\\\": \\\"Folder the table is written to.\\\"},\\n+            },\\n+            \\\"required\\\": [\\\"csv_path\\\", \\\"out_dir\\\"],\\n+        },\\n+        \\\"returns\\\": {\\\"$stdout\\\": \\\"measured\\\", \\\"$products\\\": \\\"measured\\\"},\\n+    },\\n }\\n```\\n\\n### NEW FILE: demo_utils/tests/test_demo_totals.py\\n```python\\n\\\"\\\"\\\"Checks for the band totals, on a marked synthetic product.\\\"\\\"\\\"\\n\\nfrom demo_utils.lib.demo_totals import band_totals\\nfrom demo_utils.tests.test_demo_summary import write_csv\\n\\n\\ndef test_band_totals_sum_each_band(tmp_path):\\n    (tmp_path / \\\"out\\\").mkdir()\\n    out = band_totals(write_csv(tmp_path / \\\"product.csv\\\"), str(tmp_path / \\\"out\\\"))\\n    assert out[\\\"stdout\\\"] == \\\"low=1200.0 high=1900.0\\\"\\n\\n```\", \"gate_report\": {\"findings\": [{\"detail\": \"demo_utils/tests/test_demo_totals.py:1 — incompleteness marker 'synthetic' (recorded, not a hard-fail)\", \"layer\": \"A\", \"name\": \"no_fabrication.vocabulary_finding\", \"passed\": true}], \"jobs\": [{\"checks\": [\"structural.changes_allowed\", \"structural.tests_left_tree_unchanged\"], \"name\": \"change_scope\", \"reason\": \"\", \"status\": \"pass\"}, {\"checks\": [\"structural.env_resolves\"], \"name\": \"environments\", \"reason\": \"\", \"status\": \"pass\"}, {\"checks\": [\"no_fabrication.scan\"], \"name\": \"no_fabrication\", \"reason\": \"\", \"status\": \"pass\"}, {\"checks\": [\"structural.toolkits_apart\", \"structural.test_present\", \"structural.tool_manifest_entry\", \"structural.manifest_keys\", \"structural.manifest_literal\"], \"name\": \"structural\", \"reason\": \"\", \"status\": \"pass\"}, {\"checks\": [\"structural.return_roles\", \"structural.argument_kinds\", \"layer_b.returns\"], \"name\": \"minting\", \"reason\": \"\", \"status\": \"pass\"}, {\"checks\": [\"determinism\", \"layer_b.pytest\", \"layer_b.skipped\"], \"name\": \"tests\", \"reason\": \"\", \"status\": \"pass\"}, {\"checks\": [\"layer_b.regression\"], \"name\": \"regression\", \"reason\": \"\", \"status\": \"pass\"}], \"layer_a\": [{\"detail\": \"\", \"layer\": \"A\", \"name\": \"structural.changes_allowed\", \"passed\": true}, {\"detail\": \"\", \"layer\": \"A\", \"name\": \"structural.toolkits_apart\", \"passed\": true}, {\"detail\": \"\", \"layer\": \"A\", \"name\": \"structural.env_resolves\", \"passed\": true}, {\"detail\": \"\", \"layer\": \"A\", \"name\": \"structural.test_present\", \"passed\": true}, {\"detail\": \"\", \"layer\": \"A\", \"name\": \"structural.tool_manifest_entry\", \"passed\": true}, {\"detail\": \"\", \"layer\": \"A\", \"name\": \"structural.manifest_keys\", \"passed\": true}, {\"detail\": \"\", \"layer\": \"A\", \"name\": \"structural.manifest_literal\", \"passed\": true}, {\"detail\": \"\", \"layer\": \"A\", \"name\": \"structural.return_roles\", \"passed\": true}, {\"detail\": \"\", \"layer\": \"A\", \"name\": \"structural.argument_kinds\", \"passed\": true}, {\"detail\": \"clean\", \"layer\": \"A\", \"name\": \"no_fabrication.scan\", \"passed\": true}, {\"detail\": \"\", \"layer\": \"A\", \"name\": \"structural.tests_left_tree_unchanged\", \"passed\": true}, {\"detail\": \"\", \"layer\": \"A\", \"name\": \"determinism\", \"passed\": true}], \"layer_b\": [{\"detail\": \"\", \"layer\": \"B\", \"name\": \"layer_b.pytest\", \"passed\": true}, {\"detail\": \"\", \"layer\": \"B\", \"name\": \"layer_b.skipped\", \"passed\": true}, {\"detail\": \"1 of 1 watched tool(s) called\", \"layer\": \"B\", \"name\": \"layer_b.returns\", \"passed\": true}, {\"detail\": \"\", \"layer\": \"B\", \"name\": \"layer_b.regression\", \"passed\": true}], \"live_tests_not_run\": \"\", \"passed\": true}, \"review_semantics\": \"Code review only — judge the tool code and its committed tests, not the research finding. approved=true only if the code matches the brief, the tests are the right ones and strict enough, there is no fabrication, and no blocking bug remains. Otherwise approved=false with specific, actionable issues; set checks_adequate=false when the weakness is in the verification.\", \"submitted_tree\": \"<root>/runtime/runs/freeze-<12:0>/authoring/research_toolkit/analyst_lead_c1_0/tree (read-only, on your shell's Python path; run its tests and the tool there, with bash_exec)\", \"tool_spec\": {\"arguments\": [{\"kind\": \"path\", \"name\": \"csv_path\"}, {\"kind\": \"output\", \"name\": \"out_dir\"}], \"created_at\": \"<time>\", \"depends_on\": [], \"disposition\": \"extend_existing\", \"expected_behavior\": \"band_totals(csv_path, out_dir) sums each band over the rows of a product CSV and writes the totals as a declared table.\", \"id\": \"toolspec-<12:4>\", \"notes\": null, \"observed_issue\": null, \"proposed_checks\": [], \"proposed_tool_name\": \"band_totals\", \"replication_tolerance\": null, \"request_kind\": \"new_capability\", \"returns\": [{\"description\": \"the summed counts per band\", \"key\": \"totals\"}], \"science_context\": \"Total counts per band are the denominator of every band ratio.\", \"target_domain\": \"demo_utils\", \"validation_data\": [{\"bucket\": \"demo\", \"key\": \"counts/s1/1a2b3c4d/rows.csv\", \"store\": \"db\", \"version_id\": \"v1\"}]}}"
+    "data": "{\"diff\": \"### NEW FILE: demo_utils/lib/demo_totals.py\\n```python\\n\\\"\\\"\\\"Total counts per band over a reduced product CSV.\\\"\\\"\\\"\\n\\nfrom pathlib import Path\\n\\nfrom demo_utils.lib.demo_help import read_band_rows\\n\\n\\ndef band_totals(csv_path, out_dir):\\n    \\\"\\\"\\\"Total low and high counts, written to ``<out_dir>/band_totals.csv`` and declared as a product.\\\"\\\"\\\"\\n    rows = read_band_rows(csv_path)\\n    low = sum(r[\\\"low_counts\\\"] for r in rows)\\n    high = sum(r[\\\"high_counts\\\"] for r in rows)\\n    table = Path(out_dir) / \\\"band_totals.csv\\\"\\n    table.write_text(f\\\"band,counts\\\\nlow,{low!r}\\\\nhigh,{high!r}\\\\n\\\", encoding=\\\"utf-8\\\")\\n    return {\\\"stdout\\\": f\\\"low={low!r} high={high!r}\\\",\\n            \\\"products\\\": [{\\\"path\\\": str(table), \\\"caption\\\": \\\"Total counts per band\\\"}]}\\n\\n```\\n\\n### MODIFIED: demo_utils/skills/__init__.py\\n```diff\\ndiff --git a/demo_utils/skills/__init__.py b/demo_utils/skills/__init__.py\\nindex c83ff41..343c746 100644\\n--- a/demo_utils/skills/__init__.py\\n+++ b/demo_utils/skills/__init__.py\\n@@ -116,4 +116,19 @@ TOOL_MANIFEST: dict = {\\n         },\\n         \\\"returns\\\": {\\\"$stdout\\\": \\\"measured\\\"},\\n     },\\n+    \\\"research_toolkit.demo_utils.band_totals\\\": {\\n+        \\\"module\\\": \\\"demo_utils.lib.demo_totals\\\",\\n+        \\\"fn\\\": \\\"band_totals\\\",\\n+        \\\"description\\\": \\\"Total counts per band of a reduced product CSV, as a table.\\\",\\n+        \\\"args_schema\\\": {\\n+            \\\"type\\\": \\\"object\\\",\\n+            \\\"properties\\\": {\\n+                \\\"csv_path\\\": {\\\"kind\\\": \\\"path\\\", \\\"type\\\": \\\"string\\\", \\\"description\\\": \\\"Path of the product CSV.\\\"},\\n+                \\\"out_dir\\\": {\\\"kind\\\": \\\"output\\\", \\\"shape\\\": \\\"folder\\\", \\\"type\\\": \\\"string\\\",\\n+                            \\\"description\\\": \\\"Folder the table is written to.\\\"},\\n+            },\\n+            \\\"required\\\": [\\\"csv_path\\\", \\\"out_dir\\\"],\\n+        },\\n+        \\\"returns\\\": {\\\"$stdout\\\": \\\"measured\\\", \\\"$products\\\": \\\"measured\\\"},\\n+    },\\n }\\n```\\n\\n### NEW FILE: demo_utils/tests/test_demo_totals.py\\n```python\\n\\\"\\\"\\\"Checks for the band totals, on a marked synthetic product.\\\"\\\"\\\"\\n\\nfrom demo_utils.lib.demo_totals import band_totals\\nfrom demo_utils.tests.test_demo_summary import write_csv\\n\\n\\ndef test_band_totals_sum_each_band(tmp_path):\\n    (tmp_path / \\\"out\\\").mkdir()\\n    out = band_totals(write_csv(tmp_path / \\\"product.csv\\\"), str(tmp_path / \\\"out\\\"))\\n    assert out[\\\"stdout\\\"] == \\\"low=1200.0 high=1900.0\\\"\\n\\n```\", \"gate_report\": {\"findings\": [{\"detail\": \"demo_utils/tests/test_demo_totals.py:1 — incompleteness marker 'synthetic' (recorded, not a hard-fail)\", \"layer\": \"A\", \"name\": \"no_fabrication.vocabulary_finding\", \"passed\": true}], \"jobs\": [{\"checks\": [\"structural.changes_allowed\", \"structural.tests_left_tree_unchanged\"], \"name\": \"change_scope\", \"reason\": \"\", \"status\": \"pass\"}, {\"checks\": [\"structural.env_resolves\"], \"name\": \"environments\", \"reason\": \"\", \"status\": \"pass\"}, {\"checks\": [\"no_fabrication.scan\"], \"name\": \"no_fabrication\", \"reason\": \"\", \"status\": \"pass\"}, {\"checks\": [\"structural.toolkits_apart\", \"structural.test_present\", \"structural.tool_manifest_entry\", \"structural.manifest_keys\", \"structural.manifest_literal\"], \"name\": \"structural\", \"reason\": \"\", \"status\": \"pass\"}, {\"checks\": [\"structural.return_roles\", \"structural.argument_kinds\", \"layer_b.returns\"], \"name\": \"minting\", \"reason\": \"\", \"status\": \"pass\"}, {\"checks\": [\"determinism\", \"layer_b.pytest\", \"layer_b.skipped\"], \"name\": \"tests\", \"reason\": \"\", \"status\": \"pass\"}, {\"checks\": [\"layer_b.regression\"], \"name\": \"regression\", \"reason\": \"\", \"status\": \"pass\"}], \"layer_a\": [{\"detail\": \"\", \"layer\": \"A\", \"name\": \"structural.changes_allowed\", \"passed\": true}, {\"detail\": \"\", \"layer\": \"A\", \"name\": \"structural.toolkits_apart\", \"passed\": true}, {\"detail\": \"\", \"layer\": \"A\", \"name\": \"structural.env_resolves\", \"passed\": true}, {\"detail\": \"\", \"layer\": \"A\", \"name\": \"structural.test_present\", \"passed\": true}, {\"detail\": \"\", \"layer\": \"A\", \"name\": \"structural.tool_manifest_entry\", \"passed\": true}, {\"detail\": \"\", \"layer\": \"A\", \"name\": \"structural.manifest_keys\", \"passed\": true}, {\"detail\": \"\", \"layer\": \"A\", \"name\": \"structural.manifest_literal\", \"passed\": true}, {\"detail\": \"\", \"layer\": \"A\", \"name\": \"structural.return_roles\", \"passed\": true}, {\"detail\": \"\", \"layer\": \"A\", \"name\": \"structural.argument_kinds\", \"passed\": true}, {\"detail\": \"clean\", \"layer\": \"A\", \"name\": \"no_fabrication.scan\", \"passed\": true}, {\"detail\": \"\", \"layer\": \"A\", \"name\": \"structural.tests_left_tree_unchanged\", \"passed\": true}, {\"detail\": \"\", \"layer\": \"A\", \"name\": \"determinism\", \"passed\": true}], \"layer_b\": [{\"detail\": \"\", \"layer\": \"B\", \"name\": \"layer_b.pytest\", \"passed\": true}, {\"detail\": \"\", \"layer\": \"B\", \"name\": \"layer_b.skipped\", \"passed\": true}, {\"detail\": \"1 of 1 watched tool(s) called\", \"layer\": \"B\", \"name\": \"layer_b.returns\", \"passed\": true}, {\"detail\": \"\", \"layer\": \"B\", \"name\": \"layer_b.regression\", \"passed\": true}], \"live_tests_not_run\": \"\", \"passed\": true}, \"review_semantics\": \"Code review only — judge the tool code and its committed tests, not the research finding. approved=true only if the code matches the brief, the tests are the right ones and strict enough, there is no fabrication, and no blocking bug remains. Otherwise approved=false with specific, actionable issues; set checks_adequate=false when the weakness is in the verification.\", \"submitted_tree\": \"read-only, on your shell's Python path, at the folder your instructions name; run its tests and the tool there, with bash_exec\", \"tool_spec\": {\"arguments\": [{\"kind\": \"path\", \"name\": \"csv_path\"}, {\"kind\": \"output\", \"name\": \"out_dir\"}], \"depends_on\": [], \"disposition\": \"extend_existing\", \"expected_behavior\": \"band_totals(csv_path, out_dir) sums each band over the rows of a product CSV and writes the totals as a declared table.\", \"notes\": null, \"observed_issue\": null, \"proposed_checks\": [], \"proposed_tool_name\": \"band_totals\", \"replication_tolerance\": null, \"request_kind\": \"new_capability\", \"returns\": [{\"description\": \"the summed counts per band\", \"key\": \"totals\"}], \"science_context\": \"Total counts per band are the denominator of every band ratio.\", \"target_domain\": \"demo_utils\", \"validation_data\": [{\"bucket\": \"demo\", \"key\": \"counts/s1/1a2b3c4d/rows.csv\", \"store\": \"db\", \"version_id\": \"v1\"}]}}"
    },
    {
     "handle": "analyst_lead:r1",
     "kind": "result",
-    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:5>",
-    "sha256": "<64:5>",
+    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:4>",
+    "sha256": "<64:4>",
     "produced_by": "toolspec",
     "call_id": null,
     "toolkit": null,
@@ -3759,14 +3759,14 @@
    {
     "handle": "analyst_lead:c1",
     "kind": "commit",
-    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:6>",
-    "sha256": "<64:6>",
+    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:5>",
+    "sha256": "<64:5>",
     "produced_by": "approve_edit",
     "call_id": null,
     "toolkit": null,
     "toolkit_commit": null,
     "toolkit_root": null,
-    "env": "<64:7>",
+    "env": "<64:6>",
     "env_untested": false,
     "args_sha256": null,
     "inputs": [],
@@ -3789,7 +3789,7 @@
     "defaulted": [],
     "args": null,
     "returned": null,
-    "data": "{\"branch\": \"ai\", \"commit_sha\": \"<40:8>\", \"gate_passed\": true, \"review_approved\": true, \"submissions_used\": 1, \"submit_cap\": 1, \"tool\": \"band_totals\", \"toolspec\": \"analyst_lead:r1\", \"toolspec_sha256\": \"<64:5>\"}"
+    "data": "{\"branch\": \"ai\", \"commit_sha\": \"<40:7>\", \"gate_passed\": true, \"review_approved\": true, \"submissions_used\": 1, \"submit_cap\": 1, \"tool\": \"band_totals\", \"toolspec\": \"analyst_lead:r1\", \"toolspec_sha256\": \"<64:4>\"}"
    }
   ],
   "ledger": [
@@ -3818,7 +3818,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "analyst_worker_0#<12:9>"
+      "turn": "analyst_worker_0#<12:8>"
      },
      "is_error": false,
      "iteration": 1,
@@ -3853,7 +3853,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "analyst_worker_0#<12:9>"
+      "turn": "analyst_worker_0#<12:8>"
      },
      "is_error": false,
      "iteration": 2,
@@ -3888,7 +3888,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "analyst_worker_0#<12:9>"
+      "turn": "analyst_worker_0#<12:8>"
      },
      "is_error": false,
      "iteration": 3,
@@ -3925,7 +3925,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "analyst_lead#<12:10>"
+      "turn": "analyst_lead#<12:9>"
      },
      "is_error": false,
      "iteration": 1,
@@ -3973,7 +3973,8 @@
       "documents": [],
       "figures": [],
       "part": "tool_result",
-      "turn": "analyst_lead_l1_colead#<12:11>"
+      "result_receipt": null,
+      "turn": "analyst_lead_l1_colead#<12:10>"
      },
      "is_error": false,
      "iteration": 2,
@@ -4007,7 +4008,8 @@
       "documents": [],
       "figures": [],
       "part": "tool_result",
-      "turn": "analyst_lead_l1_colead#<12:11>"
+      "result_receipt": null,
+      "turn": "analyst_lead_l1_colead#<12:10>"
      },
      "is_error": false,
      "iteration": 2,
@@ -4031,13 +4033,13 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "analyst_lead#<12:10>"
+      "turn": "analyst_lead#<12:9>"
      },
      "is_error": false,
      "iteration": 2,
      "link": 1,
      "model": "fake",
-     "text": "[receipt analyst_lead:c1] (commit)\n[waited 0s for the coder to stop before running the CI pipeline]\n\nThe coder's turn ended. Its narration:\n\nEdited demo_utils/lib/demo_totals.py, demo_utils/skills/__init__.py, demo_utils/tests/test_demo_totals.py.\n\nCOMMITTED band_totals → <10:12>. The CI pipeline passed and the co-lead approved — the tool is on the authoring branch. Authoring for this tool is done. Environment built: ar-demo.\n\nYour toolkit research_toolkit now reads at <10:12>: the tool is declared to you and callable in this turn. Your research_toolkit REPL restarted on it, so its earlier variables are gone.\n\nThe chain is finished — every link you briefed has been attempted. Write your report with edit_report and call turn_end. You may also brief a new chain with author_chain if the analysis still needs a capability and credits remain (2 left).",
+     "text": "[receipt analyst_lead:c1] (commit)\n[waited 0s for the coder to stop before running the CI pipeline]\n\nThe coder's turn ended. Its narration:\n\nEdited demo_utils/lib/demo_totals.py, demo_utils/skills/__init__.py, demo_utils/tests/test_demo_totals.py.\n\nCOMMITTED band_totals → <10:11>. The CI pipeline passed and the co-lead approved — the tool is on the authoring branch. Authoring for this tool is done. Environment built: ar-demo.\n\nYour toolkit research_toolkit now reads at <10:11>: the tool is declared to you and callable in this turn. Your research_toolkit REPL restarted on it, so its earlier variables are gone.\n\nThe chain is finished — every link you briefed has been attempted. Write your report with edit_report and call turn_end. You may also brief a new chain with author_chain if the analysis still needs a capability and credits remain (2 left).",
      "tool": "submit_for_review",
      "tool_call_id": "c2_0"
     }
@@ -4067,7 +4069,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "analyst_lead#<12:10>"
+      "turn": "analyst_lead#<12:9>"
      },
      "is_error": false,
      "iteration": 3,
@@ -4102,7 +4104,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "analyst_lead#<12:10>"
+      "turn": "analyst_lead#<12:9>"
      },
      "is_error": false,
      "iteration": 4,

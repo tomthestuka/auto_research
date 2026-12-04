@@ -164,8 +164,6 @@ _HEX = re.compile(r"(?<![0-9a-f])(?:[0-9a-f]{64}|[0-9a-f]{40}|[0-9a-f]{32}|[0-9a
 _FANOUT = re.compile(r"/blobs/[0-9a-f]{2}/")
 #: Keys left out: times, and a text's length (it follows the run folder's path; the text is compared).
 _TIME_KEYS = {"ts", "created_at", "elapsed_s", "time", "t", "chars"}
-#: A time written inside a text (a co-lead review task's brief carries its `created_at`, row C1).
-_ISO_TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)?")
 
 
 class _Stable:
@@ -181,7 +179,6 @@ class _Stable:
         for root in self.roots:
             value = value.replace(root, "<root>")
         value = _FANOUT.sub("/blobs/<fan>/", value)
-        value = _ISO_TIME.sub("<time>", value)
 
         def number(match: re.Match) -> str:
             found = match.group(0)
