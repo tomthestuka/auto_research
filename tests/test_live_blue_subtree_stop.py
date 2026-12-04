@@ -383,7 +383,13 @@ def topology(run: live_team.TeamRun, member: str | None) -> Any:
 #: What a stopped unit may still leave on the ledger after its ``unit.stop``: its end and its cleanup
 #: (``tests/test_resume_e2e.STOP_CLEANUP``), and the stop's own record of its jobs.
 CLEANUP = {"unit.stop", "unit.end", "inbox.cleared", "spawn.close_error", "spawn.close_timeout", "job.stopped",
-           "stop.end"}
+           "stop.end",
+           # An SDK runtime's close (user ruling 2026-12-04): its session closed, its session's cost booked at
+           # the close, and the answers to the calls in flight with their batch line (a cut call's own late
+           # result included, accepted as a residual). A new call or model turn stays refused.
+           "session.closed", "cost.call"}
+#: Per-turn lines a stopped unit may write after its stop: the answers to its calls in flight.
+CLEANUP_SUFFIXES = (".tool_result", ".tools")
 
 
 def after_stop(rows: list[dict], names: set[str]) -> list[tuple[str, str]]:
@@ -398,7 +404,8 @@ def after_stop(rows: list[dict], names: set[str]) -> list[tuple[str, str]]:
         who = r.get("actor") if r.get("actor") in names else (r.get("data") or {}).get("instance")
         if who not in names or who not in stopped_at or r["sequence"] <= stopped_at[who]:
             continue
-        if r["event"] in CLEANUP or (r["event"] == "job.answer" and (r.get("data") or {}).get("stopped")):
+        if (r["event"] in CLEANUP or r["event"].endswith(CLEANUP_SUFFIXES)
+                or (r["event"] == "job.answer" and (r.get("data") or {}).get("stopped"))):
             continue
         out.append((who, r["event"]))
     return out

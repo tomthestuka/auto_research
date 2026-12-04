@@ -1707,7 +1707,9 @@ overseer would block that spawn; grandchildren never count; a run launched befor
   a raw cancel; a driver parent's warning is never cleared between calls (implausible: each child is stopped once);
   clause 2's no-later-call check waits a fixed 0.2 s.
 - Live (row S7, `tests/test_live_blue_subtree_stop.py`, `logs/dev/subtree-stop/`): run 2a (our own loop, lead's model
-  decided the stop) passed, $1.36; 2b (claude-agent-sdk) pending; openai-codex not run.
+  decided the stop) passed, $1.36; 2b (worker and helper on claude-agent-sdk, plain test-session briefs) passed,
+  $0.46; openai-codex not run. On claude-agent-sdk a toolkit call the door answered "not run" at the stop also
+  records its killed process's late result and mints a failed receipt (accepted, user 2026-12-04; a `/stop` item).
 
 **Invariant freeze** (`tests/invariants/`): the report lock is not separately observable (the batch or resume guard
 refuses first; only its minting of a brief no link closed is frozen); not frozen: `synthetic` propagation,
@@ -1998,4 +2000,4 @@ periods, one clause per ruling; detail in git history.
   pipeline one node, `unit.stop`/`unit.end` "stopped by <parent>", the `stop.end` checklist, one failed turn toward
   the restart limit, no overseer review but the overseer told, stopped units never wired again at a resume; oracle
   `tests/invariants/test_subtree_stop.py`; live S7: run 2a (our own loop, lead's model decided the stop) passed,
-  $1.36, 2b (claude-agent-sdk) pending; residuals in §13; README says a parent can stop a stalled child.
+  $1.36, 2b (claude-agent-sdk) passed $0.46; residuals in §13; README says a parent can stop a stalled child.
