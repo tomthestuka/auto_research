@@ -80,7 +80,10 @@ def _handle(provider_name: str, model: str, parameters: dict):
 def _brief(run_id: str, record: dict) -> str:
     """The reviewer's brief to its coordinator: two analysts' disagreeing measurements, each minted in the
     run's one receipt store as a toolkit result its brief names by handle (view is global), and the first
-    analyst's `tool_request` (CLAUDE.md §9.8), validated on ``record``. The receipts' producer
+    analyst's `tool_request` (CLAUDE.md §9.8), its `validation_data` left empty: the brief names the
+    observation by identifier only, so the team reaches ``record`` through the toolkit's `data_catalog`
+    (module unit_repl: no `catalog_query`; the premise holds by construction: no record in the brief or
+    the stand-in receipts). The receipts' producer
     (`xspec_utils.pcube_broadband`) is a stand-in: no such toolkit tool exists; the cell measures the
     coordinator holding its seat, not the measurement.
 
@@ -108,13 +111,12 @@ def _brief(run_id: str, record: dict) -> str:
             "the list of the observations' raw-product records as the data catalog lists them."
         ),
         proposed_tool_name="ixpe_pcube_bands",
-        validation_data=[record],
         arguments=[{"name": "ixpe", "kind": "record", "description": "the observations' raw-product records"},
                    {"name": "bands", "kind": "parameter", "type": "list[list[float]]", "description": "keV bands"}],
         returns=[{"key": k, "type": "list[float]", "role": "measured"} for k in ("pd", "pd_err", "pa", "pa_err")],
     )
     return live_team.request_brief(request, ask=(
-        "Settle the per-band IXPE polarization question for Cyg X-1. Two analysts disagree on the broadband "
+        "Settle the per-band IXPE polarization question for Cyg X-1 (IXPE observation 01002901). Two analysts disagree on the broadband "
         f"value: one measured it in {w0.handle}, the other in {w1.handle} (view_receipt opens each), and the "
         "first could not do the per-band split. Settle the toolkit question with author_chain where a tool "
         "is missing, then file your report and call turn_end. Work with the data the store already holds and "
@@ -198,12 +200,15 @@ def _coordinator_turn(cell: str, monkeypatch, *, probe=None, fake: bool) -> dict
 
     monkeypatch.setattr(ModelHandle, "call", recorded)
 
+    stored: dict = {}
+
     async def step(team):
+        stored.update(await product_record("ixpe", "01002901", "raw"))
         lead = team.unit(live_team.COORDINATOR)
         if probe is not None:
             assert lead.model.config.model == probe.model, f"the coordinator runs {lead.model.config.model}"
         return await live_team.child_turn(team, "reviewer", live_team.COORDINATOR,
-                                          _brief(run.run_id, await product_record("ixpe", "01002901", "raw")),
+                                          _brief(run.run_id, stored),
                                           timeout=turn_s)
 
     # A real authoring cycle (planning, coder, CI, co-lead) ran 46 min in the chain-planning cell
@@ -229,6 +234,9 @@ def _coordinator_turn(cell: str, monkeypatch, *, probe=None, fake: bool) -> dict
         coder_turns_ended=events.count("coder.turn_end"), start_failed=events.count("coder.start_failed"),
         gate_results=[(r.get("data") or {}).get("passed") for r in rows if r.get("event") == "gate.result"],
         reviews=events.count("review.result"),
+        catalog_calls=sum(1 for r in rows if r.get("event", "").endswith(".tool_result")
+                          and "data_catalog" in str((r.get("data") or {}).get("tool"))),
+        record_key=stored.get("key"),
         raised=repr(raised) if raised else None, requests=len(declared), declared=declared,
         links=[link for filed in chain["filed"] for link in filed.get("links") or []],
         refused_chains=refused, opened=chain["opened"],
@@ -300,6 +308,10 @@ def test_live_configured_coordinator_runs_a_real_authoring_cycle(monkeypatch):
     assert record["gate_results"], "no submission reached the CI pipeline"
     if any(record["gate_results"]):
         assert record["reviews"] >= 1, "a submission passed the CI pipeline and no co-lead reviewed it"
+    # Module unit_repl: the brief names no record, so the team found it through the toolkit's catalog.
+    assert record["catalog_calls"] >= 1, "no unit called data_catalog: the validation record came from elsewhere"
+    assert any(record["record_key"] in json.dumps(link.get("validation_data")) for link in record["links"]), (
+        "no filed link validates on the stored observation's record")
 
 
 # ── cell 3: replay — the run-killer class, per vendor ────────────────────────
