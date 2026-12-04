@@ -1781,6 +1781,7 @@ class Unit(AgentRole):
             ),
         }
         history, base = await self._history_seed()
+        self._take_regrant()  # the turn's task reads the grant in force (O1-fix2 F3)
         source, checks, filed = await self._brief_turn(payload)
         end = await self.run_turn(TurnTask(
             action="brief", messages=self.seed(history, payload), base=base, source=source,
@@ -1900,6 +1901,7 @@ class Unit(AgentRole):
             ),
         }
         history, base = await self._history_seed()
+        self._take_regrant()  # as run_brief: the catalogue reads the grant in force
         source, checks, filed = await self._brief_turn(payload, answer=self._answer_workspace(job))
         checks = dataclasses.replace(checks, report_class=ANSWER_CLASS)
         end = await self.run_turn(TurnTask(

@@ -778,11 +778,12 @@ class Spawner:
         self.units[instance] = unit
         unit.ask_right = AskRight(self, instance)
 
-    def children_of(self, instance: str) -> list[Any]:
-        """The definitions of ``instance``'s live children (every child under it, a starting seat included,
-        but one that failed or stopped), each as its seat file holds it (its edits included; the run's
-        table when no seat is wired): what a regrant's pipeline target check counts (row 6a D2)."""
-        found = []
+    def children_of(self, instance: str) -> dict[str, Any]:
+        """``{instance: definition}`` of ``instance``'s live children (every child under it, a starting seat
+        included, but one that failed or stopped), each definition as its seat file holds it (its edits
+        included; the run's table when no seat is wired): what a regrant's pipeline target check counts (row
+        6a D2) and the analyst's catalogue names (row O1-fix2 F5: the one reading)."""
+        found: dict[str, Any] = {}
         for held in self.children.values():
             if held.parent != instance or held.status in ("failed", "stopped"):
                 continue
@@ -790,7 +791,7 @@ class Spawner:
             record = self.run.instances.get(held.instance)
             definition = getattr(seat, "definition", None) or getattr(record, "definition", None)
             if definition is not None:
-                found.append(definition)
+                found[held.instance] = definition
         return found
 
     def has_children(self, instance: str) -> bool:

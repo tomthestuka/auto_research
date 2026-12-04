@@ -1518,7 +1518,7 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   launch, its live children at a regrant). The refusal, read by the unit setting the grant, says what the holder, the definitions it may
   spawn and its children run, and names the definitions running the target (or says none does). Called by
   the launch's seat checks (`seats._launch_problems`) and by `spawn.grant_problem(definition, *, children=())`
-  (a spawn, no children yet; a regrant, `Spawner.children_of(child)`: every child under it, a starting seat
+  (a spawn, no children yet; a regrant, `Spawner.children_of(child)`, `{instance: definition}`: every child under it, a starting seat
   included, but one that failed or stopped, each by its seat's definition). The spawn tool's `author_tools`
   description states the rule.
 - `definition_json_schema() -> dict`: `UnitDefinition.model_json_schema()` (`additionalProperties:
@@ -2161,3 +2161,6 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   (spawn); F7 tests added. Awaiting a ruling: F1 (a REPL launched that dies while booting is the call's
   error), F3 (the catalogue built before a regrant applies), F5 (`_children_seats` beside
   `Spawner.children_of`).
+- 2026-12-04 — Row O1-fix2: F3 `run_brief` and the job path apply a waiting regrant (`_take_regrant`) before
+  `_brief_turn`, so the turn's catalogue reads the grant in force; F5 `Spawner.children_of` returns
+  `{instance: definition}` (the pipeline-target check and the analyst's catalogue share it; `_children_seats` deleted).

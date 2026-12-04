@@ -1187,30 +1187,14 @@ class AnalystAgent(Unit):
         templates = self.__dict__.get("_spawn_templates")
         if templates is None and self.definition.grant is not None and self.definition.grant.spawn:
             templates = self._spawn_templates = load_definitions()  # frozen for the run: read once
-        children = self._children_seats()
+        right = getattr(self, "spawn_right", None)
+        spawner = getattr(right, "spawner", None)
+        children = spawner.children_of(right.instance) if spawner is not None else {}
         others = {kit: runners for kit, runners in toolkits_reached(
             self.definition, children=children, templates=templates).items() if runners}
         if others:
             parts.append(self._reached_catalogue(others, children=set(children)))
         return "\n".join(part for part in parts if part) or None
-
-    def _children_seats(self) -> dict[str, Any]:
-        """Its live children (a starting seat under it included; not one that failed or stopped), by
-        instance name, each definition as its seat file holds it (``Spawner.children_of``'s reading)."""
-        right = getattr(self, "spawn_right", None)
-        spawner = getattr(right, "spawner", None)
-        if spawner is None:
-            return {}
-        found: dict[str, Any] = {}
-        for held in spawner.children.values():
-            if held.parent != right.instance or held.status in ("failed", "stopped"):
-                continue
-            seat = getattr(getattr(held, "unit", None), "seat", None)
-            record = spawner.run.instances.get(held.instance)
-            definition = getattr(seat, "definition", None) or getattr(record, "definition", None)
-            if definition is not None:
-                found[held.instance] = definition
-        return found
 
     def _reached_catalogue(self, others: Mapping[str, tuple[str, ...]], *, children: set[str]) -> str:
         """The tools of each toolkit in ``others`` (toolkit -> who runs it), which this unit does not run
