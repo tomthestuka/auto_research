@@ -2306,7 +2306,7 @@ async def brief_records(turn: Any, brief: BriefReport) -> list[str]:
         elif missing is not None:
             problems.append(
                 f"# {name} line {k}: store {record.store!r} holds no version {record.version_id!r} "
-                f"of {record.bucket}/{record.key}; name a record as the catalog query lists it.")
+                f"of {record.bucket}/{record.key}; name a record as the toolkit's catalog tool lists it.")
     return problems
 
 
