@@ -204,6 +204,25 @@ class AgentRole:
         self.run_control: Any | None = None
         self.agent_key: str | None = None
 
+    @property
+    def stop_gate(self) -> Any:
+        """The run's stop as this unit sees it (``guard.stop.StopGate``, row TT): read by its loop before
+        each model call, its door before each call and its driver at each request; ``None`` for a role
+        built without a run (no run_control)."""
+        control = getattr(self, "run_control", None)
+        if control is None:
+            return None
+        gate = self.__dict__.get("_stop_gate")
+        if gate is None or gate.run_control is not control:
+            from auto_research.guard.stop import StopGate
+
+            async def record(event: str, summary: str, data: Mapping[str, Any]) -> None:
+                await self._record(event, level=3, summary=f"{self.agent_key or self.role} {summary}",
+                                   data=dict(data))
+
+            gate = self.__dict__["_stop_gate"] = StopGate(control, record)
+        return gate
+
     def _default_prompt(self) -> str:
         """The system prompt when none is given: this role's prompt file (``prompts/``)."""
         return load_prompt(self.role)
@@ -356,6 +375,7 @@ class AgentRole:
             held=lambda messages: _last_turn_has_unresolved_server_tool(messages),
             call_options=lambda: _image_viewers(self),
             counters=counters,
+            gate=self.stop_gate,
         )
         return result.messages, result.figures, result.documents
 

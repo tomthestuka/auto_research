@@ -33,9 +33,12 @@ class StopGate:
         self._held = False
 
     def requested(self) -> bool:
-        """Whether the run's stop (or a failure ending the run) has been requested."""
+        """Whether the run's stop (or a failure ending the run) is under way: requested, and its cancel of
+        the run task not yet sent (``RunControl.cancel_sent``). Past that cancel the run is ending; a unit
+        a caller keeps serving after it (the root, in the oracle's drivers) is not held."""
         control = self.run_control
-        return bool(getattr(control, "stop_requested", False)) or getattr(control, "fatal", None) is not None
+        ending = bool(getattr(control, "stop_requested", False)) or getattr(control, "fatal", None) is not None
+        return ending and not getattr(control, "cancel_sent", False)
 
     async def hold(self) -> None:
         """Return at once while no stop is requested; else start nothing: record the hold once, wait

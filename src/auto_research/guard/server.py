@@ -94,7 +94,9 @@ class Door:
     identical calls (same name and arguments) are answered in the order of their pre-call events;
     each id is answered once (an id used twice in one turn is the door's fault). A resolver that
     raises is the door's fault. ``on_fault(exc, name, call_id)``: called once, when an exception
-    escapes a call or the resolver (:attr:`fault`).
+    escapes a call or the resolver (:attr:`fault`). ``gate``: the run's stop (``guard.stop.StopGate``);
+    a call arriving once it is requested is answered :data:`guard.stop.NOT_RUN` and runs nothing (row
+    TT, main's ruling 2026-12-04: after a stop nothing new starts).
 
     One door serves one turn: a fault, the documents its lines carried and the turn's state stay
     with it. A transport that outlives a turn resolves the current door at each call."""
@@ -112,6 +114,7 @@ class Door:
         omit: Iterable[str] = (),
         call_ids: Callable[[str, Mapping[str, Any]], Any] | None = None,
         on_fault: Callable[[BaseException, str, str], Any] | None = None,
+        gate: Any = None,
     ) -> None:
         if not isinstance(turn, TurnState):
             raise TypeError("Door needs the turn's guard.turn.TurnState: its exit rules read it")
@@ -125,6 +128,7 @@ class Door:
         self.omit = frozenset(omit)
         self.call_ids = call_ids
         self.on_fault = on_fault
+        self.gate = gate
         self._minted = (f"door_{secrets.token_hex(4)}", itertools.count(1))
         self._used: set[str] = set()  # the call ids this turn's lines carry
         #: The first exception that escaped a call (a fault of the runtime's own code), or ``None``.
@@ -226,6 +230,10 @@ class Door:
         name = run.call.name
         if self.fault is not None:
             return ToolOutcome(text=FAULT_TEXT.format(name=name), is_error=True)
+        if self.gate is not None and self.gate.requested():
+            from auto_research.guard.stop import NOT_RUN as STOPPING
+
+            return ToolOutcome(text=STOPPING.format(name=name), is_error=True)
         terminal = run.tool is not None and run.tool.terminal
         idle = self._condition()
         counted = ExitStack()

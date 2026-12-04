@@ -567,6 +567,7 @@ async def run_loop(
     held: Callable[[list], bool] = last_turn_has_unresolved_server_tool,
     call_options: Callable[[], Mapping[str, Any]] | None = None,
     counters: TurnCounters | None = None,
+    gate: Any = None,
 ) -> LoopResult:
     """Run one turn's loop over ``messages`` (appended to in place) until it ends.
 
@@ -579,12 +580,15 @@ async def run_loop(
     after its whole batch is appended. ``held`` is the injection hold rule; ``call_options()``
     returns extra keyword arguments for each model call. ``counters`` continues a turn a run
     resumed mid-turn (step 5 R2d): its iteration, spent budget and grace window as the ledger
-    recorded them (:func:`replay_counters`), so a crash grants no budget.
+    recorded them (:func:`replay_counters`), so a crash grants no budget. ``gate`` (any object with
+    an awaitable ``hold()``; a unit's ``guard.stop.StopGate``) is awaited immediately before each model
+    call: it returns at once, or holds so that no request is sent (row TT: after the run's stop
+    nothing new starts). The harness reads nothing else of it.
     """
     loop = _Loop(model=model, messages=messages, tools=tools, host=host, action=action,
                  turn_id=turn_id, cap=cap, absolute_cap=absolute_cap, grace_rounds=grace_rounds,
                  hooks=list(hooks), session=session if session is not None else {},
-                 notices=notices, held=held, call_options=call_options)
+                 notices=notices, held=held, call_options=call_options, gate=gate)
     if counters is not None:
         counters.apply(loop.ctx, loop.budget)
     return await loop.run()
@@ -1056,13 +1060,14 @@ class _Loop(TurnRun):
     the iteration's tool snapshot and the hooks' wrap chain."""
 
     def __init__(self, *, model, messages, tools, host, action, turn_id, cap, absolute_cap,
-                 grace_rounds, hooks, session, notices, held, call_options) -> None:
+                 grace_rounds, hooks, session, notices, held, call_options, gate=None) -> None:
         super().__init__(messages=messages, tools=tools, host=host, action=action,
                          turn_id=turn_id, cap=cap, absolute_cap=absolute_cap,
                          grace_rounds=grace_rounds, hooks=hooks, session=session,
                          notices=notices, held=held)
         self.model = model
         self.call_options = call_options
+        self.gate = gate
 
     async def _run(self) -> LoopResult:
         ctx = self.ctx
@@ -1116,6 +1121,8 @@ class _Loop(TurnRun):
             snapshot = ctx.tools = self.tools.snapshot()
             definitions = snapshot.definitions()
             options = dict(self.call_options()) if self.call_options is not None else {}
+            if self.gate is not None:  # nothing awaited between the gate and the request
+                await self.gate.hold()
             try:
                 response = await self.model.call(
                     ctx.messages, tools=definitions, tool_choice="auto", images=(), documents=(),

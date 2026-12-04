@@ -388,7 +388,7 @@ def role_door(role: Any, tools: ToolSet, turn: TurnState, *, session: dict[str, 
     wraps = [CoderEvent(link_tags)] if ledger is not None and link_tags is not None else []
     return Door(tools, turn, store=lambda: role._history_store(), channel=channel,
                 wraps=[*wraps, OnResult(on_result)], ledger=ledger, session=session,
-                on_fault=on_fault)
+                on_fault=on_fault, gate=getattr(role, "stop_gate", None))
 
 
 def role_hooks(

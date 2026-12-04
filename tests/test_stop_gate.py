@@ -60,22 +60,28 @@ def test_a_stop_during_a_held_child_close_sends_no_second_model_request(leg, tmp
                 await run.turn("reviewer", [first, ("web_fetch", {"url": "https://x.test/q"}),
                                             ("web_fetch", {"url": "https://x.test/r"})])
             await watcher
-            return seen, run.ledger_events(), unit
+            return seen, run.ledger_events(), unit, run.receipts.receipts(kind="web")
 
-    seen, rows, unit = asyncio.run(go())
+    seen, rows, unit, pages = asyncio.run(go())
     mine = [r for r in seen["rows"] if r.get("actor") == unit]
     assert _held(seen["rows"], unit), "the reviewer never held at the stop"
     results = [r["data"] for r in mine if r["event"].endswith(".tool_result") and r["data"].get("tool") == "web_fetch"]
-    assert results and all("not run: the run is stopping" in d.get("text", "") for d in results), results
-    assert not [r for r in rows if r["event"] == "web.fetch"], "a page was fetched after the stop"
+    # Every call that reached the door was answered not run (on our loop the call always reaches it; a
+    # session interrupted at its request may never send it), and no page was fetched.
+    assert all("not run: the run is stopping" in d.get("text", "") for d in results), results
+    assert results or leg == SESSION_LEG, "the loop's call never reached the door"
+    assert pages == [], "a page was fetched after the stop"
     model_turns = [r for r in mine if r["event"].endswith(".model_turn")]
     if leg == OWN_LEG:
         assert seen["calls"] == 1, "a model request was sent after the stop"
         assert len(model_turns) == 1
     else:
-        # The runtime samples on its own; its request after the stop is never framed: no model_turn
-        # for it, its calls not run, and the session interrupted there (no third request).
-        assert seen["calls"] <= 2 and len(model_turns) == 1, (seen["calls"], len(model_turns))
+        # The runtime samples on its own: the request whose sampling sent the stop is read by the driver
+        # after it, so it is never framed (no model_turn), recorded after the stop, its call not run, and
+        # the session is interrupted there (no further request).
+        after = [r for r in mine if r["event"].endswith(".after_stop")]
+        assert seen["calls"] == 1 and not model_turns and len(after) == 1, (seen["calls"], model_turns, after)
+        assert after[0]["data"]["tools"] == ["web_fetch"]
 
 
 @pytest.mark.xfail(strict=True, reason="row TT: the run's stop gate, not wired yet")
