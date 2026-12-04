@@ -37,7 +37,6 @@ from tests.test_toolkits_per_unit import (  # noqa: F401 - fixtures and the scaf
     two_toolkits,
 )
 
-T1 = pytest.mark.xfail(strict=True, reason="row T1 (module unit_repl): a unit runs one toolkit only")
 STAMP_PKG = "stamp_utils"
 
 _STAMP_LIB = '''\
@@ -90,12 +89,10 @@ def fixture_env_base() -> str:
 # ── the launch and the contract ──────────────────────────────────────────────
 
 
-@T1
 def test_the_launch_accepts_a_unit_naming_two_toolkits(one_unit_two_toolkits):
     _check("toolkit_grants")()
 
 
-@T1
 def test_a_units_toolkits_are_its_named_contracts_the_first_its_default(one_unit_two_toolkits):
     from auto_research.units.definitions import definition_of
 
@@ -113,7 +110,6 @@ def test_a_named_toolkit_that_is_not_a_checkout_still_refuses_the_launch(tmp_pat
         _check("toolkit_grants")()
 
 
-@T1
 def test_reading_another_toolkit_is_no_longer_refused_at_launch():
     from auto_research.preflight import build_default_preflight
     from auto_research.units import reach
@@ -122,7 +118,6 @@ def test_reading_another_toolkit_is_no_longer_refused_at_launch():
     assert not hasattr(reach, "check_reach_excludes_other_toolkits")
 
 
-@T1
 def test_the_ledger_format_is_7():
     from auto_research.monitor.events import LEDGER_FORMAT
 
@@ -132,7 +127,6 @@ def test_the_ledger_format_is_7():
 # ── the registry pins each toolkit's view ────────────────────────────────────
 
 
-@T1
 def test_a_registry_pins_each_toolkits_view_and_moves_only_the_one_that_changed(one_unit_two_toolkits, tmp_path, monkeypatch):
     from auto_research.env import RUNTIME_DIR_ENV
     from auto_research.provenance.capture import toolkit_commit
@@ -187,7 +181,6 @@ class _Caller:
             ToolCall(id=f"c{self._turn}", name="turn_end", arguments={"summary": "reported"})])
 
 
-@T1
 @pytest.mark.slow
 def test_one_unit_runs_a_tool_of_each_toolkit_in_its_own_repl(one_unit_two_toolkits, tmp_path, monkeypatch):
     """One analyst naming research_toolkit then beta_toolkit, wired by production's ``wire_seats``: it
@@ -290,11 +283,9 @@ def test_one_unit_runs_a_tool_of_each_toolkit_in_its_own_repl(one_unit_two_toolk
 
 # ── row O1-fix (main's rulings on T1's and E1's reviews, 2026-12-04) ─────────
 
-O1FIX = pytest.mark.xfail(strict=True, reason="row O1-fix (module unit_repl): rulings on T1/E1 reviews not built")
 GAMMA, GAMMA_PKG, GAMMA_ENV = "gamma_toolkit", "gamma_utils", "gamma"
 
 
-@O1FIX
 def test_the_toolkits_a_unit_reaches_are_its_own_its_childrens_and_its_spawnables(tmp_path, configure):
     """E1-F4 (modified): the set ``pipeline_target_problem`` reads, as one function: the toolkits the unit
     runs (no runner named), then those a child or a definition its grant may spawn runs (named by who
@@ -313,7 +304,6 @@ def test_the_toolkits_a_unit_reaches_are_its_own_its_childrens_and_its_spawnable
         fixture.TOOLKIT_NAME: (), BETA: (WORKER_B,)}
 
 
-@O1FIX
 @pytest.mark.slow
 def test_a_units_environments_tools_and_shell_across_its_toolkits(one_unit_two_toolkits, tmp_path, monkeypatch):
     """T1-F4, F9 and D5, through production's wiring with ``reach.environments: []``: ``list_env`` lists

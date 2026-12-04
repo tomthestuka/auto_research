@@ -19,7 +19,6 @@ import yaml
 from auto_research.units import DefinitionError, load_definitions
 from tests.test_unit_definitions import _copy_units
 
-E1 = pytest.mark.xfail(strict=True, reason="row E1 (module unit_repl): only the analyst template executes")
 TEAM = ("reviewer", "librarian_io", "analyst")
 FIXTURE = Path(__file__).parent / "fixtures" / "report_tool_definitions.json"
 SRC = Path(__file__).resolve().parents[1] / "src" / "auto_research"
@@ -42,7 +41,6 @@ def _edited(tmp_path, name: str, **fields):
 # ── the definitions ──────────────────────────────────────────────────────────
 
 
-@E1
 @pytest.mark.parametrize("name", ("reviewer", "librarian_io"))
 def test_a_team_definition_without_execution_is_refused_at_load(tmp_path, name):
     folder, path = _edited(tmp_path, name, execution=False, toolkits=[], tool_sets=["read_file"] if name == "reviewer" else ["literature"])
@@ -51,7 +49,6 @@ def test_a_team_definition_without_execution_is_refused_at_load(tmp_path, name):
     assert str(refused.value).startswith(f"{path}: ") and "execution" in str(refused.value), refused.value
 
 
-@E1
 def test_an_executing_definition_naming_no_toolkit_is_refused_at_load(tmp_path):
     folder, path = _edited(tmp_path, "analyst", toolkits=[])
     with pytest.raises(DefinitionError) as refused:
@@ -59,7 +56,6 @@ def test_an_executing_definition_naming_no_toolkit_is_refused_at_load(tmp_path):
     assert "toolkits" in str(refused.value), refused.value
 
 
-@E1
 def test_store_keys_need_execution(tmp_path):
     folder, path = _edited(tmp_path, "overseer", reach__stores={"db": "reader"})
     with pytest.raises(DefinitionError) as refused:
@@ -76,7 +72,6 @@ def test_the_overseer_alone_keeps_no_execution():
     assert definitions["overseer"].execution is False and definitions["overseer"].toolkits == ()
 
 
-@E1
 def test_every_team_template_executes_on_the_toolkit_with_its_store_role():
     definitions = load_definitions()
     roles = {"reviewer": "reader", "librarian_io": "reader", "analyst": "producer"}
@@ -88,7 +83,6 @@ def test_every_team_template_executes_on_the_toolkit_with_its_store_role():
     assert {"runs", "software", "papers", "toolkits"} <= set(definitions["analyst"].reach.read)
 
 
-@E1
 def test_the_coordinator_is_a_plain_analyst_with_its_summary_model_and_grant():
     from auto_research.graph.runtime import configured_topology
     from auto_research.schemas.topology import COORDINATOR_EDITS
@@ -101,7 +95,6 @@ def test_the_coordinator_is_a_plain_analyst_with_its_summary_model_and_grant():
 # ── the wiring: one provider per team unit ───────────────────────────────────
 
 
-@E1
 def test_the_read_only_wiring_of_team_units_is_gone():
     from auto_research.units import unit, wiring
 
@@ -109,7 +102,6 @@ def test_the_read_only_wiring_of_team_units_is_gone():
     assert not hasattr(unit.Unit, "read_only_source")
 
 
-@E1
 def test_each_seat_is_offered_the_shell_its_toolkits_tools_and_its_role_tools():
     """What production offers each seat (the fixture the drivers record, re-recorded by its own test)."""
     from auto_research.units.definitions import EXECUTION_TOOLS
@@ -124,7 +116,6 @@ def test_each_seat_is_offered_the_shell_its_toolkits_tools_and_its_role_tools():
         assert own <= names, (seat, sorted(own - names))
 
 
-@E1
 @pytest.mark.parametrize("role, runs", [("reader", False), ("producer", True)])
 def test_a_readers_call_of_a_store_writing_tool_is_refused_before_it_runs(tmp_path, monkeypatch, role, runs):
     """A unit holding ``reader`` keys calls a tool whose manifest ``writes`` the store: answered with the
@@ -166,7 +157,6 @@ def test_a_readers_call_of_a_store_writing_tool_is_refused_before_it_runs(tmp_pa
 # ── the texts a model reads ──────────────────────────────────────────────────
 
 
-@E1
 def test_no_prompt_span_turns_on_execution():
     from auto_research.agents.prompts import SPAN_TERMS
 
@@ -175,7 +165,6 @@ def test_no_prompt_span_turns_on_execution():
     assert [p.name for p in prompts.glob("*.md") if re.search(r"<\?[a-z_!&|]*execution", p.read_text(encoding="utf-8"))] == []
 
 
-@E1
 def test_no_model_read_text_names_the_removed_catalog_query():
     files = ("schemas/toolspec.py", "schemas/analysis.py", "agents/report_edit.py", "sandbox/gate.py", "store/health.py")
     named = [f for f in files if re.search(r"catalog query", (SRC / f).read_text(encoding="utf-8"), re.IGNORECASE)]
