@@ -70,7 +70,11 @@ session history). A parent reads a child's work from its filed report and the re
 **`is_alive` flag and recovery:** if an executing unit's subprocess exits unexpectedly
 or times out, the failing `call_tool()` returns a non-zero result and
 `PersistentSandbox` starts a fresh REPL before subsequent tool calls.  The new
-process has a clean XSPEC session, so analysts must reload any state they need.
+process has a clean XSPEC session, so analysts must reload any state they need. A unit's toolkit REPL
+that never ran is started by `start_for_unit` (the default's at the unit's first turn, another
+toolkit's at its first call): a start that fails then raises `ReplStartFailed` (the turn's recorded
+failure, never a tool error the model retries) and the REPL keeps it (`start_failure`), raising it
+again at every later start for the unit without starting (main's ruling on row T1's F5).
 
 **MCP tool path:** alongside `TOOL_MANIFEST` tools, an executing analyst may call
 tools served by stdio MCP servers.  `builtin_server.py` runs as a subprocess
@@ -146,6 +150,7 @@ class ToolkitRegistry:
     def kind_for_function(self, function_name) -> str  # reverse the name sanitization
     def pin(self, commits, *, owner=None) -> list[str]  # rows K7, T1: {toolkit: commit}; the names that moved
     def toolkit_of(self, tool_name) -> str | None    # row T1: the toolkit serving a tool (None: MCP, unknown)
+    def problems_of(self, toolkits) -> dict          # T1-F8: import_errors, key_errors, manifest_errors of those toolkits
     def refresh(self) -> bool                        # row K7: an unpinned one re-reads a moved checkout
     pinned: dict[str, str]                           # the commit it reads each toolkit at; {}: the checkouts
 ```
@@ -1807,6 +1812,8 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   has none. A call with
   `environment=` another environment runs in a pool REPL of its own (`label`).
   - `.start()` — spawn; idempotent.
+  - `.start_for_unit()` — its unit's start (above): `ReplStartFailed` for a REPL that never ran and
+    could not start, kept in `start_failure` and raised again; a REPL that ran and died starts again.
   - `.restart()` — kill the current subprocess, if any, and spawn a fresh REPL.
   - `.call_tool(module, fn, args, *, timeout_s)` → `dict` — one tool call.
   - `.shutdown()` — graceful stop.
@@ -2594,3 +2601,7 @@ says otherwise.
 - 2026-12-03 — Subtree stop row S5: `build_commit_environments` (the body of `AuthoringSession._build_environments`, unchanged for `commit` and `adopt`) is the one build of a landed commit's environments, also run for a stopped holder's commit adopted at a resume.
 - 2026-12-04 — Row D1 (module unit_repl, user ruling 2026-12-04 3): `builtin_server.list_dir` deleted: the shell server serves `bash_exec` alone; `runner.normalize_tool_raw`'s docstring names no listing tool.
 - 2026-12-04 — Row T1 (module unit_repl): several toolkits per unit. `PersistentSandbox(..., toolkit=, other_toolkits={name: PersistentSandbox})`: the default toolkit's REPL holds each other toolkit's REPL (own checkout, own default environment, own pool, own pinned view, started at its first call; pool labels `<label>-<env>`); `call_tool(..., toolkit=)` runs a tool in its toolkit's REPL and names that REPL's `call_environment`/`call_stamp`/`call_commit`; `repl_of(name)`, `pinned_commits`; `move_to(commit)` moves one REPL; `shutdown`, `abort`, `kill_now` reach every toolkit's REPL; every REPL start hands `AR_TOOLKIT_COMMIT` (and the fingerprint) through its keys file, keys or none. `ToolkitRegistry.pin` takes `{toolkit: commit}` and returns the moved names; `pinned` a mapping; `toolkit_of`.
+- 2026-12-04 — Row O1-fix (module unit_repl; main's rulings on T1's review): `PersistentSandbox.start_for_unit` and
+  `ReplStartFailed` (F5: a toolkit REPL that never ran and cannot start ends the turn, kept for the unit;
+  `call_tool(toolkit=)` starts another toolkit's REPL through it at its first call); `ToolkitRegistry.problems_of`
+  (F8: each toolkit's packages, key errors and manifest errors kept per toolkit at load).

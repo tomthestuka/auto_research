@@ -91,7 +91,7 @@
     }
    }
   ],
-  "tools_sha256": "7ff89e4d17de02348d8e6dcd05897045c8e3ac70124017d67b934743f88a80a6"
+  "tools_sha256": "e955843dcec2f101899828588d7e3356db1b08146802dd172c12fa9a4ed14285"
  },
  "librarian": {
   "names": [
@@ -183,7 +183,7 @@
     }
    }
   ],
-  "tools_sha256": "2e5111c0de3b6910df61b51fee726d9fa7a4ea05db1c92d2ebcc131bf127ed67"
+  "tools_sha256": "eb71bb3de3441ccd9cdf0adbf4da0d98a0d9a00ef32d0f973a76e37f07a3703e"
  },
  "worker": {
   "names": [
@@ -282,7 +282,7 @@
     }
    }
   ],
-  "tools_sha256": "8a826ff9ed753f9192820c7634a95bf31c610f33ac03b58f40dcc5dfdbc82452"
+  "tools_sha256": "6c97911c2d1f7928f77e7b728733ee5f31f095b25875f4d671de93365bbcdeef"
  },
  "lead": {
   "names": [
@@ -381,7 +381,7 @@
     }
    }
   ],
-  "tools_sha256": "fbed21a4ffdbf6a41ef55a79558c82b96b7bc3a67dabd6d9e45e88c6f7984f37"
+  "tools_sha256": "9ba6579d4526c396357853689af456a4dd17ed85361c2a6aa0fcf2a91361f0db"
  },
  "lead_pipeline": {
   "names": [
@@ -481,7 +481,7 @@
     }
    }
   ],
-  "tools_sha256": "9d2e594453437907dc9ae8de39d66b1972ab967316eaffcf5d32bed700ec2b2b"
+  "tools_sha256": "dbc278257f329995447b532d8da8770be60f2072c7879362c45596cfb1629dcc"
  },
  "worker_no_env": {
   "names": [

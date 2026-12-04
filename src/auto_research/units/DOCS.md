@@ -65,7 +65,10 @@ further (`units.seats`).
   (the one its REPL runs in, always its own): `all` is every environment its toolkit's catalogue
   lists, built ones included as they appear during the run (an executing analyst's); `[]`
   is its default one only (and, without `execution`, none: a non-empty list or `all` needs
-  `execution: true`; `all` stands alone, never in a list). Enforced at the tools by
+  `execution: true`; `all` stands alone, never in a list). A unit naming several toolkits holds each
+  toolkit's default environment whatever its list names (`resolve_reach` appends each `ar-<default_env>`;
+  main's ruling on row T1's F4: its tools run there, so `list_env` lists it, `use_env` reaches it and the
+  shell and an SDK process bind it). Enforced at the tools by
   `sandbox.persistent.PersistentSandbox`, which filters the catalogue through
   `Reach.allows_environment`, so `list_env`, `use_env` and a routed toolkit call see only those (a
   tested environment outside the reach is answered as lying outside it,
@@ -660,8 +663,14 @@ same-turn call, the coders follow the toolkit).
   `toolkits {name: commit}`), so `Unit.restore` pins a resumed unit's every view there
   (`_restore_toolkit_view`, per toolkit the latest of its turn starts and view lines; a commit the
   checkout no longer holds leaves that view to follow the head).
-- **Who sees a toolkit** (`Unit.toolkits_seen`): the toolkits its definition runs, the one its grant
-  authors into, and every declared one when its reach reads the `toolkits` place.
+- **Who sees a toolkit** (`Unit.toolkits_seen`): the toolkits its definition runs and the one its grant
+  authors into. Reading another toolkit's source (the `toolkits` place) is navigation: its landings are
+  told only to the units that run it (main's ruling on row E1's F10, 2026-12-04).
+- **The holder's answer at its commit** (`Chain._reload_holder`, row T1's F7): "Your toolkit <target> now
+  reads at <sha10>: the tool is declared to you and callable in this turn." then "Your <target> REPL
+  restarted on it, so its earlier variables are gone." when that REPL was running, else "Your <target>
+  REPL starts on it at its first call." (its other REPLs untouched). `analyst.toolkit.load_error` lists the
+  problems of the toolkits that moved alone (`ToolkitRegistry.problems_of`, row T1's F8).
 - **The notice**, word for word (`pipeline.chain_notice_text`): "<seat_id> has proposed addition of
   the toolkit: <chain>, of which <succeeded_chain> were added and available now." (`<seat_id>` the
   holder's instance, `<chain>` the tool names of the chain's briefs since its last notice in filing
@@ -1432,8 +1441,9 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   without `execution`.
 - `resolve_reach(definition, *, run_id, instance) -> Reach(read, write, stores, network, environments)`
   (`units.reach`): the instance's folders, each once, in place order, then its own toolkits'
-  checkouts; `stores` as `(store, role)` pairs, as the definition holds them (hashable); `network` and
-  `environments` as the definition holds them (`Reach`'s defaults, `True` and `"all"`, are what a unit
+  checkouts; `stores` as `(store, role)` pairs, as the definition holds them (hashable); `network` as
+  the definition holds it; `environments` `all`, or the names it lists followed by each of its toolkits'
+  `ar-<default_env>` (row T1's F4) (`Reach`'s defaults, `True` and `"all"`, are what a unit
   held before step 5, so a test's hand-built reach keeps today's behaviour). An instance named
   `<name>` resolves `own` to `runs/<run>/<name>/`.
 - `units.run`: `Run(max_agents, max_depth, scope, instances={}, author_cap=3, queues={})`,
@@ -1493,11 +1503,17 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   file when `sha256` is given).
 - `resolve_problems(definition, toolkit_names=None) -> list[str]`: every name of a definition that
   does not resolve (the loader's checks without the stem check), the seat files' check.
+- `toolkits_reached(definition, *, children=(), templates=None) -> dict[str, tuple[str, ...]]` (main's
+  ruling on row E1's F4, 2026-12-04): the toolkits a unit reaches, each valued by who runs it: its own
+  `toolkits` first (valued `()`), then those a child runs (`children`: definitions as their seats hold
+  them, named by `name`, or a mapping instance -> definition, named by instance) and those a template its
+  `grant.spawn` names runs (`templates`, default `load_definitions()`), each valued by the names running it;
+  a declared toolkit no reachable unit runs is left out. The one set `pipeline_target_problem` and the
+  analyst's turn catalogue (`AnalystAgent._catalogue`) read.
 - `pipeline_target_problem(definition, *, children=(), templates=None) -> str | None` (row 6a D2): why a
-  holder's `grant.author_tools` target serves no unit: none of the holder's own `toolkits`, those of its
-  `children` (definitions as their seats hold them: its starting children at launch, its live children at a
-  regrant) and those of the templates its `grant.spawn` names (`templates`, default `load_definitions()`) is
-  the target. The refusal, read by the unit setting the grant, says what the holder, the definitions it may
+  holder's `grant.author_tools` target serves no unit: the target is not in `toolkits_reached(definition,
+  children=, templates=)` (its `children`: definitions as their seats hold them: its starting children at
+  launch, its live children at a regrant). The refusal, read by the unit setting the grant, says what the holder, the definitions it may
   spawn and its children run, and names the definitions running the target (or says none does). Called by
   the launch's seat checks (`seats._launch_problems`) and by `spawn.grant_problem(definition, *, children=())`
   (a spawn, no children yet; a regrant, `Spawner.children_of(child)`: every child under it, a starting seat
@@ -1956,7 +1972,9 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
     at its first turn (`Unit._start_processes`), an opener at its first read. A start is bounded
     (`shell_start_timeout_s`, 120 s) and one after `shutdown` raises (`closed`), each the turn's recorded
     end. **A shell that failed to start stays failed for that unit** (an agent's crash is not salvaged,
-    user ruling 2026-11-23; its parent may spawn another); the REPL's restart inside a turn (a crash, a
+    user ruling 2026-11-23; its parent may spawn another), and so does a toolkit REPL that never ran
+    (`PersistentSandbox.start_for_unit`: the default's at the first turn, another toolkit's at its first
+    call, main's ruling on row T1's F5); the REPL's restart inside a turn (a crash, a
     timeout, a changed environment, a commit) is a tool-level restart of a live agent, not a new start.
   - `async shell_listing(settings, contract, *, fresh=False) -> ShellListing` — the tools a unit's shell
     declares, from the real server started once as a launch probe (jailed over `jail.configured_roots`'
@@ -2123,3 +2141,14 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   `granted_tools` reads the unit's registry when the source holds none. `check_reach_excludes_other_toolkits`
   and its preflight item deleted (D11). The librarian's literature provider reads its backend's granted
   tools at each reading (`agents.roles._LiveTools`, review F1).
+- 2026-12-04 — Row O1-fix (module unit_repl; main's rulings on rows T1's and E1's reviews). E1-F10 (built by the
+  coordinator): `Unit.toolkits_seen` is the toolkits the unit runs plus its author target; reading another
+  toolkit's source is navigation, its landings told only to the units that run it. E1-F4:
+  `definitions.toolkits_reached` (own toolkits, then those its children and the definitions its grant may spawn
+  run, each named by who runs it), read by `pipeline_target_problem` and the analyst's catalogue. T1-F4:
+  `resolve_reach` adds each named toolkit's `ar-<default_env>` to a listed `environments`. T1-F5:
+  `Unit._start_processes` starts each REPL through `PersistentSandbox.start_for_unit`, so a toolkit REPL that
+  never ran and cannot start is the turn's recorded failure, kept for the unit (another toolkit's at its
+  first call, `ReplStartFailed` out of the call: a `HarnessFault`). T1-F7: `_reload_holder` names the
+  target's REPL and says "restarted" only for a running one. T1-F8: `analyst.toolkit.load_error` reads
+  `ToolkitRegistry.problems_of(moved)`.

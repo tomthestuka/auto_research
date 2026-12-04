@@ -897,7 +897,7 @@
     "defaulted": [],
     "args": null,
     "returned": null,
-    "data": "{\n \"environments\": [\n  {\n   \"name\": \"ar-demo\",\n   \"owner\": \"pipeline\",\n   \"python\": \"3.13.18\",\n   \"fingerprint\": \"env:<12:56>\",\n   \"active\": true,\n   \"shell\": true\n  }\n ]\n}"
+    "data": "{\n \"environments\": [\n  {\n   \"name\": \"ar-demo\",\n   \"owner\": \"pipeline\",\n   \"python\": \"3.13.18\",\n   \"fingerprint\": \"env:<12:56>\",\n   \"active\": true,\n   \"shell\": true,\n   \"default_of\": \"research_toolkit\"\n  }\n ]\n}"
    },
    {
     "handle": "analyst_worker_0:r12",
@@ -2850,7 +2850,7 @@
      "is_error": false,
      "iteration": 21,
      "model": "fake",
-     "text": "[receipt analyst_worker_0:r11]\n{\n \"environments\": [\n  {\n   \"name\": \"ar-demo\",\n   \"owner\": \"pipeline\",\n   \"python\": \"3.13.18\",\n   \"fingerprint\": \"env:<12:56>\",\n   \"active\": true,\n   \"shell\": true\n  }\n ]\n}",
+     "text": "[receipt analyst_worker_0:r11]\n{\n \"environments\": [\n  {\n   \"name\": \"ar-demo\",\n   \"owner\": \"pipeline\",\n   \"python\": \"3.13.18\",\n   \"fingerprint\": \"env:<12:56>\",\n   \"active\": true,\n   \"shell\": true,\n   \"default_of\": \"research_toolkit\"\n  }\n ]\n}",
      "tool": "list_env",
      "tool_call_id": "c21_0"
     }
@@ -4016,7 +4016,7 @@
      "iteration": 2,
      "link": 1,
      "model": "fake",
-     "text": "[receipt analyst_lead:c1] (commit)\n[waited 0s for the coder to stop before running the CI pipeline]\n\nThe coder's turn ended. Its narration:\n\nEdited demo_utils/lib/demo_totals.py, demo_utils/skills/__init__.py, demo_utils/tests/test_demo_totals.py.\n\nCOMMITTED band_totals → <10:10>. The CI pipeline passed and the co-lead approved — the tool is on the authoring branch. Authoring for this tool is done. Environment built: ar-demo.\n\nYour toolkit research_toolkit now reads at <10:10>: the tool is declared to you and callable in this turn. Your REPL restarted on it, so its earlier variables are gone.\n\nThe chain is finished — every link you briefed has been attempted. Write your report with edit_report and call turn_end. You may also brief a new chain with author_chain if the analysis still needs a capability and credits remain (2 left).",
+     "text": "[receipt analyst_lead:c1] (commit)\n[waited 0s for the coder to stop before running the CI pipeline]\n\nThe coder's turn ended. Its narration:\n\nEdited demo_utils/lib/demo_totals.py, demo_utils/skills/__init__.py, demo_utils/tests/test_demo_totals.py.\n\nCOMMITTED band_totals → <10:10>. The CI pipeline passed and the co-lead approved — the tool is on the authoring branch. Authoring for this tool is done. Environment built: ar-demo.\n\nYour toolkit research_toolkit now reads at <10:10>: the tool is declared to you and callable in this turn. Your research_toolkit REPL restarted on it, so its earlier variables are gone.\n\nThe chain is finished — every link you briefed has been attempted. Write your report with edit_report and call turn_end. You may also brief a new chain with author_chain if the analysis still needs a capability and credits remain (2 left).",
      "tool": "submit_for_review",
      "tool_call_id": "c2_0"
     }

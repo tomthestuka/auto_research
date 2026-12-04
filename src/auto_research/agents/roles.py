@@ -1173,9 +1173,65 @@ class AnalystAgent(Unit):
         return provider, UnitTurn(report=workspace, viewable=self._viewable_by_message), filed
 
     def _catalogue(self) -> str | None:
-        """The tool catalogue its turn names: its own registry's (its toolkit, a reload shown)."""
+        """The tool catalogue its turn names (main's ruling on row E1's F4, 2026-12-04): the tools of every
+        toolkit it reaches (``units.definitions.toolkits_reached``): its own registry's first (the
+        toolkits it runs, at the commits its REPLs pin, a reload shown), then each toolkit only a child
+        or a definition its grant may spawn runs, read from that toolkit's checkout as it stands (read
+        again when a checkout moved, row K7) and labelled with the children and definitions that run it,
+        so it briefs them on exact tools. A toolkit no unit it reaches runs is left out (a spawn cannot
+        change a child's toolkits, so those tools would serve nobody it briefs)."""
+        from auto_research.units.definitions import load_definitions, toolkits_reached
+
         catalogue = getattr(self.registry, "tool_catalogue", None)
-        return catalogue() if catalogue is not None else None
+        parts = [catalogue()] if catalogue is not None else []
+        templates = self.__dict__.get("_spawn_templates")
+        if templates is None and self.definition.grant is not None and self.definition.grant.spawn:
+            templates = self._spawn_templates = load_definitions()  # frozen for the run: read once
+        others = {kit: runners for kit, runners in toolkits_reached(
+            self.definition, children=self._children_seats(), templates=templates).items() if runners}
+        if others:
+            parts.append(self._reached_catalogue(others))
+        return "\n".join(part for part in parts if part) or None
+
+    def _children_seats(self) -> dict[str, Any]:
+        """Its live children (a starting seat under it included; not one that failed or stopped), by
+        instance name, each definition as its seat file holds it (``Spawner.children_of``'s reading)."""
+        right = getattr(self, "spawn_right", None)
+        spawner = getattr(right, "spawner", None)
+        if spawner is None:
+            return {}
+        found: dict[str, Any] = {}
+        for held in spawner.children.values():
+            if held.parent != right.instance or held.status in ("failed", "stopped"):
+                continue
+            seat = getattr(getattr(held, "unit", None), "seat", None)
+            record = spawner.run.instances.get(held.instance)
+            definition = getattr(seat, "definition", None) or getattr(record, "definition", None)
+            if definition is not None:
+                found[held.instance] = definition
+        return found
+
+    def _reached_catalogue(self, others: Mapping[str, tuple[str, ...]]) -> str:
+        """The tools of each toolkit in ``others`` (toolkit -> who runs it), which this unit does not run
+        itself: one block per toolkit naming who runs it, from a registry over those checkouts kept for
+        the unit's life and read again when a checkout's HEAD moved."""
+        from auto_research.sandbox.registry import ToolkitRegistry
+        from auto_research.toolkit_contract import toolkit_named
+
+        held = self.__dict__.get("_reached_registry")
+        if held is None or held[0] != tuple(others):
+            held = self._reached_registry = (tuple(others), ToolkitRegistry([toolkit_named(k) for k in others]))
+        else:
+            held[1].refresh()
+        registry = held[1]
+        lines: list[str] = []
+        for kit, runners in others.items():
+            tools = [registry.describe_tool(name) for name in registry.list_tools() if registry.toolkit_of(name) == kit]
+            if tools:
+                lines.append(f"Available tools in {kit}, run by {', '.join(runners)} (brief one of them to "
+                             "call these; your own calls run the toolkits above):")
+                lines += [f"  {tool}" for tool in tools]
+        return "\n".join(lines)
 
     def receive_child_report(self, child: str, report: Any) -> list[str]:
         """The figures ``child``'s delivered report placed, folded into its slot of the catalog

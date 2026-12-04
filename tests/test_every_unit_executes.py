@@ -180,3 +180,79 @@ def test_no_model_read_text_names_the_removed_catalog_query():
     files = ("schemas/toolspec.py", "schemas/analysis.py", "agents/report_edit.py", "sandbox/gate.py", "store/health.py")
     named = [f for f in files if re.search(r"catalog query", (SRC / f).read_text(encoding="utf-8"), re.IGNORECASE)]
     assert named == []
+
+
+# ── the reviewer and the librarian file evidence they produced (main's ruling on E1's F6; Q5, Q15) ──
+
+
+def _store_view(run, role: str) -> None:
+    """The store's records lie outside the code under test: ``role``'s view of them is the stand-in the
+    drivers give each working analyst (``tests.fixtures.store_records``), which records a call on the
+    pinned record as that call's read, as production does for a store with no read records."""
+    from tests.doubles import StoreRecordsStandIn
+    from tests.invariants.drivers import SEAT_NAMES, STORE_RECORD, VALIDATION_RECORD
+
+    run.units[SEAT_NAMES[role]].store_records = StoreRecordsStandIn(held=(STORE_RECORD, VALIDATION_RECORD))
+
+
+def _rerun(run, role: str, product=None) -> list:
+    """``role`` runs the fixture toolkit's band summary on ``product`` (default the run's product), reduced
+    from the stored object it names (the pinned record), and files a report citing the ratio it returned."""
+    from tests.invariants.drivers import STORE_RECORD, handles_shown, tool_named
+
+    source, product = run.source(role), str(product or run.product)
+    claim = lambda sent: f"The band ratio is {{{{{handles_shown(sent, source, 'r')[0]}#/ratio}}}}."  # noqa: E731
+    return [lambda sent: (tool_named(sent, "band_pa_summary"), {"csv_path": product, "src": dict(STORE_RECORD)}),
+            *run.file_script(role, claim=claim)]
+
+
+def _boxes(run, turn) -> set[str]:
+    """The boxes the runtime draws, for a reader, around the values the turn's filed report cites."""
+    from auto_research.provenance.bindings import render_values
+
+    return set(re.findall(r"⟦(\w+) ", render_values(turn.report.model_dump_json(), run.receipts)))
+
+
+@pytest.mark.slow
+def test_the_reviewer_reproduces_a_value_from_a_stored_record_and_files_it_in_the_evidence_box(tmp_path):
+    """The reviewer re-runs a toolkit tool on a stored record (user ruling Q15: checking is reproducing)
+    and files its report to the human citing the value: production's report jobs accept it, lineage
+    included (its chain reaches the store), and the value is drawn in the evidence box."""
+    from tests.invariants.drivers import open_run
+
+    async def go():
+        async with open_run(tmp_path) as run:
+            _store_view(run, "reviewer")
+            return run, await run.turn("reviewer", _rerun(run, "reviewer"))
+
+    run, turn = asyncio.run(go())
+    assert turn.error is None and turn.report is not None, turn.error
+    results = [run.receipts.get(h) for h in turn.handles("r")]
+    assert [(r.handle.split(":")[0], r.toolkit) for r in results if r.toolkit] == [("rev", "research_toolkit")]
+    assert _boxes(run, turn) == {"evidence"}
+
+
+@pytest.mark.slow
+def test_the_librarian_checks_a_stored_record_files_the_value_and_its_parent_cites_it(tmp_path):
+    """The librarian (user ruling Q5: it checks real data against the literature) opens a paper, re-runs a
+    toolkit tool on a stored record, and files its literature report citing the value beside the paper
+    its finding rests on: production's report jobs accept it (lineage included), the value is in the
+    evidence box, and its parent, the reviewer, is handed the report and cites the value in turn."""
+    from tests.invariants.drivers import handles_in, open_run
+
+    async def go():
+        async with open_run(tmp_path) as run:
+            _store_view(run, "librarian")
+            # The product, in the one folder of the run the librarian's reach reads (its own).
+            mine = run.workdir("librarian") / "product.csv"
+            mine.write_bytes(run.product.read_bytes())
+            turn = await run.turn("librarian", _rerun(run, "librarian", mine))  # its filing opens the paper first
+            value = handles_in(turn.report.model_dump_json(), run.source("librarian"), "r") if turn.report else []
+            claim = f"The librarian's band ratio is {{{{{value[0]}#/ratio}}}}." if value else "none"
+            return run, turn, await run.consume(turn, run.file_script("reviewer", claim=claim))
+
+    run, turn, handoff = asyncio.run(go())
+    assert turn.error is None and turn.report is not None, turn.error
+    assert _boxes(run, turn) == {"evidence"}
+    assert handoff.consumer == "reviewer" and handoff.turn.error is None, handoff.turn.error
+    assert _boxes(run, handoff.turn) == {"evidence"}

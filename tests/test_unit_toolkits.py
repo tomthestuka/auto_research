@@ -370,3 +370,142 @@ def test_a_units_environments_tools_and_shell_across_its_toolkits(one_unit_two_t
     assert (own_a, own_b) == ("True", "False"), probes[0]
     assert Path(first_prefix).resolve() == Path(prefixes[f"ar-{fixture.ENV_ID}"])
     assert Path(second_prefix).resolve() == Path(prefixes[f"ar-{BETA_ENV}"])
+
+
+def test_a_coordinators_catalogue_lists_every_toolkit_it_reaches_naming_who_runs_it(tmp_path, monkeypatch,
+                                                                                    configure):
+    """E1-F4 (main's ruling): an analyst's turn catalogue lists its own toolkit's tools, then each toolkit
+    only a definition its grant may spawn, or a child of it, runs, labelled with who runs it (so it briefs
+    them on exact tools); a declared toolkit no unit it reaches runs is left out."""
+    from types import SimpleNamespace
+
+    from auto_research.agents.roles import AnalystAgent
+    from auto_research.sandbox.registry import ToolkitRegistry
+    from auto_research.schemas.unit import Grant
+    from auto_research.units.definitions import definition_of
+    from auto_research.units.seats import add_seat
+    from auto_research.units.spawn import Child, SpawnRight
+    from tests.test_pipeline_target import _spawner
+
+    a = fixture.build_toolkit(tmp_path / "a", env_base=fixture_env_base())
+    b = build_mini(tmp_path / "b")
+    c = build_mini(tmp_path / "c", toolkit=GAMMA, package=GAMMA_PKG, env=GAMMA_ENV)
+    configure(A_CONTRACT(a), B_CONTRACT(b), {**B_CONTRACT(c), "name": GAMMA, "template_package": GAMMA_PKG,
+                                            "default_env": GAMMA_ENV})
+    spawner = _spawner(tmp_path, monkeypatch)
+    lead = definition_of("analyst").model_copy(update={"grant": Grant(spawn=(WORKER_B, "analyst"))})
+    spawner.run.spawn("reviewer", lead, call="c1", name="lead")
+    coordinator = AnalystAgent.__new__(AnalystAgent)
+    coordinator.__dict__.update(
+        agent_key="lead", role="analyst", _definition=lead,
+        registry=ToolkitRegistry([toolkit_contract.toolkit_named(fixture.TOOLKIT_NAME)]),
+        spawn_right=SpawnRight(spawner, "lead", lead.grant))
+
+    def blocks(text: str) -> dict[str, str]:
+        return dict(re.findall(r"^Available tools in (\w+)(.*):$", text, flags=re.M))
+
+    shown = coordinator._catalogue()
+    assert blocks(shown) == {fixture.TOOLKIT_NAME: "", BETA: f", run by {WORKER_B} (brief one of them to call "
+                                                            "these; your own calls run the toolkits above)"}, shown
+    assert f"  {BETA}.{BETA_PKG}.count_words: " in shown and GAMMA not in shown
+    # A child whose seat runs gamma: gamma's tools join, named by the child's instance.
+    gk = definition_of("analyst").model_copy(update={"toolkits": (GAMMA,), "grant": Grant()})
+    spawner.run.spawn("lead", gk, call="c2", name="gk")
+    spawner.children["gk"] = Child(instance="gk", parent="lead", definition="analyst", source="gk",
+                                   unit=SimpleNamespace(seat=add_seat("pt", "gk", gk)), status="filed")
+    shown = coordinator._catalogue()
+    assert set(blocks(shown)) == {fixture.TOOLKIT_NAME, BETA, GAMMA}, shown
+    assert blocks(shown)[GAMMA].startswith(", run by gk ") and f"  {GAMMA}.{GAMMA_PKG}.count_words: " in shown
+
+
+class _CallsBeta:
+    """The unit's model (outside the code under test): every call asks for beta's word count."""
+
+    def __init__(self, path: str):
+        from types import SimpleNamespace
+
+        self.config = SimpleNamespace(model="scripted")
+        self.path, self.seen, self.n = path, [], 0
+
+    async def call(self, messages, *, tools=None, **_kwargs):
+        from auto_research.models import ModelResponse, ToolCall
+
+        self.seen.append(str(messages))
+        self.n += 1
+        name = next(t["name"] for t in tools or () if t["name"].endswith(f"{BETA_PKG}_count_words"))
+        return ModelResponse(content="", stop="tool_use",
+                             tool_calls=[ToolCall(id=f"c{self.n}", name=name, arguments={"path": self.path})])
+
+
+@pytest.mark.slow
+def test_a_second_toolkits_repl_that_cannot_start_ends_the_turn_as_its_recorded_failure_for_good(
+        one_unit_two_toolkits, tmp_path, monkeypatch):
+    """T1-F5 (main's ruling): a second toolkit's REPL that cannot start at its first call (here: beta's
+    checkout lost its git record, so the commit its REPL would import does not read) ends the turn as its
+    recorded failure, as the default REPL's start failure does at the first turn; the model never reads
+    it as a tool error; the unit keeps that failure, so a later turn's call fails the same way without
+    starting it again, even once the checkout reads."""
+    from auto_research.agents.roles import AnalystAgent, LibrarianIOAgent, ReviewerAgent
+    from auto_research.config_paths import load_orchestration_config
+    from auto_research.env import RUNTIME_DIR_ENV
+    from auto_research.graph.runtime import RunSeats, prepare_run_environments, wire_seats
+    from auto_research.monitor import RunMonitor
+    from auto_research.run_control import RunControl
+    from auto_research.sandbox.persistent import PersistentSandbox
+    from auto_research.storage import Storage
+    from tests.doubles import NoCallModel
+    from tests.seats import no_call_lead, stand_in, worker_topology
+
+    _need_jail()
+    _a, b = one_unit_two_toolkits
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    text = tmp_path / "notes.txt"
+    text.write_text("one two\n", encoding="utf-8")
+    model = _CallsBeta(str(text))
+    starts: list[str | None] = []
+    real_start = PersistentSandbox.start
+
+    async def counted(self):
+        starts.append(self.toolkit)
+        return await real_start(self)
+
+    monkeypatch.setattr(PersistentSandbox, "start", counted)
+
+    async def go():
+        orch = load_orchestration_config()
+        monitor = RunMonitor(chatter=10, jsonl_path=tmp_path / "monitor.jsonl", run_id="o1fix-start")
+        settings, error = await prepare_run_environments("o1fix-start", orch, monitor)
+        assert error is None, error
+        stand_in(monkeypatch, reviewer=ReviewerAgent(model=NoCallModel(), monitor=monitor),
+                 librarian_io=LibrarianIOAgent(model=NoCallModel(), storage=Storage(), monitor=monitor),
+                 analyst_lead=no_call_lead(), analyst_worker_0=AnalystAgent(model=model, monitor=monitor))
+        topology = worker_topology(1, keep_models=True)
+        topology = topology.model_copy(update={"seats": tuple(
+            s.model_copy(update={"edits": {**s.edits, "toolkits": [fixture.TOOLKIT_NAME, BETA]}})
+            if s.name == "analyst_worker_0" else s for s in topology.seats)})
+        seats, closing = RunSeats(), contextlib.AsyncExitStack()
+        failures = []
+        async with closing:
+            await wire_seats(seats, topology=topology, run_id="o1fix-start", orch=orch, keys=None, monitor=monitor,
+                             run_control=RunControl(ledger=monitor), sandbox_settings=settings, closing=closing)
+            unit = seats.units["analyst_worker_0"]
+            (b / ".git").rename(b / "git.away")  # beta's commit no longer reads
+            for _ in range(2):
+                try:
+                    await unit.run_brief("Count the words.", sender="analyst_lead")
+                except Exception as exc:  # noqa: BLE001 — the turn's failure is the assertion
+                    failures.append(exc)
+                (b / "git.away").exists() and (b / "git.away").rename(b / ".git")  # it reads again
+            calls = model.n
+        return failures, calls
+
+    failures, calls = asyncio.run(go())
+    # One model call per turn (the turn-boundary compaction's fork reads the second turn's history first).
+    turns = [seen for seen in model.seen if "Write the compaction record now" not in seen]
+    assert len(failures) == 2 and len(turns) == 2, (failures, calls)
+    assert all("the beta_toolkit REPL could not start" in str(f) for f in failures), failures
+    assert starts.count(BETA) == 1, starts  # its start is never tried again
+    assert not any("could not start" in seen for seen in model.seen), "the model read the start failure"
+    ledger = [json.loads(line) for line in (tmp_path / "monitor.jsonl").read_text().splitlines()]
+    ends = [e["data"] for e in ledger if e["event"] == "unit.turn.end" and e["actor"] == "analyst_worker_0"]
+    assert len(ends) == 2 and all(end["outcome"] != "filed" and "could not start" in json.dumps(end) for end in ends)

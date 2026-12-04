@@ -791,7 +791,11 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   `READ_WINDOW_CHARS = 24_000` (its free tools are its unit's, `Unit.free_tools`).
 - `AnalystAgent(*, sandbox=None, registry=None, human_handler=None, model=None, ...)` — the one analyst (step 6a row S).
   - Its turn from a brief (`Unit.run_brief` → `_brief_turn`): opens with its earlier turns rebuilt
-    from the ledger (`Unit._history_seed`), then its brief and its toolkit's catalogue (`_catalogue`); runs
+    from the ledger (`Unit._history_seed`), then its brief and its catalogue (`_catalogue`: the tools of
+    every toolkit `units.definitions.toolkits_reached` gives it, its own registry's first, then each toolkit
+    only a child or a definition its grant may spawn runs, from an unpinned registry over those checkouts
+    refreshed when a HEAD moved, each block "Available tools in <toolkit>, run by <names> (brief one of
+    them to call these; ...)"; a toolkit no unit it reaches runs is left out, main's ruling on E1's F4); runs
     one unit turn over its execution source (`Unit.execution_source`, a `SandboxToolProvider`) and returns
     the `AnalystReport` it filed. An analyst without a sandbox and a registry raises `RuntimeError` before
     any model call (a wiring error, ruling Q3). Its `$ref`s
@@ -1150,3 +1154,9 @@ Rulings in force (detail in the body where it states current behaviour):
   `SandboxToolProvider(store_roles=)` refuses a store-writing tool for a reader before it runs.
   `SPAN_TERMS` loses `execution`, `load_prompt` its `execution` argument. R3: model-read texts name "the
   toolkit's catalog tool (data_catalog)" (`report_edit`'s `validation_data` and `start_from` hints).
+- 2026-12-04 — Row O1-fix (module unit_repl; main's rulings on T1's and E1's reviews): `AnalystAgent._catalogue` lists
+  every toolkit `toolkits_reached` gives (its own registry's, then each one only its children or spawnable
+  definitions run, labelled with who runs them; `_children_seats`, `_reached_catalogue`), E1-F4. `list_env`
+  marks each toolkit's default environment `default_of: <toolkit>` (`_toolkit_defaults`; its description says
+  so), T1-F9. A second toolkit's REPL that cannot start at its first call raises `ReplStartFailed` out of
+  `SandboxToolProvider.run` (a `HarnessFault`: the turn's recorded failure), T1-F5.

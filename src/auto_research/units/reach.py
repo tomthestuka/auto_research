@@ -125,18 +125,25 @@ class Reach:
 
 def resolve_reach(definition: Any, *, run_id: str, instance: str) -> Reach:
     """``definition``'s reach for ``instance`` of run ``run_id``: its places' folders, then its own
-    toolkits' checkouts (read), each folder once, in order."""
+    toolkits' checkouts (read), each folder once, in order. Its environments: ``all``, or those it names
+    followed by the default environment (``ar-<default_env>``) of each toolkit it runs (main's ruling on
+    row T1's F4, 2026-12-04: a toolkit's tools run in that environment, so the unit lists it, points its
+    shell at it and binds it, whatever its reach names)."""
     from auto_research.toolkit_contract import toolkits
 
     spec = definition.reach
     context = ReachContext(run_id=run_id, instance=instance)
     read = [path for name in spec.read for path in PLACES[name](context)]
     declared = set(definition.toolkits)
-    if declared:
-        read += [contract.root for contract in toolkits() if contract.name in declared]
+    contracts = {contract.name: contract for contract in toolkits()} if declared else {}
+    read += [contracts[name].root for name in contracts if name in declared]
     write = [path for name in spec.write for path in PLACES[name](context)]
+    environments = spec.environments
+    if environments != "all":
+        defaults = [f"ar-{contracts[name].default_env}" for name in definition.toolkits if name in contracts]
+        environments = tuple(dict.fromkeys([*environments, *defaults]))
     return Reach(read=tuple(dict.fromkeys(read)), write=tuple(dict.fromkeys(write)), stores=tuple(spec.stores),
-                 network=spec.network, environments=spec.environments)
+                 network=spec.network, environments=environments)
 
 
 @dataclass(frozen=True)

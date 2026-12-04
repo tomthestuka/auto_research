@@ -958,12 +958,17 @@ class Unit(AgentRole):
         Q7: one lazy start for every unit, starting units included): its shell server
         (:attr:`shell_start`, set by its wiring), then its REPL (``sandbox``, the turn's tools' own
         when they hold another); a REPL that died since is started again. Inside the turn, so a start
-        that fails is the turn's recorded failure. An agent runtime's process starts in its driver's
-        loop; an opener at its first read."""
+        that fails is the turn's recorded failure; a toolkit REPL that never ran and could not start
+        stays failed for the unit (``PersistentSandbox.start_for_unit``, main's ruling on row T1's F5:
+        each other toolkit's REPL starts at its first call, the same way). An agent runtime's process
+        starts in its driver's loop; an opener at its first read."""
         if self.shell_start is not None:
             await self.shell_start()
         for sandbox in dict.fromkeys(s for s in (self.sandbox, getattr(tools, "sandbox", None)) if s is not None):
-            if hasattr(sandbox, "is_alive") and not sandbox.is_alive:
+            start = getattr(sandbox, "start_for_unit", None)
+            if start is not None:
+                await start()
+            elif hasattr(sandbox, "is_alive") and not sandbox.is_alive:
                 await sandbox.start()
 
     # ── the toolkit a unit sees: its pinned view, and the landings it is told (row K7) ─────────
@@ -1022,10 +1027,8 @@ class Unit(AgentRole):
                                    data={"toolkit": name, "commit": head, "from": before[name], "why": why})
         if moved:
             # What the new commits' manifests leave unserved is said loudly (the launch refuses it; a
-            # landing reaches no launch check).
-            problems = {"import_errors": dict(getattr(registry, "import_errors", None) or {}),
-                        "key_errors": list(getattr(registry, "key_errors", None) or []),
-                        "manifest_errors": list(getattr(registry, "manifest_errors", None) or [])}
+            # landing reaches no launch check): the problems of the toolkits that moved alone (T1-F8).
+            problems = registry.problems_of(moved)
             if any(problems.values()):
                 said = [*(f"{pkg} ({why_})" for pkg, why_ in sorted(problems["import_errors"].items())),
                         *problems["key_errors"], *problems["manifest_errors"]]

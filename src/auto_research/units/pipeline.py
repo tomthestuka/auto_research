@@ -813,16 +813,26 @@ class Chain:
         "" for a holder that runs no toolkit there."""
         if not self.runs_target() or not hasattr(self.lead, "move_toolkit"):
             return ""
+        target = self._target_name()
+        # The REPL that moves is the target's (row T1: one per toolkit the holder runs); it restarts only
+        # when it was running, and the holder's other REPLs keep their variables (T1-F7).
+        repl_of = getattr(getattr(self.lead, "sandbox", None), "repl_of", None)
         try:
-            head = await self.lead.move_toolkit(why="commit", toolkit=self._target_name())
+            alive = bool(getattr(repl_of(target), "is_alive", False)) if repl_of is not None else False
+        except KeyError:
+            alive = False
+        try:
+            head = await self.lead.move_toolkit(why="commit", toolkit=target)
         except Exception as exc:  # noqa: BLE001 — the landing stands; the holder is told what did not move
-            return (f"Your view of {self._target_name()} could not move to the landed commit "
+            return (f"Your view of {target} could not move to the landed commit "
                     f"({type(exc).__name__}: {exc}); the tool becomes callable at your next turn.")
         if head is None:
             return ""
         self._holder_moved = True
-        return (f"Your toolkit {self._target_name()} now reads at {head[:10]}: the tool is declared to "
-                "you and callable in this turn. Your REPL restarted on it, so its earlier variables are gone.")
+        repl = (f"Your {target} REPL restarted on it, so its earlier variables are gone." if alive else
+                f"Your {target} REPL starts on it at its first call.")
+        return (f"Your toolkit {target} now reads at {head[:10]}: the tool is declared to "
+                f"you and callable in this turn. {repl}")
 
     async def announce(self) -> None:
         """The chain closed (nothing open, nothing queued): when it landed at least one tool, every

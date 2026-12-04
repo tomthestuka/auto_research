@@ -263,6 +263,11 @@ class ToolkitRegistry:
         #: manifest keys outside ``<toolkit name>.<package>.<tool>`` (``ToolkitContract.key_problem``);
         #: their tools are not served.
         self.key_errors: list[str] = []
+        #: Each toolkit's share of the last load's problems (:meth:`problems_of`): its packages, the
+        #: manifest keys it declares outside its name, the entries the validator cannot check.
+        self._packages_of: dict[str, list[str]] = {}
+        self._key_errors_of: dict[str, list[str]] = {}
+        self._manifest_errors_of: dict[str, list[str]] = {}
         self._loaded = False
         #: The commit this registry reads each toolkit's manifests at, by toolkit name (row K7, the
         #: pinned views of an executing unit: :meth:`pin`); empty: it reads each checkout as it stands.
@@ -302,6 +307,7 @@ class ToolkitRegistry:
         self.import_errors = {}
         self.key_errors = []
         self._owner = {}
+        self._packages_of, self._key_errors_of, self._manifest_errors_of = {}, {}, {}
         try:
             from auto_research.env import sandbox_call_timeout_default
 
@@ -317,8 +323,13 @@ class ToolkitRegistry:
             self._tools.pop(name, None)
         from auto_research.provenance.inputs import required_returns_problems, spec_problems
 
-        self.manifest_errors = [problem for name, spec in self._tools.items()
-                                for problem in spec_problems(name, spec)]
+        self.manifest_errors = []
+        for name, spec in self._tools.items():
+            problems = spec_problems(name, spec)
+            self.manifest_errors += problems
+            owner = self._owner.get(name)
+            if problems and owner is not None:
+                self._manifest_errors_of.setdefault(owner.name, []).extend(problems)
         self.returns_errors = [problem for name, spec in self._tools.items()
                                for problem in required_returns_problems(name, spec)]
         self._loaded = True
@@ -327,7 +338,8 @@ class ToolkitRegistry:
         """Read the manifests of one toolkit's packages into the index, each tool owned by ``contract``:
         from its pinned view when :meth:`pin` set one, else from its checkout."""
         root = self._views.get(contract.name, contract.root)
-        for pkg in _discover_manifest_packages(root, contract):
+        packages = self._packages_of[contract.name] = _discover_manifest_packages(root, contract)
+        for pkg in packages:
             # The manifest entry IS the agent-facing interface (§9.2 two halves): the
             # ``skills/__init__.py`` literal is the ai-half, ``lib/`` docstrings are the human-half.
             source = root / pkg / "skills" / "__init__.py"
@@ -347,6 +359,7 @@ class ToolkitRegistry:
                 continue
             wrong = {key: why for key in manifest if (why := contract.key_problem(key, pkg))}
             self.key_errors.extend(wrong.values())
+            self._key_errors_of.setdefault(contract.name, []).extend(wrong.values())
             for why in wrong.values():  # recorded, refused at launch, said after a reload
                 _log.warning("toolkit manifest key not served: %s", why)
             manifest = {key: spec for key, spec in manifest.items() if key not in wrong}
@@ -387,6 +400,18 @@ class ToolkitRegistry:
         if moved:
             self.reload()
         return moved
+
+    def problems_of(self, toolkits: Any) -> dict[str, Any]:
+        """What the last load left unserved in the toolkits named (``toolkits``, names), in the shape of
+        this registry's own attributes: ``import_errors`` (their packages'), ``key_errors``,
+        ``manifest_errors`` (main's ruling on row T1's F8: a toolkit that moved is told its own problems,
+        never another's)."""
+        self.load()
+        names = list(dict.fromkeys(toolkits))
+        packages = {pkg for name in names for pkg in self._packages_of.get(name, ())}
+        return {"import_errors": {pkg: why for pkg, why in self.import_errors.items() if pkg in packages},
+                "key_errors": [why for name in names for why in self._key_errors_of.get(name, ())],
+                "manifest_errors": [why for name in names for why in self._manifest_errors_of.get(name, ())]}
 
     def toolkit_of(self, tool_name: str) -> str | None:
         """The name of the toolkit serving ``tool_name`` (``None`` for an MCP tool or one it does not

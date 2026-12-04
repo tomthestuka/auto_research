@@ -286,14 +286,109 @@ def test_a_package_naming_no_environment_is_tested_in_its_own_toolkits_default(t
         beta_repl.call_environment, beta_repl.call_stamp, beta_repl.call_commit = beta_repl.environment, "fp", "c" * 40
         return {"exit_code": 0, "stdout": "ok"}
 
-    beta_repl.call_tool = ran
+    async def started():  # beta's REPL process stands in (its start: row O1-fix, T1-F5)
+        calls.append("start")
+
+    beta_repl.call_tool, beta_repl.start_for_unit = ran, started
     spec = worker.registry.spec(stamp)
     call = Call(entry=ToolEntry(producer=stamp, module=spec["module"], fn=spec["fn"]), call_id="c1", context={},
                 args={"path": "x"}, sent={"path": "x"})
     assert asyncio.run(provider.run(call)) == {"exit_code": 0, "stdout": "ok"}
-    assert calls == [("stamp_utils.lib.words", "stamp", None)]
+    assert calls == ["start", ("stamp_utils.lib.words", "stamp", None)]
     assert (worker.sandbox.call_environment.name, worker.sandbox.call_stamp, worker.sandbox.call_commit) == (
         "ar-beta", "fp", "c" * 40)
+
+
+def _later_commit(root: Path, manifest: str | None = None) -> str:
+    """A commit on the checkout at ``root`` (``manifest``: its package's new ``TOOL_MANIFEST`` body); its SHA."""
+    if manifest is not None:
+        package = next(p for p in root.iterdir() if p.name.endswith("_utils"))
+        (package / "skills" / "__init__.py").write_text("TOOL_MANIFEST: dict = {\n" + manifest + "}\n",
+                                                        encoding="utf-8")
+    notes = root / "NOTES.md"
+    notes.write_text((notes.read_text(encoding="utf-8") if notes.exists() else "") + "a later commit\n",
+                     encoding="utf-8")
+    fixture.git(root, "add", "-A")
+    fixture.git(root, "commit", "-qm", "later")
+    return fixture.git(root, "rev-parse", "HEAD").strip()
+
+
+def test_a_holders_commit_names_the_repl_that_moved_and_says_restarted_only_for_a_running_one(
+        tmp_path, runtime, configure):
+    """Row O1-fix (main's ruling on T1's F7): the holder's answer at a commit names its target's REPL; that
+    REPL restarted (its variables gone) only when it was running; one never started takes the commit at
+    its first call (the holder's other REPLs are untouched)."""
+    from auto_research.schemas.unit import Grant
+    from auto_research.units.pipeline import Chain
+
+    worker, roots = _two_toolkit_unit(tmp_path, configure)
+    worker._definition = worker._definition.model_copy(update={"grant": Grant(author_tools=(GAMMA,))})
+    asyncio.run(worker.move_toolkit(why="fresh_turn"))  # the first pin
+    head = _later_commit(roots[GAMMA])
+    said = asyncio.run(Chain(lead=worker)._reload_holder())
+    assert said == (f"Your toolkit {GAMMA} now reads at {head[:10]}: the tool is declared to you and callable in "
+                    f"this turn. Your {GAMMA} REPL starts on it at its first call."), said
+    restarted = []
+
+    async def restart():  # the REPL process stands in: a running one restarts on the commit
+        restarted.append(worker.sandbox.other_toolkits[GAMMA].pinned_commit)
+
+    gamma = worker.sandbox.other_toolkits[GAMMA]
+    gamma.restart, gamma._proc, gamma._alive = restart, type("Running", (), {"returncode": None})(), True
+    head = _later_commit(roots[GAMMA])
+    said = asyncio.run(Chain(lead=worker)._reload_holder())
+    assert restarted == [head]
+    assert said.endswith(f"Your {GAMMA} REPL restarted on it, so its earlier variables are gone."), said
+
+
+def test_a_moved_toolkits_load_error_lists_its_own_problems_never_another_toolkits(tmp_path, runtime, configure):
+    """Row O1-fix (main's ruling on T1's F8): ``analyst.toolkit.load_error`` at a move lists only what the
+    toolkits that moved leave unserved: a problem standing in an unmoved toolkit is not said again."""
+    import json
+
+    worker, roots = _two_toolkit_unit(tmp_path, configure)
+    kindless = _entry(BETA, BETA_PKG, "count_bad").replace('"kind": "path", ', "")
+    _later_commit(roots[BETA], _entry(BETA, BETA_PKG, "count_words") + kindless)  # beta: a standing problem
+    asyncio.run(worker.move_toolkit(why="fresh_turn"))  # the first pin
+    _later_commit(roots[GAMMA])
+    assert asyncio.run(worker.move_toolkit(why="commit", toolkit=GAMMA)) is not None
+
+    def said() -> list[dict]:
+        return [json.loads(line) for line in (tmp_path / "m.jsonl").read_text().splitlines()
+                if json.loads(line)["event"] == "analyst.toolkit.load_error"]
+
+    assert said() == [], "gamma moved clean; beta's standing problem is not gamma's"
+    gamma_bad = _entry(GAMMA, "gamma_utils", "gamma_bad").replace('"kind": "path", ', "")
+    _later_commit(roots[GAMMA], _entry(GAMMA, "gamma_utils", "count_words") + gamma_bad)
+    asyncio.run(worker.move_toolkit(why="commit", toolkit=GAMMA))
+    (line,) = said()
+    problems = line["data"]["manifest_errors"]
+    assert any("gamma_bad" in p for p in problems) and not any("count_bad" in p for p in problems), problems
+    assert line["summary"].startswith(f"{GAMMA} at "), line["summary"]
+
+
+def test_a_default_repl_that_never_ran_and_cannot_start_fails_each_turn_start_without_starting_again(
+        tmp_path, runtime, configure, monkeypatch):
+    """Row O1-fix (main's ruling on T1's F5): the default toolkit's REPL starts at the unit's first turn
+    (``Unit._start_processes``); a start that fails before it ever ran raises ``ReplStartFailed`` (the
+    turn's recorded failure), and the unit keeps it: a later turn's start raises it again and starts
+    nothing (here its environment is a human one with no activation, which a REPL refuses to start in)."""
+    from auto_research.sandbox.persistent import PersistentSandbox, ReplStartFailed
+
+    worker, _roots = _two_toolkit_unit(tmp_path, configure)
+    starts = []
+    real = PersistentSandbox.start
+
+    async def counted(self):
+        starts.append(self.toolkit)
+        return await real(self)
+
+    monkeypatch.setattr(PersistentSandbox, "start", counted)
+    for _ in range(2):
+        with pytest.raises(ReplStartFailed, match=f"the {BETA} REPL could not start \\(ValueError: ar-beta has no "
+                                                  "activation script"):
+            asyncio.run(worker._start_processes(None))
+    assert starts == [BETA]
 
 
 # ── quick: the coder's tree follows the toolkit at each turn's start (ruling 2026-11-29) ──────

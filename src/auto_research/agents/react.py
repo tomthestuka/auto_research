@@ -157,7 +157,8 @@ def list_env_tool_def() -> dict:
         "description": (
             "List the software environments your tools run in. With no argument: each one's name, "
             "owner, Python version and fingerprint, which one your tools use (`active`) and which "
-            "your shell uses (`shell`); `superseded` marks a build of an earlier definition kept in "
+            "your shell uses (`shell`), and `default_of` the toolkit whose tools run there unless "
+            "their package names another; `superseded` marks a build of an earlier definition kept in "
             "use, where a tool's result is flagged untested env. With `env`: its conda and pip packages, the external "
             "software it uses, and, for a human environment, the variables its activation sets. Use it to check a package or version before relying on it; the listing shows "
             "where to look and is not evidence."
@@ -184,8 +185,22 @@ def _available_environments(sandbox: Any) -> list:
     ]
 
 
+def _toolkit_defaults(sandbox: Any) -> dict[str, str]:
+    """Environment name -> the toolkits whose default it is (row T1's F9: each toolkit a unit runs runs
+    its packages naming no environment there), from the unit's REPLs (``PersistentSandbox.toolkit``,
+    ``other_toolkits``); several joined by ", "."""
+    repls = [sandbox, *(getattr(sandbox, "other_toolkits", None) or {}).values()]
+    found: dict[str, list[str]] = {}
+    for repl in repls:
+        toolkit, environment = getattr(repl, "toolkit", None), getattr(repl, "environment", None)
+        if isinstance(toolkit, str) and environment is not None:
+            found.setdefault(environment.name, []).append(toolkit)
+    return {name: ", ".join(toolkits) for name, toolkits in found.items()}
+
+
 def execute_list_env(sandbox: Any, arguments: Mapping[str, Any]) -> ToolOutcome:
-    """Answer ``list_env`` from the sandbox's environment and its catalogue."""
+    """Answer ``list_env`` from the sandbox's environment and its catalogue; each toolkit's default
+    environment marked ``default_of`` that toolkit."""
     from auto_research.sandbox.envs import describe
 
     environment = getattr(sandbox, "environment", None)
@@ -196,8 +211,10 @@ def execute_list_env(sandbox: Any, arguments: Mapping[str, Any]) -> ToolOutcome:
         available = _available_environments(sandbox)
         shell = getattr(sandbox, "shell_environment", None) or environment.name
         if not wanted:
+            defaults = _toolkit_defaults(sandbox)
             rows = [
-                {**describe(env), "active": env is environment, "shell": env.name == shell}
+                {**describe(env), "active": env is environment, "shell": env.name == shell,
+                 **({"default_of": defaults[env.name]} if env.name in defaults else {})}
                 for env in available
             ]
             return ToolOutcome(text=json.dumps({"environments": rows}, indent=1))

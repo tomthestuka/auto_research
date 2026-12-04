@@ -286,36 +286,58 @@ def pipeline_grant_problem(definition: UnitDefinition) -> str | None:
             "tool briefs are briefs of its holder's turn; grant it to a unit whose report files briefs")
 
 
+def toolkits_reached(definition: UnitDefinition, *, children: Any = (),
+                     templates: Mapping[str, UnitDefinition] | None = None) -> dict[str, tuple[str, ...]]:
+    """The toolkits a unit of ``definition`` reaches, each valued by who runs it (main's ruling on row E1's
+    F4, 2026-12-04): first those the unit runs itself (``toolkits``, in order, valued ``()``), then those
+    a child of it runs (``children``: its children's definitions as their seats hold them, edits
+    included, each named by its ``name``; or a mapping of instance name to definition, each named by
+    its instance) and those a definition its grant may spawn runs (that definition's template,
+    ``templates``, default :func:`load_definitions`: a spawn instantiates the template, changing only its
+    grant and model, so a child's toolkits are its template's), each valued by the names of the
+    children and definitions that run it, in that order. A declared toolkit no reachable unit runs is
+    left out: no unit the holder reaches could call its tools. What :func:`pipeline_target_problem`
+    reads, and the toolkits whose tools an analyst's turn lists (``AnalystAgent._catalogue``)."""
+    reached: dict[str, list[str]] = {name: [] for name in definition.toolkits}
+    own = set(reached)
+    pairs = (list(children.items()) if isinstance(children, Mapping)
+             else [(child.name, child) for child in children])
+    spawnable = list(definition.grant.spawn) if definition.grant is not None else []
+    if spawnable:
+        if templates is None:
+            templates = load_definitions()
+        pairs += [(name, templates[name]) for name in spawnable if name in templates]
+    for runner, held in pairs:
+        for toolkit in held.toolkits:
+            if toolkit not in own and runner not in reached.setdefault(toolkit, []):
+                reached[toolkit].append(runner)
+    return {toolkit: tuple(runners) for toolkit, runners in reached.items()}
+
+
 def pipeline_target_problem(definition: UnitDefinition, *, children: Any = (),
                             templates: Mapping[str, UnitDefinition] | None = None) -> str | None:
     """Why ``definition``'s coding pipeline target serves no unit, or ``None`` (CLAUDE.md §9.5, restored at
     step 6a row D2): a tool it commits is called only by units running its toolkit, so the target is a
-    toolkit the holder runs itself, one a definition its grant may spawn names in its ``toolkits`` (that
-    definition's template, ``templates``, default :func:`load_definitions`: a spawn instantiates the
-    template, changing only its grant and model), or one a child of the holder runs (``children``: those
-    units' definitions as their seats hold them, edits included: its starting children at launch, its
-    live children at a regrant). The refusal says what each of them runs and which definitions run the
-    target, so the unit setting the grant can choose."""
+    toolkit the holder reaches (:func:`toolkits_reached`: one it runs itself, one a child of it runs, or
+    one a definition its grant may spawn runs; ``children`` and ``templates`` as there). The refusal says
+    what the holder, the definitions its grant may spawn and its children run, and which definitions run
+    the target, so the unit setting the grant can choose."""
     target = definition.author_toolkit
     if target is None:
         return None
-    children = list(children)
-    reached = set(definition.toolkits)
-    reached.update(toolkit for child in children for toolkit in child.toolkits)
-    if target in reached:
-        return None
     if templates is None:
         templates = load_definitions()
-    spawned = [name for name in (definition.grant.spawn if definition.grant is not None else ()) if name in templates]
-    by_spawn = {toolkit for name in spawned for toolkit in templates[name].toolkits}
-    if target in by_spawn:
+    children = list(children.values()) if isinstance(children, Mapping) else list(children)
+    if target in toolkits_reached(definition, children=children, templates=templates):
         return None
 
     def runs(toolkits: Any) -> str:
         return ", ".join(sorted(set(toolkits))) or "no toolkit"
 
+    spawned = [name for name in (definition.grant.spawn if definition.grant is not None else ()) if name in templates]
     seen = [f"the unit holding the grant runs {runs(definition.toolkits)}",
-            f"the definitions its grant may spawn ({', '.join(spawned) or 'none'}) run {runs(by_spawn)}"]
+            f"the definitions its grant may spawn ({', '.join(spawned) or 'none'}) run "
+            f"{runs(t for name in spawned for t in templates[name].toolkits)}"]
     if children:
         seen.append(f"its children run {runs(t for child in children for t in child.toolkits)}")
     runners = sorted(name for name, d in templates.items() if target in d.toolkits and name not in RUN_ONLY_DEFINITIONS)

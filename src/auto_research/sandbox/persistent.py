@@ -245,6 +245,14 @@ class _EnvironmentRestartFailed(Exception):
     """A restart the environment check started failed; returned as the call's error."""
 
 
+class ReplStartFailed(RuntimeError):
+    """A unit's toolkit REPL that never ran could not start (main's ruling on row T1's F5, 2026-12-04):
+    raised out of the turn, never an ``is_error`` the model retries, so it is the turn's recorded
+    failure (the default toolkit's at the unit's first turn, ``Unit._start_processes``; another
+    toolkit's at its first call, a fault of the call's executor, ``HarnessFault``); kept for the unit,
+    as a shell that failed to start is (:meth:`PersistentSandbox.start_for_unit`)."""
+
+
 class PersistentSandbox:
     """Persistent REPL subprocess of one unit, on one toolkit.
 
@@ -317,6 +325,10 @@ class PersistentSandbox:
         self._default_timeout_s = default_timeout_s
         self._proc: asyncio.subprocess.Process | None = None
         self._alive = False
+        #: Whether a start of this REPL ever succeeded, and why its unit's start of it failed before it
+        #: ever ran (:meth:`start_for_unit`; kept, raised again at every later start for the unit).
+        self._ran = False
+        self.start_failure: str | None = None
         self.mcp_client = mcp_client
         self._label = label
         #: One REPL per other environment a toolkit call is routed to (env plan B3b), started at
@@ -500,7 +512,27 @@ class PersistentSandbox:
             # limit").
             limit=_PROTOCOL_LINE_LIMIT,
         )
-        self._alive = True
+        self._alive = self._ran = True
+
+    async def start_for_unit(self) -> None:
+        """Start this REPL as its unit's toolkit REPL (row T1: the default toolkit's at the unit's first
+        turn, another toolkit's at its first call). A start that fails before this REPL ever ran raises
+        :class:`ReplStartFailed`, and the unit keeps that failure: every later call raises it again and
+        starts nothing (main's ruling on row T1's F5, 2026-12-04, as a shell that failed to start stays
+        failed, CLAUDE.md §9.7). One that ran and died is started again (a failure raises as
+        :meth:`start` does); a running one is left as it is."""
+        if self.start_failure is not None:
+            raise ReplStartFailed(self.start_failure)
+        if self.is_alive:
+            return
+        try:
+            await self.start()
+        except Exception as exc:  # noqa: BLE001 — every start failure of a REPL that never ran is the unit's
+            if self._ran:
+                raise
+            name = f"the {self.toolkit} REPL" if self.toolkit else "the REPL"
+            self.start_failure = f"{name} could not start ({type(exc).__name__}: {exc})"
+            raise ReplStartFailed(self.start_failure) from exc
 
     def _current_fingerprint(self) -> str | None:
         """The environment's fingerprint now, or ``None`` when it cannot be known (unreadable, or
@@ -682,6 +714,10 @@ class PersistentSandbox:
                 self.call_environment, self.call_stamp, self.call_commit = self.environment, None, None
                 return {"exit_code": 1, "stdout": "",
                         "stderr": f"toolkit {toolkit} is not one this unit runs ({self.toolkit})"}
+            if not other._ran or other.start_failure is not None:
+                # Its first start, as the default's at the unit's first turn: a failure is the turn's
+                # (ReplStartFailed raised out of the call), kept for the unit (T1-F5).
+                await other.start_for_unit()
             result = await other.call_tool(module, fn, args, timeout_s=timeout_s, environment=environment)
             self._notice = other.take_notice()
             self.call_environment, self.call_stamp, self.call_commit = (
