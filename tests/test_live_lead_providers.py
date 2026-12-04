@@ -274,6 +274,11 @@ def _assert_the_seat_held(record: dict) -> None:
                              f"{record['refused_chains'][-1:]})")
     for link in record["links"]:
         assert link.get("target_domain") and link.get("disposition") and link.get("validation_data"), link
+    # Module unit_repl: the brief names the observation, never its record, so the team found the record
+    # through the toolkit's catalog (no `catalog_query` since row D1).
+    assert record["catalog_calls"] >= 1, "no unit called data_catalog: the validation record came from elsewhere"
+    assert any(record["record_key"] in json.dumps(link.get("validation_data")) for link in record["links"]), (
+        "no filed link validates on the stored observation's record")
 
 
 @pytest.mark.parametrize(
@@ -308,10 +313,6 @@ def test_live_configured_coordinator_runs_a_real_authoring_cycle(monkeypatch):
     assert record["gate_results"], "no submission reached the CI pipeline"
     if any(record["gate_results"]):
         assert record["reviews"] >= 1, "a submission passed the CI pipeline and no co-lead reviewed it"
-    # Module unit_repl: the brief names no record, so the team found it through the toolkit's catalog.
-    assert record["catalog_calls"] >= 1, "no unit called data_catalog: the validation record came from elsewhere"
-    assert any(record["record_key"] in json.dumps(link.get("validation_data")) for link in record["links"]), (
-        "no filed link validates on the stored observation's record")
 
 
 # ── cell 3: replay — the run-killer class, per vendor ────────────────────────
