@@ -447,14 +447,10 @@ class _CallsBeta:
                              tool_calls=[ToolCall(id=f"c{self.n}", name=name, arguments={"path": self.path})])
 
 
-@pytest.mark.slow
-def test_a_second_toolkits_repl_that_cannot_start_ends_the_turn_as_its_recorded_failure_for_good(
-        one_unit_two_toolkits, tmp_path, monkeypatch):
-    """T1-F5 (main's ruling): a second toolkit's REPL that cannot start at its first call (here: beta's
-    checkout lost its git record, so the commit its REPL would import does not read) ends the turn as its
-    recorded failure, as the default REPL's start failure does at the first turn; the model never reads
-    it as a tool error; the unit keeps that failure, so a later turn's call fails the same way without
-    starting it again, even once the checkout reads."""
+def _two_turns_on_a_broken_beta(one_unit_two_toolkits, tmp_path, monkeypatch, damage, restore):
+    """Two brief turns of a unit (wired by ``wire_seats``) whose model asks for beta's tool at each
+    turn, ``damage(b, unit)`` done once the unit is wired and ``restore(b)`` after each turn:
+    ``(failures, model, starts, ledger)``."""
     from auto_research.agents.roles import AnalystAgent, LibrarianIOAgent, ReviewerAgent
     from auto_research.config_paths import load_orchestration_config
     from auto_research.env import RUNTIME_DIR_ENV
@@ -499,23 +495,60 @@ def test_a_second_toolkits_repl_that_cannot_start_ends_the_turn_as_its_recorded_
             await wire_seats(seats, topology=topology, run_id="o1fix-start", orch=orch, keys=None, monitor=monitor,
                              run_control=RunControl(ledger=monitor), sandbox_settings=settings, closing=closing)
             unit = seats.units["analyst_worker_0"]
-            (b / ".git").rename(b / "git.away")  # beta's commit no longer reads
+            damage(b, unit)
             for _ in range(2):
                 try:
                     await unit.run_brief("Count the words.", sender="analyst_lead")
                 except Exception as exc:  # noqa: BLE001 — the turn's failure is the assertion
                     failures.append(exc)
-                (b / "git.away").exists() and (b / "git.away").rename(b / ".git")  # it reads again
+                restore(b)
             calls = model.n
         return failures, calls
 
     failures, calls = asyncio.run(go())
+    ledger = [json.loads(line) for line in (tmp_path / "monitor.jsonl").read_text().splitlines()]
+    return failures, model, starts, ledger
+
+
+def _assert_kept_start_failure(failures, model, starts, ledger):
     # One model call per turn (the turn-boundary compaction's fork reads the second turn's history first).
     turns = [seen for seen in model.seen if "Write the compaction record now" not in seen]
-    assert len(failures) == 2 and len(turns) == 2, (failures, calls)
+    assert len(failures) == 2 and len(turns) == 2, (failures, model.n)
     assert all("the beta_toolkit REPL could not start" in str(f) for f in failures), failures
     assert starts.count(BETA) == 1, starts  # its start is never tried again
     assert not any("could not start" in seen for seen in model.seen), "the model read the start failure"
-    ledger = [json.loads(line) for line in (tmp_path / "monitor.jsonl").read_text().splitlines()]
     ends = [e["data"] for e in ledger if e["event"] == "unit.turn.end" and e["actor"] == "analyst_worker_0"]
     assert len(ends) == 2 and all(end["outcome"] != "filed" and "could not start" in json.dumps(end) for end in ends)
+
+
+@pytest.mark.slow
+def test_a_second_toolkits_repl_that_cannot_start_ends_the_turn_as_its_recorded_failure_for_good(
+        one_unit_two_toolkits, tmp_path, monkeypatch):
+    """T1-F5 (main's ruling): a second toolkit's REPL that cannot start at its first call (here: beta's
+    checkout lost its git record, so the commit its REPL would import does not read) ends the turn as its
+    recorded failure, as the default REPL's start failure does at the first turn; the model never reads
+    it as a tool error; the unit keeps that failure, so a later turn's call fails the same way without
+    starting it again, even once the checkout reads."""
+    def damage(b, unit):
+        (b / ".git").rename(b / "git.away")  # beta's commit no longer reads
+
+    def restore(b):
+        (b / "git.away").exists() and (b / "git.away").rename(b / ".git")  # it reads again
+
+    _assert_kept_start_failure(*_two_turns_on_a_broken_beta(
+        one_unit_two_toolkits, tmp_path, monkeypatch, damage, restore))
+
+
+@pytest.mark.slow
+def test_a_repl_that_launches_but_dies_at_boot_is_the_turns_recorded_failure_for_good(
+        one_unit_two_toolkits, tmp_path, monkeypatch):
+    """O1-fix2 F1 (main's ruling): the REPL's process starts but dies before it is ready (here: beta's
+    environment activation, sourced inside the jail, fails) is a start failure as one that never launched
+    is: the turn's recorded failure, never an ``is_error`` the model retries, kept for the unit."""
+    def damage(b, unit):
+        env = unit.sandbox.other_toolkits[BETA].environment
+        env.activate.chmod(0o644)  # a build keeps its activation read-only
+        env.activate.write_text("exit 3\n", encoding="utf-8")  # the activation the jail sources
+
+    _assert_kept_start_failure(*_two_turns_on_a_broken_beta(
+        one_unit_two_toolkits, tmp_path, monkeypatch, damage, lambda b: None))

@@ -83,7 +83,8 @@ def build_mini(dest: Path, *, toolkit: str = BETA, package: str = BETA_PKG, env:
     (root / "envs" / env).mkdir(parents=True)
     (root / "envs" / env / "env.yaml").write_text(fixture.ENV_YAML % {"base": ANALYSIS_PREFIX.name},
                                                   encoding="utf-8")
-    (root / "envs" / env / "activate.sh").write_text(fixture.ENV_ACTIVATE, encoding="utf-8")
+    # Its own activation text: a build keeps one file per content, shared by every environment of that text.
+    (root / "envs" / env / "activate.sh").write_text(f"export {env.upper()}_STACK_READY=1\n", encoding="utf-8")
     fixture.git(root, "add", "-A")
     fixture.git(root, "commit", "-qm", "mini toolkit")
     return root
