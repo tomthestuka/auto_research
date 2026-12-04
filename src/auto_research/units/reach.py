@@ -63,6 +63,25 @@ def _own(context: ReachContext) -> tuple[Path, ...]:
     return (agent_dir(context.run_id, context.instance),)
 
 
+#: The submission each co-lead instance reviews now, by (run, instance) (:func:`bind_submission`).
+_SUBMISSIONS: dict[tuple[str, str], Path] = {}
+
+
+def bind_submission(run_id: str, instance: str, worktree: Path | None) -> None:
+    """Bind the place ``submission`` of ``instance`` of run ``run_id`` to ``worktree`` (a coding link's
+    tree as it was submitted), or unbind it (``None``): set at each of a co-lead's review turns and
+    cleared at its end (``units.colead``), so the place names that turn's tree alone."""
+    if worktree is None:
+        _SUBMISSIONS.pop((run_id, instance), None)
+    else:
+        _SUBMISSIONS[(run_id, instance)] = Path(worktree)
+
+
+def _submission(context: ReachContext) -> tuple[Path, ...]:
+    bound = _SUBMISSIONS.get((context.run_id, context.instance))
+    return (bound,) if bound is not None else ()
+
+
 #: The places a definition may name, each with the folders it resolves to for one instance.
 PLACES: Mapping[str, Callable[[ReachContext], tuple[Path, ...]]] = {
     "run": _run,          # this run's workspace
@@ -71,6 +90,7 @@ PLACES: Mapping[str, Callable[[ReachContext], tuple[Path, ...]]] = {
     "toolkits": _toolkits,  # every toolkit checkout of the run: its source, read, never run
     "software": _software,  # the analysis software (orchestration.yaml agent_fs_readonly)
     "own": _own,          # the instance's own folder in the run's workspace
+    "submission": _submission,  # the coding link's tree a co-lead's review turn judges (bound per turn)
 }
 
 #: The places a definition may name under ``write``: its own folder only.
@@ -259,6 +279,7 @@ __all__ = [
     "STANDING_PLACES",
     "WRITE_PLACES",
     "Reach",
+    "bind_submission",
     "ReachContext",
     "RunScope",
     "check_reach_excludes_repo",

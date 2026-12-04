@@ -198,6 +198,24 @@ class Run:
         self.instances[name] = record
         return record
 
+    def open_member(self, holder: str, instance: str, definition: UnitDefinition, *, call: str) -> Instance:
+        """Record ``instance``, a unit serving ``holder``'s coding pipeline (the co-lead of one link,
+        ``units.colead``, row C1): one generation below its holder, so a stop of the holder and the
+        run's teardown reach it; kind ``member``, counted in no cap (no spawn rule applies: no grant
+        names it). A repeat returns the record; raises ``ValueError`` for a holder this run does not hold."""
+        _segment(instance, "instance")
+        parent = self.instances.get(holder)
+        if parent is None:
+            raise ValueError(f"{holder}: not an instance of this run")
+        held = self.instances.get(instance)
+        if held is not None:
+            return held
+        record = Instance(instance=instance, definition=definition, parent=holder, call=call,
+                          depth=parent.depth + 1, max_agents=parent.max_agents, max_depth=parent.max_depth,
+                          kind="member")
+        self.instances[instance] = record
+        return record
+
     # -- the two requests ---------------------------------------------------------------------
 
     def start(self, definition: UnitDefinition, *, instance: str, parent: str | None = None) -> Instance:
@@ -418,6 +436,8 @@ def spawned_instances(rows: Any) -> list[tuple[str, str, str]]:
             continue
         if event == "unit.spawn" and not data.get("call"):
             continue  # a starting seat under its parent (step 6a row S): the launch's, never the registry's
+        if event == "unit.spawn" and str(data.get("definition") or "") == "colead":
+            continue  # a pipeline's member (a link's co-lead, row C1): its pipeline reopens it, never the registry
         name = str(data.get("instance") or row.get("actor") or "") if event == "spawn.failed" else str(row.get("actor") or "")
         if name and name not in seen:
             seen[name] = (str(data["parent"]), str(data.get("call") or name))

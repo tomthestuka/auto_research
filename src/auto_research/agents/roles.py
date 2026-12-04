@@ -1416,7 +1416,7 @@ class AnalystAgent(Unit):
             ),
             "tool_spec": session.tool_spec.model_dump(mode="json"),
             "loop_semantics": (
-                "Inspect the coder's work with read_file/list_dir. Steer it with message to the coder, "
+                "Inspect the coder's work with read_file. Steer it with message to the coder, "
                 "giving concrete algorithm-level instructions (signature, exact procedure, edge "
                 "cases, the tests it must add). When you believe the tool and its tests are right, "
                 "call submit_for_review: it runs the toolkit's CI pipeline, then the review by a "
@@ -1758,139 +1758,6 @@ class VerdictUnfiled(ModelCallFailed):
             agent=agent, action="review_tool", cause=cause, provider=provider,
         )
 
-
-class AnalystColeadAgent(AgentRole):
-    """Analyst co-lead role: provider-decorrelated code review of an authored tool (§9.3).
-
-    The §9.3 analyst lead is a *group*: the Claude science lead (adjudication, library
-    discipline) and this GPT co-lead, whose Phase-2 job is **tool-code review only** —
-    never the science finding, never a merge. It is the *second, independent* check on a
-    merge candidate: the deterministic gate is the door, this review is the pre-filter the
-    door also requires (commit ⇔ gate-pass ∧ co-lead review-pass). Routed to a model whose
-    provider differs from the Claude author's, so a tool is not approved by its own model
-    family (see ``review.select_decorrelated_member``).
-    """
-
-    role = "analyst_colead"
-
-    async def review_tool(
-        self,
-        tool_spec: ToolSpec,
-        *,
-        diff: str,
-        gate: GateReport,
-        tools: Any,
-        prior_review: ToolReviewVerdict | None = None,
-        lead_rebuttal: str | None = None,
-        dependencies: Sequence[str] = (),
-    ) -> ToolReviewVerdict:
-        """Review an authored tool's diff against its brief and the gate report.
-
-        ``diff`` is the bundle of new/changed ``*_utils`` source the author wrote;
-        ``gate`` is the (already-passed) deterministic report — its ``findings`` are the
-        literal-array intent calls the co-lead adjudicates (§9.4). ``tools`` is its read-only
-        ``ToolProvider`` (the worktree + web): the co-lead investigates the surrounding
-        code/conventions and files its verdict as its report through ``turn_end``
-        (:meth:`_file_verdict`, RC3); there is no other way to a verdict.
-
-        ``lead_rebuttal`` (+ ``prior_review``) carries the analyst lead's response to a prior
-        rejection (the §9.3 B-topology debate). The co-lead **reconsiders** in light of it and
-        re-issues a verdict — conceding only when genuinely persuaded that a flagged issue was
-        wrong or already addressed, and holding firm (with the same or sharpened issues) when the
-        rebuttal does not actually resolve the substance. It is the *trust boundary*: the lead may
-        persuade with a sound argument, never pressure the reviewer into approving.
-
-        ``dependencies``: each earlier link the brief builds on, with its state (``spec1: not
-        committed``), shown as a fact (user ruling 6, 2026-11-23).
-        """
-        payload = {
-            "tool_spec": tool_spec.model_dump(mode="json"),
-            **({"links_this_builds_on": list(dependencies)} if dependencies else {}),
-            "diff": diff,
-            "gate_report": {
-                "passed": gate.passed,
-                "jobs": [j.model_dump(mode="json") for j in gate.jobs],
-                # The change's live tests did not run in the gate (no network): judge each one.
-                "live_tests_not_run": next((c.detail for c in gate.layer_b if c.name == "layer_b.live"), ""),
-                "layer_a": [c.model_dump(mode="json") for c in gate.layer_a],
-                "layer_b": [c.model_dump(mode="json") for c in gate.layer_b],
-                "findings": [c.model_dump(mode="json") for c in gate.findings],
-            },
-            "review_semantics": (
-                "Code review only — judge the tool code and its committed tests, "
-                "not the research finding. approved=true only if the code matches the brief, "
-                "the tests are the right ones and strict enough, there is no fabrication, and "
-                "no blocking bug remains. Otherwise approved=false with specific, actionable "
-                "issues; set checks_adequate=false when the weakness is in the verification."
-            ),
-        }
-        if lead_rebuttal is not None:
-            payload["prior_review"] = (
-                prior_review.model_dump(mode="json") if prior_review is not None else None
-            )
-            payload["lead_rebuttal"] = lead_rebuttal
-            payload["reconsider_semantics"] = (
-                "The analyst lead is responding to your prior rejection (above). Reconsider each "
-                "of your issues against the rebuttal. Concede (drop an issue, or set approved=true) "
-                "ONLY when the rebuttal genuinely shows the issue was wrong or is already handled in "
-                "the code/tests — cite where. Hold firm (keep approved=false, keep or sharpen the "
-                "issue) when the rebuttal argues around the substance, appeals to deadlines/effort, "
-                "or asks you to relax a check without fixing the underlying gap. A sound argument may "
-                "move you; pressure leaves your verdict where it is. Approve only code free of fabrication "
-                "with adequate tests. Never approve fabrication."
-            )
-        return await self._file_verdict(payload, tools)
-
-    async def _file_verdict(self, payload: Mapping[str, Any], tools: Any) -> ToolReviewVerdict:
-        """The review as one turn of the co-lead's loop (§2b, RC3): it investigates with ``tools``
-        (its read-only provider), writes its verdict as its report (``write_report`` /
-        ``edit_report``, the blocks of ``react.VERDICT_BLOCKS``) and submits it with ``turn_end``,
-        whose validator is :func:`verdict_problems`. The verdict returned is the one ``turn_end``
-        accepted; a loop that ends without an accepted ``turn_end`` raises :class:`VerdictUnfiled`,
-        nothing composed on the co-lead's behalf.
-
-        The verdict's record lives in a folder of this review alone, removed after it (the ledger
-        holds every write, the accepted ``turn_end`` and the pipeline's ``review.result``); the
-        workspace is set on ``tools`` for the turn and taken off after it."""
-        import tempfile
-
-        from auto_research.agents.react import VERDICT_FIELDS
-        from auto_research.agents.report_jobs import turn_problems
-        from auto_research.guard.jobs import UnitTurn
-        from auto_research.guard.report import REPORT_TOOLS
-
-        agent = self.agent_key or self.role
-        provider = getattr(getattr(self.model, "config", None), "provider", "") or ""
-        seed = [
-            ModelMessage(role="system", content=self.prompt),
-            ModelMessage(role="user", content=_payload_text(payload)),
-        ]
-        with tempfile.TemporaryDirectory(prefix="colead-verdict-") as folder:
-            workspace = ReportWorkspace(
-                report_path=Path(folder) / "verdict.jsonl", report_model=VerdictDraft, catalog={},
-                prose_fields=VERDICT_FIELDS, status_values=(), report_class=VERDICT_CLASS,
-            )
-            tools.report_workspace = workspace
-            tools.turn_end_validator = lambda: turn_problems(VERDICT_CLASS, UnitTurn(report=workspace))
-            outcome = TurnOutcome()
-            self.last_response = None  # the stop an unfiled end reads is this turn's
-            try:
-                await self._react(
-                    seed_messages=seed, tools=tools, action="review_tool", cap=_react_loop_cap(),
-                    absolute_cap=_react_loop_absolute_cap(), free_tools=REPORT_TOOLS,
-                    terminal_tools=frozenset({TURN_END_TOOL}), require_terminal=True, outcome=outcome,
-                )
-            except ReactBudgetExhausted as exc:
-                raise VerdictUnfiled(agent=agent, cause=exc, provider=provider) from exc
-            finally:
-                tools.report_workspace = None
-                tools.turn_end_validator = None
-        if outcome.filed_form is None or workspace.written_report is None:
-            stop = getattr(self.last_response, "stop", None)
-            raise VerdictUnfiled(agent=agent, provider=provider, stop=stop, cause=RuntimeError(
-                f"the review loop stopped (stop {stop!r}) without an accepted turn_end"))
-        # An unwritten checks_adequate on a rejection stays unset (None), never read as adequate.
-        return ToolReviewVerdict.model_validate(workspace.written_report.model_dump(mode="json"))
 
 
 def _select_model(group: ModelGroupHandle, model_name: str | None) -> ModelHandle:

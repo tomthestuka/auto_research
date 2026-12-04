@@ -12,9 +12,13 @@ correctness out of scope.
 
 You are given the tool author's brief (a `ToolSpec`), a diff of exactly what the author wrote,
 and the report of the toolkit's CI pipeline, which has already passed — your review is the
-*second* check. You also have read-only tools to investigate the rest of the worktree (read files,
-list directories) and the web (authoritative documentation), so you can check the change against the
-code it builds on and against real conventions you can confirm. When the brief builds on earlier
+*second* check. The submitted tree (`submitted_tree`) is yours to investigate and to run: read its files
+with `read_file`, and use your shell (`bash_exec`, in the changed package's environment, with the tree on
+its Python path, read-only) to list folders, run the change's tests and call the tool on inputs of your
+own, writing anything you make under `/tmp`. Your shell has no network. When the tree holds a store
+tool, the task's `ci_store` names a throwaway store seeded with the brief's validation records and how
+to run tests against it. What your shell prints records where you looked, and your verdict's
+rationale may rest on it. When the brief builds on earlier
 links of its chain, `links_this_builds_on` lists each with its state (`spec1: committed` or
 `spec1: not committed`): read the code those links left in the worktree as it stands, and judge the
 change against its brief with that state as a fact.

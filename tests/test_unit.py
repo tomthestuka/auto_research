@@ -27,7 +27,6 @@ import pytest
 
 from auto_research.agents.roles import (
     AgentRole,
-    AnalystColeadAgent,
     AnalystAgent,
     AnalystAgent,
     LibrarianIOAgent,
@@ -35,6 +34,7 @@ from auto_research.agents.roles import (
     StatusMonitorAgent,
 )
 from auto_research.units import Unit
+from auto_research.units.colead import AnalystColeadAgent
 from auto_research.units.seats import seed
 from tests.invariants.drivers import open_run
 
@@ -194,8 +194,9 @@ def test_the_pipeline_boundary_check_sees_every_way_in(tmp_path):
 def test_the_graph_roles_are_units_and_the_bare_actors_are_not():
     for role in (ReviewerAgent, LibrarianIOAgent, AnalystAgent):
         assert issubclass(role, Unit) and role.definition_name == role.role
-    for actor in (AnalystColeadAgent, StatusMonitorAgent):
-        assert issubclass(actor, AgentRole) and not issubclass(actor, Unit)
+    # The co-lead is a unit since row C1 (a pipeline's member); the status monitor stays a bare actor.
+    assert issubclass(AnalystColeadAgent, Unit) and AnalystColeadAgent.definition_name == "colead"
+    assert issubclass(StatusMonitorAgent, AgentRole) and not issubclass(StatusMonitorAgent, Unit)
 
 
 #: Per seat, a tool set its source always declares, and a tool of that set.

@@ -59,6 +59,8 @@ def _builtin_server_config(
     reach: Any,
     tmp: Path | None = None,
     catalogue: Any = None,
+    extra_ro: Sequence[str] = (),
+    extra_env: Mapping[str, str] | None = None,
 ) -> dict:
     """Build the default builtin-MCP-server config dict: one unit's shell (step 3, L1c).
 
@@ -81,7 +83,9 @@ def _builtin_server_config(
     ``PYTHONPATH``); a human environment from its activation script sourced clean
     (``_source_ini_env``: no credential, conda activation or launching-shell state rides along).
     ``probe`` (the environment's ``env.yaml`` probe) supplies the probe example in ``bash_exec``'s
-    description, so no domain string lives in this source.
+    description, so no domain string lives in this source. ``extra_ro`` and ``extra_env``: folders
+    bound read-only and variables set for this server alone (a co-lead's throwaway CI store: its socket
+    folder and its variables, ``units.colead``).
 
     **The server runs inside the OS jail** (unconditional, D25), with the reach its unit's REPL
     gets (F20). Its source is passed
@@ -107,7 +111,7 @@ def _builtin_server_config(
     if pipeline:
         env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": os.environ.get("HOME", "/tmp")}
         script = in_environment(environment, f'{shlex.quote(python)} "$@"', toolkit_root, pass_args=True,
-                                keep=("AR_ENV_PROBE", "PYTHONPYCACHEPREFIX"), quiet=True)
+                                keep=("AR_ENV_PROBE", "PYTHONPYCACHEPREFIX", *(extra_env or {})), quiet=True)
         command = ["/bin/bash", "--noprofile", "--norc", "-c", script, "_", *command[1:]]
     else:
         if environment.activate is None:
@@ -122,6 +126,7 @@ def _builtin_server_config(
         env["PATH"] = str(environment.prefix / "bin") + os.pathsep + env.get("PATH", "")
     if probe:
         env["AR_ENV_PROBE"] = probe
+    env.update(extra_env or {})
 
     # A user site-packages under the (persistent) jail home would run code at the next start.
     env["PYTHONNOUSERSITE"] = "1"
@@ -156,7 +161,7 @@ def _builtin_server_config(
     policy = jail.unit_policy(
         kind="shell", read=tuple(map(str, reach.read)), write=mine, toolkits=(str(toolkit_root),),
         extra_ro=(str(authoring), *(str(folder) for folder in built), *own,
-                  *((str(cache.parent),) if cache else ())),
+                  *((str(cache.parent),) if cache else ()), *map(str, extra_ro)),
         # Its unit's own home, outside every agent-writable folder (keyed by the unit's folder).
         tmp=tmp, home=private_tmp("shell-home", writable[0] if writable else scratch), label="shell",
         network=reach.network,  # the unit's reach (G1): off where its definition says so
