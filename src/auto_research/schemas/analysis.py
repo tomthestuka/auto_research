@@ -62,7 +62,8 @@ class AnalystReport(FiguredReport):
 
 class JobInput(TypedItem):
     """One line of a job brief's ``start_from`` (row RC2): a receipt for the receiver to open, by
-    handle, or a store record as the catalog query lists it. Exactly one of the two."""
+    handle, or a store record as the toolkit's catalog tool (data_catalog) lists it. Exactly one of the
+    two."""
 
     handle: Word | None = Field(default=None, description="A receipt of this run, by its handle.")
     store: RecordPart | None = Field(default=None, description="The store holding the object.")
@@ -76,7 +77,8 @@ class JobInput(TypedItem):
         if not ((self.handle is not None and not any(record)) or (self.handle is None and all(record))):
             raise ValueError(
                 'name one start: {"handle": "<receipt handle>"} for a receipt to open, or a store record '
-                '{"store": ..., "bucket": ..., "key": ..., "version_id": ...} as the catalog query lists it')
+                '{"store": ..., "bucket": ..., "key": ..., "version_id": ...} as the toolkit\'s catalog tool '
+                '(data_catalog) lists it')
         return self
 
 

@@ -127,8 +127,9 @@ and formal.
 The team's data, and every product made from it, lives in a data store. The toolkit's
 `README.md` files say what its buckets, kinds and subjects mean.
 
-- Tools are your one way into the store: the analysts' toolkit tools read and write it, and their
-  catalog listings show what it holds. A member without those tools asks the analysts.
+- Tools are your one way into the store: the toolkit's tools read and write it, and its catalog
+  tool lists what it holds. A unit holding reader keys reads the store; an analyst runs the tools
+  that store a product.
 - A store file is named by a **record**, `{"store", "bucket", "key", "version_id"}`. Pass the
   record a tool or the catalog gave you, copied exactly. A product's record is the record of its
   `recipe.json`, which names the whole product; any other record names one file.

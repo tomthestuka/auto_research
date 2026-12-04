@@ -172,7 +172,7 @@ returned tool-call name back to the canonical `kind` the sandbox routes on.
 
 A registry serves the toolkits it is given (Phase 3 step 3, L1g-a): a unit's own
 (`ToolkitContract`s; an executing unit holds its toolkit's, `units.wiring.wire_unit`), or the run's
-every declared toolkit (`graph.runtime.wire_seats`: the catalogue an analyst without execution reads). A `Path` stands a
+every declared toolkit (`graph.runtime.wire_seats`). A `Path` stands a
 checkout in for the first declared toolkit (`toolkit_contract.toolkit`), a caller's fixture. Each tool
 is owned by the toolkit whose manifest declares it (`root_of`: its receipts' `toolkit_root`, its
 `tool_config.yaml`).
@@ -1078,8 +1078,7 @@ otherwise every tool call and every Layer-B test fails one at a time.
 
 ### `opener.py` — a unit's reads, answered inside its jail (step 3, L1c)
 
-One persistent process per unit that reads (the reviewer and every analyst; the librarian reads
-nothing), in a jail built from the unit's reach (`jail.unit_policy(kind="opener")`: every root
+One persistent process per unit that reads (every team unit), in a jail built from the unit's reach (`jail.unit_policy(kind="opener")`: every root
 read-only, its unit's `/tmp` read-only (a unit without execution: an empty one of its own, made at
 its start and removed at its close), no network, no home, an **empty** environment), on the host's
 `/usr/bin/python3 -I -S` with the standard library only (design ruling 7). It resolves a path in the

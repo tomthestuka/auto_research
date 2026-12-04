@@ -12,7 +12,7 @@ argument) are frozen deterministically (``tests/test_refs.py``,
 * ``test_every_configured_vendor_accepts_the_kind_schemas`` — each configured worker member is sent
   the real toolkit's tool definitions, as the registry rewrites them (``provider_schema``: data and
   parameter arguments untyped, record arguments as the store's record shape, ``kind``/``default``
-  removed), and each lead member its own tool set as ``readonly_tools_for`` builds it; each must
+  removed), and each lead member its own tool set as ``Unit.execution_source`` builds it; each must
   answer without a refusal.
 * ``test_a_worker_passes_data_by_reference_and_types_a_parameter_with_its_reason`` — a worker,
   wired by ``units.wiring.wire_unit`` over a throwaway toolkit with declared kinds,
@@ -26,7 +26,6 @@ record. Each cell writes its record under ``logs/dev/input-validator/``.
 
 from __future__ import annotations
 
-from tests.seats import coordinator_definition
 
 import asyncio
 import json
@@ -55,7 +54,6 @@ def _record(cell: str, payload: dict) -> Path:
 
 def test_every_configured_vendor_accepts_the_kind_schemas():
     from auto_research.env import toolkit_root
-    from auto_research.units.wiring import readonly_tools_for
     from auto_research.models import ModelMessage
     from auto_research.models.registry import resolve
     from auto_research.sandbox.registry import ToolkitRegistry
@@ -67,9 +65,14 @@ def test_every_configured_vendor_accepts_the_kind_schemas():
     for role in ROLES:
         for handle in resolve(role).handles:
             seen.setdefault((handle.config.provider, handle.config.model), handle)
-    # The lead's tool set as production builds it (`readonly_tools_for`).
+    # The lead's tool set as production builds it (`Unit.execution_source`, every team unit's one
+    # provider since row E1), over the configured toolkit's registry.
+    from tests.seats import give_backend, no_call_lead
+
     lead = {(h.config.provider, h.config.model): h for h in resolve("analyst").handles}
-    catalog = readonly_tools_for(coordinator_definition(), roots=[toolkit_root()]).tool_definitions()
+    coordinator = no_call_lead()
+    coordinator.registry = registry
+    catalog = give_backend(coordinator).execution_source().tool_definitions()
     results: dict[str, str] = {}
 
     async def probe(key, handle, tools):

@@ -54,12 +54,11 @@ def _lead_seat(tmp_path, monkeypatch):
 
 
 def _lead_provider(tmp_path):
-    from auto_research.units.wiring import readonly_tools_for
-    from tests.seats import coordinator_definition
+    """The coordinating analyst's turn source as production builds it (``Unit.execution_source``, every
+    team unit's one provider), its backend's toolkit not under test."""
+    from tests.seats import give_backend, no_call_lead
 
-    root = tmp_path / "ro"
-    root.mkdir(exist_ok=True)
-    return readonly_tools_for(coordinator_definition(), roots=[root])
+    return give_backend(no_call_lead()).execution_source()
 
 
 class _InProcessMcp:

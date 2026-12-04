@@ -175,7 +175,7 @@
     "kind": "result",
     "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:8>",
     "sha256": "<64:8>",
-    "produced_by": "text_search",
+    "produced_by": "read_file",
     "call_id": "<32:9>",
     "toolkit": null,
     "toolkit_commit": null,
@@ -183,6 +183,76 @@
     "env": "<64:3>",
     "env_untested": false,
     "args_sha256": "<64:10>",
+    "inputs": [],
+    "writes": [],
+    "parents": [],
+    "flags": [
+     "failed"
+    ],
+    "arg_numbers": [],
+    "caption": null,
+    "mime_type": null,
+    "title": null,
+    "ids": {},
+    "source_sha256": null,
+    "source_path": null,
+    "parser": null,
+    "commit_sha": null,
+    "returned_sha256": null,
+    "returns": {},
+    "defaulted": [],
+    "args": null,
+    "returned": null,
+    "data": "FileNotFoundError: <root>/runtime/runs/freeze-<12:0>/inputs/missing.txt does not exist"
+   },
+   {
+    "handle": "rev:r3",
+    "kind": "result",
+    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:11>",
+    "sha256": "<64:11>",
+    "produced_by": "read_file",
+    "call_id": "<32:12>",
+    "toolkit": null,
+    "toolkit_commit": null,
+    "toolkit_root": null,
+    "env": "<64:3>",
+    "env_untested": false,
+    "args_sha256": "<64:13>",
+    "inputs": [],
+    "writes": [],
+    "parents": [],
+    "flags": [
+     "failed"
+    ],
+    "arg_numbers": [],
+    "caption": null,
+    "mime_type": null,
+    "title": null,
+    "ids": {},
+    "source_sha256": null,
+    "source_path": null,
+    "parser": null,
+    "commit_sha": null,
+    "returned_sha256": null,
+    "returns": {},
+    "defaulted": [],
+    "args": null,
+    "returned": null,
+    "data": "IsADirectoryError: <root>/runtime/runs/freeze-<12:0>/inputs is a folder; list it in your shell (ls)"
+   },
+   {
+    "handle": "rev:r4",
+    "kind": "result",
+    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:14>",
+    "sha256": "<64:14>",
+    "produced_by": "text_search",
+    "call_id": "<32:15>",
+    "toolkit": null,
+    "toolkit_commit": null,
+    "toolkit_root": null,
+    "env": "<64:3>",
+    "env_untested": false,
+    "args_sha256": "<64:16>",
     "inputs": [],
     "writes": [],
     "parents": [],
@@ -201,21 +271,21 @@
     "defaulted": [],
     "args": null,
     "returned": null,
-    "data": "<root>/runtime/papers/arxiv_2101.00001.pdf"
+    "data": "- Band ratios of reduced products — path: <root>/runtime/papers/arxiv_2101.00001.pdf"
    },
    {
-    "handle": "rev:r3",
+    "handle": "rev:r5",
     "kind": "result",
-    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:11>",
-    "sha256": "<64:11>",
+    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:17>",
+    "sha256": "<64:17>",
     "produced_by": "web_search",
-    "call_id": "<32:12>",
+    "call_id": "<32:18>",
     "toolkit": null,
     "toolkit_commit": null,
     "toolkit_root": null,
     "env": "<64:3>",
     "env_untested": false,
-    "args_sha256": "<64:10>",
+    "args_sha256": "<64:16>",
     "inputs": [],
     "writes": [],
     "parents": [],
@@ -239,8 +309,8 @@
    {
     "handle": "rev:w1",
     "kind": "web",
-    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:13>",
-    "sha256": "<64:13>",
+    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:19>",
+    "sha256": "<64:19>",
     "produced_by": "web_fetch",
     "call_id": null,
     "toolkit": null,
@@ -260,7 +330,7 @@
     "ids": {
      "url": "https://example.org/r"
     },
-    "source_sha256": "<64:13>",
+    "source_sha256": "<64:19>",
     "source_path": null,
     "parser": "tavily-extract",
     "commit_sha": null,
@@ -274,21 +344,21 @@
    {
     "handle": "analyst_worker_0:r1",
     "kind": "result",
-    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:14>",
-    "sha256": "<64:14>",
+    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:20>",
+    "sha256": "<64:20>",
     "produced_by": "research_toolkit.demo_utils.band_pa_summary",
-    "call_id": "<32:15>",
+    "call_id": "<32:21>",
     "toolkit": "research_toolkit",
-    "toolkit_commit": "<40:16>",
+    "toolkit_commit": "<40:22>",
     "toolkit_root": "<root>/toolkit",
-    "env": "<64:17>",
+    "env": "<64:23>",
     "env_untested": false,
-    "args_sha256": "<64:18>",
+    "args_sha256": "<64:24>",
     "inputs": [
      {
       "path": "<root>/runtime/runs/freeze-<12:0>/inputs/product.csv",
       "object": null,
-      "sha256": "<64:19>",
+      "sha256": "<64:25>",
       "basis": "content",
       "receipt": null
      }
@@ -305,7 +375,7 @@
     "source_path": null,
     "parser": null,
     "commit_sha": null,
-    "returned_sha256": "<64:20>",
+    "returned_sha256": "<64:26>",
     "returns": {
      "/source": "echo:csv_path",
      "/n_rows_read": "measured",
@@ -326,21 +396,21 @@
    {
     "handle": "analyst_worker_0:r2",
     "kind": "result",
-    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:21>",
-    "sha256": "<64:21>",
+    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:27>",
+    "sha256": "<64:27>",
     "produced_by": "research_toolkit.demo_utils.write_band_table",
-    "call_id": "<32:22>",
+    "call_id": "<32:28>",
     "toolkit": "research_toolkit",
-    "toolkit_commit": "<40:16>",
+    "toolkit_commit": "<40:22>",
     "toolkit_root": "<root>/toolkit",
-    "env": "<64:17>",
+    "env": "<64:23>",
     "env_untested": false,
-    "args_sha256": "<64:23>",
+    "args_sha256": "<64:29>",
     "inputs": [
      {
       "path": "<root>/runtime/runs/freeze-<12:0>/inputs/product.csv",
       "object": null,
-      "sha256": "<64:19>",
+      "sha256": "<64:25>",
       "basis": "content",
       "receipt": null
      }
@@ -357,7 +427,7 @@
     "source_path": null,
     "parser": null,
     "commit_sha": null,
-    "returned_sha256": "<64:24>",
+    "returned_sha256": "<64:30>",
     "returns": {
      "$stdout": "measured",
      "$products": "measured",
@@ -366,28 +436,28 @@
     "defaulted": [
      "min_total_counts"
     ],
-    "args": "{\"csv_path\": \"<root>/runtime/runs/freeze-<12:0>/inputs/product.csv\", \"min_total_counts\": 0.0, \"out_dir\": \"<root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/write_band_table/<32:22>\"}",
+    "args": "{\"csv_path\": \"<root>/runtime/runs/freeze-<12:0>/inputs/product.csv\", \"min_total_counts\": 0.0, \"out_dir\": \"<root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/write_band_table/<32:28>\"}",
     "returned": "{\"ratios\": [0.38461538461538464, 0.16666666666666666]}",
-    "data": "2 rows written to <root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/write_band_table/<32:22>/band_table.csv"
+    "data": "2 rows written to <root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/write_band_table/<32:28>/band_table.csv"
    },
    {
     "handle": "analyst_worker_0:d1",
     "kind": "data",
-    "path": "<root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/write_band_table/<32:22>/band_table.csv",
-    "sha256": "<64:25>",
+    "path": "<root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/write_band_table/<32:28>/band_table.csv",
+    "sha256": "<64:31>",
     "produced_by": "research_toolkit.demo_utils.write_band_table",
-    "call_id": "<32:22>",
+    "call_id": "<32:28>",
     "toolkit": "research_toolkit",
-    "toolkit_commit": "<40:16>",
+    "toolkit_commit": "<40:22>",
     "toolkit_root": "<root>/toolkit",
-    "env": "<64:17>",
+    "env": "<64:23>",
     "env_untested": false,
-    "args_sha256": "<64:23>",
+    "args_sha256": "<64:29>",
     "inputs": [
      {
       "path": "<root>/runtime/runs/freeze-<12:0>/inputs/product.csv",
       "object": null,
-      "sha256": "<64:19>",
+      "sha256": "<64:25>",
       "basis": "content",
       "receipt": null
      }
@@ -413,22 +483,22 @@
     "defaulted": [
      "min_total_counts"
     ],
-    "args": "{\"csv_path\": \"<root>/runtime/runs/freeze-<12:0>/inputs/product.csv\", \"min_total_counts\": 0.0, \"out_dir\": \"<root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/write_band_table/<32:22>\"}",
+    "args": "{\"csv_path\": \"<root>/runtime/runs/freeze-<12:0>/inputs/product.csv\", \"min_total_counts\": 0.0, \"out_dir\": \"<root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/write_band_table/<32:28>\"}",
     "returned": null
    },
    {
     "handle": "analyst_worker_0:r3",
     "kind": "result",
-    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:26>",
-    "sha256": "<64:26>",
+    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:32>",
+    "sha256": "<64:32>",
     "produced_by": "research_toolkit.demo_utils.plot_band_ratio",
-    "call_id": "<32:27>",
+    "call_id": "<32:33>",
     "toolkit": "research_toolkit",
-    "toolkit_commit": "<40:16>",
+    "toolkit_commit": "<40:22>",
     "toolkit_root": "<root>/toolkit",
-    "env": "<64:17>",
+    "env": "<64:23>",
     "env_untested": false,
-    "args_sha256": "<64:28>",
+    "args_sha256": "<64:34>",
     "inputs": [],
     "writes": [],
     "parents": [
@@ -450,23 +520,23 @@
      "$products": "measured"
     },
     "defaulted": [],
-    "args": "{\"ratios\": {\"$ref\": \"analyst_worker_0:r2#/ratios\"}, \"save_path\": \"<root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/plot_band_ratio/<32:27>/ratios.png\", \"title\": \"Band ratio per row\"}",
+    "args": "{\"ratios\": {\"$ref\": \"analyst_worker_0:r2#/ratios\"}, \"save_path\": \"<root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/plot_band_ratio/<32:33>/ratios.png\", \"title\": \"Band ratio per row\"}",
     "returned": null,
-    "data": "Figure saved: <root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/plot_band_ratio/<32:27>/ratios.png"
+    "data": "Figure saved: <root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/plot_band_ratio/<32:33>/ratios.png"
    },
    {
     "handle": "analyst_worker_0:f1",
     "kind": "figure",
-    "path": "<root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/plot_band_ratio/<32:27>/ratios.png",
-    "sha256": "<64:29>",
+    "path": "<root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/plot_band_ratio/<32:33>/ratios.png",
+    "sha256": "<64:35>",
     "produced_by": "research_toolkit.demo_utils.plot_band_ratio",
-    "call_id": "<32:27>",
+    "call_id": "<32:33>",
     "toolkit": "research_toolkit",
-    "toolkit_commit": "<40:16>",
+    "toolkit_commit": "<40:22>",
     "toolkit_root": "<root>/toolkit",
-    "env": "<64:17>",
+    "env": "<64:23>",
     "env_untested": false,
-    "args_sha256": "<64:28>",
+    "args_sha256": "<64:34>",
     "inputs": [],
     "writes": [],
     "parents": [
@@ -488,27 +558,27 @@
      "$products": "measured"
     },
     "defaulted": [],
-    "args": "{\"ratios\": {\"$ref\": \"analyst_worker_0:r2#/ratios\"}, \"save_path\": \"<root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/plot_band_ratio/<32:27>/ratios.png\", \"title\": \"Band ratio per row\"}",
+    "args": "{\"ratios\": {\"$ref\": \"analyst_worker_0:r2#/ratios\"}, \"save_path\": \"<root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/plot_band_ratio/<32:33>/ratios.png\", \"title\": \"Band ratio per row\"}",
     "returned": null
    },
    {
     "handle": "analyst_worker_0:r4",
     "kind": "result",
-    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:30>",
-    "sha256": "<64:30>",
+    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:36>",
+    "sha256": "<64:36>",
     "produced_by": "research_toolkit.demo_utils.count_rows",
-    "call_id": "<32:31>",
+    "call_id": "<32:37>",
     "toolkit": "research_toolkit",
-    "toolkit_commit": "<40:16>",
+    "toolkit_commit": "<40:22>",
     "toolkit_root": "<root>/toolkit",
-    "env": "<64:17>",
+    "env": "<64:23>",
     "env_untested": false,
-    "args_sha256": "<64:32>",
+    "args_sha256": "<64:38>",
     "inputs": [
      {
       "path": "<root>/runtime/runs/freeze-<12:0>/inputs/product.csv",
       "object": null,
-      "sha256": "<64:19>",
+      "sha256": "<64:25>",
       "basis": "content",
       "receipt": null
      }
@@ -537,21 +607,21 @@
    {
     "handle": "analyst_worker_0:r5",
     "kind": "result",
-    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:14>",
-    "sha256": "<64:14>",
+    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:20>",
+    "sha256": "<64:20>",
     "produced_by": "research_toolkit.demo_utils.band_pa_summary",
-    "call_id": "<32:33>",
+    "call_id": "<32:39>",
     "toolkit": "research_toolkit",
-    "toolkit_commit": "<40:16>",
+    "toolkit_commit": "<40:22>",
     "toolkit_root": "<root>/toolkit",
-    "env": "<64:17>",
+    "env": "<64:23>",
     "env_untested": false,
-    "args_sha256": "<64:34>",
+    "args_sha256": "<64:40>",
     "inputs": [
      {
       "path": "<root>/runtime/runs/freeze-<12:0>/inputs/product.csv",
       "object": null,
-      "sha256": "<64:19>",
+      "sha256": "<64:25>",
       "basis": "content",
       "receipt": null
      }
@@ -568,7 +638,7 @@
     "source_path": null,
     "parser": null,
     "commit_sha": null,
-    "returned_sha256": "<64:20>",
+    "returned_sha256": "<64:26>",
     "returns": {
      "/source": "echo:csv_path",
      "/n_rows_read": "measured",
@@ -587,21 +657,21 @@
    {
     "handle": "analyst_worker_0:r6",
     "kind": "result",
-    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:35>",
-    "sha256": "<64:35>",
+    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:41>",
+    "sha256": "<64:41>",
     "produced_by": "mcp.builtin.bash_exec",
-    "call_id": "<32:36>",
+    "call_id": "<32:42>",
     "toolkit": null,
-    "toolkit_commit": "<40:16>",
+    "toolkit_commit": "<40:22>",
     "toolkit_root": null,
     "env": null,
     "env_untested": false,
-    "args_sha256": "<64:37>",
+    "args_sha256": "<64:43>",
     "inputs": [
      {
       "path": "<root>/runtime/runs/freeze-<12:0>/analyst_worker_0",
       "object": null,
-      "sha256": "<64:38>",
+      "sha256": "<64:44>",
       "basis": "listing",
       "receipt": null
      }
@@ -628,16 +698,16 @@
    {
     "handle": "analyst_worker_0:r7",
     "kind": "result",
-    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:39>",
-    "sha256": "<64:39>",
+    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:45>",
+    "sha256": "<64:45>",
     "produced_by": "read_file",
-    "call_id": "<32:40>",
+    "call_id": "<32:46>",
     "toolkit": null,
     "toolkit_commit": null,
     "toolkit_root": null,
     "env": "<64:3>",
     "env_untested": false,
-    "args_sha256": "<64:41>",
+    "args_sha256": "<64:47>",
     "inputs": [],
     "writes": [],
     "parents": [],
@@ -666,7 +736,7 @@
     "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:5>",
     "sha256": "<64:5>",
     "produced_by": "read_file",
-    "call_id": "<32:42>",
+    "call_id": "<32:48>",
     "toolkit": null,
     "toolkit_commit": null,
     "toolkit_root": null,
@@ -696,16 +766,16 @@
    {
     "handle": "analyst_worker_0:r9",
     "kind": "result",
-    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:43>",
-    "sha256": "<64:43>",
+    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:49>",
+    "sha256": "<64:49>",
     "produced_by": "read_file",
-    "call_id": "<32:44>",
+    "call_id": "<32:50>",
     "toolkit": null,
     "toolkit_commit": null,
     "toolkit_root": null,
     "env": "<64:3>",
     "env_untested": false,
-    "args_sha256": "<64:45>",
+    "args_sha256": "<64:51>",
     "inputs": [],
     "writes": [],
     "parents": [],
@@ -731,16 +801,16 @@
    {
     "handle": "analyst_worker_0:r10",
     "kind": "result",
-    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:11>",
-    "sha256": "<64:11>",
+    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:17>",
+    "sha256": "<64:17>",
     "produced_by": "web_search",
-    "call_id": "<32:46>",
+    "call_id": "<32:52>",
     "toolkit": null,
     "toolkit_commit": null,
     "toolkit_root": null,
     "env": "<64:3>",
     "env_untested": false,
-    "args_sha256": "<64:10>",
+    "args_sha256": "<64:16>",
     "inputs": [],
     "writes": [],
     "parents": [],
@@ -764,8 +834,8 @@
    {
     "handle": "analyst_worker_0:w1",
     "kind": "web",
-    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:13>",
-    "sha256": "<64:13>",
+    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:19>",
+    "sha256": "<64:19>",
     "produced_by": "web_fetch",
     "call_id": null,
     "toolkit": null,
@@ -785,7 +855,7 @@
     "ids": {
      "url": "https://example.org/a"
     },
-    "source_sha256": "<64:13>",
+    "source_sha256": "<64:19>",
     "source_path": null,
     "parser": "tavily-extract",
     "commit_sha": null,
@@ -799,16 +869,16 @@
    {
     "handle": "analyst_worker_0:r11",
     "kind": "result",
-    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:47>",
-    "sha256": "<64:47>",
+    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:53>",
+    "sha256": "<64:53>",
     "produced_by": "list_env",
-    "call_id": "<32:48>",
+    "call_id": "<32:54>",
     "toolkit": null,
     "toolkit_commit": null,
     "toolkit_root": null,
     "env": "<64:3>",
     "env_untested": false,
-    "args_sha256": "<64:49>",
+    "args_sha256": "<64:55>",
     "inputs": [],
     "writes": [],
     "parents": [],
@@ -827,21 +897,21 @@
     "defaulted": [],
     "args": null,
     "returned": null,
-    "data": "{\n \"environments\": [\n  {\n   \"name\": \"ar-demo\",\n   \"owner\": \"pipeline\",\n   \"python\": \"3.13.18\",\n   \"fingerprint\": \"env:<12:50>\",\n   \"active\": true,\n   \"shell\": true\n  }\n ]\n}"
+    "data": "{\n \"environments\": [\n  {\n   \"name\": \"ar-demo\",\n   \"owner\": \"pipeline\",\n   \"python\": \"3.13.18\",\n   \"fingerprint\": \"env:<12:56>\",\n   \"active\": true,\n   \"shell\": true\n  }\n ]\n}"
    },
    {
     "handle": "analyst_worker_0:r12",
     "kind": "result",
-    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:51>",
-    "sha256": "<64:51>",
+    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:57>",
+    "sha256": "<64:57>",
     "produced_by": "use_env",
-    "call_id": "<32:52>",
+    "call_id": "<32:58>",
     "toolkit": null,
     "toolkit_commit": null,
     "toolkit_root": null,
     "env": "<64:3>",
     "env_untested": false,
-    "args_sha256": "<64:53>",
+    "args_sha256": "<64:59>",
     "inputs": [],
     "writes": [],
     "parents": [],
@@ -867,16 +937,16 @@
    {
     "handle": "analyst_worker_0:r13",
     "kind": "result",
-    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:54>",
-    "sha256": "<64:54>",
+    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:60>",
+    "sha256": "<64:60>",
     "produced_by": "use_env",
-    "call_id": "<32:55>",
+    "call_id": "<32:61>",
     "toolkit": null,
     "toolkit_commit": null,
     "toolkit_root": null,
     "env": "<64:3>",
     "env_untested": false,
-    "args_sha256": "<64:49>",
+    "args_sha256": "<64:55>",
     "inputs": [],
     "writes": [],
     "parents": [],
@@ -900,8 +970,8 @@
    {
     "handle": "input:r2",
     "kind": "result",
-    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:56>",
-    "sha256": "<64:56>",
+    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:62>",
+    "sha256": "<64:62>",
     "produced_by": "dispatch",
     "call_id": null,
     "toolkit": null,
@@ -936,7 +1006,7 @@
     "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:5>",
     "sha256": "<64:5>",
     "produced_by": "read_file",
-    "call_id": "<32:57>",
+    "call_id": "<32:63>",
     "toolkit": null,
     "toolkit_commit": null,
     "toolkit_root": null,
@@ -968,14 +1038,49 @@
     "kind": "result",
     "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:11>",
     "sha256": "<64:11>",
-    "produced_by": "web_search",
-    "call_id": "<32:58>",
+    "produced_by": "read_file",
+    "call_id": "<32:64>",
     "toolkit": null,
     "toolkit_commit": null,
     "toolkit_root": null,
     "env": "<64:3>",
     "env_untested": false,
-    "args_sha256": "<64:10>",
+    "args_sha256": "<64:13>",
+    "inputs": [],
+    "writes": [],
+    "parents": [],
+    "flags": [
+     "failed"
+    ],
+    "arg_numbers": [],
+    "caption": null,
+    "mime_type": null,
+    "title": null,
+    "ids": {},
+    "source_sha256": null,
+    "source_path": null,
+    "parser": null,
+    "commit_sha": null,
+    "returned_sha256": null,
+    "returns": {},
+    "defaulted": [],
+    "args": null,
+    "returned": null,
+    "data": "IsADirectoryError: <root>/runtime/runs/freeze-<12:0>/inputs is a folder; list it in your shell (ls)"
+   },
+   {
+    "handle": "analyst_lead:r3",
+    "kind": "result",
+    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:17>",
+    "sha256": "<64:17>",
+    "produced_by": "web_search",
+    "call_id": "<32:65>",
+    "toolkit": null,
+    "toolkit_commit": null,
+    "toolkit_root": null,
+    "env": "<64:3>",
+    "env_untested": false,
+    "args_sha256": "<64:16>",
     "inputs": [],
     "writes": [],
     "parents": [],
@@ -999,8 +1104,8 @@
    {
     "handle": "analyst_lead:w1",
     "kind": "web",
-    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:13>",
-    "sha256": "<64:13>",
+    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:19>",
+    "sha256": "<64:19>",
     "produced_by": "web_fetch",
     "call_id": null,
     "toolkit": null,
@@ -1020,7 +1125,7 @@
     "ids": {
      "url": "https://example.org/d"
     },
-    "source_sha256": "<64:13>",
+    "source_sha256": "<64:19>",
     "source_path": null,
     "parser": "tavily-extract",
     "commit_sha": null,
@@ -1058,7 +1163,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "librarian_io#<12:59>"
+      "turn": "librarian_io#<12:66>"
      },
      "is_error": false,
      "iteration": 1,
@@ -1100,7 +1205,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "librarian_io#<12:59>"
+      "turn": "librarian_io#<12:66>"
      },
      "is_error": false,
      "iteration": 2,
@@ -1135,7 +1240,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "librarian_io#<12:59>"
+      "turn": "librarian_io#<12:66>"
      },
      "is_error": false,
      "iteration": 3,
@@ -1170,7 +1275,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "librarian_io#<12:59>"
+      "turn": "librarian_io#<12:66>"
      },
      "is_error": true,
      "iteration": 4,
@@ -1205,7 +1310,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "librarian_io#<12:59>"
+      "turn": "librarian_io#<12:66>"
      },
      "is_error": false,
      "iteration": 5,
@@ -1240,7 +1345,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "librarian_io#<12:59>"
+      "turn": "librarian_io#<12:66>"
      },
      "is_error": false,
      "iteration": 6,
@@ -1275,7 +1380,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "librarian_io#<12:59>"
+      "turn": "librarian_io#<12:66>"
      },
      "is_error": true,
      "iteration": 7,
@@ -1310,7 +1415,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "librarian_io#<12:59>"
+      "turn": "librarian_io#<12:66>"
      },
      "is_error": false,
      "iteration": 8,
@@ -1345,7 +1450,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "librarian_io#<12:59>"
+      "turn": "librarian_io#<12:66>"
      },
      "is_error": false,
      "iteration": 9,
@@ -1380,7 +1485,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "librarian_io#<12:59>"
+      "turn": "librarian_io#<12:66>"
      },
      "is_error": false,
      "iteration": 10,
@@ -1415,7 +1520,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "librarian_io#<12:59>"
+      "turn": "librarian_io#<12:66>"
      },
      "is_error": false,
      "iteration": 11,
@@ -1450,7 +1555,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "librarian_io#<12:59>"
+      "turn": "librarian_io#<12:66>"
      },
      "is_error": false,
      "iteration": 12,
@@ -1485,7 +1590,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "librarian_io#<12:59>"
+      "turn": "librarian_io#<12:66>"
      },
      "is_error": false,
      "iteration": 13,
@@ -1521,7 +1626,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": "rev:r1",
-      "turn": "reviewer#<12:60>"
+      "turn": "reviewer#<12:67>"
      },
      "is_error": false,
      "iteration": 1,
@@ -1556,12 +1661,12 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "reviewer#<12:60>"
+      "turn": "reviewer#<12:67>"
      },
      "is_error": true,
      "iteration": 2,
      "model": "fake",
-     "text": "path not permitted: /etc/passwd. Use an absolute path inside one of the permitted roots: <root>/runtime/runs/freeze-<12:0>, <root>/runtime/papers, <root>/toolkit (the toolkit; its README.md files brief its domain)",
+     "text": "path not permitted: /etc/passwd — outside the agent filesystem allow-list (your folder, the toolkit, the analysis software). Your reach: <root>/runtime/runs/freeze-<12:0>, <root>/runtime/papers, <root>/toolkit, /home/tomth/miniconda3/envs/auto_research, <root>/runtime/runs/freeze-<12:0>/reviewer.",
      "tool": "read_file",
      "tool_call_id": "c2_0"
     }
@@ -1585,18 +1690,19 @@
     "level": 7,
     "summary": "reviewer tool read_file failed",
     "data": {
+     "call_id": "<32:9>",
      "figure_count": 0,
      "history": {
       "documents": [],
       "figures": [],
       "part": "tool_result",
-      "result_receipt": null,
-      "turn": "reviewer#<12:60>"
+      "result_receipt": "rev:r2",
+      "turn": "reviewer#<12:67>"
      },
      "is_error": true,
      "iteration": 3,
      "model": "fake",
-     "text": "FileNotFoundError: <root>/runtime/runs/freeze-<12:0>/inputs/missing.txt does not exist",
+     "text": "[receipt rev:r2]\nFileNotFoundError: <root>/runtime/runs/freeze-<12:0>/inputs/missing.txt does not exist",
      "tool": "read_file",
      "tool_call_id": "c3_0"
     }
@@ -1620,18 +1726,19 @@
     "level": 7,
     "summary": "reviewer tool read_file failed",
     "data": {
+     "call_id": "<32:12>",
      "figure_count": 0,
      "history": {
       "documents": [],
       "figures": [],
       "part": "tool_result",
-      "result_receipt": null,
-      "turn": "reviewer#<12:60>"
+      "result_receipt": "rev:r3",
+      "turn": "reviewer#<12:67>"
      },
      "is_error": true,
      "iteration": 4,
      "model": "fake",
-     "text": "IsADirectoryError: <root>/runtime/runs/freeze-<12:0>/inputs is a folder; list it in your shell (ls)",
+     "text": "[receipt rev:r3]\nIsADirectoryError: <root>/runtime/runs/freeze-<12:0>/inputs is a folder; list it in your shell (ls)",
      "tool": "read_file",
      "tool_call_id": "c4_0"
     }
@@ -1655,19 +1762,19 @@
     "level": 7,
     "summary": "reviewer tool text_search returned",
     "data": {
-     "call_id": "<32:9>",
+     "call_id": "<32:15>",
      "figure_count": 0,
      "history": {
       "documents": [],
       "figures": [],
       "part": "tool_result",
-      "result_receipt": "rev:r2",
-      "turn": "reviewer#<12:60>"
+      "result_receipt": "rev:r4",
+      "turn": "reviewer#<12:67>"
      },
      "is_error": false,
      "iteration": 5,
      "model": "fake",
-     "text": "[receipt rev:r2]\n<root>/runtime/papers/arxiv_2101.00001.pdf",
+     "text": "[receipt rev:r4]\n- Band ratios of reduced products — path: <root>/runtime/papers/arxiv_2101.00001.pdf",
      "tool": "text_search",
      "tool_call_id": "c5_0"
     }
@@ -1691,19 +1798,19 @@
     "level": 7,
     "summary": "reviewer tool web_search returned",
     "data": {
-     "call_id": "<32:12>",
+     "call_id": "<32:18>",
      "figure_count": 0,
      "history": {
       "documents": [],
       "figures": [],
       "part": "tool_result",
-      "result_receipt": "rev:r3",
-      "turn": "reviewer#<12:60>"
+      "result_receipt": "rev:r5",
+      "turn": "reviewer#<12:67>"
      },
      "is_error": false,
      "iteration": 6,
      "model": "fake",
-     "text": "[receipt rev:r3]\n(no results)",
+     "text": "[receipt rev:r5]\n(no results)",
      "tool": "web_search",
      "tool_call_id": "c6_0"
     }
@@ -1733,7 +1840,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "reviewer#<12:60>"
+      "turn": "reviewer#<12:67>"
      },
      "is_error": false,
      "iteration": 7,
@@ -1768,7 +1875,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "reviewer#<12:60>"
+      "turn": "reviewer#<12:67>"
      },
      "is_error": true,
      "iteration": 8,
@@ -1810,7 +1917,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "reviewer#<12:60>"
+      "turn": "reviewer#<12:67>"
      },
      "is_error": false,
      "iteration": 9,
@@ -1845,7 +1952,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "reviewer#<12:60>"
+      "turn": "reviewer#<12:67>"
      },
      "is_error": true,
      "iteration": 10,
@@ -1880,7 +1987,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "reviewer#<12:60>"
+      "turn": "reviewer#<12:67>"
      },
      "is_error": false,
      "iteration": 11,
@@ -1915,7 +2022,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "reviewer#<12:60>"
+      "turn": "reviewer#<12:67>"
      },
      "is_error": false,
      "iteration": 12,
@@ -1955,19 +2062,19 @@
       ],
       "workdir": "<root>/runtime/runs/freeze-<12:0>/analyst_worker_0"
      },
-     "call_id": "<32:15>",
+     "call_id": "<32:21>",
      "figure_count": 0,
      "history": {
       "documents": [],
       "figures": [],
       "part": "tool_result",
       "result_receipt": "analyst_worker_0:r1",
-      "turn": "analyst_worker_0#<12:61>"
+      "turn": "analyst_worker_0#<12:68>"
      },
      "is_error": false,
      "iteration": 1,
      "model": "fake",
-     "text": "[receipt analyst_worker_0:r1]\n[roles: /source echo of csv_path · /n_rows_read measured · /n_rows_used measured · /low_counts measured · /high_counts measured · /ratio measured · /ratio_err measured · /mean_pa_deg measured]\n[ran in ar-demo @ env:<12:50>]\n{\n  \"source\": \"<root>/runtime/runs/freeze-<12:0>/inputs/product.csv\",\n  \"n_rows_read\": 2,\n  \"n_rows_used\": 2,\n  \"low_counts\": 900.0,\n  \"high_counts\": 1600.0,\n  \"ratio\": 0.28,\n  \"ratio_err\": 0.0192,\n  \"mean_pa_deg\": 21.842547694442388\n}",
+     "text": "[receipt analyst_worker_0:r1]\n[roles: /source echo of csv_path · /n_rows_read measured · /n_rows_used measured · /low_counts measured · /high_counts measured · /ratio measured · /ratio_err measured · /mean_pa_deg measured]\n[ran in ar-demo @ env:<12:56>]\n{\n  \"source\": \"<root>/runtime/runs/freeze-<12:0>/inputs/product.csv\",\n  \"n_rows_read\": 2,\n  \"n_rows_used\": 2,\n  \"low_counts\": 900.0,\n  \"high_counts\": 1600.0,\n  \"ratio\": 0.28,\n  \"ratio_err\": 0.0192,\n  \"mean_pa_deg\": 21.842547694442388\n}",
      "tool": "research_toolkit_demo_utils_band_pa_summary",
      "tool_call_id": "c1_0"
     }
@@ -2000,25 +2107,25 @@
       "output_args": {
        "out_dir": "folder"
       },
-      "products_dir": "<root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/write_band_table/<32:22>",
+      "products_dir": "<root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/write_band_table/<32:28>",
       "runtime_only": [
        "env"
       ],
       "workdir": "<root>/runtime/runs/freeze-<12:0>/analyst_worker_0"
      },
-     "call_id": "<32:22>",
+     "call_id": "<32:28>",
      "figure_count": 0,
      "history": {
       "documents": [],
       "figures": [],
       "part": "tool_result",
       "result_receipt": "analyst_worker_0:r2",
-      "turn": "analyst_worker_0#<12:61>"
+      "turn": "analyst_worker_0#<12:68>"
      },
      "is_error": false,
      "iteration": 2,
      "model": "fake",
-     "text": "[receipt analyst_worker_0:r2] · [analyst_worker_0:d1] band_table.csv\n[roles: $stdout measured · $products measured · /ratios measured]\n[ran in ar-demo @ env:<12:50>]\n2 rows written to <root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/write_band_table/<32:22>/band_table.csv",
+     "text": "[receipt analyst_worker_0:r2] · [analyst_worker_0:d1] band_table.csv\n[roles: $stdout measured · $products measured · /ratios measured]\n[ran in ar-demo @ env:<12:56>]\n2 rows written to <root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/write_band_table/<32:28>/band_table.csv",
      "tool": "research_toolkit_demo_utils_write_band_table",
      "tool_call_id": "c2_0"
     }
@@ -2051,13 +2158,13 @@
       "output_names": {
        "save_path": "band_ratio.png"
       },
-      "products_dir": "<root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/plot_band_ratio/<32:27>",
+      "products_dir": "<root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/plot_band_ratio/<32:33>",
       "runtime_only": [
        "env"
       ],
       "workdir": "<root>/runtime/runs/freeze-<12:0>/analyst_worker_0"
      },
-     "call_id": "<32:27>",
+     "call_id": "<32:33>",
      "figure_count": 1,
      "history": {
       "documents": [],
@@ -2067,22 +2174,22 @@
         "ref": {
          "caption": "Band ratio per row",
          "mime_type": "image/png",
-         "path": "<root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/plot_band_ratio/<32:27>/ratios.png",
+         "path": "<root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/plot_band_ratio/<32:33>/ratios.png",
          "produced_by": "demo_utils.lib.demo_products.plot_band_ratio",
          "receipt": "analyst_worker_0:f1",
-         "sha256": "<64:29>",
+         "sha256": "<64:35>",
          "thumbnail_b64": null
         }
        }
       ],
       "part": "tool_result",
       "result_receipt": "analyst_worker_0:r3",
-      "turn": "analyst_worker_0#<12:61>"
+      "turn": "analyst_worker_0#<12:68>"
      },
      "is_error": false,
      "iteration": 3,
      "model": "fake",
-     "text": "[receipt analyst_worker_0:r3] ← analyst_worker_0:r2 · [analyst_worker_0:f1] Band ratio per row\n[roles: $stdout log · $products measured]\n[ran in ar-demo @ env:<12:50>]\nFigure saved: <root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/plot_band_ratio/<32:27>/ratios.png\n[figures — place one with its label under # figures] [self:1] Band ratio per row",
+     "text": "[receipt analyst_worker_0:r3] ← analyst_worker_0:r2 · [analyst_worker_0:f1] Band ratio per row\n[roles: $stdout log · $products measured]\n[ran in ar-demo @ env:<12:56>]\nFigure saved: <root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/plot_band_ratio/<32:33>/ratios.png\n[figures — place one with its label under # figures] [self:1] Band ratio per row",
      "tool": "research_toolkit_demo_utils_plot_band_ratio",
      "tool_call_id": "c3_0"
     }
@@ -2112,7 +2219,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "analyst_worker_0#<12:61>"
+      "turn": "analyst_worker_0#<12:68>"
      },
      "is_error": true,
      "iteration": 4,
@@ -2147,7 +2254,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "analyst_worker_0#<12:61>"
+      "turn": "analyst_worker_0#<12:68>"
      },
      "is_error": true,
      "iteration": 5,
@@ -2184,19 +2291,19 @@
       ],
       "workdir": "<root>/runtime/runs/freeze-<12:0>/analyst_worker_0"
      },
-     "call_id": "<32:31>",
+     "call_id": "<32:37>",
      "figure_count": 0,
      "history": {
       "documents": [],
       "figures": [],
       "part": "tool_result",
       "result_receipt": "analyst_worker_0:r4",
-      "turn": "analyst_worker_0#<12:61>"
+      "turn": "analyst_worker_0#<12:68>"
      },
      "is_error": false,
      "iteration": 6,
      "model": "fake",
-     "text": "[receipt analyst_worker_0:r4]\n[roles: $stdout measured]\n[ran in ar-demo @ env:<12:50>]\nrows: 2",
+     "text": "[receipt analyst_worker_0:r4]\n[roles: $stdout measured]\n[ran in ar-demo @ env:<12:56>]\nrows: 2",
      "tool": "research_toolkit_demo_utils_count_rows",
      "tool_call_id": "c6_0"
     }
@@ -2226,7 +2333,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "analyst_worker_0#<12:61>"
+      "turn": "analyst_worker_0#<12:68>"
      },
      "is_error": true,
      "iteration": 7,
@@ -2261,7 +2368,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "analyst_worker_0#<12:61>"
+      "turn": "analyst_worker_0#<12:68>"
      },
      "is_error": true,
      "iteration": 8,
@@ -2296,7 +2403,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "analyst_worker_0#<12:61>"
+      "turn": "analyst_worker_0#<12:68>"
      },
      "is_error": true,
      "iteration": 9,
@@ -2331,7 +2438,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "analyst_worker_0#<12:61>"
+      "turn": "analyst_worker_0#<12:68>"
      },
      "is_error": true,
      "iteration": 10,
@@ -2371,19 +2478,19 @@
       ],
       "workdir": "<root>/runtime/runs/freeze-<12:0>/analyst_worker_0"
      },
-     "call_id": "<32:33>",
+     "call_id": "<32:39>",
      "figure_count": 0,
      "history": {
       "documents": [],
       "figures": [],
       "part": "tool_result",
       "result_receipt": "analyst_worker_0:r5",
-      "turn": "analyst_worker_0#<12:61>"
+      "turn": "analyst_worker_0#<12:68>"
      },
      "is_error": false,
      "iteration": 11,
      "model": "fake",
-     "text": "[receipt analyst_worker_0:r5]\n[roles: /source echo of csv_path · /n_rows_read measured · /n_rows_used measured · /low_counts measured · /high_counts measured · /ratio measured · /ratio_err measured · /mean_pa_deg measured]\n[ran in ar-demo @ env:<12:50>]\n{\n  \"source\": \"<root>/runtime/runs/freeze-<12:0>/inputs/product.csv\",\n  \"n_rows_read\": 2,\n  \"n_rows_used\": 2,\n  \"low_counts\": 900.0,\n  \"high_counts\": 1600.0,\n  \"ratio\": 0.28,\n  \"ratio_err\": 0.0192,\n  \"mean_pa_deg\": 21.842547694442388\n}",
+     "text": "[receipt analyst_worker_0:r5]\n[roles: /source echo of csv_path · /n_rows_read measured · /n_rows_used measured · /low_counts measured · /high_counts measured · /ratio measured · /ratio_err measured · /mean_pa_deg measured]\n[ran in ar-demo @ env:<12:56>]\n{\n  \"source\": \"<root>/runtime/runs/freeze-<12:0>/inputs/product.csv\",\n  \"n_rows_read\": 2,\n  \"n_rows_used\": 2,\n  \"low_counts\": 900.0,\n  \"high_counts\": 1600.0,\n  \"ratio\": 0.28,\n  \"ratio_err\": 0.0192,\n  \"mean_pa_deg\": 21.842547694442388\n}",
      "tool": "research_toolkit_demo_utils_band_pa_summary",
      "tool_call_id": "c11_0"
     }
@@ -2413,7 +2520,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "analyst_worker_0#<12:61>"
+      "turn": "analyst_worker_0#<12:68>"
      },
      "is_error": true,
      "iteration": 12,
@@ -2448,7 +2555,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "analyst_worker_0#<12:61>"
+      "turn": "analyst_worker_0#<12:68>"
      },
      "is_error": true,
      "iteration": 13,
@@ -2481,14 +2588,14 @@
       "cwd": "<root>/runtime/runs/freeze-<12:0>/analyst_worker_0",
       "shell_env": null
      },
-     "call_id": "<32:36>",
+     "call_id": "<32:42>",
      "figure_count": 0,
      "history": {
       "documents": [],
       "figures": [],
       "part": "tool_result",
       "result_receipt": "analyst_worker_0:r6",
-      "turn": "analyst_worker_0#<12:61>"
+      "turn": "analyst_worker_0#<12:68>"
      },
      "is_error": false,
      "iteration": 14,
@@ -2517,14 +2624,14 @@
     "level": 7,
     "summary": "analyst tool read_file failed",
     "data": {
-     "call_id": "<32:40>",
+     "call_id": "<32:46>",
      "figure_count": 0,
      "history": {
       "documents": [],
       "figures": [],
       "part": "tool_result",
       "result_receipt": "analyst_worker_0:r7",
-      "turn": "analyst_worker_0#<12:61>"
+      "turn": "analyst_worker_0#<12:68>"
      },
      "is_error": true,
      "iteration": 15,
@@ -2553,14 +2660,14 @@
     "level": 7,
     "summary": "analyst tool read_file returned",
     "data": {
-     "call_id": "<32:42>",
+     "call_id": "<32:48>",
      "figure_count": 0,
      "history": {
       "documents": [],
       "figures": [],
       "part": "tool_result",
       "result_receipt": "analyst_worker_0:r8",
-      "turn": "analyst_worker_0#<12:61>"
+      "turn": "analyst_worker_0#<12:68>"
      },
      "is_error": false,
      "iteration": 16,
@@ -2595,12 +2702,12 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "analyst_worker_0#<12:61>"
+      "turn": "analyst_worker_0#<12:68>"
      },
      "is_error": true,
      "iteration": 17,
      "model": "fake",
-     "text": "path not permitted: /etc/passwd — outside the agent filesystem allow-list (your folder, the toolkit, the analysis software).",
+     "text": "path not permitted: /etc/passwd — outside the agent filesystem allow-list (your folder, the toolkit, the analysis software). Your reach: <root>/runtime/runs, /home/tomth/miniconda3/envs/auto_research, <root>/runtime/papers, <root>/toolkit, <root>/runtime/runs/freeze-<12:0>/analyst_worker_0.",
      "tool": "read_file",
      "tool_call_id": "c17_0"
     }
@@ -2624,14 +2731,14 @@
     "level": 7,
     "summary": "analyst tool read_file failed",
     "data": {
-     "call_id": "<32:44>",
+     "call_id": "<32:50>",
      "figure_count": 0,
      "history": {
       "documents": [],
       "figures": [],
       "part": "tool_result",
       "result_receipt": "analyst_worker_0:r9",
-      "turn": "analyst_worker_0#<12:61>"
+      "turn": "analyst_worker_0#<12:68>"
      },
      "is_error": true,
      "iteration": 18,
@@ -2660,14 +2767,14 @@
     "level": 7,
     "summary": "analyst tool web_search returned",
     "data": {
-     "call_id": "<32:46>",
+     "call_id": "<32:52>",
      "figure_count": 0,
      "history": {
       "documents": [],
       "figures": [],
       "part": "tool_result",
       "result_receipt": "analyst_worker_0:r10",
-      "turn": "analyst_worker_0#<12:61>"
+      "turn": "analyst_worker_0#<12:68>"
      },
      "is_error": false,
      "iteration": 19,
@@ -2702,7 +2809,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "analyst_worker_0#<12:61>"
+      "turn": "analyst_worker_0#<12:68>"
      },
      "is_error": false,
      "iteration": 20,
@@ -2731,19 +2838,19 @@
     "level": 7,
     "summary": "analyst tool list_env returned",
     "data": {
-     "call_id": "<32:48>",
+     "call_id": "<32:54>",
      "figure_count": 0,
      "history": {
       "documents": [],
       "figures": [],
       "part": "tool_result",
       "result_receipt": "analyst_worker_0:r11",
-      "turn": "analyst_worker_0#<12:61>"
+      "turn": "analyst_worker_0#<12:68>"
      },
      "is_error": false,
      "iteration": 21,
      "model": "fake",
-     "text": "[receipt analyst_worker_0:r11]\n{\n \"environments\": [\n  {\n   \"name\": \"ar-demo\",\n   \"owner\": \"pipeline\",\n   \"python\": \"3.13.18\",\n   \"fingerprint\": \"env:<12:50>\",\n   \"active\": true,\n   \"shell\": true\n  }\n ]\n}",
+     "text": "[receipt analyst_worker_0:r11]\n{\n \"environments\": [\n  {\n   \"name\": \"ar-demo\",\n   \"owner\": \"pipeline\",\n   \"python\": \"3.13.18\",\n   \"fingerprint\": \"env:<12:56>\",\n   \"active\": true,\n   \"shell\": true\n  }\n ]\n}",
      "tool": "list_env",
      "tool_call_id": "c21_0"
     }
@@ -2767,14 +2874,14 @@
     "level": 7,
     "summary": "analyst tool use_env failed",
     "data": {
-     "call_id": "<32:52>",
+     "call_id": "<32:58>",
      "figure_count": 0,
      "history": {
       "documents": [],
       "figures": [],
       "part": "tool_result",
       "result_receipt": "analyst_worker_0:r12",
-      "turn": "analyst_worker_0#<12:61>"
+      "turn": "analyst_worker_0#<12:68>"
      },
      "is_error": true,
      "iteration": 22,
@@ -2803,14 +2910,14 @@
     "level": 7,
     "summary": "analyst tool use_env returned",
     "data": {
-     "call_id": "<32:55>",
+     "call_id": "<32:61>",
      "figure_count": 0,
      "history": {
       "documents": [],
       "figures": [],
       "part": "tool_result",
       "result_receipt": "analyst_worker_0:r13",
-      "turn": "analyst_worker_0#<12:61>"
+      "turn": "analyst_worker_0#<12:68>"
      },
      "is_error": false,
      "iteration": 23,
@@ -2845,7 +2952,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "analyst_worker_0#<12:61>"
+      "turn": "analyst_worker_0#<12:68>"
      },
      "is_error": false,
      "iteration": 24,
@@ -2880,7 +2987,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "analyst_worker_0#<12:61>"
+      "turn": "analyst_worker_0#<12:68>"
      },
      "is_error": false,
      "iteration": 25,
@@ -2909,14 +3016,14 @@
     "level": 7,
     "summary": "analyst tool read_file returned",
     "data": {
-     "call_id": "<32:57>",
+     "call_id": "<32:63>",
      "figure_count": 0,
      "history": {
       "documents": [],
       "figures": [],
       "part": "tool_result",
       "result_receipt": "analyst_lead:r1",
-      "turn": "analyst_lead#<12:62>"
+      "turn": "analyst_lead#<12:69>"
      },
      "is_error": false,
      "iteration": 1,
@@ -2951,12 +3058,12 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "analyst_lead#<12:62>"
+      "turn": "analyst_lead#<12:69>"
      },
      "is_error": true,
      "iteration": 2,
      "model": "fake",
-     "text": "path not permitted: /etc/passwd. Use an absolute path inside one of the permitted roots: <root>/runtime/runs/freeze-<12:0>, <root>/runtime/papers, <root>/toolkit (the toolkit; its README.md files brief its domain)",
+     "text": "path not permitted: /etc/passwd — outside the agent filesystem allow-list (your folder, the toolkit, the analysis software). Your reach: <root>/runtime/runs, /home/tomth/miniconda3/envs/auto_research, <root>/runtime/papers, <root>/toolkit, <root>/runtime/runs/freeze-<12:0>/analyst_lead.",
      "tool": "read_file",
      "tool_call_id": "c2_0"
     }
@@ -2980,18 +3087,19 @@
     "level": 7,
     "summary": "analyst tool read_file failed",
     "data": {
+     "call_id": "<32:64>",
      "figure_count": 0,
      "history": {
       "documents": [],
       "figures": [],
       "part": "tool_result",
-      "result_receipt": null,
-      "turn": "analyst_lead#<12:62>"
+      "result_receipt": "analyst_lead:r2",
+      "turn": "analyst_lead#<12:69>"
      },
      "is_error": true,
      "iteration": 3,
      "model": "fake",
-     "text": "IsADirectoryError: <root>/runtime/runs/freeze-<12:0>/inputs is a folder; list it in your shell (ls)",
+     "text": "[receipt analyst_lead:r2]\nIsADirectoryError: <root>/runtime/runs/freeze-<12:0>/inputs is a folder; list it in your shell (ls)",
      "tool": "read_file",
      "tool_call_id": "c3_0"
     }
@@ -3015,19 +3123,19 @@
     "level": 7,
     "summary": "analyst tool web_search returned",
     "data": {
-     "call_id": "<32:58>",
+     "call_id": "<32:65>",
      "figure_count": 0,
      "history": {
       "documents": [],
       "figures": [],
       "part": "tool_result",
-      "result_receipt": "analyst_lead:r2",
-      "turn": "analyst_lead#<12:62>"
+      "result_receipt": "analyst_lead:r3",
+      "turn": "analyst_lead#<12:69>"
      },
      "is_error": false,
      "iteration": 4,
      "model": "fake",
-     "text": "[receipt analyst_lead:r2]\n(no results)",
+     "text": "[receipt analyst_lead:r3]\n(no results)",
      "tool": "web_search",
      "tool_call_id": "c4_0"
     }
@@ -3057,7 +3165,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "analyst_lead#<12:62>"
+      "turn": "analyst_lead#<12:69>"
      },
      "is_error": false,
      "iteration": 5,
@@ -3092,7 +3200,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "analyst_lead#<12:62>"
+      "turn": "analyst_lead#<12:69>"
      },
      "is_error": false,
      "iteration": 6,
@@ -3127,7 +3235,7 @@
       "figures": [],
       "part": "tool_result",
       "result_receipt": null,
-      "turn": "analyst_lead#<12:62>"
+      "turn": "analyst_lead#<12:69>"
      },
      "is_error": false,
      "iteration": 7,
@@ -3155,23 +3263,37 @@
    },
    {
     "actor": "reviewer",
-    "tool": "text_search",
-    "tool_call_id": "c5_0",
+    "tool": "read_file",
+    "tool_call_id": "c3_0",
     "call_id": "<32:9>",
     "model_args": {
-     "query": "band ratios"
+     "path": "<root>/runtime/runs/freeze-<12:0>/inputs/missing.txt"
     },
     "context": {},
     "ran_args": {
-     "query": "band ratios"
+     "path": "<root>/runtime/runs/freeze-<12:0>/inputs/missing.txt"
     },
     "args_sha256": "<64:10>"
    },
    {
     "actor": "reviewer",
-    "tool": "web_search",
-    "tool_call_id": "c6_0",
+    "tool": "read_file",
+    "tool_call_id": "c4_0",
     "call_id": "<32:12>",
+    "model_args": {
+     "path": "<root>/runtime/runs/freeze-<12:0>/inputs"
+    },
+    "context": {},
+    "ran_args": {
+     "path": "<root>/runtime/runs/freeze-<12:0>/inputs"
+    },
+    "args_sha256": "<64:13>"
+   },
+   {
+    "actor": "reviewer",
+    "tool": "text_search",
+    "tool_call_id": "c5_0",
+    "call_id": "<32:15>",
     "model_args": {
      "query": "band ratios"
     },
@@ -3179,13 +3301,27 @@
     "ran_args": {
      "query": "band ratios"
     },
-    "args_sha256": "<64:10>"
+    "args_sha256": "<64:16>"
+   },
+   {
+    "actor": "reviewer",
+    "tool": "web_search",
+    "tool_call_id": "c6_0",
+    "call_id": "<32:18>",
+    "model_args": {
+     "query": "band ratios"
+    },
+    "context": {},
+    "ran_args": {
+     "query": "band ratios"
+    },
+    "args_sha256": "<64:16>"
    },
    {
     "actor": "analyst_worker_0",
     "tool": "research_toolkit_demo_utils_band_pa_summary",
     "tool_call_id": "c1_0",
-    "call_id": "<32:15>",
+    "call_id": "<32:21>",
     "model_args": {
      "csv_path": "<root>/runtime/runs/freeze-<12:0>/inputs/product.csv"
     },
@@ -3204,13 +3340,13 @@
      "csv_path": "<root>/runtime/runs/freeze-<12:0>/inputs/product.csv",
      "min_total_counts": 0.0
     },
-    "args_sha256": "<64:18>"
+    "args_sha256": "<64:24>"
    },
    {
     "actor": "analyst_worker_0",
     "tool": "research_toolkit_demo_utils_write_band_table",
     "tool_call_id": "c2_0",
-    "call_id": "<32:22>",
+    "call_id": "<32:28>",
     "model_args": {
      "csv_path": "<root>/runtime/runs/freeze-<12:0>/inputs/product.csv",
      "out_dir": "anywhere"
@@ -3224,7 +3360,7 @@
      "output_args": {
       "out_dir": "folder"
      },
-     "products_dir": "<root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/write_band_table/<32:22>",
+     "products_dir": "<root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/write_band_table/<32:28>",
      "runtime_only": [
       "env"
      ],
@@ -3232,16 +3368,16 @@
     },
     "ran_args": {
      "csv_path": "<root>/runtime/runs/freeze-<12:0>/inputs/product.csv",
-     "out_dir": "<root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/write_band_table/<32:22>",
+     "out_dir": "<root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/write_band_table/<32:28>",
      "min_total_counts": 0.0
     },
-    "args_sha256": "<64:23>"
+    "args_sha256": "<64:29>"
    },
    {
     "actor": "analyst_worker_0",
     "tool": "research_toolkit_demo_utils_plot_band_ratio",
     "tool_call_id": "c3_0",
-    "call_id": "<32:27>",
+    "call_id": "<32:33>",
     "model_args": {
      "ratios": {
       "$ref": "analyst_worker_0:r2#/ratios"
@@ -3258,7 +3394,7 @@
      "output_names": {
       "save_path": "band_ratio.png"
      },
-     "products_dir": "<root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/plot_band_ratio/<32:27>",
+     "products_dir": "<root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/plot_band_ratio/<32:33>",
      "runtime_only": [
       "env"
      ],
@@ -3268,16 +3404,16 @@
      "ratios": {
       "$ref": "analyst_worker_0:r2#/ratios"
      },
-     "save_path": "<root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/plot_band_ratio/<32:27>/ratios.png",
+     "save_path": "<root>/runtime/runs/freeze-<12:0>/analyst_worker_0/products/plot_band_ratio/<32:33>/ratios.png",
      "title": "Band ratio per row"
     },
-    "args_sha256": "<64:28>"
+    "args_sha256": "<64:34>"
    },
    {
     "actor": "analyst_worker_0",
     "tool": "research_toolkit_demo_utils_count_rows",
     "tool_call_id": "c6_0",
-    "call_id": "<32:31>",
+    "call_id": "<32:37>",
     "model_args": {
      "csv_path": "<root>/runtime/runs/freeze-<12:0>/inputs/product.csv",
      "min_counts": {
@@ -3300,13 +3436,13 @@
       "value": 900
      }
     },
-    "args_sha256": "<64:32>"
+    "args_sha256": "<64:38>"
    },
    {
     "actor": "analyst_worker_0",
     "tool": "research_toolkit_demo_utils_band_pa_summary",
     "tool_call_id": "c11_0",
-    "call_id": "<32:33>",
+    "call_id": "<32:39>",
     "model_args": {
      "csv_path": "<root>/runtime/runs/freeze-<12:0>/inputs/product.csv",
      "min_total_counts": {
@@ -3332,13 +3468,13 @@
       "value": 1000
      }
     },
-    "args_sha256": "<64:34>"
+    "args_sha256": "<64:40>"
    },
    {
     "actor": "analyst_worker_0",
     "tool": "mcp_builtin_bash_exec",
     "tool_call_id": "c14_0",
-    "call_id": "<32:36>",
+    "call_id": "<32:42>",
     "model_args": {
      "command": "ls"
     },
@@ -3350,13 +3486,13 @@
      "command": "ls",
      "cwd": "<root>/runtime/runs/freeze-<12:0>/analyst_worker_0"
     },
-    "args_sha256": "<64:37>"
+    "args_sha256": "<64:43>"
    },
    {
     "actor": "analyst_worker_0",
     "tool": "read_file",
     "tool_call_id": "c15_0",
-    "call_id": "<32:40>",
+    "call_id": "<32:46>",
     "model_args": {
      "path": "<root>/runtime/runs/freeze-<12:0>/analyst_worker_0"
     },
@@ -3364,13 +3500,13 @@
     "ran_args": {
      "path": "<root>/runtime/runs/freeze-<12:0>/analyst_worker_0"
     },
-    "args_sha256": "<64:41>"
+    "args_sha256": "<64:47>"
    },
    {
     "actor": "analyst_worker_0",
     "tool": "read_file",
     "tool_call_id": "c16_0",
-    "call_id": "<32:42>",
+    "call_id": "<32:48>",
     "model_args": {
      "path": "<root>/runtime/runs/freeze-<12:0>/inputs/product.csv"
     },
@@ -3384,7 +3520,7 @@
     "actor": "analyst_worker_0",
     "tool": "read_file",
     "tool_call_id": "c18_0",
-    "call_id": "<32:44>",
+    "call_id": "<32:50>",
     "model_args": {
      "path": "missing.txt"
     },
@@ -3392,13 +3528,13 @@
     "ran_args": {
      "path": "missing.txt"
     },
-    "args_sha256": "<64:45>"
+    "args_sha256": "<64:51>"
    },
    {
     "actor": "analyst_worker_0",
     "tool": "web_search",
     "tool_call_id": "c19_0",
-    "call_id": "<32:46>",
+    "call_id": "<32:52>",
     "model_args": {
      "query": "band ratios"
     },
@@ -3406,23 +3542,23 @@
     "ran_args": {
      "query": "band ratios"
     },
-    "args_sha256": "<64:10>"
+    "args_sha256": "<64:16>"
    },
    {
     "actor": "analyst_worker_0",
     "tool": "list_env",
     "tool_call_id": "c21_0",
-    "call_id": "<32:48>",
+    "call_id": "<32:54>",
     "model_args": {},
     "context": {},
     "ran_args": {},
-    "args_sha256": "<64:49>"
+    "args_sha256": "<64:55>"
    },
    {
     "actor": "analyst_worker_0",
     "tool": "use_env",
     "tool_call_id": "c22_0",
-    "call_id": "<32:52>",
+    "call_id": "<32:58>",
     "model_args": {
      "env": "no-such-environment"
     },
@@ -3430,23 +3566,23 @@
     "ran_args": {
      "env": "no-such-environment"
     },
-    "args_sha256": "<64:53>"
+    "args_sha256": "<64:59>"
    },
    {
     "actor": "analyst_worker_0",
     "tool": "use_env",
     "tool_call_id": "c23_0",
-    "call_id": "<32:55>",
+    "call_id": "<32:61>",
     "model_args": {},
     "context": {},
     "ran_args": {},
-    "args_sha256": "<64:49>"
+    "args_sha256": "<64:55>"
    },
    {
     "actor": "analyst_lead",
     "tool": "read_file",
     "tool_call_id": "c1_0",
-    "call_id": "<32:57>",
+    "call_id": "<32:63>",
     "model_args": {
      "path": "<root>/runtime/runs/freeze-<12:0>/inputs/product.csv"
     },
@@ -3458,9 +3594,23 @@
    },
    {
     "actor": "analyst_lead",
+    "tool": "read_file",
+    "tool_call_id": "c3_0",
+    "call_id": "<32:64>",
+    "model_args": {
+     "path": "<root>/runtime/runs/freeze-<12:0>/inputs"
+    },
+    "context": {},
+    "ran_args": {
+     "path": "<root>/runtime/runs/freeze-<12:0>/inputs"
+    },
+    "args_sha256": "<64:13>"
+   },
+   {
+    "actor": "analyst_lead",
     "tool": "web_search",
     "tool_call_id": "c4_0",
-    "call_id": "<32:58>",
+    "call_id": "<32:65>",
     "model_args": {
      "query": "band ratios"
     },
@@ -3468,7 +3618,7 @@
     "ran_args": {
      "query": "band ratios"
     },
-    "args_sha256": "<64:10>"
+    "args_sha256": "<64:16>"
    }
   ]
  },
@@ -3866,7 +4016,7 @@
      "iteration": 2,
      "link": 1,
      "model": "fake",
-     "text": "[receipt analyst_lead:c1] (commit)\n[waited 0s for the coder to stop before running the CI pipeline]\n\nThe coder's turn ended. Its narration:\n\nEdited demo_utils/lib/demo_totals.py, demo_utils/skills/__init__.py, demo_utils/tests/test_demo_totals.py.\n\nCOMMITTED band_totals → <10:10>. The CI pipeline passed and the co-lead approved — the tool is on the authoring branch. Authoring for this tool is done. Environment built: ar-demo.\n\nThe chain is finished — every link you briefed has been attempted. Write your report with edit_report and call turn_end. You may also brief a new chain with author_chain if the analysis still needs a capability and credits remain (2 left).",
+     "text": "[receipt analyst_lead:c1] (commit)\n[waited 0s for the coder to stop before running the CI pipeline]\n\nThe coder's turn ended. Its narration:\n\nEdited demo_utils/lib/demo_totals.py, demo_utils/skills/__init__.py, demo_utils/tests/test_demo_totals.py.\n\nCOMMITTED band_totals → <10:10>. The CI pipeline passed and the co-lead approved — the tool is on the authoring branch. Authoring for this tool is done. Environment built: ar-demo.\n\nYour toolkit research_toolkit now reads at <10:10>: the tool is declared to you and callable in this turn. Your REPL restarted on it, so its earlier variables are gone.\n\nThe chain is finished — every link you briefed has been attempted. Write your report with edit_report and call turn_end. You may also brief a new chain with author_chain if the analysis still needs a capability and credits remain (2 left).",
      "tool": "submit_for_review",
      "tool_call_id": "c2_0"
     }

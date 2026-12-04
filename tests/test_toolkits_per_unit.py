@@ -264,19 +264,6 @@ def test_a_worker_is_granted_only_its_own_toolkits_tools(two_toolkits):
                    for name in worker.granted_tools(SimpleNamespace(registry=other)))
 
 
-def test_an_executing_units_reach_holding_another_toolkit_is_refused_at_launch(tmp_path, configure):
-    a = fixture.build_toolkit(tmp_path / "kits" / "a", env_base=ANALYSIS_PREFIX.name)
-    b = build_mini(tmp_path / "kits" / "b")
-    config = configure(A_CONTRACT(a), B_CONTRACT(b))
-    orchestration = yaml.safe_load((config / "orchestration.yaml").read_text(encoding="utf-8"))
-    orchestration["agent_fs_readonly"] = [*orchestration["agent_fs_readonly"], str(tmp_path / "kits")]
-    (config / "orchestration.yaml").write_text(yaml.safe_dump(orchestration), encoding="utf-8")
-    with pytest.raises(ValueError) as refused:
-        _check("reach_excludes_other_toolkits")()
-    assert f"analyst: {tmp_path / 'kits'} holds toolkit {BETA}'s checkout" in str(refused.value)
-    assert f"{WORKER_B}: {tmp_path / 'kits'} holds toolkit research_toolkit's checkout" in str(refused.value)
-
-
 def test_the_ci_pipeline_refuses_a_package_another_toolkit_holds(two_toolkits):
     """The structural job refuses a change adding a package (or an environment) under a name another
     declared toolkit holds, as the launch would refuse the next run."""
@@ -408,15 +395,15 @@ def test_two_workers_on_two_toolkits_each_run_their_own(two_toolkits, tmp_path, 
             assert f"ar-{fixture.ENV_ID}" in listed_a and f"ar-{BETA_ENV}" not in listed_a, listed_a
             assert f"ar-{BETA_ENV}" in listed_b and f"ar-{fixture.ENV_ID}" not in listed_b, listed_b
             assert worker_b.sandbox.environment.name == f"ar-{BETA_ENV}"
-            # B's jail holds its own checkout and not A's: its opener (read_file) and its shell.
+            # Every analyst reads every toolkit's source (row E1, main's ruling: navigation, the `toolkits`
+            # place; running another toolkit's tools stays refused by owner): its opener and its shell.
             readme_a, readme_b = a / "README.md", b / "README.md"
             worker_b.opener.open(readme_b).file.close()
             worker_a.opener.open(readme_a).file.close()
-            with pytest.raises(OSError):
-                worker_b.opener.open(readme_a)
+            worker_b.opener.open(readme_a).file.close()
             shell_b = await worker_b.sandbox.call_mcp_tool("mcp.builtin.bash_exec", {"command": f"cat {readme_a}"})
             shell_a = await worker_a.sandbox.call_mcp_tool("mcp.builtin.bash_exec", {"command": f"cat {readme_a}"})
-            assert shell_b["exit_code"] != 0 and shell_a["exit_code"] == 0, (shell_b, shell_a)
+            assert shell_b["exit_code"] == 0 and shell_a["exit_code"] == 0, (shell_b, shell_a)
             # The brief a parent hands each; each worker adds its own toolkit's catalogue.
             reports = [await worker.run_brief("Count the file.", sender="analyst_lead") for worker in (worker_a, worker_b)]
             # A commit into B: B's registry and REPL reload, A's stay.

@@ -206,7 +206,7 @@ def test_a_seats_model_prompt_and_report_are_its_definitions(tmp_path, monkeypat
     workers = [unit for name, unit in seats.units.items() if name.startswith("analyst_worker")]
     assert workers and [_model_label(w.model) for w in workers] == members[:1] * len(workers)
     for worker in workers:
-        assert worker.prompt == load_prompt("librarian_io") != load_prompt("analyst", execution=True)
+        assert worker.prompt == load_prompt("librarian_io") != load_prompt("analyst")
         workspace = worker._make_report_workspace()
         assert workspace.report_model is AnalystReport
         assert (workspace.prose_fields, workspace.status_values) == (ANALYST_REPORT_FIELDS, ANALYST_STATUS_VALUES)

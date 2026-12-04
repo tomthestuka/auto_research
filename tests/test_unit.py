@@ -72,7 +72,7 @@ def test_a_unit_whose_store_the_run_binds_is_refused_at_wiring_without_its_keys(
 
     monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
     lead = no_call_lead()
-    assert dict(lead.definition.reach.stores) == {"db": "reader"}
+    assert dict(lead.definition.reach.stores) == {"db": "producer"}  # a plain analyst's (user ruling Q6)
     run = RunContext(run_id="w1-keys", keys=keys, stores=(SimpleNamespace(name="db"),))
     with pytest.raises(RuntimeError, match=r"analyst_lead: .*names store db in reach\.stores, which the run binds"):
         asyncio.run(wire_unit(lead, "analyst_lead", run))
@@ -154,7 +154,7 @@ def test_a_unit_wired_and_its_packages_imported_load_no_pipeline(tmp_path):
         "reviewer = ReviewerAgent(model=NoCallModel())\n"
         "run = RunContext(run_id='w1-boundary')\n"
         "asyncio.run(wire_unit(reviewer, 'reviewer', run))\n"
-        "assert reviewer.tools is not None and reviewer.opener is not None\n"
+        "assert reviewer.sandbox is not None and reviewer.opener is not None\n"
         "reviewer.opener.close()\n"
         "from auto_research.agents.roles import AnalystAgent\n"
         "from tests.seats import coordinator_definition\n"
@@ -281,3 +281,19 @@ def test_a_seat_whose_definition_does_not_load_fails_as_it_is_wired(tmp_path, mo
     with pytest.raises(DefinitionError, match=f"{cls.definition_name}.yaml"):
         _wire(role, seat, tmp_path)
     assert "_definition" not in seat.__dict__
+
+
+def test_every_team_units_turn_source_holds_its_store_role():
+    """Row E1 review F5: each team unit's turn source is built with the store role its definition's
+    ``reach.stores`` names (``Unit.execution_source``), so a reader's call of a store-writing tool is
+    refused before it runs: the reviewer and the librarian read, every analyst (the coordinator
+    included, user ruling Q6) produces."""
+    from auto_research.agents.roles import LibrarianIOAgent, ReviewerAgent
+    from tests.doubles import FakeStorage, NoCallModel
+    from tests.seats import give_backend, no_call_lead
+
+    reviewer = give_backend(ReviewerAgent(model=NoCallModel(), prompt="p"))
+    librarian = give_backend(LibrarianIOAgent(sources={}, storage=FakeStorage(), model=NoCallModel()))
+    assert reviewer._review_source(None, None).store_roles == {"db": "reader"}
+    assert librarian.execution_source().store_roles == {"db": "reader"}
+    assert give_backend(no_call_lead()).execution_source().store_roles == {"db": "producer"}

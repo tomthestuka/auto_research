@@ -10,8 +10,7 @@ pipeline's run path (``graph.runtime.wire_seats``) is one client of it.
 What a unit needs and the pipeline does not own lives here too: its processes
 (:class:`UnitProcesses`: its shell, its opener, its ``/tmp``; :func:`unit_tmp`, :func:`unit_reach`,
 :func:`unit_opener`), its store keys (:func:`issue_unit_keys`), its definition and seat file
-(:func:`bind_definition`, :func:`run_on_seat`), its read-only tools (:func:`readonly_tools_for`) and
-the quick channel (:func:`channel_router`, :func:`join_channel`, :func:`attach_channel`).
+(:func:`bind_definition`, :func:`run_on_seat`) and the quick channel (:func:`channel_router`, :func:`join_channel`, :func:`attach_channel`).
 
 Imports: nothing of ``auto_research.graph`` (an import-boundary test
 pins it); the heavier modules are imported where they are used.
@@ -31,11 +30,6 @@ from auto_research.sandbox.workspace import agent_dir, create_run_workspace, run
 
 #: The runtime's own reconciler login to a store (``graph.runtime.start_run_stores`` issues it).
 RECONCILER_UNIT = "reconciler"
-
-#: The tool sets a unit without an execution backend reads through a ``ReadOnlyToolProvider``
-#: (:func:`readonly_tools_for`); the librarian's ``literature`` is its own provider's.
-READ_ONLY_SETS: frozenset[str] = frozenset({"read_file", "web", "papers"})
-
 
 def environment_binds(reach: Any, environment: Any, catalogue: Any) -> list[Path]:
     """The folders of the environments other than ``environment`` (the process's own) that a unit's
@@ -239,13 +233,6 @@ def unit_opener(unit: Any, *, run_id: str, instance: str, tmp: Path | None) -> A
     opener = Opener.for_unit(read=reach.read, write=reach.write, tmp=tmp, label=f"opener-{instance}")
     unit.opener = opener
     return opener
-
-
-def _reach_read(unit: Any, *, run_id: str, instance: str) -> tuple[Path, ...]:
-    """The folders ``unit`` reads (its reach's ``read``), as its read tools name them; none for a
-    seat that is no unit."""
-    reach = unit_reach(unit, run_id=run_id, instance=instance)
-    return reach.read if reach is not None else ()
 
 
 def _give_opener(unit: Any, opener: Any | None) -> None:
@@ -699,41 +686,7 @@ def run_on_seat(unit: Any, seat: Any) -> None:
         unit.prompt = unit._default_prompt()
 
 
-# ── read-only tools and the quick channel ──────────────────────────────────────────────────
-
-
-def readonly_tools_for(
-    definition: Any,
-    *,
-    roots: Sequence[Path],
-    retrieval: Any = None,
-    web_source: Any = None,
-    opener: Any = None,
-) -> Any:
-    """The read-only inspection tools (``agents.react.ReadOnlyToolProvider``) of a unit of
-    ``definition`` (a ``UnitDefinition``): its reads answered by ``opener`` (the unit's,
-    :func:`unit_opener`), ``roots`` naming its reach's folders in the tools' descriptions.
-
-    What it declares follows the definition's tool sets: the paper knowledge base (``text_search``)
-    with ``papers``; ``open_paper`` never (a unit reads papers through its receipted ``read_paper``);
-    ``list_dir`` never (a unit lists folders in its shell, row D1). Refused for a definition with an
-    execution backend (its reads are the backend's) or without a read-only set
-    (:data:`READ_ONLY_SETS`): no unit is handed a default loop."""
-    from auto_research.agents.react import ReadOnlyToolProvider
-
-    sets = set(definition.tool_sets)
-    if definition.execution or not sets & READ_ONLY_SETS:
-        raise ValueError(f"{definition.name}: no read-only tool loop is defined for a definition with "
-                         f"tool sets {sorted(sets)} and execution {definition.execution}")
-    return ReadOnlyToolProvider(
-        roots=list(roots),
-        retrieval=retrieval,
-        web_source=web_source,
-        include_text_search="papers" in sets,
-        include_open_paper=False,
-        list_dir=False,
-        opener=opener,
-    )
+# ── the quick channel ──────────────────────────────────────────────────
 
 
 def channel_router(
@@ -805,8 +758,9 @@ class RunContext:
     stores; ``orch`` is the run's configuration (default the configured ``orchestration.yaml``);
     ``sandbox_settings`` the first declared toolkit's prepared settings
     (``graph.runtime.prepare_run_environments``), another toolkit's built from ``orch``;
-    ``retrieval`` and ``web_source`` the read-only tools' knowledge base and web source (default
-    ``SqliteRetrievalBackend()`` and ``WebSource()``); ``router`` the quick channel each unit joins.
+    ``retrieval`` and ``web_source`` the units' paper knowledge base and web source (default
+    ``SqliteRetrievalBackend()`` and ``WebSource()``, built by the tools that read them); ``router``
+    the quick channel each unit joins.
     ``registries`` (one per executing unit, by instance: each reads its toolkit at the commit its
     unit's REPL pins, row K7) and ``sandboxes`` (each executing unit's REPL, which the caller starts
     and closes) are filled as units are wired.
@@ -964,8 +918,8 @@ async def wire_unit(unit: Any, instance: str, run: RunContext) -> None:
     4. with ``execution``: its shell, registry and REPL (:func:`_wire_execution`), none started:
        every process of a unit starts at its first turn (``Unit._react``; user ruling Q7);
     5. its opener over its reach (:func:`unit_opener`; its ``/tmp`` when it executes);
-    6. without ``execution``, with a read-only set: its read-only tools (:func:`readonly_tools_for`),
-       minting into the run's store under its source;
+    6. its paper knowledge base and web source (``run.retrieval``, ``run.web_source``), which its turns'
+       tools read (every team unit executes, user ruling 2026-12-04; the overseer runs no tool);
     7. its driver, opener and ``/tmp`` closed with ``run.processes`` (:meth:`UnitProcesses.adopt`;
        one unit's alone, its REPL included, by :meth:`UnitProcesses.close`);
     8. on the quick channel (:func:`join_channel`) when the run has one;
@@ -1002,26 +956,9 @@ async def wire_unit(unit: Any, instance: str, run: RunContext) -> None:
             raise RuntimeError(f"{instance}: its definition ({definition.name}) names store {names} in "
                                f"reach.stores, which the run binds, but {why}")
     tmp = await _wire_execution(unit, instance, run, held) if definition.execution else None
-    if held is not None and getattr(unit, "store_records", None) is None:
-        # Its view of the store's records without a backend (the lead): a brief's records are read there.
-        unit.store_records = store_records(held, run_reconciler(run.keys, held.store))
     opener = unit_opener(unit, run_id=run.run_id, instance=instance, tmp=tmp)
-    if not definition.execution and set(definition.tool_sets) & READ_ONLY_SETS:
-        if getattr(unit, "tools", None) is None:
-            from auto_research.retrieval import SqliteRetrievalBackend
-            from auto_research.sources import WebSource
-
-            unit.tools = readonly_tools_for(
-                definition,
-                roots=_reach_read(unit, run_id=run.run_id, instance=instance),
-                retrieval=run.retrieval if run.retrieval is not None else SqliteRetrievalBackend(),
-                web_source=run.web_source if run.web_source is not None else WebSource(),
-                opener=opener,
-            )
-        # What it reads is receipted under its source, so it can ground its report.
-        if getattr(unit.tools, "receipts", None) is None:
-            unit.tools.receipts = unit.receipts
-            unit.tools.receipt_source = unit.source
+    # Its paper knowledge base and web source, read by its role's tools each turn (``Unit.execution_source``).
+    unit.retrieval, unit.web_source = run.retrieval, run.web_source
     _give_opener(unit, opener)
     run.processes.adopt(instance, unit, tmp)
     if run.router is not None:

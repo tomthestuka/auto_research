@@ -191,7 +191,7 @@ def _launch_problems(seats: Mapping[str, UnitDefinition], classes: Mapping[str, 
     from auto_research.sandbox.coder.harness import check_unit_runtimes
     from auto_research.sandbox.review import PipelineVendorRefused, holder_provider, select_pipeline_pair
     from auto_research.toolkit_contract import unit_toolkits
-    from auto_research.units.reach import check_reach_excludes_other_toolkits, check_reach_excludes_repo
+    from auto_research.units.reach import check_reach_excludes_repo
 
     problems: list[str] = []
     templates: dict[str, UnitDefinition] = {}
@@ -217,7 +217,7 @@ def _launch_problems(seats: Mapping[str, UnitDefinition], classes: Mapping[str, 
             select_pipeline_pair(getattr(member, "provider", None) or holder_provider(definition), holder=instance)
         except PipelineVendorRefused as exc:
             problems.append(f"seat {instance}: grant.author_tools: {exc}")
-    for check in (check_reach_excludes_repo, check_reach_excludes_other_toolkits, check_unit_runtimes):
+    for check in (check_reach_excludes_repo, check_unit_runtimes):
         try:
             check(seats)
         except (ValueError, RuntimeError) as exc:

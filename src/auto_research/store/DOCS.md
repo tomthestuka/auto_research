@@ -166,10 +166,10 @@ orchestration.yaml stores: ──► config.stores()  (bound once per process, l
 - **Where the keys go.** `units.wiring.wire_unit` issues them (`RunKeys`, the run's from `graph.runtime`) and hands each unit's `env()` to its own
   jailed tool processes only: its REPLs (`PersistentSandbox(store_env=)`, pool REPLs included) and a
   one-shot jailed process that is given them (`runner.run_in_environment(store_env=)`, its jail home
-  and `/tmp` then the keys' own; no production caller passes keys yet). Keys are issued to every executing
-  analyst, the units with jailed tool processes today, and to a unit naming a store without execution (the
-  coordinating seat), a `reader` by its seat's `reach.stores` (S9 ruling 5): the runtime reads the store's
-  records on its login (its briefs' records) and hands its keys to no process. They travel in a mode-0600 file in the
+  and `/tmp` then the keys' own; no production caller passes keys yet). Keys are issued to every team
+  unit, each executing since row E1 (user ruling 2026-12-04 4; `reach.stores` needs `execution`): the
+  reviewer and the librarian `reader`, every analyst `producer`; a reader's call of a tool whose manifest
+  `writes` the store is refused before it runs (`SandboxToolProvider.store_roles`). They travel in a mode-0600 file in the
   jail's private `/tmp` (`runner.write_store_env`), read and removed at the process's start, never on a
   command line (`/proc/*/cmdline` is world-readable) or through the launcher's clean start. Beside them
   each keyed process receives `AR_TOOLKIT_COMMIT` and `AR_ENV_FINGERPRINT`, the commit and environment
@@ -473,9 +473,9 @@ recipe (its object rows name deleted versions).
 `query.py` and the `catalog_query` tool are gone: the catalog is read by the toolkit's catalog tool
 (`data_catalog`, `returns: "navigation"`, SR1), run in a unit's REPL on its own keys, whose answer is
 the store's records. A receipt an earlier run minted under `catalog_query` still reads as navigation
-("a catalog listing", `provenance.store.NOT_EVIDENCE_NAMES`). A non-executing unit naming a store
-(the default topology's coordinating seat, `reader`) holds a login only for its view of the store's
-records (`units.wiring.store_records`: a brief's `validation_data` checked to exist).
+("a catalog listing", `provenance.store.NOT_EVIDENCE_NAMES`). Every unit naming a store executes (row E1)
+and reads the store through its toolkit's tools; its view of the store's records
+(`units.wiring.store_records`) also checks a brief's `validation_data` exists.
 
 ## Records (receipts from the store's records, item S5)
 `records.py`: what one unit's toolkit call read and wrote in a store, from the store's own records,

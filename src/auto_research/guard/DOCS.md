@@ -67,11 +67,11 @@ ports the guard to other agent SDKs (the step-1 harness plan).
   sits where the provider declared it before B1, so every definition, its key order and the list's
   order are unchanged (`tools_sha256` and every prompt are byte-identical; see Interfaces). Each
   surface names the provider tools on either side of the place (`follows`, `precedes`):
-  - an executing analyst (`SandboxToolProvider`): after its `read_file`/web tools, before
-    `list_env`/`use_env` and its extra tools;
-  - the reviewer and an analyst without execution (`ReadOnlyToolProvider`): after every other tool
+  - the reviewer and every analyst (`SandboxToolProvider`, every team unit executes since row E1):
+    after its `read_file`/web tools, before `list_env`/`use_env` and its extra tools;
+  - a `ReadOnlyToolProvider` (the co-lead, the overseer's review source): after every other tool
     it declares; the edit pair and `turn_end` before the extra tools;
-  - the librarian: after all of its own tools.
+  - the librarian: after all of its own tools (its backend's tools come first).
   A provider tool found on neither side as named raises `RuntimeError` at the view (`_place`), so a
   new provider tool cannot move the report tools silently: `loop_hooks.tool_set` raises it before
   any model call.
@@ -418,8 +418,8 @@ ports the guard to other agent SDKs (the step-1 harness plan).
   and in order, the list the pre-B1 provider declared. `tests/test_guard_exit.py` pins this against
   `tests/fixtures/report_tool_definitions.json`, captured from the pre-B1 tree through the freeze
   suite's drivers: each role's tool names and its three report definitions, the fixture's keys kept
-  from before step 6a (`worker`, `lead`, `lead_pipeline`, `worker_no_env`: an executing analyst and an
-  analyst without execution, with and without authoring; `lead_catalog` went with `catalog_query`, row D1). Regenerate
+  from before step 6a (`worker`, `lead`, `lead_pipeline`, `worker_no_env`: a working analyst and the
+  coordinating analyst, with and without authoring, every seat executing since row E1; `lead_catalog` went with `catalog_query`, row D1). Regenerate
   it only for a definition change that is meant:
   `REGEN_REPORT_TOOL_DEFINITIONS=1 pytest tests/test_guard_exit.py -k regenerate` (the fixture's
   `_regenerate` key says the same). Run on the B1 tree, it reproduces the pre-B1 capture byte for
@@ -663,7 +663,7 @@ ports the guard to other agent SDKs (the step-1 harness plan).
   `answer` class's jobs, no warnings, locked at `turn_end`, placed as the provider's kind places its report
   tools; `report_holder(provider)` names that workspace, else `report_workspace`), then an executing
   analyst's (`SandboxToolProvider` with a workspace: `validator` or its workspace class's jobs,
-  `report_warnings`, `lock_turn_reports(ws)`), the reviewer's or an analyst's without execution
+  `report_warnings`, `lock_turn_reports(ws)`; the reviewer's too since row E1), a read-only provider's
   (`ReadOnlyToolProvider`: edit pair with a workspace, its report kind's briefs and the tool briefs
   while its turn authors (`specs`); `turn_end`
   with `validator`, else with `turn_end_validator` plus every open brief's jobs

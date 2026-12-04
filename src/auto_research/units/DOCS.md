@@ -525,14 +525,14 @@ a child (the name its parent gave it), then opens the instance on the ledger its
  registries {instance} · sandboxes [REPL]         registry (its own, row K7), its REPL, store_records, aborter; every
                                                   process starts at the unit's first turn (R2g)
                                                5 unit_opener over its reach
-                                               6 no execution, a read-only set → readonly_tools_for
+                                               6 unit.retrieval, unit.web_source (the run's)
                                                7 processes.adopt(instance): REPL, driver, opener, /tmp
                                                8 join_channel (router)
 ```
 
 Every decision reads the definition's fields (`execution`, `tool_sets`, `reach`, `toolkits`), never a
-role's name: a store login is `reach.stores` (a non-executing unit's keys read the store's records for
-its briefs' records, `store_records`), an executing analyst's REPL is `execution`, the reviewer's paper search the `papers` set. A duck-typed seat
+role's name: a store login is `reach.stores` (its keys reach its REPL only; `store_records` its view of the
+store's records), every team unit's REPL is `execution`, the reviewer's paper search the `papers` set. A duck-typed seat
 that is no unit gets its identity and the channel only. No role-specific seam remains; tests and live
 cells wire through `wire_unit` (an executing unit always with its shell, on its contract-bound toolkit). A definition naming a store the run binds (`run.stores`) is
 refused at wiring, naming the instance and the store, when the run holds no key issuer or issues it no
@@ -607,11 +607,12 @@ process that imports them and wires a unit holds none of it in `sys.modules` (`a
 ```
 
 - **No provider mutation.** A turn's source is built for that turn, with its fields as constructor
-  arguments: `Unit.read_only_source(**turn)` (the reviewer, an analyst without execution) is the configured
-  `ReadOnlyToolProvider`'s `for_turn` with the definition's sets (`papers` → `text_search`, `web`;
-  never `open_paper` nor `list_dir`), minting under the unit's store and source;
-  `Unit.execution_source(**turn)` (an executing analyst) is a `SandboxToolProvider` over the unit's registry and
-  sandbox; the librarian builds its own `LibrarianToolProvider` under `Unit.source`. A kept turn holds
+  arguments: `Unit.execution_source(**turn)`, every team unit's one provider (user ruling 2026-12-04, D9),
+  is a `SandboxToolProvider` over the unit's registry and sandbox (its `web` tools on the unit's web
+  source, `store_roles` its `reach.stores`), a role's own tools as `extra_tools` (the reviewer's
+  `read_paper` and, with `papers`, `text_search`); the librarian's `LibrarianToolProvider` under
+  `Unit.source` holds that source's granted tools as its `extra_tools` (its shell, environment and
+  toolkit tools, declared before its literature tools). A kept turn holds
   its own source and validator, so a resume reinstalls nothing.
 - **The seat machinery** moved from `AgentRole` onto `Unit`: the quick channel (`_react`), the kept
   turn (`has_kept_turn`, `resume`, `_resume_kept`, `_kept_turn_rebuild`), one turn at a time, the
@@ -687,7 +688,7 @@ same-turn call, the coders follow the toolkit).
                                                                            run=run_table)   (else None)
  every turn of any holder through Unit.run_turn → Pipeline.open_turn / close_turn (row K6; the
  lead's own cycle went with step 6a row S)
-   provider = read_only_source(pipeline=…, extra_tools=pipeline.extra_tools(enabled))
+   provider = execution_source(…); pipeline.open_turn adds pipeline.extra_tools(enabled)
    chain    = pipeline.begin(enabled=…, provider, outcome, messages, …)   one Chain per turn
      briefs / queue / brief          the turn's tool briefs (the report workspace shares chain.briefs)
      groups {<holder>/<call>: Group} the open links: session, spec, brief, mark, link_from
@@ -1417,7 +1418,10 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   that fails; the message starts with the file's path and names each failing field
   (`tool_sets: unknown name 'x' (known: …)`, `validators: Extra inputs are not permitted`,
   `caps: Field required`). The declared toolkits are the bound toolkit contract's
-  (`toolkit_contract.toolkits()`, C3), read once, only when a definition names a toolkit.
+  (`toolkit_contract.toolkits()`, C3), read once, only when a definition names a toolkit. Every team
+  unit executes (user ruling 2026-12-04 1): `execution: false` is refused (`execution: false, and every
+  unit of the team executes; …`) outside `RUN_ONLY_DEFINITIONS` (the overseer); the schema refuses
+  `execution: true` with `toolkits: []` and `reach.stores` without `execution`.
 - `load_definition(path) -> UnitDefinition`: one file at any path, same checks (its `name` is its
   stem); a seat's own file is read by `units.seats.read_seat` (its stem is the instance's name).
 - Reach checks at load: an unknown place (`reach.read: unknown place 'x' (known: …)`), a read-only
@@ -1449,12 +1453,12 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   (`units.wiring.unit_reach`), since a jail binds a root only if it exists when the process starts.
   The others (`toolkits`, `software`) are not the runtime's: each must exist at launch (the preflight
   checks the toolkits); one made later stays unbound in a process already running.
-- `check_reach_excludes_other_toolkits()`: the launch preflight item `reach_excludes_other_toolkits`
-  (after `reach_excludes_repo`): no folder an executing unit reads (its reach resolved for a stand-in
-  run) is or holds a declared toolkit's checkout the unit does not name. Residual: the `runs` place
-  holds the coding pipeline's authoring worktrees (`<run>/authoring`), which an analyst reading `runs`
-  can read.
-- `check_reach_excludes_repo(definitions=None)` (and `check_reach_excludes_other_toolkits(definitions=None)`; `definitions` by name or instance, default the templates; the seats' check passes the seats): the launch preflight item `reach_excludes_repo` (after
+- Reading another toolkit's checkout is navigation (D11, 2026-12-04): the `toolkits` place reads every
+  declared toolkit's source, and running another toolkit's tools stays refused by owner
+  (`Unit.granted_tools`); `check_reach_excludes_other_toolkits` and its preflight item are gone. The
+  `runs` place holds the coding pipeline's authoring worktrees (`<run>/authoring`), which an analyst
+  reading `runs` can read (navigation).
+- `check_reach_excludes_repo(definitions=None)` (`definitions` by name or instance, default the templates; the seats' check passes the seats): the launch preflight item `reach_excludes_repo` (after
   `unit_definitions`): every definition resolved for a stand-in run, and every folder a place may
   resolve to (`standing_roots()`, which the jails outside any unit bind); a folder that is, holds or
   lies inside this repository (`repo_root()`) fails the launch naming the definition (or `place
@@ -1516,9 +1520,11 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   - `run_turn(TurnTask) -> TurnEnd` — one fresh turn; raises `RuntimeError` before any model call
     when the source declares a tool the definition does not grant; the budget's honest failure
     (`ReactBudgetExhausted`) and contained failures (`UnitTurnFailed`) propagate as from the loop;
-  - `seed(history, payload) -> list`, `read_only_source(**turn)`, `execution_source(**turn)`,
+  - `seed(history, payload) -> list`, `execution_source(**turn)` (every team unit's one provider; `turn`
+    may hold `extra_tools`, a role's own tools),
     `free_tools() -> frozenset[str]`, `validate(UnitTurn) -> list[Problem]` (row RC0),
-    `granted_tools(source) -> frozenset[str]` (a registry's tools but another declared toolkit's, by
+    `granted_tools(source) -> frozenset[str]` (``source``'s registry's tools, else the unit's own
+    registry's (the librarian's provider holds its backend's tools as extra tools), but another declared toolkit's, by
     `toolkit_contract.owner`: the named toolkits', its MCP tools and a name no declared toolkit owns,
     which grounds nothing), `check_granted(source)`;
   - the seat machinery listed under Architecture.
@@ -1632,14 +1638,11 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   beside it and are granted to every unit.
 - A tool no declared toolkit owns is still granted (`toolkit_contract.owner` is None; only fakes have one).
 - The resolved reach binds each unit's processes (L1c: opener, REPLs, shell) and, through its opener,
-  every in-process read for it (L1d); its `read` is what a read-only source's tools name (the reviewer's,
-  an analyst's without execution)
-  (`units.wiring._reach_read`). `tests/test_unit_reach.py` pins the resolved reach to fixed paths.
+  every in-process read for it (L1d). `tests/test_unit_reach.py` pins the resolved reach to fixed paths.
 - A store named in `reach.stores` is checked at load only against a configuration that declares
   stores; one declaring none issues no keys at all.
-- `read_only_source` mints under the unit's `receipts`, not the configured provider's; an analyst
-  without execution wired without `receipts` mints nothing in its turn (`units.wiring.wire_unit` sets
-  both to the run's store).
+- `execution_source` mints under the unit's `receipts`; a unit wired without `receipts` mints nothing in
+  its turn (`units.wiring.wire_unit` sets them to the run's store).
 - Two spellings of `rev`/`lib` remain: the definition's `source`, and `REVIEWER_SOURCE` inside
   `reviewer_turn_problems` / `LIBRARIAN_SOURCE` as `LibrarianToolProvider`'s default. The units pass
   `Unit.source` wherever a role passed the constant; equality is pinned by
@@ -1963,7 +1966,7 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
     toolkit's shell started fresh in its default environment, so an environment a shell cannot start in
     fails the launch.
   - `unit_tmp(run_id, instance, *, fresh=False)`, `unit_reach(unit, *, run_id, instance)`,
-    `unit_opener(unit, *, run_id, instance, tmp)`, `_reach_read`, `_give_opener` — as their docstrings;
+    `unit_opener(unit, *, run_id, instance, tmp)`, `_give_opener` — as their docstrings;
     moved unchanged from `graph.runtime`.
   - `_builtin_server_config(environment, toolkit_root, cwd=None, probe=None, *, reach, tmp=None, catalogue=None)` (`catalogue`: the toolkit's environment listing, read for a reach naming some environments; `environment_binds`) — one
     unit's jailed builtin shell server config (moved unchanged; `sandbox/DOCS.md`).
@@ -1974,10 +1977,6 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   - `store_records(credentials, reconciler=None)`, `run_reconciler(keys, store)`, `RECONCILER_UNIT`.
   - `bind_definition(unit)` — its definition loaded and its driver built at wiring; `run_on_seat(unit, seat)` — the
     unit runs from its seat file (the definition, and a changed model role's first member or prompt).
-  - `readonly_tools_for(definition, *, roots, retrieval=None, web_source=None, opener=None)` — by the
-    definition's tool sets (`papers` → `text_search`; never `open_paper`, never `list_dir`:
-    `ReadOnlyToolProvider(list_dir=False)`, its `read_file` on a folder pointing to the shell); `ValueError` for an executing definition or one with no read-only set
-    (`READ_ONLY_SETS`).
   - `channel_router(*, run_id, run_control, human_handler=None, monitor=None, orch=None)`,
     `join_channel(seat, router, run_control)`, `attach_channel(seats, *, run_id, run_control,
     human_handler=None, monitor=None)` (a new router with `seats` on it).
@@ -2113,3 +2112,14 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-03 — Row S5 (main's call): a stop's wait for an accepted child is bounded by `runtime_interrupt_timeout_s + child_close_timeout_s`, so an agent runtime slow to stop (past `child_close_timeout_s`, within its own interrupt wait) still delivers the filed report; test `test_an_accepted_childs_report_outlasts_a_slow_interrupt`.
 - 2026-12-04 — Row D1 (module unit_repl, user ruling 2026-12-04 3): `TOOL_SETS` loses `list_dir` and `catalog`, `EXECUTION_TOOLS` loses `mcp_builtin_list_dir` (a definition naming either set is refused at load as an unknown name); the store-keys rule for a non-executing unit deleted (its keys read the store's records for its briefs); `readonly_tools_for` drops `catalog=` and builds `ReadOnlyToolProvider(list_dir=False)`; `READ_ONLY_SETS` `{read_file, web, papers}`; `BASIC_TOOLS`/`BASIC_SETS` and the claude-agent-sdk `NATIVE` map lose the listing (`Glob`); `Unit.read_only_source` passes no catalog flag.
 - 2026-12-04 — Row T1 (module unit_repl): a unit may run several toolkits. `_wire_execution` wires one REPL per toolkit it names (the default's `PersistentSandbox` holding the others', each in its toolkit's default environment), one registry over them, the shell in the first toolkit's default environment with every named toolkit bound read-only (the default alone on `PYTHONPATH`), `list_env` over the union of their catalogues (`_union_catalogue`); `Unit.move_toolkit(why, toolkit=None)` moves each view on its own (a holder's commit its target's alone, `Pipeline._reload_holder`); `unit.turn.start` `toolkits {name: commit}`; `_restore_toolkit_view` restores every toolkit's view; `_launch_problems` reads `unit_toolkits`.
+- 2026-12-04 — Row E1 (module unit_repl, user rulings 2026-12-04 1, 4, Q5, Q6, Q15; D7–D11): every team unit
+  executes. Templates: reviewer, librarian_io and analyst `execution: true` on `research_toolkit`,
+  `environments: all`, `write: [own]`; stores reviewer and librarian `{db: reader}`, analyst `{db: producer}`;
+  reads reviewer `[run, papers, toolkits, software]`, librarian `[software]`, analyst `[runs, software,
+  papers, toolkits]`. `resolve_problems` refuses `execution: false` outside `RUN_ONLY_DEFINITIONS`.
+  One provider per team unit (D9): `Unit.execution_source` (now with `store_roles` and the unit's
+  `web_source`); `Unit.read_only_source`, `wiring.readonly_tools_for`, `READ_ONLY_SETS`, `_reach_read`
+  and `wire_unit`'s read-only branch deleted (`wire_unit` sets `unit.retrieval` and `unit.web_source`);
+  `granted_tools` reads the unit's registry when the source holds none. `check_reach_excludes_other_toolkits`
+  and its preflight item deleted (D11). The librarian's literature provider reads its backend's granted
+  tools at each reading (`agents.roles._LiveTools`, review F1).

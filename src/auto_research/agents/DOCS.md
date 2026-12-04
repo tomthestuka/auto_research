@@ -17,10 +17,11 @@ definitions the units' (`units/DOCS.md`). Local retrieval has no LLM role
 named by `definition_name` (`config/units/<name>.yaml`; `UNIT_CLASSES`). Every turn answers a minted
 brief (`Unit.run_brief`, its `_brief_turn` the role's), and the root holding the human edge runs
 `ReviewerAgent.route_turn` (the router's, `graph/router.py`): each builds the turn's task message
-(`Unit.seed`), report workspace and in-process source, never mutating a configured provider (the
-reviewer and an analyst without execution through `Unit.read_only_source` →
-`ReadOnlyToolProvider.for_turn`, an executing analyst through `Unit.execution_source`, the librarian its
-own `LibrarianToolProvider`), runs `Unit.run_turn`, and reads the filed report back. A child's delivered
+(`Unit.seed`), report workspace and in-process source, never mutating a configured provider (every
+team unit executes, user ruling 2026-12-04 1: the reviewer and every analyst through
+`Unit.execution_source`, the reviewer's `read_paper` and `text_search` as its extra tools; the librarian
+its own `LibrarianToolProvider`, holding that source's granted tools as extra tools), runs
+`Unit.run_turn`, and reads the filed report back. A child's delivered
 report reaches its parent through the spawn registry (`units.spawn`): `receive_child_report` folds its
 placed figures into the parent's catalog (an analyst's slot `<child>`, labelled `[<child>:k]`; the
 reviewer's by receipt handle) and the parent may cite what it cites. Caps, free and terminal tools and the `turn_end` validator chain come
@@ -61,8 +62,10 @@ validator (`provenance.inputs`): the model's arguments are checked against their
 then references resolve and typed parameters lose their reason on the way to the tool; when `orchestration.yaml: tool_search_enabled` is set it marks
 every *registry* tool `defer_loading: true` so its schema loads on demand via the provider's
 tool search, while the harness tools it appends stay resident — see `models/DOCS.md`.
-Live-verified 2026-07-28 and enabled), `ReadOnlyToolProvider` (reviewer, an analyst without execution,
-co-lead — in-process
+Live-verified 2026-07-28 and enabled; `store_roles`: a tool whose manifest `writes` a store where the
+unit holds `reader` keys is refused before it runs, "this tool writes store <s>, where you hold reader
+keys; brief or ask an analyst that produces it", the tool staying declared), `ReadOnlyToolProvider`
+(the co-lead, the overseer's review source and the benchmark's `drive_authoring` — in-process
 `read_file`, and `list_dir` for the co-lead and the authoring driver alone (`list_dir=True`, the default;
 a team unit's provider is built with `list_dir=False`, row D1), answered by the unit's **opener** (`opener=`, `sandbox.opener.Opener`, step 3):
 the file is opened in the unit's own jail, which mounts exactly its reach, and read here from the
@@ -109,9 +112,8 @@ resume footer). The `WebSource` client is lazy so attaching it never reads the k
 (`TAVILY_API_KEY` is a launch preflight requirement)),
 `LibrarianToolProvider` (librarian, `agents/librarian_tools.py` — search, read in full, report,
 `turn_end`; see below). No role makes a structured call over a payload (`AgentRole._call` removed
-2026-11-30, no caller); a unit role has no tool-less path (a reviewer without tools, an executing
-analyst without its sandbox and registry, or an analyst without execution and without its read tools
-raises before any model call).
+2026-11-30, no caller); a unit role has no tool-less path (a reviewer or an analyst without its sandbox
+and registry raises before any model call).
 
 **The librarian is one research loop that exits only through `turn_end` (CLAUDE.md §2b).**
 `LibrarianIOAgent.research` runs `_react` over a `LibrarianToolProvider`: `search_literature`
@@ -616,11 +618,10 @@ Role wrappers:
   a job's answer `literature_answer.jsonl`): one research loop (above), returning the report it filed
   through `turn_end`, or raising `ReactBudgetExhausted`.
 - `AnalystAgent(*, sandbox=None, registry=None, ...)` — the one analyst. Its turn from a brief
-  (`Unit.run_brief`, `_brief_turn`): an executing analyst (definition `execution: true`) runs the inner
-  ReAct loop over a `SandboxToolProvider` — chaining toolkit/MCP calls to completion — then writes its
-  report with `write_report`/`edit_report` (V-4), placing figures from its append-only catalog (`self`
-  its own tools', one slot per child); an analyst without execution runs over its read tools (and the
-  catalog, a holder's pipeline). The persisted report is read back; `last_tool_results` exposes the
+  (`Unit.run_brief`, `_brief_turn`): every analyst runs the inner ReAct loop over a
+  `SandboxToolProvider` — chaining toolkit/MCP calls to completion, a holder with its pipeline's tools —
+  then writes its report with `write_report`/`edit_report` (V-4), placing figures from its append-only
+  catalog (`self` its own tools', one slot per child). The persisted report is read back; `last_tool_results` exposes the
   loop's `ToolResult`s. Without a sandbox and a registry an executing analyst raises before any model
   call (ruling Q3); a loop that ends unfiled raises (nothing composed, F5d), its spawner delivering the
   runtime's record of the failure to its parent. `receive_child_report(child, report)` folds a child's
@@ -730,7 +731,7 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   runtime prompts must not reference.
 - `prompts_dir(root=None)` — returns an injected prompt root or the repository's
   top-level `prompts/` directory.
-- `load_prompt(role, root=None, runtime=None, tools=(), pipeline=False, channel=None, execution=False)` — loads and validates one runtime prompt (a unit on an agent SDK: its runtime note after the conventions, rendered for `tools`; every file rendered for the channel tools `channel` the unit holds, `None` all of them, and for `pipeline` → `author_tools` and `execution`). `render_channel(text, held=None, *, extra=())` replaces each span `<?<condition> <text>?>` (`|` any, `&` all, `!` not held, over `SPAN_TERMS`: `CHANNEL_TOOLS` = `spawn` and `rebrief` (row 6a X), plus `author_tools` and `execution` given in `extra`; `ask` and `message` every unit holds, user ruling 2026-11-30) by its text when the condition holds, else by nothing; a condition naming another term or an unclosed span raises `ValueError`. `render_note(text, tools)` keeps each `- [<tool>] ...` note line for a unit holding that tool (`- [any]` lines when any was kept). `runtime_filename(runtime)`, `OWN_RUNTIME`.
+- `load_prompt(role, root=None, runtime=None, tools=(), pipeline=False, channel=None)` — loads and validates one runtime prompt (a unit on an agent SDK: its runtime note after the conventions, rendered for `tools`; every file rendered for the channel tools `channel` the unit holds, `None` all of them, and for `pipeline` → `author_tools`). `render_channel(text, held=None, *, extra=())` replaces each span `<?<condition> <text>?>` (`|` any, `&` all, `!` not held, over `SPAN_TERMS`: `CHANNEL_TOOLS` = `spawn` and `rebrief` (row 6a X), plus `author_tools` given in `extra`; no span turns on `execution`, every team unit executing, row E1; `ask` and `message` every unit holds, user ruling 2026-11-30) by its text when the condition holds, else by nothing; a condition naming another term or an unclosed span raises `ValueError`. `render_note(text, tools)` keeps each `- [<tool>] ...` note line for a unit holding that tool (`- [any]` lines when any was kept). `runtime_filename(runtime)`, `OWN_RUNTIME`.
 - `CallableModel` — protocol for injected model handles in role tests and
   runtime wrappers.
 - `AgentRole` — the bare loop host (the co-lead, the status monitor) and the base `Unit` extends:
@@ -790,11 +791,10 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   `READ_WINDOW_CHARS = 24_000` (its free tools are its unit's, `Unit.free_tools`).
 - `AnalystAgent(*, sandbox=None, registry=None, human_handler=None, model=None, ...)` — the one analyst (step 6a row S).
   - Its turn from a brief (`Unit.run_brief` → `_brief_turn`): opens with its earlier turns rebuilt
-    from the ledger (`Unit._history_seed`), then its brief; runs one unit turn over its execution
-    source (`Unit.execution_source`, a `SandboxToolProvider`) when its definition executes, else its
-    read-only source (`Unit.read_only_source`, with the catalog of every declared toolkit:
-    `_catalogue`), and returns the `AnalystReport` it filed. An executing analyst without a sandbox and a
-    registry raises `RuntimeError` before any model call (a wiring error, ruling Q3). Its `$ref`s
+    from the ledger (`Unit._history_seed`), then its brief and its toolkit's catalogue (`_catalogue`); runs
+    one unit turn over its execution source (`Unit.execution_source`, a `SandboxToolProvider`) and returns
+    the `AnalystReport` it filed. An analyst without a sandbox and a registry raises `RuntimeError` before
+    any model call (a wiring error, ruling Q3). Its `$ref`s
     resolve its own results only.
   - What reaches the model passes `_for_reader`: every string through the agent view's printer
     (`provenance.bindings.render_values`: each cited value in its box, `⟦evidence 2.72 h#/k⟧`, a typed
@@ -1137,3 +1137,16 @@ Rulings in force (detail in the body where it states current behaviour):
 - 2026-12-03 — Row ST: `brief_records` names the record when its catalog half (the retirement check) does not answer too, not only its S3 half.
 - 2026-12-04 — Row D1 (module unit_repl, user ruling 2026-12-04 3): `catalog_query_tool_def`, `execute_catalog_query` and `CATALOG_QUERY_TOOL` deleted; `ReadOnlyToolProvider(list_dir=True)` keeps `list_dir` for the co-lead and the authoring driver until row C1, `catalog=` gone; `FOLDER_HINT_SHELL`/`FOLDER_HINT_LIST_DIR` and `folder_hint=` on `execute_read_file`, `_read_lines`, `_open_in_reach`; `SandboxToolProvider.refused` returns None (the builtin listing's reach check gone with the listing); `author_chain`'s description sends listings to the shell.
 - 2026-12-04 — Row T1 (module unit_repl): `SandboxToolProvider.run` runs a toolkit tool in its own toolkit's REPL (`call_tool(toolkit=)`, `_toolkit_repl`: the registry's `toolkit_of` and the sandbox's `repl_of`); `_route_environment` tests a package naming no environment in its own toolkit's default environment (that toolkit's REPL's), no longer the unit's default REPL's; `list_env`/`use_env` read the union of the unit's toolkits' catalogues.
+- 2026-12-04 — Row E1 (module unit_repl, user rulings 2026-12-04 1, Q5, Q15; D8, D9): every team unit
+  executes. The reviewer's turn source is its execution source with `read_paper` and `text_search` as
+  extra tools (`librarian_tools.text_search_tool`, receipted as before); the librarian's
+  `LibrarianToolProvider(extra_tools=)` holds its execution source's granted tools before its own
+  (`LibrarianIOAgent._backend_tools`), one `text_search` definition and run for both
+  (`text_search_definition`, `run_text_search`); the analyst's non-executing branch deleted. Review
+  fixes: the librarian's backend tools are read at each reading (`roles._LiveTools`), so a toolkit view
+  the turn moves to is what it declares (F1); `SandboxToolProvider`'s `read_file` description and
+  refusal name the unit's reach as its opener mounts it ("Your reach: …", F3) and the PDF reader the turn
+  declares; the librarian's support refusal says a tool's value is cited in the claim (F7).
+  `SandboxToolProvider(store_roles=)` refuses a store-writing tool for a reader before it runs.
+  `SPAN_TERMS` loses `execution`, `load_prompt` its `execution` argument. R3: model-read texts name "the
+  toolkit's catalog tool (data_catalog)" (`report_edit`'s `validation_data` and `start_from` hints).

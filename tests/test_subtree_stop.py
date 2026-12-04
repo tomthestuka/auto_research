@@ -89,7 +89,7 @@ def _registry():
     from auto_research.units import Run, RunScope
     from auto_research.units.definitions import definition_of
 
-    run = Run(max_agents=20, max_depth=5, scope=RunScope(read=frozenset({"run", "papers", "toolkits"}),
+    run = Run(max_agents=20, max_depth=5, scope=RunScope(read=frozenset({"run", "runs", "papers", "toolkits", "software"}),
                                                          write=frozenset({"own"}), network=True,
                                                          environments=frozenset()))
     reviewer = definition_of("reviewer")

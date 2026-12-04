@@ -66,7 +66,7 @@ def test_the_default_team_and_the_reviewer_alone_pass_through_the_templates_they
 def test_a_target_no_unit_the_holder_reaches_runs_is_refused_at_launch(two_toolkits):
     from auto_research.units.seats import SeatError
 
-    with pytest.raises(SeatError, match=f"seat analyst_lead: {REFUSED}the unit holding the grant runs no toolkit; "
+    with pytest.raises(SeatError, match=f"seat analyst_lead: {REFUSED}the unit holding the grant runs research_toolkit; "
                                         "the definitions its grant may spawn \\(analyst\\) run research_toolkit; add "
                                         f"to its grant.spawn a definition that runs {BETA} \\({WORKER_B}\\)"):
         _check(*_team(_coordinator()))

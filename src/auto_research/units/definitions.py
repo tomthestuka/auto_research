@@ -223,6 +223,11 @@ def resolve_problems(definition: UnitDefinition, toolkit_names: Callable[[], fro
     for name in definition.tool_sets:
         if name not in TOOL_SETS:
             unknown("tool_sets", name, TOOL_SETS)
+    if not definition.execution and definition.name not in RUN_ONLY_DEFINITIONS:
+        # Every team unit runs its toolkit's tools in its own REPL and shell (user ruling 2026-12-04 1).
+        problems.append("execution: false, and every unit of the team executes; set execution: true and "
+                        "name its toolkit in toolkits (only the run's own units, "
+                        f"{', '.join(sorted(RUN_ONLY_DEFINITIONS))}, run no process)")
     if definition.caps.react_loop not in CAP_KEYS:
         unknown("caps.react_loop", definition.caps.react_loop, CAP_KEYS)
     if definition.toolkits:

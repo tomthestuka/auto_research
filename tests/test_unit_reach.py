@@ -55,12 +55,15 @@ def pinned(tmp_path, monkeypatch):
 def test_each_definition_resolves_to_todays_folders(pinned):
     t = pinned
     runs = t / "rt" / "runs"
+    # Row E1: every team unit executes, writes its own folder and holds a store role.
     expected = {
-        "reviewer": Reach(read=(runs / RUN, t / "papers", t / "tk"), write=(), environments=()),
-        "librarian_io": Reach(read=(), write=(), environments=()),
+        "reviewer": Reach(read=(runs / RUN, t / "papers", t / "tk", t / "sw1", t / "sw2"),
+                          write=(runs / RUN / "reviewer",), stores=(("db", "reader"),)),
+        "librarian_io": Reach(read=(t / "sw1", t / "sw2", t / "tk"), write=(runs / RUN / "librarian_io",),
+                              stores=(("db", "reader"),)),
         # The host /tmp, in the retired agent_fs_allow, is no place: every jailed process has a private one.
-        "analyst": Reach(read=(runs, t / "sw1", t / "sw2", t / "tk"), write=(runs / RUN / "analyst_worker_0",),
-                         stores=(("db", "producer"),)),
+        "analyst": Reach(read=(runs, t / "sw1", t / "sw2", t / "papers", t / "tk"),
+                         write=(runs / RUN / "analyst_worker_0",), stores=(("db", "producer"),)),
         # The overseer (opt-in per run) reaches nothing: its view arrives in each review's task.
         "overseer": Reach(read=(), write=(), environments=()),
     }
@@ -68,11 +71,13 @@ def test_each_definition_resolves_to_todays_folders(pinned):
                 "overseer": "overseer"}
     definitions = load_definitions()
     assert {name: resolve_reach(d, run_id=RUN, instance=instance[name]) for name, d in definitions.items()} == expected
-    # The default topology's coordinating analyst (its seat edits, step 6a row S) reads as the lead did.
+    # The default topology's coordinating analyst (its seat edits, step 6a row S) reads as every analyst
+    # does (user ruling Q6, 2026-12-04: a plain analyst, producer keys included).
     from tests.seats import coordinator_definition
 
     assert resolve_reach(coordinator_definition(), run_id=RUN, instance="analyst_lead") == Reach(
-        read=(runs / RUN, t / "papers", t / "tk"), write=(), stores=(("db", "reader"),), environments=())
+        read=(runs, t / "sw1", t / "sw2", t / "papers", t / "tk"), write=(runs / RUN / "analyst_lead",),
+        stores=(("db", "producer"),))
 
 
 def test_each_worker_writes_its_own_folder_and_reads_its_toolkit_once(pinned):
@@ -88,15 +93,15 @@ def test_the_definitions_place_names_are_todays():
 
     definitions = {**definitions, "coordinator": coordinator_definition()}
     assert {n: (d.reach.read, d.reach.write, dict(d.reach.stores)) for n, d in definitions.items()} == {
-        "reviewer": (("run", "papers", "toolkits"), (), {}),
-        "coordinator": (("run", "papers", "toolkits"), (), {"db": "reader"}),
-        "librarian_io": ((), (), {}),
-        "analyst": (("runs", "software"), ("own",), {"db": "producer"}),
+        "reviewer": (("run", "papers", "toolkits", "software"), ("own",), {"db": "reader"}),
+        "coordinator": (("runs", "software", "papers", "toolkits"), ("own",), {"db": "producer"}),
+        "librarian_io": (("software",), ("own",), {"db": "reader"}),
+        "analyst": (("runs", "software", "papers", "toolkits"), ("own",), {"db": "producer"}),
         "overseer": ((), (), {}),
     }
-    # Step 5: every unit keeps the network; a working analyst keeps every environment its catalogue lists.
+    # Step 5: every unit keeps the network; every team unit keeps every environment its catalogue lists.
     assert {n: (d.reach.network, d.reach.environments) for n, d in definitions.items()} == {
-        "reviewer": (True, ()), "coordinator": (True, ()), "librarian_io": (True, ()),
+        "reviewer": (True, "all"), "coordinator": (True, "all"), "librarian_io": (True, "all"),
         "analyst": (True, "all"), "overseer": (True, ()),
     }
 
@@ -138,8 +143,8 @@ REFUSALS = [
     ("analyst", _r(read=["runs"], write=["own"], stores={}, network="yes"), "valid boolean"),
     ("analyst", _r(read=["runs"], write=["own"], stores={}, environments="every"), "reach.environments"),
     ("analyst", _r(read=["runs"], write=["own"], stores={}, environments=["all"]), "write environments: all (no list)"),
-    # An environment runs a REPL and a shell: a unit without execution names none.
-    ("reviewer", _r(read=["run"], write=[], stores={}, environments=["ar-analysis"]),
+    # An environment runs a REPL and a shell: a unit without execution (the overseer) names none.
+    ("overseer", _r(read=[], write=[], stores={}, environments=["ar-analysis"]),
      "reach.environments are named, so execution must be true"),
     # The jail holds the REPL and shell only: a tool set or a store reaching the network outside it is refused.
     ("reviewer", _r(read=["run"], write=[], stores={}, network=False), "reach.network: false, so name no tool set"),
@@ -230,8 +235,10 @@ def test_each_unit_gets_the_role_its_definition_names_and_a_unit_naming_none_get
         }, None, stores=runtime.bound_stores()))
     finally:
         runtime.release_run_stores(RUN)
-    assert keys.asked == [("db", "analyst_worker_0", "producer"), ("db", "analyst_lead", "reader")]
-    assert set(issued) == {"analyst_worker_0", "analyst_lead"}
+    # Row E1: every team unit holds a store role (the coordinator a producer, user ruling Q6).
+    assert keys.asked == [("db", "analyst_worker_0", "producer"), ("db", "analyst_lead", "producer"),
+                          ("db", "reviewer", "reader"), ("db", "librarian_io", "reader")]
+    assert set(issued) == {"analyst_worker_0", "analyst_lead", "reviewer", "librarian_io"}
 
 
 def test_a_store_the_run_does_not_bind_is_refused_naming_the_unit():

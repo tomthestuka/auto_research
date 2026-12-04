@@ -422,8 +422,8 @@ carried by **reference** (`FigureRef`), never embedded
   — a run's starting team; `name` matches `NAME_PATTERN`.
 - `default_topology()` — the default starting team (step 6a row S): `reviewer` (root, human) →
   `librarian_io`, and `analyst_lead` (definition `analyst`, brief `COORDINATOR_BRIEF`, edits
-  `COORDINATOR_EDITS`: tool sets `[read_file, web]`, no execution, `grant {spawn: [analyst], author_tools:
-  [research_toolkit]}`, the `db` reader store; no model, main's ruling S2-8); its working analysts are
+  `COORDINATOR_EDITS`: its `summary` and `grant {spawn: [analyst], author_tools: [research_toolkit]}`
+  alone, a plain analyst otherwise (user ruling Q6, 2026-12-04); no model, main's ruling S2-8); its working analysts are
   its own spawns. Config-free: the launch names each seat's member where the configuration is read
   (`config/topology.yaml` names each; without it, each seat's definition's role's first member)
   (`graph.runtime.launch_topology`). A root without the human edge is valid (main's ruling).
@@ -502,3 +502,7 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   `reviewer_only()` launched and tested end to end (X); docs and model-read descriptions name the holder, the
   analyst's parent, `'self'`, a child's name and `spectral_fit` (D, D2, P).
 - 2026-12-04 — Row D1 (module unit_repl, user ruling 2026-12-04 3): `COORDINATOR_EDITS` tool sets `[read_file, web]`.
+- 2026-12-04 — Row E1 (module unit_repl, user rulings 2026-12-04 1, 4, Q6): `UnitDefinition` refuses
+  `execution: true` with no toolkit and `reach.stores` without `execution`; `COORDINATOR_EDITS` holds the
+  summary and the grant only. R3: `ValidationDataset`, `JobInput` and the `validation_data` description
+  name "the toolkit's catalog tool (data_catalog)".

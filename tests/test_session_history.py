@@ -276,8 +276,8 @@ def test_a_resume_seeds_from_the_ledger_rebuild_of_the_kept_turn(tmp_path, monke
 
 def test_the_leads_next_cycle_continues_its_session(tmp_path):
     """Human ruling (board B1, 2026-10-18): every graph role is one session across its turns."""
-    from auto_research.agents.react import ReadOnlyToolProvider
     from auto_research.agents.roles import AnalystAgent
+    from tests.seats import give_backend
     from auto_research.schemas import AnalystReport
 
     class _LeadModel:
@@ -300,13 +300,10 @@ def test_the_leads_next_cycle_continues_its_session(tmp_path):
     monitor = RunMonitor(run_id="r1", jsonl_path=tmp_path / "monitor.jsonl", chatter=3)
     model = _LeadModel()
     lead = AnalystAgent(model=model, prompt="lead", monitor=monitor)
-    # An analyst running no tools of its own (its read tools only), as a coordinating seat is.
-    lead.definition = lead.definition.model_copy(update={"execution": False, "toolkits": (),
-                                                         "tool_sets": ("read_file", "web")})
     lead.agent_key = "analyst_lead"
     lead.report_dir = tmp_path / "runs" / "r1" / "analyst_lead"
     lead.report_dir.mkdir(parents=True)
-    lead.tools = ReadOnlyToolProvider(roots=[tmp_path], list_dir=False)
+    give_backend(lead)  # its execution backend, whose toolkit is not under test
     first = asyncio.run(lead.run_brief("first question", sender="reviewer"))
     assert first.status == "succeeded"
     second_start = len(model.sent)
@@ -332,8 +329,8 @@ def test_a_file_planted_in_the_agent_folder_never_reaches_a_seed(tmp_path):
 def test_the_reviewer_continues_and_is_handed_only_this_turns_reply(tmp_path):
     """Ruling B7: with the session carrying earlier turns, the payload carries only what arrived: the
     root's next route turn is handed the human's reply (step 6a row S), its first turn in its history."""
-    from auto_research.agents.react import ReadOnlyToolProvider
     from auto_research.agents.roles import ReviewerAgent
+    from tests.seats import give_backend
     from auto_research.schemas import ResearchRequest
     from auto_research.schemas.literature import LiteratureReport
 
@@ -360,7 +357,7 @@ def test_the_reviewer_continues_and_is_handed_only_this_turns_reply(tmp_path):
     reviewer.agent_key = "reviewer"
     reviewer.report_dir = tmp_path / "reviewer"
     reviewer.receipts = ReceiptStore.for_run(tmp_path / "runs" / "r1")
-    reviewer.tools = ReadOnlyToolProvider(roots=[tmp_path], include_open_paper=False, list_dir=False)
+    give_backend(reviewer, tmp_path)  # its execution backend, whose toolkit is not under test
     request = ResearchRequest(question="what is the spin")
     asyncio.run(reviewer.route_turn(request, brief="Answer it."))
     start = len(model.sent)

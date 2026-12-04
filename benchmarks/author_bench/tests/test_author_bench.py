@@ -455,7 +455,7 @@ def test_the_roles_use_the_shipped_prompts_unmodified(tmp_path):
     from tests.seats import no_call_lead
 
     assert no_call_lead().prompt == load_prompt("analyst", pipeline=True)
-    assert AnalystAgent().prompt == load_prompt("analyst", execution=True)
+    assert AnalystAgent().prompt == load_prompt("analyst")
     assert load_prompt("coder").strip()  # the coder's prompt is loaded by build_authoring_session
 
 
