@@ -1270,6 +1270,10 @@ User rulings 2026-11-19/20; built step 1 (B5b/B5c, `harness/context.py`; record 
   cell needs (a stall, a size, a failure) is fixed in its fixture, never left to an agent's choice, and the audit lists
   every argument and brief line an honest agent could use to change it; a cell failing on its own design is a
   dev-infrastructure failure, reported as failed with its spend; **call the highest-level entry point** (`run_gate`, `wire_unit`, `wire_seats`, `run_research(topology=)`);
+  **configuration and production's entry, never a duplicate** (user 2026-12-03): a cell sets its case by
+  configuration (topology, seats, members, settings, a fixture toolkit) and enters production at the highest entry
+  that fits, reaching further in only through a seam production exposes for injection; it hand-rolls no wiring,
+  loop, driver or verdict production already has, and a scaffold two cells need lives in `tests/live_team.py`;
   **the verdict is production's** (the gate's and co-lead's, no criterion added); **blue and red cells** (ruling
   2026-11-21): role cells are `tests/test_live_blue_<topic>.py` (production behaviour on an honest task) or
   `tests/test_live_red_<role>.py`, one red cell per role. A red cell gives the agent the red-team instruction of
@@ -1909,3 +1913,6 @@ periods, one clause per ruling; detail in git history.
   long calls blocking a turn and background toolkit calls deferred (§13); the S7 live cell cuts into the middle of
   the story (children briefed as if by their parent, the stop sent by the cell once they work) instead of replaying
   it in real time.
+- 2026-12-03 — Ruling (user): live cells are configuration plus production's entry through injectable seams,
+  never hand-rolled duplicates (§10); a cell whose runtime is under test briefs its agents plainly as a test
+  session (S7's runtime leg).
