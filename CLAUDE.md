@@ -1600,10 +1600,10 @@ commands on Telegram/Slack only.
   into the next window; one store per CI run, and a nested read-only manifest call goes undetected; "current" moves only
   at launch; the remote kind has no key adapter and no read records.
 - **Overwrite** (Q16, user ruling 2026-12-04): writes are create-once by the helper's `If-None-Match: *`; a writer
-skipping it adds a version over an existing key (the old version kept; receipts pin versions). Kept as the production
-pattern (immutable names + the catalog as commit point); a policy denying unconditional puts is not added: versitygw
-v1.11.0 then refuses `CreateMultipartUpload` (no `s3:ObjectCreationOperation` key), and it has no lifecycle rule for
-incomplete multipart uploads (`logs/dev/research/s3_no_overwrite_20261204.md`).
+  skipping it adds a version over an existing key (the old version kept; receipts pin versions). Kept as the production
+  pattern (immutable names + the catalog as commit point); a policy denying unconditional puts is not added: versitygw
+  v1.11.0 then refuses `CreateMultipartUpload` (no `s3:ObjectCreationOperation` key), and it has no lifecycle rule for
+  incomplete multipart uploads (`logs/dev/research/s3_no_overwrite_20261204.md`).
 - **Store liveness residuals** (2026-12-03, `store/DOCS.md`): a CI store silent at a watched call's close is still
   charged to the change (`layer_b.returns.store`), only its opening read is infrastructure (row G1); a change that
   breaks its own store reads as `infrastructure.store_unanswered`, bounded by the three no-cost submissions; a run
