@@ -226,6 +226,9 @@ class RunControl:
         # dormant seat, keyed by the seat that sent the message (so its turn_end can wait for them).
         self._live: set[str] = set()
         self._resumed: dict[str, dict[str, asyncio.Task]] = {}
+        # sender → seats it texted while they worked, owing it a reply until they text it back or
+        # end that turn (``owed_by``; kept in this process only: a resumed run starts with none).
+        self._owed: dict[str, dict[str, None]] = {}  # in the order texted
         self._background: set[asyncio.Task] = set()
         self._background_seats: dict[asyncio.Task, str] = {}
         # agent_key → set while that role has an undelivered steer, so a role parked in a
@@ -413,6 +416,7 @@ class RunControl:
             return False
         self._journal(INBOX_PUT, agent_key, _put_data(agent_key, entry))
         self._known.add(entry.msg_id)
+        self._owed.get(agent_key, {}).pop(sender, None)  # a text back settles what it owed
         self._steer.setdefault(agent_key, []).append(entry)
         self.steer_event(agent_key).set()
         return True
@@ -568,6 +572,9 @@ class RunControl:
             self._live.add(agent_key)
         else:
             self._live.discard(agent_key)
+            self._owed.pop(agent_key, None)  # its own waits end with its turn
+            for seats in self._owed.values():  # a turn's end settles what it owed
+                seats.pop(agent_key, None)
 
     def is_live(self, agent_key: str) -> bool:
         return agent_key in self._live
@@ -588,6 +595,16 @@ class RunControl:
         if not sender:
             return []
         return [seat for seat, task in self._resumed.get(sender, {}).items() if not task.done()]
+
+    def note_owed(self, sender: str, seat: str) -> None:
+        """Record that ``sender`` texted ``seat`` while it worked: ``seat`` owes it a reply until
+        it texts ``sender`` back or either one's turn ends (``set_live(…, False)``)."""
+        self._owed.setdefault(sender, {})[seat] = None
+
+    def owed_by(self, sender: str | None) -> list[str]:
+        """The seats ``sender`` texted while they worked that have neither texted it back nor
+        ended that turn."""
+        return list(self._owed.get(sender or "", {}))
 
     def register_background(self, task: asyncio.Task, *, seat: str | None = None) -> None:
         """Record a channel task that no turn waits on (a human reply being awaited), so an

@@ -1644,9 +1644,9 @@ dead Codex thread's rollout is booked past a count of responses, not by response
 **Long calls block a turn** (user 2026-12-03, deferred): a unit's calls of one model turn run in order (only
 read-only ones concurrently), so a long toolkit call holds every call after it, a `rebrief` or `message` included (S7
 run 1b: a worker's hand-off sat behind its 70-minute call); Claude Code and Codex run long work in the background and
-return a handle at once. Background toolkit calls are to come; `wait_for_reply` counts a reply owed only from the
-human, a unit the sender woke, its children and its open jobs, so a `message` to a unit at work owes nothing it waits
-for (the prompt says otherwise).
+return a handle at once. Background toolkit calls are to come; `wait_for_reply` counts a reply owed from the human, a unit the sender woke, a unit it texted while that unit
+worked (until it texts back or either turn ends; kept in-process, so a resumed run starts with none), its children and
+its open jobs; a wait is not woken when an owed unit ends its turn without replying (it runs to its timeout).
 
 **Router (6a row S):** a crash before `run.start` leaves seat files a resume reads against their record, not a new
 topology given; a child's report reaching the root after it filed waits for the human's next reply (by design); a kill
@@ -1666,7 +1666,9 @@ starting children down to nothing (one call can strip the coordinator's spawn li
 narrowing its child is legitimate). **Flaky under load:** two `tests/test_store_reconcile.py`
 cases (pass alone) and
 `test_compaction_layout.py::test_the_human_exchange_inside_a_cut_span_reaches_the_thread_tagged` (passes alone and 3
-of 3 as a file at `-n 4`); a live cell skipped at 34 s when three cells started the local store at once (2026-12-02;
+of 3 as a file at `-n 4`) and the oracle's
+`test_containment_inputs.py::test_a_cancel_is_never_contained[auto_research-librarian]` (once in a full oracle run;
+passes 3 of 3 alone, 2 of 2 as a file at `-n 4`); a live cell skipped at 34 s when three cells started the local store at once (2026-12-02;
 cause not established, not the restart race; the launch's xattr probe race is fixed, row L1).
 
 **Pipeline target (6a row D2):** a target reached only through a spawnable template passes even when caps or the

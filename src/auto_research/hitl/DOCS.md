@@ -34,7 +34,9 @@ fabrication, no silent hang: with no handler wired `human` is not an address, an
   without the stopped ones: "message was not sent: <unit> was stopped by <parent | you>. Seats you can
   reach: …"; a stopped seat stays in the directory, so its address stays declared and `list_peers` reads
   its state), `ask_human(query, *, deliver, receipt_source)` (the background wait;
-  raises `HumanInputRequired` unattended), `outstanding(key)`, `deliver_reply(key, text, *,
+  raises `HumanInputRequired` unattended), `outstanding(key)` (an open question to the human, seats
+  `key` resumed, and seats it texted while they worked that have neither texted it back nor ended that
+  turn, `RunControl.owed_by`), `deliver_reply(key, text, *,
   handles=(), kind="reply")` (the human's answer to a seat's query into its inbox, resuming a seat
   that filed meanwhile; the production path the invariant drivers deliver a reply through, C3). Routes: live seat →
   its `RunControl` inbox; a seat with a kept turn → inbox + resume task (registered on
@@ -341,3 +343,7 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
 - 2026-12-03 — Subtree stop row S2: `SeatRouter.stopped_by`; `send` refuses a text from or to a stopped seat; `state` reads it stopped; `wake`, `_resume_waiting` and `restart` pass it by; a resume the stop cancels tells the seats it was resumed for (`_tell_stopped`).
 - 2026-12-03 — Subtree stop row S5: `SeatRouter.register_stopped` and `StoppedSeat`: a stopped instance a resumed run never wires keeps its address (directory, state "stopped by <parent>", texts refused naming who stopped it, never restarted or resumed).
 - 2026-12-03 — Subtree stop row S5: `CommandContext.stopped_by`; `/steer` refuses a stopped role naming who stopped it, `/steer all` leaves stopped roles out.
+- 2026-12-03 — A text to a working seat is a reply owed (`_to_seat` → `RunControl.note_owed`), counted by
+  `outstanding` until that seat texts the sender back or either one's turn ends (an answer to an owed text owes
+  nothing back), so `wait_for_reply` holds for it (S7 run 1b:
+  a helper's waits on a busy worker and lead returned at once); kept in-process only, a resumed run starts with none.

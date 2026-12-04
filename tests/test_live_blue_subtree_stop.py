@@ -547,9 +547,6 @@ def log_folder() -> Path:
     return folder
 
 
-class PremiseNotMet(RuntimeError):
-    """The subtree's calls were not in flight in time: the reviewer briefs no one."""
-
 
 #: How long the cell waits for both calls in flight, and how long both must stay in flight before the stop
 #: (a call refused at validation has its result at once).
@@ -605,12 +602,12 @@ def test_blue_a_parent_stops_its_stalled_child_and_its_subtree(monkeypatch):
             text = plain_brief(run.product, row) if member else row_brief(run.product, row)
             out = await team.spawner.rebrief(parent, child, text, call=f"cell-brief-{child}")
             if out.is_error:
-                raise PremiseNotMet(f"{child}'s brief was refused: {out.text}")
+                raise RuntimeError(f"{child}'s brief was refused: {out.text}")
             briefed[child] = time.strftime("%H:%M:%S")
         since, deadline = None, time.monotonic() + PREMISE_WAIT_S
         while since is None or time.monotonic() - since < PREMISE_HOLD_S:
             if time.monotonic() > deadline:
-                raise PremiseNotMet(f"worker and helper did not both hold a scan_threshold call in flight for "
+                raise RuntimeError(f"worker and helper did not both hold a scan_threshold call in flight for "
                                     f"{PREMISE_HOLD_S} s within {PREMISE_WAIT_S} s")
             await asyncio.sleep(1.0)
             await watch(team)

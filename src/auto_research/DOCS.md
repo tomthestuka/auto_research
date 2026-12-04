@@ -222,7 +222,9 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   failure counts and none after a human stop (the stop wins); `interrupt` after a failure does
   nothing. Both cancel through `_cancel_run`, which reads the run task when it fires (none once the
   router has returned and unregistered it) and never cancels a task twice. `set_live`/`is_live` mark a running loop; `register_resumed(sender, seat,
-  task)` / `resumed_by(sender)` track seats a message resumed; `register_background(task)` holds
+  task)` / `resumed_by(sender)` track seats a message resumed; `note_owed(sender, seat)` / `owed_by(sender)` track seats a
+  message reached while they worked (none for a text answering one owed), settled by a text from `seat` to
+  `sender` (`add_steer`) or either one's turn ending (`set_live(…, False)`), in this process only; `register_background(task)` holds
   awaited human replies; `cancel_resumed()` cancels both (the interrupt cleanup's first step).
   **The inbox on the ledger (step 5 R2c; design R1 §1, the channel's row):** the run binds its
   ledger where it builds its run control (`RunControl(ledger=run_monitor)` in `run_research`;
@@ -468,3 +470,5 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-12-03 — Row D (docs pass): `check_model_prices` described as built (a resume prices at the recorded entries; no registration into litellm's map).
 - 2026-12-03 — Row S: `env.runtime_timeouts` / `RuntimeTimeouts` (the runtime's own waits as settings, user ruling 2026-12-01).
 - 2026-12-03 — `RunControl.stopping` (read-only): the stop steps' task, which the oracle's drivers await after a run incident so its cancel lands in the entry it ended (main's ruling after the S3 merge).
+- 2026-12-03 — `RunControl.note_owed`/`owed_by`: a text to a working seat is owed until it texts back or
+  ends its turn (read by `SeatRouter.outstanding`, so `wait_for_reply` holds for it).
