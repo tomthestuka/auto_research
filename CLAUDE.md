@@ -431,7 +431,8 @@ documented strict-schema limits, checked over every structured output by the qui
 on every ledger line: litellm's cost functions over each vendor's own usage object, at the price map litellm loaded at
 launch (preflight `model_prices` refuses a member it cannot price; the map recorded on `run.start`, a resume priced at
 it), Claude Code's own cost for its processes, no price arithmetic of ours (§9.12); litellm pinned in
-`environment.yml`); `storage` (SQLite); `config_paths` (`AUTO_RESEARCH_CONFIG_DIR`); `preflight` (every no-LLM check
+`environment.yml`); `storage` (SQLite); `config_paths` (`AUTO_RESEARCH_CONFIG_DIR`; every runtime YAML read through `config_paths.load_yaml`, libyaml's C
+parser, row TT); `preflight` (every no-LLM check
 before any model call; `toolkit_returns` refuses a declared toolkit tool without `returns`, row VB); `provenance`
 (receipts, the citation grammar `citation.lark`, value boxes and the lineage walk `boxes.py`, §7).
 
@@ -469,8 +470,8 @@ class's parse job and printed as brackets in every channel text a unit wrote.
   read-only tools, the channel; the pipeline's `wire_seats` is one client; nothing under `units/`, `guard/`, `harness/`
   imports `graph`, pinned by a test); `units/run.py` `Run` (caps, the run's scope, one flat instance
   table, `teardown_order`); `units/spawn.py` `Spawner` (kind A, §9.7); `Unit.run_brief` (any definition starts from a
-  brief); keyed turns (`unit.turn.start/end/result`: a re-issued key is answered from the record); every process of a
-  unit started at its first turn (lazy start).
+  brief); keyed turns (`unit.turn.start/end/result`: a re-issued key is answered from the record); a unit's REPL started at its
+  first turn, its shell server built and started at its first shell-server call (lazy start; row TT).
 
 **Run path and router** (step 6a row S). A run's team is a `Topology` (`schemas/topology.py`): starting seats, the
 human's spawns, each a definition with edits and an optional brief, one root holding the human edge (user ruling
@@ -547,7 +548,8 @@ newest verified, unflagged product of a declared toolkit's tool on its authoring
 `retired`, its reason and the deleted objects recorded, never re-produced; catalog version 2); a unit finds stored data through the toolkit's `data_catalog` in its REPL (navigation; `catalog_query` and the `catalog` tool set retired, row D1).
 
 **HITL, report, entry.** `human_handler`; Telegram and CLI; `/stop` (cancellation, leaf-to-root cleanup, landing
-checklist), `/steer`, `/status`, the first two answered at once; resume from the ledger, from the shell only (above).
+checklist; from its request nothing new starts in any unit for the rest of the run: no model request sent or framed,
+no tool run, `guard.stop.StopGate`, row TT), `/steer`, `/status`, the first two answered at once; resume from the ledger, from the shell only (above).
 The reviewer writes plain text;
 `report/render.py` is the only LaTeX author; `report.html` draws each cited value in its box with its chain, its reproduce code running the
 toolkit at the result's commit; one `v<k>/` folder per report. Entry: `run_research()`, `python -m auto_research`, the
@@ -706,7 +708,10 @@ they hold for the one unit whatever its definition; `tests/invariants/` freezes 
    (`guard/turn.py`, T1); the refusal of every later call reads that state, so the rule holds at the door. A unit's
    turn also ends when the run or its parent stops it: recorded (`unit.end` "the run was stopped", or `unit.stop`
    and `unit.end` "stopped by <parent>"), nothing filed, nothing composed; a turn whose `turn_end` was accepted before its parent's stop delivers its report
-   first (the stop waits for it; `tests/invariants/test_subtree_stop.py`).
+   first (the stop waits for it; `tests/invariants/test_subtree_stop.py`). From a run's stop request, a unit sends no model
+   request and runs no tool for the rest of the run (our loop holds at each iteration and before each request, an agent
+   runtime's request is recorded `after_stop` and its session interrupted, the door answers a call "not run: the run
+   is stopping"; `unit.stop.held`; row TT); a turn whose `turn_end` was accepted still delivers its report.
 2. **Runtime-minted receipts.** Every call's output and declared product is hashed and stamped by the runtime, with the
    environment it ran in.
 3. **Every value a claim rests on is cited, with a fixed evidence predicate** (what may be cited; only an evidence box
@@ -999,8 +1004,9 @@ state under the data dir).
   for the identical change; a commit that landed first is adopted (from `pipeline.land.intent`, else by its trailers),
   its environments built from its diff, never landed twice; a resume is refused, naming the files, for a dirty toolkit
   checkout or a git lock file (a person's work is never reset); every
-  unit starts its processes lazily at its first turn (built R2g: the shell in a host task of its own and
-  the REPL inside the turn, a start failure being the turn's recorded end and permanent for that unit; a toolkit REPL that never became ready (a ready line at boot) stays failed, the default's at the first turn, another's at its first call; a shell's
+  unit starts its processes lazily (built R2g, row TT): the REPL inside its first turn, the shell in a host task of
+  its own at its first shell-server call, its command built then, so wiring starts no process; a start failure is the
+  turn's recorded end and permanent for that unit; a toolkit REPL that never became ready (a ready line at boot) stays failed, the default's at the first turn, another's at its first call; a shell's
   tools listed by a launch probe of each toolkit's real server, preflight `shell_server`). **Spawn restore (built
   R2g):** the registry replays its own lines (`unit.spawn`, `spawn.failed`, `spawn.task` with its source,
   `spawn.report`) into the instance table as recorded; a briefed child is wired again dormant from its seat file;
@@ -1148,7 +1154,7 @@ state under the data dir).
 | one human analysis environment (F18) | toolkit-defined, pipeline-built, per call, fingerprinted | **done** (step 4) |
 | role-shaped wiring (`attach_*_runtime`) and a role-name parent map | `wire_unit` from a definition; a spawned unit's parent its instance's pointer | **built** (step 5 W1, S1; starting units still reach their parent by the graph's routes until 6a) |
 | LangGraph's checkpointer | the ledger as the run's checkpoint, each mechanism replaying its own lines | **built** (step 5 R2a–R2h) |
-| processes started at launch (`start_seat_backends`) | every unit's processes started at its first turn | **built** (step 5 R2g) |
+| processes started at launch (`start_seat_backends`) | every unit's processes started at first use (the REPL at its first turn, the shell at its first shell call) | **built** (step 5 R2g) |
 | `merge_flow` and `author_chain` for the lead only | the pipeline granted per unit, targeting its toolkit | **built** (step 6) |
 | `assign_to`, `DebateToConverge`, LangGraph | a `Topology` of seats; the router runs the root, every other edge in a unit's turn | **built** (step 6a rows L, S) |
 
@@ -1689,9 +1695,7 @@ starting children down to nothing (one call can strip the coordinator's spawn li
 narrowing its child is legitimate). **Flaky under load:** three `tests/test_store_reconcile.py`
 and `test_store_catalog.py` cases (pass alone) and
 `test_compaction_layout.py::test_the_human_exchange_inside_a_cut_span_reaches_the_thread_tagged` (passes alone and 3
-of 3 as a file at `-n 4`) and the oracle's
-`test_containment_inputs.py::test_a_cancel_is_never_contained[auto_research-librarian]` (once in a full oracle run;
-passes 3 of 3 alone, 2 of 2 as a file at `-n 4`); a live cell skipped at 34 s when three cells started the local store at once (2026-12-02;
+of 3 as a file at `-n 4`); a live cell skipped at 34 s when three cells started the local store at once (2026-12-02;
 cause not established, not the restart race; the launch's xattr probe race is fixed, row L1).
 
 **Pipeline target (6a row D2):** a target reached only through a spawnable template passes even when caps or the
@@ -1770,8 +1774,12 @@ leak stands as ruled.
   holding it longer (D5); an `envs/` change is not built for its shell (F2); data tests skip in its shell (F13); the
   standalone review hook leaves stray run folders (F11); its review task is minted without paths, ids or times (the
   path rides in the turn's system text), so a parity fixture holds it.
-- Test time: every team unit now starts jailed processes; alone on the machine the quick tier took 3:53 (~2 min
-  budget) and the oracle 4:40 (≤ 3:00), awaiting the user's ruling.
+- Run stop (row TT, `logs/dev/reviews/TT_test_time.md`): a run /stop's child close (`Spawner.close`) does not wait for
+  an accepted `turn_end` as a parent's stop does, so a delivery can be cut; a resume of the stopped run re-issues that
+  child's brief under its key (`Spawner.resume_children`: no `spawn.report` of the key), whose record delivers the
+  report once; Codex has no pre-tool hook, so its own tools in a request read after the stop can run before our
+  interrupt (the `after_accept` class); libyaml's error marks carry no source snippet, so a malformed seat, topology or
+  toolkit YAML is reported with less context (values identical; parse equality pinned for `config/` only).
 
 **Housekeeping after Phase 3** (user, 2026-12-04, parked): working conventions move out of this file and git into a
 local, untracked file beside the memory items (§3's "Coding subagents" and process items, §13 "This machine", their
@@ -2049,3 +2057,10 @@ periods, one clause per ruling; detail in git history.
   submitted tree. Rulings (user): every unit gets a REPL and several toolkits; basic tools the shell can do go; a
   coordinating analyst is a plain analyst (three templates fix the key scope); the reviewer reproduces, the librarian
   checks data against the literature; the co-lead is a regular unit serving as a pipeline member, not a topology node.
+- 2026-12-04 — **Row TT (test time)**: alone at `-n 4`, quick 4:43 → 1:59, oracle 4:40 → 1:48, full 16:27 → 10:22;
+  causes measured (config YAML re-parsed in pure Python per call, every seat's shell started at its first turn, a
+  bytecode seed at wiring, the local PDF parse per test); fixes: `config_paths.load_yaml` (libyaml), the shell at its
+  first use, shared test caches, three merged tests. The run's stop gate: from a /stop's request nothing new starts in
+  any unit (the race it closes predated the row; the lazy shell made it frequent). Rulings (user): consolidate
+  overlapping tests with no assertion lost. Main's: libyaml without fallback, the shell lazy (Q13 covered the REPL
+  only), the gate closed for the rest of the run.
