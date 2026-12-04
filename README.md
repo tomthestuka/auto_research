@@ -42,12 +42,14 @@ research question ─► REVIEWER (the root: scope · plan · brief its children
   topology=reviewer_only())` (`auto_research.schemas.topology`) starts the reviewer alone, which spawns
   the librarians and analysts it needs as it goes.
 - **The reviewer** scopes your question, briefs the librarian and the coordinating analyst (and
-  spawns more agents when the plan needs them), and cross-checks results against the literature.
+  spawns more agents when the plan needs them), and cross-checks results against the literature, re-running a toolkit tool on the stored data when
+  a value is in doubt.
   Its report goes to you; your replies are guidance, never evidence; files you send become receipts.
 - **The librarian** searches (NASA ADS, arXiv, the web) and reads papers and pages in full, then
-  files a literature report.
-- **The analysts.** One analyst definition: a working analyst runs the toolkit's tools in
-  persistent, jailed Python sessions, each call in its package's tested software environment; the
+  files a literature report; it can also run the toolkit's tools to check the stored data against what
+  the papers say.
+- **The analysts.** One analyst definition: an analyst runs its toolkits' tools (a unit may
+  hold several toolkits) in persistent, jailed Python sessions, each call in its package's tested software environment; the
   coordinating analyst cuts its brief into tasks, spawns analysts on them, weighs their reports and
   re-briefs where the evidence is thin (each child takes at most `max_briefs` briefs). A missing
   capability becomes a brief to the coding pipeline (below); a new tool is available to the analysts
@@ -82,7 +84,8 @@ A coding agent (Codex or the Claude Agent SDK) writes the tool in its own git wo
 toolkit. Before anything lands, the toolkit's CI pipeline checks the change's scope, its software
 environments, a no-fabrication scan, the tool's structure and declared return values, the change's
 tests (run twice) and the earlier fast tests, and runs the CI jobs the toolkit declares in its own
-`ci.yaml`. A co-lead from a different model vendor than the coder then reviews it. Only a change
+`ci.yaml`. A co-lead from a different model vendor than the coder then reviews it, with a shell of its own
+over the submitted code (no network, a throwaway test store) to run its tests and try the tool. Only a change
 that passes both is committed, one commit per tool, on the authoring branch. By default the
 coordinating analyst may start coding work; any unit whose grant names a toolkit (`author_tools`) may too. Each run
 has a credit budget per toolkit (`tool_author_cap`), and parallel links land one at a time.
@@ -167,7 +170,7 @@ put extra read-only software folders under `agent_fs_readonly` instead.
 | `config/model_capabilities.yaml` | What each model accepts (images, PDFs), from each vendor's model page. A model without an entry is refused at launch. |
 | `config/orchestration.yaml` | Machine-local (gitignored; template `orchestration.yaml.example`): `runtime_dir`, caps (`max_briefs`, `react_loop_cap`, `max_agents`, `max_depth`, `tool_author_cap`), the toolkit block `toolkits:`, `human_envs`, `env_externals`, `test_data`, `stores:`, `agent_fs_readonly`, compaction and `view_receipt` settings, how long to wait for an agent SDK's own context-size reading (`runtime_context_usage_timeout_s`), `report_formats`, `report_jobs` (each report type's validation steps; keep the template's), the chat channel (`human_channel`, `channel_mirror`, `human_response_timeout_s`), provider retry policy. |
 | `config/topology.yaml` | The default team (template `topology.yaml.example`): the starting seats, the root holding the human edge, each seat's definition, model member and edits, and an optional first brief. A run launched without a topology runs it. |
-| `config/units/<name>.yaml` | One template per role: `reviewer`, `librarian_io`, `analyst` (and the opt-in `overseer`). Each agent of a run runs from its own copy, `<runtime_dir>/runs/<run_id>/seats/<instance>.yaml`, written at launch from its template plus its seat's edits in the run's topology (`run_research(topology=…)`, or `--topology FILE`), or at spawn from the template and its parent's choices, so, for example, one analyst can use another toolkit. |
+| `config/units/<name>.yaml` | One template per role: `reviewer`, `librarian_io`, `analyst` (and the run-only `overseer`, opt-in, and `colead`, one per coding link). Each agent of a run runs from its own copy, `<runtime_dir>/runs/<run_id>/seats/<instance>.yaml`, written at launch from its template plus its seat's edits in the run's topology (`run_research(topology=…)`, or `--topology FILE`), or at spawn from the template and its parent's choices, so, for example, one analyst can use another toolkit. |
 | `config/code_gate.yaml` | The coding pipeline's no-fabrication scan lists. |
 | `prompts/` | The only text a model sees as its instructions: `conventions.md`, then (for an agent on an SDK) `runtime_<package>.md`, then the role's own file. |
 | `AUTO_RESEARCH_CONFIG_DIR` | Optional: use another configuration directory (all the files above and `units/`), for example to try other models in the seats without editing this one. |
@@ -179,8 +182,8 @@ Every key is documented in `config/DOCS.md`.
 ## The data store
 
 Science data lives in a store: S3 objects plus a Postgres catalog. Agents reach it only through
-toolkit tools; each agent gets its own keys for the run (a working analyst may write, the
-coordinating analyst only read),
+toolkit tools; each agent gets its own keys for the run (every analyst may write; the reviewer
+and the librarian only read),
 every read is pinned to a version, and every write is create-once and named by the recipe that made
 it. A run starts the local servers (versitygw and Postgres) before its launch checks, revokes the
 keys of dead runs, reconciles the catalog with the files, and leaves the servers running. The
