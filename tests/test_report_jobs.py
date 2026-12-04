@@ -398,21 +398,15 @@ def test_the_links_a_link_builds_on_are_shown_to_its_coder_and_colead_as_they_st
 
 
 def test_the_colead_reads_the_states_beside_the_brief(tmp_path):
-    from auto_research.agents.roles import AnalystColeadAgent
+    import json
+
     from auto_research.schemas import GateReport
+    from auto_research.units.colead import review_task
     from tests.test_review import _PASSING_JOBS
 
-    seen = {}
-
-    class _Colead(AnalystColeadAgent):
-        async def _file_verdict(self, payload, tools):
-            seen.update(payload)
-            return None
-
-    _run(_Colead(model=object(), prompt="p").review_tool(
-        ToolSpec.model_validate(_link(1)), diff="", tools=None,
-        gate=GateReport(passed=True, reason="", jobs=_PASSING_JOBS),
-        dependencies=["spec1: not committed"]))
+    seen = json.loads(review_task(ToolSpec.model_validate(_link(1)), diff="",
+                                  gate=GateReport(passed=True, reason="", jobs=_PASSING_JOBS),
+                                  dependencies=["spec1: not committed"]))
     assert seen["links_this_builds_on"] == ["spec1: not committed"]
 
 

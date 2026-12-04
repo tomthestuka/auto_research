@@ -31,6 +31,7 @@ from auto_research.provenance.store import ReceiptStore
 from auto_research.sandbox.merge_flow import build_authoring_session
 from auto_research.schemas import AnalysisTask, AnalystReport, ToolReviewVerdict
 from auto_research.schemas.toolspec import AnalystToolRequest
+from tests.seats import give_backend
 from tests.test_lead_forms import GOOD_LINK
 from tests.test_merge_flow import _coder_member, _git, _git_out, _pass_gate, _toolkit_repo
 
@@ -205,16 +206,14 @@ def _wire(tmp_path, monkeypatch, script, verdicts, submit_cap=None, broken_disco
     model.lead = lead
     lead.run_control = run_control
     lead.report_dir = tmp_path / "reports"
-    lead.tools = ReadOnlyToolProvider(roots=[tmp_path])
+    give_backend(lead, tmp_path)  # its execution backend, as `units.wiring.wire_unit` wires every unit
     # The toolkit's credit pool for the run (row K5): three credits.
     from auto_research.units.pipeline import ToolkitQueue
 
     lead.pipeline.queue = ToolkitQueue(toolkit="research_toolkit", cap=3)
-    # As `units.wiring.wire_unit` wires it (`readonly_tools_for`): each commit becomes a
-    # receipt of the lead's, minted under the unit's store (its turn's tools mint there, C2).
-    lead.tools.receipts = store = ReceiptStore(tmp_path / "receipts")
-    lead.tools.receipt_source = "analyst_lead"
-    lead.receipts = store
+    # As `units.wiring.wire_unit` wires it: each commit becomes a receipt of the lead's, minted under
+    # the unit's store (its turn's tools mint there, C2).
+    lead.receipts = store = ReceiptStore(tmp_path / "receipts")
     model.store = store
     if seat:  # the lead as the runtime seats it: its key and the run's store (`units.wiring.wire_unit`)
         lead.agent_key, lead.receipts = "analyst_lead", store

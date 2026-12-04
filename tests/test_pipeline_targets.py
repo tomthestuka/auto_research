@@ -101,15 +101,38 @@ def test_the_ci_pipeline_judges_the_toolkit_it_is_given_and_run_by_hand_asks_for
 class _Colead:
     """The co-lead's model, outside the code under test: approves, keeping the diff it was shown."""
 
-    model = SimpleNamespace(config=SimpleNamespace(provider="openai", model="stand-in"))
+    config = SimpleNamespace(provider="openai", model="stand-in")
 
     def __init__(self) -> None:
         self.diffs: list[str] = []
+        self.verdicts: list[bool] = []
 
-    async def review_tool(self, tool_spec, *, diff, gate, tools, **_kwargs) -> ToolReviewVerdict:
-        self.diffs.append(diff)
-        return ToolReviewVerdict(approved=True, rationale="the test checks the count",
-                                 commit_summary=f"Add {tool_spec.proposed_tool_name}")
+    async def call(self, messages, **_kwargs):
+        """One review: the diff its task shows kept, its verdict written and filed in one batch (row C1:
+        the co-lead is a unit, ``units.colead``; this is its model)."""
+        import json
+
+        from auto_research.models import ModelResponse
+        from auto_research.models.types import ToolCall
+        from tests.invariants.drivers import verdict_document
+
+        task = json.loads(next(m.content for m in messages if m.role == "user"))
+        self.diffs.append(task["diff"])
+        approved = self.verdicts.pop(0) if self.verdicts else True
+        name = task["tool_spec"]["proposed_tool_name"]
+        document = verdict_document(approved, issues=[] if approved else ["the merged manifest needs a look"],
+                                    rationale="the test checks the count",
+                                    commit_summary=f"Add {name}" if approved else "")
+        return ModelResponse(stop="tool_use", tool_calls=[
+            ToolCall(id=f"w{len(self.diffs)}", name="write_report", arguments={"content": document}),
+            ToolCall(id=f"e{len(self.diffs)}", name="turn_end", arguments={"summary": "filed"})])
+
+
+def _colead_unit(model):
+    """The co-lead unit (``units.colead``) on the model ``model``."""
+    from auto_research.units.colead import AnalystColeadAgent
+
+    return AnalystColeadAgent(model=model)
 
 
 class _Coder:
@@ -155,7 +178,7 @@ def test_two_sessions_on_two_toolkits_each_gate_and_commit_into_their_own(kits, 
         session = build_authoring_session(
             _spec(package), target=toolkit_contract.toolkit_named(name), lead=object(),
             toolkit_root=root, worktree_base=tmp_path / "authoring" / name, direct_branch=fixture.BRANCH,
-            coder=_coder_member("stand-in"), colead=coleads[name],
+            coder=_coder_member("stand-in"), colead=_colead_unit(coleads[name]),
             sdk_client_factory=lambda options: coders.setdefault(name, _Coder(options)),
         )
         _author(session.worktree, name, package)  # the coder's edit, in its session's own worktree
@@ -210,7 +233,7 @@ def test_a_leads_link_is_built_on_its_grants_toolkit(kits, tmp_path, monkeypatch
         update={"author_tools": (BETA,)})})
     driver = _ChainDriver(
         lead=lead, provider=None, outcome=TurnChainOutcome(), messages=[], toolkit_root=root,
-        worktree_base=tmp_path / "authoring", direct_branch=fixture.BRANCH, colead=_Colead(),
+        worktree_base=tmp_path / "authoring", direct_branch=fixture.BRANCH, colead=_colead_unit(_Colead()),
         human_handler=None, coder=_coder_member("stand-in"), allow_correlated_review=False,
     )
     session = asyncio.run(driver._build_session(_spec(package)))
@@ -257,7 +280,7 @@ def test_a_submission_checks_the_links_depends_on_tools_against_its_sessions_too
     session = build_authoring_session(
         _spec(package), target=toolkit_contract.toolkit_named(BETA), lead=object(), toolkit_root=root,
         worktree_base=tmp_path / "authoring", direct_branch=fixture.BRANCH, coder=_coder_member("stand-in"),
-        colead=_Colead(), sdk_client_factory=_Coder,
+        colead=_colead_unit(_Colead()), sdk_client_factory=_Coder,
     )
     for tool in ("not_yet_written", "count_words"):
         brief = BriefReport(id="spec1", value=ToolSpec.model_validate(

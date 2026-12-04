@@ -81,14 +81,14 @@ class _ScriptedModel:
 
 
 def _reviewer(tmp_path, script):
-    from auto_research.agents.react import ReadOnlyToolProvider
     from auto_research.provenance import ReceiptStore
+    from tests.seats import give_backend
 
     fake = _ScriptedModel(script)
     agent = ReviewerAgent(model=fake, prompt="reviewer prompt")
     agent.report_dir = tmp_path / "reviewer"
     agent.receipts = ReceiptStore(tmp_path / "receipts")
-    agent.tools = ReadOnlyToolProvider(roots=[tmp_path], include_open_paper=False)
+    give_backend(agent, tmp_path)  # its execution backend, whose toolkit is not under test
     return agent, fake
 
 

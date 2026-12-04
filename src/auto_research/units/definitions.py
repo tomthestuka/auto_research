@@ -28,13 +28,13 @@ from auto_research.agents.react import (
     ANALYST_REPORT_FIELDS,
     ANALYST_STATUS_VALUES,
     AUTHOR_CHAIN_TOOL,
-    CATALOG_QUERY_TOOL,
     LIST_ENV_TOOL,
     OVERSEER_FIELDS,
     READ_FILE_TOOL,
     RESPOND_TO_REVIEW_TOOL,
     SUBMIT_TOOL,
     USE_ENV_TOOL,
+    VERDICT_FIELDS,
     WEB_FETCH_TOOL,
     WEB_SEARCH_TOOL,
 )
@@ -45,7 +45,7 @@ from auto_research.agents.reviewer_tools import (
 )
 from auto_research.config_paths import config_dir, orchestration_yaml
 from auto_research.sandbox.registry import ToolkitRegistry
-from auto_research.schemas import AnalystReport, OverseerVerdict, ReviewerReport
+from auto_research.schemas import AnalystReport, OverseerVerdict, ReviewerReport, ToolReviewVerdict
 from auto_research.schemas.literature import LiteratureReport
 from auto_research.schemas.unit import UnitDefinition
 from auto_research.units.reach import PLACES, reach_problems
@@ -87,20 +87,20 @@ REPORTS: Mapping[str, ReportKind] = {
     "analyst_report": ReportKind(AnalystReport, ANALYST_REPORT_FIELDS, ANALYST_STATUS_VALUES, ("tool_request",)),
     # The overseer's verdict on a hand-out (``units.overseer``): no status, no brief.
     "overseer_verdict": ReportKind(OverseerVerdict, OVERSEER_FIELDS, (), brief_workspace=False),
+    # The co-lead's verdict on a coding link's submission (``units.colead``): no status, no brief.
+    "verdict": ReportKind(ToolReviewVerdict, VERDICT_FIELDS, (), brief_workspace=False),
 }
 
 #: The harness tool sets, by name, each the tool names it declares. A set holds tools of one
 #: implementation, run in-process: the librarian's ``read_paper``, ``web_fetch`` and ``text_search``
-#: are its own provider's, so they form ``literature``, apart from ``papers`` and ``web``; a unit
-#: with an execution backend lists its folders through the backend's ``list_dir`` (below), so
-#: ``read_file`` and ``list_dir`` are separate sets.
+#: are its own provider's, so they form ``literature``, apart from ``papers`` and ``web``. A unit lists
+#: folders in its shell (``ls``) and finds stored data through its toolkit's ``data_catalog`` tool, so
+#: no set lists folders or queries a store's catalog (row D1, user ruling 2026-12-04).
 TOOL_SETS: Mapping[str, tuple[str, ...]] = {
     "read_file": (READ_FILE_TOOL,),
-    "list_dir": ("list_dir",),
     "web": (WEB_SEARCH_TOOL, WEB_FETCH_TOOL),
     "papers": (TEXT_SEARCH_TOOL, READ_PAPER_TOOL),
     "literature": (SEARCH_LITERATURE_TOOL, READ_PAPER_TOOL, WEB_FETCH_TOOL, TEXT_SEARCH_TOOL),
-    "catalog": (CATALOG_QUERY_TOOL,),
 }
 
 #: The tool sets whose tools reach the network from the orchestrator's process, which no jail holds:
@@ -108,11 +108,10 @@ TOOL_SETS: Mapping[str, tuple[str, ...]] = {
 NETWORK_TOOL_SETS: frozenset[str] = frozenset({"web", "literature"})
 
 #: The tools ``execution: true`` brings, by the names the model is offered: the builtin shell
-#: server's ``bash_exec`` and ``list_dir`` (served jailed, as ``mcp.builtin.<tool>``), and the
-#: environment tools of the unit's REPL.
+#: server's ``bash_exec`` (served jailed, as ``mcp.builtin.bash_exec``), and the environment tools of
+#: the unit's REPL.
 EXECUTION_TOOLS: tuple[str, ...] = (
     ToolkitRegistry._function_name("mcp.builtin.bash_exec"),
-    ToolkitRegistry._function_name("mcp.builtin.list_dir"),
     LIST_ENV_TOOL,
     USE_ENV_TOOL,
 )
@@ -141,9 +140,9 @@ CAP_KEYS: Mapping[str, Callable[[], int]] = {
     "librarian_react_loop_cap": _cap_reader("_librarian_react_loop_cap"),
 }
 
-#: The definitions only the launch starts, one seat per run and never a child (the overseer, opt-in
-#: per run, ``units.overseer``): no grant may name one.
-RUN_ONLY_DEFINITIONS: frozenset[str] = frozenset({"overseer"})
+#: The definitions the runtime alone starts, never a child: the overseer (opt-in, one seat per run,
+#: ``units.overseer``) and the co-lead (one per coding link, ``units.colead``); no grant may name one.
+RUN_ONLY_DEFINITIONS: frozenset[str] = frozenset({"overseer", "colead"})
 
 #: A unit prompt file, by name, to its prompt role (``agents.prompts``).
 UNIT_PROMPTS: Mapping[str, str] = {PROMPT_FILENAMES[role]: role for role in sorted(UNIT_PROMPT_ROLES)}
@@ -227,6 +226,11 @@ def resolve_problems(definition: UnitDefinition, toolkit_names: Callable[[], fro
     for name in definition.tool_sets:
         if name not in TOOL_SETS:
             unknown("tool_sets", name, TOOL_SETS)
+    if not definition.execution and definition.name not in RUN_ONLY_DEFINITIONS:
+        # Every team unit runs its toolkit's tools in its own REPL and shell (user ruling 2026-12-04 1).
+        problems.append("execution: false, and every unit of the team executes; set execution: true and "
+                        "name its toolkit in toolkits (only the run's own units, "
+                        f"{', '.join(sorted(RUN_ONLY_DEFINITIONS))}, run no process)")
     if definition.caps.react_loop not in CAP_KEYS:
         unknown("caps.react_loop", definition.caps.react_loop, CAP_KEYS)
     if definition.toolkits:
@@ -251,12 +255,6 @@ def resolve_problems(definition: UnitDefinition, toolkit_names: Callable[[], fro
         for name, _role in definition.reach.stores:
             if declared_stores is not None and name not in declared_stores:
                 unknown("reach.stores", name, declared_stores)
-        # A store's keys reach only what uses them: the unit's REPLs (execution) and the lead's catalog
-        # query (units.wiring.issue_unit_keys feeds those two); a store named for anything else would
-        # be issued to nothing, so it is refused rather than ignored.
-        if not definition.execution and "catalog" not in definition.tool_sets:
-            problems.append("reach.stores: a store's keys are used only by an execution backend "
-                            "(execution: true) or the catalog tool set; this definition has neither")
     if not definition.reach.network:
         # The jail holds the REPL and shell; the network a tool set or a store reaches stays outside it.
         fetching = sorted(set(definition.tool_sets) & NETWORK_TOOL_SETS)
@@ -291,36 +289,61 @@ def pipeline_grant_problem(definition: UnitDefinition) -> str | None:
             "tool briefs are briefs of its holder's turn; grant it to a unit whose report files briefs")
 
 
+def toolkits_reached(definition: UnitDefinition, *, children: Any = (),
+                     templates: Mapping[str, UnitDefinition] | None = None) -> dict[str, tuple[str, ...]]:
+    """The toolkits a unit of ``definition`` reaches, each valued by who runs it (main's ruling on row E1's
+    F4, 2026-12-04): first those the unit runs itself (``toolkits``, in order, valued ``()``), then those
+    a child of it runs (``children``: its children's definitions as their seats hold them, edits
+    included, each named by its ``name``; or a mapping of instance name to definition, each named by
+    its instance) and those a definition its grant may spawn runs (that definition's template,
+    ``templates``, default :func:`load_definitions`: a spawn instantiates the template, changing only its
+    grant and model, so a child's toolkits are its template's), each valued by the names of the
+    children and definitions that run it, in that order. A declared toolkit no reachable unit runs is
+    left out: no unit the holder reaches could call its tools. What :func:`pipeline_target_problem`
+    reads, and the toolkits whose tools an analyst's turn lists (``AnalystAgent._catalogue``)."""
+    reached: dict[str, list[str]] = {name: [] for name in definition.toolkits}
+    own = set(reached)
+    pairs = (list(children.items()) if isinstance(children, Mapping)
+             else [(child.name, child) for child in children])
+    spawnable = list(definition.grant.spawn) if definition.grant is not None else []
+    if spawnable:
+        if templates is None:
+            templates = load_definitions()
+        pairs += [(name, templates[name]) for name in spawnable if name in templates]
+    for runner, held in pairs:
+        for toolkit in held.toolkits:
+            if toolkit not in own and runner not in reached.setdefault(toolkit, []):
+                reached[toolkit].append(runner)
+    return {toolkit: tuple(runners) for toolkit, runners in reached.items()}
+
+
 def pipeline_target_problem(definition: UnitDefinition, *, children: Any = (),
                             templates: Mapping[str, UnitDefinition] | None = None) -> str | None:
     """Why ``definition``'s coding pipeline target serves no unit, or ``None`` (CLAUDE.md §9.5, restored at
     step 6a row D2): a tool it commits is called only by units running its toolkit, so the target is a
-    toolkit the holder runs itself, one a definition its grant may spawn names in its ``toolkits`` (that
-    definition's template, ``templates``, default :func:`load_definitions`: a spawn instantiates the
-    template, changing only its grant and model), or one a child of the holder runs (``children``: those
-    units' definitions as their seats hold them, edits included: its starting children at launch, its
-    live children at a regrant). The refusal says what each of them runs and which definitions run the
-    target, so the unit setting the grant can choose."""
+    toolkit the holder reaches (:func:`toolkits_reached`: one it runs itself, one a child of it runs, or
+    one a definition its grant may spawn runs; ``children`` and ``templates`` as there). The refusal says
+    what the holder, the definitions its grant may spawn and its children run, and which definitions run
+    the target, so the unit setting the grant can choose."""
     target = definition.author_toolkit
     if target is None:
         return None
-    children = list(children)
-    reached = set(definition.toolkits)
-    reached.update(toolkit for child in children for toolkit in child.toolkits)
-    if target in reached:
+    children = list(children.values()) if isinstance(children, Mapping) else list(children)
+    # The holder and its children first, so the templates are read only when they leave the target out.
+    if target in toolkits_reached(definition, children=children, templates=templates or {}):
         return None
     if templates is None:
         templates = load_definitions()
-    spawned = [name for name in (definition.grant.spawn if definition.grant is not None else ()) if name in templates]
-    by_spawn = {toolkit for name in spawned for toolkit in templates[name].toolkits}
-    if target in by_spawn:
+    if target in toolkits_reached(definition, children=children, templates=templates):
         return None
 
     def runs(toolkits: Any) -> str:
         return ", ".join(sorted(set(toolkits))) or "no toolkit"
 
+    spawned = [name for name in (definition.grant.spawn if definition.grant is not None else ()) if name in templates]
     seen = [f"the unit holding the grant runs {runs(definition.toolkits)}",
-            f"the definitions its grant may spawn ({', '.join(spawned) or 'none'}) run {runs(by_spawn)}"]
+            f"the definitions its grant may spawn ({', '.join(spawned) or 'none'}) run "
+            f"{runs(t for name in spawned for t in templates[name].toolkits)}"]
     if children:
         seen.append(f"its children run {runs(t for child in children for t in child.toolkits)}")
     runners = sorted(name for name, d in templates.items() if target in d.toolkits and name not in RUN_ONLY_DEFINITIONS)

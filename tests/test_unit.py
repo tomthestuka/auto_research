@@ -27,7 +27,6 @@ import pytest
 
 from auto_research.agents.roles import (
     AgentRole,
-    AnalystColeadAgent,
     AnalystAgent,
     AnalystAgent,
     LibrarianIOAgent,
@@ -35,6 +34,7 @@ from auto_research.agents.roles import (
     StatusMonitorAgent,
 )
 from auto_research.units import Unit
+from auto_research.units.colead import AnalystColeadAgent
 from auto_research.units.seats import seed
 from tests.invariants.drivers import open_run
 
@@ -72,13 +72,13 @@ def test_a_unit_whose_store_the_run_binds_is_refused_at_wiring_without_its_keys(
 
     monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
     lead = no_call_lead()
-    assert dict(lead.definition.reach.stores) == {"db": "reader"}
+    assert dict(lead.definition.reach.stores) == {"db": "producer"}  # a plain analyst's (user ruling Q6)
     run = RunContext(run_id="w1-keys", keys=keys, stores=(SimpleNamespace(name="db"),))
     with pytest.raises(RuntimeError, match=r"analyst_lead: .*names store db in reach\.stores, which the run binds"):
         asyncio.run(wire_unit(lead, "analyst_lead", run))
     unbound = no_call_lead()
     asyncio.run(wire_unit(unbound, "analyst_lead", RunContext(run_id="w1-keys", keys=keys)))
-    assert unbound.tools.catalog == {}
+    assert unbound.store_records is None  # no store bound, no keys, no view of its records
 
 
 # ── import boundary: the unit is usable under any orchestrator (W1) ─────────────────────────
@@ -154,7 +154,7 @@ def test_a_unit_wired_and_its_packages_imported_load_no_pipeline(tmp_path):
         "reviewer = ReviewerAgent(model=NoCallModel())\n"
         "run = RunContext(run_id='w1-boundary')\n"
         "asyncio.run(wire_unit(reviewer, 'reviewer', run))\n"
-        "assert reviewer.tools is not None and reviewer.opener is not None\n"
+        "assert reviewer.sandbox is not None and reviewer.opener is not None\n"
         "reviewer.opener.close()\n"
         "from auto_research.agents.roles import AnalystAgent\n"
         "from tests.seats import coordinator_definition\n"
@@ -194,13 +194,14 @@ def test_the_pipeline_boundary_check_sees_every_way_in(tmp_path):
 def test_the_graph_roles_are_units_and_the_bare_actors_are_not():
     for role in (ReviewerAgent, LibrarianIOAgent, AnalystAgent):
         assert issubclass(role, Unit) and role.definition_name == role.role
-    for actor in (AnalystColeadAgent, StatusMonitorAgent):
-        assert issubclass(actor, AgentRole) and not issubclass(actor, Unit)
+    # The co-lead is a unit since row C1 (a pipeline's member); the status monitor stays a bare actor.
+    assert issubclass(AnalystColeadAgent, Unit) and AnalystColeadAgent.definition_name == "colead"
+    assert issubclass(StatusMonitorAgent, AgentRole) and not issubclass(StatusMonitorAgent, Unit)
 
 
 #: Per seat, a tool set its source always declares, and a tool of that set.
 _WITHHELD = {"reviewer": ("papers", "read_paper"), "librarian": ("literature", "search_literature"),
-             "worker": ("read_file", "read_file"), "lead": ("list_dir", "list_dir")}
+             "worker": ("read_file", "read_file"), "lead": ("read_file", "read_file")}
 
 
 @pytest.mark.parametrize("role", sorted(_WITHHELD))
@@ -281,3 +282,19 @@ def test_a_seat_whose_definition_does_not_load_fails_as_it_is_wired(tmp_path, mo
     with pytest.raises(DefinitionError, match=f"{cls.definition_name}.yaml"):
         _wire(role, seat, tmp_path)
     assert "_definition" not in seat.__dict__
+
+
+def test_every_team_units_turn_source_holds_its_store_role():
+    """Row E1 review F5: each team unit's turn source is built with the store role its definition's
+    ``reach.stores`` names (``Unit.execution_source``), so a reader's call of a store-writing tool is
+    refused before it runs: the reviewer and the librarian read, every analyst (the coordinator
+    included, user ruling Q6) produces."""
+    from auto_research.agents.roles import LibrarianIOAgent, ReviewerAgent
+    from tests.doubles import FakeStorage, NoCallModel
+    from tests.seats import give_backend, no_call_lead
+
+    reviewer = give_backend(ReviewerAgent(model=NoCallModel(), prompt="p"))
+    librarian = give_backend(LibrarianIOAgent(sources={}, storage=FakeStorage(), model=NoCallModel()))
+    assert reviewer._review_source(None, None).store_roles == {"db": "reader"}
+    assert librarian.execution_source().store_roles == {"db": "reader"}
+    assert give_backend(no_call_lead()).execution_source().store_roles == {"db": "producer"}

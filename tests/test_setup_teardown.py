@@ -135,7 +135,7 @@ def test_a_failed_graph_build_closes_every_resource_leaf_to_root(tmp_path, monke
     monkeypatch.setattr("auto_research.graph.runtime.Router", broken_build)
     with pytest.raises(RuntimeError, match="did not build"):
         _run(tmp_path, order)
-    assert order == ["mcp", "signals", "sandbox", "connector"]
+    assert order == ["mcp", "signals", "sandbox", "sandbox", "connector"]  # the coordinator's REPL and the worker's
     names = [e["event"] for e in _ledger(tmp_path)]
     # After `run.start`, the setup's failure is the run's (D1e), recorded before the closes.
     assert "run.start" in names and names[-3:] == ["run.error", "run.summary", "run.metrics"]
@@ -161,7 +161,7 @@ def test_the_setup_starts_no_repl_so_one_that_cannot_start_fails_nothing_at_the_
     monkeypatch.setattr(PersistentSandbox, "start", refused)
     with pytest.raises(RuntimeError, match="the reviewer was reached"):
         _run(tmp_path, order)
-    assert order == ["mcp", "signals", "sandbox", "connector"]
+    assert order == ["mcp", "signals", "sandbox", "sandbox", "connector"]  # the coordinator's REPL and the worker's
 
 
 def test_a_tools_server_that_fails_to_start_is_closed(tmp_path, monkeypatch):
@@ -199,7 +199,7 @@ def test_a_finished_setup_hands_its_resources_to_the_runs_own_teardown(tmp_path,
     monkeypatch.setattr(PersistentSandbox, "start", started)
     with pytest.raises(RuntimeError, match="the reviewer was reached"):
         _run(tmp_path, order)
-    assert order == ["mcp", "signals", "sandbox", "connector"]
+    assert order == ["mcp", "signals", "sandbox", "sandbox", "connector"]  # the coordinator's REPL and the worker's
     # The run's error path: the unit ends once, before the run's closing record.
     events = _ledger(tmp_path)
     _assert_each_unit_ends_last(events, {"analyst_worker_0", "analyst_lead"})
@@ -235,7 +235,8 @@ def test_a_stop_during_the_setups_closes_keeps_the_setups_error(tmp_path, monkey
     monkeypatch.setattr("auto_research.graph.runtime.Router", broken_build)
     with pytest.raises(RuntimeError, match="did not build"):
         _run(tmp_path, order, worker)
-    assert order == ["mcp", "signals", "sandbox.closed", "sandbox", "connector"]
+    # The coordinator's REPL and the worker's, each closed whole.
+    assert order == ["mcp", "signals", "sandbox.closed", "sandbox", "sandbox.closed", "sandbox", "connector"]
 
 
 def test_a_stop_mid_setup_takes_a_stops_path(tmp_path, monkeypatch):
@@ -272,7 +273,7 @@ def test_a_stop_mid_setup_takes_a_stops_path(tmp_path, monkeypatch):
         _run(tmp_path, order, worker)
     assert caught.value.by == "human" and caught.value.artifacts["run_dir"]
     # The signal handlers last, as for a stop during the graph: a second signal is a no-op.
-    assert order == ["mcp", "sandbox.kill", "checklist", "connector", "signals"]
+    assert order == ["mcp", "sandbox.kill", "sandbox.kill", "checklist", "connector", "signals"]  # two REPLs
     names = [e["event"] for e in _ledger(tmp_path)]
     assert "run.interrupted" in names and "run.summary" in names and "run.error" not in names
     # The stop's cleanup ends the unit after its seats are interrupted, before the run's record.
@@ -302,9 +303,9 @@ def test_a_close_that_raises_is_recorded_and_the_setups_error_stands(tmp_path, m
     monkeypatch.setattr("auto_research.graph.runtime.Router", broken_build)
     with pytest.raises(RuntimeError, match="did not build"):
         _run(tmp_path, order)
-    assert order == ["mcp", "signals", "sandbox", "connector"]
-    (teardown,) = [e for e in _ledger(tmp_path) if e["event"] == "run.teardown.sandbox_error"]
-    assert "close broke" in teardown["data"]["error"]
+    assert order == ["mcp", "signals", "sandbox", "sandbox", "connector"]  # the coordinator's REPL and the worker's
+    teardowns = [e for e in _ledger(tmp_path) if e["event"] == "run.teardown.sandbox_error"]
+    assert len(teardowns) == 2 and all("close broke" in e["data"]["error"] for e in teardowns)
 
 
 def test_a_close_that_raises_at_the_runs_end_leaves_its_error_standing(tmp_path, monkeypatch):
@@ -327,7 +328,7 @@ def test_a_close_that_raises_at_the_runs_end_leaves_its_error_standing(tmp_path,
     monkeypatch.setattr(PersistentSandbox, "shutdown", sandbox_raises)
     with pytest.raises(RuntimeError, match="the reviewer was reached"):
         _run(tmp_path, order)
-    assert order == ["mcp", "signals", "sandbox", "connector"]
+    assert order == ["mcp", "signals", "sandbox", "sandbox", "connector"]  # the coordinator's REPL and the worker's
     names = [e["event"] for e in _ledger(tmp_path)]
     assert "run.teardown.sandbox_error" in names
 
@@ -358,4 +359,4 @@ def test_a_ledger_that_cannot_record_the_setups_error_still_closes_everything(tm
     monkeypatch.setattr("auto_research.graph.runtime.Router", broken_build)
     with pytest.raises(RuntimeError, match="did not build"):
         _run(tmp_path, order)
-    assert order == ["mcp", "signals", "sandbox", "connector"]
+    assert order == ["mcp", "signals", "sandbox", "sandbox", "connector"]  # the coordinator's REPL and the worker's

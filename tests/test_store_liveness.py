@@ -3,7 +3,7 @@ server is its network only: a stub HTTP endpoint on 127.0.0.1 (answering a fixed
 requests), a socket that listens and never answers, or a port nothing listens on. One test per kept
 behaviour and per wheel signal, each through a production entry point: ``store.launch.serving``,
 ``down`` and ``holders``, the store's S3 clients and ``records.unanswered``, the CI store's call socket,
-``store.catalog.connect``/``aconnect``, ``catalog_query``, ``store.keys.Credentials.env``. Quick tier,
+``store.catalog.connect``/``aconnect``, ``store.keys.Credentials.env``. Quick tier,
 but for the two catalog tests that wait a budget or psycopg's connect (``SLOW_TESTS``). The real
 servers' tests are in ``test_store_servers.py``."""
 
@@ -424,23 +424,6 @@ def test_a_catalog_connection_that_times_out_is_no_answer_without_a_ping_within_
         took = time.monotonic() - started
     assert asked == [], "a ping followed a timed-out connection"
     assert took < 2 + 1.5, f"one connection waited {took:.2f} s, its connect timeout is 2 s"
-
-
-def test_a_catalog_query_its_catalog_does_not_answer_is_a_run_incident(settings):
-    """``catalog_query`` (``agents.react.execute_catalog_query``) on a catalog that does not answer within
-    ``store_catalog_retry_s``: the store's outage, raised as ``StoreUnreachable`` (a run incident), never an
-    error result telling the model to call again (main's ruling 2026-12-03); its words hold no password."""
-    from auto_research.agents.react import execute_catalog_query
-    from auto_research.store.keys import Credentials
-    from auto_research.store.records import StoreUnreachable
-
-    settings(store_catalog_retry_s=NO_RETRY_S, store_connect_timeout_s=0.5)
-    login = Credentials(store="db", unit="analyst_worker_0", run="run-1", role_class="reader",
-                        principal="ar_reader", access_key_id="k", secret_access_key="s",
-                        pg_password="a-catalog-password", pg_port=free_ports(1)[0], pg_database="db")
-    with pytest.raises(StoreUnreachable, match="did not answer") as raised:
-        asyncio.run(execute_catalog_query({"db": login}, {"view": "products"}))
-    assert login.pg_password not in str(raised.value)
 
 
 _RAW_CONNECTS = {("psycopg", "connect"), ("AsyncConnection", "connect"), ("Connection", "connect")}

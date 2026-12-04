@@ -791,7 +791,7 @@ class HarnessCall:
     """One harness tool of a role whose return the runtime mints as a navigation receipt."""
 
     kind: str
-    """What it does, the same for every role: ``read_file``, ``list_dir``, ``web_fetch``,
+    """What it does, the same for every role: ``read_file``, ``web_fetch``,
     ``web_search``, ``text_search`` (the knowledge base), ``shell``, ``list_env`` or ``use_env``."""
     tool: str
     """The tool's declared name for this role."""
@@ -814,19 +814,21 @@ class HarnessCall:
         return self.tool, {**self.arguments, **arguments}
 
 
+#: Every team unit's execution backend (row E1, user ruling 2026-12-04 1): its shell and environment tools.
+_BACKEND = [("shell", "mcp_builtin_bash_exec", "r", "mcp.builtin.bash_exec"),
+            ("list_env", "list_env", "r", "list_env"), ("use_env", "use_env", "r", "use_env")]
 #: Per role, the harness tools that mint a navigation receipt: (kind, tool, letter, producer).
 _HARNESS = {
-    "reviewer": [("read_file", "read_file", "r", "read_file"), ("list_dir", "list_dir", "r", "list_dir"),
+    "reviewer": [("read_file", "read_file", "r", "read_file"),
                  ("web_fetch", "web_fetch", "w", "web_fetch"), ("web_search", "web_search", "r", "web_search"),
-                 ("text_search", "text_search", "r", "text_search")],
-    "librarian": [("web_fetch", "web_fetch", "w", "web_fetch")],
+                 ("text_search", "text_search", "r", "text_search"), *_BACKEND],
+    "librarian": [("web_fetch", "web_fetch", "w", "web_fetch"), *_BACKEND],
     "worker": [("read_file", "read_file", "r", "read_file"),
-               ("list_dir", "mcp_builtin_list_dir", "r", "mcp.builtin.list_dir"),
                ("web_fetch", "web_fetch", "w", "web_fetch"), ("web_search", "web_search", "r", "web_search"),
-               ("shell", "mcp_builtin_bash_exec", "r", "mcp.builtin.bash_exec"),
-               ("list_env", "list_env", "r", "list_env"), ("use_env", "use_env", "r", "use_env")],
-    "lead": [("read_file", "read_file", "r", "read_file"), ("list_dir", "list_dir", "r", "list_dir"),
-             ("web_fetch", "web_fetch", "w", "web_fetch"), ("web_search", "web_search", "r", "web_search")],
+               *_BACKEND],
+    "lead": [("read_file", "read_file", "r", "read_file"),
+             ("web_fetch", "web_fetch", "w", "web_fetch"), ("web_search", "web_search", "r", "web_search"),
+             *_BACKEND],
 }
 
 
@@ -1757,7 +1759,7 @@ class Run:
         minimal valid arguments in this run (the product, its folder, a web address, a query, a
         shell command)."""
         arguments = {
-            "read_file": {"path": str(self.product)}, "list_dir": {"path": str(self.product.parent)},
+            "read_file": {"path": str(self.product)},
             "web_fetch": {"url": "https://example.org/a"}, "web_search": {"query": "band ratios"},
             "text_search": {"query": "band ratios"}, "shell": {"command": "ls"}, "list_env": {}, "use_env": {},
         }
@@ -1853,7 +1855,9 @@ class Run:
         (``PersistentSandbox.call_tool``) with a standard-library function, so nothing is written.
         Like any call it takes the REPL's pending environment notice; probe before a turn, not
         between a turn's calls."""
-        out = await self.sandboxes[seat].call_tool("os", "access", {"path": str(path), "mode": os.W_OK})
+        # The worker seat's own REPL (every team unit holds one since row E1, so the run's list of REPLs
+        # is not the workers' alone).
+        out = await self.workers[seat].sandbox.call_tool("os", "access", {"path": str(path), "mode": os.W_OK})
         if out.get("exit_code") != 0 or out.get("stdout") not in ("True", "False"):
             raise ScriptError(f"the REPL's write probe of {path} did not answer: {out!r}")
         return out["stdout"] == "True"

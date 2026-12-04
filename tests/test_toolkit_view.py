@@ -97,7 +97,7 @@ def test_a_pinned_registry_reads_its_commit_and_an_unpinned_one_follows_the_chec
     contract = toolkit_contract.toolkit_named(BETA)
     first = fixture.git(root, "rev-parse", "HEAD").strip()
     pinned, follows = ToolkitRegistry(contract), ToolkitRegistry(contract)
-    assert pinned.pin(first) and not pinned.pin(first)
+    assert pinned.pin({BETA: first}) == [BETA] and pinned.pin({BETA: first}) == []
     follows.load()
     manifest = root / BETA_PKG / "skills" / "__init__.py"
     manifest.write_text("TOOL_MANIFEST: dict = {\n" + _entry(BETA, BETA_PKG, "count_words")
@@ -106,11 +106,13 @@ def test_a_pinned_registry_reads_its_commit_and_an_unpinned_one_follows_the_chec
     second = fixture.git(root, "rev-parse", "HEAD").strip()
     added = f"{BETA}.{BETA_PKG}.count_lines"
     pinned.reload()
-    assert added not in pinned.list_tools() and pinned.pinned == first  # it reads its commit, not the checkout
+    assert added not in pinned.list_tools() and pinned.pinned == {BETA: first}  # its commit, not the checkout
     assert not pinned.refresh()  # a pinned registry moves only by pin
     assert added not in follows.list_tools() and follows.refresh() and added in follows.list_tools()
     assert not follows.refresh()  # nothing moved since
-    assert pinned.pin(second) and added in pinned.list_tools()
+    assert pinned.pin({BETA: second}) == [BETA] and added in pinned.list_tools()
+    with pytest.raises(ValueError, match="serves beta_toolkit, not gamma"):
+        pinned.pin({"gamma": second})
 
 
 def test_the_jail_binds_a_view_at_its_checkouts_own_path(tmp_path, runtime):
@@ -138,42 +140,268 @@ def test_the_jail_binds_a_view_at_its_checkouts_own_path(tmp_path, runtime):
     assert plain_argv[j - 1:j + 2] == ["--ro-bind", root, root]
 
 
-def test_a_resumed_unit_reads_its_toolkit_at_the_commit_its_last_turn_read(tmp_path, runtime, configure):
-    """``Unit.restore``: the latest of its turn starts' ``toolkit`` and its ``unit.toolkit.view`` lines."""
+def test_a_resumed_unit_reads_each_toolkit_at_the_commit_its_last_turn_read(tmp_path, runtime, configure):
+    """``Unit.restore`` (rows K7, T1): per toolkit the unit runs, the latest of its turn starts'
+    ``toolkits`` entry and its ``unit.toolkit.view`` line for that toolkit; both views restored, each
+    REPL and the registry pinned at its own commit."""
     from auto_research.agents.roles import AnalystAgent
     from auto_research.sandbox.registry import ToolkitRegistry
 
-    root = build_mini(tmp_path / "beta")
-    configure(_contract(BETA, root, BETA_PKG, "beta"))
-    contract = toolkit_contract.toolkit_named(BETA)
+    gamma = "gamma_toolkit"
+    beta_root = build_mini(tmp_path / "beta")
+    gamma_root = build_mini(tmp_path / "gamma", toolkit=gamma, package="gamma_utils", env="gamma")
+    configure(_contract(BETA, beta_root, BETA_PKG, "beta"), _contract(gamma, gamma_root, "gamma_utils", "gamma"))
 
     from auto_research.sandbox.envs import Environment
     from auto_research.sandbox.persistent import PersistentSandbox
     from tests.fixtures.reach import own_folder
 
-    sandbox = PersistentSandbox(  # never started: a restore pins, and the REPL starts at the turn
-        root, tmp_path / "wd", environment=Environment(name="host", prefix=Path(sys.prefix)),
-        reach=own_folder(tmp_path / "wd"), view_owner="r1")
+    def repl(root, name, **others):  # never started: a restore pins, and each REPL starts at its call
+        return PersistentSandbox(root, tmp_path / "wd", environment=Environment(name="host", prefix=Path(sys.prefix)),
+                                 reach=own_folder(tmp_path / "wd"), view_owner="r1", toolkit=name, **others)
+
+    sandbox = repl(beta_root, BETA, other_toolkits={gamma: repl(gamma_root, gamma)})
     worker = AnalystAgent.__new__(AnalystAgent)
     worker.__dict__.update(agent_key="analyst_worker_0", role="analyst_worker", sandbox=sandbox,
-                           registry=ToolkitRegistry(contract))
-    first = fixture.git(root, "rev-parse", "HEAD").strip()
-    (root / "NOTES.md").write_text("a later commit\n", encoding="utf-8")
+                           registry=ToolkitRegistry(toolkit_contract.toolkits()))
+
+    def later(root):
+        first = fixture.git(root, "rev-parse", "HEAD").strip()
+        (root / "NOTES.md").write_text("a later commit\n", encoding="utf-8")
+        fixture.git(root, "add", "-A")
+        fixture.git(root, "commit", "-qm", "later")
+        return first, fixture.git(root, "rev-parse", "HEAD").strip()
+
+    (b1, b2), (g1, g2) = later(beta_root), later(gamma_root)
+    rows = [{"actor": "analyst_worker_0", "event": "unit.turn.start", "data": {"toolkits": {BETA: b1, gamma: g1}}},
+            {"actor": "analyst_worker_1", "event": "unit.toolkit.view", "data": {"toolkit": BETA, "commit": b2}},
+            {"actor": "analyst_worker_0", "event": "unit.toolkit.view", "data": {"toolkit": gamma, "commit": g2}}]
+    worker._restore_toolkit_view(rows)
+    assert worker.sandbox.pinned_commits == {BETA: b1, gamma: g2} == worker.registry.pinned
+    worker._restore_toolkit_view(rows[:2])  # another unit's line is not its own
+    assert worker.sandbox.pinned_commits == {BETA: b1, gamma: g1} == worker.registry.pinned
+    # A recorded commit the checkout no longer holds: the resume goes on, that toolkit's pin left as it
+    # was (none for a resumed process: its view follows the head at its start), the other restored.
+    worker._restore_toolkit_view([{"actor": "analyst_worker_0", "event": "unit.turn.start",
+                                   "data": {"toolkits": {BETA: "a" * 40, gamma: g2}}}])
+    assert worker.sandbox.pinned_commits == {BETA: b1, gamma: g2} == worker.registry.pinned
+
+
+GAMMA = "gamma_toolkit"
+
+
+def _two_toolkit_unit(tmp_path, configure, *, first: str = BETA, stamp: bool = False):
+    """``(worker, roots)``: a bare analyst running beta_toolkit and gamma_toolkit (``first`` its default),
+    each with its REPL (never started; the default's holding the other's), one registry over both, a
+    ledger of its own; ``roots`` by toolkit name. ``stamp``: beta also holds a package naming no
+    environment (``tests.test_unit_toolkits.add_stamp_package``)."""
+    from auto_research.agents.roles import AnalystAgent
+    from auto_research.monitor import RunMonitor
+    from auto_research.sandbox.envs import Environment
+    from auto_research.sandbox.persistent import PersistentSandbox
+    from auto_research.sandbox.registry import ToolkitRegistry
+    from auto_research.units.definitions import definition_of
+    from tests.fixtures.reach import own_folder
+    from tests.test_toolkits_per_unit import WORKER_B
+
+    roots = {BETA: build_mini(tmp_path / "beta"),
+             GAMMA: build_mini(tmp_path / "gamma", toolkit=GAMMA, package="gamma_utils", env="gamma")}
+    if stamp:
+        from tests.test_unit_toolkits import add_stamp_package
+
+        add_stamp_package(roots[BETA])
+    second = GAMMA if first == BETA else BETA
+    configure(_contract(BETA, roots[BETA], BETA_PKG, "beta"), _contract(GAMMA, roots[GAMMA], "gamma_utils", "gamma"),
+              worker_b=[first, second])
+    envs = {BETA: Environment(name="ar-beta", prefix=Path(sys.prefix)),
+            GAMMA: Environment(name="ar-gamma", prefix=Path(sys.prefix))}
+
+    def repl(name, **others):
+        return PersistentSandbox(roots[name], tmp_path / "wd", environment=envs[name], reach=own_folder(tmp_path / "wd"),
+                                 view_owner="r1", toolkit=name, environments=lambda: list(envs.values()), **others)
+
+    worker = AnalystAgent.__new__(AnalystAgent)
+    worker.__dict__.update(agent_key="analyst_worker_0", role="analyst_worker", model=None,
+                           sandbox=repl(first, other_toolkits={second: repl(second)}),
+                           registry=ToolkitRegistry(toolkit_contract.toolkits()), _definition=definition_of(WORKER_B),
+                           monitor=RunMonitor(chatter=10, jsonl_path=tmp_path / "m.jsonl", run_id="r1"))
+    return worker, roots
+
+
+def test_a_holders_commit_moves_its_targets_view_alone_and_a_fresh_turn_every_toolkit_that_moved(
+        tmp_path, runtime, configure):
+    """``Unit.move_toolkit`` (rows K7, T1): a holder's commit (``toolkit=`` its target) moves that
+    toolkit's REPL and registry view alone and returns its new commit; a fresh turn moves each toolkit
+    whose checkout moved, one ``unit.toolkit.view`` line per toolkit."""
+    import json
+
+    worker, roots = _two_toolkit_unit(tmp_path, configure)
+    assert asyncio.run(worker.move_toolkit(why="fresh_turn")) is None  # a first pin: nothing moved
+    b1, g1 = (fixture.git(roots[name], "rev-parse", "HEAD").strip() for name in (BETA, GAMMA))
+    assert worker.sandbox.pinned_commits == {BETA: b1, GAMMA: g1} == worker.registry.pinned
+    for root in roots.values():
+        (root / "NOTES.md").write_text("a later commit\n", encoding="utf-8")
+        fixture.git(root, "add", "-A")
+        fixture.git(root, "commit", "-qm", "later")
+    b2, g2 = (fixture.git(roots[name], "rev-parse", "HEAD").strip() for name in (BETA, GAMMA))
+    assert asyncio.run(worker.move_toolkit(why="commit", toolkit=GAMMA)) == g2
+    assert worker.sandbox.pinned_commits == {BETA: b1, GAMMA: g2} == worker.registry.pinned
+    assert asyncio.run(worker.move_toolkit(why="fresh_turn")) == b2  # the default's new commit
+    assert worker.sandbox.pinned_commits == {BETA: b2, GAMMA: g2} == worker.registry.pinned
+    lines = [json.loads(line)["data"] for line in (tmp_path / "m.jsonl").read_text().splitlines()
+             if json.loads(line)["event"] == "unit.toolkit.view"]
+    assert [(d["toolkit"], d["from"], d["commit"], d["why"]) for d in lines] == [
+        (GAMMA, g1, g2, "commit"), (BETA, b1, b2, "fresh_turn")]
+
+
+def test_a_package_naming_no_environment_is_tested_in_its_own_toolkits_default(tmp_path, runtime, configure):
+    """``SandboxToolProvider`` (row T1, ruling D4): a tool of the unit's second toolkit runs in that
+    toolkit's REPL; one whose package names no environment is tested in that toolkit's default
+    environment, so naming it is no untested choice and naming the unit's default one is."""
+    from auto_research.agents.react import SandboxToolProvider
+    from auto_research.guard.receipts import Call, ToolEntry
+
+    worker, _roots = _two_toolkit_unit(tmp_path, configure, first=GAMMA, stamp=True)
+    provider = SandboxToolProvider(worker.registry, worker.sandbox)
+    stamp, own = f"{BETA}.stamp_utils.stamp", f"{GAMMA}.gamma_utils.count_words"
+    beta_repl = worker.sandbox.other_toolkits[BETA]
+    assert provider._toolkit_repl(stamp) == (BETA, beta_repl)
+    assert provider._toolkit_repl(own) == (None, worker.sandbox)
+
+    def route(kind, args):
+        environment, error, untested = asyncio.run(provider._route_environment(kind, args, {}))
+        return (environment.name if environment is not None else None), error, untested
+
+    assert route(stamp, {}) == (None, None, False)  # beta's REPL in its own default
+    assert route(stamp, {"env": "ar-beta"}) == (None, None, False)
+    assert route(stamp, {"env": "ar-gamma"}) == ("ar-gamma", None, True)
+    assert route(own, {}) == (None, None, False)
+    assert route(own, {"env": "ar-beta"}) == ("ar-beta", None, True)
+
+    # The call goes to beta's REPL, and the result's stamps name that REPL's.
+    calls = []
+
+    async def ran(module, fn, args, *, timeout_s=None, environment=None):
+        calls.append((module, fn, environment))
+        beta_repl.call_environment, beta_repl.call_stamp, beta_repl.call_commit = beta_repl.environment, "fp", "c" * 40
+        return {"exit_code": 0, "stdout": "ok"}
+
+    async def started():  # beta's REPL process stands in (its start: row O1-fix, T1-F5)
+        calls.append("start")
+
+    beta_repl.call_tool, beta_repl.start_for_unit = ran, started
+    spec = worker.registry.spec(stamp)
+    call = Call(entry=ToolEntry(producer=stamp, module=spec["module"], fn=spec["fn"]), call_id="c1", context={},
+                args={"path": "x"}, sent={"path": "x"})
+    # A call routed to another environment runs in beta's pool alone: beta's default REPL is not started.
+    gamma_env = worker.sandbox.other_toolkits[BETA].environments()[-1]
+    routed = Call(entry=call.entry, call_id="c0", context={}, args={"path": "x"}, sent={"path": "x"}, route=gamma_env)
+    assert gamma_env.name == "ar-gamma" and asyncio.run(provider.run(routed)) == {"exit_code": 0, "stdout": "ok"}
+    assert calls == [("stamp_utils.lib.words", "stamp", gamma_env)]
+    calls.clear()
+    assert asyncio.run(provider.run(call)) == {"exit_code": 0, "stdout": "ok"}
+    assert calls == ["start", ("stamp_utils.lib.words", "stamp", None)]
+    assert (worker.sandbox.call_environment.name, worker.sandbox.call_stamp, worker.sandbox.call_commit) == (
+        "ar-beta", "fp", "c" * 40)
+
+
+def _later_commit(root: Path, manifest: str | None = None) -> str:
+    """A commit on the checkout at ``root`` (``manifest``: its package's new ``TOOL_MANIFEST`` body); its SHA."""
+    if manifest is not None:
+        package = next(p for p in root.iterdir() if p.name.endswith("_utils"))
+        (package / "skills" / "__init__.py").write_text("TOOL_MANIFEST: dict = {\n" + manifest + "}\n",
+                                                        encoding="utf-8")
+    notes = root / "NOTES.md"
+    notes.write_text((notes.read_text(encoding="utf-8") if notes.exists() else "") + "a later commit\n",
+                     encoding="utf-8")
     fixture.git(root, "add", "-A")
     fixture.git(root, "commit", "-qm", "later")
-    second = fixture.git(root, "rev-parse", "HEAD").strip()
-    rows = [{"actor": "analyst_worker_0", "event": "unit.turn.start", "data": {"toolkit": first}},
-            {"actor": "analyst_worker_1", "event": "unit.toolkit.view", "data": {"commit": second}},
-            {"actor": "analyst_worker_0", "event": "unit.toolkit.view", "data": {"commit": second}}]
-    worker._restore_toolkit_view(rows)
-    assert worker.sandbox.pinned_commit == second and worker.registry.pinned == second
-    worker._restore_toolkit_view(rows[:2])  # another unit's line is not its own
-    assert worker.sandbox.pinned_commit == first and worker.registry.pinned == first
-    # A recorded commit the checkout no longer holds: the resume goes on, its pin left as it was
-    # (none for a resumed process: its view follows the head at its start).
-    worker._restore_toolkit_view([{"actor": "analyst_worker_0", "event": "unit.turn.start",
-                                   "data": {"toolkit": "a" * 40}}])
-    assert worker.sandbox.pinned_commit == first and worker.registry.pinned == first
+    return fixture.git(root, "rev-parse", "HEAD").strip()
+
+
+def test_a_holders_commit_names_the_repl_that_moved_and_says_restarted_only_for_a_running_one(
+        tmp_path, runtime, configure):
+    """Row O1-fix (main's ruling on T1's F7): the holder's answer at a commit names its target's REPL; that
+    REPL restarted (its variables gone) only when it was running; one never started takes the commit at
+    its first call (the holder's other REPLs are untouched)."""
+    from auto_research.schemas.unit import Grant
+    from auto_research.units.pipeline import Chain
+
+    worker, roots = _two_toolkit_unit(tmp_path, configure)
+    worker._definition = worker._definition.model_copy(update={"grant": Grant(author_tools=(GAMMA,))})
+    asyncio.run(worker.move_toolkit(why="fresh_turn"))  # the first pin
+    head = _later_commit(roots[GAMMA])
+    said = asyncio.run(Chain(lead=worker)._reload_holder())
+    assert said == (f"Your toolkit {GAMMA} now reads at {head[:10]}: the tool is declared to you and callable in "
+                    f"this turn. Your {GAMMA} REPL starts on it at its first call."), said
+    restarted = []
+
+    async def restart():  # the REPL process stands in: a running one restarts on the commit
+        restarted.append(worker.sandbox.other_toolkits[GAMMA].pinned_commit)
+
+    gamma = worker.sandbox.other_toolkits[GAMMA]
+    gamma.restart, gamma._proc, gamma._alive = restart, type("Running", (), {"returncode": None})(), True
+    head = _later_commit(roots[GAMMA])
+    said = asyncio.run(Chain(lead=worker)._reload_holder())
+    assert restarted == [head]
+    assert said.endswith(f"Your {GAMMA} REPL restarted on it, so its earlier variables are gone."), said
+    # A REPL whose start failed for good (T1-F5): the tool is declared, and a unit running gamma calls it.
+    gamma._alive, gamma.start_failure = False, "the gamma_toolkit REPL could not start (OSError: no)"
+    head = _later_commit(roots[GAMMA])
+    said = asyncio.run(Chain(lead=worker)._reload_holder())
+    assert said == (f"Your toolkit {GAMMA} now reads at {head[:10]}: the tool is declared to you. Your {GAMMA} REPL "
+                    f"could not start (the gamma_toolkit REPL could not start (OSError: no)); brief a unit running "
+                    f"{GAMMA} to call it."), said
+
+
+def test_a_moved_toolkits_load_error_lists_its_own_problems_never_another_toolkits(tmp_path, runtime, configure):
+    """Row O1-fix (main's ruling on T1's F8): ``analyst.toolkit.load_error`` at a move lists only what the
+    toolkits that moved leave unserved: a problem standing in an unmoved toolkit is not said again."""
+    import json
+
+    worker, roots = _two_toolkit_unit(tmp_path, configure)
+    kindless = _entry(BETA, BETA_PKG, "count_bad").replace('"kind": "path", ', "")
+    _later_commit(roots[BETA], _entry(BETA, BETA_PKG, "count_words") + kindless)  # beta: a standing problem
+    asyncio.run(worker.move_toolkit(why="fresh_turn"))  # the first pin
+    _later_commit(roots[GAMMA])
+    assert asyncio.run(worker.move_toolkit(why="commit", toolkit=GAMMA)) is not None
+
+    def said() -> list[dict]:
+        return [json.loads(line) for line in (tmp_path / "m.jsonl").read_text().splitlines()
+                if json.loads(line)["event"] == "analyst.toolkit.load_error"]
+
+    assert said() == [], "gamma moved clean; beta's standing problem is not gamma's"
+    gamma_bad = _entry(GAMMA, "gamma_utils", "gamma_bad").replace('"kind": "path", ', "")
+    _later_commit(roots[GAMMA], _entry(GAMMA, "gamma_utils", "count_words") + gamma_bad)
+    asyncio.run(worker.move_toolkit(why="commit", toolkit=GAMMA))
+    (line,) = said()
+    problems = line["data"]["manifest_errors"]
+    assert any("gamma_bad" in p for p in problems) and not any("count_bad" in p for p in problems), problems
+    assert line["summary"].startswith(f"{GAMMA} at "), line["summary"]
+
+
+def test_a_default_repl_that_never_ran_and_cannot_start_fails_each_turn_start_without_starting_again(
+        tmp_path, runtime, configure, monkeypatch):
+    """Row O1-fix (main's ruling on T1's F5): the default toolkit's REPL starts at the unit's first turn
+    (``Unit._start_processes``); a start that fails before it ever ran raises ``ReplStartFailed`` (the
+    turn's recorded failure), and the unit keeps it: a later turn's start raises it again and starts
+    nothing (here its environment is a human one with no activation, which a REPL refuses to start in)."""
+    from auto_research.sandbox.persistent import PersistentSandbox, ReplStartFailed
+
+    worker, _roots = _two_toolkit_unit(tmp_path, configure)
+    starts = []
+    real = PersistentSandbox.start
+
+    async def counted(self):
+        starts.append(self.toolkit)
+        return await real(self)
+
+    monkeypatch.setattr(PersistentSandbox, "start", counted)
+    for _ in range(2):
+        with pytest.raises(ReplStartFailed, match=f"the {BETA} REPL could not start \\(ValueError: ar-beta has no "
+                                                  "activation script"):
+            asyncio.run(worker._start_processes(None))
+    assert starts == [BETA]
 
 
 # ── quick: the coder's tree follows the toolkit at each turn's start (ruling 2026-11-29) ──────
@@ -292,6 +520,59 @@ def test_a_repl_runs_and_stamps_its_pinned_commit_while_the_checkout_moves(tmp_p
     assert before["stdout"] == "A" and late["exit_code"] != 0  # the landed module is not in its view
     assert stamped == first and again["stdout"] == "A" and kept == first
     assert moved and after["stdout"] == "B" and now == second
+
+
+@pytest.mark.slow
+def test_every_toolkits_repl_ends_with_the_units_abort_kill_and_shutdown(tmp_path, runtime):
+    """Row T1 (review F2): a unit's other toolkits' REPLs, and their pools, are its processes too: the
+    default REPL's ``abort`` (a ``/stop``'s aborter), ``kill_now`` (the interrupt) and ``shutdown`` (the
+    teardown) end each of them; a call of the other toolkit runs in its own REPL on its own commit."""
+    import dataclasses
+
+    from auto_research.sandbox import jail
+    from auto_research.sandbox.envs import Environment
+    from auto_research.sandbox.persistent import PersistentSandbox
+    from tests.fixtures.reach import own_folder
+
+    if not jail.jail_available()[0]:
+        pytest.skip("the OS jail is required and bwrap cannot run here")
+    roots = {}
+    for name in ("kit_a", "kit_b"):
+        root = roots[name] = tmp_path / name
+        root.mkdir()
+        (root / f"{name}_mod.py").write_text(f"def value():\n    return {{'stdout': '{name}'}}\n", encoding="utf-8")
+        (root / "env.sh").write_text("#!/bin/bash\n", encoding="utf-8")
+        fixture.commit_root(root)
+    env = Environment(name="host", prefix=Path(sys.prefix), activate=roots["kit_a"] / "env.sh", boot=None)
+    pooled = dataclasses.replace(env, name="host-pool")
+    reach = own_folder(tmp_path / "wd", read=(sys.prefix,))
+
+    def unit():
+        other = PersistentSandbox(roots["kit_b"], tmp_path / "wd", environment=env, reach=reach, view_owner="r1",
+                                  label="repl-kit_b", toolkit="kit_b")
+        return PersistentSandbox(roots["kit_a"], tmp_path / "wd", environment=env, reach=reach, view_owner="r1",
+                                 toolkit="kit_a", other_toolkits={"kit_b": other}), other
+
+    async def started():
+        sb, other = unit()
+        await sb.start()
+        ran = await sb.call_tool("kit_b_mod", "value", {}, toolkit="kit_b")
+        assert ran["stdout"] == "kit_b" and sb.call_commit == fixture.git(roots["kit_b"], "rev-parse", "HEAD").strip()
+        await sb.call_tool("kit_b_mod", "value", {}, toolkit="kit_b", environment=pooled)  # its pool's REPL
+        procs = [sb._proc, other._proc, other._pool["host-pool"]._proc]
+        assert all(proc.returncode is None for proc in procs)
+        return sb, procs
+
+    async def ended(how):
+        sb, procs = await started()
+        await getattr(sb, how)()
+        for proc in procs:
+            await asyncio.wait_for(proc.wait(), timeout=10)
+        await sb.shutdown()
+        return [proc.returncode is not None for proc in procs]
+
+    for how in ("abort", "kill_now", "shutdown"):
+        assert asyncio.run(ended(how)) == [True, True, True], how
 
 
 def test_the_runs_end_releases_its_views_and_a_launch_prunes_its_own_dead_ones(tmp_path, runtime):

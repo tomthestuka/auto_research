@@ -81,8 +81,8 @@ uninstalled configuration rather than silently falling back here.
   `overseer`. Each names its model role,
   prompt file, report type, tool sets, execution, toolkits, coding pipeline and the
   `orchestration.yaml` key of its cap, and its `reach` (step 3: the places it reads and writes, by name,
-  and its store role; step 5: `network`, true for every one, and `environments`, the analyst `all`, the
-  others `[]`), and its `grant` (the definitions it may spawn; every shipped team template names all
+  and its store role; step 5: `network`, true for every one, and `environments`: every team template
+  `all`, the overseer `[]`), and its `grant` (the definitions it may spawn; every shipped team template names all
   three); the unit runs on its `model`, `prompt` and `report` (C3).
   Loaded and validated by `auto_research.units.definitions` (fields, loader and refusals in
   `src/auto_research/units/DOCS.md`); the launch preflight `unit_definitions` and each seat's wiring
@@ -568,3 +568,9 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   the servers not serving; a set no longer restarts at its deadline.
 - 2026-12-03 — Store liveness review F1 (main's ruling): `store_s3_attempts` states HTTP's line, a 5xx after the
   attempts is the store failing, a 4xx its answer.
+- 2026-12-04 — Row D1 (module unit_repl, user ruling 2026-12-04 3): `topology.yaml` (and `.example`) coordinating seat tool sets `[read_file, web]`; `units/reviewer.yaml` tool sets `[read_file, web, papers]`.
+- 2026-12-04 — Row E1 (module unit_repl, user rulings 2026-12-04 1, 4, Q5, Q6): every team template executes on `research_toolkit` (`execution: true`, `environments: all`, `write: [own]`): `reviewer.yaml` stores `{db: reader}`, reads `[run, papers, toolkits, software]` (`software`: the analysis software its REPL's tools read, such as CALDB); `librarian_io.yaml` stores `{db: reader}`, reads `[software]`; `analyst.yaml` stores `{db: producer}`, reads `[runs, software, papers, toolkits]` (every analyst reads papers and every toolkit's source, navigation). `topology.yaml` (and `.example`) coordinating seat edits only `summary`, `model` and `grant` (a plain analyst otherwise, producer keys included); the overseer alone keeps `execution: false`.
+- 2026-12-04 — Row C1 (module unit_repl): `units/colead.yaml`, the run-only co-lead template (one instance per
+  coding link, `units.colead`): model role `analyst_colead` (each link's seat names its member), report
+  `verdict`, tool sets `[read_file]`, `execution: true`, `toolkits: []`, reach read `[submission, software]`,
+  write `[own]`, no store, `network: false`, `environments: all`, no grant.

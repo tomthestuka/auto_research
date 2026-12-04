@@ -57,7 +57,7 @@ def _no_tracing(monkeypatch: pytest.MonkeyPatch) -> None:
 def _worker_script(run: Any) -> list[Any]:
     """The worker's tools: toolkit calls of every argument kind (a path, an output folder, data by
     reference, a parameter with its reason, the environment chosen), the refusals the input
-    validator and the call's preparation give, the shell, its folder listing, the in-process reads,
+    validator and the call's preparation give, the shell, the in-process reads (a folder among them),
     the web, its environments; then its filing."""
     product = str(run.product)
     source = run.source("worker")
@@ -91,8 +91,7 @@ def _worker_script(run: Any) -> list[Any]:
         tk("count_lines", src={"store": "db", "bucket": "demo", "key": "absent/object.txt"}),
         tk("merge_tables", tables=["a.csv"], out_prefix="m"),
         lambda sent: (tool_named(sent, "bash_exec"), {"command": "ls"}),
-        lambda sent: (tool_named(sent, "list_dir"), {"path": str(workdir)}),
-        lambda sent: (tool_named(sent, "list_dir"), {"path": "/etc"}),
+        ("read_file", {"path": str(workdir)}),
         ("read_file", {"path": product}),
         ("read_file", {"path": "/etc/passwd"}),
         ("read_file", {"path": "missing.txt"}),
@@ -120,8 +119,7 @@ def _reviewer_script(run: Any) -> list[Any]:
         ("read_file", {"path": str(product)}),
         ("read_file", {"path": "/etc/passwd"}),
         ("read_file", {"path": str(product.parent / "missing.txt")}),
-        ("list_dir", {"path": str(product.parent)}),
-        ("list_dir", {"path": str(product.parent / "missing")}),
+        ("read_file", {"path": str(product.parent)}),
         ("text_search", {"query": "band ratios"}),
         ("web_search", {"query": "band ratios"}),
         ("web_fetch", {"url": "https://example.org/r"}),
@@ -152,7 +150,7 @@ def _lead_script(run: Any) -> list[Any]:
     return [
         ("read_file", {"path": str(product)}),
         ("read_file", {"path": "/etc/passwd"}),
-        ("list_dir", {"path": str(product.parent)}),
+        ("read_file", {"path": str(product.parent)}),
         ("web_search", {"query": "band ratios"}),
         ("web_fetch", {"url": "https://example.org/d"}),
         *run.file_script("lead"),

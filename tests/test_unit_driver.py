@@ -76,7 +76,7 @@ def test_a_seat_runs_on_its_members_runtime(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("role,match", [("reviewer", "no unit runtime serves"),
                                         ("analyst", "no unit runtime serves"),
-                                        ("analyst_colead", "is no unit")])
+                                        ("analyst_colead", "no unit runtime serves")])  # a unit since row C1
 def test_launch_refuses_a_runtime_a_role_cannot_run_on(role, match, monkeypatch):
     from auto_research.sandbox.coder.harness import check_coder_harness_supported
     from auto_research.units import runtime as units_runtime
@@ -305,7 +305,7 @@ def test_no_request_after_a_spent_window(batch, runtime, tmp_path, monkeypatch):
     async def go():
         async with open_run(tmp_path, config=_SPENT) as run:
             factory = _on_session(run, "worker", runtime=runtime)
-            step = run.harness_call("worker", "list_dir").step()
+            step = run.harness_call("worker", "list_env").step()
             item = {"door": step, "door+door": [step, step], "door+native": [step, ("Read", {})],
                     "native+door": [("Read", {}), step]}[batch]
             turn = await run.turn("worker", [item] * (_SPENT["react_loop_cap"] + _SPENT["react_grace_rounds"]))

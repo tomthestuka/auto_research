@@ -203,7 +203,6 @@ def test_round_report_path_names_role_and_round_but_never_the_model(tmp_path):
 
 # ── lead path: per-worker catalog + citation + cross-iteration accumulation ────
 
-from auto_research.agents.react import ReadOnlyToolProvider  # noqa: E402
 from auto_research.agents.roles import AnalystAgent  # noqa: E402
 from auto_research.models import ModelResponse, ToolCall  # noqa: E402
 from auto_research.schemas import AnalysisTask, AnalystReport as _AR  # noqa: E402
@@ -259,15 +258,15 @@ def _disk_fig(tmp_path, name: str, caption: str) -> FigureRef:
 
 
 def _lead(tmp_path):
-    """An analyst that runs no tools of its own (its read tools only), weighing its children's
-    reports: each child's placed figures folded into its slot of the catalog at delivery
-    (``AnalystAgent.receive_child_report``, step 6a row S)."""
+    """An analyst weighing its children's reports (its backend's toolkit not under test): each child's
+    placed figures folded into its slot of the catalog at delivery (``AnalystAgent.receive_child_report``,
+    step 6a row S)."""
+    from tests.seats import give_backend
+
     model = _LeadModel()
     lead = AnalystAgent(model=model, prompt="p")
-    lead.definition = lead.definition.model_copy(update={"execution": False, "toolkits": (),
-                                                         "tool_sets": ("read_file", "list_dir", "web")})
     lead.report_dir = tmp_path
-    lead.tools = ReadOnlyToolProvider(roots=[tmp_path])
+    give_backend(lead)
     return lead, model
 
 
@@ -281,8 +280,6 @@ def test_lead_adjudicate_cites_across_worker_sources(tmp_path):
     final = _run(lead.run_brief("x", sender="reviewer"))
     # citation order defines the report figure order (Figure 1 = the first cited = worker_1's bench)
     assert [f.caption for f in final.figures] == ["bench", "PCUBE"]
-    # the report tools were cleared off the shared provider after the turn
-    assert lead.tools.report_workspace is None
 
 
 def test_lead_catalog_accumulates_across_iterations(tmp_path):

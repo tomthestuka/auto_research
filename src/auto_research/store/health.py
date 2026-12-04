@@ -81,7 +81,8 @@ def _config_problems(store, mounts: list[Path]) -> list[str]:
 def _default_problems(declared) -> list[str]:
     """The default store (``DEFAULT_STORE``) missing from ``declared``."""
     return [] if any(s.name == DEFAULT_STORE for s in declared) else [
-        f"no store is named {DEFAULT_STORE!r}, the default store units' keys and the lead's catalog query "
+        f"no store is named {DEFAULT_STORE!r}, the default store units' keys and the toolkit's catalog "
+        "tool (data_catalog) "
         f"bind to (declared: {', '.join(s.name for s in declared)}); name one store {DEFAULT_STORE!r}"]
 
 
@@ -99,7 +100,7 @@ def config_defects() -> list[str]:
 
 def check_store_config() -> None:
     """The block parses; it declares the default store (``DEFAULT_STORE``: the one units' keys and the
-    lead's catalog query bind to); each store's admin variables are set; no jail may bind a local
+    toolkit's catalog tool (data_catalog) bind to); each store's admin variables are set; no jail may bind a local
     store's folders (its objects are reached only through the gateway, its state holds the IAM
     secrets)."""
     try:

@@ -10,7 +10,7 @@ differed from production's by five arguments.
 
 The 2026-08-06 lesson at a new address: a live test below the layer the defects live in measures
 its own scaffolding. So one function wires every unit, `units.wiring.wire_unit` (it owns
-`readonly_tools_for`, `unit_opener` and the execution backend); `run_research` reaches it through
+`unit_opener` and the execution backend, every team unit's since row E1); `run_research` reaches it through
 `wire_seats`; and anything that drives a role outside a full run calls it too (Phase 3 step 5, W1:
 the four role seams it replaced are gone).
 
@@ -35,10 +35,11 @@ PROBE = REPO / "tests" / "test_live_seat_probe.py"
 
 #: The constructors whose argument lists decide what a unit can do, and which therefore belong
 #: behind a factory rather than being spelled out per caller.
-WIRING_CALLS = ("ReadOnlyToolProvider", "PersistentSandbox")
+WIRING_CALLS = ("PersistentSandbox",)
 
-#: The factories that own them, in `units.wiring`.
-FACTORIES = ("readonly_tools_for", "_wire_execution")
+#: The factories that own them, in `units.wiring` (no read-only factory since row E1: every team unit
+#: executes, its one provider built per turn by `Unit.execution_source`).
+FACTORIES = ("_wire_execution",)
 
 #: The run path's wiring functions in `graph.runtime`: `run_research` reaches each through
 #: `wire_seats` / `prepare_run_environments` (C3), and `tests/invariants/drivers.py` calls the same ones.
@@ -57,9 +58,9 @@ class _Ended(Exception):
 def test_run_research_wires_its_seats_through_the_run_path_functions(tmp_path, monkeypatch):
     """Driven, not read: a hermetic `run_research` (no preflight, an empty toolkit) calls each wiring
     function once and `wire_unit` once per seat, through spies that delegate to production, and the
-    seats its graph runs are the ones `wire_seats` filled. The lead's read-only tools come from
-    `readonly_tools_for` and the worker's backend from `_wire_execution`, never built beside them (the
-    reviewer here is a duck-typed fake: identity and channel only)."""
+    seats its graph runs are the ones `wire_seats` filled. The lead's backend and the worker's come
+    from `_wire_execution`, never built beside it (the reviewer and the librarian here are duck-typed
+    fakes: identity and channel only)."""
     import asyncio
 
     from auto_research import run_research
@@ -134,8 +135,7 @@ def test_run_research_wires_its_seats_through_the_run_path_functions(tmp_path, m
 
     assert {name: calls.get(name, 0) for name in RUN_PATH_CALLS} == dict.fromkeys(RUN_PATH_CALLS, 1)
     assert calls.get("wire_unit", 0) == 4  # the reviewer, the librarian, the lead, the worker
-    assert calls.get("readonly_tools_for", 0) == 1  # the lead's (the reviewer is a fake)
-    assert calls.get("_wire_execution", 0) == 1  # the worker's
+    assert calls.get("_wire_execution", 0) == 2  # the lead's and the worker's (the reviewer is a fake)
     seats, router = wired["seats"], wired["router"]
     # The router runs the seats wire_seats filled: its root the topology's root.
     assert wired["reviewed_by"] is seats.root is seats.units["reviewer"] is router["root"]
@@ -225,38 +225,29 @@ def test_the_seat_probe_uses_the_factories_it_should():
 
 
 def test_the_lead_and_reviewer_loops_differ_the_way_production_says():
-    """The two read-only loops are not interchangeable, and the difference is the point.
+    """The two turn sources are not interchangeable, and the difference is the point.
 
-    The lead investigates toolkit source and the stores' catalogs; the reviewer is the paper
-    surface. A probe that gave the lead the reviewer's loop would measure a role the pipeline does
-    not have, and nothing would fail. Both are offered the same login; only the lead declares it.
+    Both execute (row E1: one provider per team unit, `Unit.execution_source`); the reviewer is also
+    the paper surface (its `papers` set: `read_paper`, `text_search`). A probe that gave the lead the
+    reviewer's tools would measure a role the pipeline does not have, and nothing would fail. Neither
+    lists folders or queries a store's catalog in-process (row D1: the shell lists, the toolkit's
+    catalog tool finds stored data).
     """
-    from auto_research.store.keys import Credentials
-    from auto_research.units.definitions import definition_of
-    from auto_research.units.wiring import readonly_tools_for
+    from auto_research.agents.roles import ReviewerAgent
+    from tests.doubles import NoCallModel
+    from tests.seats import give_backend
 
-    login = {"db": Credentials(store="db", unit="analyst_lead", run="r", role_class="reader",
-                               principal="ar_r_analyst_lead_0", access_key_id="k", secret_access_key="s",
-                               pg_password="p")}
-    lead = readonly_tools_for(coordinator_definition(), roots=[REPO], catalog=login)
-    reviewer = readonly_tools_for(definition_of("reviewer"), roots=[REPO], catalog=login)
+    lead = give_backend(no_call_lead()).execution_source()
+    reviewer = give_backend(ReviewerAgent(model=NoCallModel(), prompt="p"))._review_source(None, None)
     lead_tools = {definition["name"] for definition in lead.tool_definitions()}
     reviewer_tools = {definition["name"] for definition in reviewer.tool_definitions()}
 
     assert lead_tools != reviewer_tools
-    assert any("catalog" in name for name in lead_tools), "the lead lost the data catalog"
-    assert not any("catalog" in name for name in reviewer_tools)
+    assert {"text_search", "read_paper"} <= reviewer_tools and not {"text_search", "read_paper"} & lead_tools, \
+        "the reviewer lost the papers"
+    assert not {"list_dir", "catalog_query"} & (lead_tools | reviewer_tools)
     # Headless, neither gets a human channel: a role must not be handed a tool nobody can answer.
     assert not any("human" in name or "debate" in name for name in lead_tools | reviewer_tools)
-
-
-def test_a_definition_without_a_read_only_loop_is_refused_rather_than_given_a_default_one():
-    from auto_research.units.definitions import definition_of
-    from auto_research.units.wiring import readonly_tools_for
-
-    for name in ("analyst_worker", "librarian_io"):  # an execution backend's reads; the literature set
-        with pytest.raises(ValueError):
-            readonly_tools_for(definition_of(name), roots=[REPO])
 
 
 # ---------------------------------------------------------------- one wiring for every unit (W1)
@@ -412,7 +403,8 @@ def test_wire_unit_gives_the_librarian_identity_folder_stop_channel_and_the_runs
     assert (agent.agent_key, agent.report_dir, agent.run_control) == ("librarian_io", runs / "r1" / "librarian_io", control)
     assert agent.receipts is ReceiptStore.for_run(runs / "r1")
     assert tmp_path in agent.receipts.root.parents  # nothing written outside this test's folder
-    assert getattr(agent, "opener", None) is None  # its definition reaches nothing: no opener
+    # It executes (row E1): its REPL and registry wired, not started, and its reads through its opener.
+    assert agent.sandbox is not None and agent.registry is not None and agent.opener is not None
 
     prewired = LibrarianIOAgent(sources={}, storage=None, model=NoCallModel())
     prewired.report_dir = tmp_path / "mine"
@@ -549,16 +541,17 @@ def test_wire_unit_gives_the_reviewer_key_stop_channel_and_productions_web_tools
     assert (reviewer.agent_key, reviewer.run_control) == ("reviewer", control)
     assert reviewer.report_dir == runs / "r1" / "reviewer"
     assert reviewer.receipts is ReceiptStore.for_run(runs / "r1")
-    assert (reviewer.tools.receipts, reviewer.tools.receipt_source) == (reviewer.receipts, "rev")
-    # A context that names neither still gets production's knowledge base and web source.
-    assert isinstance(reviewer.tools.retrieval, SqliteRetrievalBackend)
-    assert isinstance(reviewer.tools.web_source, WebSource)
-    assert reviewer.opener is not None and reviewer.tools.opener is reviewer.opener
+    # Its turn's source (row E1: its execution source with its papers set) mints under its store and source.
+    source = reviewer._review_source(None, None)
+    assert (source.receipts, source.receipt_source) == (reviewer.receipts, "rev")
+    # A context that names neither still gets production's web source, built by its tools.
+    assert reviewer.retrieval is None and isinstance(source.web_source, WebSource)
+    assert reviewer.opener is not None and source.opener is reviewer.opener
 
     mine, web = SqliteRetrievalBackend(), WebSource()
     other = ReviewerAgent(model=_NoModel(), prompt="p")
     asyncio.run(wire_unit(other, "reviewer", RunContext(run_id="r1", retrieval=mine, web_source=web)))
-    assert other.tools.retrieval is mine and other.tools.web_source is web
+    assert other.retrieval is mine and other._review_source(None, None).web_source is web
 
 
 def test_run_research_keys_the_reviewer_only_through_its_seam():

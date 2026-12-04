@@ -161,7 +161,16 @@ def _check_one_node(rows, groups: list[str]) -> None:
         assert r["data"]["by"] == LEAD and r["data"]["child"] == WORKER
         assert r["data"]["open"][0].startswith("its coding link on '"), r["data"]
     ends = [r for r in rows if r["event"] == "unit.end" and r["data"]["reason"] == f"stopped by {LEAD}"]
-    assert [r["actor"] for r in ends][-1] == WORKER and {r["actor"] for r in ends} == {WORKER, *groups}
+    # Each link's co-lead (row C1, a member of the holder) ends with its link, before the group's end.
+    coleads = {r["data"]["call"]: r["actor"] for r in rows
+               if r["event"] == "unit.spawn" and r["data"].get("definition") == "colead"}
+    assert sorted(coleads) == sorted(g.split("/", 1)[1].replace("/", "_") for g in groups), coleads
+    assert [r["actor"] for r in ends][-1] == WORKER
+    assert {r["actor"] for r in ends} == {WORKER, *groups, *coleads.values()}
+    for group in groups:
+        colead = coleads[group.split("/", 1)[1].replace("/", "_")]
+        assert ([r["sequence"] for r in ends if r["actor"] == colead][0]
+                < [r["sequence"] for r in ends if r["actor"] == group][0]), (colead, group)
     for group in groups:
         (end,) = [r for r in ends if r["actor"] == group]
         (authored,) = _line(rows, "analyst.tool.authored", group=group)

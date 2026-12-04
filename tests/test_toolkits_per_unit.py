@@ -83,7 +83,8 @@ def build_mini(dest: Path, *, toolkit: str = BETA, package: str = BETA_PKG, env:
     (root / "envs" / env).mkdir(parents=True)
     (root / "envs" / env / "env.yaml").write_text(fixture.ENV_YAML % {"base": ANALYSIS_PREFIX.name},
                                                   encoding="utf-8")
-    (root / "envs" / env / "activate.sh").write_text(fixture.ENV_ACTIVATE, encoding="utf-8")
+    # Its own activation text: a build keeps one file per content, shared by every environment of that text.
+    (root / "envs" / env / "activate.sh").write_text(f"export {env.upper()}_STACK_READY=1\n", encoding="utf-8")
     fixture.git(root, "add", "-A")
     fixture.git(root, "commit", "-qm", "mini toolkit")
     return root
@@ -199,12 +200,27 @@ def test_the_launch_refuses_a_toolkit_tool_without_returns_as_its_own_preflight_
     _check("toolkit_returns")()
 
 
-def test_an_executing_unit_naming_two_toolkits_is_refused_at_launch(tmp_path, configure):
+def test_an_executing_unit_names_one_or_more_toolkits_at_launch(tmp_path, configure):
+    """Row T1 (user ruling 2026-12-04 2): a unit naming two toolkits passes ``toolkit_grants``; an
+    executing unit naming none is refused at its definition's load (row E1's schema rule; its REPL and
+    shell run on its default toolkit); one naming a toolkit twice is refused by ``toolkit_grants``."""
+    import yaml as _yaml
+
     a = fixture.build_toolkit(tmp_path / "a", env_base=ANALYSIS_PREFIX.name)
     b = build_mini(tmp_path / "b")
-    configure(A_CONTRACT(a), B_CONTRACT(b), worker_b=[fixture.TOOLKIT_NAME, BETA])
-    with pytest.raises(RuntimeError, match=rf"unit {WORKER_B} runs its tools in one toolkit's processes; name "
-                                           r"exactly one toolkit under toolkits \(found 2\)"):
+    config = configure(A_CONTRACT(a), B_CONTRACT(b), worker_b=[fixture.TOOLKIT_NAME, BETA])
+    _check("toolkit_grants")()
+    worker = _yaml.safe_load((config / "units" / f"{WORKER_B}.yaml").read_text(encoding="utf-8"))
+    (config / "units" / f"{WORKER_B}.yaml").write_text(_yaml.safe_dump({**worker, "toolkits": []}), encoding="utf-8")
+    # Refused first by the definition's schema (row E1), as the launch loads it.
+    from auto_research.units import DefinitionError
+
+    with pytest.raises(DefinitionError, match=r"execution is true, so toolkits must name one"):
+        _check("toolkit_grants")()
+    # A toolkit named twice (one REPL per toolkit; review T1 F1): refused, naming it.
+    (config / "units" / f"{WORKER_B}.yaml").write_text(
+        _yaml.safe_dump({**worker, "toolkits": [BETA, fixture.TOOLKIT_NAME, BETA]}), encoding="utf-8")
+    with pytest.raises(RuntimeError, match=rf"unit {WORKER_B} names {BETA} more than once under toolkits"):
         _check("toolkit_grants")()
 
 
@@ -250,19 +266,6 @@ def test_a_worker_is_granted_only_its_own_toolkits_tools(two_toolkits):
     assert "beta_toolkit_beta_utils_count_words" in worker.granted_tools(SimpleNamespace(registry=own))
     assert not any(name.startswith("research_toolkit_")
                    for name in worker.granted_tools(SimpleNamespace(registry=other)))
-
-
-def test_an_executing_units_reach_holding_another_toolkit_is_refused_at_launch(tmp_path, configure):
-    a = fixture.build_toolkit(tmp_path / "kits" / "a", env_base=ANALYSIS_PREFIX.name)
-    b = build_mini(tmp_path / "kits" / "b")
-    config = configure(A_CONTRACT(a), B_CONTRACT(b))
-    orchestration = yaml.safe_load((config / "orchestration.yaml").read_text(encoding="utf-8"))
-    orchestration["agent_fs_readonly"] = [*orchestration["agent_fs_readonly"], str(tmp_path / "kits")]
-    (config / "orchestration.yaml").write_text(yaml.safe_dump(orchestration), encoding="utf-8")
-    with pytest.raises(ValueError) as refused:
-        _check("reach_excludes_other_toolkits")()
-    assert f"analyst: {tmp_path / 'kits'} holds toolkit {BETA}'s checkout" in str(refused.value)
-    assert f"{WORKER_B}: {tmp_path / 'kits'} holds toolkit research_toolkit's checkout" in str(refused.value)
 
 
 def test_the_ci_pipeline_refuses_a_package_another_toolkit_holds(two_toolkits):
@@ -396,15 +399,15 @@ def test_two_workers_on_two_toolkits_each_run_their_own(two_toolkits, tmp_path, 
             assert f"ar-{fixture.ENV_ID}" in listed_a and f"ar-{BETA_ENV}" not in listed_a, listed_a
             assert f"ar-{BETA_ENV}" in listed_b and f"ar-{fixture.ENV_ID}" not in listed_b, listed_b
             assert worker_b.sandbox.environment.name == f"ar-{BETA_ENV}"
-            # B's jail holds its own checkout and not A's: its opener (read_file) and its shell.
+            # Every analyst reads every toolkit's source (row E1, main's ruling: navigation, the `toolkits`
+            # place; running another toolkit's tools stays refused by owner): its opener and its shell.
             readme_a, readme_b = a / "README.md", b / "README.md"
             worker_b.opener.open(readme_b).file.close()
             worker_a.opener.open(readme_a).file.close()
-            with pytest.raises(OSError):
-                worker_b.opener.open(readme_a)
+            worker_b.opener.open(readme_a).file.close()
             shell_b = await worker_b.sandbox.call_mcp_tool("mcp.builtin.bash_exec", {"command": f"cat {readme_a}"})
             shell_a = await worker_a.sandbox.call_mcp_tool("mcp.builtin.bash_exec", {"command": f"cat {readme_a}"})
-            assert shell_b["exit_code"] != 0 and shell_a["exit_code"] == 0, (shell_b, shell_a)
+            assert shell_b["exit_code"] == 0 and shell_a["exit_code"] == 0, (shell_b, shell_a)
             # The brief a parent hands each; each worker adds its own toolkit's catalogue.
             reports = [await worker.run_brief("Count the file.", sender="analyst_lead") for worker in (worker_a, worker_b)]
             # A commit into B: B's registry and REPL reload, A's stay.
@@ -440,7 +443,8 @@ def test_two_workers_on_two_toolkits_each_run_their_own(two_toolkits, tmp_path, 
     offered_a, offered_b = models[0].offered, models[1].offered
     assert any(n.startswith("research_toolkit_") for n in offered_a) and not any(n.startswith("beta_toolkit_") for n in offered_a)
     assert "beta_toolkit_beta_utils_count_words" in offered_b and not any(n.startswith("research_toolkit_") for n in offered_b)
-    assert str(b.resolve()) in models[1].descriptions["read_file"] and str(a.resolve()) not in models[1].descriptions["read_file"]
+    # Every analyst reads every toolkit's source (navigation; main's ruling on row E1's finding 3); it runs its own only.
+    assert str(b.resolve()) in models[1].descriptions["read_file"] and str(a.resolve()) in models[1].descriptions["read_file"]
     # Each worker's task names its own toolkit's tools only.
     assert f"Available tools in {BETA}:" in models[1].opening and "Available tools in research_toolkit:" not in models[1].opening
     assert "Available tools in research_toolkit:" in models[0].opening and f"Available tools in {BETA}:" not in models[0].opening

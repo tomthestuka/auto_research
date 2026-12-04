@@ -399,7 +399,7 @@ def test_parallel_calls_each_write_only_their_own_version_lines(tmp_path):
 
 
 def _lead_provider(lead: Any) -> Any:
-    """The holder's report surface as its turn builds it (production's ``read_only_source`` over
+    """The holder's report surface as its turn builds it (production's ``execution_source`` over
     ``_make_report_workspace``, held by ``Pipeline.open_turn`` with the coding pipeline's tools, the
     workspace sharing the turn's chain's briefs, step 6a row S); the chain files briefs and opens no
     link (``tests.seats.holder_source``: its ``advance_chain`` unset)."""
@@ -454,7 +454,7 @@ def test_queued_briefs_are_re_created_with_their_queue(tmp_path):
             assert fresh.pipeline.chain.briefs is briefs and fresh.pipeline.chain.queue == ["spec1", "spec2"]
             assert all(b.locked_by is None and b.receipt is None and not b.bound for b in briefs.values())
 
-            bare = lead.read_only_source(report_workspace=None)
+            bare = lead.execution_source(report_workspace=None)
             with pytest.raises(RestoreError, match="spec1"):
                 restore_reports(bare, TurnReports(reports.instance, reports.turn,
                                                   {"spec1": reports.versions["spec1"]}))

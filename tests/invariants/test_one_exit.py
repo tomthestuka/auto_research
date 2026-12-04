@@ -15,8 +15,9 @@ A unit ends only through an accepted ``turn_end``:
   the unfiled end;
 - no prose turn, short or long, reads as a finish: each is nudged and the loop goes on.
 
-The co-lead (tool-code reviewer) and the coding author are outside this clause: their exits are a
-gated commit or an honest failure (§2b), so no cell here drives them.
+The co-lead (tool-code reviewer) is a unit since row C1: its review leaves only through its own
+``turn_end`` (the cells at the end of this file). The coding author is outside this clause: its exit
+is a gated commit or an honest failure (§2b), so no cell here drives it.
 """
 
 from __future__ import annotations
@@ -45,7 +46,7 @@ def _spend(run, role):
     """One call that costs the role's budget."""
     if role == "librarian":
         return ("search_literature", {"source": "arxiv", "query": QUESTION})
-    return run.harness_call(role, "list_dir").step()
+    return run.harness_call(role, "read_file").step()
 
 
 def _edit(old: str, new: str):
@@ -382,3 +383,44 @@ def test_a_prose_turn_short_or_long_is_nudged_and_never_files(role, tmp_path):
     filed = result.report.model_dump_json()
     assert CLAIM in filed and short not in filed and "settles the question" not in filed
     assert [r.is_error for r in result.results_named(_END)] == [False]
+
+
+# ── the co-lead, a unit serving the coding pipeline (row C1) ───────────────────────────────
+
+
+def _colead_rows(chain):
+    rows = chain.run.ledger_events()
+    (instance,) = [r["actor"] for r in rows if r.get("event") == "unit.spawn"
+                   and (r.get("data") or {}).get("definition") == "colead"]
+    return instance, rows
+
+
+def test_a_call_after_the_coleads_accepted_turn_end_is_answered_never_run(tmp_path):
+    # §9.3.1 for the co-lead: its verdict is the one turn_end accepted; a later call of its batch never runs
+    from tests.invariants.drivers import run_chain, verdict_document
+
+    rejection = verdict_document(False, issues=["The test asserts nothing."], rationale="The test asserts nothing.")
+    colead = [[("write_report", {"content": verdict_document(True, rationale="It does what the brief asks.",
+                                                             commit_summary="Add the tool")}),
+               ("turn_end", {"summary": "approved"}), ("write_report", {"content": rejection})]]
+    chain = asyncio.run(run_chain(tmp_path, approved=True, colead=colead))
+
+    instance, rows = _colead_rows(chain)
+    results = [r["data"] for r in rows if r.get("actor") == instance and r["event"].endswith(".tool_result")]
+    assert [r["tool"] for r in results] == ["write_report", "turn_end", "write_report"]
+    assert NOT_RUN in results[-1]["text"]
+    (end,) = [r["data"] for r in rows if r.get("actor") == instance and r["event"] == "unit.turn.end"]
+    assert end["outcome"] == "filed" and len(chain.log) == 1, chain.log  # the accepted approval landed
+
+
+def test_a_coleads_review_that_ends_unfiled_composes_no_verdict(tmp_path):
+    # §9.3.1 / §2b for the co-lead: a review that stops without turn_end is its recorded failure, no verdict
+    from tests.invariants.drivers import run_chain
+
+    chain = asyncio.run(run_chain(tmp_path, approved=False, colead=["I read the diff.", STOP]))
+
+    instance, rows = _colead_rows(chain)
+    (end,) = [r["data"] for r in rows if r.get("actor") == instance and r["event"] == "unit.turn.end"]
+    assert end["outcome"] != "filed", end
+    assert not [r for r in rows if r["event"] == "review.result"] and chain.log == []
+    assert chain.lead.error is None, chain.lead.error

@@ -14,7 +14,8 @@ import asyncio
 
 import pytest
 
-from auto_research.agents.roles import AnalystColeadAgent, ModelCallFailed
+from auto_research.agents.roles import ModelCallFailed
+from auto_research.units.colead import AnalystColeadAgent
 from auto_research.models.providers._streaming import AttemptTimeout
 from auto_research.sandbox.review import make_review_hook
 from tests.test_chain_advance import FINISH, REBUT, SUBMIT, _cycle, _link, _wire
@@ -52,7 +53,7 @@ class _ColeadModel:
 
 def _hook(verdicts):
     colead = AnalystColeadAgent(model=_ColeadModel(verdicts), prompt="co-lead")
-    return make_review_hook(colead, author_provider="anthropic", web_source=object())
+    return make_review_hook(colead, author_provider="anthropic")
 
 
 def _results(model, call):
@@ -198,8 +199,7 @@ def test_passing_failures_are_refunded_three_times_per_session(tmp_path, monkeyp
 @pytest.mark.parametrize("fault, label", [
     ("correlated", "choosing the co-lead failed: ValueError: injected co-lead shares the author's provider"),
     ("resolve", "choosing the co-lead failed: KeyError"),
-    ("web", "building the co-lead's tools failed: RuntimeError: no web source"),
-], ids=["shares the author's provider", "no co-lead role", "no web source"])
+], ids=["shares the author's provider", "no co-lead role"])
 def test_a_review_set_up_fault_is_raised_as_what_it_is(tmp_path, monkeypatch, fault, label):
     """Ruling C3c: a configuration fault in setting the review up ends the run, labelled as such,
     never as an unreadable changeset."""
@@ -211,8 +211,8 @@ def test_a_review_set_up_fault_is_raised_as_what_it_is(tmp_path, monkeypatch, fa
         model = _ColeadModel([True])
         model.config = SimpleNamespace(provider="anthropic", model="m")
         hook = make_review_hook(AnalystColeadAgent(model=model, prompt="p"),
-                                author_provider="anthropic", web_source=object())
-    elif fault == "resolve":
+                                author_provider="anthropic")
+    else:  # resolve
         from auto_research import models
 
         real_resolve = models.resolve
@@ -221,19 +221,12 @@ def test_a_review_set_up_fault_is_raised_as_what_it_is(tmp_path, monkeypatch, fa
 
         def missing(role):
             # Missing where the review is set up (the chain chose its pair at the link's open, row K6).
-            if sys._getframe(1).f_code.co_name == "run_review":
+            if sys._getframe(1).f_code.co_name == "set_up":
                 raise KeyError(role)
             return real_resolve(role)
 
         monkeypatch.setattr("auto_research.models.resolve", missing)
-        hook = make_review_hook(None, author_provider="anthropic", web_source=object())
-    else:
-        def broken():
-            raise RuntimeError("no web source")
-
-        monkeypatch.setattr("auto_research.sources.WebSource", broken)
-        hook = make_review_hook(AnalystColeadAgent(model=_ColeadModel([True]), prompt="p"),
-                                author_provider="anthropic")
+        hook = make_review_hook(None, author_provider="anthropic")
     from auto_research.harness.loop import HarnessFault
 
     with pytest.raises(HarnessFault) as raised:

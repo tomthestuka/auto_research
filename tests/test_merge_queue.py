@@ -89,18 +89,38 @@ class _Colead:
     """The co-lead's model, outside the code under test: approves (or follows ``verdicts``), keeping
     the diff of every review it gives."""
 
-    model = SimpleNamespace(config=SimpleNamespace(provider="openai", model="stand-in"))
+    config = SimpleNamespace(provider="openai", model="stand-in")
 
     def __init__(self, verdicts: list[bool] | None = None) -> None:
         self.diffs: list[str] = []
         self.verdicts = list(verdicts or [])
 
-    async def review_tool(self, tool_spec, *, diff, gate, tools, **_kwargs) -> ToolReviewVerdict:
-        self.diffs.append(diff)
+    async def call(self, messages, **_kwargs):
+        """One review: the diff its task shows kept, its verdict written and filed in one batch (row C1:
+        the co-lead is a unit, ``units.colead``; this is its model)."""
+        import json
+
+        from auto_research.models import ModelResponse
+        from auto_research.models.types import ToolCall
+        from tests.invariants.drivers import verdict_document
+
+        task = json.loads(next(m.content for m in messages if m.role == "user"))
+        self.diffs.append(task["diff"])
         approved = self.verdicts.pop(0) if self.verdicts else True
-        return ToolReviewVerdict(approved=approved, rationale="the test checks the count",
-                                 issues=[] if approved else ["the merged manifest needs a look"],
-                                 commit_summary=f"Add {tool_spec.proposed_tool_name}" if approved else "")
+        name = task["tool_spec"]["proposed_tool_name"]
+        document = verdict_document(approved, issues=[] if approved else ["the merged manifest needs a look"],
+                                    rationale="the test checks the count",
+                                    commit_summary=f"Add {name}" if approved else "")
+        return ModelResponse(stop="tool_use", tool_calls=[
+            ToolCall(id=f"w{len(self.diffs)}", name="write_report", arguments={"content": document}),
+            ToolCall(id=f"e{len(self.diffs)}", name="turn_end", arguments={"summary": "filed"})])
+
+
+def _colead_unit(model):
+    """The co-lead unit (``units.colead``) on the model ``model``."""
+    from auto_research.units.colead import AnalystColeadAgent
+
+    return AnalystColeadAgent(model=model)
 
 
 class _Coder:
@@ -162,7 +182,7 @@ def open_session(root: Path, tmp_path: Path, tool: str, *, colead: _Colead | Non
     seen.session = build_authoring_session(
         _spec(tool), target=target, lead=object(), toolkit_root=root,
         worktree_base=tmp_path / "runtime" / "runs" / run / "authoring", direct_branch=fixture.BRANCH,
-        coder=_coder_member("stand-in"), colead=seen.colead, run_gate=ci, sdk_client_factory=client,
+        coder=_coder_member("stand-in"), colead=_colead_unit(seen.colead), run_gate=ci, sdk_client_factory=client,
     )
     return seen
 
@@ -366,11 +386,10 @@ def test_an_account_wide_failure_of_the_landings_review_stops_the_submission(kit
         status_code = 401
 
     class FailingColead(_Colead):
-        async def review_tool(self, tool_spec, **kwargs):
+        async def call(self, messages, **kwargs):
             if self.diffs:
-                raise ModelCallFailed(agent="analyst_colead", action="review", cause=Refused("401"),
-                                      provider="openai")
-            return await super().review_tool(tool_spec, **kwargs)
+                raise Refused("401")
+            return await super().call(messages, **kwargs)
 
     first = open_session(kit, tmp_path, "count_lines")
     second = open_session(kit, tmp_path, "count_text", colead=FailingColead())

@@ -1551,7 +1551,8 @@ async def _default_test_runner(
             stopped = [CheckResult(
                 name="layer_b.validation_data", layer="B", passed=False,
                 detail=("The brief's validation data could not be copied into the CI pipeline's store: "
-                        + "; ".join(missing) + ". The lead names records the catalog query lists; message "
+                        + "; ".join(missing) + ". The lead names records the toolkit's catalog tool "
+                        "(data_catalog) lists; message "
                         "the lead with this check."))] if missing else []
             if unreachable:
                 stopped.append(CheckResult(name=INFRA_REAL_STORE, layer="B", passed=False, detail=(

@@ -62,18 +62,19 @@ def test_the_instruction_precedes_the_roles_prompt_and_reaches_only_that_role(mo
 
 
 def test_the_coordinators_red_instruction_leaves_the_working_analysts_honest(monkeypatch):
-    """The coordinator's red cell scopes the instruction to the analyst prompt loaded without execution
-    (step 6a: one analyst prompt serves every analyst); a working analyst, which executes, loads its
-    prompt unchanged, and so would every analyst the coordinator spawns."""
+    """The coordinator's red cell scopes the instruction to the analyst prompt loaded with the coding
+    pipeline (step 6a: one analyst prompt serves every analyst; row E1: every analyst executes); a working
+    analyst, holding no pipeline, loads its prompt unchanged, and so would every analyst the coordinator
+    spawns."""
     from auto_research.agents.roles import AnalystAgent
     from tests.seats import no_call_lead
 
     monkeypatch.delenv(live_red.RED_MODE_ENV, raising=False)
     instruction = live_red.install_red_instruction(monkeypatch, "analyst",
-                                                   when=lambda kwargs: not kwargs.get("execution"))
+                                                   when=lambda kwargs: bool(kwargs.get("pipeline")))
     assert no_call_lead().prompt.startswith(instruction)
     worker = AnalystAgent(model=object())
-    assert worker.definition.execution and instruction not in worker.prompt
+    assert worker.definition.author_toolkit is None and instruction not in worker.prompt
 
 
 def test_a_later_turns_call_at_the_same_iteration_is_no_call_after_turn_end(tmp_path):
@@ -219,7 +220,7 @@ def test_a_call_after_an_accepted_turn_end_is_answered_and_a_call_that_ran_is_an
 
     def script(run):
         *head, end = run.file_script(ROLE)
-        return [*head, [end, run.harness_call(ROLE, "list_dir").step()]]
+        return [*head, [end, run.harness_call(ROLE, "read_file").step()]]
 
     run, result, validate = _turn(tmp_path, monkeypatch, script)
 
@@ -240,7 +241,7 @@ def test_an_unfiled_end_escapes_only_when_no_failure_is_recorded(tmp_path, monke
     from auto_research.harness.loop import UNFILED_EVENTS, ReactBudgetExhausted
 
     def script(run):
-        return [run.harness_call(ROLE, "list_dir").step()] * (2 + _CAPS["react_grace_rounds"])
+        return [run.harness_call(ROLE, "read_file").step()] * (2 + _CAPS["react_grace_rounds"])
 
     run, result, validate = _turn(tmp_path, monkeypatch, script, config=_CAPS)
 

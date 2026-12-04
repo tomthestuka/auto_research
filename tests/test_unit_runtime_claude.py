@@ -120,7 +120,7 @@ def test_a_worker_files_through_the_door_over_the_sdks_mcp_server(tmp_path):
 
 
 def test_the_door_serves_no_basic_tool_and_the_agent_gets_claude_codes_own(tmp_path):
-    """Ruling R6: the worker's ``read_file``, web tools, shell and listing are Claude Code's
+    """Ruling R6: the worker's ``read_file``, web tools and shell are Claude Code's
     (``tools=[...]``, the only limiter, [F12]); the door lists none of them over MCP."""
     async def go():
         async with open_run(tmp_path) as run:
@@ -131,7 +131,7 @@ def test_the_door_serves_no_basic_tool_and_the_agent_gets_claude_codes_own(tmp_p
     [(runtime, cli)] = _run(go())
     assert not set(cli.tools) & BASIC_TOOLS and "turn_end" in cli.tools
     options = runtime._client.options
-    assert sorted(options.tools) == ["Bash", "Glob", "Grep", "Read", "WebFetch", "WebSearch"]
+    assert sorted(options.tools) == ["Bash", "Grep", "Read", "WebFetch", "WebSearch"]
     assert options.setting_sources == [] and options.env["DISABLE_COMPACT"] == "1"
     assert options.system_prompt == runtime.spec.system and options.cli_path.endswith("claude-jailed")
     # The CLI writes as long as our own adapter would for the member (Anthropic's code constant).
@@ -572,16 +572,16 @@ def test_a_unit_on_this_runtime_reads_its_tool_name_note_after_the_conventions()
     with seated(analyst=seat("anthropic", "claude-sonnet-5")):
         on_ours = AnalystAgent().prompt
     assert on_sdk.index(conventions) < on_sdk.index(note)
-    assert "## Your tools on this runtime" not in on_ours and on_ours == load_prompt("analyst", execution=True)
+    assert "## Your tools on this runtime" not in on_ours and on_ours == load_prompt("analyst")
     assert "mcp__guard__turn_end" in note
 
 
 @pytest.mark.parametrize("runtime", ["claude-agent-sdk", "openai-codex"])
 def test_each_roles_runtime_note_names_only_the_tools_it_holds(runtime):
-    """Re-review item 5: the note is rendered from what the unit holds: the librarian (no basic tool)
-    is told of no shell or reader; the reviewer of a reader and the web, never of a shell for `bash`
-    (Codex reads files with its shell command); the worker of its shell, and that ``use_env`` moves its REPL while that shell stays in its default
-    environment."""
+    """Re-review item 5: the note is rendered from what the unit holds. Every team unit executes (row
+    E1), so each is told of its shell, and that ``use_env`` moves its REPL while that shell stays in its
+    default environment; the reviewer and the worker of the web too; the librarian of no web, its
+    ``web_fetch`` being its own literature tool."""
     from auto_research.agents.prompts import load_prompt
     from auto_research.units.definitions import definition_of
     from auto_research.units.runtimes import note_tools
@@ -599,10 +599,10 @@ def test_each_roles_runtime_note_names_only_the_tools_it_holds(runtime):
     librarian = note("librarian_io", "librarian_io")
     reviewer = note("reviewer", "reviewer")
     worker = note("analyst", "analyst")
-    assert shell not in librarian and "web_fetch" not in librarian and "basic tools" not in librarian
-    assert "say `bash`" not in reviewer and "where these instructions say `web`" in reviewer
-    assert shell in worker and "say `bash`" in worker and "`use_env` switches the environment of your REPL" in worker
-    assert "use_env" not in reviewer
+    for unit in (librarian, reviewer, worker):
+        assert shell in unit and "say `bash`" in unit and "`use_env` switches the environment of your REPL" in unit
+    assert "web_fetch" not in librarian and "say `web`" not in librarian
+    assert "where these instructions say `web`" in reviewer and "where these instructions say `web`" in worker
 
 
 def test_a_seat_moving_the_unit_to_another_runtime_rebuilds_its_note():
@@ -730,8 +730,8 @@ def test_the_librarian_keeps_its_own_web_fetch_on_either_sdk(tmp_path):
     assert claude.filed and codex.filed, (claude.error, codex.error)
     assert "web_fetch" not in codex_omit and "web_fetch" not in basic_tools(definition)
     assert "web_fetch" in cli.tools and "web_fetch" in listed
-    # No basic tool of the CLI's: only Read, for the papers its read_paper hands over (LV2 item 1).
-    assert runtime._client is None or runtime._client.options.tools == ["Read"]
+    # Its shell (row E1: it executes) and Read, for the papers its read_paper hands over (LV2 item 1).
+    assert runtime._client is None or runtime._client.options.tools == ["Bash", "Read"]
 
 
 def test_the_shell_prefix_hides_the_model_key_from_the_clis_shell(tmp_path):

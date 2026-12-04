@@ -1,4 +1,5 @@
-"""Built-in MCP stdio server: bash_exec, list_dir (``read_file`` is in-process, `agents.react.execute_read_file`).
+"""Built-in MCP stdio server: bash_exec, the unit's shell (``read_file`` is in-process,
+`agents.react.execute_read_file`; a folder is listed with ``ls`` in the shell, row D1).
 
 Run as a subprocess by MCPToolClient, from the analysis env's interpreter (which carries ``mcp``),
 with the environment the analyst init script produces so HEADAS/CALDB are available to bash_exec
@@ -166,16 +167,6 @@ def bash_exec(command: str, cwd: str | None = None, timeout_s: int = 60) -> dict
             _RUNNING.discard(proc)
         for folder in made:
             shutil.rmtree(folder, ignore_errors=True)
-
-
-@mcp.tool()
-def list_dir(path: str) -> dict:
-    """List entries in a directory, sorted alphabetically."""
-    try:
-        entries = sorted(os.listdir(path))
-        return {"path": path, "entries": entries}
-    except Exception as exc:
-        return {"path": path, "entries": [], "error": str(exc)}
 
 
 #: Commands in flight. Each runs in its own session (so a timeout kills its whole group), which

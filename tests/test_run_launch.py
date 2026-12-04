@@ -4,6 +4,7 @@ for cells that drive roles outside the graph (``tests/live_store.run_stores``)."
 from __future__ import annotations
 
 import asyncio
+import types
 
 import pytest
 
@@ -321,19 +322,21 @@ def test_the_live_cells_skip_on_a_store_that_is_not_ready_and_fail_on_anything_e
     assert RUN not in runtime._STORE_RUNS and RUN not in runtime._CONTRACT_RUNS
 
 
-def test_wire_unit_issues_the_leads_login_and_gives_it_productions_read_tools(monkeypatch, tmp_path):
+def test_wire_unit_issues_the_leads_login_and_gives_it_productions_tools(monkeypatch, tmp_path):
     """``units.wiring.wire_unit`` issues the lead's own login into the run's keys (its definition's
-    ``reach.stores``, against the run's bound stores) and builds its read-only tools with that catalog,
-    production's web source and retrieval (that ``run_research`` wires its lead through it is driven
-    in ``tests/test_role_wiring_seams.py``)."""
+    ``reach.stores``, against the run's bound stores), with which it reads the store's records, and wires
+    its execution backend, whose turn source holds production's web source (row E1: every team unit
+    executes; that ``run_research`` wires its lead through it is driven in
+    ``tests/test_role_wiring_seams.py``)."""
 
-    from auto_research.agents.react import CATALOG_QUERY_TOOL
-    from auto_research.retrieval import SqliteRetrievalBackend
     from auto_research.sources import WebSource
     from auto_research.units import wiring
 
     class _Login:
         store = "db"
+
+        def env(self) -> dict:  # the keys its REPL's environment holds
+            return {}
 
     issued: list[tuple] = []
 
@@ -342,7 +345,7 @@ def test_wire_unit_issues_the_leads_login_and_gives_it_productions_read_tools(mo
         return {next(iter(units)): _Login()}
 
     monkeypatch.setattr(wiring, "issue_unit_keys", issue)
-    view = object()  # its view of the store's records: a brief's validation records are read there (RC0)
+    view = types.SimpleNamespace(current_version=lambda *record: "v1")  # its view of the store's records (RC0)
     monkeypatch.setattr(wiring, "run_reconciler", lambda keys, store: None)
     monkeypatch.setattr(wiring, "store_records", lambda login, reconciler: view if isinstance(login, _Login) else None)
     monkeypatch.setenv("AUTO_RESEARCH_RUNTIME_DIR", str(tmp_path / "runtime"))
@@ -361,10 +364,11 @@ def test_wire_unit_issues_the_leads_login_and_gives_it_productions_read_tools(mo
     asyncio.run(wiring.wire_unit(lead, "analyst_lead", run))
     assert issued == [(held, ("analyst_lead",), ("analyst",), bound)]
     assert lead.agent_key == "analyst_lead"
-    assert isinstance(lead.tools.catalog["db"], _Login) and lead.store_records is view
-    assert isinstance(lead.tools.web_source, WebSource)
-    assert isinstance(lead.tools.retrieval, SqliteRetrievalBackend)
-    assert CATALOG_QUERY_TOOL in {d["name"] for d in lead.tools.tool_definitions()}
+    assert lead.store_records is view
+    source = lead.execution_source()
+    assert isinstance(source.web_source, WebSource) and source.store_records is view
+    assert dict(source.store_roles) == {"db": "producer"}  # a coordinating analyst is a plain analyst (Q6)
+    assert not {"list_dir", "catalog_query"} & {d["name"] for d in source.tool_definitions()}
 
 
 #: Live modules that build an `AnalystAgent` for something other than a lead's turn, with why:

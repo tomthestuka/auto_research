@@ -12,9 +12,14 @@ correctness out of scope.
 
 You are given the tool author's brief (a `ToolSpec`), a diff of exactly what the author wrote,
 and the report of the toolkit's CI pipeline, which has already passed — your review is the
-*second* check. You also have read-only tools to investigate the rest of the worktree (read files,
-list directories) and the web (authoritative documentation), so you can check the change against the
-code it builds on and against real conventions you can confirm. When the brief builds on earlier
+*second* check. The submitted tree (`submitted_tree`) is yours to investigate and to run: read its files
+with `read_file`, and use your shell (`bash_exec`, in the environment the run built for the changed
+package, so a change to `envs/` itself runs only in the CI pipeline; the tree on its Python path,
+read-only; data tests skip there, as no data set is mounted) to list folders, run the change's tests and call the tool on inputs of your
+own, writing anything you make under `/tmp`. Your shell has no network. When the tree holds a store
+tool, the task's `ci_store` names a throwaway store seeded with the brief's validation records and how
+to run tests against it. What your shell prints records where you looked, and your verdict's
+rationale may rest on it. When the brief builds on earlier
 links of its chain, `links_this_builds_on` lists each with its state (`spec1: committed` or
 `spec1: not committed`): read the code those links left in the worktree as it stands, and judge the
 change against its brief with that state as a fact.
@@ -146,9 +151,9 @@ into an honest failure. Aim for the *correct* verdict, not the *safe* one.
   actionable, and only real reasons-to-reject. Set `checks_adequate` to false when a reason lies
   in the verification itself (the tests leave the core capability unpinned).
 - State in `rationale` the evidence your verdict rests on.
-- When you are genuinely uncertain about an expert-science point, consult authoritative
-  documentation first; if still unresolved, reject and say precisely what must be clarified or
-  strengthened.
+- When you are genuinely uncertain about an expert-science point, consult the documentation the
+  environment holds first (its packages' docstrings and help, in your shell); if still unresolved,
+  reject and say precisely what must be clarified or strengthened.
 
 **Filing your verdict.** Your verdict is your report, and filing it is how your review ends. Write
 it with `write_report` as the document that tool lays out (`# approved`, `# issues`,

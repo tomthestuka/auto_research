@@ -483,3 +483,26 @@ def test_read_paper_by_path_takes_only_the_papers_folder(tmp_path):
     local.write_bytes(b"%PDF-1.5 a real download")
     opened = _run(p.execute("read_paper", {"path": str(local)}))
     assert not opened.is_error, opened.text
+
+
+def test_the_librarians_backend_tools_are_read_at_each_reading(tmp_path):
+    """Row E1 review F1: the librarian executes, and its literature provider holds its execution source's
+    granted tools as extra tools, read at each reading: a tool its registry declares after the provider was
+    built (a toolkit view the turn moved to, ``Unit.take_toolkit``) is declared, and runs through it."""
+    from tests.doubles import FakeRegistry, FakeSandbox, NoCallModel
+    from tests.seats import give_backend
+
+    librarian = LibrarianIOAgent(sources={}, storage=FakeStorage(), model=NoCallModel())
+    librarian.report_dir = tmp_path / "lib"
+    registry = FakeRegistry({"research_toolkit.demo_utils.first"}, set())
+    librarian.registry = registry
+    ran: list[str] = []
+    librarian.sandbox = FakeSandbox(tool_fn=lambda module, fn, args: ran.append(fn) or {"exit_code": 0, "stdout": "{}"})
+    give_backend(librarian, tmp_path)  # its opener: its calls mint under its source
+    provider = librarian._literature_provider("brief1.jsonl")
+    assert "research_toolkit.demo_utils.first" in {d["name"] for d in provider.tool_definitions()}
+    registry._known.add("research_toolkit.demo_utils.landed")  # the view moves after the source is built
+    names = [d["name"] for d in provider.tool_definitions()]
+    assert "research_toolkit.demo_utils.landed" in names and names[-1] == "text_search"  # its own last
+    out = _run(provider.execute("research_toolkit.demo_utils.landed", {}))
+    assert not out.is_error and ran == ["fn"], (out.text, ran)

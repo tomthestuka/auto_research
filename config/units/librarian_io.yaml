@@ -1,4 +1,4 @@
-# The librarian (librarian_io): searches and reads the literature, files a LiteratureReport. Every value is today's.
+# The librarian (librarian_io): searches and reads the literature, files a LiteratureReport.
 name: librarian_io
 summary: "Searches and reads the literature, and files what the papers say with where it says it."   # what the unit is for, one line
 source: lib                      # receipt handles lib:pN, lib:wN
@@ -6,16 +6,16 @@ model: librarian_io              # models.yaml role
 prompt: librarian_io.md          # prompts/; conventions.md is loaded before it
 report: literature_report
 tool_sets: [literature]
-execution: false
-toolkits: []
+execution: true                  # its REPL and shell (it checks real data against the literature)
+toolkits: [research_toolkit]     # orchestration.yaml `toolkits:` names
 grant:                           # its allow-list (CLAUDE.md §9.7); a child's is set by its parent at the spawn
   spawn: [analyst, librarian_io, reviewer]   # the definitions it may spawn
   author_tools: []                      # the toolkits its coding pipeline may author into
 caps:
   react_loop: librarian_react_loop_cap   # an orchestration.yaml key; the value stays there
-reach:                           # places the unit reads and writes (src/auto_research/units/reach.py)
-  read: []                       # papers are opened by read_paper, the runtime's accessor
-  write: []
-  stores: {}
+reach:                           # places the unit reads and writes (src/auto_research/units/reach.py); its toolkits are read too
+  read: [software]               # the analysis software; papers are opened by read_paper, the runtime's accessor
+  write: [own]                   # its own folder
+  stores: {db: reader}           # reader keys (its REPLs only); a storing tool is refused
   network: true                  # its processes and tools reach the network (false: REPL and shell jailed without it)
-  environments: []               # none: it has no execution backend
+  environments: all              # every environment its toolkit's catalogue lists (list_env), as built during the run

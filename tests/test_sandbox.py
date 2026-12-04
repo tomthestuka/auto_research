@@ -421,7 +421,7 @@ class TestWorkerReactLoop:
 
         model = _PlainModel()
         w = AnalystAgent(model=model)  # no sandbox/registry
-        with pytest.raises(RuntimeError, match="an analyst with an execution backend needs a sandbox"):
+        with pytest.raises(RuntimeError, match="an analyst needs a sandbox and a toolkit registry"):
             asyncio.run(w.run_brief("q", sender="analyst_lead"))
         assert model.calls == 0
 
@@ -440,8 +440,8 @@ class TestNormalizeToolRaw:
         result = normalize_tool_raw(raw)
         assert result["stdout"] == "hello"
 
-    def test_list_dir_entries_serialized(self) -> None:
-        """list_dir's {path, entries} payload is serialized into stdout."""
+    def test_a_listing_payload_is_serialized(self) -> None:
+        """A {path, entries} payload (a listing tool's) is serialized into stdout."""
         from auto_research.sandbox.runner import normalize_tool_raw
         raw = {"path": "/foo", "entries": ["a", "b", "c"], "exit_code": 0}
         result = normalize_tool_raw(raw)

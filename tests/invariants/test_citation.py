@@ -16,7 +16,6 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -154,8 +153,7 @@ async def _search(self, query, *, limit=10):
 
 #: A text each harness return holds, quoted by the citation that rests on it; a kind absent here
 #: (a listing the run does not control) is cited as a whole receipt.
-_QUOTED = {"read_file": "400.0", "list_dir": "table_12345.csv", "web_fetch": PAGE_NUMBER,
-           "web_search": PAGE_NUMBER}
+_QUOTED = {"read_file": "400.0", "web_fetch": PAGE_NUMBER, "web_search": PAGE_NUMBER}
 
 
 @pytest.mark.parametrize("role", d.ROLES)
@@ -175,9 +173,6 @@ def test_a_harness_return_grounds_no_number(role, tmp_path):  # §9.3.3 every ha
     async def go():
         async with d.open_run(tmp_path) as run:
             calls = run.harness_calls(role)
-            listing = next((c for c in calls if c.kind == "list_dir"), None)
-            if listing is not None:  # a file the listing names, beside the product
-                (Path(listing.arguments["path"]) / "table_12345.csv").write_text("x\n", encoding="utf-8")
             handed, upstream = await _upstream(run, role)
             steps, cite = _evidence(run, role, upstream)
             with mock.patch.object(WebSource, "fetch", _fetch), mock.patch.object(WebSource, "search", _search):
@@ -246,9 +241,10 @@ def test_a_locator_on_a_toolkit_result_is_refused(role, tmp_path):  # §9.3.3 on
 
 
 def test_a_catalog_listing_grounds_nothing():  # §9.3.3 a catalog listing is navigation
-    pytest.skip("needs driver: the lead's catalog_query exists only on a run with a declared store "
-                "(open_run drops the fixture's store tools, drivers._drop_store_tools), and no "
-                "open_run option keeps one")
+    pytest.skip("needs driver: a catalog listing is a toolkit tool declaring returns: navigation (the "
+                "toolkit's catalog tool), which exists only on a run with a declared store (open_run "
+                "drops the fixture's store tools, drivers._drop_store_tools), and no open_run option "
+                "keeps one")
 
 
 def test_a_toolkit_receipt_without_a_recorded_commit_grounds_nothing(tmp_path):  # §9.3.3 a registered toolkit at a recorded commit

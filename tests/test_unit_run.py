@@ -93,9 +93,9 @@ def test_every_shipped_definition_starts_and_spawns_each_of_the_three_up_to_the_
     definitions = load_definitions()
     # The overseer (opt-in, started by the launch, never spawned) holds no grant.
     assert {name: d.grant.spawn if d.grant is not None else None for name, d in definitions.items()} == {
-        **{name: NAMES for name in NAMES}, "overseer": None}
+        **{name: NAMES for name in NAMES}, "overseer": None, "colead": None}
     run = Run(max_agents=12, max_depth=5, scope=_scope())
-    tops = [run.start(definitions[name], instance=name) for name in NAMES]
+    tops = [run.start(definitions[name], instance=name) for name in NAMES]  # the co-lead is no starting unit
     # Each child holds the grant its parent sets (CLAUDE.md §9.7 Grants): here every definition to spawn, no toolkit.
     children = [run.spawn(top, definitions[child].model_copy(update={"grant": Grant(spawn=tuple(NAMES))}),
                           call=f"c{i}", name=f"{top.instance}_c{i}")

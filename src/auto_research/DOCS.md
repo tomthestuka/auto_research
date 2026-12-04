@@ -133,7 +133,7 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `graph.runtime.check_topology_file` (`topology`: the configuration's `topology.yaml`, when present,
   passes the launch's seat checks), `toolkit_contract.check_toolkit_grants` (`toolkit_grants`, after it: every declared toolkit is a
   git checkout whose HEAD commit reads, with a package holding a non-empty `TOOL_MANIFEST`, and every
-  executing definition names exactly one toolkit; the failure names the units naming the toolkit, the
+  executing definition names at least one toolkit; the failure names the units naming the toolkit, the
   toolkit and what is wrong; branch and clean tree are `toolkit_branch_clean`'s),
   `env.check_human_envs` (each `human_envs` prefix has a Python; every toolkit definition's `base`
   is declared), `check_private_variables` (each declared private variable is set, with its
@@ -154,7 +154,7 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `PreflightError`.
 - `auto_research.toolkit_contract` — the toolkit contract: every fact the orchestration relies on
   about a toolkit, read from the `toolkits:` block of `orchestration.yaml` (one or more toolkits, side
-  by side: each unit runs the ones its definition names, an executing unit exactly one). Code reads the toolkit root, package glob, template package, authoring
+  by side: each unit runs the ones its definition names, an executing unit at least one, the first its default). Code reads the toolkit root, package glob, template package, authoring
   branch, fast-test selection and the declared name through it only. The declared name decides
   evidence (`is_toolkit_receipt`, used by `provenance.store.is_evidence`, Phase 3 step 2): a receipt
   records the toolkit whose tool minted it (`owner`, `Receipt.toolkit`), and it is a toolkit result
@@ -362,9 +362,11 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   one folder or nest; a `ValidationError` on a bad field. `toolkit(config=None)` — the first entry
   (what a reader needing one toolkit and no unit takes: the run's default analysis environment, a
   `ToolkitRegistry(Path)`); `toolkit_named(name, config=None)` — the declared toolkit `name` (raises
-  `ValueError` naming the declared ones); `unit_toolkit(definition)` — the one toolkit an executing
-  unit's REPL and shell run on (raises `ValueError` unless its definition names exactly one: a
-  process's receipts and store writes stamp one toolkit commit); `environment_names(contract)` — its
+  `ValueError` naming the declared ones); `unit_toolkits(definition)` — the toolkits a unit runs, in
+  its definition's order, the first its default (its shell, default REPL and agent process start in that
+  toolkit's `default_env`); each runs in REPLs of its own, so each process stamps its own toolkit's
+  commit (row T1; raises `ValueError` for an undeclared name or an executing unit naming none);
+  `environment_names(contract)` — its
   `envs/<name>/` folders holding an `env.yaml`. `bind(config)` — bind a configuration held as
   data; `reset()` — unbind (tests: `tests/conftest.py` resets around every test).
   `is_toolkit_producer(produced_by) -> bool`; `owner(produced_by) -> str | None` (the declared
@@ -472,3 +474,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-12-03 — `RunControl.stopping` (read-only): the stop steps' task, which the oracle's drivers await after a run incident so its cancel lands in the entry it ended (main's ruling after the S3 merge).
 - 2026-12-03 — `RunControl.note_owed`/`owed_by`: a text to a working seat is owed until it texts back or
   ends its turn (read by `SeatRouter.outstanding`, so `wait_for_reply` holds for it).
+- 2026-12-04 — Row T1 (module unit_repl): a unit may run several toolkits. `unit_toolkit` retired for `unit_toolkits(definition)` (in order, the first the default; an executing unit names at least one, each name once); `check_toolkit_grants` drops "exactly one" and keeps every refusal of a name that is not a toolkit.

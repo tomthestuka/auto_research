@@ -10,8 +10,7 @@ pipeline's run path (``graph.runtime.wire_seats``) is one client of it.
 What a unit needs and the pipeline does not own lives here too: its processes
 (:class:`UnitProcesses`: its shell, its opener, its ``/tmp``; :func:`unit_tmp`, :func:`unit_reach`,
 :func:`unit_opener`), its store keys (:func:`issue_unit_keys`), its definition and seat file
-(:func:`bind_definition`, :func:`run_on_seat`), its read-only tools (:func:`readonly_tools_for`) and
-the quick channel (:func:`channel_router`, :func:`join_channel`, :func:`attach_channel`).
+(:func:`bind_definition`, :func:`run_on_seat`) and the quick channel (:func:`channel_router`, :func:`join_channel`, :func:`attach_channel`).
 
 Imports: nothing of ``auto_research.graph`` (an import-boundary test
 pins it); the heavier modules are imported where they are used.
@@ -31,11 +30,6 @@ from auto_research.sandbox.workspace import agent_dir, create_run_workspace, run
 
 #: The runtime's own reconciler login to a store (``graph.runtime.start_run_stores`` issues it).
 RECONCILER_UNIT = "reconciler"
-
-#: The tool sets a unit without an execution backend reads through a ``ReadOnlyToolProvider``
-#: (:func:`readonly_tools_for`); the librarian's ``literature`` is its own provider's.
-READ_ONLY_SETS: frozenset[str] = frozenset({"read_file", "list_dir", "web", "papers", "catalog"})
-
 
 def environment_binds(reach: Any, environment: Any, catalogue: Any) -> list[Path]:
     """The folders of the environments other than ``environment`` (the process's own) that a unit's
@@ -65,6 +59,8 @@ def _builtin_server_config(
     reach: Any,
     tmp: Path | None = None,
     catalogue: Any = None,
+    extra_ro: Sequence[str] = (),
+    extra_env: Mapping[str, str] | None = None,
 ) -> dict:
     """Build the default builtin-MCP-server config dict: one unit's shell (step 3, L1c).
 
@@ -76,6 +72,10 @@ def _builtin_server_config(
     ``tmp``: the unit's private ``/tmp`` (:func:`unit_tmp`), shared with its REPLs and left for its
     starter to remove; default, the server's own, removed with it.
 
+    ``toolkit_root`` is the unit's default toolkit, the one on the shell's ``PYTHONPATH``; the other
+    toolkits it names are in its reach (``units.resolve_reach``), so bound read-only as they stand (row
+    T1: navigation; their tools run in their own REPLs).
+
     The server runs in ``environment`` (the toolkit's default one, ``env.analysis_environment``),
     started as the REPL is: a pipeline environment through the shared launcher
     (``envs.in_environment``: a clean start, its activation sourced inside the jail, its ``bin``
@@ -83,7 +83,9 @@ def _builtin_server_config(
     ``PYTHONPATH``); a human environment from its activation script sourced clean
     (``_source_ini_env``: no credential, conda activation or launching-shell state rides along).
     ``probe`` (the environment's ``env.yaml`` probe) supplies the probe example in ``bash_exec``'s
-    description, so no domain string lives in this source.
+    description, so no domain string lives in this source. ``extra_ro`` and ``extra_env``: folders
+    bound read-only and variables set for this server alone (a co-lead's throwaway CI store: its socket
+    folder and its variables, ``units.colead``).
 
     **The server runs inside the OS jail** (unconditional, D25), with the reach its unit's REPL
     gets (F20). Its source is passed
@@ -109,7 +111,7 @@ def _builtin_server_config(
     if pipeline:
         env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": os.environ.get("HOME", "/tmp")}
         script = in_environment(environment, f'{shlex.quote(python)} "$@"', toolkit_root, pass_args=True,
-                                keep=("AR_ENV_PROBE", "PYTHONPYCACHEPREFIX"), quiet=True)
+                                keep=("AR_ENV_PROBE", "PYTHONPYCACHEPREFIX", *(extra_env or {})), quiet=True)
         command = ["/bin/bash", "--noprofile", "--norc", "-c", script, "_", *command[1:]]
     else:
         if environment.activate is None:
@@ -124,6 +126,7 @@ def _builtin_server_config(
         env["PATH"] = str(environment.prefix / "bin") + os.pathsep + env.get("PATH", "")
     if probe:
         env["AR_ENV_PROBE"] = probe
+    env.update(extra_env or {})
 
     # A user site-packages under the (persistent) jail home would run code at the next start.
     env["PYTHONNOUSERSITE"] = "1"
@@ -158,7 +161,7 @@ def _builtin_server_config(
     policy = jail.unit_policy(
         kind="shell", read=tuple(map(str, reach.read)), write=mine, toolkits=(str(toolkit_root),),
         extra_ro=(str(authoring), *(str(folder) for folder in built), *own,
-                  *((str(cache.parent),) if cache else ())),
+                  *((str(cache.parent),) if cache else ()), *map(str, extra_ro)),
         # Its unit's own home, outside every agent-writable folder (keyed by the unit's folder).
         tmp=tmp, home=private_tmp("shell-home", writable[0] if writable else scratch), label="shell",
         network=reach.network,  # the unit's reach (G1): off where its definition says so
@@ -235,13 +238,6 @@ def unit_opener(unit: Any, *, run_id: str, instance: str, tmp: Path | None) -> A
     opener = Opener.for_unit(read=reach.read, write=reach.write, tmp=tmp, label=f"opener-{instance}")
     unit.opener = opener
     return opener
-
-
-def _reach_read(unit: Any, *, run_id: str, instance: str) -> tuple[Path, ...]:
-    """The folders ``unit`` reads (its reach's ``read``), as its read tools name them; none for a
-    seat that is no unit."""
-    reach = unit_reach(unit, run_id=run_id, instance=instance)
-    return reach.read if reach is not None else ()
 
 
 def _give_opener(unit: Any, opener: Any | None) -> None:
@@ -611,8 +607,8 @@ async def issue_unit_keys(
     (``reach.stores``), issued into ``keys`` (the run's ``store.keys.RunKeys``): ``units`` maps each
     instance name to its ``UnitDefinition``, ``stores`` are the run's bound stores
     (``store.config`` entries; the run path's ``graph.runtime.bound_stores()``); returns
-    ``{instance: Credentials}`` (:func:`wire_unit` hands them to the unit's REPLs and its catalog
-    query), without the units whose definition names no store. Recorded per unit
+    ``{instance: Credentials}`` (:func:`wire_unit` hands them to the unit's REPLs and its view of the
+    store's records, :func:`store_records`), without the units whose definition names no store. Recorded per unit
     (``store.credentials.issue``: role, principal, key id; never a secret). Empty when the run binds
     no store; raises when it binds stores without the one a definition names (never a silent
     absence: the unit would run without its store)."""
@@ -695,43 +691,7 @@ def run_on_seat(unit: Any, seat: Any) -> None:
         unit.prompt = unit._default_prompt()
 
 
-# ── read-only tools and the quick channel ──────────────────────────────────────────────────
-
-
-def readonly_tools_for(
-    definition: Any,
-    *,
-    roots: Sequence[Path],
-    retrieval: Any = None,
-    web_source: Any = None,
-    catalog: Mapping[str, Any] | None = None,
-    opener: Any = None,
-) -> Any:
-    """The read-only inspection tools (``agents.react.ReadOnlyToolProvider``) of a unit of
-    ``definition`` (a ``UnitDefinition``): its reads answered by ``opener`` (the unit's,
-    :func:`unit_opener`), ``roots`` naming its reach's folders in the tools' descriptions.
-
-    What it declares follows the definition's tool sets: the paper knowledge base (``text_search``)
-    with ``papers``, the stores' catalogs (``catalog``: store name → the unit's own login,
-    :func:`issue_unit_keys`) with ``catalog``; ``open_paper`` never (a unit reads papers through its
-    receipted ``read_paper``). Refused for a definition with an execution backend (its reads are the
-    backend's) or without a read-only set (:data:`READ_ONLY_SETS`): no unit is handed a default
-    loop."""
-    from auto_research.agents.react import ReadOnlyToolProvider
-
-    sets = set(definition.tool_sets)
-    if definition.execution or not sets & READ_ONLY_SETS:
-        raise ValueError(f"{definition.name}: no read-only tool loop is defined for a definition with "
-                         f"tool sets {sorted(sets)} and execution {definition.execution}")
-    return ReadOnlyToolProvider(
-        roots=list(roots),
-        retrieval=retrieval,
-        web_source=web_source,
-        catalog=catalog if "catalog" in sets else None,
-        include_text_search="papers" in sets,
-        include_open_paper=False,
-        opener=opener,
-    )
+# ── the quick channel ──────────────────────────────────────────────────
 
 
 def channel_router(
@@ -803,8 +763,9 @@ class RunContext:
     stores; ``orch`` is the run's configuration (default the configured ``orchestration.yaml``);
     ``sandbox_settings`` the first declared toolkit's prepared settings
     (``graph.runtime.prepare_run_environments``), another toolkit's built from ``orch``;
-    ``retrieval`` and ``web_source`` the read-only tools' knowledge base and web source (default
-    ``SqliteRetrievalBackend()`` and ``WebSource()``); ``router`` the quick channel each unit joins.
+    ``retrieval`` and ``web_source`` the units' paper knowledge base and web source (default
+    ``SqliteRetrievalBackend()`` and ``WebSource()``, built by the tools that read them); ``router``
+    the quick channel each unit joins.
     ``registries`` (one per executing unit, by instance: each reads its toolkit at the commit its
     unit's REPL pins, row K7) and ``sandboxes`` (each executing unit's REPL, which the caller starts
     and closes) are filled as units are wired.
@@ -835,9 +796,9 @@ class RunContext:
         return self.orch if self.orch is not None else config_paths.load_orchestration_config()
 
     def settings_for(self, contract: Any) -> SandboxSettings:
-        """Where a unit on ``contract`` (a ``ToolkitContract``) runs its REPL and shell: the prepared
-        ``sandbox_settings`` for the first declared toolkit, another's from the configuration, built
-        once per toolkit."""
+        """Where a unit's REPLs of ``contract`` (a ``ToolkitContract``) run by default, and its shell when
+        that toolkit is the unit's default (row T1): the prepared ``sandbox_settings`` for the first
+        declared toolkit, another's from the configuration, built once per toolkit."""
         from auto_research.toolkit_contract import toolkit
 
         if contract.name not in self._settings:
@@ -872,44 +833,72 @@ def _identify(unit: Any, instance: str, run: RunContext) -> None:
     _attach_monitor(unit, run.monitor)
 
 
+def _union_catalogue(catalogues: Sequence[Any]) -> Any:
+    """``() -> list[Environment]``: every environment the ``catalogues`` (each ``SandboxSettings.catalogue``,
+    one per toolkit a unit runs) list, each name once, the first toolkit's first (row T1: ``list_env``
+    lists the union of a unit's toolkits' environments; its reach filters it)."""
+    def listed() -> list[Any]:
+        seen: dict[str, Any] = {}
+        for catalogue in catalogues:
+            for environment in (catalogue() if catalogue is not None else ()):
+                seen.setdefault(environment.name, environment)
+        return list(seen.values())
+
+    return listed
+
+
 async def _wire_execution(unit: Any, instance: str, run: RunContext, held: Any | None) -> Path:
     """An executing unit's backend (``execution: true``), wired and not started (step 5 R2g: it
     starts at the unit's first turn, ``Unit._react``): its ``/tmp`` made fresh (:func:`unit_tmp`);
-    its shell server (the builtin one, jailed over its reach, in its toolkit's default environment,
-    the run folder its working directory) held in ``run.processes``; its toolkit's registry (one per
-    toolkit, loaded with the shell's tools as the launch probe listed them, :func:`shell_listing`); its
-    REPL (``PersistentSandbox`` on its toolkit's checkout, in that environment, over its reach and
-    ``/tmp``, its store keys in its environment only), its view of the store's records and its
-    aborter on the run's stop channel. Its registry is its own (row K7): it reads the toolkit at the
-    commit its REPL pins, moved at the unit's fresh turns (``Unit.take_toolkit``), so a peer's landing
-    declares nothing new under a running turn. Returns its ``/tmp``."""
+    its shell server (the builtin one, jailed over its reach, in its default toolkit's default
+    environment, the run folder its working directory, every toolkit it names bound read-only through
+    its reach, the default alone on its ``PYTHONPATH``) held in ``run.processes``; its registry over the toolkits it
+    names (``toolkit_contract.unit_toolkits``, loaded with the shell's tools as the launch probe listed
+    them, :func:`shell_listing`); its REPLs (row T1: one ``PersistentSandbox`` per toolkit it names,
+    the default's holding the others', each on its toolkit's checkout in that toolkit's default
+    environment, over its reach and ``/tmp``, its store keys in their environment only; the others
+    start at their toolkit's first call), its view of the store's records and its aborter on the run's
+    stop channel. ``list_env`` lists the union of its toolkits' environments (:func:`_union_catalogue`).
+    Its registry is its own (row K7): it reads each toolkit at the commit that toolkit's REPL pins,
+    moved at the unit's fresh turns (``Unit.take_toolkit``), so a peer's landing declares nothing new
+    under a running turn. Returns its ``/tmp``."""
     from auto_research.sandbox.mcp_client import MCPToolClient
     from auto_research.sandbox.persistent import PersistentSandbox
     from auto_research.sandbox.registry import ToolkitRegistry
-    from auto_research.toolkit_contract import unit_toolkit
+    from auto_research.toolkit_contract import unit_toolkits
 
     run_id = run.run_id
-    contract = unit_toolkit(unit.definition)
-    settings = run.settings_for(contract)
+    contracts = unit_toolkits(unit.definition)
+    contract, settings = contracts[0], run.settings_for(contracts[0])
+    catalogue = (settings.catalogue if len(contracts) == 1
+                 else _union_catalogue([run.settings_for(c).catalogue for c in contracts]))
     reach = unit_reach(unit, run_id=run_id, instance=instance)
     tmp = unit_tmp(run_id, instance, fresh=True)
     server = _builtin_server_config(settings.environment, contract.root, cwd=run_dir(run_id),
-                                    probe=settings.probe, reach=reach, tmp=tmp, catalogue=settings.catalogue)
+                                    probe=settings.probe, reach=reach, tmp=tmp, catalogue=catalogue)
     listing = await shell_listing(settings, contract)
     shell = run.processes.add_shell(instance, MCPToolClient(servers=[server]), tmp, listing)
     registry = run.registries[instance] = ToolkitRegistry(
-        contract, disabled_tools=run.config().get("disabled_tools") or [])
-    registry.load_mcp(listing)  # its own toolkit's shell's tools
+        contracts, disabled_tools=run.config().get("disabled_tools") or [])
+    registry.load_mcp(listing)  # its default toolkit's shell's tools
+    store_env = held.env() if held is not None else None
+    others = {other.name: PersistentSandbox(
+        toolkit_root=other.root, workdir=unit.report_dir, environment=run.settings_for(other).environment,
+        environments=catalogue, store_env=store_env, reach=reach, tmp=tmp, view_owner=run_id,
+        label=f"repl-{other.name}", toolkit=other.name,
+    ) for other in contracts[1:]}
     sandbox = PersistentSandbox(
         toolkit_root=contract.root,
         workdir=unit.report_dir,
         mcp_client=shell,
         environment=settings.environment,
-        environments=settings.catalogue,
-        store_env=held.env() if held is not None else None,
+        environments=catalogue,
+        store_env=store_env,
         reach=reach,
         tmp=tmp,
         view_owner=run_id,
+        toolkit=contract.name,
+        other_toolkits=others,
     )
     unit.sandbox, unit.registry = sandbox, registry
     unit.shell_start = functools.partial(run.processes.start, instance)
@@ -934,8 +923,8 @@ async def wire_unit(unit: Any, instance: str, run: RunContext) -> None:
     4. with ``execution``: its shell, registry and REPL (:func:`_wire_execution`), none started:
        every process of a unit starts at its first turn (``Unit._react``; user ruling Q7);
     5. its opener over its reach (:func:`unit_opener`; its ``/tmp`` when it executes);
-    6. without ``execution``, with a read-only set: its read-only tools (:func:`readonly_tools_for`,
-       its catalog logins with ``catalog``), minting into the run's store under its source;
+    6. its paper knowledge base and web source (``run.retrieval``, ``run.web_source``), which its turns'
+       tools read (every team unit executes, user ruling 2026-12-04; the overseer runs no tool);
     7. its driver, opener and ``/tmp`` closed with ``run.processes`` (:meth:`UnitProcesses.adopt`;
        one unit's alone, its REPL included, by :meth:`UnitProcesses.close`);
     8. on the quick channel (:func:`join_channel`) when the run has one;
@@ -972,27 +961,9 @@ async def wire_unit(unit: Any, instance: str, run: RunContext) -> None:
             raise RuntimeError(f"{instance}: its definition ({definition.name}) names store {names} in "
                                f"reach.stores, which the run binds, but {why}")
     tmp = await _wire_execution(unit, instance, run, held) if definition.execution else None
-    if held is not None and getattr(unit, "store_records", None) is None:
-        # Its view of the store's records without a backend (the lead): a brief's records are read there.
-        unit.store_records = store_records(held, run_reconciler(run.keys, held.store))
     opener = unit_opener(unit, run_id=run.run_id, instance=instance, tmp=tmp)
-    if not definition.execution and set(definition.tool_sets) & READ_ONLY_SETS:
-        if getattr(unit, "tools", None) is None:
-            from auto_research.retrieval import SqliteRetrievalBackend
-            from auto_research.sources import WebSource
-
-            unit.tools = readonly_tools_for(
-                definition,
-                roots=_reach_read(unit, run_id=run.run_id, instance=instance),
-                retrieval=run.retrieval if run.retrieval is not None else SqliteRetrievalBackend(),
-                web_source=run.web_source if run.web_source is not None else WebSource(),
-                catalog={held.store: held} if held is not None else {},
-                opener=opener,
-            )
-        # What it reads is receipted under its source, so it can ground its report.
-        if getattr(unit.tools, "receipts", None) is None:
-            unit.tools.receipts = unit.receipts
-            unit.tools.receipt_source = unit.source
+    # Its paper knowledge base and web source, read by its role's tools each turn (``Unit.execution_source``).
+    unit.retrieval, unit.web_source = run.retrieval, run.web_source
     _give_opener(unit, opener)
     run.processes.adopt(instance, unit, tmp)
     if run.router is not None:

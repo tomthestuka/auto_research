@@ -16,7 +16,7 @@ member is named in code), which names each seat's member; a configuration withou
 config-free `schemas.topology.default_topology` (each seat on its definition's role's first member,
 `launch_topology`). Either is the reviewer at the root, the librarian and the coordinating analyst
 `analyst_lead` under it, the coordinator briefed to coordinate (`COORDINATOR_BRIEF`) and edited to hold
-the catalog and the coding pipeline (`COORDINATOR_EDITS`). Every other edge is inside a unit's own turn:
+the coding pipeline (`COORDINATOR_EDITS`: its summary and grant; it executes like every analyst). Every other edge is inside a unit's own turn:
 `spawn`, `rebrief`, `wait_for_reply`, `ask`, `message` (`units.spawn`, `guard.channel`). A non-root
 starting seat is idle until its parent briefs it; its human brief is prefixed to its parent's first
 brief to it (Q1).
@@ -369,3 +369,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-03 — Row S3 (subtree stop): `wire_seats` sets `Spawner.seat_closer` to the run's `UnitProcesses.close`, so a parent's stop closes a starting seat's processes (REPL, driver, shell, opener, `/tmp`) and no one else's.
 - 2026-12-03 — Row S5 (subtree stop, resume): `run_research` reads the stopped set from the ledger before the wiring and passes it to `wire_seats(stopped=)`, which builds no stopped seat (main's ruling Q2); `_restore_run` completes each open stop (`Spawner.complete_stops`) after the inboxes, before `run.resume`.
 - 2026-12-03 — Row S5 (subtree stop): `command_context(spawner=)`: the roster lists stopped instances, unwired ones included, "stopped by <parent>" with their seat-file model; `wire_seats` passes the run's spawn registry.
+- 2026-12-04 — `FORMAT_CHANGES[7]` (row T1, module unit_repl): a unit may run several toolkits, each turn's start recording the commit each toolkit's REPL reads.

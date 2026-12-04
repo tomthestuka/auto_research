@@ -30,7 +30,7 @@ from tests.doubles import DoneConnector
 #: The launch checks that read the starting seats (``units.definitions.launch_definitions``) or the run's
 #: toolkits, run by these tests as production registers them; the rest need servers or paid calls.
 SEAT_CHECKS = ("database_health", "author_reviewer_decorrelation", "unit_definitions", "reach_excludes_repo",
-               "reach_excludes_other_toolkits", "toolkit_grants")
+               "toolkit_grants")
 
 
 def test_a_unit_with_children_keeps_rebrief_and_regrant_a_regrant_withdrew():
@@ -257,8 +257,8 @@ def test_a_unit_with_an_empty_spawn_list_rebriefs_its_starting_child_and_is_refu
     turn = _your_turn(first[0])
     assert "rebrief hands one its next brief" in turn and "spawn" not in turn, turn
     described = {d["name"]: d for d in first[0].definitions}
-    # Each whole definition, nested descriptions included, without its absolute paths (read_file's and
-    # list_dir's name the test's folders, whose names hold the word).
+    # Each whole definition, nested descriptions included, without its absolute paths (read_file's
+    # names the test's folders, whose names hold the word).
     assert not [name for name, d in described.items()
                 if "spawn" in re.sub(r"/[^\s,\"]+", "", json.dumps(d))], sorted(described)
     assert "read_paper" in described["read_file"]["description"]

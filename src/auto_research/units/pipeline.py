@@ -715,6 +715,8 @@ class Chain:
         #: Each commit a link of this turn landed, its session by SHA: a stop mints any whose ``commit``
         #: receipt the cancelled call never minted (row S4).
         self._committed: dict[str, Any] = {}
+        #: Each open link's co-lead (``units.colead.LinkReviews``, row C1), by group.
+        self._coleads: dict[str, Any] = {}
 
     # ── the pipeline's layout (row K6) ──────────────────────────────────────────────────────────
 
@@ -813,16 +815,31 @@ class Chain:
         "" for a holder that runs no toolkit there."""
         if not self.runs_target() or not hasattr(self.lead, "move_toolkit"):
             return ""
+        target = self._target_name()
+        # The REPL that moves is the target's (row T1: one per toolkit the holder runs); it restarts only
+        # when it was running, and the holder's other REPLs keep their variables (T1-F7).
+        repl_of = getattr(getattr(self.lead, "sandbox", None), "repl_of", None)
         try:
-            head = await self.lead.move_toolkit(why="commit")
+            moving = repl_of(target) if repl_of is not None else None
+        except KeyError:
+            moving = None
+        alive = bool(getattr(moving, "holds_session", False))
+        failed = getattr(moving, "start_failure", None)
+        try:
+            head = await self.lead.move_toolkit(why="commit", toolkit=target)
         except Exception as exc:  # noqa: BLE001 — the landing stands; the holder is told what did not move
-            return (f"Your view of {self._target_name()} could not move to the landed commit "
+            return (f"Your view of {target} could not move to the landed commit "
                     f"({type(exc).__name__}: {exc}); the tool becomes callable at your next turn.")
         if head is None:
             return ""
         self._holder_moved = True
-        return (f"Your toolkit {self._target_name()} now reads at {head[:10]}: the tool is declared to "
-                "you and callable in this turn. Your REPL restarted on it, so its earlier variables are gone.")
+        if failed:  # its REPL never started (T1-F5): the tool runs in a unit whose REPL on it does
+            return (f"Your toolkit {target} now reads at {head[:10]}: the tool is declared to you. Your "
+                    f"{target} REPL could not start ({failed}); brief a unit running {target} to call it.")
+        repl = (f"Your {target} REPL restarted on it, so its earlier variables are gone." if alive else
+                f"Your {target} REPL starts on it at its first call.")
+        return (f"Your toolkit {target} now reads at {head[:10]}: the tool is declared to "
+                f"you and callable in this turn. {repl}")
 
     async def announce(self) -> None:
         """The chain closed (nothing open, nothing queued): when it landed at least one tool, every
@@ -1035,6 +1052,7 @@ class Chain:
         try:
             await self._open(spec, brief, name, started)
         except Exception as exc:  # noqa: BLE001 — an unopenable link is a result, not a crash
+            await self._end_colead(name, "its link did not open")
             # A dirty authoring branch is the known case (ToolkitBranchUnclean); anything else
             # that stops a session from opening is treated the same way, because an F6-class
             # crash here would kill a run that still has a report to write.
@@ -1110,6 +1128,14 @@ class Chain:
             # or the refusal as the link's failure to open.
             raise RuntimeError(self.choose_layout())
         layout = self.layout
+        reviews = None
+        from auto_research.units.unit import Unit
+
+        if (building and layout is not None and self.colead is None and not self.allow_correlated_review
+                and isinstance(self.lead, Unit)):
+            # The link's co-lead, a unit of its own under the holder (row C1): every review of the link
+            # is one keyed turn of it.
+            reviews = self._coleads[building] = await self._open_colead(building, layout)
         return build_authoring_session(
             spec,
             target=pipeline_target(self.lead),  # the holder's grant: the toolkit this link authors into
@@ -1124,8 +1150,38 @@ class Chain:
             direct_branch=self.direct_branch,
             monitor=self.lead.monitor,
             colead_member=None if layout is None else layout.colead.config.name,
+            **({"run_review": reviews} if reviews is not None else {}),
             **({"reopen": self._reopening} if getattr(self, "_reopening", None) is not None else {}),
         )
+
+    async def _open_colead(self, group: str, layout: Any) -> Any:
+        """The co-lead of the link ``group`` opens (``units.colead.open_link_colead``): the holder's n-th
+        link of the run (its ``pipeline.link.open`` lines up to this group's; without a ledger, its member
+        units on the run's table), on the layout's co-lead member; read back at a reopen."""
+        from auto_research.agents.history import HistoryError
+        from auto_research.units.colead import COLEAD, open_link_colead
+
+        holder = self._holder()
+        try:
+            opened = [str((r.get("data") or {}).get("group")) for r in self.lead._ledger_rows()
+                      if r.get("event") == LINK_OPEN and r.get("actor") == holder]
+            number = len(opened) - opened[::-1].index(group) if group in opened else len(opened) + 1
+        except HistoryError:
+            held = self.run.instances.values() if self.run is not None else ()
+            number = 1 + sum(1 for i in held if i.parent == holder and i.kind == "member"
+                             and getattr(i.definition, "name", None) == COLEAD)
+        run_id = getattr(self.lead.monitor, "run_id", None) or Path(self.worktree_base).parent.name
+        reviews = await open_link_colead(
+            holder=self.lead, number=number, member=layout.colead.config.name, target=pipeline_target(self.lead),
+            table=self.run, call=group[len(holder) + 1:].replace("/", "_"), run_id=run_id,
+            author_provider=layout.coder.provider, reopen=getattr(self, "_reopening", None) is not None)
+        return reviews
+
+    async def _end_colead(self, group: str, reason: str) -> None:
+        """The link ``group``'s co-lead ends with its link (``unit.end``)."""
+        reviews = self._coleads.pop(group, None)
+        if reviews is not None:
+            await reviews.close(reason)
 
     def _holder(self) -> str:
         return getattr(self.lead, "agent_key", None) or getattr(self.lead, "role", None) or "holder"
@@ -1173,6 +1229,9 @@ class Chain:
             session.brief, brief.bound = brief, True
             # The earlier links it builds on, as they stand, for the coder and the co-lead (ruling 6).
             session.dependencies = lambda: dependency_states(brief, self.briefs)
+            reviews = self._coleads.get(name)
+            if reviews is not None:  # its CI store is seeded with the brief's validation records, as it stands
+                reviews.validation = lambda: getattr(brief.value, "validation_data", None) or ()
         try:
             await session.connect()
         except Exception:
@@ -1302,6 +1361,7 @@ class Chain:
             summary=f"Tool authoring {result.status}: {spec.proposed_tool_name}",
             data={"result": result.model_dump(mode="json"), "brief_id": brief_id, "group": group.name},
         )
+        await self._end_colead(group.name, "its link closed")
         try:
             await session.aclose()
         except Exception as exc:  # noqa: BLE001 — a session that will not close is a result, not a crash
@@ -1937,6 +1997,7 @@ class Chain:
                                     summary=f"Closing the coding session {group.name} failed",
                                     data={"error": repr(exc), "group": group.name})
         # A close a cancel cut stays registered (D8): the run's teardown closes it again.
+        await self._end_colead(group.name, "its link closed")
         self._release(group, session)
 
     async def _fail_restored(self, name: str, brief: Any, why: str) -> str:
@@ -1945,6 +2006,7 @@ class Chain:
         group = self.groups.pop(name, None)
         if group is not None:
             await self._close_session(group)
+        await self._end_colead(name, "its link closed")  # one opened before the restore failed (review C1 F6)
         spec = brief.value
         brief.bound = False
         if brief.locked_by is None:
@@ -1983,6 +2045,7 @@ class Chain:
         raised: BaseException | None = None
         for group in list(self.groups.values()):
             try:
+                await self._end_colead(group.name, f"stopped by {by}")  # its co-lead first: leaf to root
                 if getattr(group.session, "start_failed", None) is not None:
                     # Its coding program never started: closed start_failed, its credit given back, as
                     # every start failure is (main's ruling; the credit rule covers programs that ran).
@@ -2134,6 +2197,7 @@ class Chain:
 
     async def _end_group(self, name: str, by: str) -> None:
         """The group's ``unit.end`` "stopped by <by>" (its holder's comes after it: leaf to root)."""
+        await self._end_colead(name, f"stopped by {by}")  # its co-lead first: leaf to root
         monitor = getattr(self.lead, "monitor", None)
         if monitor is not None:
             reason = f"stopped by {by}"
@@ -2424,6 +2488,15 @@ class Pipeline:
             await record("analyst.tool.authored", by, f"Tool authoring {result.status}: {tool}",
                          {"result": result.model_dump(mode="json"), "brief_id": opened.get("brief_id"),
                           "group": name, "stopped": by, "holder": holder, "resumed": True})
+            # Its co-lead (row C1) ends first, as a live stop ends it: leaf to root.
+            segment = name[len(holder) + 1:].replace("/", "_")
+            for colead in [str(r.get("actor")) for r in rows if r.get("event") == "unit.spawn"
+                           and (r.get("data") or {}).get("definition") == "colead"
+                           and (r.get("data") or {}).get("parent") == holder
+                           and (r.get("data") or {}).get("call") == segment]:
+                closer = getattr(monitor, "close_instance", None)
+                if closer is not None:
+                    await closer(colead, reason=f"stopped by {by}")
             await record("unit.end", name, f"{name} ended: stopped by {by}",
                          {"instance": name, "reason": f"stopped by {by}"})
             closed.append(name)

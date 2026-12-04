@@ -967,20 +967,6 @@ def test_a_product_committed_during_the_pass_is_left_for_the_next_one_whatever_i
     asyncio.run(go())
 
 
-def test_the_catalog_query_lists_the_latest_claim_first_whatever_its_recorded_claim_time(env):
-    from auto_research.store import query
-
-    async def go():
-        subject = _subject()
-        async with Producer(env) as w:
-            first, _ = await w.product(subject, b"first", n=0)
-            second, _ = await w.product(subject, b"second", n=1)
-        await _step_back(env, product=second)
-        listed = await query.run(env.store.admin_dsn(), query.check({"subject": subject}), store="db")
-        assert [row["recipe_hash"] for row in listed["rows"]] == [second, first]
-    asyncio.run(go())
-
-
 def _toolkit_catalog_query() -> str:
     """The configured toolkit's ``data_catalog`` query (``catalog_utils/lib/catalog_read.py`` ``_QUERY``),
     read as data: the toolkit's CI store gives its tests no admin role to record a time out of order."""
@@ -1279,9 +1265,7 @@ def test_a_retired_current_product_hands_its_pointer_to_the_newest_qualifying_ot
     assert not any(_versions(env, k) for k in keys)
 
 
-def test_retiring_the_only_product_leaves_its_pointer_at_none_and_the_catalog_lists_it_as_retired(env, tmp_path):
-    from auto_research.store import query
-
+def test_retiring_the_only_product_leaves_its_pointer_at_none_and_the_catalog_records_it_retired(env, tmp_path):
     pw = _human_file(env, tmp_path)
 
     async def setup():
@@ -1297,12 +1281,8 @@ def test_retiring_the_only_product_leaves_its_pointer_at_none_and_the_catalog_li
         assert (await _current(env, subject))["recipe_hash"] is None
         await reconcile.reconcile(env.store, run="t-retire-only")  # nothing qualifies, nothing is flagged
         assert (await _current(env, subject))["recipe_hash"] is None
-        asked = query.check({"view": "current", "subject": subject})
-        listed = await query.run(env.store.admin_dsn(), asked, store="db")
-        assert [row["recipe_hash"] for row in listed["rows"]] == [None]
-        asked = query.check({"view": "products", "subject": subject, "state": "retired"})
-        listed = await query.run(env.store.admin_dsn(), asked, store="db")
-        assert [(row["recipe_hash"], row["reason"]) for row in listed["rows"]] == [(only, "not needed")]
+        retired = await _state(env, only)
+        assert (retired["state"], retired["reason"]) == ("retired", "not needed")
     asyncio.run(check())
 
 

@@ -5,7 +5,7 @@ top-level folders are its packages, the package an author mirrors, the branch th
 onto, how its fast tests are selected) is a field of :class:`ToolkitContract`. The contracts come
 from the ``toolkits:`` block of ``orchestration.yaml``, a list of one or more toolkits (CLAUDE.md
 §9.5). Code reads these facts through this module only. Each unit runs the toolkits its definition
-names (``UnitDefinition.toolkits``; an executing unit exactly one, :func:`unit_toolkit`); the first
+names (``UnitDefinition.toolkits``, :func:`unit_toolkits`, the first its default); the first
 declared toolkit is :func:`toolkit` (the coding pipeline's target travels with its session; a
 pipeline function run by hand takes :func:`pipeline_toolkit`).
 Toolkits side by side share no name,
@@ -205,19 +205,26 @@ def toolkits(config: dict | None = None) -> list[ToolkitContract]:
 
 def toolkit(config: dict | None = None) -> ToolkitContract:
     """The first declared toolkit: what a reader needing one toolkit and no unit takes (a unit's own
-    is its definition's, :func:`unit_toolkit`; the coding pipeline's target, its session's)."""
+    are its definition's, :func:`unit_toolkits`; the coding pipeline's target, its session's)."""
     return toolkits(config)[0]
 
 
-def unit_toolkit(definition) -> ToolkitContract:
-    """The toolkit an executing unit's REPL and shell run on: the one its definition names
-    (``UnitDefinition.toolkits``). An executing unit names exactly one: its receipts and its store
-    writes stamp one toolkit commit per process. Raises ``ValueError`` otherwise (the launch's
-    ``toolkit_grants`` item refuses such a definition first)."""
-    if len(definition.toolkits) != 1:
-        raise ValueError(f"unit {definition.name} runs its tools in one toolkit's processes; name exactly "
-                         f"one toolkit under toolkits (found {len(definition.toolkits)})")
-    return toolkit_named(definition.toolkits[0])
+def unit_toolkits(definition) -> list[ToolkitContract]:
+    """The toolkits a unit runs: the ones its definition names (``UnitDefinition.toolkits``), in order;
+    the first is its default (its shell, default REPL and agent process start in that toolkit's
+    ``default_env``). Each runs in REPLs of its own (``sandbox.persistent.PersistentSandbox``), so each
+    process stamps its own toolkit's commit. Raises ``ValueError`` for a name the contract does not
+    declare (:func:`toolkit_named`), for an executing unit naming none (its REPL and shell run on its
+    default toolkit) and for a name given twice (one REPL per toolkit)."""
+    if definition.execution and not definition.toolkits and "submission" not in definition.reach.read:
+        # Row C1: a unit whose reach reads a submission (the co-lead) runs that tree's code, as navigation.
+        raise ValueError(f"unit {definition.name} runs its tools in its toolkits' processes; name at least "
+                         "one toolkit under toolkits (the first is its default)")
+    twice = sorted({name for name in definition.toolkits if list(definition.toolkits).count(name) > 1})
+    if twice:
+        raise ValueError(f"unit {definition.name} names {', '.join(twice)} more than once under toolkits; "
+                         "name each toolkit once")
+    return [toolkit_named(name) for name in definition.toolkits]
 
 
 def toolkit_named(name: str, config: dict | None = None) -> ToolkitContract:
@@ -516,8 +523,8 @@ def check_toolkit_grants() -> None:
     a seat's edit may name, is a toolkit. Its root is a git checkout (a ``.git`` there) whose HEAD
     commit reads (``provenance.capture.toolkit_commit``, the commit every receipt of its tools
     stamps), with at least one package holding a non-empty ``TOOL_MANIFEST`` dict literal (read as
-    data); a refusal names the units that name it. An executing unit names exactly one toolkit
-    (:func:`unit_toolkit`). The authoring branch and a clean tree are
+    data); a refusal names the units that name it. A unit may name several, an executing one at least
+    one (:func:`unit_toolkits`). The authoring branch and a clean tree are
     ``check_toolkit_branch_clean``'s (preflight ``toolkit_branch_clean``), which runs on a checkout."""
     from auto_research.provenance.capture import toolkit_commit
     from auto_research.sandbox.registry import manifest_literal
@@ -528,11 +535,10 @@ def check_toolkit_grants() -> None:
     # Each template and each starting seat of the launch (its edits applied); a name outside the
     # contract fails the load.
     for label, definition in launch_definitions().items():
-        if definition.execution:
-            try:
-                unit_toolkit(definition)
-            except ValueError as exc:
-                problems.append(str(exc) if label == definition.name else f"{label}: {exc}")
+        try:
+            unit_toolkits(definition)
+        except ValueError as exc:
+            problems.append(str(exc) if label == definition.name else f"{label}: {exc}")
         for name in definition.toolkits:
             named.setdefault(name, []).append(label)
     for contract in toolkits():

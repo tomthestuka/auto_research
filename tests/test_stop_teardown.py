@@ -143,7 +143,7 @@ def test_stop_tears_down_leaf_to_root_in_the_run_task(tmp_path, monkeypatch):
     assert steps == [
         ("run.interrupt.step", "close_child_units"),  # step 5: the spawned units first, leaf to root
         ("run.interrupt.step", "cancel_resumed_seats"),
-        ("run.interrupt.step_skipped", "kill_sandboxes"),
+        ("run.interrupt.step", "kill_sandbox_0"),  # the coordinator's REPL (every team unit executes, row E1)
         ("run.interrupt.step_skipped", "authoring_reset"),
         ("run.interrupt.step", "mcp_shutdown"),
         ("run.interrupt.step_skipped", "revoke_store_keys"),
@@ -159,7 +159,7 @@ def test_stop_tears_down_leaf_to_root_in_the_run_task(tmp_path, monkeypatch):
     assert any("/stop received, cleaning up" in t for t in texts)
     checklist = next(t for t in texts if "/stop landed" in t)
     order = ["child units closed leaf to root ✓", "agents interrupted and closed ✓",
-             "sandboxes killed – skipped (this run started no sandbox)",
+             "sandbox 0 killed ✓",
              "authoring branch reset – skipped (no tool was being authored)",
              "MCP closed ✓", "store keys revoked – skipped (this run holds no store keys)",
              "cleanup complete"]

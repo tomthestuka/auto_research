@@ -228,7 +228,7 @@ def build_default_preflight(human_handler: Any | None = None) -> Preflight:
     from auto_research.units.run import check_restart_intensity
     from auto_research.units.wiring import check_shell_servers
     from auto_research.units.runtimes.claude_agent_sdk import check_pdf_pager
-    from auto_research.units.reach import check_reach_excludes_other_toolkits, check_reach_excludes_repo
+    from auto_research.units.reach import check_reach_excludes_repo
 
     preflight = Preflight()
     preflight.register("config_keys", check_config_keys)
@@ -271,8 +271,6 @@ def build_default_preflight(human_handler: Any | None = None) -> Preflight:
     preflight.register("topology", check_topology_file)
     # No unit's reach holds this repository (its code and governance files reach no jail).
     preflight.register("reach_excludes_repo", check_reach_excludes_repo)
-    # No executing unit reads a toolkit it does not name.
-    preflight.register("reach_excludes_other_toolkits", check_reach_excludes_other_toolkits)
     # Each toolkit a definition names is a toolkit: a checkout whose commit reads, with a tool.
     preflight.register("toolkit_grants", check_toolkit_grants)
     # Each store a unit holds keys to is one its toolkit says it is used on (before any store server starts).

@@ -167,7 +167,9 @@ def test_the_default_topology_is_the_reviewer_its_librarian_and_a_coordinating_a
     assert "model" not in COORDINATOR_EDITS  # no member named in code (main's ruling S2-8)
     assert seats == {"reviewer": definition_of("reviewer"), "librarian_io": definition_of("librarian_io"),
                      "analyst_lead": lead}
-    assert lead.author_toolkit == "research_toolkit" and not lead.execution and "catalog" in lead.tool_sets
+    # A plain analyst otherwise (user ruling Q6, 2026-12-04): it executes, with producer keys.
+    assert lead.author_toolkit == "research_toolkit" and lead.execution and lead.tool_sets == ("read_file", "web")
+    assert dict(lead.reach.stores) == {"db": "producer"} and lead.toolkits == ("research_toolkit",)
 
 
 def test_the_reviewer_only_topology_is_one_root_seat():
