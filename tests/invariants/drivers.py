@@ -1193,6 +1193,9 @@ class Run:
             end_run, control, sandboxes=seats.sandboxes, mcp_client=seats.mcp_client, launch=launch,
             human_handler=self.human, monitor=monitor, spawner=seats.spawner,
         )
+        # Before the teardown, as run_research's (graph.runtime: "nothing may cancel this task from
+        # here on"): a stop's cancel sent once its steps end never lands in end_run (row TT, item 2).
+        stack.callback(control.register_run_task, None)
         self.units = dict(seats.units)
         self.workers = [self.units[worker_name(i)] for i in range(self.worker_count)]
         # The store's servers lie outside the code under test: each working analyst's view of the store's
@@ -1590,10 +1593,12 @@ class Run:
         """A run incident (``RunControl.fail``, ruling D6) cancels the run task (this one) only once the
         run's stop steps ran (``Spawner.close``: every child cancelled and awaited, leaf to root), which
         can take many loop turns: wait for that cancel here, so it lands in the entry the incident ended,
-        as it lands in ``run_research``'s, never later in the run's own teardown. Nothing to wait for
-        without an incident, or once the steps ended."""
+        as it lands in ``run_research``'s, never later in the run's own teardown. A ``/stop`` the same
+        way (row TT: its steps stop the child before the run task's cancel). Nothing to wait for without
+        an incident or a stop, or once the steps ended."""
         stopping = self.control.stopping
-        if self.control.fatal is not None and stopping is not None and not stopping.done():
+        ending = self.control.fatal is not None or self.control.stop_requested
+        if ending and stopping is not None and not stopping.done():
             await asyncio.shield(stopping)
 
     async def _briefed(self, parent: str, name: str, child: Any, brief: str) -> Any:
