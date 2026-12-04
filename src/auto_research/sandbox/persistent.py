@@ -521,7 +521,6 @@ class PersistentSandbox:
             # limit").
             limit=_PROTOCOL_LINE_LIMIT,
         )
-        self._alive = True
         try:
             ready = await asyncio.wait_for(self._proc.stdout.readline(), timeout=self._default_timeout_s)
         except asyncio.TimeoutError:
@@ -532,11 +531,17 @@ class PersistentSandbox:
             raise
         else:
             said = ""
+        if ready:
+            try:
+                if json.loads(ready.decode()) != {"ready": True}:
+                    raise ValueError
+            except ValueError:  # anything else first on stdout is not the REPL's ready line
+                said, ready = f"its first output was not the ready line: {ready[:200]!r}", b""
         if not ready:
             said = said or await self._stderr_tail()
             await self._kill_current()
             raise RuntimeError("the REPL's process died before it was ready" + (f": {said}" if said else ""))
-        self._ran = True  # "has run": only a REPL that printed its ready line
+        self._alive = self._ran = True  # "has run": only a REPL that printed its ready line
 
     async def start_for_unit(self) -> None:
         """Start this REPL as its unit's toolkit REPL (row T1: the default toolkit's at the unit's first
