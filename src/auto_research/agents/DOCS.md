@@ -1157,7 +1157,9 @@ Rulings in force (detail in the body where it states current behaviour):
   toolkit's catalog tool (data_catalog)" (`report_edit`'s `validation_data` and `start_from` hints).
 - 2026-12-04 — Row O1-fix (module unit_repl; main's rulings on T1's and E1's reviews): `AnalystAgent._catalogue` lists
   every toolkit `toolkits_reached` gives (its own registry's, then each one only its children or spawnable
-  definitions run, labelled with who runs them; `_children_seats`, `_reached_catalogue`), E1-F4. `list_env`
+  definitions run, labelled with who runs them; `_reached_catalogue`; children from `Spawner.children_of`), E1-F4. `list_env`
   marks each toolkit's default environment `default_of: <toolkit>` (`_toolkit_defaults`; its description says
   so), T1-F9. A second toolkit's REPL that cannot start at its first call raises `ReplStartFailed` out of
   `SandboxToolProvider.run` (a `HarnessFault`: the turn's recorded failure), T1-F5.
+- 2026-12-04 — Row O1-fix2: `AnalystAgent._catalogue` reads its children through `Spawner.children_of`
+  (`_children_seats` deleted, F5).

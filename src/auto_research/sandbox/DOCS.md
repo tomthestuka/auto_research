@@ -74,7 +74,11 @@ process has a clean XSPEC session, so analysts must reload any state they need. 
 that never ran is started by `start_for_unit` (the default's at the unit's first turn, another
 toolkit's at its first call): a start that fails then raises `ReplStartFailed` (the turn's recorded
 failure, never a tool error the model retries) and the REPL keeps it (`start_failure`), raising it
-again at every later start for the unit without starting (main's ruling on row T1's F5).
+again at every later start for the unit without starting (main's ruling on row T1's F5). "Never ran" means
+never **ready**: the REPL script prints one `{"ready": true}` protocol line once booted (activation sourced, store
+environment read, boot file run), `start()` waits for it (bounded by the call timeout, `default_timeout_s`) and sets
+the flag only then, so a process that launches and dies at boot (a failing bind, a missing interpreter, a failing
+activation) is a start failure too, its stderr tail in the message (row O1-fix2 F1).
 
 **MCP tool path:** alongside `TOOL_MANIFEST` tools, an executing analyst may call
 tools served by stdio MCP servers.  `builtin_server.py` runs as a subprocess
@@ -1811,7 +1815,8 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   bound read-only), so `ar-xspec` calls get the XSPEC session and relxill; the default environment
   has none. A call with
   `environment=` another environment runs in a pool REPL of its own (`label`).
-  - `.start()` — spawn; idempotent.
+  - `.start()` — spawn and wait for the ready line (a process that ends or stays silent past the call timeout is
+    killed and raises `RuntimeError`); idempotent.
   - `.start_for_unit()` — its unit's start (above): `ReplStartFailed` for a REPL that never ran and
     could not start, kept in `start_failure` and raised again; a REPL that ran and died starts again.
     `call_tool(toolkit=)` calls it for that toolkit's REPL only when the call runs in its default
@@ -2610,3 +2615,5 @@ says otherwise.
   `ReplStartFailed` (F5: a toolkit REPL that never ran and cannot start ends the turn, kept for the unit;
   `call_tool(toolkit=)` starts another toolkit's REPL through it at its first call); `ToolkitRegistry.problems_of`
   (F8: each toolkit's packages, key errors and manifest errors kept per toolkit at load).
+- 2026-12-04 — Row O1-fix2 F1: the REPL prints a ready line once booted; `PersistentSandbox.start()` waits for it and
+  sets "has run" only then, so a REPL that dies at boot is `start_for_unit`'s kept `ReplStartFailed`.
