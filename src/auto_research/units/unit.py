@@ -969,18 +969,15 @@ class Unit(AgentRole):
     # ── the toolkit a unit sees: its pinned view, and the landings it is told (row K7) ─────────
 
     def toolkits_seen(self) -> list[str]:
-        """The toolkits this unit sees (CLAUDE.md §9.7 Kind B): those its definition runs (``toolkits``), the one
-        its grant authors into (``author_tools``), and every declared one when its reach reads the
-        ``toolkits`` place. A unit with no definition to read sees none."""
+        """The toolkits this unit sees (CLAUDE.md §9.7 Kind B): those its definition runs (``toolkits``) and the
+        one its grant authors into (``author_tools``). Reading another toolkit's source (the ``toolkits``
+        place) is navigation: its landings are told only to the units that run it (main's ruling on row
+        E1's F10, 2026-12-04). A unit with no definition to read sees none."""
         definable = "_definition" in self.__dict__ or getattr(type(self), "definition_name", None) is not None
         if not definable:
             return []
         definition = self.definition
         names = [*definition.toolkits, *([definition.author_toolkit] if definition.author_toolkit else [])]
-        if "toolkits" in definition.reach.read:
-            from auto_research.toolkit_contract import toolkits
-
-            names += [contract.name for contract in toolkits()]
         return list(dict.fromkeys(names))
 
     async def move_toolkit(self, *, why: str, toolkit: str | None = None) -> str | None:

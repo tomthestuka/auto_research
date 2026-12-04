@@ -1089,3 +1089,52 @@ def test_only_the_runtimes_stamp_reaches_a_keyed_repl(store, monkeypatch, tmp_pa
         assert stamp and seen["stamp"] == {"AR_TOOLKIT_COMMIT": runtime_commit, "AR_ENV_FINGERPRINT": stamp}, seen
     else:
         assert stamp is None and seen["stamp"] == {"AR_TOOLKIT_COMMIT": runtime_commit}, (stamp, seen["stamp"])
+
+
+def test_a_second_toolkits_repl_writes_the_store_stamped_with_its_own_commit(store, monkeypatch, tmp_path):
+    """Row T1 (D3), guard written after its code (main's ruling, 2026-12-04): a unit naming two toolkits
+    holds one REPL per toolkit; the second toolkit's REPL holds the unit's keys and ITS OWN commit, so
+    what a tool writes there is stamped with that toolkit's commit (storelib reads
+    ``AR_TOOLKIT_COMMIT``), never the default toolkit's."""
+    from auto_research.sandbox.envs import Environment
+    from auto_research.sandbox.persistent import PersistentSandbox
+
+    toolkit_a = _jail_on_this_interpreter(monkeypatch, tmp_path)
+    toolkit_b = tmp_path / "tk_b"
+    (toolkit_b / "storeprobe_b").mkdir(parents=True)
+    (toolkit_b / "storeprobe_b" / "__init__.py").write_text(
+        "import os\n"
+        "def write(bucket, key):\n"
+        "    import boto3\n"
+        "    commit = os.environ.get('AR_TOOLKIT_COMMIT', '')\n"
+        "    s3 = boto3.client('s3', config=__import__('botocore.config').config.Config(s3={'addressing_style': 'path'}))\n"
+        "    version = s3.put_object(Bucket=bucket, Key=key, Body=b'from b', IfNoneMatch='*',\n"
+        "                            Metadata={'toolkit-commit': commit})['VersionId']\n"
+        "    return {'stdout': 'ok', 'version': version, 'commit': commit}\n")
+    commit_a, commit_b = _commit(toolkit_a, "a"), _commit(toolkit_b, "b")
+    environment = Environment(name="host", prefix=Path(sys.prefix), activate=_activation(tmp_path))
+    credentials = asyncio.run(keys.issue(store, "analyst_worker_0", "producer", RUN))
+    work = tmp_path / "w"
+    second = PersistentSandbox(toolkit_b, work, environment=environment, store_env=credentials.env(),
+                               reach=own_folder(work), toolkit="tk_b")
+    sandbox = PersistentSandbox(toolkit_a, work, environment=environment, store_env=credentials.env(),
+                                reach=own_folder(work), toolkit="tk_a", other_toolkits={"tk_b": second})
+
+    async def go():
+        await sandbox.start()
+        try:
+            own = await sandbox.call_tool("storeprobe", "seen", {})
+            wrote = await sandbox.call_tool("storeprobe_b", "write", {"bucket": "ixpe", "key": "k/b/x"}, toolkit="tk_b")
+            return own, wrote
+        finally:
+            await sandbox.shutdown()
+
+    try:
+        own, wrote = asyncio.run(go())
+    finally:
+        asyncio.run(keys.revoke(store, "analyst_worker_0", RUN))
+    assert commit_a != commit_b
+    assert own["stamp"]["AR_TOOLKIT_COMMIT"] == commit_a, own
+    assert wrote["exit_code"] == 0 and wrote["commit"] == commit_b, wrote
+    head = store.admin_client("s3").head_object(Bucket="ixpe", Key="k/b/x", VersionId=wrote["version"])
+    assert head["Metadata"]["toolkit-commit"] == commit_b

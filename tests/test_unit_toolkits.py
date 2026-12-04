@@ -178,7 +178,7 @@ class _Caller:
             return ModelResponse(content="", stop="tool_use",
                                  tool_calls=[ToolCall(id=f"c{self._turn}", name=name, arguments=arguments)])
         if self._turn == len(self.calls) + 1:
-            first = re.search(r"\[receipt ([\w.-]+:r\d+)", transcript).group(1)
+            first = re.findall(r"\[receipt ([\w.-]+:r\d+)", transcript)[-1]  # the last call's: a toolkit result
             return ModelResponse(content="", stop="tool_use", tool_calls=[ToolCall(
                 id=f"c{self._turn}", name="write_report", arguments={"content": (
                     "# summary\nBoth toolkits ran.\n# status\nsucceeded\n"
@@ -286,3 +286,87 @@ def test_one_unit_runs_a_tool_of_each_toolkit_in_its_own_repl(one_unit_two_toolk
              and e["actor"] == "analyst_worker_0"]
     assert moved == [BETA], moved
     assert told == ["landed on beta"]
+
+
+# ── row O1-fix (main's rulings on T1's and E1's reviews, 2026-12-04) ─────────
+
+O1FIX = pytest.mark.xfail(strict=True, reason="row O1-fix (module unit_repl): rulings on T1/E1 reviews not built")
+GAMMA, GAMMA_PKG, GAMMA_ENV = "gamma_toolkit", "gamma_utils", "gamma"
+
+
+@O1FIX
+def test_the_toolkits_a_unit_reaches_are_its_own_its_childrens_and_its_spawnables(tmp_path, configure):
+    """E1-F4 (modified): the set ``pipeline_target_problem`` reads, as one function: the toolkits the unit
+    runs (no runner named), then those a child or a definition its grant may spawn runs (named by who
+    runs them); a declared toolkit no reachable unit runs is left out."""
+    from auto_research.units.definitions import definition_of, toolkits_reached
+
+    a = fixture.build_toolkit(tmp_path / "a", env_base=fixture_env_base())
+    b = build_mini(tmp_path / "b")
+    c = build_mini(tmp_path / "c", toolkit=GAMMA, package=GAMMA_PKG, env=GAMMA_ENV)
+    configure(A_CONTRACT(a), B_CONTRACT(b), {**B_CONTRACT(c), "name": GAMMA, "template_package": GAMMA_PKG,
+                                            "default_env": GAMMA_ENV})
+    holder = definition_of("analyst").model_copy(update={"grant": definition_of("analyst").grant.model_copy(
+        update={"spawn": (WORKER_B,)})})
+    assert toolkits_reached(holder) == {fixture.TOOLKIT_NAME: (), BETA: (WORKER_B,)}
+    assert toolkits_reached(holder.model_copy(update={"grant": None}), children=[definition_of(WORKER_B)]) == {
+        fixture.TOOLKIT_NAME: (), BETA: (WORKER_B,)}
+
+
+@O1FIX
+@pytest.mark.slow
+def test_a_units_environments_tools_and_shell_across_its_toolkits(one_unit_two_toolkits, tmp_path, monkeypatch):
+    """T1-F4, F9 and D5, through production's wiring with ``reach.environments: []``: ``list_env`` lists
+    each named toolkit's default environment, marked ``default_of`` its toolkit; ``use_env`` moves the
+    shell into beta's; the shell imports the default toolkit's packages and not beta's."""
+    from auto_research.agents.roles import AnalystAgent, LibrarianIOAgent, ReviewerAgent
+    from auto_research.config_paths import load_orchestration_config
+    from auto_research.env import RUNTIME_DIR_ENV
+    from auto_research.graph.runtime import RunSeats, prepare_run_environments, wire_seats
+    from auto_research.monitor import RunMonitor
+    from auto_research.run_control import RunControl
+    from auto_research.storage import Storage
+    from tests.doubles import NoCallModel
+    from tests.seats import no_call_lead, stand_in, worker_topology
+
+    _need_jail()
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    probe = ("python -c \"import importlib.util as u, sys; print('PROBE', u.find_spec('{a}') is not None, "
+             "u.find_spec('{b}') is not None, sys.prefix, 'END')\"").format(a=fixture.PKG_NAME, b=BETA_PKG)
+    model = _Caller([("list_env", {}), ("_bash_exec", {"command": probe}), ("use_env", {"name": f"ar-{BETA_ENV}"}),
+                     ("_bash_exec", {"command": probe}), ("_count_words", {"path": "/dev/null"})])
+
+    async def go():
+        orch = load_orchestration_config()
+        monitor = RunMonitor(chatter=10, jsonl_path=tmp_path / "monitor.jsonl", run_id="o1fix-envs")
+        settings, error = await prepare_run_environments("o1fix-envs", orch, monitor)
+        assert error is None, error
+        stand_in(monkeypatch, reviewer=ReviewerAgent(model=NoCallModel(), monitor=monitor),
+                 librarian_io=LibrarianIOAgent(model=NoCallModel(), storage=Storage(), monitor=monitor),
+                 analyst_lead=no_call_lead(), analyst_worker_0=AnalystAgent(model=model, monitor=monitor))
+        topology = worker_topology(1, keep_models=True)
+        reach = {"read": ["runs", "software", "papers", "toolkits"], "write": ["own"], "stores": {},
+                 "network": True, "environments": []}
+        topology = topology.model_copy(update={"seats": tuple(
+            s.model_copy(update={"edits": {**s.edits, "toolkits": [fixture.TOOLKIT_NAME, BETA], "reach": reach}})
+            if s.name == "analyst_worker_0" else s for s in topology.seats)})
+        seats, closing = RunSeats(), contextlib.AsyncExitStack()
+        async with closing:
+            await wire_seats(seats, topology=topology, run_id="o1fix-envs", orch=orch, keys=None, monitor=monitor,
+                             run_control=RunControl(ledger=monitor), sandbox_settings=settings, closing=closing)
+            unit = seats.units["analyst_worker_0"]
+            prefixes = {e.name: str(Path(e.prefix).resolve()) for e in unit.sandbox.environments()}
+            await unit.run_brief("List and probe.", sender="analyst_lead")
+        return prefixes
+
+    prefixes = asyncio.run(go())
+    seen = "".join(model.seen)
+    for toolkit, env in ((fixture.TOOLKIT_NAME, fixture.ENV_ID), (BETA, BETA_ENV)):
+        assert f"ar-{env}" in prefixes, sorted(prefixes)
+        assert re.search(rf"default_of\W+{toolkit}", seen), f"list_env does not mark ar-{env} as {toolkit}'s default"
+    probes = re.findall(r"PROBE (True|False) (True|False) (\S+) END", seen)
+    assert len(probes) >= 2, probes
+    (own_a, own_b, first_prefix), (_, _, second_prefix) = probes[0], probes[-1]
+    assert (own_a, own_b) == ("True", "False"), probes[0]
+    assert Path(first_prefix).resolve() == Path(prefixes[f"ar-{fixture.ENV_ID}"])
+    assert Path(second_prefix).resolve() == Path(prefixes[f"ar-{BETA_ENV}"])

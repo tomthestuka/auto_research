@@ -442,7 +442,8 @@ def test_two_workers_on_two_toolkits_each_run_their_own(two_toolkits, tmp_path, 
     offered_a, offered_b = models[0].offered, models[1].offered
     assert any(n.startswith("research_toolkit_") for n in offered_a) and not any(n.startswith("beta_toolkit_") for n in offered_a)
     assert "beta_toolkit_beta_utils_count_words" in offered_b and not any(n.startswith("research_toolkit_") for n in offered_b)
-    assert str(b.resolve()) in models[1].descriptions["read_file"] and str(a.resolve()) not in models[1].descriptions["read_file"]
+    # Every analyst reads every toolkit's source (navigation; main's ruling on row E1's finding 3); it runs its own only.
+    assert str(b.resolve()) in models[1].descriptions["read_file"] and str(a.resolve()) in models[1].descriptions["read_file"]
     # Each worker's task names its own toolkit's tools only.
     assert f"Available tools in {BETA}:" in models[1].opening and "Available tools in research_toolkit:" not in models[1].opening
     assert "Available tools in research_toolkit:" in models[0].opening and f"Available tools in {BETA}:" not in models[0].opening
