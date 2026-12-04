@@ -142,6 +142,22 @@ orchestration.yaml stores: ──► config.stores()  (bound once per process, l
   `reach.stores` (Phase 3 step 3, L1a; the analyst template `producer`, the default topology's
   coordinating seat `reader` by its edits), read by
   `units.wiring.issue_unit_keys`; the store's `roles` patterns are retired.
+- **What no agent key does** (row S1, 2026-12-04; `tests/test_store_keys.py`, judged by the servers themselves).
+  Every agent class (`reader`, `producer`, `reconciler`) is refused `AccessDenied` on every destructive or
+  reconfiguring S3 call: `DeleteObject` (also by version), `DeleteObjects` (refused per key), object and bucket
+  tagging, ACLs, CORS, bucket policy, ownership controls, versioning, object lock configuration, retention, legal
+  hold, `CreateBucket`, `DeleteBucket` (lifecycle answers `NotImplemented`: versitygw has none); its Postgres
+  login is refused `insufficient_privilege` on all DDL, every direct row change on every catalog table (a view
+  is not updatable), every catalog function outside its class's grant, and `SET ROLE` to another class; a
+  producer's `commit` or `fail` of another login's claim is refused by the function. Residuals (user ruling Q16,
+  2026-12-04: the clients agents use stay natively compatible with real S3, a local server's gap is closed on
+  the service side): a producer's **unconditional put over an existing key adds a version**, the old version
+  still reading by id (a policy denying puts without `If-None-Match` would also refuse
+  `CreateMultipartUpload` on versitygw v1.11.0, which reads the condition only on requests that carry it, so
+  storelib's large-file path could not start); a `CopyObject` of a pinned version is refused here
+  (versitygw authorizes its source as `s3:GetObject`), on AWS it would add a version too; one producer can
+  **abort another's multipart upload** (IAM cannot scope `AbortMultipartUpload` by uploader; no stored byte is
+  lost, the writer's completion fails).
 - **Where the keys go.** `units.wiring.wire_unit` issues them (`RunKeys`, the run's from `graph.runtime`) and hands each unit's `env()` to its own
   jailed tool processes only: its REPLs (`PersistentSandbox(store_env=)`, pool REPLs included) and a
   one-shot jailed process that is given them (`runner.run_in_environment(store_env=)`, its jail home
@@ -440,6 +456,9 @@ recipe (its object rows name deleted versions).
   the few milliseconds of one principal's revoke.
 - **VALID UNTIL binds only password authentication.** Under trust or peer authentication, `end_role` is the real expiry.
 - **An agent can change its own role's password and settings.** These are reset at the next issue.
+- **An agent login may create temporary tables and large objects** (Postgres grants `TEMP` and large-object
+  creation to every role by default; main's ruling on row S1, 2026-12-04: no fix under the honest-agent threat
+  model). They hold no catalog fact; temporary tables end with the session.
 - **`fail(..., nondeterministic := true)` is terminal for its recipe.** Only the owner reverses it.
 
 ## Catalog query (item S9)
@@ -1174,3 +1193,8 @@ current behaviour; this list keeps each one-line.
   deleted.
 - 2026-12-03 — Row ST (store liveness tests): `store status` on a local store whose servers are not running asks no catalog (`live keys: catalog not read (its servers are not running)`; it waited `store_catalog_retry_s`, 30 s); `store stop` answers `not running` without it, as before. The versitygw dead-IAM observation moved here from its deleted test.
 - 2026-12-03 — Row ST review: residuals recorded: `aconnect` runs PQping in a worker thread, which no test pins since the event-loop gap test was replaced (a ping after a timed-out connection is pinned absent). Main's ruling on review item 2: `store status`/`store stop` ask the catalog only of a running set whose Postgres serves (`launch.serving`), else `catalog not read (its Postgres does not serve)`, `stop` refusing it without `--force`.
+- 2026-12-04 — Row S1 (module unit_repl): every agent key's refusals pinned by the servers (S3 destructive and
+  reconfiguring calls per class, Postgres DDL, row changes, functions outside the grant, role switches, another's
+  claim); no gap found, no policy or grant changed. Residuals recorded: unconditional overwrite adds a version
+  (user ruling Q16: no server deny, it would block multipart on versitygw v1.11.0), copy of a pinned version
+  refused by versitygw, abort of another's multipart upload, temporary tables and large objects.

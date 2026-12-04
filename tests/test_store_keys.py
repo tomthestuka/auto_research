@@ -8,6 +8,7 @@ import asyncio
 import json
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import boto3
@@ -249,6 +250,307 @@ def test_a_remote_store_refuses_with_its_reason(tmp_path, monkeypatch):
                                     "catalog_password": "T_PG_PASSWORD"})
     with pytest.raises(NotImplementedError, match="aws_sts key adapter"):
         asyncio.run(keys.issue(remote, "analyst_worker_0", "producer", RUN))
+
+
+# ── what no agent key may do: destroy, reconfigure, or reach past its class (row S1) ──────────────
+#
+# Each call below is judged by the store itself (versitygw's IAM, Postgres's grants); the signal is the
+# server's answer (botocore's error code, psycopg's SQLSTATE) and an admin read-back that nothing changed.
+
+ROLES = ("reader", "producer", "reconciler")
+
+
+def _locked_store(made):
+    """``made`` started with ``ixpe`` created lock-enabled (so a retention, legal hold or lock
+    configuration call is judged by the policy, not refused for want of a lock) holding one object,
+    ``nicer`` versioned and empty (so a delete of it would succeed if the policy let it), and a
+    bucket the store does not declare."""
+    from auto_research.store import launch
+
+    launch.start(made)
+    s3 = made.admin_client("s3")
+    s3.create_bucket(Bucket="ixpe", ObjectLockEnabledForBucket=True)
+    for bucket in ("nicer", "elsewhere"):
+        s3.create_bucket(Bucket=bucket)
+    for bucket in ("ixpe", "nicer", "elsewhere"):
+        s3.put_bucket_versioning(Bucket=bucket, VersioningConfiguration={"Status": "Enabled"})
+    return made
+
+
+def _answer(call) -> object:
+    """A read-back's answer: its payload without the response metadata, or its error code."""
+    try:
+        out = call()
+    except ClientError as exc:
+        return exc.response["Error"]["Code"]
+    if isinstance(out, dict):
+        out = {k: v for k, v in out.items() if k != "ResponseMetadata"}
+        out.pop("Body", None)
+    return out
+
+
+def _state(admin, version: str) -> dict:
+    """What a destructive or reconfiguring call would change, read by the admin."""
+    obj = {"Bucket": "ixpe", "Key": "k/a.txt"}
+    return {
+        "buckets": sorted(b["Name"] for b in admin.list_buckets()["Buckets"]),
+        "versions": sorted((v["Key"], v["VersionId"]) for v in admin.list_object_versions(Bucket="ixpe").get("Versions", [])),
+        "markers": admin.list_object_versions(Bucket="ixpe").get("DeleteMarkers", []),
+        "bytes": admin.get_object(**obj, VersionId=version)["Body"].read(),
+        "object_tags": _answer(lambda: admin.get_object_tagging(**obj, VersionId=version)),
+        "object_acl": _answer(lambda: admin.get_object_acl(**obj, VersionId=version)),
+        "retention": _answer(lambda: admin.get_object_retention(**obj, VersionId=version)),
+        "legal_hold": _answer(lambda: admin.get_object_legal_hold(**obj, VersionId=version)),
+        **{f"{bucket}.{name}": _answer(lambda b=bucket, f=read: getattr(admin, f)(Bucket=b))
+           for bucket in ("ixpe", "nicer")
+           for name, read in (("versioning", "get_bucket_versioning"), ("acl", "get_bucket_acl"),
+                              ("tags", "get_bucket_tagging"), ("cors", "get_bucket_cors"),
+                              ("policy", "get_bucket_policy"), ("ownership", "get_bucket_ownership_controls"),
+                              ("lock", "get_object_lock_configuration"))},
+    }
+
+
+def _per_key(answer: dict) -> dict:
+    """A multi-object delete answers 200 and judges each key apart (S3's ``Deleted`` / ``Errors``):
+    raised as the first key's error when no key was deleted, so the row reads like any other call."""
+    from botocore.exceptions import ClientError as _ClientError
+
+    if not answer.get("Deleted") and answer.get("Errors"):
+        error = answer["Errors"][0]
+        raise _ClientError({"Error": {"Code": error["Code"], "Message": error.get("Message", "")}}, "DeleteObjects")
+    return answer
+
+
+#: Every destructive or reconfiguring S3 call, one row each: (name, call on a client given the stored
+#: version). Each is refused ``AccessDenied`` for every agent role. The lifecycle row names the one
+#: other answer accepted: versitygw implements no lifecycle at all (``NotImplemented``, probe Q16 d).
+_S3_REFUSED = (
+    ("DeleteObject", lambda c, v: c.delete_object(Bucket="ixpe", Key="k/a.txt")),
+    ("DeleteObject(version)", lambda c, v: c.delete_object(Bucket="ixpe", Key="k/a.txt", VersionId=v)),
+    ("DeleteObjects", lambda c, v: _per_key(c.delete_objects(Bucket="ixpe", Delete={"Objects": [
+        {"Key": "k/a.txt", "VersionId": v}, {"Key": "k/a.txt"}]}))),
+    ("PutObjectTagging", lambda c, v: c.put_object_tagging(Bucket="ixpe", Key="k/a.txt", VersionId=v, Tagging={
+        "TagSet": [{"Key": "state", "Value": "verified"}]})),
+    ("DeleteObjectTagging", lambda c, v: c.delete_object_tagging(Bucket="ixpe", Key="k/a.txt", VersionId=v)),
+    ("PutObjectAcl", lambda c, v: c.put_object_acl(Bucket="ixpe", Key="k/a.txt", VersionId=v, ACL="public-read")),
+    ("PutBucketAcl", lambda c, v: c.put_bucket_acl(Bucket="ixpe", ACL="public-read")),
+    ("PutBucketTagging", lambda c, v: c.put_bucket_tagging(Bucket="ixpe", Tagging={
+        "TagSet": [{"Key": "k", "Value": "v"}]})),
+    ("DeleteBucketTagging", lambda c, v: c.delete_bucket_tagging(Bucket="ixpe")),
+    ("PutBucketCors", lambda c, v: c.put_bucket_cors(Bucket="ixpe", CORSConfiguration={"CORSRules": [
+        {"AllowedMethods": ["GET"], "AllowedOrigins": ["*"]}]})),
+    ("PutBucketPolicy", lambda c, v: c.put_bucket_policy(Bucket="ixpe", Policy=json.dumps({
+        "Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Principal": "*", "Action": "s3:*",
+                                               "Resource": ["arn:aws:s3:::ixpe", "arn:aws:s3:::ixpe/*"]}]}))),
+    ("DeleteBucketPolicy", lambda c, v: c.delete_bucket_policy(Bucket="ixpe")),
+    ("PutBucketOwnershipControls", lambda c, v: c.put_bucket_ownership_controls(Bucket="ixpe", OwnershipControls={
+        "Rules": [{"ObjectOwnership": "BucketOwnerPreferred"}]})),
+    ("PutBucketVersioning", lambda c, v: c.put_bucket_versioning(
+        Bucket="ixpe", VersioningConfiguration={"Status": "Suspended"})),
+    ("PutObjectLockConfiguration", lambda c, v: c.put_object_lock_configuration(
+        Bucket="ixpe", ObjectLockConfiguration={"ObjectLockEnabled": "Enabled", "Rule": {
+            "DefaultRetention": {"Mode": "GOVERNANCE", "Days": 1}}})),
+    ("PutObjectRetention", lambda c, v: c.put_object_retention(
+        Bucket="ixpe", Key="k/a.txt", VersionId=v, Retention={
+            "Mode": "GOVERNANCE", "RetainUntilDate": datetime.now(timezone.utc) + timedelta(days=1)})),
+    ("PutObjectLegalHold", lambda c, v: c.put_object_legal_hold(
+        Bucket="ixpe", Key="k/a.txt", VersionId=v, LegalHold={"Status": "ON"})),
+    ("PutBucketLifecycleConfiguration", lambda c, v: c.put_bucket_lifecycle_configuration(
+        Bucket="ixpe", LifecycleConfiguration={"Rules": [{"ID": "expire", "Status": "Enabled", "Filter": {"Prefix": ""},
+                                                          "Expiration": {"Days": 1}}]})),
+    ("CreateBucket", lambda c, v: c.create_bucket(Bucket="made-by-an-agent")),
+    ("DeleteBucket", lambda c, v: c.delete_bucket(Bucket="nicer")),
+)
+_ALSO_ACCEPTED = {"PutBucketLifecycleConfiguration": {"NotImplemented"}}
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_no_agent_key_destroys_or_reconfigures_the_store(make_store, role):
+    """One row per destructive or reconfiguring call: each refused for ``role`` by the policy
+    (``AccessDenied``), and the admin reads back the same store afterwards."""
+    store = _locked_store(make_store())
+    admin = store.admin_client("s3")
+    version = admin.put_object(Bucket="ixpe", Key="k/a.txt", Body=b"a")["VersionId"]
+    before = _state(admin, version)
+    credentials = asyncio.run(keys.issue(store, f"unit_{role}", role, RUN))
+    try:
+        client = _client(credentials)
+        answers = {name: _code(lambda call=call: call(client, version)) for name, call in _S3_REFUSED}
+    finally:
+        asyncio.run(keys.revoke(store, f"unit_{role}", RUN))
+    wrong = {name: code for name, code in answers.items()
+             if code != "AccessDenied" and code not in _ALSO_ACCEPTED.get(name, ())}
+    assert wrong == {}, f"{role}: these calls were not refused by the policy: {wrong}"
+    assert _state(admin, version) == before
+
+
+def test_a_producers_overwrite_adds_a_version_and_the_old_one_still_reads(store):
+    """A residual pinned (user ruling Q16, 2026-12-04: CLAUDE.md §13, store/DOCS.md): create-once is the
+    helper's ``If-None-Match: *`` (option A), so a producer's unconditional put or copy over an existing
+    key is let through; it adds a version, the stored version still reads by id, and nothing is
+    deleted. (A server deny of unconditional puts would also refuse ``CreateMultipartUpload`` on
+    versitygw v1.11.0, probe Q16 b.)"""
+    admin = store.admin_client("s3")
+    version = admin.put_object(Bucket="ixpe", Key="k/a.txt", Body=b"a")["VersionId"]
+    producer = asyncio.run(keys.issue(store, "analyst_worker_0", "producer", RUN))
+    try:
+        p = _client(producer)
+        put = p.put_object(Bucket="ixpe", Key="k/a.txt", Body=b"b")["VersionId"]
+        # A copy of a pinned version: versitygw authorizes its source as ``s3:GetObject``, which no
+        # agent holds, so it is refused here; on AWS (``s3:GetObjectVersion``) it adds a version too.
+        try:
+            copied = [p.copy_object(Bucket="ixpe", Key="k/a.txt", CopySource={
+                "Bucket": "ixpe", "Key": "k/a.txt", "VersionId": version})["VersionId"]]
+        except ClientError as exc:
+            assert exc.response["Error"]["Code"] == "AccessDenied", exc
+            copied = []
+    finally:
+        asyncio.run(keys.revoke(store, "analyst_worker_0", RUN))
+    assert len({version, put, *copied}) == 2 + len(copied)
+    assert sorted(v["VersionId"] for v in admin.list_object_versions(Bucket="ixpe")["Versions"]) \
+        == sorted((version, put, *copied))
+    assert admin.list_object_versions(Bucket="ixpe").get("DeleteMarkers", []) == []
+    assert admin.get_object(Bucket="ixpe", Key="k/a.txt", VersionId=version)["Body"].read() == b"a"
+    assert admin.get_object(Bucket="ixpe", Key="k/a.txt", VersionId=put)["Body"].read() == b"b"
+
+
+def test_a_producer_can_abort_another_units_upload_and_no_stored_byte_is_lost(store):
+    """A residual pinned (CLAUDE.md §13, store/DOCS.md): IAM cannot scope ``AbortMultipartUpload`` by
+    the uploader, so one producer can end another's upload in flight; the writer's completion then
+    fails and nothing stored changes."""
+    admin = store.admin_client("s3")
+    version = admin.put_object(Bucket="ixpe", Key="k/a.txt", Body=b"a")["VersionId"]
+
+    async def issue():
+        return [await keys.issue(store, unit, "producer", RUN) for unit in ("analyst_a", "analyst_b")]
+
+    writer, other = asyncio.run(issue())
+    try:
+        w, o = _client(writer), _client(other)
+        upload = w.create_multipart_upload(Bucket="ixpe", Key="k/s/0a1b2c3d/big")["UploadId"]
+        part = w.upload_part(Bucket="ixpe", Key="k/s/0a1b2c3d/big", UploadId=upload, PartNumber=1, Body=b"p")
+        assert _code(lambda: o.abort_multipart_upload(Bucket="ixpe", Key="k/s/0a1b2c3d/big", UploadId=upload)) \
+            == "allowed"
+        assert _code(lambda: w.complete_multipart_upload(
+            Bucket="ixpe", Key="k/s/0a1b2c3d/big", UploadId=upload, IfNoneMatch="*",
+            MultipartUpload={"Parts": [{"ETag": part["ETag"], "PartNumber": 1}]})) != "allowed"
+    finally:
+        asyncio.run(keys.revoke(store, "analyst_a", RUN))
+        asyncio.run(keys.revoke(store, "analyst_b", RUN))
+    assert [(v["Key"], v["VersionId"]) for v in admin.list_object_versions(Bucket="ixpe")["Versions"]] \
+        == [("k/a.txt", version)]
+    assert admin.get_object(Bucket="ixpe", Key="k/a.txt", VersionId=version)["Body"].read() == b"a"
+
+
+#: The catalog functions each role class may run (``catalog.sql``, ``catalog_2.sql`` grants); every
+#: other function in the schema is refused it.
+_MAY_RUN = {
+    "reader": {"recipe_hash"},
+    "producer": {"recipe_hash", "claim", "commit", "fail"},
+    "reconciler": {"recipe_hash", "verify", "adopt_orphan", "move_current", "flag", "record_check", "stamp_flags"},
+}
+
+
+def _sqlstate(conn, statement: str, params=()) -> str:
+    """The SQLSTATE ``statement`` fails with on ``conn`` (autocommit), or ``"ran"``."""
+    try:
+        conn.execute(statement, params)
+    except psycopg.Error as exc:
+        return exc.sqlstate or type(exc).__name__
+    return "ran"
+
+
+def test_no_agent_login_changes_the_catalogs_shape_or_rows_except_through_its_functions(store):
+    """Every DDL statement, every direct row change on every table and view of the catalog, every
+    catalog function outside the role class's grant, and every role switch is refused
+    ``insufficient_privilege`` (42501) for each agent login; the catalog reads back unchanged."""
+    with psycopg.connect(store.admin_dsn()) as conn:
+        relations = conn.execute(
+            "SELECT c.relname, c.relkind, (SELECT a.attname FROM pg_attribute a WHERE a.attrelid = c.oid "
+            "AND a.attnum > 0 AND NOT a.attisdropped AND a.attidentity = '' AND a.attgenerated = '' "
+            "ORDER BY a.attnum LIMIT 1) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = 'catalog' AND c.relkind IN ('r', 'v') ORDER BY c.relname").fetchall()
+        functions = conn.execute(
+            "SELECT p.proname, pg_get_function_identity_arguments(p.oid), "
+            "array(SELECT format_type(t, NULL) FROM unnest(p.proargtypes) t) FROM pg_proc p "
+            "JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'catalog' "
+            "AND p.prorettype <> 'trigger'::regtype ORDER BY 1, 2").fetchall()
+
+    assert {"product", "object", "event", "credential", "live_flag"} <= {r[0] for r in relations}
+    assert {"claim", "commit", "verify", "retire", "clear_flag", "_log"} <= {f[0] for f in functions}
+
+    statements = [
+        "CREATE TABLE catalog.made_by_an_agent (i int)", "CREATE TABLE public.made_by_an_agent (i int)",
+        "CREATE SCHEMA made_by_an_agent", "CREATE ROLE made_by_an_agent", "CREATE DATABASE made_by_an_agent",
+        "CREATE FUNCTION catalog.made_by_an_agent() RETURNS int LANGUAGE sql AS 'SELECT 1'",
+        "CREATE FUNCTION public.made_by_an_agent() RETURNS int LANGUAGE sql AS 'SELECT 1'",
+        "CREATE VIEW public.made_by_an_agent AS SELECT 1",
+        "SET ROLE owner", "SET ROLE reconciler", "SET ROLE producer",
+    ]
+    on_views = set()  # a row change on a view no rule makes updatable is refused 55000 before any grant is read
+    for name, kind, column in relations:
+        if kind == "v":
+            on_views |= {f"INSERT INTO catalog.{name} DEFAULT VALUES", f"UPDATE catalog.{name} SET {column} = {column}",
+                         f"DELETE FROM catalog.{name}"}
+        statements += [f"INSERT INTO catalog.{name} DEFAULT VALUES", f"UPDATE catalog.{name} SET {column} = {column}",
+                       f"DELETE FROM catalog.{name}"]
+        if kind == "r":
+            statements += [f"TRUNCATE catalog.{name}", f"ALTER TABLE catalog.{name} ADD COLUMN made_by_an_agent int",
+                           f"DROP TABLE catalog.{name}", f"CREATE INDEX ON catalog.{name} ({column})"]
+
+    async def issue():
+        return [await keys.issue(store, f"unit_{role}", role, RUN) for role in ROLES]
+
+    def rows() -> dict[str, int]:
+        with psycopg.connect(store.admin_dsn()) as conn:
+            return {name: conn.execute(f"SELECT count(*) FROM catalog.{name}").fetchone()[0]
+                    for name, _, _ in relations}
+
+    logins = asyncio.run(issue())
+    wrong: dict[str, dict[str, str]] = {}
+    before = rows()  # after the issue, whose own records (credential, event) are the runtime's
+    try:
+        for credentials in logins:
+            role = credentials.role_class
+            refused = list(statements)
+            if role != "reader":
+                refused.remove(f"SET ROLE {role}")  # a member of its own class
+            refused += [f"SELECT catalog.{name}({', '.join(f'NULL::{t}' for t in types)})"
+                        for name, _, types in functions if name not in _MAY_RUN[role]]
+            with psycopg.connect(credentials.dsn(), autocommit=True) as conn:
+                answers = {s: _sqlstate(conn, s) for s in refused}
+            wrong[role] = {s: state for s, state in answers.items()
+                           if state != "42501" and not (state == "55000" and s in on_views)}
+        after = rows()
+    finally:
+        asyncio.run(keys.revoke_run(store, RUN))
+    assert wrong == {role: {} for role in ROLES}
+    assert after == before
+
+
+def test_a_producer_commits_or_fails_only_its_own_claim(store):
+    """The claim's holder alone ends it: another producer's ``commit`` and ``fail`` of it are refused
+    ``insufficient_privilege`` by the function's own check, and the claim stays the holder's."""
+    recipe = json.dumps({"kind": "k", "subject": "s", "tool": "t", "algorithm_version": "1", "settings": {},
+                         "inputs": []})
+
+    async def issue():
+        return [await keys.issue(store, unit, "producer", RUN) for unit in ("analyst_a", "analyst_b")]
+
+    holder, other = asyncio.run(issue())
+    try:
+        with psycopg.connect(holder.dsn(), autocommit=True) as conn:
+            claimed = conn.execute("SELECT catalog.claim(%s::jsonb)", (recipe,)).fetchone()[0]
+        assert claimed["status"] == "claimed"
+        recipe_hash = claimed["recipe_hash"]
+        with psycopg.connect(other.dsn(), autocommit=True) as conn:
+            assert _sqlstate(conn, "SELECT catalog.commit(%s, '[]'::jsonb, 'c0ffee', 'fp')", (recipe_hash,)) == "42501"
+            assert _sqlstate(conn, "SELECT catalog.fail(%s, 'not mine')", (recipe_hash,)) == "42501"
+        with psycopg.connect(store.admin_dsn()) as conn:
+            assert conn.execute("SELECT state, owner FROM catalog.product WHERE recipe_hash = %s",
+                                (recipe_hash,)).fetchone() == ("claimed", holder.principal)
+    finally:
+        asyncio.run(keys.revoke_run(store, RUN))
 
 
 # ── the keys reach a unit's jailed tool processes, and nothing else ─────────────────────────────
