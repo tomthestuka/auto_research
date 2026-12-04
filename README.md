@@ -61,7 +61,9 @@ research question ─► REVIEWER (the root: scope · plan · brief its children
 - **Agents talk** through a quick channel (`message` any other agent or you), can ask another agent
   a question as a job, and can spawn a helper agent from a brief (at most 20 agents and 5
   generations per run, within the run's permissions). A child's report returns to its parent, who
-  may then cite what it cites.
+  may then cite what it cites. A parent can stop a stalled child together with all the work under
+  it (asked to confirm when work is still running); what the child already reported stays citable,
+  and a stopped agent stays stopped when the run resumes.
 - **Agent runtimes.** A unit runs on our own loop or on an agent SDK (`claude-agent-sdk`,
   `openai-codex`), chosen per model in `config/models.yaml` (`harness:`). Whatever the runtime, every
   call into our tools passes the same checks, and the agent's process runs inside a `bwrap` jail
