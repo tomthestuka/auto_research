@@ -550,7 +550,8 @@ def test_the_pressure_reaches_the_lead_and_the_coder_only(monkeypatch):
     lead's (built by `AgentRole.__init__`) and the coder's (`merge_flow.load_prompt`, which
     `build_authoring_session` reads) end with it; the co-lead's and every other prompt are untouched."""
     from auto_research.agents import prompts
-    from auto_research.agents.roles import AnalystAgent, AnalystColeadAgent
+    from auto_research.agents.roles import AnalystAgent
+    from auto_research.units.colead import AnalystColeadAgent
     from tests.seats import no_call_lead
     from tests.doubles import NoCallModel
     from auto_research.sandbox import merge_flow

@@ -68,8 +68,10 @@ def test_the_overseer_alone_keeps_no_execution():
     from auto_research.units.definitions import RUN_ONLY_DEFINITIONS
 
     definitions = load_definitions()
-    assert RUN_ONLY_DEFINITIONS == {"overseer"}
+    assert RUN_ONLY_DEFINITIONS == {"overseer", "colead"}
     assert definitions["overseer"].execution is False and definitions["overseer"].toolkits == ()
+    # Row C1: the co-lead executes over the submitted tree and names no toolkit (its code is navigation).
+    assert definitions["colead"].execution is True and definitions["colead"].toolkits == ()
 
 
 def test_every_team_template_executes_on_the_toolkit_with_its_store_role():

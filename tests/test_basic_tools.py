@@ -1,9 +1,8 @@
 """Row D1 (module unit_repl, user ruling 2026-12-04 3): what a shell does is the shell's. ``list_dir`` (the
 in-process tool set and the shell server's copy) and ``catalog_query`` with its SQL are dropped from every
 team unit: a unit lists folders with ``ls`` in its shell and finds stored data through the toolkit's
-``data_catalog``. The read-only provider keeps its ``list_dir`` for the co-lead and the benchmark's
-authoring driver until row C1 gives the co-lead a shell (main's ruling, finding 1). Receipts an earlier
-run minted under the dropped names still read as navigation."""
+``data_catalog``. Since row C1 the co-lead is a unit with a shell, so the read-only provider declares no
+``list_dir`` either. Receipts an earlier run minted under the dropped names still read as navigation."""
 
 from __future__ import annotations
 
@@ -78,8 +77,10 @@ def test_a_units_read_of_a_folder_sends_it_to_its_shell(worker):  # noqa: F811 -
     assert out.is_error and "is a folder; list it in your shell (ls)" in out.text, out.text
 
 
-def test_the_read_only_provider_keeps_list_dir_for_the_co_lead_until_c1(tmp_path):
-    """Guard (finding 1): the co-lead's and the authoring driver's provider still lists folders."""
+def test_the_read_only_provider_lists_no_folder_since_c1(tmp_path):
+    """Row C1 (replacing D1's interim guard, finding 1): the co-lead lists folders in its own shell, so
+    the read-only provider declares no ``list_dir``, refuses it as no such tool, and sends a folder's
+    read to the shell."""
     from auto_research.agents.react import ReadOnlyToolProvider
     from auto_research.sandbox.opener import Opener
 
@@ -87,11 +88,13 @@ def test_the_read_only_provider_keeps_list_dir_for_the_co_lead_until_c1(tmp_path
     opener = Opener.for_unit(read=(tmp_path / "tree",), tmp=None, label="opener-test")
     try:
         provider = ReadOnlyToolProvider(roots=[tmp_path / "tree"], opener=opener)
-        assert "list_dir" in {d["name"] for d in provider.tool_definitions()}
+        assert "list_dir" not in {d["name"] for d in provider.tool_definitions()}
         out = asyncio.run(provider.execute("read_file", {"path": str(tmp_path / "tree")}))
+        listed = asyncio.run(provider.execute("list_dir", {"path": str(tmp_path / "tree")}))
     finally:
         opener.close()
-    assert out.is_error and "list it with list_dir" in out.text, out.text
+    assert out.is_error and "list it in your shell (ls)" in out.text, out.text
+    assert listed.is_error, listed.text
 
 
 def test_receipts_under_the_dropped_names_still_read_as_navigation():

@@ -639,7 +639,9 @@ Role wrappers:
   writes it into its report (`status=failed`, or `succeeded` with the findings that hold) —
   documenting the unavailable capability, never fabricating, never re-requesting the tool. The
   report flows to its parent, and up the tree to the root, the sole I/O.
-- `AnalystColeadAgent.review_tool(tool_spec, *, diff, gate, tools) -> ToolReviewVerdict`
+- (Row C1: the co-lead is a unit, `units.colead.AnalystColeadAgent.review(task)`; what follows is the
+  review as it stood before, kept for its payload, now `units.colead.review_task`.)
+  `AnalystColeadAgent.review_tool(tool_spec, *, diff, gate, tools) -> ToolReviewVerdict`
   — the Phase-2 step-4 provider-decorrelated **code review** (§9.3). Payload carries the
   `ToolSpec` brief, the authored `diff` bundle, and the (already-passed) `GateReport`
   (including its `findings`, the literal-array intent calls the co-lead adjudicates). With a
@@ -816,7 +818,7 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
     `_catalogue()`, `_figure_catalog` (`self` and one slot per child).
   - `is_alive` → `bool` (on `Unit`) — `True` when no sandbox attached; delegates to
     `sandbox.is_alive` otherwise.
-- `AnalystColeadAgent` — Phase-2 provider-decorrelated co-lead reviewer wrapper.
+- `AnalystColeadAgent` — the co-lead, a unit since row C1 (`units.colead`), read lazily from this package.
   Method: `review_tool(tool_spec, *, diff, gate, tools) -> ToolReviewVerdict` (files its
   verdict through `turn_end`, RC3).
 
@@ -1163,3 +1165,10 @@ Rulings in force (detail in the body where it states current behaviour):
   `SandboxToolProvider.run` (a `HarnessFault`: the turn's recorded failure), T1-F5.
 - 2026-12-04 — Row O1-fix2: `AnalystAgent._catalogue` reads its children through `Spawner.children_of`
   (`_children_seats` deleted, F5).
+- 2026-12-04 — Row C1 (module unit_repl): `AnalystColeadAgent` and its private loop (`review_tool`,
+  `_file_verdict`, its temporary workspace) leave `roles.py`; the co-lead is a unit (`units.colead`), read
+  lazily as `agents.AnalystColeadAgent`. `VerdictDraft`, `VerdictUnfiled`, `verdict_*` stay here.
+  `ReadOnlyToolProvider` declares no `list_dir` (the constructor parameter and its answer gone,
+  `_list_in_reach` and `FOLDER_HINT_LIST_DIR` deleted): a folder's read sends the reader to its shell.
+  `prompts.UNIT_PROMPT_ROLES` gains `analyst_colead`. The parked benchmark's `drive_authoring` is adapted
+  (its loop text names `read_file` only; it lists no folder).

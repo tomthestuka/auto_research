@@ -185,7 +185,7 @@ def test_no_template_grants_authoring_and_the_coordinators_seat_does():
     from auto_research.units.definitions import load_definitions
 
     authors = {name: d.grant.author_tools if d.grant is not None else None for name, d in load_definitions().items()}
-    assert authors == {"analyst": (), "librarian_io": (), "reviewer": (), "overseer": None}
+    assert authors == {"analyst": (), "librarian_io": (), "reviewer": (), "overseer": None, "colead": None}
     (lead,) = [s for s in default_topology().seats if s.name == "analyst_lead"]
     assert lead.edits["grant"]["author_tools"] == ["research_toolkit"]
 

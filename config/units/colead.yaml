@@ -1,0 +1,18 @@
+# The co-lead: reviews each submission of one coding link (units/colead.py); one instance per link, run-only.
+name: colead
+summary: "Reviews a coding link's submission: the tool's code and tests against its brief, run in a shell over the submitted tree."   # what the unit is for, one line
+model: analyst_colead            # models.yaml role; each link's seat names the member the holder's pipeline chose
+prompt: analyst_colead.md        # prompts/; read alone (no conventions.md)
+report: verdict
+tool_sets: [read_file]           # the shell (bash_exec) comes with execution
+execution: true
+toolkits: []                     # it runs the submitted tree's code, never a toolkit's tool: what it runs is navigation
+grant: null                      # it spawns, asks and authors nothing
+caps:
+  react_loop: react_loop_cap     # an orchestration.yaml key; the value stays there
+reach:
+  read: [submission, software]   # the submitted tree (bound at each review turn), the analysis software
+  write: [own]                   # its own folder
+  stores: {}                     # no store keys; a tree with a store tool gets a throwaway CI store per review turn
+  network: false                 # its shell runs without network
+  environments: all              # the target toolkit's environments, as its catalogue lists them

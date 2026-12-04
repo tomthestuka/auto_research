@@ -17,7 +17,7 @@ def test_every_template_states_what_it_is_for_in_one_line():
     from auto_research.units.definitions import definition_json_schema, load_definitions
 
     definitions = load_definitions()
-    assert set(definitions) == {"reviewer", "librarian_io", "analyst", "overseer"}
+    assert set(definitions) == {"reviewer", "librarian_io", "analyst", "overseer", "colead"}
     assert all(d.summary.strip() and "\n" not in d.summary for d in definitions.values())
     data = definitions["reviewer"].model_dump(mode="json")
     for summary in (None, "", "two\nlines"):

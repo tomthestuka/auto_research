@@ -86,11 +86,9 @@ _MAX_LINE_CHARS = 2000
 #: The most characters one read returns, whatever the line window: a window stops at whole lines
 #: before it (Claude Code's Read bounds a read the same way, by size, with "use offset and limit").
 _MAX_WINDOW_CHARS = 100_000
-#: What ``read_file`` on a folder says to do instead: a team unit lists it in its shell (row D1, user
-#: ruling 2026-12-04); a reader without a shell (``ReadOnlyToolProvider(list_dir=True)``: the co-lead,
-#: the benchmark's authoring driver) with its ``list_dir``.
+#: What ``read_file`` on a folder says to do instead: a unit lists it in its shell (row D1, user
+#: ruling 2026-12-04; the co-lead too since row C1).
 FOLDER_HINT_SHELL = "list it in your shell (ls)"
-FOLDER_HINT_LIST_DIR = "list it with list_dir"
 
 
 # `ToolOutcome` lives in the harness (Phase 3 step 1, A1); re-exported so every import keeps working.
@@ -2902,7 +2900,7 @@ def _colead_failure(
     (``roles.VerdictUnfiled``, RC3), as the error result of the lead's ``tool`` (C3b), and whether
     the call is refunded.
 
-    The co-lead is not a unit: its failure ends neither the lead's turn nor the run. A passing
+    The co-lead's failure (its review turn's, row C1) ends neither the lead's turn nor the run. A passing
     failure (overload, rate, an unreachable vendor, or a vendor's transient stop that left the
     verdict unfiled) is refunded, so the lead may call again, up to ``COLEAD_REFUNDS`` per session;
     after those, and for one likely to recur (a refusal, a model call that fails before the vendor,
@@ -4600,17 +4598,6 @@ def _open_in_reach(opener: Any, target: Path, *, folder_hint: str = FOLDER_HINT_
         raise
 
 
-def _list_in_reach(opener: Any, target: Path) -> list[str]:
-    """The names in folder ``target``, listed by the unit's opener. Raises :class:`OutsideReach` for
-    a path outside the reach, else ``OSError``."""
-    try:
-        return opener.list(target)
-    except OSError as exc:
-        if _absent(exc) and _outside_reach(opener, target):
-            raise OutsideReach(str(target)) from None
-        raise
-
-
 def _int_arg(arguments: Mapping[str, Any], name: str, default: int) -> int:
     """An integer argument a model wrote: missing, ``None`` or ``""`` is the default; ``"150, "`` or
     ``1e400`` raises, for the caller to answer."""
@@ -4646,7 +4633,7 @@ def execute_read_file(
 class ReadOnlyToolProvider:
     """Lightweight in-process tools for the reviewer/lead to investigate before deciding.
 
-    ``read_file`` (and ``list_dir``, declared for the co-lead and the authoring driver alone) are
+    ``read_file`` is
     answered by the unit's ``opener`` (``sandbox.opener.Opener``, step 3) inside its own jail, which mounts exactly its reach; ``roots`` names that reach's folders
     in the tools' descriptions. Without an opener nothing is readable. ``text_search`` queries the
     local knowledge base via the retrieval backend. No science sandbox is involved.
@@ -4667,7 +4654,6 @@ class ReadOnlyToolProvider:
         web_source: Any | None = None,
         include_text_search: bool = True,
         include_open_paper: bool = True,
-        list_dir: bool = True,
         authoring_session: Any | None = None,
         report_workspace: ReportWorkspace | None = None,
         turn_end_validator: Callable[[], list[str]] | None = None,
@@ -4700,10 +4686,6 @@ class ReadOnlyToolProvider:
 
             self.extra_tools += session_tools(lambda: authoring_session, scope=self.scope)
         self.pipeline = pipeline
-        # ``list_dir`` is declared only for a reader without a shell: the co-lead and the benchmark's
-        # authoring driver (until row C1 gives the co-lead one). A team unit lists folders in its shell
-        # (``ls``; row D1, user ruling 2026-12-04), so its ``read_file`` on a folder points there.
-        self.list_dir = list_dir
         # Optional Tavily/web QuerySource — when supplied (analyst lead), exposes a
         # web_search tool so the lead can consult authoritative documentation (mission
         # threads, calibration memos) before triaging a tool request or answering the
@@ -4730,7 +4712,7 @@ class ReadOnlyToolProvider:
         """A provider for one unit turn (Phase 3 step 1, C2): this one's configuration (its roots,
         opener, knowledge base, receipts and flags) with the turn's own fields in ``turn``
         (``report_workspace``, ``cycle``, ``receipts``, ``receipt_source``, ``include_text_search``,
-        ``include_open_paper``), its web source kept as ``web`` says, its ``list_dir`` as configured, and
+        ``include_open_paper``), its web source kept as ``web`` says, and
         ``extra_tools`` after this one's. The papers it opens are recorded on this one's list. This
         provider is never changed, so a later turn starts from the same configuration."""
         fields: dict[str, Any] = {
@@ -4745,7 +4727,6 @@ class ReadOnlyToolProvider:
             roots=self.roots,
             retrieval=self.retrieval,
             web_source=self.web_source if web else None,
-            list_dir=self.list_dir,
             extra_tools=[*getattr(self, "extra_tools", ()), *extra_tools],
             **fields,
         )
@@ -4772,24 +4753,6 @@ class ReadOnlyToolProvider:
                 path_hint="Absolute path to the file, inside a permitted root.",
             ),
         ]
-        if self.list_dir:
-            definitions.append({
-                "name": "list_dir",
-                "description": (
-                    "List the entries of a directory. Give an absolute path inside one of the "
-                    f"permitted roots: {roots_text}."
-                ),
-                "input_schema": {
-                    "type": "object",
-                    "properties": {
-                        "path": {
-                            "type": "string",
-                            "description": "Absolute path to the directory, inside a permitted root.",
-                        }
-                    },
-                    "required": ["path"],
-                },
-            })
         if self.include_text_search:
             definitions.append(
                 {
@@ -4862,7 +4825,7 @@ class ReadOnlyToolProvider:
     #: where it looked, never evidence; each under its own harness name
     #: (``provenance.store.is_evidence``). An error outcome is not minted.
     MINTED: dict[str, Mint] = {
-        "read_file": Mint("result"), "list_dir": Mint("result"), "text_search": Mint("result"),
+        "read_file": Mint("result"), "text_search": Mint("result"),
         WEB_SEARCH_TOOL: Mint("result"), WEB_FETCH_TOOL: Mint("web"),
     }
 
@@ -4880,7 +4843,7 @@ class ReadOnlyToolProvider:
                                 self.MINTED.get(name))
 
     async def _execute(self, name: str, arguments: Mapping[str, Any]) -> ToolOutcome:
-        if name == "read_file" or (name == "list_dir" and self.list_dir):
+        if name == "read_file":
             target = Path(str(arguments.get("path", "")))
             opener = self.opener
 
@@ -4889,15 +4852,7 @@ class ReadOnlyToolProvider:
                 try:
                     if opener is None:
                         raise OutsideReach(str(target))
-                    if name == "read_file":
-                        return execute_read_file(
-                            target, arguments, opener=opener,
-                            folder_hint=FOLDER_HINT_LIST_DIR if self.list_dir else FOLDER_HINT_SHELL)
-                    try:
-                        names = _list_in_reach(opener, target)
-                    except OSError as exc:
-                        return ToolOutcome(text=f"{type(exc).__name__}: {exc}", is_error=True)
-                    return ToolOutcome(text=json.dumps(names) or "(empty)")
+                    return execute_read_file(target, arguments, opener=opener, folder_hint=FOLDER_HINT_SHELL)
                 except OutsideReach:
                     return self._refusal(target)
 

@@ -570,3 +570,7 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   attempts is the store failing, a 4xx its answer.
 - 2026-12-04 — Row D1 (module unit_repl, user ruling 2026-12-04 3): `topology.yaml` (and `.example`) coordinating seat tool sets `[read_file, web]`; `units/reviewer.yaml` tool sets `[read_file, web, papers]`.
 - 2026-12-04 — Row E1 (module unit_repl, user rulings 2026-12-04 1, 4, Q5, Q6): every team template executes on `research_toolkit` (`execution: true`, `environments: all`, `write: [own]`): `reviewer.yaml` stores `{db: reader}`, reads `[run, papers, toolkits, software]` (`software`: the analysis software its REPL's tools read, such as CALDB); `librarian_io.yaml` stores `{db: reader}`, reads `[software]`; `analyst.yaml` stores `{db: producer}`, reads `[runs, software, papers, toolkits]` (every analyst reads papers and every toolkit's source, navigation). `topology.yaml` (and `.example`) coordinating seat edits only `summary`, `model` and `grant` (a plain analyst otherwise, producer keys included); the overseer alone keeps `execution: false`.
+- 2026-12-04 — Row C1 (module unit_repl): `units/colead.yaml`, the run-only co-lead template (one instance per
+  coding link, `units.colead`): model role `analyst_colead` (each link's seat names its member), report
+  `verdict`, tool sets `[read_file]`, `execution: true`, `toolkits: []`, reach read `[submission, software]`,
+  write `[own]`, no store, `network: false`, `environments: all`, no grant.

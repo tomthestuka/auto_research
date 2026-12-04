@@ -774,6 +774,11 @@ class Unit(AgentRole):
         report = data.get("report")
         return None if report is None else self.report_kind.model.model_validate(report)
 
+    def _turn_start_fields(self) -> dict[str, Any]:
+        """What a role adds to its fresh turn's ``unit.turn.start`` line (the co-lead: the reach bound
+        for the turn, ``units.colead``); none by default."""
+        return {}
+
     def _turn_state(self) -> dict[str, Any] | None:
         """The role's state a later turn reads (its counters, catalogs), recorded with each result."""
         return None
@@ -924,6 +929,7 @@ class Unit(AgentRole):
                                       else None,
                                       # The commit each toolkit's REPL reads this turn (rows K7, T1).
                                       **({"toolkits": pinned} if pinned else {}),
+                                      **self._turn_start_fields(),
                                       **({"notices_through": through} if isinstance(through, int)
                                          and kwargs.get("action") not in ("resume", JOB_ACTION) else {})})
             right = getattr(self, "spawn_right", None)

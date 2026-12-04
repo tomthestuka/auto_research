@@ -506,3 +506,6 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   `execution: true` with no toolkit and `reach.stores` without `execution`; `COORDINATOR_EDITS` holds the
   summary and the grant only. R3: `ValidationDataset`, `JobInput` and the `validation_data` description
   name "the toolkit's catalog tool (data_catalog)".
+- 2026-12-04 — Row C1 (module unit_repl): `UnitDefinition`'s E1 rule keyed on the reach: an executing unit
+  names at least one toolkit unless its reach reads `submission` (whose code it runs as navigation only);
+  `execution`'s description names the co-lead.

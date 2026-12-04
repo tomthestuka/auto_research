@@ -1603,7 +1603,9 @@ its state, `spec1: not committed`, shown to the co-lead as a fact, user ruling 6
   `test_merge_flow.py::test_build_authoring_session_forwards_monitor_to_the_review_hook`.
 - **Diff bundle** (`build_diff_bundle`): reuses `gate.collect_targets` for the file set — new
   files in full, modified files as unified `git diff` (per-file capped, `_DIFF_FILE_CAP`).
-- **The call**: `AnalystColeadAgent.review_tool(tool_spec, diff=…, gate=…, tools=…)`, with a
+- **The call** (row C1: now a keyed review turn of the co-lead unit, `units.colead.LinkReviews`, its shell
+  over the submitted tree, no network; the text below is the review as it stood before):
+  `AnalystColeadAgent.review_tool(tool_spec, diff=…, gate=…, tools=…)`, with a
   `ReadOnlyToolProvider` scoped to the **worktree** (`include_text_search=False`) +
   `web_search` (a default `WebSource()` when `web_source` is `None`), so the co-lead
   investigates surrounding code/conventions, then files its verdict as its report through its own
@@ -2617,3 +2619,9 @@ says otherwise.
   (F8: each toolkit's packages, key errors and manifest errors kept per toolkit at load).
 - 2026-12-04 — Row O1-fix2 F1: the REPL prints a ready line once booted; `PersistentSandbox.start()` waits for it and
   sets "has run" only then, so a REPL that dies at boot is `start_for_unit`'s kept `ReplStartFailed`.
+- 2026-12-04 — Row C1 (module unit_repl): `review.make_review_hook(colead=None, *, author_provider, monitor,
+  allow_correlated, target, colead_member)` (no `web_source`: the co-lead has no network) returns a hook
+  that chooses and wires the co-lead unit at its first review (`ReviewSetupError` then, as before) and
+  runs each review as a keyed turn of it (`units.colead.standalone_reviews`); a run's pipeline hands each
+  link its own co-lead instead (`units.colead.open_link_colead`). The co-lead's `ReadOnlyToolProvider` and
+  opener are gone.

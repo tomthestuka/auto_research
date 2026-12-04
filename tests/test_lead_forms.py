@@ -1148,15 +1148,15 @@ def test_a_refusal_still_ends_the_loop():
         assert _continuation_for(_silent("", stop=stop), frozenset({"turn_end"})) is None
 
 
-def test_the_colead_composes_after_its_loop_and_is_untouched():
-    """The co-lead produces its verdict in a SEPARATE call after the loop (it sits in the coding
-    pipeline, outside §2b's role edges), so a silent exit costs it nothing. Nudging it would be
-    wrong, and `require_terminal` defaults False so it keeps the old behaviour."""
+def test_the_colead_files_its_verdict_through_its_units_one_exit():
+    """Row C1: the co-lead is a unit; its review is one turn of the unit (``Unit.run_turn``, whose only
+    exit is an accepted ``turn_end``), never a loop of its own."""
     import inspect
 
-    from auto_research.agents.roles import AnalystColeadAgent
+    from auto_research.units.colead import AnalystColeadAgent
 
-    assert "require_terminal" not in inspect.getsource(AnalystColeadAgent.review_tool)
+    source = inspect.getsource(AnalystColeadAgent.review)
+    assert "self.run_turn(" in source and "_react(" not in source
 
 
 def test_require_terminal_defaults_off():

@@ -34,6 +34,7 @@ from auto_research.agents.react import (
     RESPOND_TO_REVIEW_TOOL,
     SUBMIT_TOOL,
     USE_ENV_TOOL,
+    VERDICT_FIELDS,
     WEB_FETCH_TOOL,
     WEB_SEARCH_TOOL,
 )
@@ -44,7 +45,7 @@ from auto_research.agents.reviewer_tools import (
 )
 from auto_research.config_paths import config_dir, orchestration_yaml
 from auto_research.sandbox.registry import ToolkitRegistry
-from auto_research.schemas import AnalystReport, OverseerVerdict, ReviewerReport
+from auto_research.schemas import AnalystReport, OverseerVerdict, ReviewerReport, ToolReviewVerdict
 from auto_research.schemas.literature import LiteratureReport
 from auto_research.schemas.unit import UnitDefinition
 from auto_research.units.reach import PLACES, reach_problems
@@ -86,6 +87,8 @@ REPORTS: Mapping[str, ReportKind] = {
     "analyst_report": ReportKind(AnalystReport, ANALYST_REPORT_FIELDS, ANALYST_STATUS_VALUES, ("tool_request",)),
     # The overseer's verdict on a hand-out (``units.overseer``): no status, no brief.
     "overseer_verdict": ReportKind(OverseerVerdict, OVERSEER_FIELDS, (), brief_workspace=False),
+    # The co-lead's verdict on a coding link's submission (``units.colead``): no status, no brief.
+    "verdict": ReportKind(ToolReviewVerdict, VERDICT_FIELDS, (), brief_workspace=False),
 }
 
 #: The harness tool sets, by name, each the tool names it declares. A set holds tools of one
@@ -137,9 +140,9 @@ CAP_KEYS: Mapping[str, Callable[[], int]] = {
     "librarian_react_loop_cap": _cap_reader("_librarian_react_loop_cap"),
 }
 
-#: The definitions only the launch starts, one seat per run and never a child (the overseer, opt-in
-#: per run, ``units.overseer``): no grant may name one.
-RUN_ONLY_DEFINITIONS: frozenset[str] = frozenset({"overseer"})
+#: The definitions the runtime alone starts, never a child: the overseer (opt-in, one seat per run,
+#: ``units.overseer``) and the co-lead (one per coding link, ``units.colead``); no grant may name one.
+RUN_ONLY_DEFINITIONS: frozenset[str] = frozenset({"overseer", "colead"})
 
 #: A unit prompt file, by name, to its prompt role (``agents.prompts``).
 UNIT_PROMPTS: Mapping[str, str] = {PROMPT_FILENAMES[role]: role for role in sorted(UNIT_PROMPT_ROLES)}

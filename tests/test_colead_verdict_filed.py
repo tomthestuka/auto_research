@@ -22,7 +22,8 @@ from typing import Any
 
 import pytest
 
-from auto_research.agents.roles import AnalystColeadAgent, VerdictDraft, VerdictUnfiled, verdict_problems
+from auto_research.agents.roles import VerdictDraft, VerdictUnfiled, verdict_problems
+from auto_research.units.colead import AnalystColeadAgent
 from auto_research.harness.loop import ReactBudgetExhausted
 from auto_research.models import ModelResponse
 from auto_research.models.types import ToolCall
@@ -68,7 +69,7 @@ class _Script:
 def _review(tmp_path, items: Sequence[Any]):
     model = _Script(items)
     hook = make_review_hook(AnalystColeadAgent(model=model, prompt="co-lead"),
-                            author_provider="anthropic", web_source=object())
+                            author_provider="anthropic")
     verdict = asyncio.run(hook(_make_repo(tmp_path), _spec(), GateReport(passed=True, jobs=_PASSING_JOBS)))
     return verdict, model
 
@@ -119,7 +120,7 @@ def test_an_unfiled_review_is_the_coleads_recorded_failure(tmp_path):
             "before it filed one. Nothing was committed; this call counts against your "
             "budget.") in submitted.text, submitted.text
     unfiled = [e for e in chain.lead.events
-               if e.get("actor") == "analyst_colead" and e["event"].endswith(".no_report")]
+               if str(e.get("actor")).endswith("_colead") and e["event"].endswith(".no_report")]
     assert len(unfiled) == 1
     assert not [e for e in chain.lead.events if e["event"] == "review.result"]
 
@@ -259,7 +260,7 @@ def test_a_reconsidered_approval_is_filed_through_turn_end_and_commits(tmp_path,
             return filing(verdicts.pop(0))
 
     hook = make_review_hook(AnalystColeadAgent(model=_Reconsidering(), prompt="co-lead"),
-                            author_provider="anthropic", web_source=object())
+                            author_provider="anthropic")
     outcome, model, built, *_ = _cycle(tmp_path, monkeypatch, [[ONE], [SUBMIT], [REBUT], *FINISH],
                                        verdicts=[], review_hook=hook)
 

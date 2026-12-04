@@ -216,7 +216,8 @@ def unit_toolkits(definition) -> list[ToolkitContract]:
     process stamps its own toolkit's commit. Raises ``ValueError`` for a name the contract does not
     declare (:func:`toolkit_named`), for an executing unit naming none (its REPL and shell run on its
     default toolkit) and for a name given twice (one REPL per toolkit)."""
-    if definition.execution and not definition.toolkits:
+    if definition.execution and not definition.toolkits and "submission" not in definition.reach.read:
+        # Row C1: a unit whose reach reads a submission (the co-lead) runs that tree's code, as navigation.
         raise ValueError(f"unit {definition.name} runs its tools in its toolkits' processes; name at least "
                          "one toolkit under toolkits (the first is its default)")
     twice = sorted({name for name in definition.toolkits if list(definition.toolkits).count(name) > 1})

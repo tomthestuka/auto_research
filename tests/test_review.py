@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from auto_research.agents.roles import AnalystColeadAgent
+from auto_research.units.colead import AnalystColeadAgent
 from auto_research.sandbox.review import (
     build_diff_bundle,
     make_review_hook,

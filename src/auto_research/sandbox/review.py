@@ -6,16 +6,15 @@ candidate: the deterministic gate (``gate.run_gate``) is the door; this review i
 pre-filter the door also requires (commit ⇔ gate-pass ∧ co-lead review-pass).
 
 The review is routed *from config* to an ``analyst_colead`` member whose **provider differs
-from the Claude author's** (``select_decorrelated_member``) — so a tool is never approved by
-its own model family. The co-lead (GPT) reads the author's diff + the gate report and, via
-read-only worktree/web tools, investigates the surrounding code/conventions before issuing a
-:class:`~auto_research.schemas.merge.ToolReviewVerdict` (code review only; never the science
-finding, never a merge).
+from the Claude author's** (``select_decorrelated_member``, and in a run the holder's pipeline layout,
+``select_pipeline_pair``) — so a tool is never approved by its own model family. The co-lead is a unit
+(``units.colead``, row C1): it reads the author's diff and the gate report, runs the submitted tree in
+its own jailed shell (no network) and files a :class:`~auto_research.schemas.merge.ToolReviewVerdict`
+through its own ``turn_end`` (code review only; never the science finding, never a merge).
 
-This module owns the worktree IO (the diff bundle) + the decorrelation policy; the LLM call
-itself lives in :class:`~auto_research.agents.roles.AnalystColeadAgent`. Heavy imports
-(agents/sources) are deferred into the functions, mirroring ``merge_flow``, so importing the
-sandbox package never pulls the agent stack.
+This module owns the worktree IO (the diff bundle, the verdict's binding) and the decorrelation
+policy; the review turns live in ``units.colead``. Heavy imports are deferred into the functions,
+mirroring ``merge_flow``, so importing the sandbox package never pulls the agent stack.
 """
 
 from __future__ import annotations
@@ -25,7 +24,6 @@ from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from auto_research.sandbox.coder.events import emit
 from auto_research.sandbox.gate import collect_targets
 from auto_research.schemas import GateReport, ToolReviewVerdict, ToolSpec
 
@@ -267,24 +265,25 @@ class ReviewSetupError(RuntimeError):
     ends the run like any configuration fault."""
 
 
+
+
 def make_review_hook(
     colead: Any | None = None,
     *,
     author_provider: str,
-    web_source: Any | None = None,
     monitor: Any | None = None,
     allow_correlated: bool = False,
     target: Any = None,
     colead_member: str | None = None,
 ) -> ReviewHook:
-    """Build the default ``run_review`` hook for ``merge_flow.propose_and_pr`` (§9.3 step 4).
+    """The review hook of a session built outside a run's pipeline (a test's, a benchmark's: a run's
+    pipeline hands each link its own co-lead unit, ``units.colead.open_link_colead``, row C1).
 
-    ``colead`` — an :class:`~auto_research.agents.roles.AnalystColeadAgent`; when ``None`` one
-    is built from config, routed to a member decorrelated from ``author_provider``. An
-    injected co-lead is still asserted to be decorrelated (the trust boundary holds either
-    way). ``web_source`` backs the co-lead's ``web_search`` tool; when ``None`` a default
-    :class:`~auto_research.sources.WebSource` is used (its Tavily client is built lazily —
-    ``TAVILY_API_KEY`` is a launch preflight requirement, so no missing-key fallback is needed).
+    ``colead`` — a co-lead unit (:class:`~auto_research.units.colead.AnalystColeadAgent`); when ``None``
+    one is built from config, routed to the member ``colead_member`` names, else to the first decorrelated
+    from ``author_provider``. An injected co-lead is still asserted to be decorrelated (the trust boundary
+    holds either way). Each review is one keyed turn of that unit over the submitted tree
+    (``units.colead.LinkReviews``).
 
     ``allow_correlated`` permits a co-lead that shares ``author_provider``, which the trust
     boundary otherwise refuses. It exists for one purpose: measuring what provider decorrelation
@@ -296,25 +295,12 @@ def make_review_hook(
 
     ``target`` is the toolkit the reviewed change is to (a ``ToolkitContract``, the authoring
     session's), whose packages the co-lead's diff bundle shows; ``None`` only for a hook built by
-    hand (``gate._target``).
-
-    ``colead_member``: the ``analyst_colead`` member a holder's chain chose for its pipeline (row K6,
-    ``select_pipeline_pair``), built fresh for each review as the configured choice is; still
-    asserted decorrelated from ``author_provider``.
+    hand (``toolkit_contract.pipeline_toolkit``).
     """
-
-    async def run_review(
-        worktree: Path,
-        tool_spec: ToolSpec,
-        gate: GateReport,
-        *,
-        prior_review: ToolReviewVerdict | None = None,
-        lead_rebuttal: str | None = None,
-        dependencies: Sequence[str] = (),
-    ) -> ToolReviewVerdict:
-        from auto_research.agents import AnalystColeadAgent
-        from auto_research.agents.react import ReadOnlyToolProvider
-        from auto_research.sources import WebSource
+    def set_up() -> Any:
+        """The co-lead chosen and wired at the first review, a fault raised as :class:`ReviewSetupError`."""
+        from auto_research.toolkit_contract import pipeline_toolkit
+        from auto_research.units.colead import AnalystColeadAgent, standalone_reviews
 
         agent = colead
         try:
@@ -335,59 +321,26 @@ def make_review_hook(
                 )
                 agent = AnalystColeadAgent(model=handle, monitor=monitor)
             else:
-                prov = getattr(getattr(agent, "model", None), "config", None)
-                prov = getattr(prov, "provider", None)
+                prov = getattr(getattr(getattr(agent, "model", None), "config", None), "provider", None)
                 if prov is not None and prov == author_provider and not allow_correlated:
                     raise ValueError(
                         "injected co-lead shares the author's provider "
                         f"{author_provider!r}; the review must be provider-decorrelated (§9.3). "
                         "A measurement that deliberately correlates them passes allow_correlated=True."
                     )
+            return standalone_reviews(agent, target=target if target is not None else pipeline_toolkit(),
+                                      monitor=monitor, author_provider=author_provider,
+                                      allow_correlated=allow_correlated)
         except Exception as exc:
             raise ReviewSetupError(f"choosing the co-lead failed: {type(exc).__name__}: {exc}") from exc
-        member = getattr(getattr(agent, "model", None), "config", None)
-        # The member giving this verdict, read by the session into the landed commit's trailers.
-        run_review.reviewer = (f"{getattr(member, 'provider', '?')}/{getattr(member, 'model', '?')}"
-                               if member is not None else None)
 
-        if allow_correlated:
-            reviewer = getattr(getattr(agent, "model", None), "config", None)
-            if getattr(reviewer, "provider", None) == author_provider:
-                # Recorded on every review, not once at build time: the ledger is the record, so a
-                # verdict that authorised a commit under a correlated reviewer stays readable as
-                # such afterwards.
-                await emit(
-                    None if monitor is None else monitor, "review.correlated", level=3,
-                    actor="analyst_colead",
-                    summary=(
-                        f"co-lead {getattr(reviewer, 'model', '?')} shares the author's provider "
-                        f"{author_provider!r}: decorrelation deliberately defeated (measurement)"
-                    ),
-                    data={"author_provider": author_provider,
-                          "reviewer_model": getattr(reviewer, "model", None)},
-                )
+    held: list[Any] = []
 
-        try:
-            from auto_research.sandbox.opener import Opener
+    async def run_review(worktree: Path, tool_spec: ToolSpec, gate: GateReport, **kwargs: Any) -> ToolReviewVerdict:
+        if not held:
+            held.append(set_up())
+            run_review.reviewer = held[0].reviewer  # type: ignore[attr-defined]
+        return await held[0](worktree, tool_spec, gate, **kwargs)
 
-            # Its reads answered inside a jail mounting the working tree alone (step 3), as a unit's.
-            opener = Opener.for_unit(read=(Path(worktree),), tmp=None, label="opener-colead")
-            tools = ReadOnlyToolProvider(
-                roots=[Path(worktree)],
-                web_source=web_source or WebSource(),
-                include_text_search=False,  # the papers KB is irrelevant to code review
-                opener=opener,
-            )
-        except Exception as exc:
-            raise ReviewSetupError(f"building the co-lead's tools failed: {type(exc).__name__}: {exc}") from exc
-        try:
-            diff = build_diff_bundle(Path(worktree), target)
-            return await agent.review_tool(
-                tool_spec, diff=diff, gate=gate, tools=tools,
-                prior_review=prior_review, lead_rebuttal=lead_rebuttal, dependencies=dependencies,
-            )
-        finally:
-            opener.close()
-
-    run_review.reviewer = None  # type: ignore[attr-defined] — set by each review to its member
+    run_review.reviewer = None  # type: ignore[attr-defined] — the member giving the verdicts, once chosen
     return run_review

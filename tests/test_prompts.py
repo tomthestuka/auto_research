@@ -448,7 +448,7 @@ def test_the_colead_reads_the_ci_jobs_and_the_live_tests_its_payload_lists(tmp_p
     import asyncio
     import json
 
-    from auto_research.agents.roles import AnalystColeadAgent
+    from auto_research.units.colead import AnalystColeadAgent
     from auto_research.sandbox.review import make_review_hook
     from auto_research.schemas import GATE_JOBS, CheckResult, GateJob, GateReport
     from tests.test_colead_verdict_filed import filing
@@ -464,8 +464,7 @@ def test_the_colead_reads_the_ci_jobs_and_the_live_tests_its_payload_lists(tmp_p
     live = CheckResult(name="layer_b.live", layer="B", passed=True, detail="tests/test_x.py::test_fetch")
     gate = GateReport(passed=True, jobs=[GateJob(name=job, status="pass") for job in GATE_JOBS],
                       layer_b=[live])
-    hook = make_review_hook(AnalystColeadAgent(model=_Model()), author_provider="anthropic",
-                            web_source=object())
+    hook = make_review_hook(AnalystColeadAgent(model=_Model()), author_provider="anthropic")
     asyncio.run(hook(_make_repo(tmp_path), _spec(), gate))
     system, payload = _Model.messages[0].content, json.loads(_Model.messages[1].content)
     listed = [key for key, value in payload["gate_report"].items() if value == live.detail]

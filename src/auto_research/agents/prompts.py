@@ -50,9 +50,9 @@ FORBIDDEN_RUNTIME_REFERENCES = ("CLAUDE.md", "DOCS.md", "AGENTS.md")
 
 #: The roles that are team units: each one's system prompt is the shared conventions, then its own.
 UNIT_ROLES: frozenset[PromptRole] = frozenset({"reviewer", "librarian_io", "analyst"})
-#: The roles a unit definition may name as its prompt: the team units, and the overseer, a unit whose
-#: own file is its whole prompt.
-UNIT_PROMPT_ROLES: frozenset[PromptRole] = UNIT_ROLES | {"overseer"}
+#: The roles a unit definition may name as its prompt: the team units, and the overseer and the co-lead,
+#: units whose own file is their whole prompt.
+UNIT_PROMPT_ROLES: frozenset[PromptRole] = UNIT_ROLES | {"overseer", "analyst_colead"}
 
 #: What every unit follows (receipts, evidence, how to write a number, the channel, the one exit).
 CONVENTIONS_FILENAME = "conventions.md"

@@ -1338,6 +1338,50 @@ and documents sent with the next opening message through the sanitiser (`_media`
   (one that did not stop for the compaction in time: interrupted, its background commands cleaned).
   A `Request` carries its response's own usage, so no `Usage` event follows it.
 
+### The co-lead (`units/colead.py`; row C1, module unit_repl; user correction and main's rulings 2026-12-04)
+The coding pipeline's decorrelated reviewer is a regular MTA unit serving the pipeline, never a node of the
+team: the run-only definition `colead` (`config/units/colead.yaml`: model role `analyst_colead`, prompt
+`analyst_colead.md`, report kind `verdict`, judged by the `verdict` class's jobs; tool sets `[read_file]`,
+`execution: true`, `toolkits: []`, reach read `[submission, software]`, write `[own]`, no store,
+`network: false`, `environments: all`; no grant).
+- **One instance per coding link**, `open_link_colead(holder=, number=, member=, target=, table=, call=,
+  run_id=, author_provider=, reopen=) -> LinkReviews`, called by `Chain._build_session` through
+  `Chain._open_colead` when the link opens on a holder unit's chosen layout (a chain given an injected
+  co-lead or a correlated measurement keeps `sandbox.review.make_review_hook`): name
+  `<holder>_l<n>_colead` (`colead_instance`; `n` the holder's n-th `pipeline.link.open` of the run), its
+  seat file written (`units.seats.add_seat`, the template with `model: analyst_colead/<member>`) or read
+  back at a reopen (written then when it never was), recorded on the instance table as the holder's member (`Run.open_member`, kind
+  `member`: in `subtree` and `teardown_order`, counted in no cap; `spawned_instances` skips its
+  `unit.spawn`, so a resume never wires it as a child), opened on the ledger (`unit.spawn` with
+  `parent` the holder, `call` the group's segment, `model`). Off the channel (no router), so no
+  `list_peers` names it. It ends with its link (`Chain._end_colead`: `unit.end` "its link closed", "its
+  link did not open", or "stopped by <parent>" first in a stopped holder's close, before the group's end).
+- **Each review a fresh keyed turn** `review/<k>` (`LinkReviews.__call__`, the session's `ReviewHook`;
+  `next_key` counts the unit's review keys): its task (`review_task`: brief, diff, CI report,
+  `submitted_tree`, the prior verdict and rebuttal, and `ci_store` when the tree holds a store tool)
+  minted as its input receipt; `AnalystColeadAgent.review(task)` runs `Unit.run_turn` over
+  `Unit.execution_source` with a `VerdictDraft` workspace and returns the filed `ToolReviewVerdict`, else
+  raises `roles.VerdictUnfiled` (a budget spent, or a stop without `turn_end`). At the turn's start
+  (`LinkReviews._begin`) the place `submission` is bound to the tree (`units.reach.bind_submission`) and
+  recorded on `unit.turn.start` as `reach: {submission, base}` (`Unit._turn_start_fields`); its opener
+  over that reach, a registry of its shell's tools only (no toolkit tool: what it runs is navigation),
+  an unstarted `PersistentSandbox` carrying its shell (no REPL: a REPL pins a toolkit view at a commit,
+  the base, never the submitted tree; main told). The shell (`_ReviewShell`) starts once, at the turn's
+  first shell call (a start that fails answers each shell call of the turn as an error, review C1 F1), jailed over the reach without network, the tree read-only and on its `PYTHONPATH`, in the
+  changed package's environment (`_package_environment`); a tree holding a store tool first starts a
+  throwaway CI store (`store.ci.CIStore`, the brief's validation records copied in, its socket folder
+  bound, its relay plugin in `/tmp/ar-ci-plugins`, `AR_CI_PLUGINS`). At the turn's end (`_end`) the
+  shell and its CI store stop, the opener closes, the shell's home and the unit's `/tmp` are removed and
+  the place is unbound; a cleanup fault is recorded (`colead.cleanup_failed`), never raised over the turn's
+  verdict. `LinkReviews.close` closes the unit's driver too (an agent runtime's kept session). Measured: a
+  review with a CI store and one shell call, 2.2 s.
+- **Resume**: a review turn is never continued; the link's reopen (row K8) calls `open_link_colead(...,
+  reopen=True)`, whose `close_interrupted` reads the unit's turns back and writes `unit.turn.end`
+  outcome `interrupted` on each the run stopped in; the next review runs under a new key.
+- `standalone_reviews(unit, target=, monitor=, author_provider=, allow_correlated=)`: reviews outside a
+  run's pipeline (a hand-built session, a benchmark; `make_review_hook`), the unit wired in its monitor's
+  run (else a fresh id) as instance `analyst_colead`, without a seat file or table.
+
 ### The overseer (`units/overseer.py`; user rulings 2026-11-30, main's rulings D1–D7)
 An opt-in unit that judges how work is cut, never what agents do. It reviews `spawn` only: an `ask` is
 like a message, anywhere to anywhere, the honest path to a citable value (user ruling 2026-11-30), and a
@@ -2164,3 +2208,10 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-04 — Row O1-fix2: F3 `run_brief` and the job path apply a waiting regrant (`_take_regrant`) before
   `_brief_turn`, so the turn's catalogue reads the grant in force; F5 `Spawner.children_of` returns
   `{instance: definition}` (the pipeline-target check and the analyst's catalogue share it; `_children_seats` deleted).
+- 2026-12-04 — Row C1 (module unit_repl; user correction and main's rulings 2026-12-04): the co-lead is a unit
+  (`units/colead.py`: `AnalystColeadAgent`, `LinkReviews`, `open_link_colead`, `close_interrupted`,
+  `review_task`, `standalone_reviews`), one instance per link under its holder; `units.reach` place
+  `submission` (`bind_submission`); `Run.open_member` (kind `member`, in no cap) and `spawned_instances`
+  skipping a co-lead's `unit.spawn`; `Unit._turn_start_fields` (the start line's role fields);
+  `wiring._builtin_server_config(extra_ro=, extra_env=)`; the pipeline opens and ends each link's co-lead
+  (`Chain._open_colead`, `Chain._end_colead`). No REPL for the co-lead (decided, main told).
