@@ -498,6 +498,8 @@ def test_wire_unit_builds_one_shell_per_executing_unit_over_its_reach(tmp_path, 
     async def wire():
         for i, seat in enumerate(seats):
             await wire_unit(seat, f"analyst_worker_{i}", run)
+        for key in sorted(run.processes.shells):  # each shell's command is built at its start (row TT)
+            await run.processes.start(key)
 
     asyncio.run(wire())
     processes = run.processes

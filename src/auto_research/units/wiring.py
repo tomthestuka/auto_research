@@ -325,11 +325,12 @@ async def check_shell_servers() -> None:
 
 class _Shell:
     """A unit's shell server as its REPL holds it (``PersistentSandbox.mcp_client``): the client,
-    started by :meth:`UnitProcesses.start` at the unit's first turn, or at its first call when a
-    caller reaches it outside a turn; every other attribute is the client's."""
+    built and started by :meth:`UnitProcesses.start` at the unit's first shell-server call (row TT,
+    main's ruling: lazy start at first use); every other attribute is the client's once it is built."""
 
-    def __init__(self, processes: "UnitProcesses", instance: str, client: Any) -> None:
-        self._processes, self._instance, self._client = processes, instance, client
+    def __init__(self, processes: "UnitProcesses", instance: str, make: Any) -> None:
+        self._processes, self._instance, self._make = processes, instance, make
+        self._client: Any = None
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._client, name)
@@ -343,8 +344,8 @@ class UnitProcesses:
     """The run's per-unit processes (step 3, L1c): one shell server per executing unit, its own jail
     over that unit's reach, every unit's driver and opener, and each executing unit's ``/tmp``.
     :func:`wire_unit` adds each unit's (:meth:`add_shell`, :meth:`adopt`); nothing starts then (step
-    5 R2g, user ruling Q7: one lazy start for every unit): a shell starts at its unit's first turn
-    (:meth:`start`), an opener at its first read. The run's teardowns close what started
+    5 R2g, user ruling Q7: one lazy start for every unit): a shell is built and starts at its unit's
+    first shell-server call (:meth:`start`; row TT, main's ruling), an opener at its first read. The run's teardowns close what started
     (:meth:`shutdown`); a parent's stop closes one unit's, its REPL included (:meth:`close`, row S3).
 
     ``list_kinds``/``describe``/``schema``: the tools the shells declare (each runs the same server),
@@ -394,11 +395,12 @@ class UnitProcesses:
             if tmp not in self.tmps:
                 self.tmps.append(tmp)
 
-    def add_shell(self, instance: str, client: Any, tmp: Path, listing: ShellListing) -> Any:
-        """Hold ``client`` (``sandbox.mcp_client.MCPToolClient``, unstarted), the shell of executing
-        unit ``instance``, whose ``/tmp`` is ``tmp`` and whose tools ``listing`` lists; returns the
-        handle its REPL calls through (:class:`_Shell`). It starts at :meth:`start`."""
-        handle = self.shells[instance] = _Shell(self, instance, client)
+    def add_shell(self, instance: str, make: Any, tmp: Path, listing: ShellListing) -> Any:
+        """Hold ``make`` (``() -> sandbox.mcp_client.MCPToolClient``, called at the start, unstarted),
+        the shell of executing unit ``instance``, whose ``/tmp`` is ``tmp`` and whose tools ``listing``
+        lists; returns the handle its REPL calls through (:class:`_Shell`). It is built and starts at
+        :meth:`start`."""
+        handle = self.shells[instance] = _Shell(self, instance, make)
         self.tmps += [tmp] if tmp not in self.tmps else []
         self._listings.append(listing)
         return handle
@@ -421,7 +423,7 @@ class UnitProcesses:
             ready: asyncio.Future = asyncio.get_running_loop().create_future()
             ready.add_done_callback(lambda f: f.cancelled() or f.exception())
             stop = asyncio.Event()
-            task = asyncio.create_task(_host_shell(handle._client, ready, stop), name=f"shell {instance}")
+            task = asyncio.create_task(_host_shell(handle, ready, stop), name=f"shell {instance}")
             host = self._hosts[instance] = (task, ready, stop)
         await asyncio.shield(host[1])
 
@@ -543,14 +545,18 @@ class UnitProcesses:
             raise next((e for e in errors if isinstance(e, asyncio.CancelledError)), errors[0])
 
 
-async def _host_shell(client: Any, ready: asyncio.Future, stop: asyncio.Event) -> None:
-    """A shell server's life in its own task: started (``ready`` answers the start), then held until
-    ``stop`` (or a cancel), then closed here; a start that fails is closed too (a half-started one);
-    a start past ``shell_start_timeout_s`` fails, as the unit's recorded failure."""
+async def _host_shell(handle: "_Shell", ready: asyncio.Future, stop: asyncio.Event) -> None:
+    """A shell server's life in its own task: its client built (``handle``'s ``make``, in a thread: the
+    command's build sources an activation and may seed a bytecode cache) and started (``ready`` answers
+    the start), then held until ``stop`` (or a cancel), then closed here; a start that fails is closed
+    too (a half-started one); a build that fails, or a start past ``shell_start_timeout_s``, fails, as
+    the unit's recorded failure."""
     from auto_research.env import runtime_timeouts
 
+    client = None
     try:
         try:
+            client = handle._client = await asyncio.to_thread(handle._make)
             async with asyncio.timeout(runtime_timeouts().shell_start_s):
                 await client.start()
         except Exception as exc:  # the unit's failure at its first turn (its caller raises it)
@@ -563,7 +569,8 @@ async def _host_shell(client: Any, ready: asyncio.Future, stop: asyncio.Event) -
         ready.set_result(None)
         await stop.wait()
     finally:
-        await client.shutdown()
+        if client is not None:
+            await client.shutdown()
 
 
 @dataclass(frozen=True)
@@ -874,10 +881,12 @@ async def _wire_execution(unit: Any, instance: str, run: RunContext, held: Any |
                  else _union_catalogue([run.settings_for(c).catalogue for c in contracts]))
     reach = unit_reach(unit, run_id=run_id, instance=instance)
     tmp = unit_tmp(run_id, instance, fresh=True)
-    server = _builtin_server_config(settings.environment, contract.root, cwd=run_dir(run_id),
-                                    probe=settings.probe, reach=reach, tmp=tmp, catalogue=catalogue)
     listing = await shell_listing(settings, contract)
-    shell = run.processes.add_shell(instance, MCPToolClient(servers=[server]), tmp, listing)
+    # Its shell's command is built at the shell's start, never here (row TT): building it sources the
+    # environment's activation and seeds its bytecode cache, each a process.
+    shell = run.processes.add_shell(instance, lambda: MCPToolClient(servers=[_builtin_server_config(
+        settings.environment, contract.root, cwd=run_dir(run_id), probe=settings.probe, reach=reach, tmp=tmp,
+        catalogue=catalogue)]), tmp, listing)
     registry = run.registries[instance] = ToolkitRegistry(
         contracts, disabled_tools=run.config().get("disabled_tools") or [])
     registry.load_mcp(listing)  # its default toolkit's shell's tools
