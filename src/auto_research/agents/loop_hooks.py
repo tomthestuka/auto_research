@@ -72,9 +72,9 @@ NOTICES = Notices(
 )
 
 #: Roles that are not units: they hold no seat, no door and no receipts, and run the bare loop
-#: (:func:`role_hooks`). The status monitor answers in prose; the co-lead files its verdict as its
-#: report through ``turn_end`` (RC3), under the exit hooks.
-BARE_ROLES = frozenset({"analyst_colead", "status_monitor"})
+#: (:func:`role_hooks`). The status monitor answers in prose. The co-lead is a unit since row C1: its
+#: calls go through its door (``units.colead``).
+BARE_ROLES = frozenset({"status_monitor"})
 
 
 # ── the turn's opening and its host ──────────────────────────────────────────────────────────

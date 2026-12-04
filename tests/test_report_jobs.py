@@ -404,7 +404,7 @@ def test_the_colead_reads_the_states_beside_the_brief(tmp_path):
     from auto_research.units.colead import review_task
     from tests.test_review import _PASSING_JOBS
 
-    seen = json.loads(review_task(ToolSpec.model_validate(_link(1)), diff="", worktree=tmp_path,
+    seen = json.loads(review_task(ToolSpec.model_validate(_link(1)), diff="",
                                   gate=GateReport(passed=True, reason="", jobs=_PASSING_JOBS),
                                   dependencies=["spec1: not committed"]))
     assert seen["links_this_builds_on"] == ["spec1: not committed"]
