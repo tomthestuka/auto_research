@@ -335,6 +335,36 @@ def test_wait_for_reply_wakes_on_the_inbox_and_says_when_nothing_is_outstanding(
     _run(scenario())
 
 
+def test_a_message_to_a_working_seat_is_owed_until_it_texts_back_or_ends_its_turn():
+    """S7 run 1b (helper → worker, lead, both mid-call): a text to a seat at work is a reply owed,
+    so ``wait_for_reply`` holds until that seat texts back, and owes nothing once its turn ends."""
+    async def scenario():
+        control = RunControl()
+        router = SeatRouter(control)
+        helper = _seat("helper", _ScriptedModel(), control, router)
+        for key in ("worker", "lead"):
+            router.register(key, SimpleNamespace(has_kept_turn=lambda: False))
+            control.set_live(key, True)  # mid-call: working now
+        tools = SeatSurface(_SeatTools(), role=helper)
+        await router.send("helper", "worker", "which store record?")
+        await router.send("helper", "lead", "which store record?")
+        assert router.outstanding("helper") == ["worker", "lead"]
+
+        asyncio.get_running_loop().call_later(
+            0.05, lambda: asyncio.ensure_future(router.send("worker", "helper", "rec x"))
+        )
+        woke = await tools.execute("wait_for_reply", {"timeout_s": 60})
+        assert "A message for you has arrived" in woke.text
+        assert router.outstanding("helper") == ["lead"]  # worker texted back
+
+        control.set_live("lead", False)  # lead ends its turn without texting back
+        assert router.outstanding("helper") == []
+        control.set_live("lead", True)  # a later turn owes nothing for the earlier text
+        assert router.outstanding("helper") == []
+
+    _run(scenario())
+
+
 def test_a_seat_without_a_router_runs_the_bare_loop():
     """No channel: `_react` is exactly the loop (the co-lead's, on its production provider): no
     channel tool declared, nothing kept."""

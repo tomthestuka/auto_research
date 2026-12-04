@@ -112,9 +112,11 @@ class SeatRouter:
         return "not started, reads a text when its turn begins"
 
     def outstanding(self, key: str | None) -> list[str]:
-        """What ``key`` could still hear back from: the human, and seats it resumed."""
+        """What ``key`` could still hear back from: the human, seats it resumed, and seats it texted
+        while they worked that have neither texted it back nor ended that turn."""
         pending = ["the human"] if self._open_human.get(key or "", 0) > 0 else []
-        return pending + list(self.run_control.resumed_by(key))
+        seats = [*self.run_control.resumed_by(key), *self.run_control.owed_by(key)]
+        return pending + list(dict.fromkeys(seats))
 
     # ── sending ──────────────────────────────────────────────────────────────
     async def send(
@@ -160,6 +162,7 @@ class SeatRouter:
         self.run_control.add_steer(to, text, sender=sender, kind="message", handles=tuple(shown))
         seat = self._seats[to]
         if self._busy(to):
+            self.run_control.note_owed(sender, to)
             route, reply = "live", (
                 f"Delivered to {to}, which is working now and reads it at its next step."
             )

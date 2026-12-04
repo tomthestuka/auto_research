@@ -25,7 +25,9 @@ fabrication, no silent hang: with no handler wired `human` is not an address, an
   `record_message(sender, to, text, *, route)` (ledgers a holder's text to its coder),
   `send(sender, to, text, *, handles, receipt_source, reply_dir, kind, model) -> (text,
   is_error)` (never blocks), `ask_human(query, *, deliver, receipt_source)` (the background wait;
-  raises `HumanInputRequired` unattended), `outstanding(key)`, `deliver_reply(key, text, *,
+  raises `HumanInputRequired` unattended), `outstanding(key)` (an open question to the human, seats
+  `key` resumed, and seats it texted while they worked that have neither texted it back nor ended that
+  turn, `RunControl.owed_by`), `deliver_reply(key, text, *,
   handles=(), kind="reply")` (the human's answer to a seat's query into its inbox, resuming a seat
   that filed meanwhile; the production path the invariant drivers deliver a reply through, C3). Routes: live seat →
   its `RunControl` inbox; a seat with a kept turn → inbox + resume task (registered on
@@ -323,3 +325,6 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
   restart intensity); the human edge is the router's; a child's report reaches its parent's inbox with its placed
   figures (`InboxEntry.figures`, recorded and restored), attached as images where shown; every unit reaches the human
   through the channel.
+- 2026-12-03 — A text to a working seat is a reply owed (`_to_seat` → `RunControl.note_owed`), counted by
+  `outstanding` until that seat texts the sender back or ends its turn, so `wait_for_reply` holds for it (S7 run 1b:
+  a helper's waits on a busy worker and lead returned at once); kept in-process only, a resumed run starts with none.

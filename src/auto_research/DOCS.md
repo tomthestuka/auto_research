@@ -220,7 +220,9 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   failure counts and none after a human stop (the stop wins); `interrupt` after a failure does
   nothing. Both cancel through `_cancel_run`, which reads the run task when it fires (none once the
   router has returned and unregistered it) and never cancels a task twice. `set_live`/`is_live` mark a running loop; `register_resumed(sender, seat,
-  task)` / `resumed_by(sender)` track seats a message resumed; `register_background(task)` holds
+  task)` / `resumed_by(sender)` track seats a message resumed; `note_owed(sender, seat)` / `owed_by(sender)` track seats a
+  message reached while they worked, settled by a text from `seat` to `sender` (`add_steer`) or `seat`'s
+  turn ending (`set_live(seat, False)`), in this process only; `register_background(task)` holds
   awaited human replies; `cancel_resumed()` cancels both (the interrupt cleanup's first step).
   **The inbox on the ledger (step 5 R2c; design R1 §1, the channel's row):** the run binds its
   ledger where it builds its run control (`RunControl(ledger=run_monitor)` in `run_research`;
@@ -457,3 +459,5 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   `InboxEntry.figures` and `add_steer(figures=)`; preflight `topology` (`check_topology_file`),
   `config_paths.topology_yaml()`, the definition checks reading the launch's seats beside the templates; docs describe
   the run's state, the resume and `ResearchRun` by the router; `env.model_call_timeouts`.
+- 2026-12-03 — `RunControl.note_owed`/`owed_by`: a text to a working seat is owed until it texts back or
+  ends its turn (read by `SeatRouter.outstanding`, so `wait_for_reply` holds for it).

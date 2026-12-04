@@ -908,8 +908,9 @@ async def execute_wait_for_reply(
     "nothing outstanding" text names child units only for a seat holding ``spawn``.
 
     Returns at once when a message is already waiting, and when nothing is outstanding — no open
-    question to the human, no resumed seat still in its turn — so a wait can never be the idle
-    loop ``check_coder`` once was (A22).
+    question to the human, no resumed seat still in its turn, no seat texted while it worked that
+    has neither texted back nor ended that turn — so a wait can never be the idle loop
+    ``check_coder`` once was (A22).
     """
     timeout, note = _wait_timeout(arguments)
     if run_control is None or not agent_key:
@@ -928,7 +929,7 @@ async def execute_wait_for_reply(
         body = "A message for you has arrived; it is delivered right after this result."
     elif not pending:
         body = (
-            "Nothing is outstanding: no question to the human is open and no member you resumed"
+            "Nothing is outstanding: no question to the human is open and no member you texted or resumed"
             + (", child unit you started or unit you asked a job" if spawn else " or unit you asked a job")
             + " is still working, so there is nothing to wait for. Carry on with your turn."
         )
