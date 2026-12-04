@@ -32,7 +32,7 @@ def pinned(tmp_path, monkeypatch):
     """A configuration with every folder a place resolves from pinned under ``tmp_path``: the runtime
     dir, the papers, one toolkit and two software folders; returns ``tmp_path``. The repository's
     unit definitions and ``models.yaml``."""
-    from auto_research.env import RUNTIME_DIR_ENV
+    from tests.fixtures.reach import own_runtime_dir
     from tests.fixtures.toolkit import BRANCH, ENV_ID, PKG_NAME, TOOLKIT_NAME, copy_repo_config
 
     (tmp_path / "tk" / PKG_NAME).mkdir(parents=True)
@@ -45,7 +45,7 @@ def pinned(tmp_path, monkeypatch):
         "agent_fs_readonly": [str(tmp_path / "sw1"), str(tmp_path / "sw2")],
     }))
     monkeypatch.setenv(CONFIG_DIR_ENV, str(config))
-    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "rt"))
+    own_runtime_dir(monkeypatch, tmp_path / "rt")
     return tmp_path
 
 
@@ -411,12 +411,13 @@ def test_the_shell_jail_binds_only_the_environments_the_reach_names(tmp_path, mo
     later in the run is visible."""
     import sys
 
-    from auto_research.env import RUNTIME_DIR_ENV, agent_conda_dir
+    from auto_research.env import agent_conda_dir
+    from tests.fixtures.reach import own_runtime_dir
     from auto_research.sandbox import jail
     from auto_research.sandbox.envs import Environment
     from auto_research.units.wiring import _builtin_server_config
 
-    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "rt"))
+    own_runtime_dir(monkeypatch, tmp_path / "rt")
     monkeypatch.setattr(jail, "bwrap_path", lambda: "/usr/bin/bwrap")
     init = tmp_path / "init.sh"
     init.write_text("export READY=1\n")

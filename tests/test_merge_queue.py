@@ -37,9 +37,9 @@ HEADER = "TOOL_MANIFEST: dict = {\n"
 def kit(tmp_path, configure, monkeypatch):  # noqa: F811 — the fixture imported above
     """One toolkit declared (``beta_toolkit``, one package, ``count_words`` committed on the authoring
     branch), the runtime dir (the landing locks) under ``tmp_path``."""
-    from auto_research.env import RUNTIME_DIR_ENV
+    from tests.fixtures.reach import own_runtime_dir
 
-    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    own_runtime_dir(monkeypatch, tmp_path / "runtime")
     root = build_mini(tmp_path / "kit", toolkit=KIT, package=PKG, env=ENV)
     (root / PKG / "tests").mkdir()
     (root / PKG / "tests" / "__init__.py").write_text("", encoding="utf-8")

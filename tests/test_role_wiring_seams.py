@@ -26,6 +26,7 @@ import ast
 from pathlib import Path
 
 import pytest
+from tests.fixtures.reach import own_runtime_dir
 from tests.seats import no_call_lead
 
 REPO = Path(__file__).resolve().parents[1]
@@ -442,7 +443,7 @@ def _runs_in(tmp_path, monkeypatch):
     lands beside ``runs/``); returns the ``runs`` folder."""
     from auto_research import env as app_env
 
-    monkeypatch.setenv(app_env.RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    own_runtime_dir(monkeypatch, tmp_path / "runtime")
     monkeypatch.setattr(app_env, "agent_conda_dir", lambda: tmp_path / "conda")
     return tmp_path / "runtime" / "runs"
 

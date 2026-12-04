@@ -290,7 +290,15 @@ def _dotenv_for_live_tests(request: pytest.FixtureRequest, monkeypatch: pytest.M
 
 @pytest.fixture(scope="session")
 def _session_runtime_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    return tmp_path_factory.mktemp("runtime")
+    """The session's runtime dir; its bytecode cache (``pycache``) is one for the whole run, shared by
+    the xdist workers (the run's base folder), so each environment state is seeded once per run (row
+    TT): content-addressed by fingerprint, placed by an atomic rename, read-only to every jail."""
+    runtime = tmp_path_factory.mktemp("runtime")
+    base = tmp_path_factory.getbasetemp()
+    shared = (base.parent if os.environ.get("PYTEST_XDIST_WORKER") else base) / "shared-pycache"
+    shared.mkdir(exist_ok=True)
+    (runtime / "pycache").symlink_to(shared)
+    return runtime
 
 
 @pytest.fixture(autouse=True)
@@ -370,12 +378,19 @@ def _stores_unbound():
     store_config.reset()
 
 
+@pytest.fixture(scope="session")
+def _session_parse_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("parsed_docs").resolve()
+
+
 @pytest.fixture(autouse=True)
-def _private_parse_cache(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Each test parses documents into its own cache, never the configured runtime dir (A2: every
-    member without a native document channel is sent the local parse)."""
-    monkeypatch.setattr("auto_research.models.providers._doc_parse.cache_root",
-                        lambda: (tmp_path / "parsed_docs").resolve())
+def _parse_cache(monkeypatch: pytest.MonkeyPatch, _session_parse_cache: Path) -> None:
+    """Documents are parsed into a cache of this xdist worker's, never the configured runtime dir (A2:
+    every member without a native document channel is sent the local parse). Content-addressed by the
+    document's sha256, as production's, so each paper is parsed once per worker, not once per test (row
+    TT, P4); a test whose subject is the parse or its cache sets a private root of its own
+    (``tests/test_model_inputs.py``; ``tests/test_provenance.py`` passes ``root``)."""
+    monkeypatch.setattr("auto_research.models.providers._doc_parse.cache_root", lambda: _session_parse_cache)
 
 
 #: Stand-in model ids the deterministic tests build members with (``fake``, ``fake-model``, ``m``, ...),

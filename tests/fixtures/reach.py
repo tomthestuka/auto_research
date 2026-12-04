@@ -17,6 +17,28 @@ def own_folder(workdir: str | Path, *, read: tuple[str | Path, ...] = ()) -> Rea
     return Reach(read=tuple(Path(p) for p in read), write=(Path(workdir),))
 
 
+def own_runtime_dir(monkeypatch, folder: str | Path) -> Path:
+    """Point this test's runtime dir at ``folder`` (``env.RUNTIME_DIR_ENV``, through ``monkeypatch``),
+    its bytecode cache (``<runtime>/pycache``, ``sandbox.envs.bytecode_cache``) the session's, as a
+    configured runtime dir keeps one across runs: seeded once per environment state, not once per test
+    (row TT). The cache is content-addressed by environment fingerprint and read-only to every jail, so
+    no test changes what another reads; a test of the cache itself keeps a cache of its own. Returns
+    ``folder``."""
+    import os
+
+    from auto_research.env import RUNTIME_DIR_ENV
+
+    folder = Path(folder)
+    shared = os.environ.get(RUNTIME_DIR_ENV)
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(folder))
+    if shared and Path(shared).resolve() != folder.resolve():
+        (Path(shared) / "pycache").mkdir(parents=True, exist_ok=True)
+        folder.mkdir(parents=True, exist_ok=True)
+        if not (folder / "pycache").exists():
+            (folder / "pycache").symlink_to(Path(shared) / "pycache")
+    return folder
+
+
 #: The openers :func:`opener_for` started, closed by :func:`close_openers`.
 _OPENERS: dict[str, "object"] = {}
 
