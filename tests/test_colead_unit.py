@@ -17,10 +17,8 @@ import yaml
 from auto_research.units import DefinitionError, load_definitions
 from tests.test_unit_definitions import _copy_units
 
-C1 = pytest.mark.xfail(strict=True, reason="row C1 (module unit_repl): the co-lead is not a unit yet")
 
 
-@C1
 def test_the_colead_is_a_run_only_executing_template_reading_the_submission():
     from auto_research.units.definitions import RUN_ONLY_DEFINITIONS
 
@@ -31,7 +29,6 @@ def test_the_colead_is_a_run_only_executing_template_reading_the_submission():
     assert colead.grant is None
 
 
-@C1
 def test_an_executing_unit_without_a_toolkit_loads_only_when_its_reach_reads_the_submission(tmp_path):
     """The E1 rule keyed on the reach, never the role (main's ruling)."""
     folder = _copy_units(tmp_path)
@@ -47,7 +44,6 @@ def test_an_executing_unit_without_a_toolkit_loads_only_when_its_reach_reads_the
         load_definitions(folder)
 
 
-@C1
 def test_the_read_only_provider_lists_no_folder(tmp_path):
     import inspect
 
@@ -58,7 +54,6 @@ def test_the_read_only_provider_lists_no_folder(tmp_path):
     assert "list_dir" not in {d["name"] for d in provider.tool_definitions()}
 
 
-@C1
 def test_a_links_review_is_a_keyed_turn_of_the_links_colead_unit_under_its_holder(tmp_path):
     """Through the oracle's production wiring: the link's co-lead is an instance whose parent is the holder, opened
     at the link's open; each review a keyed `review/<k>` turn whose reach binds the submission's worktree; it is in
