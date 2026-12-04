@@ -180,7 +180,9 @@ criterion, scratch folder and the documents to read; this part holds what every 
   coordinator. Before any row's coding starts, the coordinator defines each row's API (entry points, signatures, the
   ledger lines and records it writes) and writes the rows' tests against it, each marked `xfail(strict=True)` naming its
   row; then it spawns one coding agent per row, concurrently. The markers come off when the module's coding is done.
-  The coordinator merges the rows onto its module branch and reports to main, which merges and rules.
+  The coordinator merges the rows onto its module branch and reports to main, which merges and rules. The coordinator
+  keeps its module plan current (build status, board, log, rulings) at each row's start, merge and ruling, writing the
+  main checkout's file directly (user ruling 2026-12-04); main keeps the master plan.
   Rules learned from the first module (user ruling 2026-12-03, `logs/dev/reviews/store_liveness_test_team.md`):
   - **Signals and size before tests:** a row's API names the wheel's or server's signal each decision reads (an
     exception class, a status, a ping, a lock), and the coordinator sends main each row's behaviours, states and
@@ -2016,3 +2018,4 @@ periods, one clause per ruling; detail in git history.
 - 2026-12-04 — Rulings (user): the store's clients stay natively compatible with real online S3, a local server's
   gap closed on the service side; the overwrite residual kept (production pattern, no deny policy, no reconciler flag);
   memory: a REPL per unit starts at its first turn, budget 60% of RAM for 20 units (M0: idle 1.5–6.1 GiB).
+- 2026-12-04 — Ruling (user): the module coordinator keeps its module plan current (§3); main keeps the master plan.
