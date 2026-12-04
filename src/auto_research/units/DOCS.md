@@ -1350,7 +1350,7 @@ team: the run-only definition `colead` (`config/units/colead.yaml`: model role `
   co-lead or a correlated measurement keeps `sandbox.review.make_review_hook`): name
   `<holder>_l<n>_colead` (`colead_instance`; `n` the holder's n-th `pipeline.link.open` of the run), its
   seat file written (`units.seats.add_seat`, the template with `model: analyst_colead/<member>`) or read
-  back at a reopen, recorded on the instance table as the holder's member (`Run.open_member`, kind
+  back at a reopen (written then when it never was), recorded on the instance table as the holder's member (`Run.open_member`, kind
   `member`: in `subtree` and `teardown_order`, counted in no cap; `spawned_instances` skips its
   `unit.spawn`, so a resume never wires it as a child), opened on the ledger (`unit.spawn` with
   `parent` the holder, `call` the group's segment, `model`). Off the channel (no router), so no
@@ -1366,13 +1366,15 @@ team: the run-only definition `colead` (`config/units/colead.yaml`: model role `
   recorded on `unit.turn.start` as `reach: {submission, base}` (`Unit._turn_start_fields`); its opener
   over that reach, a registry of its shell's tools only (no toolkit tool: what it runs is navigation),
   an unstarted `PersistentSandbox` carrying its shell (no REPL: a REPL pins a toolkit view at a commit,
-  the base, never the submitted tree; main told). The shell (`_ReviewShell`) starts at the turn's first
-  shell call, jailed over the reach without network, the tree read-only and on its `PYTHONPATH`, in the
+  the base, never the submitted tree; main told). The shell (`_ReviewShell`) starts once, at the turn's
+  first shell call (a start that fails answers each shell call of the turn as an error, review C1 F1), jailed over the reach without network, the tree read-only and on its `PYTHONPATH`, in the
   changed package's environment (`_package_environment`); a tree holding a store tool first starts a
   throwaway CI store (`store.ci.CIStore`, the brief's validation records copied in, its socket folder
   bound, its relay plugin in `/tmp/ar-ci-plugins`, `AR_CI_PLUGINS`). At the turn's end (`_end`) the
   shell and its CI store stop, the opener closes, the shell's home and the unit's `/tmp` are removed and
-  the place is unbound. Measured: a review with a CI store and one shell call, 2.2 s.
+  the place is unbound; a cleanup fault is recorded (`colead.cleanup_failed`), never raised over the turn's
+  verdict. `LinkReviews.close` closes the unit's driver too (an agent runtime's kept session). Measured: a
+  review with a CI store and one shell call, 2.2 s.
 - **Resume**: a review turn is never continued; the link's reopen (row K8) calls `open_link_colead(...,
   reopen=True)`, whose `close_interrupted` reads the unit's turns back and writes `unit.turn.end`
   outcome `interrupted` on each the run stopped in; the next review runs under a new key.

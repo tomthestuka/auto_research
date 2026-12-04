@@ -2006,6 +2006,7 @@ class Chain:
         group = self.groups.pop(name, None)
         if group is not None:
             await self._close_session(group)
+        await self._end_colead(name, "its link closed")  # one opened before the restore failed (review C1 F6)
         spec = brief.value
         brief.bound = False
         if brief.locked_by is None:

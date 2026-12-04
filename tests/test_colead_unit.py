@@ -145,12 +145,12 @@ async def _until(predicate, what: str, timeout: float = 120.0) -> None:
         await asyncio.sleep(0.02)
 
 
-async def _open_colead(run, *, reopen: bool = False):
+async def _open_colead(run, *, reopen: bool = False, number: int = 1):
     from auto_research.units.colead import open_link_colead
     from auto_research.units.pipeline import pipeline_target
 
     lead = run.spawner.units[LEAD]
-    return await open_link_colead(holder=lead, number=1, member="openai_stand_in", target=pipeline_target(lead),
+    return await open_link_colead(holder=lead, number=number, member="openai_stand_in", target=pipeline_target(lead),
                                   table=run.spawner.run, call="c1", run_id=lead.monitor.run_id, reopen=reopen)
 
 
@@ -177,6 +177,10 @@ def test_a_review_the_run_stopped_in_is_closed_interrupted_and_the_next_runs_und
             reopened = await _open_colead(run, reopen=True)
             run._load_aux(colead=review_script(True))
             verdict = await reopened(run.toolkit_root, _spec(), _gate())
+            # Review C1 F4: a link reopened whose co-lead seat was never written (a kill before it, a run
+            # from before row C1) gets it written now.
+            unwritten = await _open_colead(run, reopen=True, number=2)
+            assert unwritten.unit.seat is not None and unwritten.unit.seat.path.is_file()
             return verdict, reviews.instance, run.ledger_events()
 
     verdict, instance, rows = asyncio.run(go())
@@ -254,3 +258,52 @@ def test_the_coleads_shell_reaches_no_network_and_no_store_and_its_turn_leaves_n
     assert leftovers == [] and not list(ci.ci_parent().iterdir()), leftovers  # the turn's CI store went with it
     shutil.rmtree(parent, ignore_errors=True)
     print(f"review with a CI store and one shell call: {took:.1f} s")
+
+
+@pytest.mark.slow
+def test_a_ci_store_that_does_not_start_is_the_reviews_failure_outside_the_change(tmp_path, monkeypatch):
+    """Review C1 F1: a CI store (or shell) that does not start is a tool fault of the co-lead's (§9.3.8): each
+    shell call of its turn is answered with it as an error, the start tried once, and the co-lead still files
+    its verdict, so the holder's turn never ends on it; nothing of the turn is left."""
+    import tempfile
+    from pathlib import Path
+
+    from auto_research.store import ci
+    from auto_research.store.config import RemoteStore
+    from tests.invariants.drivers import open_run, verdict_document
+    from tests.test_gate_store import MIRROR
+    from tests.test_review import _spec
+
+    parent = Path(tempfile.mkdtemp(prefix="ar-ci-colead-", dir="/var/tmp"))
+    monkeypatch.setattr(ci, "PARENT_ROOT", parent)
+    monkeypatch.setattr(ci, "store_tools", lambda root, target=None: ci.StoreTools(
+        packages=frozenset({"demo_utils"}), writes={}, entries={}))
+    monkeypatch.setattr(ci, "mirror_of", lambda config: RemoteStore(**MIRROR))
+    starts = []
+    document = verdict_document(False, issues=["Its tests could not be run."], rationale="Its tests could not be run.")
+
+    def refuse(self):
+        starts.append(self)
+        raise RuntimeError("the throwaway store did not start")
+
+    monkeypatch.setattr(ci.CIStore, "start", refuse)
+    call = ("mcp_builtin_bash_exec", {"command": "ls"})
+
+    async def go():
+        async with open_run(tmp_path, pipeline=True) as run:
+            reviews = await _open_colead(run)
+            run._load_aux(colead=[[call, call], [("write_report", {"content": document}),
+                                                 ("turn_end", {"summary": "rejected"})]])
+            verdict = await reviews(run.toolkit_root, _spec(), _gate())
+            return verdict, reviews, run.ledger_events()
+
+    verdict, reviews, rows = asyncio.run(go())
+    assert verdict.approved is False and verdict.issues == ["Its tests could not be run."]
+    assert len(starts) == 1, "a failed start is tried once per turn"
+    shell = [r["data"]["text"] for r in rows if r.get("actor") == reviews.instance
+             and r["event"].endswith(".tool_result") and r["data"].get("tool") == "mcp_builtin_bash_exec"]
+    assert len(shell) == 2 and all("your shell did not start" in text for text in shell), shell
+    assert reviews.unit.binding is None and reviews.unit.opener is None
+    import shutil
+
+    shutil.rmtree(parent, ignore_errors=True)

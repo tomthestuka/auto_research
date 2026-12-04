@@ -76,7 +76,7 @@ def test_a_seat_runs_on_its_members_runtime(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("role,match", [("reviewer", "no unit runtime serves"),
                                         ("analyst", "no unit runtime serves"),
-                                        ("analyst_colead", "is no unit")])
+                                        ("analyst_colead", "no unit runtime serves")])  # a unit since row C1
 def test_launch_refuses_a_runtime_a_role_cannot_run_on(role, match, monkeypatch):
     from auto_research.sandbox.coder.harness import check_coder_harness_supported
     from auto_research.units import runtime as units_runtime

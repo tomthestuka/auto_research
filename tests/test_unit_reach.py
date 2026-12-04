@@ -66,9 +66,11 @@ def test_each_definition_resolves_to_todays_folders(pinned):
                          write=(runs / RUN / "analyst_worker_0",), stores=(("db", "producer"),)),
         # The overseer (opt-in per run) reaches nothing: its view arrives in each review's task.
         "overseer": Reach(read=(), write=(), environments=()),
+        # The co-lead (row C1): its submission is bound only during a review turn, so none here.
+        "colead": Reach(read=(t / "sw1", t / "sw2"), write=(runs / RUN / "analyst_lead_l1_colead",), network=False),
     }
     instance = {"reviewer": "reviewer", "librarian_io": "librarian_io", "analyst": "analyst_worker_0",
-                "overseer": "overseer"}
+                "overseer": "overseer", "colead": "analyst_lead_l1_colead"}
     definitions = load_definitions()
     assert {name: resolve_reach(d, run_id=RUN, instance=instance[name]) for name, d in definitions.items()} == expected
     # The default topology's coordinating analyst (its seat edits, step 6a row S) reads as every analyst
@@ -98,11 +100,12 @@ def test_the_definitions_place_names_are_todays():
         "librarian_io": (("software",), ("own",), {"db": "reader"}),
         "analyst": (("runs", "software", "papers", "toolkits"), ("own",), {"db": "producer"}),
         "overseer": ((), (), {}),
+        "colead": (("submission", "software"), ("own",), {}),
     }
     # Step 5: every unit keeps the network; every team unit keeps every environment its catalogue lists.
     assert {n: (d.reach.network, d.reach.environments) for n, d in definitions.items()} == {
         "reviewer": (True, "all"), "coordinator": (True, "all"), "librarian_io": (True, "all"),
-        "analyst": (True, "all"), "overseer": (True, ()),
+        "analyst": (True, "all"), "overseer": (True, ()), "colead": (False, "all"),
     }
 
 

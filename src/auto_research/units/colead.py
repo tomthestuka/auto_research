@@ -174,44 +174,60 @@ def review_task(tool_spec: Any, *, diff: str, gate: Any, worktree: Path,
 
 
 class _ReviewShell:
-    """The turn's shell server (``units.wiring._builtin_server_config``), started at its first call with
-    the turn's CI store when the tree holds a store tool; :meth:`close` ends both."""
+    """The turn's shell server (``units.wiring._builtin_server_config``), started once, at its first call,
+    with the turn's CI store when the tree holds a store tool; a start that fails answers every call of
+    the turn as an error the co-lead reads (a tool fault, §9.3.8; review C1 F1); :meth:`close` ends both,
+    a store whose start raised included."""
 
     def __init__(self, make_config: Any, ci_spec: Mapping[str, Any] | None, plugins: Path) -> None:
         self._make_config, self._ci_spec, self._plugins = make_config, ci_spec, plugins
         self._client: Any = None
         self._store: Any = None
-        self.started_store = False
+        self._started: Any = None  # the one start (a task), its failure kept for every later call
         self.tmp: Path | None = None
 
     async def call_tool(self, kind: str, arguments: dict, **_kwargs: Any) -> dict:
         import asyncio
 
+        if self._started is None:
+            self._started = asyncio.ensure_future(self._start())
+        try:
+            await asyncio.shield(self._started)  # one start per turn; a failed one is kept
+        except Exception as exc:  # noqa: BLE001 — a tool that did not start is that call's error (§9.3.8)
+            return {"exit_code": 1, "stdout": "", "stderr": (
+                f"your shell did not start ({type(exc).__name__}: {str(exc)[:300]}); review the tree with "
+                "read_file, and name what you could not run in your verdict's rationale.")}
+        return await self._client.call_tool(kind, arguments)
+
+    async def _start(self) -> None:
+        import asyncio
+
         from auto_research.env import runtime_timeouts
         from auto_research.sandbox.mcp_client import MCPToolClient
 
-        if self._client is None:
-            env: dict[str, str] = {}
-            extra: tuple[str, ...] = ()
-            if self._ci_spec is not None:
-                from auto_research.store import ci
+        env: dict[str, str] = {}
+        extra: tuple[str, ...] = ()
+        if self._ci_spec is not None:
+            from auto_research.store import ci
 
-                self._store = ci.CIStore(**self._ci_spec)
-                await asyncio.to_thread(self._store.start)
-                self.started_store = True
-                self._plugins.mkdir(parents=True, exist_ok=True)
-                (self._plugins / f"{ci.PLUGIN_NAME}.py").write_text(ci.PLUGIN_SOURCE, encoding="utf-8")
-                env = {**self._store.env, PLUGIN_VARIABLE: f"/tmp/{PLUGIN_FOLDER}"}
-                extra = (str(self._store.socket_dir),)
-            self._client = MCPToolClient(servers=[self._make_config(extra, env)])
-            async with asyncio.timeout(runtime_timeouts().shell_start_s):
-                await self._client.start()
-        return await self._client.call_tool(kind, arguments)
+            # Held before it starts, so the turn's close stops a store whose start raised or was cut.
+            self._store = ci.CIStore(**self._ci_spec)
+            await asyncio.to_thread(self._store.start)
+            self._plugins.mkdir(parents=True, exist_ok=True)
+            (self._plugins / f"{ci.PLUGIN_NAME}.py").write_text(ci.PLUGIN_SOURCE, encoding="utf-8")
+            env = {**self._store.env, PLUGIN_VARIABLE: f"/tmp/{PLUGIN_FOLDER}"}
+            extra = (str(self._store.socket_dir),)
+        self._client = MCPToolClient(servers=[self._make_config(extra, env)])
+        async with asyncio.timeout(runtime_timeouts().shell_start_s):
+            await self._client.start()
 
     async def close(self) -> None:
         import asyncio
 
         try:
+            if self._started is not None and not self._started.done():
+                self._started.cancel()
+                await asyncio.wait({self._started})
             if self._client is not None:
                 await self._client.shutdown()
         finally:
@@ -289,11 +305,21 @@ class LinkReviews:
         task = review_task(tool_spec, diff=build_diff_bundle(worktree, self.target), gate=gate, worktree=worktree,
                            prior_review=prior_review, lead_rebuttal=lead_rebuttal, dependencies=dependencies,
                            ci_store=ci_spec is not None)
-        shell = await self._begin(worktree, ci_spec)
+        shell = _ReviewShell(None, ci_spec, Path())
         try:
+            shell = await self._begin(worktree, ci_spec)
             return await self.unit.review(task, key=self.next_key())
         finally:
-            await self._end(shell)
+            try:
+                await self._end(shell)
+            except Exception as exc:  # noqa: BLE001 — recorded; the turn's outcome stands (review C1 F3)
+                await self._note(exc)
+
+    async def _note(self, exc: BaseException) -> None:
+        if self.monitor is not None:
+            await self.monitor.record("run", "colead.cleanup_failed", level=2, actor=self.instance,
+                                      summary=f"{self.instance}'s review processes did not close cleanly",
+                                      data={"error": f"{type(exc).__name__}: {exc}"[:500]})
 
     async def _begin(self, worktree: Path, ci_spec: Mapping[str, Any] | None) -> _ReviewShell:
         """The turn's reach bound to ``worktree``, its opener, shell, registry and backend set on the unit."""
@@ -309,9 +335,11 @@ class LinkReviews:
         if self._settings is None:
             self._settings = SandboxSettings.from_config(None, self.target)
         settings = self._settings
+        import asyncio
+
         listing = await shell_listing(settings, self.target)
         bind_submission(self.run_id, instance, worktree)
-        unit.binding = {"submission": str(worktree), "base": _git_head(worktree)}
+        unit.binding = {"submission": str(worktree), "base": await asyncio.to_thread(_git_head, worktree)}
         make_runtime_roots(unit.definition, run_id=self.run_id, instance=instance)
         reach = resolve_reach(unit.definition, run_id=self.run_id, instance=instance)
         tmp = unit_tmp(self.run_id, instance, fresh=True)
@@ -350,10 +378,12 @@ class LinkReviews:
             opener, unit.opener, unit.sandbox, unit.registry, unit.binding = unit.opener, None, None, None, None
             if opener is not None:
                 opener.close()
-            shutil.rmtree(private_tmp("shell-home", agent_dir(self.run_id, self.instance)), ignore_errors=True)
-            if shell.tmp is not None:
-                shutil.rmtree(shell.tmp, ignore_errors=True)
             bind_submission(self.run_id, self.instance, None)
+            import asyncio
+
+            for folder in (private_tmp("shell-home", agent_dir(self.run_id, self.instance)), shell.tmp):
+                if folder is not None:
+                    await asyncio.to_thread(shutil.rmtree, folder, True)
 
     async def _correlated(self) -> None:
         """A review whose co-lead shares the author's vendor (a measurement's, ``allow_correlated``) is
@@ -370,7 +400,14 @@ class LinkReviews:
                        data={"author_provider": self.author_provider, "reviewer_model": getattr(member, "model", None)})
 
     async def close(self, reason: str) -> None:
-        """The link closed (``reason``): its co-lead ends on the ledger (``unit.end``)."""
+        """The link closed (``reason``): its co-lead's driver closes (an agent runtime's kept session) and it
+        ends on the ledger (``unit.end``)."""
+        driver = self.unit.__dict__.get("_driver")
+        if driver is not None:
+            try:
+                await driver.close()
+            except Exception as exc:  # noqa: BLE001 — recorded; the link's close goes on
+                await self._note(exc)
         closer = getattr(self.monitor, "close_instance", None)
         if closer is not None:
             await closer(self.instance, reason=reason)
@@ -395,16 +432,21 @@ async def open_link_colead(*, holder: Any, number: int, member: str, target: Any
     from auto_research.models import resolve
     from auto_research.schemas.unit import UnitDefinition
     from auto_research.units.definitions import definition_of
-    from auto_research.units.seats import add_seat, read_seats
+    from auto_research.units.seats import SeatError, add_seat, read_seats
 
     holder_name = str(getattr(holder, "agent_key", None) or getattr(holder, "role", None))
     instance = colead_instance(holder_name, number)
     monitor = getattr(holder, "monitor", None)
-    if reopen and instance in (held := read_seats(run_id, [instance])):
-        seat = held[instance]
-    else:
+    seat = None
+    if reopen:
+        try:
+            seat = read_seats(run_id, [instance])[instance]
+        except SeatError:  # never written (a kill before it, a run from before row C1): written now
+            seat = None
+    if seat is None:
         template = definition_of(COLEAD).model_dump(mode="json")
-        seat = add_seat(run_id, instance, UnitDefinition.model_validate({**template, "model": f"analyst_colead/{member}"}))
+        seat = add_seat(run_id, instance,
+                        UnitDefinition.model_validate({**template, "model": f"analyst_colead/{member}"}))
     unit = AnalystColeadAgent(model=resolve(seat.definition.model).handles[0], monitor=monitor)
     unit.seat, unit.definition = seat, seat.definition
     _identify(unit, instance, run_id, monitor, getattr(holder, "run_control", None))

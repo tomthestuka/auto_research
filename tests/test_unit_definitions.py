@@ -78,8 +78,8 @@ def offered():
 
 
 def test_the_four_definitions_load_on_the_default_config(definitions):
-    # The four team definitions, and the overseer's (opt-in per run, units.overseer).
-    assert set(definitions) == {*NAMES, "overseer"}
+    # The team definitions, the overseer's (opt-in per run, units.overseer) and the co-lead's (row C1).
+    assert set(definitions) == {*NAMES, "overseer", "colead"}
     assert all(isinstance(d, UnitDefinition) for d in definitions.values())
 
 
