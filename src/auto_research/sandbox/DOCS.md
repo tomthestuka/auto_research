@@ -144,9 +144,10 @@ class ToolkitRegistry:
     def tool_catalogue(self) -> str                  # multi-line text listing, one block per toolkit
     def tool_definitions(self) -> list[dict]         # provider-neutral function defs
     def kind_for_function(self, function_name) -> str  # reverse the name sanitization
-    def pin(self, commit, *, owner=None) -> bool     # row K7: read its one toolkit at commit (its view)
+    def pin(self, commits, *, owner=None) -> list[str]  # rows K7, T1: {toolkit: commit}; the names that moved
+    def toolkit_of(self, tool_name) -> str | None    # row T1: the toolkit serving a tool (None: MCP, unknown)
     def refresh(self) -> bool                        # row K7: an unpinned one re-reads a moved checkout
-    pinned: str | None                               # the commit it reads at, or None (the checkout)
+    pinned: dict[str, str]                           # the commit it reads each toolkit at; {}: the checkouts
 ```
 
 **Pinned (row K7; CLAUDE.md §9.7 Kind B, ruling Q1).** An executing unit's registry is its own
@@ -580,13 +581,18 @@ class PersistentSandbox:
         store_env: dict[str, str] | None = None,
         reach: Reach,
         tmp: Path | None = None,
+        view_owner: str | None = None,
+        toolkit: str | None = None,                     # row T1: the toolkit this REPL runs
+        other_toolkits: Mapping[str, PersistentSandbox] | None = None,  # the unit's other toolkits' REPLs
     ) -> None: ...
     async def start(self) -> None          # idempotent; spawn the REPL subprocess
     async def restart(self) -> None        # kill current subprocess and spawn fresh
     async def call_tool(
-        self, module, fn, args, *, timeout_s=None
-    ) -> dict                              # send one call; return result dict
-    async def shutdown(self) -> None       # graceful stop; kill if needed
+        self, module, fn, args, *, timeout_s=None, environment=None, toolkit=None
+    ) -> dict                              # send one call (to `toolkit`'s REPL); return result dict
+    def repl_of(self, toolkit) -> PersistentSandbox     # row T1: that toolkit's REPL (KeyError: none)
+    pinned_commits: dict[str, str | None]  # row T1: the commit each toolkit's REPL reads
+    async def shutdown(self) -> None       # graceful stop (every toolkit's REPL); kill if needed
     @property
     def is_alive(self) -> bool             # True while current subprocess is running
 ```

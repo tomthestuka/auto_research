@@ -213,6 +213,11 @@ def test_an_executing_unit_names_one_or_more_toolkits_at_launch(tmp_path, config
     with pytest.raises(RuntimeError, match=rf"unit {WORKER_B} runs its tools in its toolkits' processes; name "
                                            r"at least one toolkit under toolkits"):
         _check("toolkit_grants")()
+    # A toolkit named twice (one REPL per toolkit; review T1 F1): refused, naming it.
+    (config / "units" / f"{WORKER_B}.yaml").write_text(
+        _yaml.safe_dump({**worker, "toolkits": [BETA, fixture.TOOLKIT_NAME, BETA]}), encoding="utf-8")
+    with pytest.raises(RuntimeError, match=rf"unit {WORKER_B} names {BETA} more than once under toolkits"):
+        _check("toolkit_grants")()
 
 
 def test_a_toolkit_off_its_authoring_branch_refuses_the_launch_whichever_it_is(two_toolkits):

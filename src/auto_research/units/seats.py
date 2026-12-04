@@ -8,7 +8,7 @@ starting seat by its topology name, a spawned unit by the name its parent gave i
 
 :func:`seat_definitions` applies the edits and refuses, naming the seat and the field, what the
 launch's checks of the templates would refuse (an unknown seat or field, a value that does not validate
-or resolve, an executing seat naming other than one toolkit, a reach holding this repository or another
+or resolve, an executing seat naming no toolkit or one twice, a reach holding this repository or another
 toolkit, a model role on a runtime the seat cannot run on, a coding pipeline grant whose target no
 unit the holder runs, may spawn or has as a starting child runs, or whose vendors no (coder, co-lead)
 pair passes); :func:`seed` writes the files and the run's seat record (:func:`record_path`, beside the

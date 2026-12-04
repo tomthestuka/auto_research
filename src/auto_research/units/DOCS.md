@@ -652,7 +652,7 @@ same-turn call, the coders follow the toolkit).
   its `PersistentSandbox.pinned_commit` (`sandbox.pinned_commits` by name) through the commit's view bound
   at the checkout's path, and the unit's registry reads the same commits (`ToolkitRegistry.pin({name:
   commit})`); each moves only at the unit's fresh turn (every toolkit whose HEAD moved) or its own commit
-  (the target alone: `Unit.move_toolkit(why, toolkit=None)`, one `unit.toolkit.view {toolkit, commit,
+  (the target alone: `Unit.move_toolkit(why, toolkit=<target>)`, one `unit.toolkit.view {toolkit, commit,
   from, why}` line per toolkit that moved from an earlier commit, with `analyst.toolkit.load_error` when
   the new commits' manifests leave a tool unserved; it returns that toolkit's new commit, the default's
   when none is named). Every turn start names the commit each toolkit's REPL reads (`unit.turn.start`

@@ -154,7 +154,7 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `PreflightError`.
 - `auto_research.toolkit_contract` — the toolkit contract: every fact the orchestration relies on
   about a toolkit, read from the `toolkits:` block of `orchestration.yaml` (one or more toolkits, side
-  by side: each unit runs the ones its definition names, an executing unit exactly one). Code reads the toolkit root, package glob, template package, authoring
+  by side: each unit runs the ones its definition names, an executing unit at least one, the first its default). Code reads the toolkit root, package glob, template package, authoring
   branch, fast-test selection and the declared name through it only. The declared name decides
   evidence (`is_toolkit_receipt`, used by `provenance.store.is_evidence`, Phase 3 step 2): a receipt
   records the toolkit whose tool minted it (`owner`, `Receipt.toolkit`), and it is a toolkit result
@@ -474,4 +474,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-12-03 — `RunControl.stopping` (read-only): the stop steps' task, which the oracle's drivers await after a run incident so its cancel lands in the entry it ended (main's ruling after the S3 merge).
 - 2026-12-03 — `RunControl.note_owed`/`owed_by`: a text to a working seat is owed until it texts back or
   ends its turn (read by `SeatRouter.outstanding`, so `wait_for_reply` holds for it).
-- 2026-12-04 — Row T1 (module unit_repl): a unit may run several toolkits. `unit_toolkit` retired for `unit_toolkits(definition)` (in order, the first the default; an executing unit names at least one); `check_toolkit_grants` drops "exactly one" and keeps every refusal of a name that is not a toolkit.
+- 2026-12-04 — Row T1 (module unit_repl): a unit may run several toolkits. `unit_toolkit` retired for `unit_toolkits(definition)` (in order, the first the default; an executing unit names at least one, each name once); `check_toolkit_grants` drops "exactly one" and keeps every refusal of a name that is not a toolkit.

@@ -414,6 +414,59 @@ def test_a_repl_runs_and_stamps_its_pinned_commit_while_the_checkout_moves(tmp_p
     assert moved and after["stdout"] == "B" and now == second
 
 
+@pytest.mark.slow
+def test_every_toolkits_repl_ends_with_the_units_abort_kill_and_shutdown(tmp_path, runtime):
+    """Row T1 (review F2): a unit's other toolkits' REPLs, and their pools, are its processes too: the
+    default REPL's ``abort`` (a ``/stop``'s aborter), ``kill_now`` (the interrupt) and ``shutdown`` (the
+    teardown) end each of them; a call of the other toolkit runs in its own REPL on its own commit."""
+    import dataclasses
+
+    from auto_research.sandbox import jail
+    from auto_research.sandbox.envs import Environment
+    from auto_research.sandbox.persistent import PersistentSandbox
+    from tests.fixtures.reach import own_folder
+
+    if not jail.jail_available()[0]:
+        pytest.skip("the OS jail is required and bwrap cannot run here")
+    roots = {}
+    for name in ("kit_a", "kit_b"):
+        root = roots[name] = tmp_path / name
+        root.mkdir()
+        (root / f"{name}_mod.py").write_text(f"def value():\n    return {{'stdout': '{name}'}}\n", encoding="utf-8")
+        (root / "env.sh").write_text("#!/bin/bash\n", encoding="utf-8")
+        fixture.commit_root(root)
+    env = Environment(name="host", prefix=Path(sys.prefix), activate=roots["kit_a"] / "env.sh", boot=None)
+    pooled = dataclasses.replace(env, name="host-pool")
+    reach = own_folder(tmp_path / "wd", read=(sys.prefix,))
+
+    def unit():
+        other = PersistentSandbox(roots["kit_b"], tmp_path / "wd", environment=env, reach=reach, view_owner="r1",
+                                  label="repl-kit_b", toolkit="kit_b")
+        return PersistentSandbox(roots["kit_a"], tmp_path / "wd", environment=env, reach=reach, view_owner="r1",
+                                 toolkit="kit_a", other_toolkits={"kit_b": other}), other
+
+    async def started():
+        sb, other = unit()
+        await sb.start()
+        ran = await sb.call_tool("kit_b_mod", "value", {}, toolkit="kit_b")
+        assert ran["stdout"] == "kit_b" and sb.call_commit == fixture.git(roots["kit_b"], "rev-parse", "HEAD").strip()
+        await sb.call_tool("kit_b_mod", "value", {}, toolkit="kit_b", environment=pooled)  # its pool's REPL
+        procs = [sb._proc, other._proc, other._pool["host-pool"]._proc]
+        assert all(proc.returncode is None for proc in procs)
+        return sb, procs
+
+    async def ended(how):
+        sb, procs = await started()
+        await getattr(sb, how)()
+        for proc in procs:
+            await asyncio.wait_for(proc.wait(), timeout=10)
+        await sb.shutdown()
+        return [proc.returncode is not None for proc in procs]
+
+    for how in ("abort", "kill_now", "shutdown"):
+        assert asyncio.run(ended(how)) == [True, True, True], how
+
+
 def test_the_runs_end_releases_its_views_and_a_launch_prunes_its_own_dead_ones(tmp_path, runtime):
     """Production's sites (``graph.runtime``): ``end_run`` drops the run's marks and deletes what nobody
     holds; ``_prune_dead_views`` at a launch drops the marks of the launching run's own earlier process
