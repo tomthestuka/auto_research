@@ -1840,7 +1840,11 @@ class AuthoringSession:
                   "branch": self.branch, "disposition": self.tool_spec.disposition,
                   # The base the session's tree opened on (row K8): a resume searches the authoring
                   # branch past it for this link's landing when its landing's lines were lost.
-                  "base": self._base_ref},
+                  "base": self._base_ref,
+                  # What the coder signs in with, by name only (row AUTH): ``login|primary|fallback1``,
+                  # ``subscription|api``; absent for a backend that names none.
+                  **({"credential": credential.label, "billed": credential.billed}
+                     if (credential := getattr(self._backend, "credential", None)) is not None else {})},
         )
         if self.restored_submission:
             await _emit(

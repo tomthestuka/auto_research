@@ -24,8 +24,9 @@ routing. What it does at each event:
 - ``Stopped``: with the terminal call accepted, the turn files; otherwise the stop policy
   (:meth:`DrivenTurn.stop_decision`: ``continuation_for``, then the hooks' ``on_stop``), inside the
   runtime's turn when it has a stop hook, else by a new SDK turn carrying the nudge;
-- ``Failed``: the provider's error is the unit's ``ModelCallFailed``, the runtime's own its
-  ``HarnessFault``.
+- ``Failed``: a refused login (``LoginRefused``, row AUTH) moves the session to the next credential
+  (``Runtime.fail_over``), recorded, and the turn goes on after :data:`FAILOVER_NOTICE`; otherwise
+  the provider's error is the unit's ``ModelCallFailed``, the runtime's own its ``HarnessFault``.
 
 Context (row CX, ruling R2): our compaction (§9.12) runs where our loop runs it, after the caps
 check while the door holds the request's last result (:meth:`DrivenTurn._compact`): the runtime is
@@ -73,6 +74,8 @@ from auto_research.harness.runtime import (
     RUNTIME_TOOL_CALL_EVENT,
     RUNTIME_TOOL_RESULT_EVENT,
     Failed,
+    LoginRefused,
+    SessionNotResumable,
     Request,
     Runtime,
     Stopped,
@@ -81,6 +84,14 @@ from auto_research.harness.runtime import (
 )
 from auto_research.harness.tools import ToolOutcome, ToolSet
 from auto_research.models.types import ModelMessage, ModelResponse, ToolResultMessage, ToolResultPart
+
+#: What a session that failed over to the next credential is sent (row AUTH, main's rule 9): the
+#: refused request was never answered, so the agent goes on from where it was.
+FAILOVER_NOTICE = ("Your last request failed and was not answered; background commands you started have "
+                   "ended; start again any you still need, and continue from where you were.")
+#: The ledger kind of that switch (``<role>.<action>.auth.failover``; names only, never a value):
+#: ``{instance, runtime, provider, from, to, reason, status, resets_at}``, the notice as a user part.
+FAILOVER_EVENT = "auth.failover"
 
 #: The ledger kind of a request the runtime made after the turn's terminal call was accepted.
 #: A request read once the run's stop was requested (row TT): recorded, not framed.
@@ -480,6 +491,8 @@ class DrivenTurn(TurnRun):
                 self._in_flight = True
             elif isinstance(event, Failed):
                 self._in_flight = False
+                if await self._fail_over(event):
+                    continue  # the session goes on on the next credential (row AUTH)
                 if event.provider is not None:
                     await self._model_call_failed(event.cause, event.provider)  # type: ignore[arg-type]
                 await self._fault(event.cause)
@@ -496,6 +509,55 @@ class DrivenTurn(TurnRun):
             self._decided("unfiled")  # a call arriving after this end is refused
             self._handback()
         return await self._finish()
+
+    async def _fail_over(self, event: Failed, *, notify: bool = True) -> bool:
+        """A refused login (row AUTH, main's rule 9): the runtime moves its session to the next
+        credential (``Runtime.fail_over``); the switch is recorded (:data:`FAILOVER_EVENT`, names
+        only, with its ``outcome``), the runtime is sent :data:`FAILOVER_NOTICE` and the turn goes on.
+        A session the runtime cannot reopen (``SessionNotResumable``) restarts on the key from the
+        shadow transcript (R2e's reseed, ``outcome: "reseeded"``); any other failure of the switch is
+        recorded (``outcome: "failed"``) and raised (the unit's fault). ``notify=False`` (a refusal
+        while the turn stops for our compaction): the switch only, the compaction's record opening
+        the next SDK turn. ``False`` when the failure is no refused login, the runtime cannot fail
+        over, or no key is left: today's path (an unrelieved refusal is account-wide, R6)."""
+        cause, fail_over = event.cause, getattr(self.runtime, "fail_over", None)
+        if not isinstance(cause, LoginRefused) or fail_over is None or self._closed \
+                or self.accepted() is not None:
+            return False
+        line = {"instance": getattr(self.host, "agent", self.host.label),
+                "runtime": getattr(self.runtime, "name", None), "provider": cause.provider, "from": "login",
+                "reason": cause.reason, "status": cause.status, "resets_at": cause.resets_at}
+        try:
+            label, outcome, error = await fail_over(cause), "resumed", None
+        except SessionNotResumable as exc:
+            credential = getattr(self.runtime, "credential", None)
+            label, outcome, error = getattr(credential, "label", None), "reseeded", str(exc)
+        except Exception as exc:
+            await self._record(
+                FAILOVER_EVENT, 2, f"{self.host.label}: the {cause.provider} login was refused "
+                f"({cause.reason}) and the session could not move to a key: {exc!r}",
+                {**line, "to": None, "outcome": "failed", "error": repr(exc)})
+            raise
+        if label is None:
+            return False
+        self._flush()  # the counted request's calls and their results are placed before the notice
+        await self._record_placed()
+        if outcome == "reseeded" and notify:
+            history = [m for m in self.ctx.messages if not (isinstance(m, ModelMessage) and m.role == "system")]
+            await self.runtime.reseed(history, reason="failover")
+        notice = ModelMessage(role="user", content=FAILOVER_NOTICE)
+        if notify:
+            self._users.append(notice)
+        await self._record(
+            FAILOVER_EVENT, 2,
+            f"{self.host.label}: the {cause.provider} login was refused ({cause.reason}); the session "
+            f"goes on on the {label} key ({outcome})",
+            {**line, "to": label, "outcome": outcome, **({"error": error} if error else {}),
+             **({"message": FAILOVER_NOTICE, **self.host.part("user")} if notify else {})})
+        if notify:
+            await self.runtime.send(notice)
+            self._in_flight = True
+        return True
 
     # -- one event --
 
@@ -757,6 +819,8 @@ class DrivenTurn(TurnRun):
                             self._steered[event.token][1] = self._requests + 1
                     elif isinstance(event, Failed):
                         self._in_flight = False
+                        if await self._fail_over(event, notify=False):
+                            continue  # the compaction goes on, on the next credential (row AUTH)
                         if event.provider is not None:
                             await self._model_call_failed(event.cause, event.provider)  # type: ignore[arg-type]
                         await self._fault(event.cause)
@@ -963,7 +1027,7 @@ STOP_TIMEOUT_EVENT = "compaction_stop_timeout"
 GRACE_REASON = "exhausted"
 
 
-__all__ = ["AFTER_ACCEPT_EVENT", "COMPACTION_DROPPED_EVENT", "DrivenTurn",
+__all__ = ["AFTER_ACCEPT_EVENT", "COMPACTION_DROPPED_EVENT", "DrivenTurn", "FAILOVER_EVENT", "FAILOVER_NOTICE",
            "RUNTIME_COMPACTION_EVENT",
            "STOP_TIMEOUT_EVENT", "NOT_RETURNED",
            "RuntimeStreamEnded"]

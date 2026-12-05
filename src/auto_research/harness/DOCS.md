@@ -569,6 +569,12 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   requests' sizes). `close` keeps the session's home.
   `SessionNotResumable` (RuntimeError) — a recorded session that cannot be reopened (its record gone,
   a refusal); the driver records `session.reseed` and starts one on the ledger's rebuild.
+  `LoginRefused(message, *, provider, reason, status=None, resets_at=None)` (RuntimeError, row AUTH) —
+  the vendor refused the runtime's login (`reason` `unauthorized` | `usage_limit`; `status_code` =
+  `status`, so a refusal no key relieves is today's account-wide `ModelCallFailed`). Optional
+  `fail_over(cause) -> str | None`: the login refused (`models.logins.refuse_login`), the session
+  going on on the next credential (the conversation kept, the SDK turn ended), its label returned;
+  `None` when no key is left.
   A fork is bounded by the setting `runtime_fork_timeout_s` (600, `env.runtime_timeouts`).
 - Events (frozen): `Request(response)`, `ToolResult(call_id, name, text, is_error=False,
   figures=(), documents=())` (the runtime's own tools only), `TextSampled(token)` (read by the next `Request`), `Stopped(stop=
@@ -589,7 +595,17 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   terminal call; `close(reason) -> bool` closes the guard's turn (`False`: accepted or closed
   first). Public: `run() -> LoopResult`, `poke()`, `accepted_now()`, `door_result(call_id, name,
   outcome, receipt=None)` (`receipt` rides the shadow result, as our loop's), `compacting` (a
-  compaction is under way: the door runs nothing), `async result_held()` (returns once the caps check the request's last result made due
+  compaction is under way: the door runs nothing),
+  a `Failed(LoginRefused)` from a runtime with `fail_over` (row AUTH, main's rule 9): a label →
+  the counted batch placed, `FAILOVER_EVENT` (`auth.failover {instance, runtime, provider, from, to,
+  reason, status, resets_at, outcome}`, names only, the notice as a user part) recorded,
+  `FAILOVER_NOTICE` ("Your last request failed and was not answered; background commands you started
+  have ended; start again any you still need, and continue from where you were.") sent and the turn
+  goes on; a `SessionNotResumable` from `fail_over` → the session reseeded on the key from the shadow
+  transcript (`Runtime.reseed(history, reason="failover")`, `outcome: "reseeded"`); any other failure →
+  recorded `outcome: "failed"` and raised; `None` → today's path, account-wide (R6); in `_to_stop` (the
+  turn stopping for a compaction) the switch is made with no notice, the compaction's record opening the
+  next SDK turn, `async result_held()` (returns once the caps check the request's last result made due
   has run, or the turn interrupted the runtime or ended; any other result at once), `async
   native_checked(call_id)` (the same for the runtime's own tool's result, once the turn read its
   `ToolResult`),
@@ -643,7 +659,15 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   `account_wide`: status 401/403 or every key spent. `HarnessFault(*, agent, action, cause,
   tool="")`, `status_code` always `None` (no provider answered), with `told` (who was told of it before it was raised, set by the host's hook; class default `None`) and `incident` (its cause a `RunIncident`; `account_wide` reads it, so the run stops). `RunIncident` — a fault of our code that hits every agent of the run (a shared service that did not answer once its own retries were spent; row RC0, user ruling 2026-11-23 two failure scopes): the turn it ends is the run's incident, never the unit's. `ReactBudgetExhausted` — a spent cap and grace window.
 - `harness_answer(run) -> ToolOutcome | None` — the harness's own answer to a call it never runs
-  (no such tool, garbled JSON, an undeclared argument, in that order), or `None`; the innermost
+  (no such tool, `arguments_error` set, an undeclared argument, in that order), or `None`. For
+  `arguments_error`: a call the output limit cut (`CUT_OFF_ARGUMENTS`, row CAP) reads "`{name}`
+  was not run: the output budget ran out before its arguments were complete; re-issue it
+  shorter, or split the work across several calls."; a call of a refused response
+  (`REFUSED_TURN_ARGUMENTS`, review R1) "`{name}` was not run: the response stopped at a
+  refusal, … so no call of that response runs. Re-issue the calls the work still needs in your
+  next response."; any other (garbled JSON) "`{name}` was not run: its arguments were incomplete
+  or not valid JSON (`{arguments_error}`). Re-issue the call with complete, valid JSON
+  arguments."; the innermost
   layer (`_execute`) and the channel guard (`guard.channel.ChannelGuard`) both use it.
 - `continuation_for(response, terminal) -> str | None`, `last_turn_has_unresolved_server_tool(messages)
   -> bool`, `provider_status(exc) -> int | None`, `safe_repr(value) -> str` / `safe_str(value) ->
@@ -752,3 +776,9 @@ the body (fault routing and the cancel rule, compaction).
 - 2026-12-03 — Row S (user ruling 2026-12-01, small tuning numbers are settings): the interrupt and fork bounds (`INTERRUPT_TIMEOUT_S`, `FORK_TIMEOUT_S`) are the settings `runtime_interrupt_timeout_s`, `runtime_fork_timeout_s` (`env.runtime_timeouts`); defaults unchanged.
 - 2026-12-04 — Row TT: the duck-typed stop `gate` on `run_loop` (before each model call) and `DrivenTurn`
   (a request after the run's stop recorded `after_stop`, the session interrupted, then held).
+- 2026-12-05 — Row CAP: `harness_answer` answers a call carrying `arguments_error` as incomplete or not valid JSON, so a call the output limit cut (`models.types.CUT_OFF_ARGUMENTS`) is answered as cut off, never run on what arrived (F-1, ledger ar-b6f9d331: a cut `author_chain` reached its tool as `{}`).
+- 2026-12-05 — Row AUTH: `runtime.LoginRefused` and the optional `Runtime.fail_over`; `DrivenTurn`'s
+  `Failed` branch fails a refused login over (`FAILOVER_EVENT` `auth.failover`, `FAILOVER_NOTICE`), the
+  turn going on; no key left is today's account-wide failure.
+- 2026-12-05 — Row CAP review fixes: `harness_answer` answers a cut-off call by telling the model to re-issue it shorter or split the work (review 5), and a call of a refused response as not run (`REFUSED_TURN_ARGUMENTS`, review R1).
+- 2026-12-05 — Row AUTH review fixes: `DrivenTurn._fail_over(notify=)` also in `_to_stop` (#2), a reopen that fails reseeds on the key (`outcome`, #6), the notice names the ended background commands (#14); `ModelCallFailed.account_wide` is true for an unrelieved `LoginRefused` (R6).

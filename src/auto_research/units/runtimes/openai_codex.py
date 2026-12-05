@@ -56,11 +56,23 @@ thread, mapped onto ``harness.runtime.Runtime``.
   over OpenAI's own usage object Codex carries there (``usageMetadata.metadata``); a fork's thread
   carries no raw events, so a fork's responses are booked from the thread's usage report. The
   request's size is that response's whole input, counted once (``ModelResponse.prompt_tokens``).
+  Each booking is marked billed to the subscription or the API by the credential the app-server
+  runs on.
+- **Login** (row AUTH): an OpenAI member signs in with the user's ChatGPT login first
+  (``models.logins.resolve_credential``): a copy of the login's ``auth.json`` in the session's
+  ``CODEX_HOME`` (``cli_auth_credentials_store="file"``, ``forced_login_method="chatgpt"``), written
+  back at close when Codex refreshed it; else its key, in memory only. A turn the subscription refuses
+  (``codexErrorInfo`` ``unauthorized``/``usageLimitExceeded``) is ``Failed(LoginRefused)``, and
+  :meth:`CodexRuntime.fail_over` closes the app-server and goes on in a new one on the key, on a new
+  thread carrying the old rollout's items (R2e's resume path; main's ruling (B): Codex 0.171 refuses
+  ``account/login/start apiKey`` under ``forced_login_method="chatgpt"``, "API key login is disabled.
+  Use ChatGPT login instead.", and without it would write the key into ``auth.json``).
 """
 
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import math
 import re
@@ -97,7 +109,7 @@ PERMISSION_PROFILE = "unit"
 #: unit holding the ``web`` tool set with network in its reach (:func:`_web_search`; ``disabled`` here). Codex's own compaction waits for its window-derived threshold (spike P2.5: it cannot
 #: be switched off).
 CONFIG: dict[str, Any] = {
-    "preferred_auth_method": "apikey",
+    # (``preferred_auth_method`` is gone: Codex 0.171 ignores it, "`preferred_auth_method` is ignored".)
     "forced_login_method": "api",
     "cli_auth_credentials_store": "ephemeral",
     "features": {"goals": False, "multi_agent": False, "image_generation": False, "view_image": False,
@@ -410,6 +422,11 @@ class CodexRuntime:
         #: the session's close line records, so a resume books only the rollout's later responses.
         self.booked_through = 0
         self._launch: Path | None = None  # the launcher's folder, outside the jail
+        #: What the app-server signs in with (``models.logins.Credential``, row AUTH); the driver's
+        #: ``session.open`` line names it.
+        self.credential: Any = None
+        #: The reset (epoch seconds) of a usage limit Codex reported for the turn in flight.
+        self._limit_resets: float | None = None
         #: Each thread's cumulative usage as its latest ``thread/tokenUsage/updated`` reported it
         #: (``_counts``): what a fork of it starts from (:meth:`fork`).
         self._totals: dict[str, dict[str, int]] = {}
@@ -455,6 +472,10 @@ class CodexRuntime:
         main 2026-11-23). The old thread is left as it ended. With ``unfinished``, the responses never
         booked are booked from the rollout (past ``booked_through``, the count its close booked; a
         dead process booked each response as it ended). A missing rollout or items Codex refuses is :class:`SessionNotResumable`."""
+        await self._reopen(spec, session, "resume")
+
+    async def _reopen(self, spec: Any, session: Mapping[str, Any], reason: str) -> None:
+        """:meth:`resume`, its ``session.open`` line under ``reason`` (``resume``, ``failover``)."""
         from auto_research.env import runtime_timeouts
         from auto_research.harness.runtime import SessionNotResumable
         from auto_research.units.runtimes import session_home
@@ -487,10 +508,10 @@ class CodexRuntime:
             self._thread = None
             raise SessionNotResumable(f"Codex did not take thread {thread}'s items: {exc}") from exc
         booked = unbooked if session.get("unfinished") else []
-        for usage in booked:
-            await self._book(usage)
+        for usage in booked:  # billed as the dead process was (its ``session.open``, row AUTH)
+            await self._book(usage, billed=session.get("billed"))
         self.booked_through = 0  # the new thread's usage reports, none yet
-        await spec.on_session({"session_id": self._thread, "reason": "resume", "resumed_from": thread,
+        await spec.on_session({"session_id": self._thread, "reason": reason, "resumed_from": thread,
                                "items": len(items), "injected": injected, "booked": len(booked)})
 
     async def _begin(self, spec: Any) -> None:
@@ -498,6 +519,7 @@ class CodexRuntime:
         app-server signed in, and the thread parameters (:meth:`start`, :meth:`resume`)."""
         from auto_research.env import runtime_timeouts
         from auto_research.guard.server import DoorHttpServer
+        from auto_research.models.logins import resolve_credential, seed_codex_home
         from auto_research.sandbox import jail
         from auto_research.units.runtimes import agent_jail, agent_launcher, prune_home
 
@@ -510,10 +532,17 @@ class CodexRuntime:
                                       limits=_limits(member), viewers=_viewers(unit), name=SERVER)
         await self._server.start()
         cell = agent_jail(unit, label="codex")
+        from auto_research.models.logins import retire_codex_copy
+
+        # A copy a dead process left (it may hold a refresh) goes back first (row AUTH).
+        await asyncio.to_thread(retire_codex_copy, cell.home / ".codex")
         prune_home(cell.home, rollouts)  # a fresh home but for the threads' rollouts
         inside = cell.policy.home_at or str(cell.home)
-        env = {"CODEX_HOME": f"{inside}/.codex", **self._server.env(), **_key(member)}
+        credential = self.credential = resolve_credential(member)
+        env = {"CODEX_HOME": f"{inside}/.codex", **self._server.env(), **dict(credential.env)}
         (cell.home / ".codex").mkdir(parents=True, exist_ok=True)
+        if credential.login:  # the session's own copy of the login (prune_home removed the last one's)
+            seed_codex_home(cell.home / ".codex")
         from auto_research.sandbox.coder.codex_bin import resolve_codex_bin
 
         # The launcher sits outside the jail (the home is the agent's to write) and goes at close;
@@ -525,9 +554,10 @@ class CodexRuntime:
         # Ruling (a): an executing unit's app-server, and so its shell, runs in the unit's default
         # environment (its REPL's and shell's), as the claude-agent-sdk runtime's CLI does.
         launcher, env = agent_launcher(unit, member, resolve_codex_bin(), cell.policy, self._launch, env,
-                                       name="codex-jailed")
+                                       name="codex-jailed", credential=credential)
         config = _config(member, url=self._server.url, token_env=self._server.token_env,
-                         timeout_s=door_timeout_s(unit), web=_web_search(getattr(unit, "definition", None)))
+                         timeout_s=door_timeout_s(unit), web=_web_search(getattr(unit, "definition", None)),
+                         credential=credential)
         found = await asyncio.to_thread(catalog, launcher, env, member.model, cell.home / "catalog.json")
         if found is not None:
             config["model_catalog_json"] = f"{inside}/catalog.json"
@@ -589,6 +619,26 @@ class CodexRuntime:
             raise
         return client
 
+    def _account_reset(self) -> float | None:
+        """The reset (epoch seconds) of a rate-limit window at its limit, from the app-server's
+        notifications no turn owns (``account/rateLimits/updated``: Codex reads the backend's
+        rate-limit headers; the failed turn's ``TurnError`` names the reset only as a local clock
+        time in its message). Read when a turn on the login failed: the SDK's one reader thread
+        routes each message in the order the app-server wrote it, so the notification preceding the
+        failure is queued before the turn's completion reached us; drained without blocking (the
+        SDK's ``next_notification`` blocks), the latest reset kept."""
+        import queue
+
+        pending = getattr(getattr(self._client, "_router", None), "_global_notifications", None)
+        while pending is not None:
+            try:
+                note = pending.get_nowait()
+            except queue.Empty:
+                break
+            if getattr(note, "method", "") == "account/rateLimits/updated":
+                self._limit_resets = _limit_reset(getattr(note, "payload", None)) or self._limit_resets
+        return self._limit_resets
+
     async def send(self, message: ModelMessage) -> None:
         from auto_research.guard.server import mcp_content
 
@@ -603,6 +653,7 @@ class CodexRuntime:
         started = await asyncio.to_thread(self._client.turn_start, self._thread, items)
         self._serial += 1
         self._turn, self._ended, self._text = started.turn.id, False, ""
+        self._limit_resets = None
         self._draft, self._recorded, self._index = _Draft(), [], {}
         self._pump = asyncio.ensure_future(self._run_pump(started.turn.id))
 
@@ -760,10 +811,35 @@ class CodexRuntime:
             await self._note(SETTLE_EVENT, "the call outputs Codex had not recorded before the "
                              "compaction's interrupt", {"missing": sorted(wanted - self._outputs)})
 
-    async def reseed(self, history: list) -> None:
+    async def fail_over(self, cause: Any) -> str | None:
+        """The login was refused (``Runtime.fail_over``, row AUTH; main's ruling (B)): blocked
+        (``models.logins.refuse_login``), the app-server closed (a refreshed login written back),
+        and the session going on in a new app-server on the next credential (the key, in memory),
+        on a new thread carrying the old thread's items (R2e's resume path), its ``session.open``
+        line ``reason: "failover"``. ``None`` when no key is left (nothing changed)."""
+        from auto_research.models.logins import refuse_login, resolve_credential
+
+        refuse_login(self.member.provider, reason=cause.reason, resets_at=cause.resets_at)
+        credential = resolve_credential(self.member)
+        if credential.login or not credential.env or self._thread is None:
+            return None
+        thread, spec = self._thread, self.spec
+        await self.close()
+        self._turn, self._ended = None, True
+        self._started.clear()
+        await self._reopen(dataclasses.replace(spec, history=()), {"session_id": thread}, "failover")
+        return self.credential.label
+
+    async def reseed(self, history: list, *, reason: str = "compaction") -> None:
         """A new thread of the same process (:meth:`_seed_thread`): ``history`` before the next
         ``send``, the old thread left as it ended. A turn of the old thread still running (one that
-        did not stop for the compaction in time) is interrupted and no longer read."""
+        did not stop for the compaction in time) is interrupted and no longer read. ``reason`` names
+        it on ``session.open``; a session whose process is gone (a refused login's that could not be
+        reopened, ``reason: "failover"``, row AUTH) starts a new app-server first."""
+        if self._client is None:
+            await self._begin(self.spec)
+            await self._seed_thread(history, reason)
+            return
         pump, self._pump = self._pump, None
         if pump is not None and not pump.done():
             pump.cancel()
@@ -780,7 +856,7 @@ class CodexRuntime:
             self._events.get_nowait()
             self._returned += 1
         self._started.clear()  # calls of the old thread no door call will claim
-        await self._seed_thread(history, "compaction")
+        await self._seed_thread(history, reason)
 
     async def close(self) -> None:
         from auto_research.env import runtime_timeouts
@@ -812,6 +888,12 @@ class CodexRuntime:
             finally:
                 if self._launch is not None:
                     shutil.rmtree(self._launch, ignore_errors=True)
+                if getattr(self.credential, "login", False) and self._home is not None:
+                    # A login Codex refreshed in the session's copy goes back to the user's, and the copy
+                    # goes (row AUTH): no refresh token stays in the run folder, which other units read.
+                    from auto_research.models.logins import retire_codex_copy
+
+                    await asyncio.to_thread(retire_codex_copy, self._home / ".codex")
 
     # -- the door's calls --
 
@@ -1110,8 +1192,18 @@ class CodexRuntime:
                 await self._note_unclean(exc)
             self._emit(Stopped(interrupted=True, content=self._text))
         elif status == "failed":
-            cause, provider = turn_failure(getattr(turn, "error", None))
-            self._emit(Failed(cause, provider=self.member.provider if provider else None))
+            error = getattr(turn, "error", None)
+            refused = _login_refusal(error) if getattr(self.credential, "login", False) else None
+            cause, provider = turn_failure(error)
+            if refused is not None:
+                from auto_research.harness.runtime import LoginRefused
+
+                resets = self._account_reset() if refused == "usage_limit" else None
+                self._emit(Failed(LoginRefused(
+                    f"the Codex turn failed on the login: {cause}", provider=self.member.provider, reason=refused,
+                    status=cause.status_code, resets_at=resets), provider=self.member.provider))
+            else:
+                self._emit(Failed(cause, provider=self.member.provider if provider else None))
         else:
             self._emit(Stopped(stop="end_turn", content=self._text))
 
@@ -1132,14 +1224,17 @@ class CodexRuntime:
         except Exception:  # noqa: BLE001 — a record that fails never fails the turn
             pass
 
-    async def _book(self, usage: ModelUsage | None) -> None:
+    async def _book(self, usage: ModelUsage | None, *, billed: str | None = None) -> None:
+        """Book one response's usage, billed as ``billed`` says (a dead process's, at a resume), else
+        by the credential the app-server runs on."""
         from auto_research.observability import current_cost_meter
 
         meter = current_cost_meter()
         if meter is None or usage is None:
             return
         try:
-            await meter.record_call(self.unit.model.role, self.member, usage)
+            await meter.record_call(self.unit.model.role, self.member, usage,
+                                    billed=billed or getattr(self.credential, "billed", None) or "api")
         except Exception:  # noqa: BLE001 — cost accounting never breaks a turn
             pass
 
@@ -1205,26 +1300,22 @@ def _key_env(member: Any) -> str:
     return member.key_env or env_var_names(member.provider)[0]
 
 
-def _key(member: Any) -> dict[str, str]:
-    """The member's key under its own variable (the pool's live key: ``models.keys.resolve_key``)."""
-    from auto_research.models.keys import resolve_key
-
-    name = _key_env(member)
-    value, _ = resolve_key(member.provider, name)
-    return {name: value} if value else {}
-
-
 def _web_search(definition: Any) -> bool:
     """Whether a unit of ``definition`` gets Codex's hosted web search: it holds the ``web`` tool set
     (the search stands for its ``web_search``) and its reach has network (step 5, G1)."""
     return definition is not None and "web" in definition.tool_sets and definition.reach.network
 
 
-def _config(member: Any, *, url: str, token_env: str, timeout_s: int, web: bool) -> dict[str, Any]:
+def _config(member: Any, *, url: str, token_env: str, timeout_s: int, web: bool,
+            credential: Any = None) -> dict[str, Any]:
     """:data:`CONFIG`, the door's server, the member's endpoint and reasoning effort, the hosted web
     search when ``web`` (:func:`_web_search`), and the shell's environment without the door's token
-    and the model key (the app-server itself reads both)."""
+    and the model key (the app-server itself reads both). Under a login (``credential``, row AUTH)
+    the credentials live in the session's ``auth.json`` copy and only a ChatGPT login is taken
+    (learn.chatgpt.com/docs/auth: ``cli_auth_credentials_store``, ``forced_login_method``)."""
     config = json.loads(json.dumps(CONFIG))
+    if getattr(credential, "login", False):
+        config.update(cli_auth_credentials_store="file", forced_login_method="chatgpt")
     config["web_search"] = "live" if web else "disabled"
     config["mcp_servers"] = {SERVER: {"url": url, "bearer_token_env_var": token_env,
                                       "tool_timeout_sec": timeout_s}}
@@ -1241,6 +1332,27 @@ def _config(member: Any, *, url: str, token_env: str, timeout_s: int, web: bool)
     if effort:
         config["model_reasoning_effort"] = effort
     return config
+
+
+#: ``codexErrorInfo`` kinds that are the login's (``CodexErrorInfo``), and the refusal each is.
+LOGIN_ERRORS: Mapping[str, str] = {"unauthorized": "unauthorized", "usageLimitExceeded": "usage_limit"}
+
+
+def _login_refusal(error: Any) -> str | None:
+    """The refusal (``unauthorized``, ``usage_limit``) a failed turn's ``TurnError`` stands for, read
+    from its ``codexErrorInfo``; ``None`` for any other failure."""
+    info = getattr(getattr(error, "codex_error_info", None), "root", None)
+    kind = getattr(info, "value", None)
+    return LOGIN_ERRORS.get(kind) if isinstance(kind, str) else None
+
+
+def _limit_reset(payload: Any) -> float | None:
+    """The latest reset (epoch seconds) of a rate-limit window at its limit in an
+    ``account/rateLimits/updated`` notification, else ``None``."""
+    limits = getattr(payload, "rate_limits", None)
+    resets = [float(w.resets_at) for w in (getattr(limits, "primary", None), getattr(limits, "secondary", None))
+              if w is not None and w.resets_at is not None and (w.used_percent or 0) >= 100]
+    return max(resets) if resets else None
 
 
 #: The fields of Codex's ``TokenUsageBreakdown`` a booking reads (``_counts``).

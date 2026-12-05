@@ -107,6 +107,11 @@ has a credit budget per toolkit (`tool_author_cap`), and parallel links land one
   needs, including versitygw and PostgreSQL for the data store, comes from `environment.yml`.
 - **API keys** for the model providers your `config/models.yaml` names, plus `ADS_DEV_KEY` (NASA
   ADS) and `TAVILY_API_KEY` (web search), which every run needs.
+- **Optional: your own subscriptions.** An Anthropic model on `claude-agent-sdk` and an OpenAI model on
+  `openai-codex` sign in with your own subscription first (`CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`;
+  `CODEX_HOME=<runtime_dir>/logins/openai-codex codex login --device-auth`), then your API keys; when the
+  subscription refuses a request, the run moves to the keys. The login is your own subscription, for your own runs,
+  never offered to others.
 - **The toolkit**: a checkout of `research_toolkit` (or your own toolkit following the same
   contract).
 - **Analysis software** your toolkit's environments use outside conda (for X-ray work: HEASoft and

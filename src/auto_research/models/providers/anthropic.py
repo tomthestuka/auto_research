@@ -27,6 +27,8 @@ from auto_research.models.types import (
     ToolCall,
     ToolResultMessage,
     ToolResultPart,
+    CUT_OFF_ARGUMENTS,
+    REFUSED_TURN_ARGUMENTS,
     stop_from_anthropic,
 )
 from auto_research.models.providers._streaming import (
@@ -39,11 +41,15 @@ from auto_research.models.providers._streaming import (
 from auto_research.schemas import DocumentRef, FigureRef
 
 
-MAX_TOKENS = 21000
+MAX_TOKENS = 128000
 """The output cap every Anthropic request carries. The Messages API requires ``max_tokens``
 ("The maximum number of tokens to generate before stopping … Required",
 platform.claude.com/docs/en/api/messages/create), so this is the one output cap in the system; it
-bounds thinking and the answer together. Read by this adapter, the claude-agent-sdk runtime
+bounds thinking and the answer together. It is the documented maximum of the configured models
+("Max output 128K tokens" for Claude Fable 5, Opus 5 and Sonnet 5,
+platform.claude.com/docs/en/about-claude/models/overview); preflight ``anthropic_max_output``
+refuses a member whose model the Models API reports a lower ``max_tokens`` for
+(:func:`check_anthropic_max_output`). Read by this adapter, the claude-agent-sdk runtime
 (``CLAUDE_CODE_MAX_OUTPUT_TOKENS``) and compaction's output reserve
 (``providers.output_limit``); a member's ``parameters`` cannot set it (``RoleModelConfig``)."""
 
@@ -189,6 +195,77 @@ def _limits_for(config: RoleModelConfig) -> MediaLimits:
         max_images=600 if window > 200_000 else _LIMITS.max_images,
         max_pdf_pages=600 if window >= 1_000_000 else _LIMITS.max_pdf_pages,
     )
+
+
+async def check_anthropic_max_output() -> None:
+    """Launch preflight ``anthropic_max_output``: every configured Anthropic member's model allows
+    :data:`MAX_TOKENS`, as the vendor reports it.
+
+    Only members on our own harness are asked (review R3): the claude-agent-sdk CLI lowers
+    ``CLAUDE_CODE_MAX_OUTPUT_TOKENS`` above a model's cap to the cap itself
+    (code.claude.com/docs/en/env-vars), and a member signed in by login holds no key. Each distinct
+    (model, key) is asked once through the Models API, ``GET /v1/models/{model_id}``, with the
+    member's own key (``models.keys.resolve_key``), whose ``ModelInfo.max_tokens`` is the model's
+    maximum output (platform.claude.com/docs/en/api/models), under ``models.retry``'s transient
+    retries and within ``media_probe.PROBE_TIMEOUT_S``, retries included. A lower maximum, an
+    error, or no answer within the bound refuses the launch, naming each member on that model; an
+    answer without the field is a :class:`~auto_research.preflight.PreflightWarning` (unproven,
+    not refused). The client is looked up on the ``anthropic`` module at call time and closed.
+    """
+    import asyncio
+
+    import anthropic
+
+    from auto_research.models import media_probe
+    from auto_research.models.keys import env_var_names, resolve_key
+    from auto_research.models.registry import load_registry
+    from auto_research.models.retry import call_with_transient_retry
+    from auto_research.preflight import PreflightWarning
+
+    members: dict[tuple[str, str], list[str]] = {}
+    for role, group in sorted(load_registry().config.roles.items()):
+        for member in group.members:
+            if member.provider == ANTHROPIC and member.runtime == "auto_research":
+                key, _ = resolve_key(ANTHROPIC, member.key_env or env_var_names(ANTHROPIC)[0])
+                members.setdefault((member.model, key), []).append(
+                    f"role {role}, member {member.name}")
+    if not members:
+        return
+    bound = media_probe.PROBE_TIMEOUT_S
+
+    async def ask(model: str, key: str) -> Any:
+        async with anthropic.AsyncAnthropic(api_key=key or None, max_retries=0) as client:
+            return await call_with_transient_retry(
+                lambda: client.models.retrieve(model), describe=f"Models API {model}",
+                provider=ANTHROPIC)
+
+    async def bounded(model: str, key: str) -> Any:
+        try:
+            return await asyncio.wait_for(ask(model, key), timeout=bound)
+        except TimeoutError:
+            return f"the Models API did not answer within {bound} s, retries included"
+        except Exception as exc:  # noqa: BLE001 — the vendor's error is the finding, named below
+            return f"the Models API answered {type(exc).__name__}: {str(exc)[:300]}"
+
+    answers = await asyncio.gather(*(bounded(model, key) for model, key in members))
+    refused: list[str] = []
+    unreported: list[str] = []
+    for ((model, _), users), info in zip(members.items(), answers):
+        if isinstance(info, str):
+            refused.append(f"model {model} ({'; '.join(users)}): {info}")
+            continue
+        reported = getattr(info, "max_tokens", None)
+        if reported is None:
+            unreported.append(f"model {model} ({'; '.join(users)})")
+        elif reported < MAX_TOKENS:
+            refused.extend(f"{user}: model {model} allows at most {reported} output tokens, "
+                           f"below the adapter's cap of {MAX_TOKENS}" for user in users)
+    if refused:
+        raise RuntimeError("; ".join(refused))
+    if unreported:
+        raise PreflightWarning(
+            "the Models API reports no max_tokens for " + "; ".join(unreported)
+            + f", so the adapter's cap of {MAX_TOKENS} output tokens is unproven for it")
 
 
 class AnthropicProvider:
@@ -456,6 +533,19 @@ class AnthropicProvider:
                     ToolCall(id=block.id, name=block.name, arguments=dict(block.input or {}))
                 )
 
+        stop = stop_from_anthropic(response)
+        if (stop == "truncated" and response.content
+                and getattr(response.content[-1], "type", None) == "tool_use"):
+            # The output limit cut the last block mid-call: what arrived of its input (the SDK's
+            # partial parse, `{}` at worst) is never run (row CAP; F-1, ledger ar-b6f9d331).
+            tool_calls[-1] = tool_calls[-1].model_copy(
+                update={"arguments_error": CUT_OFF_ARGUMENTS})
+        elif stop == "refusal":
+            # "a refusal can cut a tool_use off mid-input, so never execute that turn's tools"
+            # (claude-api skill, shared/tool-use-concepts.md; review R1): no call of it runs.
+            tool_calls = [call.model_copy(update={"arguments_error": REFUSED_TURN_ARGUMENTS})
+                          for call in tool_calls]
+
         usage = getattr(response, "usage", None)
         return ModelResponse(
             content="".join(text_parts),
@@ -463,7 +553,7 @@ class AnthropicProvider:
             tool_calls=tool_calls,
             usage=_anthropic_usage(usage),
             prompt_tokens=prompt_tokens,
-            stop=stop_from_anthropic(response),
+            stop=stop,
             has_unresolved_server_tool=_has_unresolved_server_tool(provider_parts),
             context_edits=_context_edits(response) + (
                 [{"type": "thinking_dropped", "from_message": dropped_from}]

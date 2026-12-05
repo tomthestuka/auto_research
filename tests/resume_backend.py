@@ -12,7 +12,8 @@ Faked, and nothing else (the boundaries the in-process slow tests fake too):
   ``AR_RESUME_CALLS`` (leg, member, ordinal, what the model was sent);
 - the literature, web and PDF download networks;
 - three groups of the launch's preflight checks (:data:`SKIPPED`), every other check runs as production
-  runs it: ``member_media`` (paid: a real call per member), ``human_channel`` (a live ping of the person;
+  runs it: ``member_media`` (paid: a real call per member), ``anthropic_max_output`` (the Models API
+  over the network), ``human_channel`` (a live ping of the person;
   the scripted connector is the person) and the six ``store_*`` checks (the fixture configuration
   declares no store: these runs hold no store keys, and a store needs its local servers, which this
   harness does not start; the CI leftovers notice runs);
@@ -495,6 +496,7 @@ class Network:
 #: The launch checks this harness leaves out, each with why (every other check runs).
 SKIPPED = {
     "member_media": "paid: one image and one PDF per member through the real provider",
+    "anthropic_max_output": "network: the Models API through the real provider (row CAP)",
     "model_prices": "the fixture configuration's stand-in members (`fake`) are models litellm cannot price; "
                     "calls are priced at litellm's own map",
     "human_channel": "a live ping of the person at the channel; the scripted connector is the person",

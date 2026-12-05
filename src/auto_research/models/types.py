@@ -106,8 +106,24 @@ class ToolCall(BaseModel):
     arguments: dict[str, Any] = Field(default_factory=dict)
     provider_fields: dict[str, Any] = Field(default_factory=dict)
     # Set when the provider's argument string did not parse. The loop answers such a call with
-    # an error result instead of running the tool on empty arguments ([I4]).
+    # an error result instead of running the tool on empty arguments ([I4]), or set to
+    # ``CUT_OFF_ARGUMENTS`` when the output limit cut the call (row CAP).
     arguments_error: str | None = None
+
+
+CUT_OFF_ARGUMENTS = "cut off at the output limit before its arguments were complete"
+"""``ToolCall.arguments_error`` of a call the output limit cut (row CAP): a response whose stop
+class is ``truncated`` marks its last output block when that block is a tool call (Anthropic,
+Responses, Google), and Responses also every ``function_call`` item whose ``status`` is
+``incomplete``; what arrived of its arguments may still parse (``{}``), so it is never run.
+An item's own ``status`` decides when it has one; the position rule reads only an item without."""
+
+REFUSED_TURN_ARGUMENTS = ("the response stopped at a refusal, which can cut a call off "
+                          "mid-arguments, so no call of that response runs")
+"""``ToolCall.arguments_error`` of every call in a response whose stop class is ``refusal``
+(review R1): Anthropic "a refusal can cut a tool_use off mid-input, so never execute that turn's
+tools" (claude-api skill, ``shared/tool-use-concepts.md``); Responses ``content_filter`` and
+Google's refusal reasons alike."""
 
 
 class ToolResultPart(BaseModel):

@@ -204,6 +204,8 @@ JSONL line is unchanged.
   authoring) and read by `observability.costs.CostMeter` (`cost.call`'s `instance`).
 - `metrics.run_metrics(rows, *, receipts=None, template=...) -> dict` (above); keys `spawns`,
   `rebriefs` (`refused` by rule), `jobs`, `messages` (`"<sender kind>-><receiver kind>"`), `waits` (`calls`, `idle_s`), `cost_usd`,
+  `subscription_usd` (of `cost_usd`, the `cost.call` rows `billed: subscription`: an official harness on its
+  vendor's login, row AUTH, main's ruling R9; `render_metrics`' spend line "of which billed to a subscription"),
   `llm_calls`, `tokens`, `instances` (`{definition, parent, cost_usd, calls, tokens, by_model_role,
   subtree_cost_usd, subtree_tokens}`), `roots` (each root's subtree cost: a starting unit, or an instance whose
   parent the ledger does not hold, the overseer never; with the overseer's own spend and `unattributed`
@@ -312,6 +314,7 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
 - 2026-12-03 — Row S1 (subtree stop): `RunMonitor.close_instance(name, *, reason)` ends one instance (`unit.end`), `last_event_at(actor)` a display clock.
 - 2026-12-03 — Row S5 (subtree stop, resume): `RunMonitor.open_instance` writes nothing for a name holding a `unit.stop` line (`STOPPED_EVENT`; tracked live and read back by `_instances_of`, which now also returns the stopped names).
 - 2026-12-04 — `LEDGER_FORMAT` 7 (row T1, module unit_repl): a unit may run several toolkits; `unit.turn.start` records `toolkits {name: commit}` in place of `toolkit`, `unit.toolkit.view` names its toolkit, one line per moved toolkit; a format-6 ledger is refused at resume.
+- 2026-12-05 — Row AUTH (main's ruling R9): `run_metrics` `subscription_usd` (in `run.metrics`, `result.json`, `/status`).
 - 2026-12-05 — Row ON (main's ruling D1): a verdict on work (`VERDICT_CLASSES`: `overseer_verdict`, the co-lead's
   `verdict`) is counted in no report figure (`reports`, `report_status`, `cost_per_result_report`); the overseer,
   in every run now, is an instance with its own spend and no root (`OVERSEER_DEFINITION`): roots, its spend and

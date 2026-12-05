@@ -93,6 +93,8 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `models.keys.check_api_key_fallbacks` (an optional `<PROVIDER>_API_KEY_FALLBACK` is usable —
   not blank, not identical to the primary, not set without one; runs right after
   `check_required_env`, which is what loads `.env`),
+  `models.logins.check_harness_logins` (`harness_logins`, row AUTH: a member on its own vendor's
+  official harness has a readable login or a key; a stale Codex login refreshed once),
   `models.capabilities.check_member_capabilities` (every configured member's model has an entry in
   `config/model_capabilities.yaml`, Z1d),
   `observability.prices.check_model_prices` (after it: the price map litellm loaded, its version,
@@ -271,7 +273,10 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
 - `RunMonitor` — async-safe event collector and renderer from
   `auto_research.monitor`.
 - `check_required_env()` — loads `.env` without overriding existing process
-  environment variables, then raises a clear error if any required key group is absent.
+  environment variables, then raises a clear error if any required key group is absent. A member on
+  its own vendor's official harness (row AUTH) is also satisfied by its login: the group gains
+  `CLAUDE_CODE_OAUTH_TOKEN`, or `CODEX_LOGIN_ALIAS` ("a Codex login", set when
+  `models.logins.codex_login_home()/auth.json` exists).
 - `runtime_data_dir() -> Path` — resolves `runtime_dir` from `orchestration.yaml`
   (default `~/.auto_research`); `AUTO_RESEARCH_RUNTIME_DIR` (`RUNTIME_DIR_ENV`), when set, names
   it instead, per call, so children inherit it. The test suite sets it for every deterministic
@@ -295,7 +300,7 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `runtime_timeouts() -> RuntimeTimeouts` — the runtime's own waits in seconds, one `orchestration.yaml` key each
   (`_RUNTIME_TIMEOUT_KEYS`), read at each wait; a missing, malformed or non-positive value takes its default (row S).
 - `ModelCallTimeouts(silence_s, attempt_s)` / `model_call_timeouts() -> ModelCallTimeouts` — the
-  streamed model call's two limits (`model_silence_timeout_s` 120, `model_attempt_timeout_s` 900;
+  streamed model call's two limits (`model_silence_timeout_s` 120, `model_attempt_timeout_s` 3600;
   per-field fallback on a missing, malformed or non-positive value), read per call by
   `models.providers._streaming.timeouts`.
 - `preflight.Preflight` — an ordered registry of launch-time checks. `.register(name, fn)`
@@ -484,3 +489,5 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-12-04 — Row T1 (module unit_repl): a unit may run several toolkits. `unit_toolkit` retired for `unit_toolkits(definition)` (in order, the first the default; an executing unit names at least one, each name once); `check_toolkit_grants` drops "exactly one" and keeps every refusal of a name that is not a toolkit.
 - 2026-12-04 — Row TT: `config_paths.load_yaml`/`YAML_LOADER` (libyaml's C parser) for every runtime YAML read
   (the installer excepted, frozen); `config_paths` imports PyYAML at module load.
+- 2026-12-05 — Row AUTH: `check_required_env` accepts a login for a member on its own vendor's official
+  harness; preflight `harness_logins` after `api_key_fallbacks`.

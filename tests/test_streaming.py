@@ -368,7 +368,7 @@ def test_a_member_cannot_set_a_parameter_the_adapter_owns(name):
 
 
 def test_the_output_cap_is_the_adapters():
-    assert output_limit(_ANTHROPIC) == MAX_TOKENS == 21000
+    assert output_limit(_ANTHROPIC) == MAX_TOKENS == 128000
     assert output_limit(_OPENAI) is None
 
 

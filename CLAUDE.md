@@ -304,9 +304,17 @@ with any provider (no routing framework).
   spawned analyst's default), `gpt-5.6-terra`, `claude-opus-5` (the configured coordinator, `analyst/claude_opus_5`);
   `librarian_io` `claude-sonnet-5`, coder `deepseek-flash` under `openai-codex`, co-lead
   `gpt-5.6-sol`, status monitor `gpt-5.6-luna` (no output cap: Anthropic's required `max_tokens` is the adapter's constant
-  `anthropic.MAX_TOKENS` = 21000, never a member parameter; a member naming `stream`, `max_tokens` or
+  `anthropic.MAX_TOKENS` = 128000, the documented maximum (platform.claude.com models overview; preflight
+  `anthropic_max_output` refuses a member on our own harness whose model allows less), never a member parameter; a member naming `stream`, `max_tokens` or
   `max_output_tokens` is refused at load), overseer `claude-opus-5` (opt-in; no vendor decorrelation: the key is
   context isolation, user 2026-11-30); embeddings deferred (§12).
+- **Logins on official harnesses** (user 2026-12-05, module auth_cap): a model on its own vendor's official harness
+  (Anthropic on claude-agent-sdk, OpenAI on openai-codex) signs in with the operator's subscription first
+  (`CLAUDE_CODE_OAUTH_TOKEN`; Codex `auth.json` under `<runtime_dir>/logins/openai-codex`, a copy per session written
+  back), then the primary and fallback keys; any other pairing keeps keys only; a refused login fails over at the
+  door, recorded `auth.failover`, the turn going on (a refusal no key can relieve is a run incident); `session.open`,
+  `coder.session_start` and `cost.call` name `credential` and `billed`, `run.metrics` the subscription's share. A
+  response cut at the output limit, or stopped as a refusal, runs none of its unfinished or refused calls.
 - **Phase 3:** a unit's model is its definition's `model` role; a new definition adds a role entry. The decorrelation
   rule is checked for every unit granted the pipeline (§9.7).
 
@@ -426,7 +434,7 @@ Built 2026-09-24 (`schemas/artifacts.py`, `auto_research.provenance`; normalisat
 After Phase 3 steps 5, 6 and 6a and rows RC and VB; the module `DOCS.md` holds each interface. Phase 3 extracts this system; it does not rebuild it.
 
 **Foundation.** `schemas`; `models` over six vendors (every call streamed but Google's: silence limit `model_silence_timeout_s` 120 s, attempt
-backstop `model_attempt_timeout_s` 900 s retried at most once, a vendor's `retry-after` honoured, the SDKs' own retries
+backstop `model_attempt_timeout_s` 3600 s retried at most once (row CAP), a vendor's `retry-after` honoured, the SDKs' own retries
 off, each client closed after its call, a failed attempt's usage booked; key failover, transient retry, the sanitiser, volume limits quoted
 from vendor docs, provider tool search `defer_loading`, Anthropic context editing off, `schema_limits`: Anthropic's
 documented strict-schema limits, checked over every structured output by the quick test `tests/test_schema_limits.py`); `observability` (LangSmith, cost
@@ -1784,6 +1792,19 @@ leak stands as ruled.
   interrupt (the `after_accept` class); libyaml's error marks carry no source snippet, so a malformed seat, topology or
   toolkit YAML is reported with less context (values identical; parse equality pinned for `config/` only).
 
+**Output cap and harness login (module auth_cap, 2026-12-05; `models`, `units`, `sandbox` `DOCS.md`, reviews
+`logs/dev/reviews/auth_cap_*.md`):**
+- A response can reach 128k output tokens (up to ~$6.40 at Fable's output price, against ~$1.05 before); whether
+  vendor-compatible Responses endpoints report `incomplete` is unverified live; a CLI forwarding a call cut at its
+  output limit is the CLI's own business, unmeasured (R4).
+- The Codex session's `auth.json` copy is readable by its own shell (F2, accepted); a Codex failover starts a new
+  app-server and thread, so its first request misses the cache; a Claude 429 on the login without a reset blocks the
+  login for the process; the coder fails no login over mid-turn (its next session takes the key); login refusals are
+  process-scoped, so a resumed process tries the login once more; a Codex launch refresh is tested only against a
+  stand-in app-server; the Codex usage-limit reset is read from the SDK's private notification queue
+  (`_router._global_notifications`, review #10), to recheck at each Codex upgrade; live probes wait for the
+  operator's logins.
+
 **Housekeeping after Phase 3** (user, 2026-12-04, parked): working conventions move out of this file and git into a
 local, untracked file beside the memory items (§3's "Coding subagents" and process items, §13 "This machine", their
 changelog lines); this file keeps repository information and the working rules every contributor needs.
@@ -2070,3 +2091,9 @@ periods, one clause per ruling; detail in git history.
 - 2026-12-05 — Ruling (user): the topology experiment is cancelled (too expensive; five trials ran, $73.35, each
   stopped at ~$14 before any report, too early to tell layouts apart, `logs/dev/experiment-topology/`); a fixed team
   and a dynamic one with the opt-in overseer stay as features the human chooses by grants.
+- 2026-12-05 — **Module auth_cap** (rows CAP, AUTH): the Anthropic output cap 128000, a cut or refused call never
+  runs, the attempt backstop 3600 s; official harnesses sign in with the operator's subscription first (only a model
+  on its own vendor's harness), then the keys, failing over at the door. Rulings (user): the cap the highest the API
+  allows; login → primary key → fallback key on an official harness, its own vendor only; DeepSeek keys only.
+  Main's: Codex fails over by a new app-server (the key never in a file); a login no key relieves is a run incident;
+  coder jails mount no Claude credential file.

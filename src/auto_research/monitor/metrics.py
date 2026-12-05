@@ -242,10 +242,13 @@ def run_metrics(rows: Iterable[Mapping[str, Any]], *, receipts: Any = None,
     # A ledger written since cost.call named its instance leaves unstamped spend unattributed; only one
     # from before the stamp gives a role run by one instance to that instance.
     stamped = any(data.get("instance") for data in cost_rows)
+    subscription = 0.0  # of the total, what a vendor's login was billed (row AUTH: ``cost.call`` ``billed``)
     for data in cost_rows:
         role = str(data.get("role") or "?")
         cost = float(data.get("total_cost_usd", 0.0) or 0.0)
         _add_spend(total, role, cost, data)
+        if data.get("billed") == "subscription":
+            subscription += cost
         instance = data.get("instance")
         if not instance and not stamped:  # a role run by one instance is that instance's
             alone = by_role_alone.get(role, [])
@@ -370,6 +373,9 @@ def run_metrics(rows: Iterable[Mapping[str, Any]], *, receipts: Any = None,
         "messages": dict(sorted(messages.items())),
         "waits": {"calls": len(waits), "idle_s": round(idle_s, 3)},
         "cost_usd": total["cost_usd"],
+        # Of ``cost_usd``, the list-price dollars of requests billed to a subscription (an official
+        # harness on its vendor's login, row AUTH; main's ruling R9): not paid per request.
+        "subscription_usd": subscription,
         "llm_calls": total["calls"],
         "tokens": total["tokens"],
         "instances": instance_table,
@@ -477,7 +483,8 @@ def render_metrics(metrics: Mapping[str, Any]) -> str:
         f"not sent {jobs.get('not_sent', 0)} · refused {_counts(jobs.get('refused', {}))}",
         f"  messages   {_counts(metrics.get('messages', {}))}",
         f"  waits      {waits.get('calls', 0)} wait_for_reply call(s), {waits.get('idle_s', 0):.0f}s idle",
-        f"  spend      {_usd(metrics.get('cost_usd'))} over {metrics.get('llm_calls', 0)} call(s); tokens "
+        f"  spend      {_usd(metrics.get('cost_usd'))} over {metrics.get('llm_calls', 0)} call(s), of which billed "
+        f"to a subscription {_usd(metrics.get('subscription_usd', 0.0))}; tokens "
         f"in {tokens.get('input_tokens', 0)} · out {tokens.get('output_tokens', 0)} · cache read "
         f"{tokens.get('cache_read_tokens', 0)} · cache write {tokens.get('cache_write_tokens', 0)}",
     ]
