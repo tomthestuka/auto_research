@@ -158,7 +158,9 @@ def test_a_stopped_run_resumes_its_filed_and_its_mid_turn_child(tmp_path, monkey
 
     # A new process: every object afresh, each network scripted with only what is left to do.
     reviewer_net, child_net, human = drivers.ScriptedProvider(), drivers.ScriptedProvider(), _Connector()
-    overseer = drivers.approving_overseer()  # the run's overseer (row ON)
+    from tests.test_spawn import _overseer_network
+
+    overseer = _overseer_network()  # the run's overseer (row ON)
     monkeypatch.setattr(registry, "provider_for",
                         lambda vendor: {"openai": child_net, "google": overseer}.get(vendor) or drivers._Unscripted(vendor))
     shown: list[str] = []
@@ -236,7 +238,9 @@ def _fresh_nets(monkeypatch):
     from tests.invariants import drivers
 
     reviewer_net, child_net = drivers.ScriptedProvider(), drivers.ScriptedProvider()
-    overseer = drivers.approving_overseer()  # the run's overseer (row ON)
+    from tests.test_spawn import _overseer_network
+
+    overseer = _overseer_network()  # the run's overseer (row ON)
     monkeypatch.setattr(registry, "provider_for",
                         lambda vendor: {"openai": child_net, "google": overseer}.get(vendor) or drivers._Unscripted(vendor))
     return reviewer_net, child_net

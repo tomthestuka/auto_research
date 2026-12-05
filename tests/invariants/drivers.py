@@ -991,6 +991,9 @@ class Run:
         self.models = {role: ScriptedProvider() for role in ROLES}
         #: The provider networks of worker seats 1..n-1 (seat 0's is ``models["worker"]``).
         self.peer_models = [ScriptedProvider() for _ in range(workers - 1)]
+        #: The overseer's provider network (row ON), set when the run opens: its script errors fail a turn
+        #: (:meth:`_check_spent`); its unused verdicts do not.
+        self.overseer_model: ScriptedProvider | None = None
         self.worker_count = workers
         self.human = human if human is None or isinstance(human, ScriptedHuman) else ScriptedHuman(human)
         self.pipeline = pipeline
@@ -1165,7 +1168,7 @@ class Run:
         by_member.update({f"worker_{i}": self._model("worker", i) for i in range(self.worker_count)})
         if self.pipeline:
             by_member["openai_stand_in"] = self.aux["colead"]
-        by_member["overseer"] = approving_overseer()  # the overseer role's stand-in member (_write_models)
+        self.overseer_model = by_member["overseer"] = approving_overseer()  # the overseer role's stand-in member
         network = _Network(by_member)
         stack.enter_context(mock.patch.object(registry, "provider_for", lambda vendor: network))
         if self.leg == SESSION_LEG:
@@ -1561,7 +1564,7 @@ class Run:
     def _check_spent(self, role: str, model: ScriptedProvider) -> None:
         """Every script the turn was given was spent exactly, and no faked actor's script failed."""
         actors = [*self.models.values(), *self.peer_models, *self.aux.values(),
-                  *(a for a in (self.human, self.coder) if a)]
+                  *(a for a in (self.human, self.coder, self.overseer_model) if a)]
         failed = [error for actor in actors for error in actor.errors]
         for actor in actors:
             actor.errors.clear()

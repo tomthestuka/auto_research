@@ -151,9 +151,10 @@ def _research_run(tmp_path: Path, monkeypatch, *, config: dict | None = None):
     # The coordinating seat holds the coding pipeline, checked by vendor at launch (row K6: coder
     # anthropic, co-lead a third vendor, never called here).
     roles_yaml["analyst_colead"] = {"members": [{"name": "google_stand_in", "provider": "google", "model": "fake"}]}
-    # The overseer's role on a vendor of its own (every run holds it, row ON): each review approved
-    # (``drivers.approving_overseer``) unless a test scripts the google stand-in (tests/test_overseer.py).
-    roles_yaml["overseer"] = {"members": [{"name": "google_stand_in", "provider": "google", "model": "fake"}]}
+    # The overseer's role, a member of its own on the co-lead's vendor (every run holds it, row ON): each
+    # review approved (:func:`_overseer_network`) unless a test scripts the vendor (tests/test_overseer.py);
+    # a co-lead call reaches no script there.
+    roles_yaml["overseer"] = {"members": [{"name": OVERSEER_MEMBER, "provider": "google", "model": "fake"}]}
     (config_dir / "models.yaml").write_text(yaml.safe_dump({"roles": roles_yaml}, sort_keys=False),
                                             encoding="utf-8")
     monkeypatch.setenv(CONFIG_DIR_ENV, str(config_dir))
@@ -163,7 +164,7 @@ def _research_run(tmp_path: Path, monkeypatch, *, config: dict | None = None):
     monkeypatch.setattr(WebSource, "fetch", drivers._web_fetch)
     monkeypatch.setattr(roles, "_default_sources", drivers._sources)  # a librarian child's search network
     reviewer_net, child_net = drivers.ScriptedProvider(), drivers.ScriptedProvider()
-    vendors = {"openai": child_net, "google": drivers.approving_overseer()}
+    vendors = {"openai": child_net, "google": _overseer_network()}
     monkeypatch.setattr(registry, "provider_for", lambda vendor: vendors.get(vendor) or drivers._Unscripted(vendor))
 
     async def database_only(*, human_handler=None, monitor=None):
@@ -197,7 +198,7 @@ async def _launch(reviewer_net, run_id, tmp_path, *, human=None, workers: int = 
         config=RoleModelConfig(name="fake", provider="anthropic", model="fake")))
     with pytest.MonkeyPatch.context() as patch:
         stand_in(patch, reviewer=reviewer, librarian_io=_NeverRouted(), analyst_lead=no_call_lead())
-        return await run_research(
+        result = await run_research(
             None if options.get("resume") else ResearchRequest(question=QUESTION),
             topology=None if options.get("resume") else (options.pop("topology", None)
                                                          or worker_topology(workers, keep_models=True)),
@@ -205,6 +206,31 @@ async def _launch(reviewer_net, run_id, tmp_path, *, human=None, workers: int = 
             chatter=10, run_id=run_id, monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[],
             human_handler=human, **options,
         )
+    # The overseer's script failing turns a spawn into its honest failure answer, which a test could read
+    # as the behaviour it pins: every overseer script error fails the run's test (review ON, finding 1).
+    assert not (errors := overseer_errors()), f"the overseer's script failed: {errors[0]}"
+    return result
+
+
+#: The overseer's stand-in member in the spawn tests' ``models.yaml`` (row ON).
+OVERSEER_MEMBER = "overseer_stand_in"
+
+
+def _overseer_network(net=None):
+    """The overseer's vendor in the spawn tests' runs: its member answered by ``net`` (default: each review
+    approved, ``drivers.approving_overseer``), any other member of the vendor by no script."""
+    from tests.invariants import drivers
+
+    return drivers._Network({OVERSEER_MEMBER: net or drivers.approving_overseer()})
+
+
+def overseer_errors() -> list:
+    """The script errors of the overseer's network the run's vendor map serves (its ``google`` vendor)."""
+    from auto_research.models import registry
+
+    served = registry.provider_for("google")
+    nets = list(served.by_member.values()) if hasattr(served, "by_member") else [served]
+    return [error for net in nets for error in getattr(net, "errors", ())]
 
 
 def _ledger(tmp_path) -> list[dict]:

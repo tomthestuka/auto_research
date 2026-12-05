@@ -257,7 +257,7 @@ def _run_with_two_worker_members(tmp_path, monkeypatch):
     from auto_research.config_paths import CONFIG_DIR_ENV
     from auto_research.models import registry
     from tests.invariants import drivers
-    from tests.test_spawn import _research_run
+    from tests.test_spawn import _overseer_network, _research_run
 
     reviewer_net, child_net, product, run_id = _research_run(tmp_path, monkeypatch)
     models_yaml = Path(__import__("os").environ[CONFIG_DIR_ENV]) / "models.yaml"
@@ -266,7 +266,7 @@ def _run_with_two_worker_members(tmp_path, monkeypatch):
         {"name": "terra", "provider": "openai", "model": "gpt-5.6-terra"})
     models_yaml.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
     seen = _record_models(child_net)
-    vendors = {"openai": child_net, "google": drivers.approving_overseer()}  # the run's overseer (row ON)
+    vendors = {"openai": child_net, "google": _overseer_network()}  # the run's overseer (row ON)
     monkeypatch.setattr(registry, "provider_for", lambda vendor: vendors.get(vendor) or drivers._Unscripted(vendor))
     return reviewer_net, child_net, product, run_id, seen
 

@@ -501,10 +501,14 @@ async def _launch_holder(reviewer_net, run_id, tmp_path, seats):
     ))
     with pytest.MonkeyPatch.context() as patch:
         stand_in(patch, reviewer=reviewer, librarian_io=NeverBriefedUnit(), analyst_lead=no_call_lead())
-        return await run_research(
+        result = await run_research(
             ResearchRequest(question=QUESTION), topology=topology, retrieval=None, chatter=10, run_id=run_id,
             monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[],
         )
+    from tests.test_spawn import overseer_errors
+
+    assert not (errors := overseer_errors()), f"a script of the google vendor failed: {errors[0]}"  # row ON
+    return result
 
 
 def _rows(tmp_path) -> list[dict]:

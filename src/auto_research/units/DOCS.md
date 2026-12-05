@@ -1649,8 +1649,7 @@ with no overseer seat, gate or line.
   ToolOutcome`; `team_view(spawner, rows) -> str`; `review_task(*, caller, definition, brief, grant,
   view, name=None, notices=()) -> str`; `NOTICE` (`"overseer.notice"`); `OverseerDraft`; jobs `overseer_written(turn, verdict)`, `overseer_rules(turn, verdict)`;
   `OVERSEER` (`"overseer"`), `REQUEST` (`"overseer.request"`), `REVIEW` (`"overseer.review"`), `ACTION`
-  (`"hand_out"`), `YOUR_TURN`, `VIEW_TEXT_CHARS` (4000), `FAILURE_LIMIT` (3), `SEAT_EDITS`
-  (`model`, `caps`), `seat_edit_problem(edits) -> str | None`.
+  (`"hand_out"`), `YOUR_TURN`, `VIEW_TEXT_CHARS` (4000), `FAILURE_LIMIT` (3).
 - `units.run.Run.check_spawn(parent, definition, *, call) -> None`: the rules of `spawn` without recording
   (raises `SpawnRefused`); the overseer reviews only a spawn they let go.
 
