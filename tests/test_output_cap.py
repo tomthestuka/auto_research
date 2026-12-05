@@ -43,7 +43,6 @@ def _openai(**kw):
 # ── the cap ─────────────────────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="row CAP: the output cap is the documented maximum, 128000")
 def test_every_anthropic_request_carries_the_documented_maximum(monkeypatch):
     from auto_research.models.providers import output_limit
     from auto_research.models.providers.anthropic import MAX_TOKENS
@@ -94,7 +93,6 @@ def _check():
         asyncio.run(result)
 
 
-@pytest.mark.xfail(strict=True, reason="row CAP: preflight anthropic_max_output reads the Models API max_tokens")
 def test_the_launch_check_is_registered_after_the_capability_table():
     from auto_research.preflight import build_default_preflight
 
@@ -102,7 +100,6 @@ def test_the_launch_check_is_registered_after_the_capability_table():
     assert names.index("anthropic_max_output") == names.index("member_capabilities") + 1
 
 
-@pytest.mark.xfail(strict=True, reason="row CAP: preflight anthropic_max_output reads the Models API max_tokens")
 def test_a_member_whose_model_allows_the_cap_passes_and_every_anthropic_model_is_asked(monkeypatch):
     from auto_research.models.registry import load_registry
 
@@ -113,7 +110,6 @@ def test_a_member_whose_model_allows_the_cap_passes_and_every_anthropic_model_is
     assert configured and configured <= set(seen)
 
 
-@pytest.mark.xfail(strict=True, reason="row CAP: preflight anthropic_max_output refuses a lower maximum")
 def test_a_member_whose_model_allows_less_than_the_cap_is_refused(monkeypatch):
     _models_api(monkeypatch, 64000)
     with pytest.raises(Exception) as caught:
@@ -124,7 +120,6 @@ def test_a_member_whose_model_allows_less_than_the_cap_is_refused(monkeypatch):
     assert "64000" in str(caught.value) and "128000" in str(caught.value)
 
 
-@pytest.mark.xfail(strict=True, reason="row CAP: preflight anthropic_max_output warns when the field is absent")
 def test_a_models_api_answer_without_the_field_is_a_warning(monkeypatch):
     from auto_research.preflight import PreflightWarning
 
@@ -150,7 +145,6 @@ def _cut_anthropic_events(partial: str) -> list:
     return events
 
 
-@pytest.mark.xfail(strict=True, reason="row CAP: an Anthropic call cut at max_tokens is marked cut off")
 @pytest.mark.parametrize("partial", ['{"links": [{"na', ""])
 def test_an_anthropic_call_cut_at_the_output_limit_is_marked_cut_off(monkeypatch, partial):
     """F-1 (ledger ar-b6f9d331 seq 504): the cut call reached the tool as ``{}``."""
@@ -176,7 +170,6 @@ def _function_call(call_id: str, name: str, arguments: str, status: str) -> dict
             "arguments": arguments, "status": status}
 
 
-@pytest.mark.xfail(strict=True, reason="row CAP: a Responses call cut at max_output_tokens is marked cut off")
 @pytest.mark.parametrize("arguments", ["{}", '{"links": [{"na'])
 def test_a_responses_call_cut_at_the_output_limit_is_marked_cut_off(monkeypatch, arguments):
     """An incomplete function_call item is cut off even when what arrived parses (``{}``)."""
@@ -219,7 +212,6 @@ def _g_part(**fields):
     return SimpleNamespace(**merged, model_dump=lambda **_: {k: v for k, v in merged.items() if v is not None})
 
 
-@pytest.mark.xfail(strict=True, reason="row CAP: a Google call cut at MAX_TOKENS is marked cut off")
 def test_a_google_call_cut_at_the_output_limit_is_marked_cut_off(monkeypatch):
     from auto_research.models.providers.google import GoogleProvider
 
@@ -249,7 +241,6 @@ def test_a_google_call_cut_at_the_output_limit_is_marked_cut_off(monkeypatch):
 # ── the harness answers a cut call, never runs it ───────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="row CAP: the harness answers a cut-off call as incomplete")
 def test_a_cut_off_call_is_answered_as_incomplete_and_never_run():
     from auto_research.harness.loop import ToolRun, harness_answer
     from auto_research.harness.tools import Tool
