@@ -1089,7 +1089,6 @@ class _LoginGate(FakeResponses):
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="row AUTH: a Codex session on the login fails over to the key at the door")
 def test_a_codex_login_at_its_usage_limit_fails_over_to_the_key_and_the_turn_files(tmp_path, monkeypatch):
     """Main's rule 9 and ruling (B): the session goes on in a new app-server on the key (Codex 0.171
     refuses ``account/login/start apiKey`` under ``forced_login_method="chatgpt"``), the turn is told

@@ -552,7 +552,6 @@ def _codex_start(tmp_path, member) -> tuple[dict, _LoginClient]:
     return captured, client
 
 
-@pytest.mark.xfail(strict=True, reason="row AUTH: the Claude author runs on the login, the key not passed")
 def test_the_claude_author_runs_on_the_login_with_no_key(parent_env, fake_bwrap, tmp_path, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-own")
     monkeypatch.setenv(LOGIN_VAR, "tok-login")
@@ -574,7 +573,6 @@ def test_a_deepseek_author_on_codex_reads_and_passes_no_login(parent_env, fake_b
     assert not (Path(child["CODEX_HOME"]) / "auth.json").exists()
 
 
-@pytest.mark.xfail(strict=True, reason="row AUTH: the Codex author on its own vendor starts on a copy of the login")
 def test_an_openai_author_on_codex_starts_on_a_copy_of_the_login(parent_env, fake_bwrap, tmp_path, monkeypatch):
     login = _codex_login(monkeypatch, tmp_path)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-oai-own")
