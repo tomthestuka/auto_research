@@ -587,3 +587,118 @@ def test_a_review_whose_turn_never_began_is_closed_at_the_resume_without_a_model
     assert review["verdict"] == "failed" and review["resumed"] and "before its review began" in review["error"]
     assert not [r for r in later if r["event"] == "unit.spawn" and r["data"].get("parent") == "reviewer" and r["data"].get("call")]
     assert "no child was created" in seen[0]
+
+
+# ── row ON: the overseer in every run, no switch (user ruling 2026-12-05, option A) ──────────────
+
+
+@pytest.mark.xfail(strict=True, reason="row ON: the overseer's switch is removed")
+def test_no_entry_point_takes_an_overseer_switch():
+    """Row ON: the overseer runs in every run, so no entry point names it: ``run_research``, the
+    detached launch and its backend's argv, the CLI."""
+    import inspect
+
+    from auto_research import run_research
+    from auto_research.cli.main import build_parser
+    from auto_research.graph import detached
+
+    assert "overseer" not in inspect.signature(run_research).parameters
+    assert "overseer" not in inspect.signature(detached.run_research_nohup).parameters
+    assert "overseer" not in inspect.signature(detached._default_launcher).parameters
+    assert not [a for a in build_parser()._actions if "--overseer" in a.option_strings]
+
+
+@pytest.mark.slow
+@pytest.mark.xfail(strict=True, reason="row ON: every run launched holds the overseer")
+def test_a_run_that_spawns_nothing_holds_the_overseer_and_never_calls_it(tmp_path, monkeypatch):
+    """Row ON: the seat exists in every run (its file, ``unit.seat``, ``run.start`` ``overseer: true``)
+    and costs nothing until a spawn: no model call, no ``overseer.*`` line, no call booked to it."""
+    from tests.test_spawn import _launch as launch, _ledger
+
+    reviewer_net, child_net, overseer_net, run_id = _overseen(tmp_path, monkeypatch)
+    reviewer_net.load(_reviewer_files())
+
+    result = _run(launch(reviewer_net, run_id, tmp_path))
+
+    assert result.verdict.title and not reviewer_net.errors
+    assert not overseer_net.sent, "the overseer's model was never called"
+    rows = _ledger(tmp_path)
+    start = next(r for r in rows if r["event"] == "run.start")
+    assert start["data"]["overseer"] is True
+    assert [r["data"]["definition"] for r in rows if r["event"] == "unit.seat" and r["actor"] == "overseer"] == ["overseer"]
+    assert not [r for r in rows if r["event"].startswith("overseer.")]
+    assert not [r for r in rows if r["event"] == "cost.call" and (r.get("data") or {}).get("role") == "overseer"]
+
+
+@pytest.mark.slow
+@pytest.mark.xfail(strict=True, reason="row ON: a spawn is reviewed with no switch")
+def test_a_spawn_in_a_run_launched_with_no_switch_is_reviewed(tmp_path, monkeypatch):
+    from tests.test_spawn import _launch as launch, _ledger
+
+    reviewer_net, child_net, overseer_net, run_id = _overseen(tmp_path, monkeypatch)
+    reviewer_net.load([
+        ("spawn", {"definition": "reviewer", "name": "alpha", "brief": "brief-alpha: review the band ratio study."}),
+        ("wait_for_reply", {"timeout_s": 120}),
+        *_reviewer_files(),
+    ])
+    child_net.load(_child_files())
+    overseer_net.load(_verdict(APPROVE))
+
+    _run(launch(reviewer_net, run_id, tmp_path))
+
+    assert not reviewer_net.errors and not child_net.errors and not overseer_net.errors
+    assert not overseer_net.script, "the overseer filed its verdict"
+    rows = _ledger(tmp_path)
+    assert [r["data"]["verdict"] for r in rows if r["event"] == "overseer.review"] == ["approved"]
+    order = [r["event"] for r in rows if (r["event"], r["actor"]) in (
+        ("overseer.review", "overseer"), ("unit.spawn", "alpha"))]
+    assert order == ["overseer.review", "unit.spawn"]
+
+
+@pytest.mark.slow
+def test_a_run_whose_launch_recorded_no_overseer_resumes_without_it(tmp_path, monkeypatch):
+    """Guard (row ON): a run launched before the overseer was always on, its ``run.start`` holding no
+    ``overseer``, resumes as recorded: no seat, gate or line of the overseer, and a spawn goes
+    unreviewed. The run is cut right after its ``run.start`` and every trace of the overseer taken out
+    (its lines, its seat file and record entry), so its ledger and seat files are what such a run left."""
+    import json
+
+    from auto_research.models import registry
+    from auto_research.units.seats import record_path, seats_dir
+    from tests.invariants import drivers
+    from tests.test_spawn import _launch as launch, _ledger
+    from tests.test_spawn_resume import _cut_ledger
+
+    reviewer_net, child_net, overseer_net, run_id = _overseen(tmp_path, monkeypatch)
+    reviewer_net.load(_reviewer_files())
+    _run(launch(reviewer_net, run_id, tmp_path))
+    first = _cut_ledger(tmp_path, lambda rows: next(i for i, r in enumerate(rows) if r["event"] == "run.start"))
+    kept = []
+    for row in first:
+        if row.get("actor") == "overseer":
+            continue
+        if row["event"] == "run.start":
+            row["data"].pop("overseer", None)
+        kept.append(row)
+    (tmp_path / "monitor.jsonl").write_text("".join(json.dumps(r) + "\n" for r in kept), encoding="utf-8")
+    (seats_dir(run_id) / "overseer.yaml").unlink(missing_ok=True)
+    record = json.loads(record_path(run_id).read_text(encoding="utf-8"))
+    record.pop("overseer", None)
+    record_path(run_id).write_text(json.dumps(record), encoding="utf-8")
+
+    reviewer_net, child_net, overseer_net = (drivers.ScriptedProvider() for _ in range(3))
+    vendors = {"openai": child_net, "google": overseer_net}
+    monkeypatch.setattr(registry, "provider_for", lambda vendor: vendors.get(vendor) or drivers._Unscripted(vendor))
+    reviewer_net.load([
+        ("spawn", {"definition": "reviewer", "name": "alpha", "brief": "brief-alpha: review the band ratio study."}),
+        ("wait_for_reply", {"timeout_s": 120}),
+        *_reviewer_files(),
+    ])
+    child_net.load(_child_files())
+    result = _run(launch(reviewer_net, run_id, tmp_path, resume=True))
+
+    assert result.verdict.title and not reviewer_net.errors and not child_net.errors
+    assert not overseer_net.sent
+    later = _ledger(tmp_path)[len(kept):]
+    assert not [r for r in later if r["event"].startswith("overseer.") or r.get("actor") == "overseer"]
+    assert [r for r in later if r["event"] == "unit.spawn" and r["actor"] == "alpha"], "the spawn went unreviewed"

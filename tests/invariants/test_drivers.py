@@ -233,6 +233,28 @@ def test_a_childs_turn_holds_its_parent_in_its_turn(tmp_path):
     assert any(e["event"] == "job.refused" for e in worker.events)
 
 
+@pytest.mark.xfail(strict=True, reason="row ON: the drivers' run holds the overseer, scripted to approve")
+def test_the_runs_overseer_approves_a_spawn_on_its_script(tmp_path):
+    """Row ON: every run holds the overseer (user ruling 2026-12-05), so the drivers script its model as
+    they script every seat's (:func:`drivers.approving_overseer`): a spawn the rules let go is reviewed
+    through production's gate (``Spawner.overseer``) and approved, its lines on the run's ledger."""
+    from auto_research.schemas.unit import Grant
+
+    async def go():
+        async with open_run(tmp_path) as run:
+            review = await run.spawner.overseer.review("reviewer", "driver-1", definition="analyst",
+                                                       brief="Tabulate the ratios of row 2.", grant=Grant())
+            return review, run.ledger
+
+    review, ledger = asyncio.run(go())
+
+    assert review.approved and review.failure is None
+    import json
+
+    rows = [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines() if line]
+    assert [r["data"]["verdict"] for r in rows if r["event"] == "overseer.review"] == ["approved"]
+
+
 @pytest.mark.parametrize("script", [
     pytest.param(["one prose turn, then nothing scripted"], id="past-the-end"),
     pytest.param([STOP, ("turn_end", {"summary": "never asked for"})], id="left-unused"),
