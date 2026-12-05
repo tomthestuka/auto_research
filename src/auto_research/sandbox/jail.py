@@ -27,9 +27,10 @@ Two policies are per-process rather than global, because the right answer differ
   observations, so both keep it. The gate's Layer-B test run does not: a mergeability verdict
   that can reach the network is a verdict that depends on something other than the data on disk
   (§9.4), so that one is sealed.
-* **Credentials.** The Claude author authenticates from ``~/.claude/.credentials.json``, which a
-  jailed home hides. That single file is bound read-only rather than exposing the home directory,
-  so the subscription path keeps working and every cost figure measured so far stays comparable.
+* **Credentials.** Every harness secret arrives through the environment (the pass-list,
+  ``agent_env.agent_env_names``): the Claude login is ``CLAUDE_CODE_OAUTH_TOKEN`` (row AUTH), and the
+  operator's ``~/.claude/.credentials.json`` is bound into no jail (main's ruling R5: a coder of any
+  vendor could read it from its shell).
 
 The jail is unconditional (ruling D25, 2026-11-09): every process a unit starts runs inside it.
 Availability is a machine fact, so it is a launch check rather than an assumption: see
@@ -73,7 +74,7 @@ class JailPolicy:
 
     Built by :func:`unit_policy` for a unit's processes, and in code for the author harness
     (:func:`coder_policy`), the CI test run and the environment builds; a caller adds what its own
-    process needs — the coder's credential file, a per-attempt scratch directory.
+    process needs — a per-attempt scratch directory.
     """
 
     ro: tuple[str, ...] = ()
@@ -85,10 +86,9 @@ class JailPolicy:
     """Individual files bound read-only, for a secret that must not bring its directory with it."""
     ro_files_at: tuple[tuple[str, str], ...] = field(default=())
     """``(source, destination)`` read-only file binds, for a file the jailed process must find at a
-    *different* path than it occupies outside. The case that needs it: the Claude CLI's credential
-    lives in the real home, and the jail hands the process a fresh home, so binding the file at its
-    own path puts it somewhere the process will never look. Carrying one file to the address the
-    process actually reads keeps the narrow exposure and makes the subscription path work."""
+    *different* path than it occupies outside (the jail hands a process a fresh home, so a file bound
+    at its own path is somewhere the process never looks). No production policy binds one since the
+    Claude credential file left the coder's jail (main's ruling R5, row AUTH)."""
     home_at: str | None = None
     """Where ``home`` appears inside the jail, when not at its own path. Analysis and gate
     processes mount theirs at a fixed path outside ``/tmp``: their homes live under the host temp
@@ -688,17 +688,12 @@ def _worktree_git_dirs(roots: Iterable[str]) -> tuple[str, ...]:
 
 
 def coder_policy(*, label: str, extra_rw: tuple[str, ...] = (), readonly: tuple[str, ...] = ()) -> JailPolicy:
-    """The jail for an author harness: the allow-list, its own home, and its credential file.
+    """The jail for an author harness: the allow-list and its own home.
 
-    The Claude harness authenticates from ``~/.claude/.credentials.json``, which a jailed home
-    hides. Binding that one file read-only keeps the subscription path working without exposing the
-    home directory it lives in — every other harness secret arrives through the environment.
-
-    **The file is carried to the address the CLI will actually read**, not to its own path. The jail
-    replaces ``HOME``, so a bind at the real path leaves the credential somewhere the process never
-    looks: that is why every Claude author died on the first jailed sweep (2026-08-20). Its parent
-    is created inside the real settings home first, so the CLI's own writes to that directory land
-    in a writable place rather than on a mount point's synthesised parent.
+    No credential file is bound (main's ruling R5, row AUTH): every harness secret arrives through
+    the environment, the Claude login as ``CLAUDE_CODE_OAUTH_TOKEN``. The operator's
+    ``~/.claude/.credentials.json`` was bound into every coder jail until then, so a coder of any
+    vendor could read it from its shell.
 
     **An author writes to two places only: its working tree and its own settings home.** Everything
     else on the allow-list is read-only for this policy, which is what makes it safe for the Codex
@@ -716,16 +711,8 @@ def coder_policy(*, label: str, extra_rw: tuple[str, ...] = (), readonly: tuple[
     import tempfile
 
     read, write = configured_roots()
-    # Resolved, because the home is *bound* at its resolved path: on a host that reaches the
-    # runtime directory through a symlink, a destination built from the unresolved path lands
-    # outside the bound home and the file is invisible again.
+    # Resolved: the home is bound at its resolved path.
     home = coder_home(label).resolve()
-    credential = Path.home() / ".claude" / ".credentials.json"
-    mapped: tuple[tuple[str, str], ...] = ()
-    if credential.is_file():
-        destination = home / ".claude" / ".credentials.json"
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        mapped = ((str(credential), str(destination)),)
 
     writable = tuple(dict.fromkeys((*extra_rw, str(home))))
     temp_root = str(Path(tempfile.gettempdir()).resolve())
@@ -760,5 +747,4 @@ def coder_policy(*, label: str, extra_rw: tuple[str, ...] = (), readonly: tuple[
         network=True,
         home=str(home),
         label=label,
-        ro_files_at=mapped,
     )

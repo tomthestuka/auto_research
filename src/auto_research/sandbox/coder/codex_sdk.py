@@ -277,7 +277,7 @@ class CodexBackend(CodingPipeline):
         # here is an overlay: the analyst science stack, the vendor key, the escalation token. Never a
         # copy of this process's environment: the launcher keeps the member's pass-list and these
         # names, nothing else (``agent_env.agent_env_names``; store secrets included).
-        from auto_research.models.logins import resolve_credential, seed_codex_home
+        from auto_research.models.logins import resolve_credential, retire_codex_copy, seed_codex_home
 
         env = dict(self._env or {})
         credential = self.credential = resolve_credential(self._member)
@@ -303,10 +303,10 @@ class CodexBackend(CodingPipeline):
 
         settings = codex_settings_home(self._jail_label())
         env["CODEX_HOME"] = str(settings)
-        if credential.login:  # its own copy (learn.chatgpt.com/docs/auth/ci-cd-auth), written back at stop
+        # A copy an earlier session left (a crash; it may hold a refresh) goes back first (row AUTH).
+        retire_codex_copy(settings)
+        if credential.login:  # its own copy (learn.chatgpt.com/docs/auth/ci-cd-auth), retired at stop
             seed_codex_home(settings)
-        else:
-            (settings / "auth.json").unlink(missing_ok=True)  # an earlier session's login copy
         # Its own folder for each declared private variable (F23), in its own home, which its jail
         # lets it write.
         from auto_research.env import private_variables
@@ -486,11 +486,12 @@ class CodexBackend(CodingPipeline):
             self._client = None
             self._thread_id = None
             if client is not None and getattr(self.credential, "login", False):
-                # A login Codex refreshed in the session's copy goes back to the user's (row AUTH).
-                from auto_research.models.logins import write_back_codex_login
+                # A login Codex refreshed in the session's copy goes back to the user's, and the copy
+                # goes (row AUTH): no refresh token stays in the author's home.
+                from auto_research.models.logins import retire_codex_copy
                 from auto_research.sandbox.jail import codex_settings_home
 
-                await asyncio.to_thread(write_back_codex_login, codex_settings_home(self._jail_label()))
+                await asyncio.to_thread(retire_codex_copy, codex_settings_home(self._jail_label()))
         finally:
             if self._escalation is not None:
                 await self._escalation.aclose()
@@ -658,6 +659,15 @@ class CodexBackend(CodingPipeline):
                     summary="coder turn's usage was reported but no response's end came: its spend is unbooked",
                     data={"harness": self.harness},
                 )
+            if failed and getattr(self.credential, "login", False):
+                # A login the subscription refused (main's ruling R8): blocked, so the next session
+                # resolves the key; this turn is not failed over (``models.logins``).
+                from auto_research.models.logins import refuse_login
+                from auto_research.units.runtimes.openai_codex import _login_refusal
+
+                refused = _login_refusal(getattr(turn, "error", None))
+                if refused is not None:
+                    refuse_login(self._provider, reason=refused)
             if failed:
                 # A failed turn must not read as an empty reply. The lead receives this text as
                 # the coder's answer, and "" is indistinguishable from a no-op: the vendor's own

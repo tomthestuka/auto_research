@@ -82,7 +82,7 @@ class Credential:
 
     label: str
     billed: str
-    env: Mapping[str, str] = field(default_factory=dict)
+    env: Mapping[str, str] = field(default_factory=dict, repr=False)  # a token or a key: never printed
     login_file: Path | None = None
 
     @property
@@ -122,6 +122,13 @@ def clear_logins() -> None:
     """Forget every refusal (``models.keys.reset_pools``)."""
     with _LOCK:
         _BLOCKED.clear()
+
+
+def release_login(provider: str) -> None:
+    """Forget ``provider``'s refusal (one entry of the process-wide table; ``tests/conftest.py``'s
+    per-run tables release what a test left behind through it)."""
+    with _LOCK:
+        _BLOCKED.pop(provider, None)
 
 
 # -- the Codex login file --
@@ -216,6 +223,16 @@ def write_back_codex_login(home: Path) -> bool:
     return True
 
 
+def retire_codex_copy(home: Path) -> bool:
+    """A session's copy of the login (in its ``CODEX_HOME``, ``home``) written back
+    (:func:`write_back_codex_login`) and then removed, so no refresh token stays where the session
+    was; whether it wrote back. Run at a session's close, and before a home is reused (a copy a dead
+    process left)."""
+    wrote = write_back_codex_login(home)
+    (Path(home) / CODEX_AUTH_FILE).unlink(missing_ok=True)
+    return wrote
+
+
 def codex_login_stale(path: Path, days: float) -> bool:
     """Whether the login at ``path`` was last refreshed more than ``days`` ago (or never says)."""
     stamp = _last_refresh(Path(path))
@@ -292,6 +309,7 @@ def check_harness_logins() -> None:
     reset_pools()  # the launch, not an earlier import, fixes what the pools read (as ``api_key_fallbacks``)
     problems: list[str] = []
     stale = False
+    login_only: list[str] = []  # the matched Codex members a failed refresh would leave with no credential
     for role, member in _members():
         if not official_harness(member):
             continue
@@ -323,20 +341,33 @@ def check_harness_logins() -> None:
                 login = True
                 stale = stale or codex_login_stale(path, codex_login_refresh_days())
         key = bool(key_credential(member).env)
+        if login and not key and member.provider == CODEX_PROVIDER:
+            login_only.append(who)
         if not login and not key:
             how = (f"set {variable}" if variable else
                    f"log in with `CODEX_HOME={codex_login_home()} codex login --device-auth`")
             problems.append(f"{key_var} is not set and no login is present ({who}): set {key_var} or {how}")
     if problems:
         raise RuntimeError("; ".join(problems))
-    if stale:
+    if not stale:
+        return
+    try:
         refresh_codex_login()
+    except Exception as exc:  # noqa: BLE001 — refused, or a caution, by whether a key stands behind it
+        if login_only:
+            raise RuntimeError(f"{exc}; it is the only credential of {'; '.join(login_only)}") from exc
+        from auto_research.preflight import PreflightWarning
+
+        raise PreflightWarning(f"{exc}; every member on it has a key, which a refused login fails over "
+                               "to") from exc
 
 
 def refresh_codex_login() -> None:
     """Refresh the user's Codex login once: one app-server, jailed over the login home and nothing
     else of ours, asked ``account/read {refreshToken: true}`` (the app-server's documented proactive
-    refresh), under the login's lock, so no session copies a file mid-write."""
+    refresh), under the login's lock, so no session copies a file mid-write. The app-server is the one
+    ``sandbox.coder.codex_bin.resolve_codex_bin`` names (``$CODEX_BIN``, else the SDK's). Raises
+    when Codex does not refresh it. Not yet run against a real login (the live probe comes later)."""
     from openai_codex.client import CodexClient, CodexConfig
 
     from auto_research.sandbox import jail
@@ -363,7 +394,9 @@ def refresh_codex_login() -> None:
             client.start()
             client.initialize()
             client.account_read({"refreshToken": True})
-        except Exception as exc:  # noqa: BLE001 — named for the human, the launch refused
+            if codex_login_stale(home / CODEX_AUTH_FILE, codex_login_refresh_days()):
+                raise RuntimeError("Codex answered without refreshing it")
+        except Exception as exc:  # noqa: BLE001 — named for the human (the caller refuses or warns)
             raise RuntimeError(f"the Codex login in {home} could not be refreshed ({exc}): log in again "
                                f"with `CODEX_HOME={home} codex login --device-auth`") from exc
         finally:
@@ -375,6 +408,7 @@ __all__ = [
     "API", "CODEX_AUTH_FILE", "CODEX_PROVIDER", "LOGIN", "LOGIN_VARIABLES", "SUBSCRIPTION", "UNAUTHORIZED",
     "USAGE_LIMIT", "Credential", "check_harness_logins", "clear_logins", "codex_login_home",
     "codex_login_refresh_days", "codex_login_stale", "key_credential", "login_blocked", "official_harness",
-    "official_pairing", "refresh_codex_login", "refuse_login", "resolve_credential", "seed_codex_home",
-    "write_back_codex_login",
+    "official_pairing", "refresh_codex_login", "refuse_login", "release_login", "resolve_credential",
+    "retire_codex_copy",
+    "seed_codex_home", "write_back_codex_login",
 ]

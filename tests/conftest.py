@@ -201,6 +201,8 @@ _RUN_TABLES = (
     ("auto_research.graph.runtime", "_STORE_RUNS", "release_run_stores"),
     ("auto_research.graph.runtime", "_CONTRACT_RUNS", "release_run_contract"),
     ("auto_research.agents.report_jobs", "_BOUND_RUNS", "release"),
+    # Not a run's: a provider whose login a test refused (row AUTH); a test that refuses one clears it.
+    ("auto_research.models.logins", "_BLOCKED", "release_login"),
 )
 
 

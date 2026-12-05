@@ -975,7 +975,8 @@ class FakeClaudeCli(Transport):
     test_api = ()
 
     def __init__(self, unit: Any, *, native: Any = None, error_status: int | None = None,
-                 refuse_login: str | None = None) -> None:
+                 refuse_login: str | None = None, refuse_at: int = 1, refuse_status: Any = "api",
+                 refuse_resume: bool = False) -> None:
         self.unit = unit
         self.runtime: Any = None
         self.native = native or (lambda name, args: f"{name}: done")
@@ -983,6 +984,13 @@ class FakeClaudeCli(Transport):
         #: ``rate_limit`` or ``authentication_failed``: every turn of a process started with the login
         #: (``CLAUDE_CODE_OAUTH_TOKEN`` in its env) ends refused, as the CLI ends one (row AUTH).
         self.refuse_login = refuse_login
+        #: The request of a login process that is refused (1: its first; 2: the one after its first
+        #: request's calls ran), and the status its error result carries (``"api"``: the API's, 429 or
+        #: 401; ``None``: none, the refusal named by the assistant message's ``error`` alone).
+        self.refuse_at, self.refuse_status = refuse_at, refuse_status
+        #: A process asked to resume a session fails to start (a session the CLI cannot reopen).
+        self.refuse_resume = refuse_resume
+        self._requests_here = 0  # requests this process made
         self.envs: list[dict] = []  # each process's ``options.env``, in start order
         self.log: list[tuple] = []
         self.conversation: list = []
@@ -1004,7 +1012,13 @@ class FakeClaudeCli(Transport):
     # -- the transport --
 
     async def connect(self) -> None:
+        resume = getattr(self.options, "resume", None)
+        if resume and self.refuse_resume:
+            raise RuntimeError(f"No conversation found with session ID: {resume}")
         self.envs.append(dict(getattr(self.options, "env", None) or {}))
+        self._requests_here = 0
+        if self._task is not None and not resume:
+            self.conversation = []  # a new session: no conversation of the last process's
         if self._task is not None:
             # A later process of the session (a resume, a failover): its own stream, hooks, MCP
             # handshake and cumulative cost, as a new CLI process has; the conversation is the
@@ -1137,7 +1151,8 @@ class FakeClaudeCli(Transport):
         text = "You've hit your session limit" if limited else "Failed to authenticate: OAuth token revoked"
         self._put({"type": "assistant", "error": self.refuse_login, "message": {
             "id": f"msg_{next(self._ids)}", "model": "fake", "content": [{"type": "text", "text": text}]}})
-        await self._end("success", is_error=True, status=429 if limited else 401)
+        status = (429 if limited else 401) if self.refuse_status == "api" else self.refuse_status
+        await self._end("success", is_error=True, status=status)
 
     async def _calls(self, calls: list) -> tuple[list, str | None]:
         """Run one response's calls in order, each between its PreToolUse and PostToolUse hooks, as
@@ -1204,7 +1219,9 @@ class FakeClaudeCli(Transport):
                 return await self._end("error_during_execution", is_error=True)
             if self.error_status is not None:
                 return await self._end("error_during_execution", is_error=True, status=self.error_status)
-            if self.refuse_login and (self.envs[-1] if self.envs else {}).get("CLAUDE_CODE_OAUTH_TOKEN"):
+            self._requests_here += 1
+            if self.refuse_login and self._requests_here >= self.refuse_at \
+                    and (self.envs[-1] if self.envs else {}).get("CLAUDE_CODE_OAUTH_TOKEN"):
                 return await self._refused()
             system = ModelMessage(role="system", content=self.runtime.spec.system)
             response = await self.unit.model.call([system, *self.conversation], tools=definitions,
