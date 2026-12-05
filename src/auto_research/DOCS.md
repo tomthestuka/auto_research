@@ -300,7 +300,7 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `runtime_timeouts() -> RuntimeTimeouts` — the runtime's own waits in seconds, one `orchestration.yaml` key each
   (`_RUNTIME_TIMEOUT_KEYS`), read at each wait; a missing, malformed or non-positive value takes its default (row S).
 - `ModelCallTimeouts(silence_s, attempt_s)` / `model_call_timeouts() -> ModelCallTimeouts` — the
-  streamed model call's two limits (`model_silence_timeout_s` 120, `model_attempt_timeout_s` 900;
+  streamed model call's two limits (`model_silence_timeout_s` 120, `model_attempt_timeout_s` 3600;
   per-field fallback on a missing, malformed or non-positive value), read per call by
   `models.providers._streaming.timeouts`.
 - `preflight.Preflight` — an ordered registry of launch-time checks. `.register(name, fn)`

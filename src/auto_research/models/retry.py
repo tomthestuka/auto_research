@@ -409,7 +409,7 @@ async def call_with_transient_retry(
         except Exception as exc:
             if isinstance(exc, AttemptTimeout):
                 # An attempt past its backstop is retried at most once (user ruling 2026-12-02):
-                # a call that ran 15 minutes once is unlikely to finish the next time, and eight
+                # a call that ran its whole backstop once is unlikely to finish the next time, and eight
                 # retries would hold one call for hours.
                 backstops += 1
                 if backstops > _BACKSTOP_RETRIES:

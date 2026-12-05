@@ -47,7 +47,7 @@ class StreamInterrupted(ConnectionError):
 class AttemptTimeout(TimeoutError):
     """One streamed attempt ran past ``model_attempt_timeout_s``: transient for the retry policy,
     which retries it once, but likely to recur, so a reader names it as its limit ("the call ran
-    past its 15-minute limit") and never as a passing fault (user ruling 2026-12-02)."""
+    past its 60-minute limit") and never as a passing fault (user ruling 2026-12-02)."""
 
 
 def timeouts() -> tuple[float, float]:
