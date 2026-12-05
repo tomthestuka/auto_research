@@ -968,11 +968,16 @@ class FakeClaudeCli(Transport):
     stands_in_for = "claude_agent_sdk._internal.transport.Transport"
     test_api = ()
 
-    def __init__(self, unit: Any, *, native: Any = None, error_status: int | None = None) -> None:
+    def __init__(self, unit: Any, *, native: Any = None, error_status: int | None = None,
+                 refuse_login: str | None = None) -> None:
         self.unit = unit
         self.runtime: Any = None
         self.native = native or (lambda name, args: f"{name}: done")
         self.error_status = error_status
+        #: ``rate_limit`` or ``authentication_failed``: every turn of a process started with the login
+        #: (``CLAUDE_CODE_OAUTH_TOKEN`` in its env) ends refused, as the CLI ends one (row AUTH).
+        self.refuse_login = refuse_login
+        self.envs: list[dict] = []  # each process's ``options.env``, in start order
         self.log: list[tuple] = []
         self.conversation: list = []
         self.tools: list[str] = []
@@ -993,6 +998,7 @@ class FakeClaudeCli(Transport):
     # -- the transport --
 
     async def connect(self) -> None:
+        self.envs.append(dict(getattr(self.options, "env", None) or {}))
         self._ready = True
         self._task = asyncio.ensure_future(self._main())
 
@@ -1104,6 +1110,22 @@ class FakeClaudeCli(Transport):
                    "stop_reason": None, "api_error_status": status,
                    **({"errors": ["the API answered 401"]} if status else {})})
 
+    async def _refused(self) -> None:
+        """The subscription refusing the request, as the CLI reports it: a ``rate_limit_event``
+        ``rejected`` (usage limit), the API error as an assistant message carrying ``error``, then an
+        error result with the API's status."""
+        import time
+
+        limited = self.refuse_login == "rate_limit"
+        self.log.append(("refused", self.refuse_login))
+        if limited:
+            self._put({"type": "rate_limit_event", "rate_limit_info": {
+                "status": "rejected", "resetsAt": int(time.time()) + 3600, "rateLimitType": "five_hour"}})
+        text = "You've hit your session limit" if limited else "Failed to authenticate: OAuth token revoked"
+        self._put({"type": "assistant", "error": self.refuse_login, "message": {
+            "id": f"msg_{next(self._ids)}", "model": "fake", "content": [{"type": "text", "text": text}]}})
+        await self._end("success", is_error=True, status=429 if limited else 401)
+
     async def _calls(self, calls: list) -> tuple[list, str | None]:
         """Run one response's calls in order, each between its PreToolUse and PostToolUse hooks, as
         the CLI does; ``(results, how the turn ends here or None)``. An interrupt that lands while a
@@ -1169,6 +1191,8 @@ class FakeClaudeCli(Transport):
                 return await self._end("error_during_execution", is_error=True)
             if self.error_status is not None:
                 return await self._end("error_during_execution", is_error=True, status=self.error_status)
+            if self.refuse_login and (self.envs[-1] if self.envs else {}).get("CLAUDE_CODE_OAUTH_TOKEN"):
+                return await self._refused()
             system = ModelMessage(role="system", content=self.runtime.spec.system)
             response = await self.unit.model.call([system, *self.conversation], tools=definitions,
                                                   tool_choice="auto")

@@ -502,3 +502,97 @@ def test_each_real_author_cli_still_starts_on_its_pass_list(parent_env, tmp_path
     done = subprocess.run([str(script), "--version"], env=spawn, capture_output=True, text=True, timeout=120)
     assert done.returncode == 0, done.stderr[-800:]
     assert any(ch.isdigit() for ch in done.stdout), done.stdout
+
+
+# ── row AUTH: the author's login (an official harness on its own vendor) ──────────────────────
+
+LOGIN_VAR = "CLAUDE_CODE_OAUTH_TOKEN"
+
+
+def _codex_login(monkeypatch, tmp_path) -> Path:
+    """The user's Codex login under a runtime dir of this test's own (``tests/test_harness_login.py``)."""
+    import json
+
+    from auto_research.env import RUNTIME_DIR_ENV
+    from tests.test_harness_login import codex_auth
+
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    path = tmp_path / "runtime" / "logins" / "openai-codex" / "auth.json"  # logins.codex_login_home()
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(codex_auth()), encoding="utf-8")
+    return path
+
+
+class _LoginClient:
+    """The Codex SDK client's surface ``CodexBackend`` drives at start, recording each login call."""
+
+    def __init__(self) -> None:
+        self.logins: list = []
+
+    def start(self): pass
+
+    def initialize(self): pass
+
+    def account_login_start(self, params):
+        self.logins.append(params)
+
+
+def _codex_start(tmp_path, member) -> tuple[dict, _LoginClient]:
+    from auto_research.sandbox.coder.codex_sdk import CodexBackend
+
+    captured: dict = {}
+    client = _LoginClient()
+
+    def factory(config, _approve):
+        captured.update(env=dict(config.env or {}), overrides=[str(o) for o in (config.config_overrides or ())])
+        return client
+
+    CodexBackend(member=member, worktree=tmp_path, system_prompt="p", codex_bin="/usr/bin/true",
+                 client_factory=factory)._build_client()
+    return captured, client
+
+
+@pytest.mark.xfail(strict=True, reason="row AUTH: the Claude author runs on the login, the key not passed")
+def test_the_claude_author_runs_on_the_login_with_no_key(parent_env, fake_bwrap, tmp_path, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-own")
+    monkeypatch.setenv(LOGIN_VAR, "tok-login")
+    monkeypatch.setenv("CLAUDE_AGENT_SDK_SKIP_VERSION_CHECK", "1")
+    child, pass_env = _claude_child(tmp_path, fake_bwrap, None)
+    _assert_only_the_pass_list(child, pass_env)
+    assert child.get(LOGIN_VAR) == "tok-login" and "ANTHROPIC_API_KEY" not in child
+
+
+def test_a_deepseek_author_on_codex_reads_and_passes_no_login(parent_env, fake_bwrap, tmp_path, monkeypatch):
+    """Guard (user refinement 2026-12-05): a vendor without its own official harness keeps its key;
+    neither the Claude login nor the Codex login file reaches its author."""
+    _codex_login(monkeypatch, tmp_path)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "ds-own")
+    monkeypatch.setenv(LOGIN_VAR, "tok-login")
+    child, pass_env = _codex_child(tmp_path, fake_bwrap, None)
+    _assert_only_the_pass_list(child, pass_env)
+    assert child["DEEPSEEK_API_KEY"] == "ds-own" and LOGIN_VAR not in child
+    assert not (Path(child["CODEX_HOME"]) / "auth.json").exists()
+
+
+@pytest.mark.xfail(strict=True, reason="row AUTH: the Codex author on its own vendor starts on a copy of the login")
+def test_an_openai_author_on_codex_starts_on_a_copy_of_the_login(parent_env, fake_bwrap, tmp_path, monkeypatch):
+    login = _codex_login(monkeypatch, tmp_path)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-oai-own")
+    member = RoleModelConfig(name="o", provider="openai", model="gpt-5.6-terra", harness="openai-codex")
+    captured, client = _codex_start(tmp_path, member)
+    copy = Path(captured["env"]["CODEX_HOME"]) / "auth.json"
+    assert copy.read_bytes() == login.read_bytes() and copy != login
+    assert client.logins == []  # no API-key login on top of it
+    assert "sk-oai-own" not in captured["env"].values()
+    assert any("forced_login_method" in o and "chatgpt" in o for o in captured["overrides"])
+
+
+def test_an_openai_author_without_a_login_logs_in_with_its_key(parent_env, fake_bwrap, tmp_path, monkeypatch):
+    """Guard: no login file, today's API-key login."""
+    from auto_research.env import RUNTIME_DIR_ENV
+
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-oai-own")
+    member = RoleModelConfig(name="o", provider="openai", model="gpt-5.6-terra", harness="openai-codex")
+    captured, client = _codex_start(tmp_path, member)
+    assert len(client.logins) == 1 and not (Path(captured["env"]["CODEX_HOME"]) / "auth.json").exists()

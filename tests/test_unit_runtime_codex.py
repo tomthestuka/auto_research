@@ -1050,3 +1050,80 @@ def test_a_librarian_on_codex_is_sent_no_hosted_web_search(tmp_path):
     turn, requests = asyncio.run(go())
     assert requests, turn.error
     assert not [t for t in requests[0]["tools"] if t["type"] == "web_search"], requests[0]["tools"]
+
+
+# ── row AUTH: a session on the ChatGPT login fails over to the key at the door ──────────────
+
+
+class _LoginGate(FakeResponses):
+    """The provider network as it answers a ChatGPT login at its usage limit: a request bearing the
+    login's access token is refused with HTTP 429 ``usage_limit_reached`` (codex-rs reads it as
+    ``UsageLimitReached``, reported as ``codexErrorInfo: usageLimitExceeded``; to verify against the
+    installed Codex); a request bearing the API key is answered from the script. ``auths`` records
+    which credential each request carried."""
+
+    def __init__(self, script: list[Any], access_token: str) -> None:
+        super().__init__(script)
+        self.access_token = access_token
+        self.auths: list[str] = []
+
+    async def _responses(self, request: Any) -> Any:
+        import time
+
+        from starlette.responses import JSONResponse
+
+        on_login = self.access_token in request.headers.get("authorization", "")
+        self.auths.append("login" if on_login else "key")
+        if on_login:
+            return JSONResponse({"error": {"type": "usage_limit_reached", "message": "You've hit your usage limit.",
+                                           "plan_type": "plus", "resets_at": int(time.time()) + 3600}},
+                                status_code=429)
+        return await super()._responses(request)
+
+
+@pytest.mark.slow
+@pytest.mark.xfail(strict=True, reason="row AUTH: a Codex session on the login fails over to the key at the door")
+def test_a_codex_login_at_its_usage_limit_fails_over_to_the_key_and_the_turn_files(tmp_path, monkeypatch):
+    """Main's rule 9: the live app-server logs in with the key (``account/login/start apiKey``), the
+    turn is told once and goes on, and the ledger names the switch; no token or key reaches it."""
+    from auto_research.env import RUNTIME_DIR_ENV
+    from auto_research.models import keys
+    from tests.test_harness_login import codex_auth
+
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    auth = codex_auth()
+    login = tmp_path / "runtime" / "logins" / "openai-codex" / "auth.json"
+    login.parent.mkdir(parents=True)
+    login.write_text(json.dumps(auth), encoding="utf-8")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-oai-key")
+    keys.reset_pools()
+
+    async def go():
+        fake = _LoginGate(filing(), auth["tokens"]["access_token"])
+        url = await fake.start()
+        try:
+            async with open_run(tmp_path / "run") as run:
+                driver = on_codex(run, url)
+                try:
+                    turn = await run.turn("worker", [])
+                finally:
+                    await driver.close()
+                return turn, fake, run.ledger_events()
+        finally:
+            await fake.aclose()
+
+    try:
+        turn, fake, ledger = asyncio.run(go())
+    finally:
+        keys.reset_pools()
+    assert turn.filed and turn.error is None, turn.error
+    assert fake.auths[0] == "login" and fake.auths[-1] == "key", fake.auths
+    (failover,) = [e["data"] for e in ledger if e["event"].endswith("auth.failover")]
+    assert (failover["from"], failover["to"], failover["reason"]) == ("login", "primary", "usage_limit")
+    assert failover["runtime"] == "openai-codex" and failover["resets_at"]
+    from auto_research.harness.driven import FAILOVER_NOTICE
+    assert any(FAILOVER_NOTICE in json.dumps(body) for body in fake.requests)
+    opened = [e["data"] for e in ledger if e["event"].endswith("session.open")]
+    assert opened[0].get("credential") == "login" and opened[0].get("billed") == "subscription"
+    text = json.dumps(ledger)
+    assert auth["tokens"]["refresh_token"] not in text and "sk-oai-key" not in text
