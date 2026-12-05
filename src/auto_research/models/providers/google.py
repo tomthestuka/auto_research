@@ -24,6 +24,7 @@ from auto_research.models.types import (
     RoleModelConfig,
     ToolCall,
     ToolResultMessage,
+    CUT_OFF_ARGUMENTS,
     stop_from_google,
 )
 from auto_research.schemas import DocumentRef, FigureRef
@@ -471,6 +472,14 @@ class GoogleProvider:
             else:
                 parsed = loads_first_json_object(content)
 
+        stop = stop_from_google(response)
+        if (stop == "truncated" and response_parts
+                and getattr(response_parts[-1], "function_call", None) is not None):
+            # The output limit cut the last part mid-call: it is never run on what arrived
+            # (row CAP; F-1, ledger ar-b6f9d331).
+            tool_calls[-1] = tool_calls[-1].model_copy(
+                update={"arguments_error": CUT_OFF_ARGUMENTS})
+
         usage = getattr(response, "usage_metadata", None)
         return ModelResponse(
             content=content,
@@ -478,7 +487,7 @@ class GoogleProvider:
             tool_calls=tool_calls,
             provider_parts=provider_parts,
             usage=_gemini_usage(usage),
-            stop=stop_from_google(response),
+            stop=stop,
             has_unresolved_server_tool=_has_unresolved_server_tool(response_parts),
             raw=response,
         )

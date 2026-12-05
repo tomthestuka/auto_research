@@ -626,7 +626,10 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   `account_wide`: status 401/403 or every key spent. `HarnessFault(*, agent, action, cause,
   tool="")`, `status_code` always `None` (no provider answered), with `told` (who was told of it before it was raised, set by the host's hook; class default `None`) and `incident` (its cause a `RunIncident`; `account_wide` reads it, so the run stops). `RunIncident` — a fault of our code that hits every agent of the run (a shared service that did not answer once its own retries were spent; row RC0, user ruling 2026-11-23 two failure scopes): the turn it ends is the run's incident, never the unit's. `ReactBudgetExhausted` — a spent cap and grace window.
 - `harness_answer(run) -> ToolOutcome | None` — the harness's own answer to a call it never runs
-  (no such tool, garbled JSON, an undeclared argument, in that order), or `None`; the innermost
+  (no such tool, `arguments_error` set (garbled JSON, or a call the output limit cut, row CAP:
+  "`{name}` was not run: its arguments were incomplete or not valid JSON (`{arguments_error}`).
+  Re-issue the call with complete, valid JSON arguments."), an undeclared argument, in that
+  order), or `None`; the innermost
   layer (`_execute`) and the channel guard (`guard.channel.ChannelGuard`) both use it.
 - `continuation_for(response, terminal) -> str | None`, `last_turn_has_unresolved_server_tool(messages)
   -> bool`, `provider_status(exc) -> int | None`, `safe_repr(value) -> str` / `safe_str(value) ->
@@ -724,3 +727,4 @@ the body (fault routing and the cancel rule, compaction).
   provider's text both sides): a shorter fork answer (taken only when smaller), a halving bound, then `ContextTooLarge`;
   a turn-boundary overflow the opening turn's recorded failure (held by the unit); a shown text's status from the
   delivery's words only; a brief has no status.
+- 2026-12-05 — Row CAP: `harness_answer` answers a call carrying `arguments_error` as incomplete or not valid JSON, so a call the output limit cut (`models.types.CUT_OFF_ARGUMENTS`) is answered as cut off, never run on what arrived (F-1, ledger ar-b6f9d331: a cut `author_chain` reached its tool as `{}`).

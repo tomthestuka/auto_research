@@ -191,6 +191,26 @@ def test_a_responses_call_cut_at_the_output_limit_is_marked_cut_off(monkeypatch,
     assert CUT in (cut.arguments_error or ""), cut
 
 
+@pytest.mark.parametrize("leg", ["last item of a truncated response", "an item marked incomplete"])
+def test_each_responses_cut_signal_marks_the_call_on_its_own(monkeypatch, leg):
+    """Added after the code (row CAP mutation check): the truncated response's last item and an
+    item's own ``incomplete`` status each mark the call, whichever the other says."""
+    if leg == "last item of a truncated response":
+        items = [_function_call("c1", "note", "{}", "completed"),
+                 _function_call("c2", "author_chain", "{}", "completed")]
+        response = responses_response(items, status="incomplete",
+                                      incomplete_details={"reason": "max_output_tokens"})
+        expected = [False, True]
+    else:
+        items = [_function_call("c1", "author_chain", "{}", "incomplete"),
+                 _function_call("c2", "note", "{}", "completed")]
+        response = responses_response(items)
+        expected = [True, False]
+    patch_openai(monkeypatch, response)
+    out = _openai(tools=_TOOLS)
+    assert [CUT in (call.arguments_error or "") for call in out.tool_calls] == expected
+
+
 def _g_part(**fields):
     base = {"text": None, "thought": None, "thought_signature": None, "function_call": None,
             "function_response": None, "executable_code": None, "code_execution_result": None,

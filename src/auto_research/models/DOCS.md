@@ -443,7 +443,12 @@ turns on one distinction:
   arguments_error: str | None = None)` — one provider-native tool/function call extracted from a
   model response. ``id`` is the provider tool-call id, used to correlate a result back to the call
   when replaying a ReAct trajectory. ``arguments_error`` is set when the argument string did not
-  parse (Responses dialect); ``_react`` answers such a call with an error result instead of running it.
+  parse (Responses dialect), or to `CUT_OFF_ARGUMENTS` ("cut off at the output limit before its
+  arguments were complete", row CAP) when the output limit cut the call: a response whose stop class
+  is `truncated` marks its last output block when that block is a tool call (Anthropic, Responses,
+  Google), and Responses also every `function_call` item whose `status` is `incomplete` (overriding
+  a parse error's text); earlier complete calls stay unmarked. `harness_answer` answers such a call
+  with an error result instead of running it.
 - `ModelMessage(role, content, figures=[], documents=[])` — a text message; a user message may carry figures
   (the turn's first-call figures, a boundary transcript's newest sets), which every adapter renders
   after the text (Anthropic content blocks, Responses `input_image` items, Gemini parts) and the
@@ -552,9 +557,18 @@ turns on one distinction:
   `within_attempt(attempt_s, run)` awaits `run()` under the backstop (a `TimeoutError` raised
   inside `run` that is not the backstop's passes as it is). `bill_partial(exc, usage)` puts a failed
   attempt's reported usage on `exc` as `billed_usage` (an existing one is kept).
-- `providers.anthropic.MAX_TOKENS = 21000` — the output cap every Anthropic request carries (the
-  Messages API requires `max_tokens`); read by the adapter, the claude-agent-sdk runtime
-  (`CLAUDE_CODE_MAX_OUTPUT_TOKENS`) and compaction's output reserve. `_stream(messages_api,
+- `providers.anthropic.MAX_TOKENS = 128000` — the output cap every Anthropic request carries (the
+  Messages API requires `max_tokens`), the documented maximum of the configured models ("Max output
+  128K tokens" for Claude Fable 5, Opus 5, Sonnet 5, platform.claude.com/docs/en/about-claude/models/
+  overview); read by the adapter, the claude-agent-sdk runtime (`CLAUDE_CODE_MAX_OUTPUT_TOKENS`; the
+  CLI lowers a value above a model's cap to the cap, code.claude.com/docs/en/env-vars) and
+  compaction's output reserve (the forced line keeps min(128000, 20000) = 20000).
+  `check_anthropic_max_output()` (async, preflight `anthropic_max_output`, right after
+  `member_capabilities`): each distinct model of the configured Anthropic members asked once through
+  the Models API (`client.models.retrieve`, `ModelInfo.max_tokens`, platform.claude.com/docs/en/api/
+  models; `anthropic.AsyncAnthropic` read at call time, `max_retries=0`, closed after); a maximum
+  below `MAX_TOKENS` refuses the launch naming role, member, model and both numbers; an answer
+  without the field is a `PreflightWarning`. `_stream(messages_api,
   request, seen)` sends one request through the SDK's `messages.stream`
   and returns the accumulated message: no `message_stop` → `StreamInterrupted`; an `error` event →
   `StreamErrorEvent` with `_ERROR_STATUS[type]` (the errors page's type → status table);
@@ -760,3 +774,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   output counted so far, a call cancelled from outside books nothing, failed attempts count in `llm_calls`. Main's
   rulings (round 3): a backstop cut named as its limit and counted (never refunded, never a passing fault);
   `retry.retry_after_s` honoured as the cooldown, capped; a hosted tool search's null `call_id` replayed absent.
+- 2026-12-05 — Row CAP (user ruling: the Anthropic cap is the highest the API allows): `anthropic.MAX_TOKENS` 21000 → 128000, the documented maximum; preflight `anthropic_max_output` reads each member's model maximum from the Models API (lower refused, absent warned); a call the output limit cut is marked `arguments_error = CUT_OFF_ARGUMENTS` by every adapter (last block of a `truncated` response; a Responses item `incomplete`), never run on what arrived (F-1, ledger ar-b6f9d331 seq 504/524/530).

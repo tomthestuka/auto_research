@@ -186,6 +186,7 @@ def build_default_preflight(human_handler: Any | None = None) -> Preflight:
     """
     from auto_research.env import check_human_envs, check_required_env
     from auto_research.models.capabilities import check_member_capabilities
+    from auto_research.models.providers.anthropic import check_anthropic_max_output
     from auto_research.models.media_probe import check_member_media
     from auto_research.models.keys import check_api_key_fallbacks
     from auto_research.models.providers._doc_parse import check_document_parser_ready
@@ -237,6 +238,8 @@ def build_default_preflight(human_handler: Any | None = None) -> Preflight:
     preflight.register("required_env", check_required_env)
     preflight.register("api_key_fallbacks", check_api_key_fallbacks)
     preflight.register("member_capabilities", check_member_capabilities)
+    # Every Anthropic member's model allows the adapter's output cap, read from the Models API.
+    preflight.register("anthropic_max_output", check_anthropic_max_output)
     # Every member's prices from the online sources, recorded and bound to the meter before any model call.
     preflight.register("model_prices", check_model_prices)
     preflight.register("document_parser_ready", check_document_parser_ready)
