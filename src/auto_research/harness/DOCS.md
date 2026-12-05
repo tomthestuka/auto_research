@@ -551,6 +551,12 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   keeps the session's home.
   `SessionNotResumable` (RuntimeError) — a recorded session that cannot be reopened (its record gone,
   a refusal); the driver records `session.reseed` and starts one on the ledger's rebuild.
+  `LoginRefused(message, *, provider, reason, status=None, resets_at=None)` (RuntimeError, row AUTH) —
+  the vendor refused the runtime's login (`reason` `unauthorized` | `usage_limit`; `status_code` =
+  `status`, so a refusal no key relieves is today's account-wide `ModelCallFailed`). Optional
+  `fail_over(cause) -> str | None`: the login refused (`models.logins.refuse_login`), the session
+  going on on the next credential (the conversation kept, the SDK turn ended), its label returned;
+  `None` when no key is left.
   `FORK_TIMEOUT_S` (600).
 - Events (frozen): `Usage(usage)` (the latest `Request`'s usage reported after it: Codex's request
   at its call's start), `Request(response)`, `ToolResult(call_id, name, text, is_error=False,
@@ -572,7 +578,12 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   terminal call; `close(reason) -> bool` closes the guard's turn (`False`: accepted or closed
   first). Public: `run() -> LoopResult`, `poke()`, `accepted_now()`, `door_result(call_id, name,
   outcome, receipt=None)` (`receipt` rides the shadow result, as our loop's), `compacting` (a
-  compaction is under way: the door runs nothing), `async result_held()` (returns once the caps check the request's last result made due
+  compaction is under way: the door runs nothing),
+  a `Failed(LoginRefused)` from a runtime with `fail_over` (row AUTH, main's rule 9): a label →
+  the counted batch placed, `FAILOVER_EVENT` (`auth.failover {instance, runtime, provider, from, to,
+  reason, status, resets_at}`, names only, the notice as a user part) recorded, `FAILOVER_NOTICE`
+  ("Your last request failed and was not answered; continue from where you were.") sent and the
+  turn goes on; `None` → today's path, `async result_held()` (returns once the caps check the request's last result made due
   has run, or the turn interrupted the runtime or ended; any other result at once), `async
   native_checked(call_id)` (the same for the runtime's own tool's result, once the turn read its
   `ToolResult`),
@@ -724,3 +735,6 @@ the body (fault routing and the cancel rule, compaction).
   provider's text both sides): a shorter fork answer (taken only when smaller), a halving bound, then `ContextTooLarge`;
   a turn-boundary overflow the opening turn's recorded failure (held by the unit); a shown text's status from the
   delivery's words only; a brief has no status.
+- 2026-12-05 — Row AUTH: `runtime.LoginRefused` and the optional `Runtime.fail_over`; `DrivenTurn`'s
+  `Failed` branch fails a refused login over (`FAILOVER_EVENT` `auth.failover`, `FAILOVER_NOTICE`), the
+  turn going on; no key left is today's account-wide failure.

@@ -1121,7 +1121,7 @@ class ClaudeAgentRuntime:
 
     def _billed(self) -> str:
         """Who pays for this process's requests: the subscription on the login, else the API."""
-        return getattr(self.credential, "billed", None) or "api"
+        return getattr(getattr(self, "credential", None), "billed", None) or "api"
 
     async def _blocks(self, text: str, figures: Sequence[Any], documents: Sequence[Any]) -> list[dict]:
         """A user message with media as the API's content blocks, each medium through the model-input

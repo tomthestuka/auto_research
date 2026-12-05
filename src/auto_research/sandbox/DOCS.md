@@ -1189,7 +1189,7 @@ how they host the rest.
 | wire | `claude_sdk.ClaudeSdkBackend` | `codex_sdk.CodexBackend` |
 |---|---|---|
 | process | the `claude` CLI via `ClaudeSDKClient` | `codex app-server` via `openai_codex.CodexClient` |
-| auth | `ANTHROPIC_API_KEY`, the parent's or the member's live key `_with_live_anthropic_key` stamps (its `key_env` copied in); none set, the stored subscription credential (`jail.coder_policy`) | the vendor key named by the member's `key_env`, **defaulting to the provider's standard variable** when the member names none, in the child's environment |
+| auth | `models.logins.resolve_credential` (row AUTH): an Anthropic member's login `CLAUDE_CODE_OAUTH_TOKEN` first (no key variable then), else `ANTHROPIC_API_KEY`, the parent's or the member's live key `_with_live_anthropic_key` stamps (its `key_env` copied in); none set, the stored subscription credential (`jail.coder_policy`) | an OpenAI member's ChatGPT login first (a 0600 copy of `<runtime_dir>/logins/openai-codex/auth.json` in its `CODEX_HOME`, `cli_auth_credentials_store="file"`, `forced_login_method="chatgpt"`, no API-key login, a refreshed copy written back at `stop`); else the vendor key named by the member's `key_env`, **defaulting to the provider's standard variable** when the member names none, in the child's environment (`forced_login_method=api`); any other vendor keys only |
 | role prompt | `prompts/coder.md` as `system_prompt` (replaces) | the same text as `developerInstructions` (layers over Codex's own tool instructions) |
 | tool surface | an explicit `allowed_tools` list | Codex's fixed built-ins plus `tools.web_search` |
 | reach | the OS jail, through a launcher at `cli_path` | the OS jail, through a launcher at `codex_bin`; Codex's own sandbox stands down (`danger-full-access`, approvals `never`): it is bubblewrap too and cannot nest |
@@ -2270,7 +2270,7 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
     descendants read from `/proc` before and after, a second's grace; any left is named and
     `SIGKILL`ed). Raises `ValueError` listing `coder member '<name>' (<module:class>): <problem>`.
     Registered after `os_jail_harness`.
-- `agent_env.agent_env_names(member, sets=())` → `tuple[str, ...]` (sorted) — the variables an SDK
+- `agent_env.agent_env_names(member, sets=(), *, credential=None)` → `tuple[str, ...]` (sorted) — the variables an SDK
   process acting for `member` (a `RoleModelConfig`) keeps, as `jail.launcher(pass_env=)`: identity,
   locale and proxy (`runner._INI_BASE_VARS`, `HOME` among them), `PATH`, `SHELL`, the CA bundles
   (`SSL_CERT_FILE`, `SSL_CERT_DIR`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS`,
@@ -2280,8 +2280,11 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   `CLAUDE_AGENT_SDK_VERSION`, `CLAUDE_CODE_SDK_READS_SESSION_STATE` (0.2.160+: the CLI's session-state
   frames its query reads, #1190); `openai-codex`: `CODEX_HOME`); and `sets`, the names of the variables
   the caller puts into the child's environment itself (never a copy of the runtime's), a name that
-  is not a plain variable name (an exported shell function) left out. Names only. Callers: both
-  author launchers; the SDK unit runtimes (rows AC, AO) next.
+  is not a plain variable name (an exported shell function) left out. Names only. Under a login
+  `credential` (`models.logins.Credential`, row AUTH) on the member's own vendor's harness the key
+  variable is left out and the login variable (`CLAUDE_CODE_OAUTH_TOKEN`) named: Claude Code ranks
+  the key above the token. Callers: both author launchers and the SDK unit runtimes
+  (`units.runtimes.agent_launcher(credential=)`).
 - `coder.codex_bin.resolve_codex_bin()` → `str` — the Codex CLI a run would launch: `$CODEX_BIN`,
   else the SDK's own resolver (the version-matched binary it ships), else `PATH`.
   `configured_codex_bin()` returns only the explicit override, so the backend can pass `None` and
@@ -2297,9 +2300,12 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   `_record_coder_cost`, `_with_live_anthropic_key`) live here; `merge_flow` re-exports only
   `_default_sdk_client_factory` (its sessions' default client seam), `_drive_author` and
   `_with_live_anthropic_key`. `_build_options(*, worktree, member, system_prompt, escalation_server,
-  max_turns, worktree_base, env=None, jail_readonly=())` (the model is `member.model`) always sets
-  `cli_path` to the jail launcher `_jail_launcher(worktree_base, worktree, readonly, *, pass_env)`
-  writes (raises when the SDK's CLI cannot be found), `pass_env` = `agent_env_names(member, env)`;
+  max_turns, worktree_base, env=None, jail_readonly=(), credential=None)` (the model is `member.model`;
+  `credential` defaults to `models.logins.resolve_credential(member)`: on the login the token and no
+  key) always sets `cli_path` to the jail launcher `_jail_launcher(worktree_base, worktree, readonly,
+  *, pass_env)` writes (raises when the SDK's CLI cannot be found), `pass_env` =
+  `agent_env_names(member, env, credential=credential)`; the backend holds `credential` (named on
+  `coder.session_start`) and books each turn's cost `billed` by it;
   `jail_label(worktree_base)` → the author's settings-home label.
 - `coder.codex_sdk.CodexBackend(*, member, worktree, system_prompt, escalation=None, …)` —
   the Codex app-server instance of `CodingPipeline` (`services` all four). `build(launch, services)`
@@ -2310,7 +2316,9 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   endpoint, keeping the endpoint object so `reopen`'s `start` serves it again; `probe` runs the
   jailed binary's `--version`. Always launched through `_jail_launcher(codex_bin, *, pass_env)`
   (raises when the binary cannot be resolved); `_build_client` builds the child's `env` from the
-  backend's own (`start` adds the escalation token) and passes `agent_env_names(member, env)`. `approve(method, params)` is its in-process approval handler (escalation
+  backend's own (`start` adds the escalation token) and passes `agent_env_names(member, env, credential=)`;
+  `credential` (`models.logins.resolve_credential`, row AUTH) is resolved at construction (named on
+  `coder.session_start`) and again at each start; usage is booked `billed` by it. `approve(method, params)` is its in-process approval handler (escalation
   elicitations accepted, other servers' declined, any other request accepted: approvals are
   `never`); `_config_payload()` builds the thread config (web search, the vendor provider block,
   the escalation MCP entry); `jail_label(worktree)` → the author's settings-home label; usage from each `thread/tokenUsage/updated` is booked through
@@ -2565,3 +2573,8 @@ says otherwise.
   without `index` (S, main's ruling); docs name the one analyst, the holder and a unit's parent (the coder's
   `to="lead"` kept as its literal address; D); the CI pipeline's nested pytest runs set
   `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`, only the plugins the gate names loading (T2).
+- 2026-12-05 — Row AUTH: `agent_env_names(credential=)` (a login leaves the key variable out and names
+  `CLAUDE_CODE_OAUTH_TOKEN`); both coder backends start from `models.logins.resolve_credential` (Claude:
+  the token, no key; Codex: an `auth.json` copy, forced ChatGPT login, no API-key login, written back at
+  `stop`; `preferred_auth_method`, ignored by Codex 0.171, removed); `coder.session_start` names
+  `credential` and `billed`.
