@@ -263,7 +263,20 @@ class _ArxivServer:
         answer = self.answers.pop(0)
         if isinstance(answer, int):
             raise HTTPError(request.full_url, answer, "refused", {}, None)
+        if isinstance(answer, Exception):
+            return _CutResponse(answer)
         return _FakeResponse(answer)
+
+
+class _CutResponse(_FakeResponse):
+    """A response whose body read fails, e.g. a connection cut mid-body (``http.client.IncompleteRead``)."""
+
+    def __init__(self, error: Exception) -> None:
+        super().__init__(b"")
+        self._error = error
+
+    def read(self) -> bytes:
+        raise self._error
 
 
 @pytest.fixture
@@ -323,3 +336,26 @@ def test_non_arxiv_urls_are_left_alone():
 
     assert arxiv_download_url("https://iopscience.iop.org/x.pdf") is None
     assert arxiv_download_url("https://arxiv.org/abs/2206.09972") is None
+
+
+def test_a_download_cut_mid_body_is_retried_on_either_path(tmp_path, arxiv, monkeypatch):
+    """A body cut off mid-read (``http.client.IncompleteRead``, an ``HTTPException`` that is neither an
+    ``HTTPError`` nor a ``URLError``) is a transient fault: retried, then "no PDF", never raised into the
+    reading tool (experiment trial R-1, 2026-12-04: it ended a librarian's turn as a harness fault)."""
+    from http.client import IncompleteRead, RemoteDisconnected
+
+    downloads, _ = arxiv
+    cut = IncompleteRead(b"%PDF-1.5 part", 100)
+    server = _ArxivServer([cut, b"%PDF-1.5 whole"])
+    monkeypatch.setattr(downloads, "urlopen", server)
+    assert downloads.download_pdf("https://example.org/a.pdf", tmp_path / "a.pdf") == tmp_path / "a.pdf"
+    assert len(server.requests) == 2
+    server = _ArxivServer([cut, RemoteDisconnected("closed"), cut])
+    monkeypatch.setattr(downloads, "urlopen", server)
+    assert downloads.download_pdf("https://example.org/b.pdf", tmp_path / "b.pdf") is None
+    assert len(server.requests) == downloads._DOWNLOAD_ATTEMPTS
+    server = _ArxivServer([cut, b"%PDF-1.5 whole"])
+    monkeypatch.setattr(downloads, "urlopen", server)
+    assert downloads.download_pdf("https://arxiv.org/pdf/3", tmp_path / "c.pdf") == tmp_path / "c.pdf"
+    assert len(server.requests) == 2
+
