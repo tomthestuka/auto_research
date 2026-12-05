@@ -98,14 +98,6 @@ def build_parser() -> argparse.ArgumentParser:
             "pinned --run-id."
         ),
     )
-    parser.add_argument(
-        "--overseer",
-        action="store_true",
-        help=(
-            "Launch the run with the overseer: a unit that reviews how each spawn cuts the work "
-            "before it goes. Off by default; a --resume runs as its launch recorded."
-        ),
-    )
     return parser
 
 
@@ -173,7 +165,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 topology=args.topology,
                 run_id=args.run_id,
                 resume=args.resume,
-                overseer=args.overseer,
                 # The CLI and the detached backend own their process, so Ctrl-C / SIGTERM route
                 # to the same interrupt `/stop` uses. A library caller never gets this.
                 install_signal_handlers=True,

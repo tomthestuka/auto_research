@@ -372,23 +372,27 @@ def test_a_run_that_spawns_asks_and_cites_is_counted_exactly(tmp_path, monkeypat
                                "open": 0, "not_sent": 1}
     # Both waits parked until the child's report and its answer came: time passed in each.
     assert metrics["waits"]["calls"] == 2 and metrics["waits"]["idle_s"] > 0
-    # Each class as the door recorded it on the accepted turn, none read from a template.
-    assert metrics["reports"] == {"answer": 1, "reviewer_report": 1, "analyst_report": 1}
+    # Each class as the door recorded it on the accepted turn, none read from a template; the overseer's
+    # verdict on the one spawn it reviewed among them (every run holds the overseer, row ON).
+    assert metrics["reports"] == {"answer": 1, "reviewer_report": 1, "analyst_report": 1, "overseer_verdict": 1}
     assert metrics["report_status"] == {"answer": {"succeeded": 1}, "reviewer_report": {"?": 1},
-                                        "analyst_report": {"succeeded": 1}}
+                                        "analyst_report": {"succeeded": 1}, "overseer_verdict": {"?": 1}}
     assert metrics["classes_from_template"] == 0 and metrics["reports_unread"] == 0
     # The reviewer's claim stands in its rationale, abstract, section and key finding: one value and one
     # whole cite each; the answer's one value, the same one: five occurrences of one distinct value.
     assert {k: v for k, v in metrics["citations"].items() if v} == {"evidence": 5, "whole": 4}
     assert {k: v for k, v in metrics["distinct_citations"].items() if v} == {"evidence": 1, "whole": 1}
     assert metrics["citation_errors"] == []
-    # Every call is its instance's: the reviewer's ten, the child's five (brief turn two, job turn three).
-    assert metrics["unattributed"] == {} and metrics["llm_calls"] == 15
+    # Every call is its instance's: the reviewer's ten, the child's five (brief turn two, job turn three),
+    # the overseer's two (its review of the one spawn, row ON).
+    assert metrics["unattributed"] == {} and metrics["llm_calls"] == 17
     assert metrics["instances"]["reviewer"]["calls"] == 10 and metrics["instances"][child]["calls"] == 5
+    assert metrics["instances"]["overseer"]["calls"] == 2
     assert metrics["instances"][child]["parent"] == "reviewer"
     assert metrics["cost_usd"] == 2 and metrics["instances"][child]["cost_usd"] == 2
     assert metrics["instances"]["reviewer"]["subtree_cost_usd"] == 2
-    assert metrics["cost_per_evidence_citation"] == 2 / 1 and metrics["cost_per_result_report"] == 2 / 3
+    # Every filed report counts, the overseer's verdict among them (row ON): four.
+    assert metrics["cost_per_evidence_citation"] == 2 / 1 and metrics["cost_per_result_report"] == 2 / 4
     # The line is what any later reader computes from the ledger and the receipt store.
     store = ReceiptStore.for_run(run_dir(run_id))
     assert ledger_metrics(tmp_path / "monitor.jsonl", store=store) == metrics

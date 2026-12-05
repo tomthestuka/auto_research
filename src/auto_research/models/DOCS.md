@@ -48,8 +48,8 @@ providers by editing YAML alone
 ## Interfaces / Contracts
 - `config/models.yaml` must define the required roles (`REQUIRED_ROLES`): `reviewer`,
   `analyst`, `librarian_io`, the authoring roles `coder` and
-  `analyst_colead`, `status_monitor`, and `overseer` (opt-in per run; its template loads with every
-  definition, so its role resolves in every configuration). Each role maps to `members`, a non-empty list of model
+  `analyst_colead`, `status_monitor`, and `overseer` (every run's seat since row ON, called at the
+  first spawn; its role resolves in every configuration). Each role maps to `members`, a non-empty list of model
   configs. Compaction has no role: it is a fork on each seat's own model
   (`prompts/session_compactor.md` is the fork's instruction).
 - Model identifiers and per-role parameters live in YAML, not Python source.
@@ -785,3 +785,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   cache writes out of fresh input (a subset of `input_tokens`) and is the one Responses mapping, shared with Codex
   through `codex_response_usage` and `codex_breakdown_usage`; `RoleModelConfig.priceMTk` deleted.
 - 2026-12-02 — Row DS (user: "use DeepSeek V4.1-Flash for all"): `deepseek-v4-pro` no longer a configured model; the DeepSeek adapter's comments state that a document reaches Flash only as a Files API `file_id` (parsed server side), so the local parse stays; live probe `tests/test_live_deepseek_media.py` (image and parsed PDF answered; an inline `input_file` refused 400).
+- 2026-12-05 — Row ON: `overseer` described as every run's seat (no switch), called at the first spawn.

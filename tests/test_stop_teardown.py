@@ -641,7 +641,7 @@ def test_an_outer_cancel_mid_turn_runs_the_whole_teardown_then_ends_cancelled(tm
     from tests.test_setup_teardown import _assert_each_unit_ends_last
 
     events = [json.loads(line) for line in (tmp_path / "monitor.jsonl").read_text().splitlines()]
-    _assert_each_unit_ends_last(events, {"reviewer", "analyst_lead"})
+    _assert_each_unit_ends_last(events, {"reviewer", "analyst_lead", "overseer"})
 
 
 def test_a_callers_timeout_around_the_run_still_raises_timeout_error(tmp_path, monkeypatch):

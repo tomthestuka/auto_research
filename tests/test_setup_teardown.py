@@ -141,7 +141,7 @@ def test_a_failed_graph_build_closes_every_resource_leaf_to_root(tmp_path, monke
     assert "run.start" in names and names[-3:] == ["run.error", "run.summary", "run.metrics"]
     (error,) = [e for e in _ledger(tmp_path) if e["event"] == "run.error"]
     assert "the graph did not build" in error["data"]["error"]
-    _assert_each_unit_ends_last(_ledger(tmp_path), {"analyst_worker_0", "analyst_lead"})
+    _assert_each_unit_ends_last(_ledger(tmp_path), {"analyst_worker_0", "analyst_lead", "overseer"})
     assert names.index("unit.end") < names.index("run.error")
 
 
@@ -202,7 +202,7 @@ def test_a_finished_setup_hands_its_resources_to_the_runs_own_teardown(tmp_path,
     assert order == ["mcp", "signals", "sandbox", "sandbox", "connector"]  # the coordinator's REPL and the worker's
     # The run's error path: the unit ends once, before the run's closing record.
     events = _ledger(tmp_path)
-    _assert_each_unit_ends_last(events, {"analyst_worker_0", "analyst_lead"})
+    _assert_each_unit_ends_last(events, {"analyst_worker_0", "analyst_lead", "overseer"})
     names = [e["event"] for e in events]
     assert names.index("unit.end") < names.index("run.error") and names[-2:] == ["run.summary", "run.metrics"]
 
@@ -276,7 +276,8 @@ def test_a_stop_mid_setup_takes_a_stops_path(tmp_path, monkeypatch):
     assert order == ["mcp", "sandbox.kill", "sandbox.kill", "checklist", "connector", "signals"]  # two REPLs
     names = [e["event"] for e in _ledger(tmp_path)]
     assert "run.interrupted" in names and "run.summary" in names and "run.error" not in names
-    # The stop's cleanup ends the unit after its seats are interrupted, before the run's record.
+    # The stop's cleanup ends the unit after its seats are interrupted, before the run's record; the stop
+    # lands as the starting seats open, before the overseer's seat is opened (row ON), so it never opens.
     _assert_each_unit_ends_last(_ledger(tmp_path), {"analyst_worker_0", "analyst_lead"})
     assert max(i for i, n in enumerate(names) if n == "unit.end") < names.index("run.interrupted")
     ends = [e for e in _ledger(tmp_path) if e["event"] == "unit.end"]

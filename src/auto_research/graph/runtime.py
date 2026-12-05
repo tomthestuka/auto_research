@@ -458,7 +458,7 @@ def check_topology_file() -> None:
     if not path.is_file():
         return
     try:
-        _seat_definitions(launch_topology(path), None)
+        _seat_definitions(launch_topology(path), overseer=False)  # the file's seats; the overseer is no seat of it
     except Exception as exc:
         raise RuntimeError(f"{path}: {exc}") from exc
 
@@ -482,15 +482,11 @@ def launch_topology(topology: Any = None) -> Topology:
     return topology.model_copy(update={"seats": seats})
 
 
-def _seat_classes(topology: Topology, *, overseer: bool = False) -> dict[str, type]:
+def _seat_classes(topology: Topology) -> dict[str, type]:
     """Each seat of ``topology`` as the unit class its definition runs (``agents.roles.UNIT_CLASSES``; a
-    definition no class runs is left to the topology check), and the overseer's seat when the run is
-    launched with it."""
-    from auto_research.units.overseer import OVERSEER, OverseerAgent
-
-    classes = {seat.name: UNIT_CLASSES[seat.definition] for seat in topology.seats
-               if seat.definition in UNIT_CLASSES}
-    return {**classes, OVERSEER: OverseerAgent} if overseer else classes
+    definition no class runs is left to the topology check)."""
+    return {seat.name: UNIT_CLASSES[seat.definition] for seat in topology.seats
+            if seat.definition in UNIT_CLASSES}
 
 
 def _seat_members(topology: Topology) -> dict[str, Any]:
@@ -510,29 +506,17 @@ def _seat_members(topology: Topology) -> dict[str, Any]:
     return members
 
 
-def _refuse_overseer_edits(edits: Mapping[str, Any] | None) -> None:
-    """The overseer's seat takes edits to its model and caps only (main's ruling C4; ``units.overseer``):
-    ``units.seats.SeatError`` naming the fields otherwise."""
-    from auto_research.units.overseer import OVERSEER, seat_edit_problem
-    from auto_research.units.seats import SeatError
-
-    problem = seat_edit_problem({OVERSEER: dict(edits)} if edits else None)
-    if problem is not None:
-        raise SeatError(problem)
-
-
-def _seat_definitions(topology: Topology, overseer: Mapping[str, Any] | None) -> dict[str, Any]:
+def _seat_definitions(topology: Topology, overseer: bool = True) -> dict[str, Any]:
     """Each seat's definition as the launch checks it (``units.seats.topology_definitions``), and the
-    overseer's (its template with ``overseer``, its edits) when the run is launched with it."""
+    overseer's, its template unedited (row ON: in every run; ``overseer=False`` only for a resumed run
+    launched without it)."""
     from auto_research.units.definitions import definition_of
     from auto_research.units.overseer import OVERSEER, OverseerAgent
     from auto_research.units.seats import seat_definitions, topology_definitions
 
     definitions = topology_definitions(topology, classes=_seat_classes(topology), members=_seat_members(topology))
-    if overseer is not None:
-        _refuse_overseer_edits(overseer)
-        definitions.update(seat_definitions({OVERSEER: definition_of(OverseerAgent.definition_name)},
-                                            {OVERSEER: dict(overseer)} if overseer else None,
+    if overseer:
+        definitions.update(seat_definitions({OVERSEER: definition_of(OverseerAgent.definition_name)}, None,
                                             classes={OVERSEER: OverseerAgent}))
     return definitions
 
@@ -543,14 +527,14 @@ async def check_seat_topology(
     *,
     resume: bool,
     monitor: Any,
-    overseer: Mapping[str, Any] | None = None,
+    overseer: bool = True,
     human_attended: bool = False,
 ) -> dict[str, Any]:
     """The launch's topology checked before the preflight's paid checks (``run_research``): a resume
     whose seat files exist reads them against the run's seat record; else every seat as the launch
     checks it (``units.seats.topology_definitions``: definitions, edits, caps, sources, reach, grants)
-    and the overseer's seat (``overseer``: its edits, when the run is launched with it). Nothing is
-    written. A human channel given to a run whose root holds no human edge is refused
+    and the overseer's seat (every run's, row ON; ``overseer=False`` only for a resumed run launched
+    without it). Nothing is written. A human channel given to a run whose root holds no human edge is refused
     (``human_attended``; main's ruling: nothing would ever reach that human). Returns each seat's definition (instance -> ``UnitDefinition``, its edits applied), which
     the preflight's checks read beside the templates (``units.definitions.launch_seats``). A refusal is
     recorded on the ledger (``unit.seat.refused``) and raised as ``units.seats.SeatError``."""
@@ -567,7 +551,7 @@ async def check_seat_topology(
                             "launch with no human channel (--human none)")
         if resume and seats_dir(run_id).is_dir():
             read = read_seats(run_id, [*(seat.name for seat in topology.seats),
-                                       *([OVERSEER] if overseer is not None else [])])
+                                       *([OVERSEER] if overseer else [])])
             definitions = {name: seat.definition for name, seat in read.items()}
         else:
             definitions = _seat_definitions(topology, overseer)
@@ -594,12 +578,11 @@ async def wire_seat_files(
     topology: Topology,
     units: Mapping[str, Any],
     *,
-    overseer: Mapping[str, Any] | None = None,
     resume: bool = False,
     monitor: Any = None,
 ) -> dict[str, Any]:
-    """Each seat of ``units`` (instance -> unit: the topology's seats, and the overseer's when
-    ``overseer`` holds its edits) runs from its own file (CLAUDE.md §9.4, ``units.seats``): seeded from its
+    """Each seat of ``units`` (instance -> unit: the topology's seats, and the overseer's when ``units``
+    holds it: every run's, row ON) runs from its own file (CLAUDE.md §9.4, ``units.seats``): seeded from its
     definition with its topology edits, checked as the launch checks them (:func:`_seat_definitions`), or,
     on a ``resume`` whose seat files exist, read back against the run's seat record. Each file's hash is
     mirrored on the ledger (``unit.seat``); each seat then runs from its file
@@ -610,7 +593,9 @@ async def wire_seat_files(
     if resume and seats_dir(run_id).is_dir():
         seats, how = read_seats(run_id, units), "read"
     else:
-        seats, how = seed(run_id, _seat_definitions(topology, overseer)), "seeded"
+        from auto_research.units.overseer import OVERSEER
+
+        seats, how = seed(run_id, _seat_definitions(topology, overseer=OVERSEER in units)), "seeded"
     for name, seat in seats.items():
         if isinstance(units.get(name), Unit):  # a duck-typed fake standing in a seat runs no file
             run_on_seat(units[name], seat)
@@ -861,8 +846,8 @@ class RunSeats:
     #: The run's spawn registry (``units.spawn.Spawner``, step 5): every starting seat started in it (the
     #: root as a starting unit, every other seat as its parent's child), a granted one holding its spawn right.
     spawner: Any = None
-    #: The run's overseer seat (``units.overseer.OverseerAgent``) when the run is launched with it, else
-    #: None: off the channel; the spawn registry's gate holds it.
+    #: The run's overseer seat (``units.overseer.OverseerAgent``; every run's, row ON), else None (a resumed
+    #: run launched without it): off the channel; the spawn registry's gate holds it.
     overseer: Any = None
 
     @property
@@ -885,7 +870,7 @@ async def wire_seats(
     human_handler: HumanHandler | None = None,
     retrieval: RetrievalBackend | None = None,
     resume: bool = False,
-    overseer: Mapping[str, Any] | None = None,
+    overseer: bool = True,
     stopped: Collection[str] = frozenset(),
 ) -> RunSeats:
     """Wire the run's starting seats (``topology``) as ``run_research`` runs them, into ``seats``: one
@@ -894,7 +879,8 @@ async def wire_seats(
 
     In order: each seat's unit, its class by its definition (``agents.roles.UNIT_CLASSES``); each seat's
     own file, seeded from its definition and its topology edits (on a ``resume``, read back), with the
-    overseer's (``overseer``: its edits, when the run is launched with it) (:func:`wire_seat_files`); the
+    overseer's (every run's, row ON; ``overseer=False`` only for a resumed run launched without it)
+    (:func:`wire_seat_files`); the
     run's workspace folders; the run's context for its units (``units.wiring.RunContext``: its
     processes, store keys and bound stores, configuration, prepared environment settings, knowledge base,
     web source, quick channel, and the run's table under the topology's caps); each seat wired by
@@ -930,11 +916,11 @@ async def wire_seats(
         seats.units[spec.name] = unit
     root = next(spec for spec in topology.seats if spec.parent is None)
     seats.root = seats.units[root.name]
-    seats.overseer = OverseerAgent(monitor=monitor) if overseer is not None else None
+    seats.overseer = OverseerAgent(monitor=monitor) if overseer else None
     every = {**seats.units, **({OVERSEER: seats.overseer} if seats.overseer is not None else {})}
 
     # Every seat runs from its own file (§9.4), before anything reads its definition below.
-    await wire_seat_files(run_id, topology, every, overseer=overseer, resume=resume, monitor=monitor)
+    await wire_seat_files(run_id, topology, every, resume=resume, monitor=monitor)
 
     # Per-agent workspace folders.
     create_run_workspace(run_id, list(every))
@@ -1255,7 +1241,6 @@ async def run_research(
     run_id: str | None = None,
     resume: bool = False,
     install_signal_handlers: bool = False,
-    overseer: bool | Mapping[str, Any] = False,
 ) -> ResearchRun:
     """Run ``request`` on ``topology`` and return the root's last report, the final state and the monitor.
 
@@ -1288,10 +1273,10 @@ async def run_research(
     is refused, naming it; a topology is compared by canonical hash as the launch reads it). A stable
     ``run_id`` is required for resume to find its ledger.
 
-    ``overseer`` launches the run with the overseer (``units.overseer``; off by default): a seat of its
-    own that reviews every ``spawn`` before it goes; a mapping launches it with those edits to its seat
-    (its ``model`` and ``caps`` only). A resume runs as its launch recorded (``run.start`` ``overseer``);
-    asking for it on a run launched without it is refused.
+    Every run holds the overseer (``units.overseer``; row ON, user ruling 2026-12-05): a seat of its own,
+    on its ``models.yaml`` role ``overseer``, that reviews every ``spawn`` the run's rules let go before it
+    goes; a run in which nothing spawns never calls it. ``run.start`` records ``overseer: true``; a resume
+    runs as its launch recorded, so a run launched before the overseer was always on resumes without it.
 
     Local retrieval uses ``SqliteRetrievalBackend`` by default (no LLM call). ``chatter`` follows the
     monitor's 1-10 verbosity scale. A per-run workspace is created under ``<runtime_dir>/runs/{run_id}/``
@@ -1322,6 +1307,7 @@ async def run_research(
     refusal = None
     launched: dict[str, Any] | None = None
     rows: list[dict[str, Any]] = []
+    overseer = True  # every launch holds the overseer (row ON); a resume reads its launch's record below
     if resume:
         ledger = monitor.jsonl_path if monitor is not None else monitor_jsonl
         rows = list(read_rows(ledger)) if ledger is not None else []
@@ -1366,11 +1352,9 @@ async def run_research(
                 # Its seat files read, and the checkouts its seats author into hold no uncommitted edit
                 # (row K8): refused before anything is written.
                 refusal = _pipeline_refusal(run_id, _recorded_topology(launched))
-            if launched is not None and refusal is None and overseer and not launched.get("overseer"):
-                refusal = ("the run was launched without the overseer, and a resume runs on what its launch "
-                           "recorded; start a new run to launch with it")
             if launched is not None and refusal is None:
-                overseer = bool(launched.get("overseer"))  # a resume runs as its launch recorded
+                # A resume runs as its launch recorded: a run launched before row ON holds no key.
+                overseer = bool(launched.get("overseer"))
                 request = ResearchRequest.model_validate(launched["request"])
                 topology = _recorded_topology(launched)
                 report_formats = launched.get("report_formats", report_formats)
@@ -1448,9 +1432,8 @@ async def run_research(
             await run_monitor.record("run", "unit.seat.refused", level=1, summary=f"Topology refused: {exc}",
                                      data={"error": str(exc)})
             raise
-        overseer_edits = (None if not overseer else dict(overseer) if isinstance(overseer, Mapping) else {})
         seat_definitions = await check_seat_topology(run_id, topology, resume=resume, monitor=run_monitor,
-                                                     overseer=overseer_edits,
+                                                     overseer=overseer,
                                                      human_attended=human_handler is not None)
         # The checks reading grants, toolkits and stores read each seat beside the templates (main's ruling).
         from auto_research.units.definitions import launch_seats
@@ -1497,7 +1480,7 @@ async def run_research(
             wired, topology=topology, run_id=run_id, orch=orch, keys=store_keys, monitor=run_monitor,
             run_control=run_control, sandbox_settings=sandbox_settings,
             closing=setup, human_handler=human_handler, retrieval=retrieval, resume=resume,
-            overseer=overseer_edits, stopped=frozenset(stopped_set(rows)) if resume else frozenset(),
+            overseer=overseer, stopped=frozenset(stopped_set(rows)) if resume else frozenset(),
         )
 
         await run_monitor.record(
@@ -1528,8 +1511,8 @@ async def run_research(
                 # attended otherwise is refused.
                 "human_attended": human_handler is not None,
                 "human_channel": _channel_name(human_handler),
-                # The run was launched with the overseer (recorded only then); a resume runs as recorded.
-                **({"overseer": True} if overseer else {}),
+                # Whether the run holds the overseer (row ON: every launch does); a resume runs as recorded.
+                "overseer": overseer,
                 # The litellm price map the run is priced at (preflight `model_prices`); a resume
                 # re-registers its entries (user ruling 2026-12-02).
                 **_recorded_prices(),

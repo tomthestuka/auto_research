@@ -36,7 +36,7 @@ version), and the child's life task runs it as the keyed turn ``brief/<n>`` (``U
 opens with the child's history seed (its earlier turns from the ledger). A ``rebrief`` by the parent
 (:meth:`Spawner.rebrief`) is refused while the child's current brief has no report yet (user ruling 10:
 briefs and reports pair), past ``max_briefs`` (``Run.max_briefs``, the spawn's brief counted), and for a
-child that is not the caller's or has stopped; an overseen run's overseer is told of it, never asked.
+child that is not the caller's or has stopped; the run's overseer is told of it, never asked.
 
 **Restart intensity** (row 6a A, user ruling 4, 2026-11-30): when at least ``Run.restart_failures`` of a
 parent's last ``Run.restart_window`` child turns (its children's brief turns, in ledger order) ended
@@ -74,8 +74,8 @@ receipt and version, ``answers``) and wake it; shown the answer, the asker may c
 (user ruling Q1, 2026-11-24: :data:`OUT_OF_TURNS`), the run goes on; an account-wide failure is the
 run's incident. A resumed run re-issues every open job by its key (:meth:`resume_children`).
 
-**The overseer** (opt-in per run, user rulings 2026-11-30; ``units.overseer``): with
-:attr:`Spawner.overseer` set, a spawn the rules above let go (its caps checked first, ``Run.check_spawn``)
+**The overseer** (every run's, user rulings 2026-11-30, 2026-12-05; ``units.overseer``): with
+:attr:`Spawner.overseer` set (unset only in a resumed run launched without it), a spawn the rules above let go (its caps checked first, ``Run.check_spawn``)
 waits for its verdict; a rejection, or a review without a verdict, is the call's answer, and nothing is
 recorded as started. An ``ask`` and a ``regrant`` are never reviewed (user ruling 2026-11-30).
 
@@ -669,8 +669,8 @@ class Spawner:
         #: run's jobs by id (row RC2).
         self.units: dict[str, Any] = {}
         self.jobs: dict[str, Job] = {}
-        #: The run's overseer (``units.overseer.Overseer``) when the run was launched with it: every
-        #: spawn the rules let go waits for its verdict. ``None``: no gate.
+        #: The run's overseer (``units.overseer.Overseer``; every run's, row ON): every spawn the rules
+        #: let go waits for its verdict. ``None``: no gate (a resumed run launched without it).
         self.overseer: Any = None
         self._model_choices: tuple[ModelChoice, ...] | None = None
         self._defaults: dict[str, str] = {}
@@ -899,7 +899,7 @@ class Spawner:
                 return await self._refuse_brief("spawn", parent, name, segment, problems,
                                                 data={"definition": definition_name})
             if self.overseer is not None:
-                # An overseen run (units.overseer): a hand-out the run's rules let go waits for the
+                # The run's overseer (units.overseer): a hand-out the run's rules let go waits for the
                 # overseer's verdict; a rejection, or a review without one, is the call's answer.
                 self.run.check_spawn(parent, definition, call=segment, name=name)
                 self._reviewing[parent] = name  # open work a stop of the parent's subtree names (row S1)
@@ -2473,7 +2473,7 @@ class Spawner:
         not reported re-issues its turn under that brief's key (its own record answers a turn that
         ended, or its turn goes on in its own id, R2d), and its report reaches its parent once (its
         delivery's id, R2c); a child opened but never briefed is told to its parent as failed. An
-        overseen run's reviews the run stopped in are re-issued first (``units.overseer``)."""
+        the overseer's reviews the run stopped in are re-issued first (``units.overseer``)."""
         if self.overseer is not None:
             self.overseer.resume()
         for child in list(self.children.values()):

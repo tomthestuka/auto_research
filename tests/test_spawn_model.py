@@ -266,8 +266,8 @@ def _run_with_two_worker_members(tmp_path, monkeypatch):
         {"name": "terra", "provider": "openai", "model": "gpt-5.6-terra"})
     models_yaml.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
     seen = _record_models(child_net)
-    monkeypatch.setattr(registry, "provider_for",
-                        lambda vendor: {"openai": child_net}.get(vendor) or drivers._Unscripted(vendor))
+    vendors = {"openai": child_net, "google": drivers.approving_overseer()}  # the run's overseer (row ON)
+    monkeypatch.setattr(registry, "provider_for", lambda vendor: vendors.get(vendor) or drivers._Unscripted(vendor))
     return reviewer_net, child_net, product, run_id, seen
 
 

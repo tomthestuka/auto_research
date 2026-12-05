@@ -14,7 +14,8 @@ user rulings 2026-11-30):
   holding its template grant plus ``author_tools: [research_toolkit]`` as a seat edit, so it may hand the
   coding pipeline to a child it spawns (a child's grant lies within its parent's); everything else it
   decides; no seat brief beyond what every arm's launch gives;
-- ``RC`` R plus ``run_research(overseer=True)`` (row E3).
+- ``RC`` R plus the overseer (row E3). Since row ON (user ruling 2026-12-05) every run holds the overseer,
+  so every arm runs with it, and R and RC coincide: RC stays a name for R, kept so earlier records read.
 
 ``ask`` and ``message`` are offered in every arm (user ruling 2026-11-30: anywhere to anywhere).
 
@@ -99,12 +100,12 @@ BRIEF = (
 CONTEXT = ("Storage on this machine is limited: keep everything this run stores under about 40 GB, "
            "downloading only the files an analysis uses.")
 #: Each arm's launch (:func:`arm_topology`): ``topology`` ``coordinator`` (the configured default team, only
-#: its coordinator spawning) or ``reviewer_only``; ``overseer`` is ``run_research(overseer=)``. ``ask`` and
-#: ``message`` are offered in every arm.
+#: its coordinator spawning) or ``reviewer_only``. Every arm holds the overseer (row ON: every run does), so
+#: R and RC coincide. ``ask`` and ``message`` are offered in every arm.
 ARMS = {
-    "F": {"topology": "coordinator", "overseer": False},
-    "R": {"topology": "reviewer_only", "overseer": False},
-    "RC": {"topology": "reviewer_only", "overseer": True},
+    "F": {"topology": "coordinator"},
+    "R": {"topology": "reviewer_only"},
+    "RC": {"topology": "reviewer_only"},
 }
 LIMIT_USD = 14.0
 POLL_S = 20.0
@@ -596,7 +597,7 @@ def child_launch(spec_path: Path) -> int:
     topology = arm_topology(arm)
     request = ResearchRequest(question=BRIEF, context=CONTEXT)
     kwargs: dict[str, Any] = {"human_channel": "none", "run_id": run_id, "topology": topology,
-                              "install_signal_handlers": True, "overseer": ARMS[arm]["overseer"]}
+                              "install_signal_handlers": True}
     ledger = resolve_record(run_id, "monitor.jsonl")
     (folder / "launch_args.json").write_text(json.dumps(
         {"request": request.model_dump(mode="json"), **kwargs, "topology": topology.model_dump(mode="json"),
@@ -1048,7 +1049,7 @@ def child_prompts(arm: str) -> int:
     (``Unit._default_prompt``'s ``load_prompt`` call: conventions, runtime note, role file, pipeline, the
     channel tools it holds: its grant's, and ``rebrief`` for a seat with seats under it), each seat's
     definition as the launch checks it (``graph.runtime._seat_definitions``: the arm's edits and members
-    applied), the overseer's seat included when the arm launches it."""
+    applied), the overseer's seat included (every run holds it, row ON)."""
     from auto_research.agents.roles import load_prompt
     from auto_research.graph.runtime import _seat_definitions, launch_topology
     from auto_research.models.registry import resolve
@@ -1059,7 +1060,7 @@ def child_prompts(arm: str) -> int:
     topology = launch_topology(arm_topology(arm))
     parents = {seat.parent for seat in topology.seats}
     out = {}
-    for name, definition in _seat_definitions(topology, {} if ARMS[arm]["overseer"] else None).items():
+    for name, definition in _seat_definitions(topology).items():
         runtime = resolve(definition.model).handles[0].config.runtime
         channel = channel_tools(definition) | ({"rebrief"} if name in parents else set())
         out[name] = load_prompt(UNIT_PROMPTS[definition.prompt], runtime=runtime, tools=note_tools(definition),
@@ -1207,7 +1208,7 @@ def self_check() -> int:
 def check_arms() -> None:
     """Each arm's topology (:func:`arm_topology`, read from the configuration in force) as the ruling
     states it, and passing the launch's seat checks (``graph.runtime._seat_definitions``: definitions,
-    edits, members, caps, reach, grants and their coding pipeline's vendors), the overseer's seat with RC."""
+    edits, members, caps, reach, grants and their coding pipeline's vendors), the overseer's seat in every arm."""
     from auto_research.graph.runtime import _seat_definitions, launch_topology
 
     f, r, rc = (arm_topology(arm) for arm in ("F", "R", "RC"))
@@ -1221,8 +1222,8 @@ def check_arms() -> None:
     assert r == rc and [s.name for s in r.seats] == ["reviewer"] and not r.seats[0].brief
     assert TOOLKIT in _grant_of(r.seats[0])["author_tools"] and _grant_of(r.seats[0])["spawn"]
     for arm, topology in (("F", f), ("R", r), ("RC", rc)):
-        seats = _seat_definitions(launch_topology(topology), {} if ARMS[arm]["overseer"] else None)
-        assert ("overseer" in seats) == ARMS[arm]["overseer"], (arm, sorted(seats))
+        seats = _seat_definitions(launch_topology(topology))
+        assert "overseer" in seats, (arm, sorted(seats))
 
 
 def main(argv: list[str] | None = None) -> int:

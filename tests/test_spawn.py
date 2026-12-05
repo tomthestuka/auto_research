@@ -151,8 +151,8 @@ def _research_run(tmp_path: Path, monkeypatch, *, config: dict | None = None):
     # The coordinating seat holds the coding pipeline, checked by vendor at launch (row K6: coder
     # anthropic, co-lead a third vendor, never called here).
     roles_yaml["analyst_colead"] = {"members": [{"name": "google_stand_in", "provider": "google", "model": "fake"}]}
-    # The overseer's role on a vendor of its own: called only in an overseen run (tests/test_overseer.py,
-    # which scripts the google stand-in).
+    # The overseer's role on a vendor of its own (every run holds it, row ON): each review approved
+    # (``drivers.approving_overseer``) unless a test scripts the google stand-in (tests/test_overseer.py).
     roles_yaml["overseer"] = {"members": [{"name": "google_stand_in", "provider": "google", "model": "fake"}]}
     (config_dir / "models.yaml").write_text(yaml.safe_dump({"roles": roles_yaml}, sort_keys=False),
                                             encoding="utf-8")
@@ -163,7 +163,7 @@ def _research_run(tmp_path: Path, monkeypatch, *, config: dict | None = None):
     monkeypatch.setattr(WebSource, "fetch", drivers._web_fetch)
     monkeypatch.setattr(roles, "_default_sources", drivers._sources)  # a librarian child's search network
     reviewer_net, child_net = drivers.ScriptedProvider(), drivers.ScriptedProvider()
-    vendors = {"openai": child_net}
+    vendors = {"openai": child_net, "google": drivers.approving_overseer()}
     monkeypatch.setattr(registry, "provider_for", lambda vendor: vendors.get(vendor) or drivers._Unscripted(vendor))
 
     async def database_only(*, human_handler=None, monitor=None):

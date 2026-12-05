@@ -1,16 +1,17 @@
-"""The overseer: an opt-in unit reviewing every spawn before it goes (user rulings 2026-11-30;
-``units.overseer``).
+"""The overseer: a unit in every run reviewing every spawn before it goes (user rulings 2026-11-30;
+row ON, 2026-12-05: no switch; ``units.overseer``).
 
 Quick: the verdict's report class through its jobs (``agents.report_jobs``); no grant may name the
 overseer (``units.definitions``); the team view and the review's task (``units.overseer``); the
 caller's answers.
 
-Slow: production's ``run_research`` on the spawn tests' scripted run (``tests/test_spawn.py``), launched
-with ``overseer=True``, the overseer's model network scripted on its own vendor: an approved spawn
-goes, its review on the ledger; a rejected one returns the reasons and nothing spawns, and the revised
-hand-out goes; an ``ask`` and a ``regrant`` go unreviewed (user ruling 2026-11-30); a review that ends without a verdict is
-the hand-out's failure; a run launched without the overseer holds no seat, gate or line of it; a run
-stopped mid-review re-issues the review at its resume, records its verdict and performs nothing.
+Slow: production's ``run_research`` on the spawn tests' scripted run (``tests/test_spawn.py``), the
+overseer's model network scripted on its own vendor: an approved spawn goes, its review on the ledger;
+a rejected one returns the reasons and nothing spawns, and the revised hand-out goes; an ``ask`` and a
+``regrant`` go unreviewed (user ruling 2026-11-30); a review that ends without a verdict is the
+hand-out's failure; a run stopped mid-review re-issues the review at its resume, records its verdict
+and performs nothing; a run that spawns nothing holds the seat and never calls it (row ON); a run whose
+launch recorded no overseer resumes without it.
 """
 
 from __future__ import annotations
@@ -249,22 +250,6 @@ def test_three_reviews_failed_in_a_row_are_a_run_incident():
     assert isinstance(incident, RunIncident) and f"failed {FAILURE_LIMIT} reviews in a row" in str(incident)
 
 
-def test_the_overseers_seat_takes_edits_to_its_model_and_caps_only():
-    """Main's ruling C4: refused at the launch's seat check, before any file."""
-    from auto_research.graph.runtime import check_seat_topology
-    from auto_research.units.seats import SeatError
-    from tests.test_seats import _seat_topology, _units
-
-    def topology(edits):
-        asyncio.run(check_seat_topology("c4", _seat_topology(_units(1)), resume=False, monitor=None,
-                                        overseer=edits))
-
-    topology({"model": "analyst", "caps": {"react_loop": "react_loop_cap"}})
-    with pytest.raises(SeatError, match="seat overseer: reach, tool_sets: the overseer's seat takes edits to "
-                                        "caps and model only"):
-        topology({"tool_sets": ["web"], "reach": {"read": ["run"]}})
-
-
 def test_the_hand_outs_brief_is_shown_whole():
     """Review E3 A3: the team view cuts a long brief; the hand-out's own brief goes to review whole."""
     from auto_research.units.overseer import VIEW_TEXT_CHARS, review_task
@@ -292,10 +277,10 @@ def _overseen(tmp_path: Path, monkeypatch, *, config: dict | None = None):
     return reviewer_net, child_net, overseer_net, run_id
 
 
-def _launch(reviewer_net, run_id, tmp_path, *, overseer=True, human=None, resume=False):
+def _launch(reviewer_net, run_id, tmp_path, *, human=None, resume=False):
     from tests.test_spawn import _launch as launch
 
-    return launch(reviewer_net, run_id, tmp_path, human=human, overseer=overseer, resume=resume)
+    return launch(reviewer_net, run_id, tmp_path, human=human, resume=resume)
 
 
 def _run(coro):
@@ -471,28 +456,6 @@ def test_a_review_without_a_verdict_is_the_hand_outs_failure(tmp_path, monkeypat
     assert review["verdict"] == "failed" and review["error"].startswith("ReactBudgetExhausted")
     assert "spawn was not run: the overseer's review of it ended without a verdict (ReactBudgetExhausted" in seen[0]
     assert not [r for r in rows if r["event"] == "unit.spawn" and r["data"].get("parent") == "reviewer" and r["data"].get("call")]
-
-
-@pytest.mark.slow
-def test_a_run_without_the_overseer_holds_no_seat_gate_or_line_of_it(tmp_path, monkeypatch):
-    from tests.test_spawn import _ledger
-
-    reviewer_net, child_net, overseer_net, run_id = _overseen(tmp_path, monkeypatch)
-    reviewer_net.load([
-        ("spawn", {"definition": "reviewer", "name": "alpha", "brief": "brief-alpha: review the band ratio study."}),
-        ("wait_for_reply", {"timeout_s": 120}),
-        *_reviewer_files(),
-    ])
-    child_net.load(_child_files())
-
-    _run(_launch(reviewer_net, run_id, tmp_path, overseer=False))
-
-    assert not reviewer_net.errors and not child_net.errors and not overseer_net.sent
-    rows = _ledger(tmp_path)
-    assert not [r for r in rows if r["event"].startswith("overseer.") or r["actor"] == "overseer"]
-    start = next(r for r in rows if r["event"] == "run.start")
-    assert "overseer" not in start["data"]
-    assert [r for r in rows if r["event"] == "unit.spawn" and r["data"].get("parent") == "reviewer" and r["data"].get("call")]
 
 
 @pytest.mark.slow

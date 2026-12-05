@@ -38,7 +38,9 @@ QUESTION = "Tabulate the band ratios of the reduced product and state what they 
 #: Each role's members, named so the backend's scripted network answers each seat from its own script: the
 #: analysts a parent spawns run on the role's first member (``w0``); the coordinating seat names ``lead``; a
 #: spawn naming ``analyst/w1`` runs on its own script (row S5's grandchild).
-MEMBERS = {"reviewer": ["rev"], "librarian_io": ["lib"], "analyst": ["w0", "lead", "w1"]}
+MEMBERS = {"reviewer": ["rev"], "librarian_io": ["lib"], "analyst": ["w0", "lead", "w1"],
+           # Every run holds the overseer (row ON); the backend approves each spawn on its script.
+           "overseer": ["overseer"]}
 #: The run's topology (``config/topology.yaml`` of the run's configuration): the default team, each seat
 #: naming its member.
 SEAT_MEMBERS = {"reviewer": "reviewer/rev", "librarian_io": "librarian_io/lib", "analyst_lead": "analyst/lead"}

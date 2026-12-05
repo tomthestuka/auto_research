@@ -140,7 +140,7 @@ CAP_KEYS: Mapping[str, Callable[[], int]] = {
     "librarian_react_loop_cap": _cap_reader("_librarian_react_loop_cap"),
 }
 
-#: The definitions the runtime alone starts, never a child: the overseer (opt-in, one seat per run,
+#: The definitions the runtime alone starts, never a child: the overseer (one seat per run,
 #: ``units.overseer``) and the co-lead (one per coding link, ``units.colead``); no grant may name one.
 RUN_ONLY_DEFINITIONS: frozenset[str] = frozenset({"overseer", "colead"})
 
