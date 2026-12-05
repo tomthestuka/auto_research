@@ -127,17 +127,18 @@ and `usage.py` (cumulative spend rollup CLI).
 - `CallCost(role, member, provider, model, input_tokens=0, output_tokens=0, cache_read_tokens=0,
   cache_write_tokens=0, reasoning_tokens=0, input_cost_usd=0, output_cost_usd=0,
   cache_read_cost_usd=0, cache_write_cost_usd=0, total_cost_usd=0, failed_attempt=False,
-  price_source="config")` — one priced call; the payload of a `cost.call` monitor event;
+  price_source="config", billed="api")` — one priced call; the payload of a `cost.call` monitor event;
   `failed_attempt` marks a call that raised after the vendor billed tokens (booked from its
-  `billed_usage`). Every field defaults, so a payload from
+  `billed_usage`); `billed` who pays (row AUTH): `api`, or `subscription` for an official agent
+  harness on its vendor's login (`models.logins`), its figure still the runtime's own report. Every field defaults, so a payload from
   another build still validates. `price_source` is a `TokenRates.source` or `claude_sdk`.
 - `runtime_data_dir() -> Path` — re-exported from `auto_research.env`.
 - `cost_for_call(role, config, usage) -> CallCost` — prices each non-overlapping token class via
   `token_rates_for`; `reasoning_tokens` carries no separate charge.
 - `CostMeter(run_id="", monitor=None)` — run-scoped accumulator. `.total_usd` / `.calls` /
   `.snapshot()` read the running state; `await .record_call(role, config, usage, *,
-  failed_attempt=False) -> CallCost` prices and records one provider call; `await .record_session_total(role, member, provider, model,
-  session_id, cumulative_usd) -> float` folds an externally-priced session's cumulative figure in as
+  failed_attempt=False, billed="api") -> CallCost` prices and records one provider call; `await .record_session_total(role, member, provider, model,
+  session_id, cumulative_usd, billed="api") -> float` folds an externally-priced session's cumulative figure in as
   a delta (the coder's Agent SDK) and returns it. Recording is best-effort — a monitor fault never
   breaks a model call ([J2]). `.prices` (the bound `PriceBook` or `None`); `await
   .bind_prices(book)` binds and records `cost.prices`.
@@ -177,3 +178,5 @@ Compacted 2026-08-05, again 2026-09-24 and 2026-10-19 (every entry); detail in g
 - 2026-11-30 — Review fixes: the two fetches run at once in a thread; a body not shaped as the source's price list
   is a failed fetch; an entry needs both input and output; a peak-priced model one source prices is warned.
 - 2026-12-02 — Row M1 round 2: `CallCost.failed_attempt` (`record_call(..., failed_attempt=)`, set by `traced_model_call` for a call booked from `billed_usage`); `LITELLM_MODE=PRODUCTION` before litellm's first import.
+- 2026-12-05 — Row AUTH: `CallCost.billed` (`api` | `subscription`), passed by `record_call` and
+  `record_session_total` from the credential a harness process runs on.

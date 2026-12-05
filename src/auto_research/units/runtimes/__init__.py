@@ -129,10 +129,12 @@ def session_home(run_id: str, instance: str) -> Path:
 
 
 def agent_launcher(unit: Any, member: Any, binary: str, policy: Any, folder: Path,
-                   env: dict[str, str], *, name: str = "agent-jailed") -> tuple[Path, dict[str, str]]:
+                   env: dict[str, str], *, name: str = "agent-jailed",
+                   credential: Any = None) -> tuple[Path, dict[str, str]]:
     """The launcher of ``unit``'s SDK process (``sandbox.jail.launcher``, written in ``folder``, a
     runtime-owned folder outside the jail) and the environment the SDK hands it (``env`` and what
-    the unit's environment adds), keeping the member's pass-list (``agent_env.agent_env_names``).
+    the unit's environment adds), keeping the member's pass-list (``agent_env.agent_env_names``) for
+    ``credential`` (``models.logins.Credential``; under a login the key variable is not kept, row AUTH).
 
     Ruling (a), 2026-11-22: an executing unit's SDK process starts in the unit's default environment,
     the ``Environment`` its REPL and ``bash_exec`` shell run in (``unit.sandbox``), so the runtime's
@@ -153,7 +155,8 @@ def agent_launcher(unit: Any, member: Any, binary: str, policy: Any, folder: Pat
     sandbox = getattr(unit, "sandbox", None) if unit.definition.execution else None
     environment = getattr(sandbox, "environment", None)
     if environment is None:
-        return jail.launcher(folder / name, binary, policy, pass_env=agent_env_names(member, sets=env)), env
+        keep = agent_env_names(member, sets=env, credential=credential)
+        return jail.launcher(folder / name, binary, policy, pass_env=keep), env
     from auto_research.units.wiring import environment_binds
 
     root = Path(sandbox._toolkit_root)
@@ -169,10 +172,11 @@ def agent_launcher(unit: Any, member: Any, binary: str, policy: Any, folder: Pat
         existing = base.get("PYTHONPATH", "")
         env.update(base)
         env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(root), str(root.parent), existing]))
-        return jail.launcher(folder / name, binary, policy, pass_env=agent_env_names(member, sets=env)), env
+        keep = agent_env_names(member, sets=env, credential=credential)
+        return jail.launcher(folder / name, binary, policy, pass_env=keep), env
     from auto_research.sandbox.envs import in_environment
 
-    keep = agent_env_names(member, sets=env)
+    keep = agent_env_names(member, sets=env, credential=credential)
     script = in_environment(environment, f'exec {shlex.quote(resolved)} "$@"', root, pass_args=True,
                             keep=tuple(k for k in keep if k not in ("PATH", "HOME")), quiet=True)
     wrapper = folder / f"{name}-in-env"

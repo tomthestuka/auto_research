@@ -39,6 +39,9 @@ providers by editing YAML alone
   `x-dashscope-session-cache: enable` header; live schema tests also mark their stable prefixes.
 - `keys.py` — the per-provider API-key pool, its rotation rule (Anthropic and OpenAI), and
   `resolve_key`, the single resolution every actor uses to pick the key it authenticates with.
+- `logins.py` — the vendor login an official agent harness signs in with before its keys (row
+  AUTH): `resolve_credential`, the refused-login state, the Codex login file and its copies, the
+  launch check `harness_logins`.
 - `retry.py` — one chokepoint for provider failures, with **two** answers because there are
   two kinds: *wait* for provider capacity (529/5xx/connection), *switch keys* for a quota of
   the key itself (429 rate limit, spent credit balance).
@@ -307,6 +310,35 @@ turns on one distinction:
   are per-organization, so a same-org second key rotates onto the same exhausted bucket.
   `check_api_key_fallbacks` (preflight) cannot see the org; it rejects only what it can
   prove useless: a blank fallback, one identical to the primary, or one set without a primary.
+
+### The login before the keys (row AUTH, user rulings 2026-12-05)
+An official agent harness (claude-agent-sdk, openai-codex; the units and the coder) authenticates
+in order: its vendor's login (the user's subscription), the primary key, the fallback key. Only a
+model on **its own vendor's** harness takes a login: an Anthropic member on `claude-agent-sdk`, an
+OpenAI member on `openai-codex` (`sandbox/coder/harness.py` `HARNESS_ENDPOINTS` value `None`). Every
+other pairing (DeepSeek, Z.AI, DashScope on openai-codex, the configured coder included) and every
+member on `auto_research` reads no login and passes none.
+
+| Harness | The login | Where it comes from (cited) |
+|---|---|---|
+| claude-agent-sdk | `CLAUDE_CODE_OAUTH_TOKEN`; the child gets the token and **no** key variable | `claude setup-token` (code.claude.com/docs/en/authentication, "Generate a long-lived token"; "Authentication precedence" ranks `ANTHROPIC_API_KEY` above the token) |
+| openai-codex | `<runtime_dir>/logins/openai-codex/auth.json`; each session a 0600 copy in its own `CODEX_HOME`, `cli_auth_credentials_store="file"`, `forced_login_method="chatgpt"` | `CODEX_HOME=<it> codex login --device-auth` (learn.chatgpt.com/docs/auth); a newer `last_refresh` written back under a lock ("do not share the same file across concurrent jobs", learn.chatgpt.com/docs/auth/ci-cd-auth) |
+
+- A refusal the runtime reads from its own signals (Claude: `ResultMessage.api_error_status`
+  401/403/429, `AssistantMessage.error` `authentication_failed`/`billing_error`/`rate_limit`, a
+  `RateLimitEvent` `rejected`; Codex: `codexErrorInfo` `unauthorized`/`usageLimitExceeded`, the reset
+  from `account/rateLimits/updated`) blocks the login (`refuse_login`): `unauthorized` for the process,
+  `usage_limit` until its reset; the session goes on on the key (`harness.runtime.LoginRefused`,
+  `harness/DOCS.md`). A refusal is never account-wide while a key remains.
+- Measured on Codex 0.171 (row AUTH probe, offline): `forced_login_method="chatgpt"` refuses a live
+  `account/login/start apiKey` ("API key login is disabled. Use ChatGPT login instead."); without it a
+  file store writes the key into `auth.json`; `preferred_auth_method` is ignored (its stderr). So a
+  Codex session fails over in a new app-server on the key (main's ruling B), and the setting is gone.
+- A Codex login staler than `codex_login_refresh_days` (orchestration.yaml, default 4) is refreshed
+  once at launch in one jailed app-server over the login home (`account/read {refreshToken: true}`).
+- The ledger names the credential, never a value: `session.open` and `coder.session_start` carry
+  `credential` (`login|primary|fallback1`) and `billed` (`subscription|api`); `cost.call` carries
+  `billed`.
 
 ## Dependencies
 - External: `anthropic`, `openai`, `google-genai`, `pyyaml`, `pydantic`, `httpx` and `httpx2`
@@ -630,7 +662,30 @@ turns on one distinction:
   (takes the live key out of rotation for good — a spent balance only).
 - `keys.key_pool(provider)` / `keys.active_key(provider)` — the process-wide pool, built
   lazily so it reads the environment *after* `.env` is loaded. `keys.reset_pools()` drops the
-  cache (tests, and the preflight check).
+  cache (tests, and the preflight checks) and every refused login with it (`logins.clear_logins`).
+- `logins.LOGIN_VARIABLES` — `{"anthropic": "CLAUDE_CODE_OAUTH_TOKEN"}` (Codex's login is a file).
+- `logins.official_pairing(provider, harness)` / `logins.official_harness(member) -> bool` — a model
+  on its own vendor's official harness (`HARNESS_ENDPOINTS` value `None`); a member naming no harness
+  (`auto_research`) is not.
+- `logins.Credential(label, billed, env, login_file=None)` — frozen; `label` `login|primary|fallback1`,
+  `billed` `subscription|api`, `env` the variables the caller puts in the child (the token, or the
+  live key under its variable; `{}` for a Codex login), `login_file` the Codex login a session
+  copies; `.login`.
+- `logins.resolve_credential(member) -> Credential` — the login when the member runs on its own
+  vendor's official harness, the login is present (the variable non-blank; the Codex file exists)
+  and not refused; else `key_credential(member)` (the live key through `keys.resolve_key`, labelled
+  by the pool's slot). A non-matching pairing never reads a login.
+- `logins.refuse_login(provider, *, reason, resets_at=None)` (`unauthorized` | `usage_limit`) /
+  `logins.login_blocked(provider)` / `logins.clear_logins()` — the process-wide refusals.
+- `logins.codex_login_home()` — `runtime_data_dir()/logins/openai-codex`.
+  `seed_codex_home(home)` copies its `auth.json` into a session's `CODEX_HOME` (0600, under the
+  lock); `write_back_codex_login(home) -> bool` replaces the login with a copy whose `last_refresh`
+  is newer and which still holds tokens, atomically under an `fcntl` lock beside it;
+  `codex_login_stale(path, days)`; `codex_login_refresh_days()`; `refresh_codex_login()`.
+- `logins.check_harness_logins()` — preflight `harness_logins` (after `api_key_fallbacks`): for every
+  member on its own vendor's official harness, a set-but-blank `CLAUDE_CODE_OAUTH_TOKEN`, an
+  `auth.json` that does not parse or holds no `tokens`, and neither login nor key are refused; a stale
+  Codex login is refreshed once.
 - `keys.make_rotator(provider) -> Callable[[bool], str | None] | None` — a **per-call** rotation
   callback, or `None` when no fallback is configured *or* the provider is outside
   `ROTATING_PROVIDERS`. Offers each key once per call (the set of tried labels is per-call
@@ -775,3 +830,9 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   rulings (round 3): a backstop cut named as its limit and counted (never refunded, never a passing fault);
   `retry.retry_after_s` honoured as the cooldown, capped; a hosted tool search's null `call_id` replayed absent.
 - 2026-12-05 — Row CAP (user ruling: the Anthropic cap is the highest the API allows): `anthropic.MAX_TOKENS` 21000 → 128000, the documented maximum; preflight `anthropic_max_output` reads each member's model maximum from the Models API (lower refused, absent warned); a call the output limit cut is marked `arguments_error = CUT_OFF_ARGUMENTS` by every adapter (last block of a `truncated` response; a Responses item `incomplete`), never run on what arrived (F-1, ledger ar-b6f9d331 seq 504/524/530).
+- 2026-12-05 — Row AUTH: `logins.py` (the login before the keys on a model's own vendor's official
+  harness: the Claude token, the Codex `auth.json` copy and write-back, refused logins, preflight
+  `harness_logins`); `keys.reset_pools` clears refused logins. Measured Codex 0.171: forced ChatGPT
+  login refuses a live API-key login, `preferred_auth_method` ignored (probe
+  `scratchpad/auth_cap/AUTH/probe_forced.py`, offline). Main's ruling (B): Codex fails over in a new
+  app-server on the key.

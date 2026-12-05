@@ -192,6 +192,11 @@ class CodexBackend(CodingPipeline):
         # path already reads this way (`_responses.py` falls back to its vendor's `key_env`), so
         # this makes the two agree rather than inventing a rule.
         self._key_env = member.key_env or env_var_names(member.provider)[0]
+        #: What the app-server signs in with (``models.logins.Credential``, row AUTH): resolved here,
+        #: so ``coder.session_start`` names it, and again at each start.
+        from auto_research.models.logins import resolve_credential
+
+        self.credential = resolve_credential(member)
         self._env = env
         # Folders the jailed author reads but never writes (its candidate environments, B3c-3).
         self._jail_readonly = tuple(jail_readonly)
@@ -269,10 +274,14 @@ class CodexBackend(CodingPipeline):
         # here is an overlay: the analyst science stack, the vendor key, the escalation token. Never a
         # copy of this process's environment: the launcher keeps the member's pass-list and these
         # names, nothing else (``agent_env.agent_env_names``; store secrets included).
+        from auto_research.models.logins import resolve_credential, seed_codex_home
+
         env = dict(self._env or {})
+        credential = self.credential = resolve_credential(self._member)
         # The harness authenticates from the vendor key named on the coder member; the SDK
-        # resolves it inside the child, so it has to be present in the child's environment.
-        if self._key_env:
+        # resolves it inside the child, so it has to be present in the child's environment. On the
+        # user's ChatGPT login (row AUTH) no key goes: the login is a copy of its ``auth.json``.
+        if self._key_env and not credential.login:
             value, slot = self._live_vendor_key()
             if value:
                 if slot == "env":
@@ -289,7 +298,12 @@ class CodexBackend(CodingPipeline):
         # degrade — every Codex author died this way on the first jailed sweep.
         from auto_research.sandbox.jail import codex_settings_home
 
-        env["CODEX_HOME"] = str(codex_settings_home(self._jail_label()))
+        settings = codex_settings_home(self._jail_label())
+        env["CODEX_HOME"] = str(settings)
+        if credential.login:  # its own copy (learn.chatgpt.com/docs/auth/ci-cd-auth), written back at stop
+            seed_codex_home(settings)
+        else:
+            (settings / "auth.json").unlink(missing_ok=True)  # an earlier session's login copy
         # Its own folder for each declared private variable (F23), in its own home, which its jail
         # lets it write.
         from auto_research.env import private_variables
@@ -299,12 +313,12 @@ class CodexBackend(CodingPipeline):
         env, _ = private_folders(env, private_variables(), at=coder_home(self._jail_label()))
         from auto_research.sandbox.agent_env import agent_env_names
 
-        pass_env = agent_env_names(self._member, env)
-        overrides = [
-            "preferred_auth_method=apikey",
-            "forced_login_method=api",
-            *_flatten_overrides(self._config_payload()),
-        ]
+        pass_env = agent_env_names(self._member, env, credential=credential)
+        # (``preferred_auth_method`` is gone: Codex 0.171 ignores it.) A login keeps its credentials in
+        # the copy and takes only a ChatGPT login; a key stays in memory (learn.chatgpt.com/docs/auth).
+        auth = (['cli_auth_credentials_store="file"', 'forced_login_method="chatgpt"'] if credential.login
+                else ["forced_login_method=api"])
+        overrides = [*auth, *_flatten_overrides(self._config_payload())]
         codex_bin = self._codex_bin or configured_codex_bin()
         config = CodexConfig(
             # A wrapper that execs the binary inside the jail: the configured one (see
@@ -326,8 +340,8 @@ class CodexBackend(CodingPipeline):
         return client
 
     def _login(self, client: Any, env: dict[str, str]) -> None:
-        """Authenticate with the vendor key, when one is configured."""
-        if not self._key_env:
+        """Authenticate with the vendor key, when one is configured (never on the login, row AUTH)."""
+        if not self._key_env or getattr(self.credential, "login", False):
             return
         key = env.get(self._key_env) or self._live_vendor_key()[0]
         if not key:
@@ -466,6 +480,12 @@ class CodexBackend(CodingPipeline):
             # teardown retries it rather than finding nothing to close.
             self._client = None
             self._thread_id = None
+            if client is not None and getattr(self.credential, "login", False):
+                # A login Codex refreshed in the session's copy goes back to the user's (row AUTH).
+                from auto_research.models.logins import write_back_codex_login
+                from auto_research.sandbox.jail import codex_settings_home
+
+                await asyncio.to_thread(write_back_codex_login, codex_settings_home(self._jail_label()))
         finally:
             if self._escalation is not None:
                 await self._escalation.aclose()
@@ -684,6 +704,7 @@ class CodexBackend(CodingPipeline):
                     output_tokens=int(getattr(last, "output_tokens", 0) or 0),
                     reasoning_tokens=int(getattr(last, "reasoning_output_tokens", 0) or 0),
                 ),
+                billed=getattr(self.credential, "billed", None) or "api",
             )
         except Exception:  # noqa: BLE001 — cost accounting never breaks an authoring turn
             return None

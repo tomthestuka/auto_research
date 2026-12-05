@@ -999,6 +999,13 @@ class FakeClaudeCli(Transport):
 
     async def connect(self) -> None:
         self.envs.append(dict(getattr(self.options, "env", None) or {}))
+        if self._task is not None:
+            # A later process of the session (a resume, a failover): its own stream, hooks, MCP
+            # handshake and cumulative cost, as a new CLI process has; the conversation is the
+            # session's (``resume`` reopens it).
+            self._out, self._pending, self._inputs = asyncio.Queue(), {}, []
+            self._wake, self._hooks, self._interrupt = asyncio.Event(), {}, False
+            self._mcp_ready, self.cost = False, 0.0
         self._ready = True
         self._task = asyncio.ensure_future(self._main())
 

@@ -152,8 +152,16 @@ def _jail_launcher(worktree_base: Path, worktree: Path | None = None, readonly: 
     return str(jail.launcher(launcher / "claude-jailed", str(real), policy, pass_env=pass_env))
 
 
-def _build_options(*, worktree: Path, member: Any, system_prompt: str, escalation_server, max_turns: int, worktree_base: Path, env: dict[str, str] | None = None, jail_readonly: tuple[str, ...] = ()):
+def _build_options(*, worktree: Path, member: Any, system_prompt: str, escalation_server, max_turns: int, worktree_base: Path, env: dict[str, str] | None = None, jail_readonly: tuple[str, ...] = (), credential: Any = None):
+    """The author's SDK options. ``credential`` (``models.logins.resolve_credential``, row AUTH): on
+    the user's login the CLI gets ``CLAUDE_CODE_OAUTH_TOKEN`` and no key variable (Claude Code ranks
+    ``ANTHROPIC_API_KEY`` above the token: code.claude.com/docs/en/authentication, "Authentication
+    precedence"); on a key, the live key as before."""
     from claude_agent_sdk import ClaudeAgentOptions
+
+    from auto_research.models.logins import resolve_credential
+
+    credential = credential if credential is not None else resolve_credential(member)
 
     kwargs: dict[str, Any] = dict(
         cwd=str(worktree),
@@ -174,8 +182,11 @@ def _build_options(*, worktree: Path, member: Any, system_prompt: str, escalatio
         # so the kernel refuses every write spelling; reads (`git diff`, `git status`) keep working.
         max_turns=max_turns,
     )
-    env = _with_live_anthropic_key(env, member.key_env)
-    if env:  # the sourced activation (analyst conda + HEASoft), the rotated key
+    if credential.login:
+        env = {**(env or {}), **dict(credential.env)}
+    else:
+        env = _with_live_anthropic_key(env, member.key_env)
+    if env:  # the sourced activation (analyst conda + HEASoft), the rotated key or the login
         kwargs["env"] = env
     # The OS jail (unconditional, D25): the kernel confines every read and write of the author. The
     # SDK starts its CLI from this process's whole environment overlaid with ``env``; the launcher
@@ -183,7 +194,7 @@ def _build_options(*, worktree: Path, member: Any, system_prompt: str, escalatio
     from auto_research.sandbox.agent_env import agent_env_names
 
     kwargs["cli_path"] = _jail_launcher(worktree_base, worktree, jail_readonly,
-                                        pass_env=agent_env_names(member, env or ()))
+                                        pass_env=agent_env_names(member, env or (), credential=credential))
     return ClaudeAgentOptions(**kwargs)
 
 
@@ -227,7 +238,7 @@ def _default_sdk_client_factory(options):
     return ClaudeSDKClient(options=options)
 
 
-async def _record_coder_cost(result_message: Any, coder_model: str) -> float | None:
+async def _record_coder_cost(result_message: Any, coder_model: str, billed: str = "api") -> float | None:
     """Feed one coder turn's spend to the run's cost meter; return the turn's delta in USD.
 
     ``ResultMessage.total_cost_usd`` is **session-cumulative** (verified against real runs: it grows
@@ -249,13 +260,14 @@ async def _record_coder_cost(result_message: Any, coder_model: str) -> float | N
             model=coder_model or "claude_sdk",
             session_id=str(getattr(result_message, "session_id", "") or "coder"),
             cumulative_usd=float(cumulative),
+            billed=billed,
         )
     except Exception:  # noqa: BLE001 — cost accounting never breaks an authoring turn
         return None
 
 
 async def _drive_author(
-    client: Any, message: str, *, monitor: Any | None = None, coder_model: str = ""
+    client: Any, message: str, *, monitor: Any | None = None, coder_model: str = "", billed: str = "api"
 ) -> str:
     """Send one turn to the warm author session and drain its response (L0 runs inside).
 
@@ -307,7 +319,7 @@ async def _drive_author(
                         data={"is_error": bool(block.is_error), "text": text},
                     )
         elif isinstance(msg, ResultMessage):
-            turn_usd = await _record_coder_cost(msg, coder_model)
+            turn_usd = await _record_coder_cost(msg, coder_model, billed)
             await emit(
                 monitor, "coder.turn_end", level=5,
                 summary=f"coder turn ended ({msg.num_turns} turns)",
@@ -340,10 +352,14 @@ class ClaudeSdkBackend(CodingPipeline):
     #: environment tools, all served by its in-process MCP server.
     services = frozenset({"message", "ask_human", "run_ci", "env_tools"})
 
-    def __init__(self, client: Any, *, monitor: Any | None = None, coder_model: str = "") -> None:
+    def __init__(self, client: Any, *, monitor: Any | None = None, coder_model: str = "",
+                 credential: Any = None) -> None:
         self._client = client
         self._monitor = monitor
         self._coder_model = coder_model
+        #: What the CLI signs in with (``models.logins.Credential``, row AUTH; named on
+        #: ``coder.session_start``), or ``None`` for a client built elsewhere.
+        self.credential = credential
         self._in_turn = False
 
     @classmethod
@@ -351,9 +367,11 @@ class ClaudeSdkBackend(CodingPipeline):
         """The SDK options over ``launch.tree`` (the jailed CLI, the escalation server carrying
         ``services``, the author environment in its jail home) and a client from
         ``launch.client_factory`` (the real ``ClaudeSDKClient`` when none is given)."""
+        from auto_research.models.logins import resolve_credential
         from auto_research.sandbox.jail import coder_home
 
         env_tools = services.env_tools
+        credential = resolve_credential(launch.member)
         options = _build_options(
             worktree=launch.tree, member=launch.member, system_prompt=launch.system_prompt,
             escalation_server=_make_escalation_server(services.message, services.ask_human, env_tools,
@@ -366,9 +384,10 @@ class ClaudeSdkBackend(CodingPipeline):
             worktree_base=launch.home,    # where the jail launcher is written
             # the attempt's candidate environments: the coder runs them, the runtime alone builds them
             jail_readonly=(str(env_tools.cand_dir),) if env_tools is not None else (),
+            credential=credential,
         )
         factory = launch.client_factory or _default_sdk_client_factory
-        return cls(factory(options), monitor=launch.monitor, coder_model=launch.member.model)
+        return cls(factory(options), monitor=launch.monitor, coder_model=launch.member.model, credential=credential)
 
     async def start(self, brief: str) -> str:
         """The CLI brought up by the client's ``connect`` (shielded, so a stop during it waits for
@@ -380,7 +399,8 @@ class ClaudeSdkBackend(CodingPipeline):
         self._in_turn = True
         try:
             return await _drive_author(
-                self._client, message, monitor=self._monitor, coder_model=self._coder_model
+                self._client, message, monitor=self._monitor, coder_model=self._coder_model,
+                billed=getattr(self.credential, "billed", None) or "api",
             )
         finally:
             self._in_turn = False

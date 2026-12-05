@@ -86,6 +86,8 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `models.keys.check_api_key_fallbacks` (an optional `<PROVIDER>_API_KEY_FALLBACK` is usable —
   not blank, not identical to the primary, not set without one; runs right after
   `check_required_env`, which is what loads `.env`),
+  `models.logins.check_harness_logins` (`harness_logins`, row AUTH: a member on its own vendor's
+  official harness has a readable login or a key; a stale Codex login refreshed once),
   `models.capabilities.check_member_capabilities` (every configured member's model has an entry in
   `config/model_capabilities.yaml`, Z1d),
   `observability.prices.check_model_prices` (after it: every configured member's rates from
@@ -260,7 +262,10 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
 - `RunMonitor` — async-safe event collector and renderer from
   `auto_research.monitor`.
 - `check_required_env()` — loads `.env` without overriding existing process
-  environment variables, then raises a clear error if any required key group is absent.
+  environment variables, then raises a clear error if any required key group is absent. A member on
+  its own vendor's official harness (row AUTH) is also satisfied by its login: the group gains
+  `CLAUDE_CODE_OAUTH_TOKEN`, or `CODEX_LOGIN_ALIAS` ("a Codex login", set when
+  `models.logins.codex_login_home()/auth.json` exists).
 - `runtime_data_dir() -> Path` — resolves `runtime_dir` from `orchestration.yaml`
   (default `~/.auto_research`); `AUTO_RESEARCH_RUNTIME_DIR` (`RUNTIME_DIR_ENV`), when set, names
   it instead, per call, so children inherit it. The test suite sets it for every deterministic
@@ -457,3 +462,5 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   `InboxEntry.figures` and `add_steer(figures=)`; preflight `topology` (`check_topology_file`),
   `config_paths.topology_yaml()`, the definition checks reading the launch's seats beside the templates; docs describe
   the run's state, the resume and `ResearchRun` by the router; `env.model_call_timeouts`.
+- 2026-12-05 — Row AUTH: `check_required_env` accepts a login for a member on its own vendor's official
+  harness; preflight `harness_logins` after `api_key_fallbacks`.

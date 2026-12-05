@@ -127,7 +127,6 @@ class _Watched(MutableMapping):
 # ── which pairing takes a login ──────────────────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="row AUTH: official_harness reads HARNESS_ENDPOINTS")
 @pytest.mark.parametrize("member, official", [
     (CLAUDE, True), (CODEX_OPENAI, True), (CODEX_DEEPSEEK, False), (OWN_ANTHROPIC, False), (OWN_OPENAI, False),
     (RoleModelConfig(name="z", provider="zai", model="glm-5", harness="openai-codex",
@@ -142,7 +141,6 @@ def test_only_a_model_on_its_own_vendors_harness_takes_a_login(member, official)
 # ── the order: login, primary, fallback ─────────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="row AUTH: resolve_credential puts the login first")
 def test_the_claude_login_goes_before_the_key(monkeypatch):
     from auto_research.models.logins import resolve_credential
 
@@ -153,7 +151,6 @@ def test_the_claude_login_goes_before_the_key(monkeypatch):
     assert dict(credential.env) == {LOGIN_VAR: TOKEN}
 
 
-@pytest.mark.xfail(strict=True, reason="row AUTH: resolve_credential falls to the keys")
 def test_without_a_login_the_keys_go_in_their_order(monkeypatch):
     from auto_research.models.logins import resolve_credential
 
@@ -164,7 +161,6 @@ def test_without_a_login_the_keys_go_in_their_order(monkeypatch):
     assert dict(credential.env) == {"ANTHROPIC_API_KEY": KEY}
 
 
-@pytest.mark.xfail(strict=True, reason="row AUTH: a non-matching pairing reads and passes no login")
 @pytest.mark.parametrize("member, key_var", [(OWN_ANTHROPIC, "ANTHROPIC_API_KEY"), (CODEX_DEEPSEEK, "DEEPSEEK_API_KEY"),
                                              (OWN_OPENAI, "OPENAI_API_KEY")])
 def test_a_non_matching_pairing_reads_and_passes_no_login(monkeypatch, tmp_path, member, key_var):
@@ -185,7 +181,6 @@ def test_a_non_matching_pairing_reads_and_passes_no_login(monkeypatch, tmp_path,
     assert LOGIN_VAR not in agent_env_names(member, credential=credential)
 
 
-@pytest.mark.xfail(strict=True, reason="row AUTH: a usage limit blocks the login until its reset")
 def test_a_usage_limit_blocks_the_login_until_its_reset_and_a_401_for_the_process(monkeypatch):
     from auto_research.models import keys
     from auto_research.models.logins import login_blocked, refuse_login, resolve_credential
@@ -204,7 +199,6 @@ def test_a_usage_limit_blocks_the_login_until_its_reset_and_a_401_for_the_proces
     assert resolve_credential(CLAUDE).label == "login"
 
 
-@pytest.mark.xfail(strict=True, reason="row AUTH: the Codex login is a file under the runtime dir")
 def test_the_codex_login_is_its_auth_file_and_goes_before_the_key(monkeypatch, tmp_path):
     from auto_research.models.logins import codex_login_home, resolve_credential
 
@@ -221,7 +215,6 @@ def test_the_codex_login_is_its_auth_file_and_goes_before_the_key(monkeypatch, t
 # ── the pass-list ───────────────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="row AUTH: the pass-list carries the credential in use")
 def test_the_pass_list_carries_the_login_or_the_key_never_both(monkeypatch):
     from auto_research.models.logins import resolve_credential
     from auto_research.sandbox.agent_env import agent_env_names
@@ -235,6 +228,46 @@ def test_the_pass_list_carries_the_login_or_the_key_never_both(monkeypatch):
     key = agent_env_names(CLAUDE, credential=resolve_credential(CLAUDE))
     assert "ANTHROPIC_API_KEY" in key and LOGIN_VAR not in key
     assert LOGIN_VAR in KEY_VARIABLES  # the CLI's shell commands never see it
+
+
+@pytest.mark.parametrize("on_login", [True, False])
+def test_a_unit_cli_launched_on_the_login_starts_with_the_token_and_no_key(monkeypatch, tmp_path, on_login):
+    """Main's grant (row AUTH): the launcher a unit's SDK process starts through
+    (``units.runtimes.agent_launcher``, ``jail.launcher``) keeps the credential's pass-list, so with
+    both the token and the key in this process the CLI holds the token and no key on the login, and
+    the key and no token otherwise. ``bwrap`` is replaced by a script recording its environment (the
+    kernel jail lies outside what this drives)."""
+    import subprocess
+    import sys
+    from types import SimpleNamespace
+
+    from auto_research.models.logins import resolve_credential
+    from auto_research.sandbox import jail
+    from auto_research.units.runtimes import agent_launcher
+
+    out = tmp_path / "child.env"
+    fake = tmp_path / "bin" / "bwrap"
+    fake.parent.mkdir()
+    fake.write_text(f"#!{sys.executable} -I\nimport os\n"
+                    f"open({str(out)!r}, 'wb').write(b'\\0'.join(k + b'=' + v for k, v in os.environb.items()))\n")
+    fake.chmod(0o755)
+    monkeypatch.setattr(jail, "bwrap_path", lambda: str(fake))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", KEY)
+    if on_login:
+        monkeypatch.setenv(LOGIN_VAR, TOKEN)
+    credential = resolve_credential(CLAUDE)
+    assert credential.login is on_login
+    unit = SimpleNamespace(definition=SimpleNamespace(execution=False))
+    policy = jail.JailPolicy(home=str(tmp_path / "home"), tmp=str(tmp_path / "tmp"), label="login-test")
+    launcher, env = agent_launcher(unit, CLAUDE, sys.executable, policy, tmp_path, dict(credential.env),
+                                   name="cli", credential=credential)
+    # The SDK starts its CLI from this process's whole environment overlaid with ``env``.
+    subprocess.run([str(launcher)], env={**os.environ, LOGIN_VAR: TOKEN, **env}, check=True, timeout=60)
+    child = dict(e.decode().partition("=")[::2] for e in out.read_bytes().split(b"\0") if e)
+    if on_login:
+        assert child.get(LOGIN_VAR) == TOKEN and "ANTHROPIC_API_KEY" not in child
+    else:
+        assert child.get("ANTHROPIC_API_KEY") == KEY and LOGIN_VAR not in child
 
 
 # ── the Claude unit runtime at the door ─────────────────────────────────────────────────────
@@ -276,36 +309,50 @@ def _ledger(run: Any, name: str) -> list[dict]:
     return [e["data"] for e in run.ledger_events() if e["event"].endswith(name)]
 
 
-async def _claude_turn(tmp_path: Path, **options: Any) -> tuple[Any, list[FakeCli], dict[str, list[dict]]]:
+async def _claude_turn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: dict[str, str], *,
+                       filing: bool = True, **options: Any) -> tuple[Any, list[FakeCli], dict[str, list[dict]]]:
+    """One worker turn on claude-agent-sdk with ``env`` as the Anthropic credentials, set once the run
+    is open: the run replaces the provider keys with stand-ins of its own (W4). Each name is first set
+    here, so the process's own value is what the test's teardown puts back. ``filing``: the worker's
+    filing script (else none: a turn whose model is never called)."""
+    from auto_research.models import keys
+
+    names = (LOGIN_VAR, "ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY_FALLBACK")
+    for name in names:
+        monkeypatch.setenv(name, "")
     async with open_run(tmp_path) as run:
+        for name in names:
+            if name in env:
+                monkeypatch.setenv(name, env[name])
+            else:
+                monkeypatch.delenv(name, raising=False)
+        keys.reset_pools()
         clis = _on_claude_sdk(run, **options)
-        turn = await run.turn("worker", run.file_script("worker"))
+        turn = await run.turn("worker", run.file_script("worker") if filing else [])
         lines = {name: _ledger(run, name) for name in ("session.open", "auth.failover", "cost.call")}
         return turn, clis, lines
 
 
-@pytest.mark.xfail(strict=True, reason="row AUTH: a Claude session starts on the login, recorded by name")
 def test_a_claude_session_runs_on_the_login_and_records_it(monkeypatch, tmp_path):
-    monkeypatch.setenv(LOGIN_VAR, TOKEN)
-    monkeypatch.setenv("ANTHROPIC_API_KEY", KEY)
-    turn, clis, lines = _run(_claude_turn(tmp_path))
+    turn, clis, lines = _run(_claude_turn(tmp_path, monkeypatch, {LOGIN_VAR: TOKEN, "ANTHROPIC_API_KEY": KEY}))
     assert turn.filed, turn.error
     env = clis[0].envs[0]
     assert env.get(LOGIN_VAR) == TOKEN and "ANTHROPIC_API_KEY" not in env
     assert [(d.get("credential"), d.get("billed")) for d in lines["session.open"]][:1] == [("login", "subscription")]
-    assert lines["cost.call"] and {d.get("billed") for d in lines["cost.call"]} == {"subscription"}
+    # The CLI's own cost (its results' figure); the fake answers each request through the unit's
+    # model handle, whose adapter books calls of its own, which no real CLI makes.
+    cli_costs = [d for d in lines["cost.call"] if d.get("price_source") == "claude_sdk"]
+    assert cli_costs and {d.get("billed") for d in cli_costs} == {"subscription"}
     assert TOKEN not in json.dumps(lines)  # names only on the ledger
     assert not lines["auth.failover"]
 
 
-@pytest.mark.xfail(strict=True, reason="row AUTH: a refused login fails over to the key and the turn goes on")
 @pytest.mark.parametrize("refusal, reason", [("rate_limit", "usage_limit"), ("authentication_failed", "unauthorized")])
 def test_a_login_the_subscription_refuses_fails_over_to_the_key_and_the_turn_files(monkeypatch, tmp_path,
                                                                                   refusal, reason):
 
-    monkeypatch.setenv(LOGIN_VAR, TOKEN)
-    monkeypatch.setenv("ANTHROPIC_API_KEY", KEY)
-    turn, clis, lines = _run(_claude_turn(tmp_path, refuse_login=refusal))
+    turn, clis, lines = _run(_claude_turn(tmp_path, monkeypatch, {LOGIN_VAR: TOKEN, "ANTHROPIC_API_KEY": KEY},
+                                          refuse_login=refusal))
     assert turn.filed and turn.error is None, turn.error
     (failover,) = lines["auth.failover"]
     assert (failover["from"], failover["to"], failover["reason"]) == ("login", "primary", reason)
@@ -319,16 +366,16 @@ def test_a_login_the_subscription_refuses_fails_over_to_the_key_and_the_turn_fil
     credentials = [d.get("credential") for d in lines["session.open"]]
     assert credentials[0] == "login" and credentials[-1] == "primary"
     assert any(d.get("reason") == "failover" for d in lines["session.open"])
-    assert {d.get("billed") for d in lines["cost.call"]} <= {"subscription", "api"}
+    cli_costs = [d for d in lines["cost.call"] if d.get("price_source") == "claude_sdk"]
+    assert {d.get("billed") for d in cli_costs} == {"subscription", "api"}  # each process by its credential
     assert TOKEN not in json.dumps(lines) and KEY not in json.dumps(lines)
 
 
-@pytest.mark.xfail(strict=True, reason="row AUTH: a refused login with no key left is today's account-wide failure")
 def test_a_refused_login_with_no_key_left_ends_the_turn_account_wide(monkeypatch, tmp_path):
     from auto_research.harness.loop import ModelCallFailed
 
-    monkeypatch.setenv(LOGIN_VAR, TOKEN)
-    turn, clis, lines = _run(_claude_turn(tmp_path, refuse_login="authentication_failed"))
+    turn, clis, lines = _run(_claude_turn(tmp_path, monkeypatch, {LOGIN_VAR: TOKEN}, filing=False,
+                                          refuse_login="authentication_failed"))
     assert ("refused", "authentication_failed") in clis[0].log  # it ran on the login
     assert isinstance(turn.error, ModelCallFailed) and turn.error.account_wide, turn.error
     assert not lines["auth.failover"]
@@ -337,7 +384,6 @@ def test_a_refused_login_with_no_key_left_ends_the_turn_account_wide(monkeypatch
 # ── the Codex login: copies, write-back, configuration ──────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="row AUTH: a Codex session starts on a copy of the login and writes back a refresh")
 def test_a_codex_home_gets_a_copy_and_only_a_newer_refresh_is_written_back(monkeypatch, tmp_path):
     from auto_research.models.logins import seed_codex_home, write_back_codex_login
 
@@ -360,7 +406,6 @@ def test_a_codex_home_gets_a_copy_and_only_a_newer_refresh_is_written_back(monke
     assert json.loads(login.read_text(encoding="utf-8")) == refreshed
 
 
-@pytest.mark.xfail(strict=True, reason="row AUTH: codex_login_stale reads last_refresh")
 def test_a_codex_login_is_stale_past_its_days(tmp_path):
     from auto_research.models.logins import codex_login_stale
 
@@ -371,7 +416,6 @@ def test_a_codex_login_is_stale_past_its_days(tmp_path):
     assert not codex_login_stale(path, 4)
 
 
-@pytest.mark.xfail(strict=True, reason="row AUTH: a Codex session on the login keeps it in a file, ChatGPT only")
 def test_a_codex_session_on_the_login_is_configured_for_chatgpt_and_on_a_key_as_today(monkeypatch, tmp_path):
     from auto_research.models.logins import resolve_credential
     from auto_research.units.runtimes.openai_codex import _config
@@ -411,7 +455,6 @@ def _harness_logins() -> None:
         asyncio.run(result)
 
 
-@pytest.mark.xfail(strict=True, reason="row AUTH: preflight harness_logins")
 def test_the_login_check_is_registered_after_the_key_fallbacks():
     from auto_research.preflight import build_default_preflight
 
@@ -419,7 +462,6 @@ def test_the_login_check_is_registered_after_the_key_fallbacks():
     assert names.index("harness_logins") == names.index("api_key_fallbacks") + 1
 
 
-@pytest.mark.xfail(strict=True, reason="row AUTH: preflight harness_logins refuses a blank login or none at all")
 def test_the_launch_refuses_a_blank_login_and_a_member_with_neither_login_nor_key(monkeypatch, tmp_path):
     from tests.seats import SeatOverride
 
@@ -436,7 +478,6 @@ def test_the_launch_refuses_a_blank_login_and_a_member_with_neither_login_nor_ke
     _harness_logins()  # the login alone is enough
 
 
-@pytest.mark.xfail(strict=True, reason="row AUTH: preflight harness_logins refuses an unreadable Codex login")
 @pytest.mark.parametrize("content", ["not json", json.dumps({"OPENAI_API_KEY": None})])
 def test_the_launch_refuses_a_codex_login_it_cannot_read(monkeypatch, tmp_path, content):
     from tests.seats import SeatOverride
@@ -449,7 +490,6 @@ def test_the_launch_refuses_a_codex_login_it_cannot_read(monkeypatch, tmp_path, 
         _harness_logins()
 
 
-@pytest.mark.xfail(strict=True, reason="row AUTH: the required keys accept a login for its own vendor's harness")
 def test_a_member_on_its_own_vendors_harness_is_satisfied_by_its_login(monkeypatch, tmp_path):
     from auto_research import env
     from tests.seats import SeatOverride, write_config_dir
@@ -479,7 +519,6 @@ def test_a_member_on_its_own_vendors_harness_is_satisfied_by_its_login(monkeypat
         env.check_required_env()
 
 
-@pytest.mark.xfail(strict=True, reason="row AUTH: .env.example names the Claude login variable")
 def test_the_env_template_names_the_claude_login():
     text = (Path(__file__).resolve().parents[1] / ".env.example").read_text(encoding="utf-8")
     assert LOGIN_VAR in text and "codex login --device-auth" in text

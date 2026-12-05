@@ -521,3 +521,7 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   qwen4-max` (images, no documents, probed live); `orchestration.yaml` `compaction_record_cap_tokens`,
   `compaction_index_entries`, `compaction_recent_team_messages` (user rulings 2026-12-01), `compaction_texts_lines`
   (50) and `view_receipt_provenance_lines` (30) (user rulings 2026-12-02), read by `env.compaction_config`.
+- 2026-12-05 — Row AUTH: `orchestration.yaml` `codex_login_refresh_days` (default 4): a Codex ChatGPT
+  login (`<runtime_dir>/logins/openai-codex/auth.json`) whose `last_refresh` is older is refreshed once
+  at launch (preflight `harness_logins`, `models/DOCS.md`), so no session starts on a token near its end
+  and no two sessions refresh one file at once.

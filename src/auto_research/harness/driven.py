@@ -24,8 +24,9 @@ routing. What it does at each event:
 - ``Stopped``: with the terminal call accepted, the turn files; otherwise the stop policy
   (:meth:`DrivenTurn.stop_decision`: ``continuation_for``, then the hooks' ``on_stop``), inside the
   runtime's turn when it has a stop hook, else by a new SDK turn carrying the nudge;
-- ``Failed``: the provider's error is the unit's ``ModelCallFailed``, the runtime's own its
-  ``HarnessFault``.
+- ``Failed``: a refused login (``LoginRefused``, row AUTH) moves the session to the next credential
+  (``Runtime.fail_over``), recorded, and the turn goes on after :data:`FAILOVER_NOTICE`; otherwise
+  the provider's error is the unit's ``ModelCallFailed``, the runtime's own its ``HarnessFault``.
 
 Context (row CX, ruling R2): our compaction (§9.12) runs where our loop runs it, after the caps
 check while the door holds the request's last result (:meth:`DrivenTurn._compact`): the runtime is
@@ -73,6 +74,7 @@ from auto_research.harness.runtime import (
     RUNTIME_TOOL_CALL_EVENT,
     RUNTIME_TOOL_RESULT_EVENT,
     Failed,
+    LoginRefused,
     Request,
     Runtime,
     Stopped,
@@ -86,6 +88,13 @@ from auto_research.models.types import ModelMessage, ModelResponse, ToolResultMe
 #: How long a driven turn waits for the runtime to stop after its own interrupt, on a path that is
 #: already ending (a failure, a cancel), before it leaves the runtime to its session's close.
 INTERRUPT_TIMEOUT_S = 30.0
+
+#: What a session that failed over to the next credential is sent (row AUTH, main's rule 9): the
+#: refused request was never answered, so the agent goes on from where it was.
+FAILOVER_NOTICE = "Your last request failed and was not answered; continue from where you were."
+#: The ledger kind of that switch (``<role>.<action>.auth.failover``; names only, never a value):
+#: ``{instance, runtime, provider, from, to, reason, status, resets_at}``, the notice as a user part.
+FAILOVER_EVENT = "auth.failover"
 
 #: The ledger kind of a request the runtime made after the turn's terminal call was accepted.
 AFTER_ACCEPT_EVENT = "after_accept"
@@ -481,6 +490,8 @@ class DrivenTurn(TurnRun):
                 self._in_flight = True
             elif isinstance(event, Failed):
                 self._in_flight = False
+                if await self._fail_over(event):
+                    continue  # the session goes on on the next credential (row AUTH)
                 if event.provider is not None:
                     await self._model_call_failed(event.cause, event.provider)  # type: ignore[arg-type]
                 await self._fault(event.cause)
@@ -497,6 +508,34 @@ class DrivenTurn(TurnRun):
             self._decided("unfiled")  # a call arriving after this end is refused
             self._handback()
         return await self._finish()
+
+    async def _fail_over(self, event: Failed) -> bool:
+        """A refused login (row AUTH, main's rule 9): the runtime moves its session to the next
+        credential (``Runtime.fail_over``); the switch is recorded (:data:`FAILOVER_EVENT`, names
+        only), the runtime is sent :data:`FAILOVER_NOTICE` and the turn goes on. ``False`` when the
+        failure is no refused login, the runtime cannot fail over, or no key is left: today's path."""
+        cause, fail_over = event.cause, getattr(self.runtime, "fail_over", None)
+        if not isinstance(cause, LoginRefused) or fail_over is None or self._closed \
+                or self.accepted() is not None:
+            return False
+        label = await fail_over(cause)
+        if label is None:
+            return False
+        notice = ModelMessage(role="user", content=FAILOVER_NOTICE)
+        self._flush()  # the counted request's calls and their results are placed before the notice
+        await self._record_placed()
+        self._users.append(notice)
+        await self._record(
+            FAILOVER_EVENT, 2,
+            f"{self.host.label}: the {cause.provider} login was refused ({cause.reason}); the session "
+            f"goes on on the {label} key",
+            {"instance": getattr(self.host, "agent", self.host.label), "runtime": getattr(self.runtime, "name", None),
+             "provider": cause.provider, "from": "login", "to": label, "reason": cause.reason,
+             "status": cause.status, "resets_at": cause.resets_at,
+             "message": FAILOVER_NOTICE, **self.host.part("user")})
+        await self.runtime.send(notice)
+        self._in_flight = True
+        return True
 
     # -- one event --
 
@@ -952,7 +991,8 @@ STOP_TIMEOUT_EVENT = "compaction_stop_timeout"
 GRACE_REASON = "exhausted"
 
 
-__all__ = ["AFTER_ACCEPT_EVENT", "COMPACTION_DROPPED_EVENT", "DrivenTurn", "REQUEST_USAGE_EVENT",
+__all__ = ["AFTER_ACCEPT_EVENT", "COMPACTION_DROPPED_EVENT", "DrivenTurn", "FAILOVER_EVENT", "FAILOVER_NOTICE",
+           "REQUEST_USAGE_EVENT",
            "RUNTIME_COMPACTION_EVENT",
            "STOP_TIMEOUT_EVENT", "INTERRUPT_TIMEOUT_S", "NOT_RETURNED",
            "RuntimeStreamEnded"]
