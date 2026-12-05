@@ -69,7 +69,9 @@ class CallCost(BaseModel):
     """The vendor's usage object the row was priced from (``ModelUsage.vendor``)."""
     billed: str = "api"
     """Who pays (row AUTH): ``api`` (a metered key) or ``subscription`` (an official agent harness on
-    its vendor's login, ``models.logins``); its dollar figure is the runtime's own report either way."""
+    its vendor's login, ``models.logins``); the dollar figure is priced as any call's (Claude Code's
+    own report for a claude-agent-sdk process, litellm's for a Codex response), the list price of what
+    a subscription covers (``run.metrics`` ``subscription_usd``)."""
 
 
 def context_window_for(config: RoleModelConfig) -> int | None:

@@ -1211,7 +1211,8 @@ how they host the rest.
 | wire | `claude_sdk.ClaudeSdkBackend` | `codex_sdk.CodexBackend` |
 |---|---|---|
 | process | the `claude` CLI via `ClaudeSDKClient` | `codex app-server` via `openai_codex.CodexClient` |
-| auth | `models.logins.resolve_credential` (row AUTH): an Anthropic member's login `CLAUDE_CODE_OAUTH_TOKEN` first (no key variable then), else `ANTHROPIC_API_KEY`, the parent's or the member's live key `_with_live_anthropic_key` stamps (its `key_env` copied in); none set, the stored subscription credential (`jail.coder_policy`) | an OpenAI member's ChatGPT login first (a 0600 copy of `<runtime_dir>/logins/openai-codex/auth.json` in its `CODEX_HOME`, `cli_auth_credentials_store="file"`, `forced_login_method="chatgpt"`, no API-key login, a refreshed copy written back at `stop`); else the vendor key named by the member's `key_env`, **defaulting to the provider's standard variable** when the member names none, in the child's environment (`forced_login_method=api`); any other vendor keys only |
+| auth | `models.logins.resolve_credential` (row AUTH): an Anthropic member's login `CLAUDE_CODE_OAUTH_TOKEN` first (no key variable then), else `ANTHROPIC_API_KEY`, the parent's or the member's live key `_with_live_anthropic_key` stamps (its `key_env` copied in); none set, none (the stored `~/.claude` credential is bound into no jail, R5) | an OpenAI member's ChatGPT login first (a 0600 copy of `<runtime_dir>/logins/openai-codex/auth.json` in its `CODEX_HOME`, `cli_auth_credentials_store="file"`, `forced_login_method="chatgpt"`, no API-key login, a refreshed copy written back and the copy removed at `stop`, a leftover one written back before the
+next seed); else the vendor key named by the member's `key_env`, **defaulting to the provider's standard variable** when the member names none, in the child's environment (`forced_login_method=api`); any other vendor keys only |
 | role prompt | `prompts/coder.md` as `system_prompt` (replaces) | the same text as `developerInstructions` (layers over Codex's own tool instructions) |
 | tool surface | an explicit `allowed_tools` list | Codex's fixed built-ins plus `tools.web_search` |
 | reach | the OS jail, through a launcher at `cli_path` | the OS jail, through a launcher at `codex_bin`; Codex's own sandbox stands down (`danger-full-access`, approvals `never`): it is bubblewrap too and cannot nest |
@@ -2199,9 +2200,9 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
     fabricated result would live. The temp root is dropped rather than demoted because trial working
     trees live under it, and a readable one would let one author read another's solution — which
     invalidates a repeated-trial measurement instead of breaking anything visibly.
-    `~/.claude/.credentials.json` is bound read-only **at the address the CLI will read**, not at its
-    own path: the jail replaces `$HOME`, so a same-path bind leaves it somewhere the process never
-    looks (every Claude author died that way, 2026-08-20).
+    No credential file is bound (main's ruling R5, row AUTH): the operator's
+    `~/.claude/.credentials.json`, bound into every coder jail until then (a coder of any vendor could
+    read it from its shell), is gone; the Claude login comes only from `CLAUDE_CODE_OAUTH_TOKEN`.
   - `jail.coder_home(label)` → `Path` — a writable `$HOME` for one author, on **local disk** rather
     than under the runtime dir like `jail_home`: both harness CLIs keep state in SQLite and the
     runtime dir is an NFS mount, where it cannot take locks. Bound writable by the policy itself, so
@@ -2638,3 +2639,4 @@ says otherwise.
   the token, no key; Codex: an `auth.json` copy, forced ChatGPT login, no API-key login, written back at
   `stop`; `preferred_auth_method`, ignored by Codex 0.171, removed); `coder.session_start` names
   `credential` and `billed`.
+- 2026-12-05 — Row AUTH review fixes: `jail.coder_policy` binds no `~/.claude/.credentials.json` (R5); both coder backends call `models.logins.refuse_login` on the login's own refusal signals, so the next session resolves the key, with no mid-turn failover (R8); the Codex coder retires its `auth.json` copy at `stop` and a leftover one before seeding (`models.logins.retire_codex_copy`, #8, #9).

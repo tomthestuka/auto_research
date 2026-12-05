@@ -282,6 +282,7 @@ async def _drive_author(
     """
     from claude_agent_sdk import (
         AssistantMessage,
+        RateLimitEvent,
         ResultMessage,
         TextBlock,
         ToolResultBlock,
@@ -291,7 +292,17 @@ async def _drive_author(
 
     await client.query(message)
     chunks: list[str] = []
+    # The login's signals (row AUTH, main's ruling R8): a refusal blocks the login, so the next coder
+    # session resolves the key; this turn is not failed over.
+    signals: dict[str, Any] = {"error": None, "rejected": False, "resets_at": None}
     async for msg in client.receive_response():
+        if isinstance(msg, RateLimitEvent):
+            info = msg.rate_limit_info
+            if info.status == "rejected":
+                signals.update(rejected=True, resets_at=info.resets_at)
+            continue
+        if isinstance(msg, AssistantMessage) and getattr(msg, "error", None):
+            signals["error"] = str(msg.error)
         if isinstance(msg, AssistantMessage):
             for block in getattr(msg, "content", []) or []:
                 if isinstance(block, TextBlock):
@@ -320,6 +331,15 @@ async def _drive_author(
                     )
         elif isinstance(msg, ResultMessage):
             turn_usd = await _record_coder_cost(msg, coder_model, billed)
+            if billed == "subscription" and getattr(msg, "is_error", False):
+                from auto_research.models.logins import refuse_login
+                from auto_research.units.runtimes.claude_agent_sdk import login_refusal
+
+                refused = login_refusal(getattr(msg, "api_error_status", None), signals["error"],
+                                        signals["rejected"])
+                if refused is not None:
+                    refuse_login("anthropic", reason=refused,
+                                 resets_at=signals["resets_at"] if refused == "usage_limit" else None)
             await emit(
                 monitor, "coder.turn_end", level=5,
                 summary=f"coder turn ended ({msg.num_turns} turns)",

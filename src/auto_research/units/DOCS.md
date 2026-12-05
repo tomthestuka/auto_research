@@ -1000,7 +1000,8 @@ called `_react_loop`, so the channel, the kept turn, the wake and the turn's out
   `forced_login_method="chatgpt"`), written back at close when refreshed. A refused login is
   `Failed(LoginRefused)` (Claude: `api_error_status` 401/403/429, `AssistantMessage.error`, a rejecting
   `RateLimitEvent`; Codex: `codexErrorInfo` `unauthorized`/`usageLimitExceeded`, its reset from
-  `account/rateLimits/updated`, read on a daemon thread over the client's global notifications), and
+  `account/rateLimits/updated`, drained from the client's global notifications when the failed turn
+  is read: the SDK's one reader thread queues it before the turn's completion), and
   `fail_over` goes on on the key: Claude reopens its session id in a new CLI process; Codex closes its
   app-server and goes on in a new one on a new thread carrying the old rollout's items (R2e's resume
   path; main's ruling B, since Codex 0.171 refuses a live API-key login under a forced ChatGPT login). A session's home is kept (`units.runtimes.session_home`, below). `SessionDriver.resumes` is
@@ -2255,3 +2256,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   `session.open` (`credential`, `billed`) and their costs (`billed`), and fail a refused login over
   (`fail_over`: Claude a new CLI process resuming its session; Codex a new app-server over R2e's
   resume path, main's ruling B); Codex's `CONFIG` drops `preferred_auth_method` (ignored by 0.171).
+- 2026-12-05 — Row AUTH review fixes: a resumed booking is billed as the dead process's `session.open` recorded (#4); a reopen on the key that fails is `SessionNotResumable` and the driver reseeds (`reseed(history, reason=)`; Codex starts a new app-server, #6); the Codex reset is drained before the refusal is built (no watcher thread, #10); Claude's login signals are cleared at each request's `message_start` (#11); the failover `session.open` carries `booked_through` (#15); a Codex unit's `auth.json` copy is retired at close and before `prune_home` (#8, #9).

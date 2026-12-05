@@ -135,6 +135,18 @@ LOGIN_ERRORS: Mapping[str, str] = {"authentication_failed": "unauthorized", "bil
 LOGIN_STATUSES: Mapping[int, str] = {401: "unauthorized", 403: "unauthorized", 429: "usage_limit"}
 
 
+def login_refusal(status: int | None, error: str | None, rejected: bool) -> str | None:
+    """The refusal (``unauthorized``, ``usage_limit``) a failed CLI turn on the login stands for, read
+    from the CLI's own signals: the API's status (``ResultMessage.api_error_status``), the assistant
+    message's ``error``, a ``RateLimitEvent`` that rejected the request; ``None`` for any other
+    failure. Shared by the unit runtime and the Claude coder (row AUTH)."""
+    if status in LOGIN_STATUSES:
+        return LOGIN_STATUSES[status]
+    if error in LOGIN_ERRORS:
+        return LOGIN_ERRORS[error]
+    return "usage_limit" if rejected else None
+
+
 class ClaudeTurnError(RuntimeError):
     """An SDK turn the CLI ended as an error. ``status_code`` is the API's status when the provider
     answered with the error (``ResultMessage.api_error_status``), else ``None``."""
@@ -266,6 +278,7 @@ class ClaudeAgentRuntime:
         self._login_error: str | None = None
         self._limit_resets: float | None = None
         self._limit_rejected = False
+        self._booking_billed: str | None = None  # a resume's booking of a dead process (row AUTH)
 
     # -- the contract --
 
@@ -317,7 +330,12 @@ class ClaudeAgentRuntime:
         data: dict[str, Any] = {"session_id": session_id, "reason": "resume"}
         self.booked_through = session.get("booked_through")
         if session.get("unfinished"):
-            data.update(await self._book_transcript(found[-1], session.get("booked_through")))
+            # Billed as the dead process was (its ``session.open``'s ``billed``, row AUTH).
+            self._booking_billed = session.get("billed")
+            try:
+                data.update(await self._book_transcript(found[-1], session.get("booked_through")))
+            finally:
+                self._booking_billed = None
         if session.get("tail") is not None:
             data["rewritten"] = await asyncio.to_thread(
                 _rewrite_tail, found[-1], session["tail"], dict(session.get("answers") or {}))
@@ -589,16 +607,26 @@ class ClaudeAgentRuntime:
         self._cost_key = f"{getattr(self.unit, 'agent_key', None) or self.unit.role}/{uuid.uuid4().hex[:8]}"
         launcher, env = self._launcher(credential)
         self._options = dataclasses.replace(self._options, env=env, cli_path=str(launcher))
-        await self._connect(resume=self.session_id)
+        try:
+            await self._connect(resume=self.session_id)
+        except Exception as exc:  # noqa: BLE001 — the CLI would not take the session up (R2e)
+            from auto_research.harness.runtime import SessionNotResumable
+
+            client, self._client = self._client, None
+            if client is not None:
+                await asyncio.gather(client.disconnect(), return_exceptions=True)
+            raise SessionNotResumable(f"the {self.name} CLI did not resume it on the key: {exc!r}") from exc
         report = getattr(self.spec, "on_session", None)
         if report is not None:
-            await report({"session_id": self.session_id, "reason": "failover"})
+            await report({"session_id": self.session_id, "reason": "failover",
+                          "booked_through": self.booked_through})
         return credential.label
 
-    async def reseed(self, history: list) -> None:
+    async def reseed(self, history: list, *, reason: str = "compaction") -> None:
         """A new CLI process on the session's options (a fresh conversation, the old process
         ended); ``history`` goes before the next ``send`` as a new session's history does. Its cost
-        is a new process's (a cumulative figure of its own)."""
+        is a new process's (a cumulative figure of its own). ``reason`` names it on ``session.open``
+        (``compaction``; ``failover`` when a refused login's session could not be reopened)."""
         self._closing = True
         self._poke()
         reader, self._reader = self._reader, None
@@ -628,7 +656,7 @@ class ClaudeAgentRuntime:
         self._options = dataclasses.replace(self._options, session_id=self.session_id)
         report = getattr(self.spec, "on_session", None)  # a spec with no driver records nothing
         if report is not None:
-            await report({"session_id": self.session_id, "reason": "compaction"})
+            await report({"session_id": self.session_id, "reason": reason})
         await self._connect()
 
     async def _connect(self, resume: str | None = None) -> None:
@@ -882,6 +910,8 @@ class ClaudeAgentRuntime:
     def _stream(self, event: Mapping[str, Any]) -> None:
         kind = event.get("type")
         if kind == "message_start":
+            # A request's own login signals only (row AUTH): an earlier request's never classify it.
+            self._login_error, self._limit_resets, self._limit_rejected = None, None, False
             message = event.get("message") or {}
             self._open = _request(message.get("id"), message.get("usage"))
             self._streamed = message.get("id") or self._streamed
@@ -974,16 +1004,11 @@ class ClaudeAgentRuntime:
             self._emit(Stopped(stop=last.stop if last else "unknown", content=last.content if last else ""))
 
     def _login_refusal(self, status: int | None) -> str | None:
-        """The refusal (``unauthorized``, ``usage_limit``) a failed turn on the login stands for, read
-        from the CLI's own signals (the API's status, the assistant message's ``error``, a rejecting
-        ``RateLimitEvent``); ``None`` off the login or for any other failure."""
+        """The refusal a failed turn on the login stands for (:func:`login_refusal`); ``None`` off the
+        login."""
         if self.credential is None or not self.credential.login:
             return None
-        if status in LOGIN_STATUSES:
-            return LOGIN_STATUSES[status]
-        if self._login_error in LOGIN_ERRORS:
-            return LOGIN_ERRORS[self._login_error]
-        return "usage_limit" if self._limit_rejected else None
+        return login_refusal(status, self._login_error, self._limit_rejected)
 
     def _end_turn(self) -> None:
         """Our SDK turn is over: its deferred interrupt dropped, its never-echoed steers moved out of
@@ -1138,8 +1163,10 @@ class ClaudeAgentRuntime:
             CURRENT_INSTANCE.reset(token)
 
     def _billed(self) -> str:
-        """Who pays for this process's requests: the subscription on the login, else the API."""
-        return getattr(getattr(self, "credential", None), "billed", None) or "api"
+        """Who pays for this process's requests: the subscription on the login, else the API; a
+        dead process's requests booked at a resume, as its ``session.open`` recorded."""
+        recorded = getattr(self, "_booking_billed", None)
+        return recorded or getattr(getattr(self, "credential", None), "billed", None) or "api"
 
     async def _blocks(self, text: str, figures: Sequence[Any], documents: Sequence[Any]) -> list[dict]:
         """A user message with media as the API's content blocks, each medium through the model-input

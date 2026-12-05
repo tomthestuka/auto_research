@@ -310,11 +310,14 @@ def _ledger(run: Any, name: str) -> list[dict]:
 
 
 async def _claude_turn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: dict[str, str], *,
-                       filing: bool = True, **options: Any) -> tuple[Any, list[FakeCli], dict[str, list[dict]]]:
+                       filing: bool = True, work: bool = False,
+                       **options: Any) -> tuple[Any, list[FakeCli], dict[str, list[dict]]]:
     """One worker turn on claude-agent-sdk with ``env`` as the Anthropic credentials, set once the run
     is open: the run replaces the provider keys with stand-ins of its own (W4). Each name is first set
     here, so the process's own value is what the test's teardown puts back. ``filing``: the worker's
-    filing script (else none: a turn whose model is never called)."""
+    filing script (else none: a turn whose model is never called); ``work``: a toolkit call first (a
+    door call minting a receipt), so a refusal at the second request lands mid-turn. The lines hold
+    the whole ledger under ``"all"`` and the run's ``receipts`` of the worker's results."""
     from auto_research.models import keys
 
     names = (LOGIN_VAR, "ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY_FALLBACK")
@@ -328,8 +331,12 @@ async def _claude_turn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: dic
                 monkeypatch.delenv(name, raising=False)
         keys.reset_pools()
         clis = _on_claude_sdk(run, **options)
-        turn = await run.turn("worker", run.file_script("worker") if filing else [])
-        lines = {name: _ledger(run, name) for name in ("session.open", "auth.failover", "cost.call")}
+        script = [*(run.evidence_steps("worker") if work else []), *(run.file_script("worker") if filing else [])]
+        turn = await run.turn("worker", script)
+        lines: dict[str, Any] = {name: _ledger(run, name) for name in ("session.open", "auth.failover", "cost.call",
+                                                                       "tool_call", "session.reseed")}
+        lines["all"] = run.ledger_events()
+        lines["receipts"] = run.receipts.receipts(source=run.source("worker"), kind="result")
         return turn, clis, lines
 
 
@@ -343,19 +350,24 @@ def test_a_claude_session_runs_on_the_login_and_records_it(monkeypatch, tmp_path
     # model handle, whose adapter books calls of its own, which no real CLI makes.
     cli_costs = [d for d in lines["cost.call"] if d.get("price_source") == "claude_sdk"]
     assert cli_costs and {d.get("billed") for d in cli_costs} == {"subscription"}
-    assert TOKEN not in json.dumps(lines)  # names only on the ledger
+    assert TOKEN not in json.dumps(lines["all"], default=str)  # names only, anywhere on the ledger
     assert not lines["auth.failover"]
 
 
 @pytest.mark.parametrize("refusal, reason", [("rate_limit", "usage_limit"), ("authentication_failed", "unauthorized")])
 def test_a_login_the_subscription_refuses_fails_over_to_the_key_and_the_turn_files(monkeypatch, tmp_path,
                                                                                   refusal, reason):
-
+    """Refused mid-turn (review #5): the second request of the login process, after its first
+    request's toolkit call ran; that call runs once, mints one receipt, and the turn files."""
     turn, clis, lines = _run(_claude_turn(tmp_path, monkeypatch, {LOGIN_VAR: TOKEN, "ANTHROPIC_API_KEY": KEY},
-                                          refuse_login=refusal))
+                                          work=True, refuse_login=refusal, refuse_at=2))
     assert turn.filed and turn.error is None, turn.error
+    assert ("refused", refusal) in clis[0].log
+    assert [d["tool"] for d in lines["tool_call"]].count("research_toolkit_demo_utils_band_pa_summary") == 1
+    assert len(lines["receipts"]) == 1
     (failover,) = lines["auth.failover"]
     assert (failover["from"], failover["to"], failover["reason"]) == ("login", "primary", reason)
+    assert failover["outcome"] == "resumed"
     assert failover["provider"] == "anthropic" and failover["runtime"] == "claude-agent-sdk"
     assert (failover.get("resets_at") is not None) == (reason == "usage_limit")
     envs = [env for cli in clis for env in cli.envs]
@@ -368,15 +380,33 @@ def test_a_login_the_subscription_refuses_fails_over_to_the_key_and_the_turn_fil
     assert any(d.get("reason") == "failover" for d in lines["session.open"])
     cli_costs = [d for d in lines["cost.call"] if d.get("price_source") == "claude_sdk"]
     assert {d.get("billed") for d in cli_costs} == {"subscription", "api"}  # each process by its credential
-    assert TOKEN not in json.dumps(lines) and KEY not in json.dumps(lines)
+    ledger = json.dumps(lines["all"], default=str)
+    assert TOKEN not in ledger and KEY not in ledger
 
 
-def test_a_refused_login_with_no_key_left_ends_the_turn_account_wide(monkeypatch, tmp_path):
+def test_a_session_the_cli_cannot_reopen_on_the_key_restarts_from_the_ledger_and_files(monkeypatch, tmp_path):
+    """Review #6: the reopen on the key fails (``SessionNotResumable``): the session restarts on the
+    key from the shadow transcript (R2e's reseed), recorded with its outcome, and the turn files."""
+    turn, clis, lines = _run(_claude_turn(tmp_path, monkeypatch, {LOGIN_VAR: TOKEN, "ANTHROPIC_API_KEY": KEY},
+                                          work=True, refuse_login="rate_limit", refuse_at=2, refuse_resume=True))
+    assert turn.filed and turn.error is None, turn.error
+    (failover,) = lines["auth.failover"]
+    assert (failover["to"], failover["outcome"]) == ("primary", "reseeded") and failover.get("error")
+    reopened = [d for d in lines["session.open"] if d.get("reason") == "failover"]
+    assert reopened and reopened[-1]["credential"] == "primary"
+    assert [d["tool"] for d in lines["tool_call"]].count("research_toolkit_demo_utils_band_pa_summary") == 1
+
+
+@pytest.mark.parametrize("refusal, status", [("authentication_failed", "api"), ("rate_limit", "api"),
+                                             ("authentication_failed", None)])
+def test_a_refused_login_with_no_key_left_ends_the_turn_account_wide(monkeypatch, tmp_path, refusal, status):
+    """Main's ruling R6: a refusal no key relieves is account-wide whatever its reason or status (a
+    401, a 429 usage limit, an ``authentication_failed`` the API gave no status for)."""
     from auto_research.harness.loop import ModelCallFailed
 
     turn, clis, lines = _run(_claude_turn(tmp_path, monkeypatch, {LOGIN_VAR: TOKEN}, filing=False,
-                                          refuse_login="authentication_failed"))
-    assert ("refused", "authentication_failed") in clis[0].log  # it ran on the login
+                                          refuse_login=refusal, refuse_status=status))
+    assert ("refused", refusal) in clis[0].log  # it ran on the login
     assert isinstance(turn.error, ModelCallFailed) and turn.error.account_wide, turn.error
     assert not lines["auth.failover"]
 
@@ -522,3 +552,288 @@ def test_a_member_on_its_own_vendors_harness_is_satisfied_by_its_login(monkeypat
 def test_the_env_template_names_the_claude_login():
     text = (Path(__file__).resolve().parents[1] / ".env.example").read_text(encoding="utf-8")
     assert LOGIN_VAR in text and "codex login --device-auth" in text
+
+
+# ── review fixes (main's rulings R6-R9 and the mechanical findings, 2026-12-05) ─────────────
+
+
+def test_a_login_refused_while_the_turn_stops_for_a_compaction_fails_over_and_the_turn_files(tmp_path,
+                                                                                           monkeypatch):
+    """Review #2: a refused login that ends the runtime's turn while it stops for our compaction
+    (``DrivenTurn._to_stop``) moves the session to the key, recorded without the notice (the
+    compaction's record opens the next SDK turn), and the turn compacts and files."""
+    from auto_research.harness.runtime import Failed, LoginRefused, Stopped
+    from auto_research.models.types import ModelResponse, ModelUsage, ToolCall
+    from auto_research.units.runtime import SessionDriver
+    from tests.doubles import ScriptedRuntime
+    from tests.runtimes import scripted
+    from tests.test_session_compaction import _compaction, _lines, _sections, _window
+
+    class Refusing(ScriptedRuntime):
+        """Its turn, stopped for the compaction, ends refused on the login instead; its
+        ``fail_over`` (the driver's side under test) moves it to the key."""
+
+        failed_over: list = []
+
+        def _emit(self, event):
+            if isinstance(event, Stopped) and event.interrupted and not self.failed_over:
+                event = Failed(LoginRefused("refused on the login", provider="anthropic",
+                                            reason="usage_limit", status=429, resets_at=123.0),
+                               provider="anthropic")
+            super()._emit(event)
+
+        async def fail_over(self, cause):
+            self.failed_over.append(cause.reason)
+            return "primary"
+
+    _compaction(monkeypatch)
+
+    async def go():
+        async with open_run(tmp_path) as run:
+            unit = run.seats["worker"]
+            unit.driver = SessionDriver(unit, scripted(Refusing))
+            _window(unit)
+            first = ModelResponse(stop="tool_use", tool_calls=[
+                ToolCall(id="c1", name="list_peers", arguments={})], usage=ModelUsage(input_tokens=90_000))
+            fork = ModelResponse(stop="end_turn", parsed=_sections())
+            return await run.turn("worker", [first, fork, *run.file_script("worker")])
+
+    turn = asyncio.run(go())
+    assert turn.filed and turn.error is None, turn.error
+    (failover,) = _lines(turn, "auth.failover")
+    assert (failover["to"], failover["outcome"], failover["reason"]) == ("primary", "resumed", "usage_limit")
+    assert "message" not in failover  # no notice: the record opens the next SDK turn
+    assert Refusing.failed_over == ["usage_limit"]
+    assert _lines(turn, "compaction")
+
+
+def test_a_claude_resume_books_a_dead_login_process_as_billed_to_the_subscription(tmp_path):
+    """Review #4: the requests a dead CLI process on the login streamed are booked at the resume as
+    its ``session.open`` recorded them (``billed: subscription``), not by the resuming process."""
+    from types import SimpleNamespace
+
+    from auto_research.observability.costs import install_cost_meter
+    from auto_research.units.runtimes.claude_agent_sdk import ClaudeAgentRuntime
+    from tests.test_unit_session_resume import _assistant
+
+    member = RoleModelConfig(name="m", provider="anthropic", model="claude-sonnet-5")
+    transcript = tmp_path / "s.jsonl"
+    transcript.write_text("\n".join([json.dumps({"type": "user", "message": {"role": "user", "content": "t"}}),
+                                     _assistant("m1", 10)]))
+    booked: list = []
+
+    async def go():
+        meter = install_cost_meter(run_id="auth-resume-book")
+
+        async def record(*args, **kwargs):
+            booked.append(kwargs.get("billed"))
+
+        meter.record_call = record
+        runtime = ClaudeAgentRuntime(SimpleNamespace(role="worker", definition=None, agent_key="w",
+                                                     model=SimpleNamespace(config=member)))
+        runtime._booking_billed = "subscription"  # what ``resume`` sets from the recorded line
+        await runtime._book_transcript(transcript, None)
+
+    asyncio.run(go())
+    assert booked == ["subscription"]
+
+
+def _metrics_ledger(path: Path) -> None:
+    """Priced calls on a ledger, through production's meter: one on a key, one billed to the
+    subscription, and a CLI's session total billed to it."""
+    from auto_research.monitor import RunMonitor
+    from auto_research.observability.costs import CostMeter
+    from tests.test_run_metrics import PRICED, _price_map
+
+    async def go():
+        meter = CostMeter(monitor=RunMonitor(chatter=10, jsonl_path=path))
+        meter.prices = _price_map()
+        from auto_research.models.types import ModelUsage
+
+        await meter.record_call("analyst", PRICED, ModelUsage(input_tokens=3))  # $3, api
+        await meter.record_call("analyst", PRICED, ModelUsage(input_tokens=5), billed="subscription")  # $5
+        await meter.record_session_total(role="analyst", member="m", provider="anthropic", model="x",
+                                         session_id="s", cumulative_usd=2.0, billed="subscription")  # $2
+
+    asyncio.run(go())
+
+
+def test_the_run_metrics_say_what_a_subscription_was_billed(tmp_path):
+    """Main's ruling R9: ``run.metrics`` (and so ``result.json``) holds ``subscription_usd`` beside
+    the total, and ``/status`` reads one line "of which billed to a subscription"."""
+    from auto_research.hitl.commands import CommandContext, dispatch_command
+    from auto_research.monitor.metrics import ledger_metrics
+    from auto_research.run_control import RunControl
+
+    ledger = tmp_path / "monitor.jsonl"
+    _metrics_ledger(ledger)
+    metrics = ledger_metrics(ledger)
+    assert metrics["cost_usd"] == 10 and metrics["subscription_usd"] == 7
+
+    async def answer(question: str) -> str:
+        return "ok"
+
+    reply = asyncio.run(dispatch_command("/status", CommandContext(
+        run_control=RunControl(), roster=lambda: [], monitor_jsonl_path=ledger, status_answer=answer)))
+    assert "$10.0000 over 3 call(s), of which billed to a subscription $7.0000" in reply
+
+
+def test_a_codex_copy_is_written_back_and_removed_at_close_and_a_leftover_one_before_reuse(monkeypatch, tmp_path):
+    """Review #8, #9: a session's copy is written back when refreshed and then removed, so no refresh
+    token stays in the run folder; a copy a dead process left is written back before the home is
+    pruned or seeded again."""
+    from auto_research.models.logins import retire_codex_copy, seed_codex_home
+
+    _runtime_dir(monkeypatch, tmp_path)
+    login = write_codex_login(codex_auth("2026-12-01T00:00:00.000000Z"))
+    home = tmp_path / "session"
+    copy = seed_codex_home(home)
+    assert retire_codex_copy(home) is False and not copy.exists()
+    seed_codex_home(home)
+    refreshed = codex_auth("2026-12-05T00:00:00.000000Z")
+    copy.write_text(json.dumps(refreshed), encoding="utf-8")
+    assert retire_codex_copy(home) is True and not copy.exists()
+    assert json.loads(login.read_text(encoding="utf-8")) == refreshed
+
+
+def test_a_credential_never_prints_its_token(monkeypatch):
+    """Review #17: a credential's repr names the label, never the value."""
+    from auto_research.models.logins import resolve_credential
+
+    monkeypatch.setenv(LOGIN_VAR, TOKEN)
+    assert TOKEN not in repr(resolve_credential(CLAUDE))
+
+
+# ── the coder: a refused login blocks it, so the next session resolves the key (main's ruling R8) ──
+
+
+class _CoderClient:
+    """The Claude coder's SDK client as ``_drive_author`` drives it: one turn the subscription
+    refused, as the CLI reports it (a rejecting rate-limit event, the error on the assistant message,
+    an error result with the API's status)."""
+
+    def __init__(self, status: int | None) -> None:
+        self.status = status
+
+    async def query(self, message):
+        pass
+
+    async def receive_response(self):
+        from claude_agent_sdk import AssistantMessage, RateLimitEvent, ResultMessage, TextBlock
+        from claude_agent_sdk.types import RateLimitInfo
+
+        yield RateLimitEvent(rate_limit_info=RateLimitInfo(status="rejected", resets_at=int(time.time()) + 600),
+                             uuid="u1", session_id="s")
+        yield AssistantMessage(content=[TextBlock(text="You've hit your limit")], model="m", error="rate_limit")
+        yield ResultMessage(subtype="success", duration_ms=1, duration_api_ms=1, is_error=True, num_turns=1,
+                            session_id="s", api_error_status=self.status)
+
+
+@pytest.mark.parametrize("status", [429, None])
+def test_a_claude_coder_refused_on_the_login_leaves_the_next_session_the_key(monkeypatch, status):
+    from auto_research.models.logins import login_blocked, resolve_credential
+    from auto_research.sandbox.coder.claude_sdk import _drive_author
+
+    monkeypatch.setenv(LOGIN_VAR, TOKEN)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", KEY)
+    assert resolve_credential(CLAUDE).label == "login"
+    asyncio.run(_drive_author(_CoderClient(status), "brief", billed="subscription"))
+    assert login_blocked("anthropic") and resolve_credential(CLAUDE).label == "primary"
+
+
+def test_a_claude_coder_on_a_key_never_blocks_the_login(monkeypatch):
+    from auto_research.models.logins import login_blocked
+    from auto_research.sandbox.coder.claude_sdk import _drive_author
+
+    asyncio.run(_drive_author(_CoderClient(429), "brief", billed="api"))
+    assert not login_blocked("anthropic")
+
+
+def test_a_codex_coder_refused_on_the_login_leaves_the_next_session_the_key(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from openai_codex.generated.v2_all import CodexErrorInfo, TurnError
+
+    from auto_research.models.logins import login_blocked, resolve_credential
+    from auto_research.sandbox.coder.codex_sdk import CodexBackend
+
+    _runtime_dir(monkeypatch, tmp_path)
+    write_codex_login()
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-oai")
+    backend = CodexBackend(member=CODEX_OPENAI, worktree=tmp_path, system_prompt="p")
+    assert backend.credential.login
+    error = TurnError(message="You've hit your usage limit.", codex_error_info=CodexErrorInfo("usageLimitExceeded"))
+    note = SimpleNamespace(method="turn/completed", payload=SimpleNamespace(
+        turn=SimpleNamespace(status="failed", error=error)))
+    asyncio.run(backend._record_notification(note, []))
+    assert login_blocked("openai") and resolve_credential(CODEX_OPENAI).label == "primary"
+
+
+# ── the launch refresh of a stale Codex login (main's ruling R7) ─────────────────────────────
+
+
+#: A stand-in for the Codex app-server (``$CODEX_BIN``, which ``resolve_codex_bin`` reads): the JSON-RPC
+#: it is asked at the launch refresh, ``initialize`` then ``account/read {refreshToken: true}``. A login
+#: whose refresh token is ``rt-revoked`` is refused as Codex refuses one; any other is refreshed in place
+#: (a new ``last_refresh``). Host python, which every jail mounts (``/usr``).
+_FAKE_APP_SERVER = r"""#!/usr/bin/python3 -I
+import datetime, json, os, sys
+home = os.environ["CODEX_HOME"]
+for line in sys.stdin:
+    msg = json.loads(line)
+    if "id" not in msg:
+        continue
+    if msg.get("method") == "initialize":
+        out = {"id": msg["id"], "result": {"userAgent": "codex_cli_rs/0.171.0"}}
+    elif msg.get("method") == "account/read":
+        path = os.path.join(home, "auth.json")
+        auth = json.load(open(path))
+        if auth["tokens"]["refresh_token"] == "rt-revoked":
+            out = {"id": msg["id"], "error": {"code": -32603,
+                   "message": "Your access token could not be refreshed. Please log out and sign in again."}}
+        else:
+            auth["last_refresh"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+            json.dump(auth, open(path, "w"))
+            out = {"id": msg["id"], "result": {"requiresOpenaiAuth": True}}
+    else:
+        out = {"id": msg["id"], "result": {}}
+    sys.stdout.write(json.dumps(out) + "\n")
+    sys.stdout.flush()
+"""
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("revoked, key, outcome", [(False, True, "refreshed"), (True, True, "warning"),
+                                                    (True, False, "refused")])
+def test_a_stale_codex_login_is_refreshed_at_launch_and_a_failed_refresh_warns_only_beside_a_key(
+        monkeypatch, tmp_path, revoked, key, outcome):
+    """Main's ruling R7: a login staler than ``codex_login_refresh_days`` is refreshed once, in one
+    jailed app-server; a refresh that fails is a ``PreflightWarning`` when every matched OpenAI member
+    has a key, a refusal when the login is its only credential."""
+    from auto_research.models.logins import codex_login_stale
+    from auto_research.preflight import PreflightWarning
+    from tests.seats import SeatOverride
+
+    _runtime_dir(monkeypatch, tmp_path)
+    _config_with_matched(tmp_path, monkeypatch, SeatOverride("openai", "gpt-5.6-terra", harness="openai-codex"))
+    if key:
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-oai")
+    stale = codex_auth("2020-01-01T00:00:00.000000Z")
+    if revoked:
+        stale["tokens"]["refresh_token"] = "rt-revoked"
+    login = write_codex_login(stale)
+    fake = tmp_path / "bin" / "codex"
+    fake.parent.mkdir()
+    fake.write_text(_FAKE_APP_SERVER, encoding="utf-8")
+    fake.chmod(0o755)
+    monkeypatch.setenv("CODEX_BIN", str(fake))
+    if outcome == "refreshed":
+        _harness_logins()
+        assert not codex_login_stale(login, 4)
+    elif outcome == "warning":
+        with pytest.raises(PreflightWarning, match="Please log out and sign in again"):
+            _harness_logins()
+    else:
+        with pytest.raises(RuntimeError, match="sign in again.*only credential") as raised:
+            _harness_logins()
+        assert not isinstance(raised.value, PreflightWarning)

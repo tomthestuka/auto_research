@@ -152,8 +152,14 @@ class ModelCallFailed(UnitTurnFailed):
     @property
     def account_wide(self) -> bool:
         """An auth refusal, or every key spent — read in the vocabulary of the seat that failed
-        (``provider``). It ends the run (ruling (c), A4b), wherever it is raised."""
+        (``provider``). It ends the run (ruling (c), A4b), wherever it is raised. A refused login
+        (``harness.runtime.LoginRefused``) reaches here only when no key relieved it, whatever its
+        reason or status: a subscription is a shared account (main's ruling R6, row AUTH)."""
         if self.status_code in (401, 403):
+            return True
+        from auto_research.harness.runtime import LoginRefused
+
+        if isinstance(self.cause, LoginRefused):
             return True
         from auto_research.models.retry import is_exhausted_key_error
 

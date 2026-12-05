@@ -594,3 +594,20 @@ def test_an_openai_author_without_a_login_logs_in_with_its_key(parent_env, fake_
     member = RoleModelConfig(name="o", provider="openai", model="gpt-5.6-terra", harness="openai-codex")
     captured, client = _codex_start(tmp_path, member)
     assert len(client.logins) == 1 and not (Path(captured["env"]["CODEX_HOME"]) / "auth.json").exists()
+
+
+def test_a_deepseek_coder_jail_mounts_no_claude_credential_file(fake_bwrap, tmp_path, monkeypatch):
+    """Main's ruling R5: the operator's stored Claude login (``~/.claude/.credentials.json``) is bound
+    into no coder jail; a DeepSeek-on-codex coder's launcher (the jail it starts in) names no such file."""
+    home = tmp_path / "operator"
+    (home / ".claude").mkdir(parents=True)
+    (home / ".claude" / ".credentials.json").write_text('{"claudeAiOauth": {}}')
+    monkeypatch.setenv("HOME", str(home))
+    from auto_research.sandbox.coder.codex_sdk import CodexBackend
+
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    launcher = CodexBackend(member=_codex_member(), worktree=tree, system_prompt="p")._jail_launcher(
+        "/usr/bin/true", pass_env=("PATH",))
+    text = Path(launcher).read_text(encoding="utf-8")
+    assert "--setenv" in text and ".credentials.json" not in text and str(home / ".claude") not in text

@@ -1161,11 +1161,13 @@ class _LoginGate(FakeResponses):
     0.171: reported as ``codexErrorInfo: usageLimitExceeded``; a ChatGPT login addresses the member's
     ``openai_base_url`` at ``/responses`` with ``Authorization: Bearer <access token>``); a request
     bearing the API key is answered from the script. ``auths`` records which credential each request
-    carried."""
+    carried. ``refuse_from``: the login's first request refused (1-based; the ones before it are
+    answered from the script, so a refusal lands mid-turn)."""
 
-    def __init__(self, script: list[Any], access_token: str) -> None:
+    def __init__(self, script: list[Any], access_token: str, refuse_from: int = 1) -> None:
         super().__init__(script)
         self.access_token = access_token
+        self.refuse_from = refuse_from
         self.auths: list[str] = []
 
     async def _responses(self, request: Any) -> Any:
@@ -1175,7 +1177,7 @@ class _LoginGate(FakeResponses):
 
         on_login = self.access_token in request.headers.get("authorization", "")
         self.auths.append("login" if on_login else "key")
-        if on_login:
+        if on_login and self.auths.count("login") >= self.refuse_from:
             # With the backend's rate-limit headers, which Codex reads into ``account/rateLimits/updated``
             # (codex-rs 0.171: ``x-codex-primary-used-percent``, ``-reset-at``, ``-window-minutes``); the
             # failed turn's message names the reset only as a local clock time.
@@ -1202,10 +1204,17 @@ def test_a_codex_login_at_its_usage_limit_fails_over_to_the_key_and_the_turn_fil
     monkeypatch.setenv("OPENAI_API_KEY", "")  # the process's own value, put back at teardown
 
     async def go():
-        fake = _LoginGate(filing(), auth["tokens"]["access_token"])
+        fake = _LoginGate(filing(), auth["tokens"]["access_token"], refuse_from=2)
         url = await fake.start()
         try:
             async with open_run(tmp_path / "run") as run:
+                # Review #5: the login's first request runs a toolkit call (a receipt minted), its
+                # second is refused, so the switch lands mid-turn.
+                from tests.invariants.drivers import STORE_RECORD
+
+                fake.script.insert(0, [door_call("research_toolkit_demo_utils_band_pa_summary",
+                                                 {"csv_path": str(run.product), "src": dict(STORE_RECORD)},
+                                                 "call_tool")])
                 from auto_research.models.logins import codex_login_home
 
                 login = codex_login_home() / "auth.json"  # the run's runtime dir's
@@ -1218,16 +1227,19 @@ def test_a_codex_login_at_its_usage_limit_fails_over_to_the_key_and_the_turn_fil
                     turn = await run.turn("worker", [])
                 finally:
                     await driver.close()
-                return turn, fake, run.ledger_events()
+                return turn, fake, run.ledger_events(), run.receipts.receipts(
+                    source=run.source("worker"), kind="result")
         finally:
             await fake.aclose()
 
     try:
-        turn, fake, ledger = asyncio.run(go())
+        turn, fake, ledger, receipts = asyncio.run(go())
     finally:
         keys.reset_pools()
     assert turn.filed and turn.error is None, turn.error
-    assert fake.auths[0] == "login" and fake.auths[-1] == "key", fake.auths
+    assert fake.auths[:2] == ["login", "login"] and fake.auths[-1] == "key", fake.auths
+    calls = [e["data"]["tool"] for e in ledger if e["event"].endswith(".tool_call")]
+    assert calls.count("research_toolkit_demo_utils_band_pa_summary") == 1 and len(receipts) == 1
     (failover,) = [e["data"] for e in ledger if e["event"].endswith("auth.failover")]
     assert (failover["from"], failover["to"], failover["reason"]) == ("login", "primary", "usage_limit")
     assert failover["runtime"] == "openai-codex" and failover["resets_at"]

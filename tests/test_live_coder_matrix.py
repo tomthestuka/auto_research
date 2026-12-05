@@ -83,11 +83,11 @@ class Leg:
 
     def missing_credential(self) -> str | None:
         if self.harness == "claude-agent-sdk":
-            # The Claude author authenticates from stored subscription credentials when no key is
-            # in its environment, so either is enough to run the leg.
+            # The Claude author signs in with the user's login token or a key (row AUTH; the stored
+            # ``~/.claude`` credential is bound into no jail since main's ruling R5).
             has_key = bool(os.environ.get("ANTHROPIC_API_KEY"))
-            has_subscription = (Path.home() / ".claude" / ".credentials.json").is_file()
-            return None if (has_key or has_subscription) else "ANTHROPIC_API_KEY or ~/.claude"
+            has_subscription = bool((os.environ.get("CLAUDE_CODE_OAUTH_TOKEN") or "").strip())
+            return None if (has_key or has_subscription) else "ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN"
         if self.key_env and os.environ.get(self.key_env):
             return None
         # The OpenAI primary has run out of credit before; the pool's fallback slot is as valid a

@@ -598,9 +598,14 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   compaction is under way: the door runs nothing),
   a `Failed(LoginRefused)` from a runtime with `fail_over` (row AUTH, main's rule 9): a label →
   the counted batch placed, `FAILOVER_EVENT` (`auth.failover {instance, runtime, provider, from, to,
-  reason, status, resets_at}`, names only, the notice as a user part) recorded, `FAILOVER_NOTICE`
-  ("Your last request failed and was not answered; continue from where you were.") sent and the
-  turn goes on; `None` → today's path, `async result_held()` (returns once the caps check the request's last result made due
+  reason, status, resets_at, outcome}`, names only, the notice as a user part) recorded,
+  `FAILOVER_NOTICE` ("Your last request failed and was not answered; background commands you started
+  have ended; start again any you still need, and continue from where you were.") sent and the turn
+  goes on; a `SessionNotResumable` from `fail_over` → the session reseeded on the key from the shadow
+  transcript (`Runtime.reseed(history, reason="failover")`, `outcome: "reseeded"`); any other failure →
+  recorded `outcome: "failed"` and raised; `None` → today's path, account-wide (R6); in `_to_stop` (the
+  turn stopping for a compaction) the switch is made with no notice, the compaction's record opening the
+  next SDK turn, `async result_held()` (returns once the caps check the request's last result made due
   has run, or the turn interrupted the runtime or ended; any other result at once), `async
   native_checked(call_id)` (the same for the runtime's own tool's result, once the turn read its
   `ToolResult`),
@@ -770,3 +775,4 @@ the body (fault routing and the cancel rule, compaction).
 - 2026-12-05 — Row AUTH: `runtime.LoginRefused` and the optional `Runtime.fail_over`; `DrivenTurn`'s
   `Failed` branch fails a refused login over (`FAILOVER_EVENT` `auth.failover`, `FAILOVER_NOTICE`), the
   turn going on; no key left is today's account-wide failure.
+- 2026-12-05 — Row AUTH review fixes: `DrivenTurn._fail_over(notify=)` also in `_to_stop` (#2), a reopen that fails reseeds on the key (`outcome`, #6), the notice names the ended background commands (#14); `ModelCallFailed.account_wide` is true for an unrelieved `LoginRefused` (R6).

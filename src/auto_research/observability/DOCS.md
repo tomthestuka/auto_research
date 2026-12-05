@@ -123,7 +123,8 @@ cost pie) and `usage.py` (cumulative spend rollup CLI).
   call; the payload of a `cost.call` monitor event. `price_source`: `litellm`, `litellm_counts`, `claude_sdk`,
   `unpriced` (`costs.LITELLM`, `LITELLM_COUNTS`, `CLAUDE_SDK`, `UNPRICED`). `billed` who pays (row AUTH):
   `api`, or `subscription` for an official agent harness on its vendor's login (`models.logins`), its
-  figure still the runtime's own report. A row recorded before 2026-12-02 is read as JSON by the
+  figure priced as any call's (Claude Code's own report, or litellm's for a Codex response): the list
+  price a subscription covers. A row recorded before 2026-12-02 is read as JSON by the
   ledger's readers, never validated.
 - `runtime_data_dir() -> Path` — re-exported from `auto_research.env`.
 - `cost_for_call(role, config, usage, prices_map=None) -> CallCost` (at the model's entry in
@@ -189,3 +190,4 @@ Compacted 2026-08-05, again 2026-09-24 and 2026-10-19 (every entry); detail in g
   (`prices.bind` deleted); a failed attempt reaches LangSmith as the ledger books it (main's ruling B5).
 - 2026-12-05 — Row AUTH: `CallCost.billed` (`api` | `subscription`), passed by `record_call` and
   `record_session_total` from the credential a harness process runs on.
+- 2026-12-05 — Row AUTH review (#19): `CallCost.billed`'s figure is priced as any call's (Claude Code or litellm), the list price a subscription covers.

@@ -336,14 +336,23 @@ member on `auto_research` reads no login and passes none.
   401/403/429, `AssistantMessage.error` `authentication_failed`/`billing_error`/`rate_limit`, a
   `RateLimitEvent` `rejected`; Codex: `codexErrorInfo` `unauthorized`/`usageLimitExceeded`, the reset
   from `account/rateLimits/updated`) blocks the login (`refuse_login`): `unauthorized` for the process,
-  `usage_limit` until its reset; the session goes on on the key (`harness.runtime.LoginRefused`,
-  `harness/DOCS.md`). A refusal is never account-wide while a key remains.
+  `usage_limit` until its reset (a Claude 429 with no `RateLimitEvent` reset: for the process, R8);
+  the session goes on on the key (`harness.runtime.LoginRefused`, `harness/DOCS.md`). A refusal is never
+  account-wide while a key remains, and always account-wide when none does, whatever its reason or
+  status (a subscription is a shared account; main's ruling R6, `harness.loop.ModelCallFailed`).
+- The coder (main's ruling R8): both coder backends block the login on the same signals
+  (`refuse_login`), so the next coder session resolves the key; a coder turn is not failed over
+  mid-turn (its refused turn reaches the holder as the harness's error text).
 - Measured on Codex 0.171 (row AUTH probe, offline): `forced_login_method="chatgpt"` refuses a live
   `account/login/start apiKey` ("API key login is disabled. Use ChatGPT login instead."); without it a
   file store writes the key into `auth.json`; `preferred_auth_method` is ignored (its stderr). So a
   Codex session fails over in a new app-server on the key (main's ruling B), and the setting is gone.
 - A Codex login staler than `codex_login_refresh_days` (orchestration.yaml, default 4) is refreshed
-  once at launch in one jailed app-server over the login home (`account/read {refreshToken: true}`).
+  once at launch in one jailed app-server over the login home (`account/read {refreshToken: true}`); a
+  refresh that fails is a `PreflightWarning` when every matched OpenAI member also has a key, a refusal
+  when the login is a member's only credential (main's ruling R7). Not yet run against a real login.
+- Each session's Codex copy is written back and removed at close (`retire_codex_copy`), and a copy a
+  dead process left is written back before its home is pruned or seeded (review #8, #9).
 - The ledger names the credential, never a value: `session.open` and `coder.session_start` carry
   `credential` (`login|primary|fallback1`) and `billed` (`subscription|api`); `cost.call` carries
   `billed`.
@@ -691,10 +700,12 @@ member on `auto_research` reads no login and passes none.
   and not refused; else `key_credential(member)` (the live key through `keys.resolve_key`, labelled
   by the pool's slot). A non-matching pairing never reads a login.
 - `logins.refuse_login(provider, *, reason, resets_at=None)` (`unauthorized` | `usage_limit`) /
-  `logins.login_blocked(provider)` / `logins.clear_logins()` — the process-wide refusals.
+  `logins.login_blocked(provider)` / `logins.clear_logins()` / `logins.release_login(provider)` — the
+  process-wide refusals (`release_login`: one entry, `tests/conftest.py`'s per-run tables).
+  `Credential.env` is left out of its repr.
 - `logins.codex_login_home()` — `runtime_data_dir()/logins/openai-codex`.
   `seed_codex_home(home)` copies its `auth.json` into a session's `CODEX_HOME` (0600, under the
-  lock); `write_back_codex_login(home) -> bool` replaces the login with a copy whose `last_refresh`
+  lock); `retire_codex_copy(home) -> bool` writes a copy back and removes it; `write_back_codex_login(home) -> bool` replaces the login with a copy whose `last_refresh`
   is newer and which still holds tokens, atomically under an `fcntl` lock beside it;
   `codex_login_stale(path, days)`; `codex_login_refresh_days()`; `refresh_codex_login()`.
 - `logins.check_harness_logins()` — preflight `harness_logins` (after `api_key_fallbacks`): for every
@@ -861,3 +872,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   login refuses a live API-key login, `preferred_auth_method` ignored (probe
   `scratchpad/auth_cap/AUTH/probe_forced.py`, offline). Main's ruling (B): Codex fails over in a new
   app-server on the key.
+- 2026-12-05 — Row AUTH review fixes: an unrelieved login refusal is account-wide (R6); a failed launch refresh warns beside a key, refuses alone (R7, `$CODEX_BIN` stand-in test); the coder blocks the login (R8); `retire_codex_copy`, `release_login`, `Credential.env` out of the repr (#8, #9, #17, #18).
