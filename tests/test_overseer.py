@@ -555,7 +555,6 @@ def test_a_review_whose_turn_never_began_is_closed_at_the_resume_without_a_model
 # ── row ON: the overseer in every run, no switch (user ruling 2026-12-05, option A) ──────────────
 
 
-@pytest.mark.xfail(strict=True, reason="row ON: the overseer's switch is removed")
 def test_no_entry_point_takes_an_overseer_switch():
     """Row ON: the overseer runs in every run, so no entry point names it: ``run_research``, the
     detached launch and its backend's argv, the CLI."""
@@ -572,7 +571,6 @@ def test_no_entry_point_takes_an_overseer_switch():
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="row ON: every run launched holds the overseer")
 def test_a_run_that_spawns_nothing_holds_the_overseer_and_never_calls_it(tmp_path, monkeypatch):
     """Row ON: the seat exists in every run (its file, ``unit.seat``, ``run.start`` ``overseer: true``)
     and costs nothing until a spawn: no model call, no ``overseer.*`` line, no call booked to it."""
@@ -594,7 +592,6 @@ def test_a_run_that_spawns_nothing_holds_the_overseer_and_never_calls_it(tmp_pat
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="row ON: a spawn is reviewed with no switch")
 def test_a_spawn_in_a_run_launched_with_no_switch_is_reviewed(tmp_path, monkeypatch):
     from tests.test_spawn import _launch as launch, _ledger
 

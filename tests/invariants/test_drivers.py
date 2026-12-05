@@ -233,7 +233,6 @@ def test_a_childs_turn_holds_its_parent_in_its_turn(tmp_path):
     assert any(e["event"] == "job.refused" for e in worker.events)
 
 
-@pytest.mark.xfail(strict=True, reason="row ON: the drivers' run holds the overseer, scripted to approve")
 def test_the_runs_overseer_approves_a_spawn_on_its_script(tmp_path):
     """Row ON: every run holds the overseer (user ruling 2026-12-05), so the drivers script its model as
     they script every seat's (:func:`drivers.approving_overseer`): a spawn the rules let go is reviewed
