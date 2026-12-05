@@ -114,6 +114,7 @@ test_data:                    # data sets the toolkit's data("<name>") tests rea
   cygx1_ixpe: /data/fzhou/XSPEC/Cyg_X-1/IXPE
   cygx1_nustar: /data/fzhou/XSPEC/Cyg_X-1/NuSTAR
   nicer_6643010101: /home/tomth/AR/ar_runtime/test_data/nicer/6643010101   # NICER cleaned events + mkf of one observation (SCORPEON tests)
+  nicer_l2_raw: /home/tomth/AR/ar_runtime/test_data/nicer/1133010132-raw   # NICER uf events, hk, auxil of an old-processing observation (nicer_l2 test)
 
 # ── Data stores (step 0b): objects over S3 + a Postgres catalog; config/DOCS.md `stores` ──
 stores:
