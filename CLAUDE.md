@@ -1813,6 +1813,12 @@ leak stands as ruled.
   (`_router._global_notifications`, review #10), to recheck at each Codex upgrade; live probes wait for the
   operator's logins.
 
+**Monolith modules** (user 2026-12-05, noted, no work now): `agents/react.py` (4,945 lines) holds every tool's
+definition and executor, the report workspace and its checks, the coding pipeline's tools and their strict-schema
+builders, and the three tool providers (§9.9's deferred "tool sets composed per definition"); `agents/roles.py`
+(1,963) the role base class and the three role classes with their turn adapters. A split by concern (a pure move,
+guarded by the oracle and the full suite) with the providers composed into tool sets is one module of its own.
+
 **Housekeeping after Phase 3** (user, 2026-12-04, parked): working conventions move out of this file and git into a
 local, untracked file beside the memory items (§3's "Coding subagents" and process items, §13 "This machine", their
 changelog lines); this file keeps repository information and the working rules every contributor needs.
