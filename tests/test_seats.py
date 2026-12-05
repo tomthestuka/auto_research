@@ -516,7 +516,7 @@ def test_a_launch_runs_two_workers_on_two_toolkits_from_their_seat_files_and_a_r
     written = yaml.safe_load((seats_dir(run_id) / "analyst_worker_1.yaml").read_text(encoding="utf-8"))
     assert written["toolkits"] == [BETA] and written["name"] == "analyst"
     seeded = {line["data"]["instance"]: line["data"] for line in _seat_lines(tmp_path / "monitor.jsonl")}
-    assert set(seeded) == {"reviewer", "librarian_io", "analyst_lead", "analyst_worker_0", "analyst_worker_1"}
+    assert set(seeded) == {"reviewer", "librarian_io", "analyst_lead", "analyst_worker_0", "analyst_worker_1", "overseer"}
     for name, data in seeded.items():
         assert data["how"] == "seeded"
         assert data["sha256"] == hashlib.sha256((seats_dir(run_id) / f"{name}.yaml").read_bytes()).hexdigest()
@@ -524,5 +524,6 @@ def test_a_launch_runs_two_workers_on_two_toolkits_from_their_seat_files_and_a_r
     again = _launch(tmp_path, monkeypatch, run_id=run_id, workers=2, resume=True)
     assert again["definitions"]["analyst_worker_1"].toolkits == (BETA,)
     assert again["tools"] == first["tools"]
-    assert [line["data"]["how"] for line in _seat_lines(tmp_path / "monitor.jsonl")].count("read") == 5
+    # The five seats and the run's overseer (row ON), each read back once.
+    assert [line["data"]["how"] for line in _seat_lines(tmp_path / "monitor.jsonl")].count("read") == 6
 

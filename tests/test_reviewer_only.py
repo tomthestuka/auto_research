@@ -193,7 +193,7 @@ def test_a_reviewer_alone_builds_its_team_by_spawn_and_files_to_the_human(tmp_pa
     (start,) = [r["data"] for r in rows if r["event"] == "run.start"]
     assert start["topology"]["name"] == "reviewer_only" and [s["name"] for s in start["topology"]["seats"]] == ["reviewer"]
     opened = {r["actor"]: r["data"] for r in rows if r["event"] == "unit.spawn"}
-    assert set(opened) == {"reviewer", "papers", worker}
+    assert set(opened) == {"reviewer", "papers", worker, "overseer"}  # the run's overseer (row ON)
     assert opened["papers"]["parent"] == opened[worker]["parent"] == "reviewer" and not opened["reviewer"].get("call")
     # The child holds the pipeline grant its parent handed it, within the parent's own.
     seat_file = next(r["data"]["path"] for r in rows if r["event"] == "unit.seat" and r["actor"] == worker)

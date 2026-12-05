@@ -22,8 +22,8 @@ REQUIRED_ROLES = frozenset(
         # live run: with no deterministic fallback left, a config missing this role must fail
         # at launch rather than at the moment someone reaches for it.
         "status_monitor",
-        # The overseer (opt-in per run, ``units.overseer``): its template is loaded with every unit
-        # definition, so its role resolves in every configuration, used or not.
+        # The overseer (every run's seat, ``units.overseer``): called at the first spawn, so its role
+        # resolves in every configuration, used or not.
         "overseer",
     }
 )

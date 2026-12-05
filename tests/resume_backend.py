@@ -561,6 +561,8 @@ def install(argv: list[str]) -> None:
         author = _CoderScript()
         author.load(coder)
         merge_flow._default_sdk_client_factory = lambda options: ScriptedCoderClient(options, author)
+    # The overseer (every run holds it, row ON) approves every spawn, unless the scenario scripts it.
+    scripts.setdefault("overseer", drivers.approving_overseer().script)
     network = Network(leg, scripts, Path(os.environ["AR_RESUME_CALLS"]))
     registry.provider_for = lambda vendor: network
     downloads.download_pdf = drivers._download

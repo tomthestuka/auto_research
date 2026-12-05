@@ -6,7 +6,7 @@
 **What production behaviour it shows.** A parent ends a child stalled mid-call, with the child's whole
 subtree, leaf to root, by its own decision. The cell cuts into the middle of the story instead of replaying it
 in real time (user rulings 2026-12-03, option 4). The run is on production's run path (``tests/live_team.py``:
-the launch, ``wire_seats``, the run's own teardown), launched with the overseer, on a team built in code: the
+the launch, ``wire_seats``, the run's own teardown), holding the overseer as every run does, on a team built in code: the
 configured reviewer (the root; the cell holds it in its turn), the configured coordinating analyst as ``lead``
 (no spawn or coding grant), and two executing analyst seats, ``worker`` under ``lead`` and ``helper`` under
 ``worker`` (the analyst role's first member; with ``AUTO_RESEARCH_HARNESS`` set, that runtime's paired member,
@@ -626,7 +626,7 @@ def test_blue_a_parent_stops_its_stalled_child_and_its_subtree(monkeypatch):
         return await live_team.watched_child_turn(team, ROOT, LEAD, brief, watch=watch, timeout=LEAD_TURN_S)
 
     try:
-        report = live_team.drive(run, monitor, topology(run, member), step, timeout=1800, overseer={})
+        report = live_team.drive(run, monitor, topology(run, member), step, timeout=1800)
     except Exception as exc:  # noqa: BLE001 — judged below: inconclusive or a failure
         raised = exc
     finally:

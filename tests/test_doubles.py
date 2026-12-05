@@ -38,6 +38,7 @@ HELPERS = {
     "tests.test_pipeline_restore._Run": "a holder's run on the fixture toolkit, live then restored",
     "tests.test_report_html._Scan": "an HTML parser reading a rendered page",
     "tests.invariants.drivers.Run": "the oracle's run on production's wiring",
+    "tests.invariants.drivers._Network": "routes each model member's calls to its own script (a provider network, outside the code under test)",
     "tests.invariants.drivers.TurnResult": "what one oracle turn showed (data)",
     "tests.invariants.drivers.Chain": "the oracle's view of a holder's coding chain",
     "tests.live_team.Team": "the shared live harness",

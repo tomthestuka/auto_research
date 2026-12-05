@@ -78,3 +78,4 @@ the run, and prints the root's last report (whether it was accepted, and its rat
 - 2026-12-01 — Docs: the CLI prints the root's last report (review S1 10); a run launched with no `--topology` runs `config/topology.yaml`.
 - 2026-12-01 — Row S review S3: `--topology` help names the configuration's `topology.yaml`; a resume may name its recorded topology (identical by canonical hash) and is refused another.
 - 2026-12-01 — Row 6a D (docs): the body agrees with the S3 review line (a resume may name its recorded topology).
+- 2026-12-05 — Row ON (user ruling): `--overseer` removed; every run holds the overseer, which reviews each spawn.

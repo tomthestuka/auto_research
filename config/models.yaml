@@ -74,7 +74,7 @@ roles:
         parameters:
           reasoning:
             effort: low
-  # The overseer: opt-in per run (run_research(overseer=True)); reviews each spawn before it goes.
+  # The overseer: one seat in every run; reviews each spawn before it goes.
   overseer:
     members:
       - name: claude_opus_5

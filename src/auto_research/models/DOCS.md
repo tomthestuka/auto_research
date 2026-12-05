@@ -52,8 +52,8 @@ providers by editing YAML alone
 ## Interfaces / Contracts
 - `config/models.yaml` must define the required roles (`REQUIRED_ROLES`): `reviewer`,
   `analyst`, `librarian_io`, the authoring roles `coder` and
-  `analyst_colead`, `status_monitor`, and `overseer` (opt-in per run; its template loads with every
-  definition, so its role resolves in every configuration). Each role maps to `members`, a non-empty list of model
+  `analyst_colead`, `status_monitor`, and `overseer` (every run's seat since row ON, called at the
+  first spawn; its role resolves in every configuration). Each role maps to `members`, a non-empty list of model
   configs. Compaction has no role: it is a fork on each seat's own model
   (`prompts/session_compactor.md` is the fork's instruction).
 - Model identifiers and per-role parameters live in YAML, not Python source.
@@ -884,3 +884,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   app-server on the key.
 - 2026-12-05 — Row CAP review fixes (main's rulings): a `refusal` stop runs no call of its response (`REFUSED_TURN_ARGUMENTS` on every call, all three adapters, R1); `model_attempt_timeout_s` 900 → 3600 (R2); `anthropic_max_output` asks only our-harness members, each with its own key, under transient retries within `PROBE_TIMEOUT_S`, a silent API refused (R3); Responses trusts an item's own `status`, the position rule only for an item without one (6a/6b).
 - 2026-12-05 — Row AUTH review fixes: an unrelieved login refusal is account-wide (R6); a failed launch refresh warns beside a key, refuses alone (R7, `$CODEX_BIN` stand-in test); the coder blocks the login (R8); `retire_codex_copy`, `release_login`, `Credential.env` out of the repr (#8, #9, #17, #18).
+- 2026-12-05 — Row ON: `overseer` described as every run's seat (no switch), called at the first spawn.

@@ -3,8 +3,10 @@
 What a team spent and what it delivered, so runs of different team shapes compare (a fixed team, a
 team that spawns and asks, a team with an overseer): spawns, jobs, channel texts, waits, tokens and
 cost per instance and per subtree, the reports accepted and the citations they hold by box, and the
-cost of each accepted evidence citation; the roots' subtrees (``roots``) and the spend outside every
-unit (``unattributed``) sum to the run's total. :func:`run_metrics` is a pure function over ledger rows
+cost of each accepted evidence citation; the roots' subtrees (``roots``), the overseer's own spend (its
+instance line: it reviews the team's spawns and is no root of its tree, row ON) and the spend outside every
+unit (``unattributed``) sum to the run's total. A verdict on work (:data:`VERDICT_CLASSES`) is no result
+report: it is counted in no report figure (main's ruling D1, row ON). :func:`run_metrics` is a pure function over ledger rows
 (``read_rows``); the run records it at its end as one ``run.metrics`` line (``graph.runtime``), the
 CLI writes it into ``result.json``, ``/status`` shows it, and ``python -m auto_research.monitor
 metrics <ledger dir>`` computes it for any past ledger.
@@ -19,6 +21,12 @@ from typing import Any
 
 #: The ledger line holding a run's counters (team ``run``, level 1), written once at the run's end.
 METRICS_EVENT = "run.metrics"
+
+#: The report classes that judge work and are no work themselves: the overseer's verdict on a spawn and the
+#: co-lead's on a submission (``agents.report_jobs``). No report figure counts them (main's ruling D1).
+VERDICT_CLASSES = frozenset({"overseer_verdict", "verdict"})
+#: The definition of the run's overseer (``units.overseer``): an instance with its own spend, no root.
+OVERSEER_DEFINITION = "overseer"
 
 #: The token classes a ``cost.call`` line carries, summed per instance.
 TOKEN_CLASSES = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens")
@@ -281,10 +289,12 @@ def run_metrics(rows: Iterable[Mapping[str, Any]], *, receipts: Any = None,
             "by_model_role": own["by_model_role"], "subtree_cost_usd": tree["cost_usd"], "subtree_tokens": tree["tokens"],
         }
     # The tree's roots (row 6a A): each starting unit, and an instance whose parent the ledger does not
-    # hold; their subtrees and the unattributed spend sum to the run's total.
+    # hold, but the overseer (row ON: it reviews the tree, it is not one); their subtrees, the overseer's
+    # own spend and the unattributed spend sum to the run's total.
     held = set(names)
     roots = {name: instance_table[name]["subtree_cost_usd"] for name in names
-             if not instance_table[name]["parent"] or instance_table[name]["parent"] not in held}
+             if (not instance_table[name]["parent"] or instance_table[name]["parent"] not in held)
+             and instance_table[name]["definition"] != OVERSEER_DEFINITION}
 
     # -- accepted reports and their citations --------------------------------------------------------
     reports: dict[str, int] = {}
@@ -302,6 +312,8 @@ def run_metrics(rows: Iterable[Mapping[str, Any]], *, receipts: Any = None,
             class_name = "answer" if data.get("entry") == "_answer_job" else kind
             from_template += 1
         class_name = class_name or "unknown"
+        if class_name in VERDICT_CLASSES:
+            continue  # a verdict on work is no result report (main's ruling D1, row ON)
         reports[class_name] = reports.get(class_name, 0) + 1
         result = _json(data.get("result"))
         report = result.get("report") if isinstance(result, Mapping) else None

@@ -11,6 +11,7 @@ driver run's message to the human.
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 from pathlib import Path
 
@@ -91,6 +92,53 @@ def test_spend_per_instance_and_subtree_from_production_writers(tmp_path):
     assert metrics["unattributed"] == {"reviewer": {"cost_usd": 7.0, "calls": 1, "by_model_role": {
         "reviewer": 7.0}, "tokens": {**dict.fromkeys(table["reviewer"]["tokens"], 0), "input_tokens": 7}}}
     assert metrics["cost_usd"] == 12 + 124 + 15 + 7 and metrics["llm_calls"] == 5 and metrics["attributed_by_role"] == 0
+
+
+def test_a_verdict_is_no_result_report_and_the_overseer_no_root(tmp_path):
+    """Main's ruling D1 (row ON): the overseer's verdict on a spawn and the co-lead's on a submission are
+    counted in no report figure; the overseer is an instance with its own spend, no root; the roots, its
+    spend and the unattributed spend sum to the run's total. Ledger written by production's writers
+    (``RunMonitor.open_instance``, ``CostMeter`` in a turn); the accepted turns' lines as the door writes them."""
+    from auto_research.agents.roles import _one_turn_at_a_time
+    from auto_research.monitor import RunMonitor
+    from auto_research.monitor.events import read_rows
+    from auto_research.monitor.metrics import run_metrics
+    from auto_research.observability.costs import CostMeter
+
+    ledger = tmp_path / "monitor.jsonl"
+
+    class Seat:
+        def __init__(self, key: str, meter: CostMeter) -> None:
+            self.agent_key, self.meter = key, meter
+
+        @_one_turn_at_a_time
+        async def turn(self, role, inputs):
+            await _priced_call(self.meter, role, inputs=inputs, outputs=0)
+
+    async def go():
+        monitor = RunMonitor(chatter=10, jsonl_path=ledger)
+        meter = CostMeter(monitor=monitor)
+        meter.prices = _price_map()
+        await monitor.open_instance("reviewer", definition="reviewer")
+        await monitor.open_instance("overseer", definition="overseer")
+        await monitor.open_instance("analyst_lead_l1_colead", definition="colead", parent="reviewer")
+        await Seat("reviewer", meter).turn("reviewer", 10)
+        await Seat("overseer", meter).turn("overseer", 3)
+        for actor, turn, cls in (("reviewer", "t1", "reviewer_report"), ("overseer", "t2", "overseer_verdict"),
+                                 ("analyst_lead_l1_colead", "t3", "verdict")):
+            await monitor.record("run", f"{actor}.turn.accepted", level=3, actor=actor, summary="accepted",
+                                 data={"turn": turn, "class": cls})
+            await monitor.record("run", "unit.turn.result", level=3, actor=actor, summary="filed",
+                                 data={"turn": turn, "outcome": "filed", "result": "{}"})
+
+    asyncio.run(go())
+    metrics = run_metrics(list(read_rows(ledger)))
+
+    assert metrics["reports"] == {"reviewer_report": 1}
+    assert set(metrics["report_status"]) == {"reviewer_report"}
+    assert metrics["cost_per_result_report"] == metrics["cost_usd"] == 10 + 3
+    assert metrics["instances"]["overseer"]["cost_usd"] == 3 and "overseer" not in metrics["roots"]
+    assert sum(metrics["roots"].values()) + metrics["instances"]["overseer"]["cost_usd"] == metrics["cost_usd"]
 
 
 def test_a_ledger_from_before_the_instance_stamp_attributes_a_role_one_instance_runs(tmp_path):
@@ -323,6 +371,13 @@ def test_a_run_that_spawns_asks_and_cites_is_counted_exactly(tmp_path, monkeypat
     from auto_research.observability import prices
 
     price = pytest.MonkeyPatch()
+    # The spawn tool reads each member's price once per process (``units.spawn._listed_price``, an
+    # lru_cache): the run gets a cache of its own, put back with the entry, so this test's price never
+    # reaches a later test's spawn tool (it did: test_spawn_model read $1e+06 for openai/fake).
+    from auto_research.units import spawn as spawn_module
+
+    price.setattr(spawn_module, "_listed_price",
+                  functools.lru_cache(maxsize=None)(spawn_module._listed_price.__wrapped__))
     price.setitem(prices.litellm().model_cost, f"{member['provider']}/{member['model']}", {
         "input_cost_per_token": 1.0, "output_cost_per_token": 0.0, "litellm_provider": member["provider"],
         "mode": "chat"})
@@ -372,7 +427,9 @@ def test_a_run_that_spawns_asks_and_cites_is_counted_exactly(tmp_path, monkeypat
                                "open": 0, "not_sent": 1}
     # Both waits parked until the child's report and its answer came: time passed in each.
     assert metrics["waits"]["calls"] == 2 and metrics["waits"]["idle_s"] > 0
-    # Each class as the door recorded it on the accepted turn, none read from a template.
+    # Each class as the door recorded it on the accepted turn, none read from a template; the overseer's
+    # verdict on the spawn (every run holds the overseer, row ON) is no result report (main's ruling D1).
+    assert [r["data"]["verdict"] for r in rows if r["event"] == "overseer.review"] == ["approved"]
     assert metrics["reports"] == {"answer": 1, "reviewer_report": 1, "analyst_report": 1}
     assert metrics["report_status"] == {"answer": {"succeeded": 1}, "reviewer_report": {"?": 1},
                                         "analyst_report": {"succeeded": 1}}
@@ -382,12 +439,16 @@ def test_a_run_that_spawns_asks_and_cites_is_counted_exactly(tmp_path, monkeypat
     assert {k: v for k, v in metrics["citations"].items() if v} == {"evidence": 5, "whole": 4}
     assert {k: v for k, v in metrics["distinct_citations"].items() if v} == {"evidence": 1, "whole": 1}
     assert metrics["citation_errors"] == []
-    # Every call is its instance's: the reviewer's ten, the child's five (brief turn two, job turn three).
-    assert metrics["unattributed"] == {} and metrics["llm_calls"] == 15
+    # Every call is its instance's: the reviewer's ten, the child's five (brief turn two, job turn three),
+    # the overseer's two (its review of the one spawn, row ON).
+    assert metrics["unattributed"] == {} and metrics["llm_calls"] == 17
     assert metrics["instances"]["reviewer"]["calls"] == 10 and metrics["instances"][child]["calls"] == 5
+    assert metrics["instances"]["overseer"]["calls"] == 2
     assert metrics["instances"][child]["parent"] == "reviewer"
     assert metrics["cost_usd"] == 2 and metrics["instances"][child]["cost_usd"] == 2
     assert metrics["instances"]["reviewer"]["subtree_cost_usd"] == 2
+    # The overseer is an instance with its own spend line, no root of the team's tree (main's ruling D1).
+    assert set(metrics["roots"]) == {"reviewer"}
     assert metrics["cost_per_evidence_citation"] == 2 / 1 and metrics["cost_per_result_report"] == 2 / 3
     # The line is what any later reader computes from the ledger and the receipt store.
     store = ReceiptStore.for_run(run_dir(run_id))

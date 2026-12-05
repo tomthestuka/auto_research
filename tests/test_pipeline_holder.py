@@ -450,6 +450,8 @@ def _pipeline_research(tmp_path: Path, monkeypatch, config: dict | None = None):
     roles_yaml = {role: {"members": [member("google")]} for role in sorted(registry.REQUIRED_ROLES)}
     roles_yaml["coder"] = {"members": [member("anthropic", harness="claude-agent-sdk")]}
     roles_yaml["analyst_colead"] = {"members": [member("openai")]}
+    # The run's overseer (every run holds it, row ON), a member of its own on the children's vendor.
+    roles_yaml["overseer"] = {"members": [{**member("google"), "name": "overseer_stand_in"}]}
     (config_dir / "models.yaml").write_text(yaml.safe_dump({"roles": roles_yaml}, sort_keys=False), encoding="utf-8")
     monkeypatch.setenv(CONFIG_DIR_ENV, str(config_dir))
     drivers._clear_config_caches()
@@ -458,7 +460,8 @@ def _pipeline_research(tmp_path: Path, monkeypatch, config: dict | None = None):
     monkeypatch.setattr(WebSource, "fetch", drivers._web_fetch)
     monkeypatch.setattr(roles, "_default_sources", drivers._sources)
     colead_net, child_net = drivers.ScriptedProvider(), drivers.ScriptedProvider()
-    vendors = {"openai": colead_net, "google": child_net}
+    google = drivers._Network({"google_stand_in": child_net, "overseer_stand_in": drivers.approving_overseer()})
+    vendors = {"openai": colead_net, "google": google}
     monkeypatch.setattr(registry, "provider_for", lambda vendor: vendors.get(vendor) or drivers._Unscripted(vendor))
     coder = drivers._CoderScript()
     monkeypatch.setattr(merge_flow, "_default_sdk_client_factory",
@@ -498,10 +501,14 @@ async def _launch_holder(reviewer_net, run_id, tmp_path, seats):
     ))
     with pytest.MonkeyPatch.context() as patch:
         stand_in(patch, reviewer=reviewer, librarian_io=NeverBriefedUnit(), analyst_lead=no_call_lead())
-        return await run_research(
+        result = await run_research(
             ResearchRequest(question=QUESTION), topology=topology, retrieval=None, chatter=10, run_id=run_id,
             monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[],
         )
+    from tests.test_spawn import overseer_errors
+
+    assert not (errors := overseer_errors()), f"a script of the google vendor failed: {errors[0]}"  # row ON
+    return result
 
 
 def _rows(tmp_path) -> list[dict]:

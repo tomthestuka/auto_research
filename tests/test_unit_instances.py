@@ -97,11 +97,12 @@ def test_a_run_opens_each_starting_unit_names_it_on_every_event_and_ends_it(tmp_
     ledger = asyncio.run(go())
 
     lines = _lines(ledger)
-    # The starting seats are the human's spawns (step 6a row S): each names its parent, none a call.
+    # The starting seats are the human's spawns (step 6a row S): each names its parent, none a call; the
+    # run's overseer, every run's seat (row ON), names none.
     definitions = {"reviewer": "reviewer", "librarian_io": "librarian_io", "analyst_lead": "analyst",
-                   "analyst_worker_0": "analyst", "analyst_worker_1": "analyst"}
+                   "analyst_worker_0": "analyst", "analyst_worker_1": "analyst", "overseer": "overseer"}
     parents = {"reviewer": None, "librarian_io": "reviewer", "analyst_lead": "reviewer",
-               "analyst_worker_0": "analyst_lead", "analyst_worker_1": "analyst_lead"}
+               "analyst_worker_0": "analyst_lead", "analyst_worker_1": "analyst_lead", "overseer": None}
     spawned = {e["actor"]: e["unit"] for e in lines if e["event"] == "unit.spawn"}
     assert spawned == {key: {"instance": key, "definition": definition, "parent": parents[key], "call": None}
                        for key, definition in definitions.items()}
@@ -138,7 +139,7 @@ def test_a_run_resumed_over_its_ledger_after_a_hard_kill_opens_no_instance_twice
 
     lines = _lines(ledger)
     assert [e["event"] for e in lines if e.get("actor") == "analyst_worker_0"].count("unit.spawn") == 1
-    _assert_each_unit_ends_last(lines, {"analyst_worker_0", "analyst_lead"})
+    _assert_each_unit_ends_last(lines, {"analyst_worker_0", "analyst_lead", "overseer"})
 
 
 # ── the definition is what the unit runs on ───────────────────────────────────────────────

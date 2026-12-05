@@ -70,18 +70,19 @@ nothing re-spawns recursively.
 ## Interfaces / Contracts
 - `async run_research(request, *, topology=None, retrieval=None, chatter=10, monitor=None,
   monitor_jsonl=None, report_formats=None, human_handler=None, human_channel=None, run_id=None,
-  resume=False, install_signal_handlers=False, overseer=False) -> ResearchRun` — the monitored
+  resume=False, install_signal_handlers=False) -> ResearchRun` — the monitored
   entry. `topology`: a `Topology`, its serialized mapping, or a YAML/JSON file's path (default the
   configuration's, `configured_topology`), filled by `launch_topology`; checked at launch before any
   model call (`check_seat_topology`, recorded `unit.seat.refused`), its seats held for the preflight
   (`units.definitions.launch_seats`: the checks reading grants, toolkits and stores read each seat with
   its edits beside the templates), recorded on `run.start` (`topology`,
-  `request`, `report_formats`, `report_jobs`, `ledger_format`). Resolves the human channel
+  `request`, `report_formats`, `report_jobs`, `ledger_format`, `overseer`). Resolves the human channel
   (`hitl.resolve_handler`), builds the `RunMonitor` before the preflight (each check lands as
   `preflight.<name>`), installs the run's cost meter, binds the toolkit contract, the stores and the
   report jobs, prunes dead coding sessions and pinned toolkit views, wires the seats (`wire_seats`)
-  and runs the router. `overseer=True` (or a mapping of its `model`/`caps` edits) launches the run
-  with the overseer. A `HarnessFault` that ends the run untold is sent to the human first
+  and runs the router. Every run holds the overseer (row ON; `units.overseer`), recorded on `run.start`
+  as `overseer: true`; a resume runs as its launch recorded (a run launched before row ON, holding no key,
+  resumes without it). A `HarnessFault` that ends the run untold is sent to the human first
   (`_tell_human_of_fault`; `run.error` carries `human_told`); `run.summary` and `run.metrics` follow
   `run.finish` or `run.error`.
   **A stop tears down leaf to root, in the run task** (ruling D8; `_interrupt_cleanup`): the spawned
@@ -132,7 +133,7 @@ nothing re-spawns recursively.
 - `async run_request(request, *, topology=None, chatter=10, monitor=None, monitor_jsonl=None,
   report_formats=None)` — runs `run_research` and returns the root's last report.
 - `async run_research_nohup(request, *, chatter=10, report_formats=None, human_channel=None,
-  topology=None, run_id='auto', overwrite=False, resume=False, overseer=False, poll_s=5.0, stream=…)`
+  topology=None, run_id='auto', overwrite=False, resume=False, poll_s=5.0, stream=…)`
   (`graph/detached.py`) — the run in a detached child (`python -m auto_research` in its own session,
   `--topology` for a file), so a killed kernel does not kill it; re-running the same call reconnects by
   a deterministic `run_id` (`'auto'`: a SHA-256 of the request and the topology's canonical hash,
@@ -201,18 +202,20 @@ nothing re-spawns recursively.
   configuration holds it, else `schemas.topology.default_topology()`; `read_topology(path)`.
 - `check_topology_file()` — preflight `topology`: the configuration's `topology.yaml`, when present,
   passes the launch's seat checks (`_seat_definitions`), refused naming the file.
-- `async check_seat_topology(run_id, topology, *, resume, monitor, overseer=None) -> {instance:
+- `async check_seat_topology(run_id, topology, *, resume, monitor, overseer=True) -> {instance:
   UnitDefinition}` — the topology
   checked against the templates and the run's configuration (`units.seats.topology_definitions`:
   definitions, fields, report kinds, toolkits, reach, grants, caps, receipt sources, runtime pairing,
   pipeline vendors) before any file is written; refused as `SeatError`, recorded `unit.seat.refused`.
-- `async wire_seat_files(run_id, topology, units, *, overseer=None, resume=False, monitor=None) ->
-  {instance: Seat}` — each seat's own file written (or, on a resume, read back and verified) and run on
+- `async wire_seat_files(run_id, topology, units, *, resume=False, monitor=None) ->
+  {instance: Seat}` — each seat of `units` (the overseer's when `units` holds it) has its own file written (or, on a resume, read back and verified) and run on
   (`units.wiring.run_on_seat`); a duck-typed stand-in (no `Unit`) gets none.
 - `RunSeats` — `topology`, `units` (each starting seat's unit by instance), `root`, `retrieval`,
   `registry`, `mcp_client`, `sandboxes`, `router`, `spawner`, `overseer`; `all` its units.
 - `async wire_seats(seats, *, topology, run_id, orch, keys, monitor, run_control, sandbox_settings,
-  closing, human_handler=None, retrieval=None, resume=False, overseer=None, stopped=frozenset()) -> RunSeats`
+  closing, human_handler=None, retrieval=None, resume=False, overseer=True, stopped=frozenset()) -> RunSeats`
+  (`overseer`: the overseer's seat, gate and file, in every run; False only for a resumed run launched
+  without it)
   (`stopped`, row S5: the seats a parent's stop ended, never built, wired, keyed or opened again) — the one
   wiring function for the run path and the oracle's drivers: each seat's unit
   (`_seat_unit`: the one place a seat's unit is made, so a test may stand one in), its parent pointer,
@@ -370,3 +373,7 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-03 — Row S5 (subtree stop, resume): `run_research` reads the stopped set from the ledger before the wiring and passes it to `wire_seats(stopped=)`, which builds no stopped seat (main's ruling Q2); `_restore_run` completes each open stop (`Spawner.complete_stops`) after the inboxes, before `run.resume`.
 - 2026-12-03 — Row S5 (subtree stop): `command_context(spawner=)`: the roster lists stopped instances, unwired ones included, "stopped by <parent>" with their seat-file model; `wire_seats` passes the run's spawn registry.
 - 2026-12-04 — `FORMAT_CHANGES[7]` (row T1, module unit_repl): a unit may run several toolkits, each turn's start recording the commit each toolkit's REPL reads.
+- 2026-12-05 — Row ON (user ruling, option A): the overseer in every run; `run_research(overseer=)`,
+  `run_research_nohup(overseer=)`, the backend's `--overseer` and the resume refusal for it removed; the
+  seat functions take `overseer: bool = True`; `run.start` records `overseer: true`; a resume reads it,
+  an absent key (a run launched before row ON) resuming without the overseer; no `LEDGER_FORMAT` bump.

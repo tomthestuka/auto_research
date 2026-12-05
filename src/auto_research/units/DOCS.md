@@ -29,7 +29,7 @@ further (`units.seats`).
 
 | Field | Type | Today's values differ between |
 |---|---|---|
-| `name` | identifier, = file stem | identity: `reviewer`, `librarian_io`, `analyst` (one analyst since step 6a row S; each matches its model role and prompt file), and the opt-in `overseer` |
+| `name` | identifier, = file stem | identity: `reviewer`, `librarian_io`, `analyst` (one analyst since step 6a row S; each matches its model role and prompt file), and the `overseer` (every run's seat, row ON) |
 | `summary` | one plain line, required (user ruling 2026-11-30) | identity: what the unit is for; read by the `spawn` tool's description, `list_peers`, the overseer's team view, `/help`'s roster and the JSON Schema |
 | `source` | receipt handle prefix, optional | identity (user ruling 2026-11-19): reviewer `rev`, librarian_io `lib`; absent, the instance's name (`analyst_lead`, a child's name) |
 | `model` | `models.yaml` role, or `<role>/<member>` | every role (`reviewer`, `librarian_io`, `analyst`); the coordinating seat `analyst/claude_opus_5` |
@@ -237,7 +237,7 @@ further (`units.seats`).
   child that failed to start: nothing would run the brief) (`child`), its current
   brief has no report yet (`unpaired`: briefs and reports pair; an open `ask` of it blocks nothing), or
   it has had `Run.max_briefs` briefs (`max_briefs`). Else its next key `brief/<n+1>` through the one
-  transport, and an overseen run's overseer is told (`Overseer.notice`, never asked); the answer: "<child>
+  transport, and the run's overseer is told (`Overseer.notice`, never asked); the answer: "<child>
   took your brief brief/<n> (<n> of <max>). Its report arrives ...". A child whose brief failed may be
   re-briefed (its failure answered that brief).
 - **Restart intensity** (row 6a A, user ruling 4 and main's rulings 1–7, 2026-11-30): a spawn or a re-brief
@@ -1396,13 +1396,14 @@ team: the run-only definition `colead` (`config/units/colead.yaml`: model role `
   run's pipeline (a hand-built session, a benchmark; `make_review_hook`), the unit wired in its monitor's
   run (else a fresh id) as instance `analyst_colead`, without a seat file or table.
 
-### The overseer (`units/overseer.py`; user rulings 2026-11-30, main's rulings D1–D7)
-An opt-in unit that judges how work is cut, never what agents do. It reviews `spawn` only: an `ask` is
-like a message, anywhere to anywhere, the honest path to a citable value (user ruling 2026-11-30), and a
-`regrant` is never reviewed. Off by default; on through the launch
-(`run_research(overseer=True)`, CLI `--overseer`), recorded on `run.start` (`overseer: true`, only when
-on; a resume runs as recorded and refuses `overseer=True` for a run launched without it). Off, the run
-has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
+### The overseer (`units/overseer.py`; user rulings 2026-11-30, 2026-12-05; main's rulings D1–D7)
+A unit in every run that judges how work is cut, never what agents do. It reviews `spawn` only: an `ask`
+is like a message, anywhere to anywhere, the honest path to a citable value (user ruling 2026-11-30), and
+a `regrant` is never reviewed. **Always on** (row ON, user ruling 2026-12-05, option A): no switch; it
+reviews every spawn the grants and caps let go, so a fixed team (no seat may spawn) never calls it, and a
+run in which nothing spawns pays nothing for it (no process, no model call). `run.start` records
+`overseer: true`; a resume runs as its launch recorded, so a run launched before row ON (no key) resumes
+with no overseer seat, gate or line.
 
 ```
  spawn(definition, name, brief, grant)              (ask, regrant: never reviewed; rebrief: told, overseer.notice)
@@ -1423,11 +1424,12 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
 
 - **The seat.** `OverseerAgent` (a `Unit`, definition `config/units/overseer.yaml`, model role `overseer`,
   prompt `prompts/overseer.md` read alone: no `conventions.md`, it cites nothing and holds no channel). One
-  per run, built and wired by `graph.runtime.wire_seats(overseer=True)`: its seat file seeded with the
-  others (`seats={"overseer": {...}}` edits it; refused as an unknown seat when off), wired by `wire_unit`
+  per run, built and wired by `graph.runtime.wire_seats` (`overseer=False` only for a resumed run launched
+  without it): its seat file seeded with the others from its template, unedited, wired by `wire_unit`
   with no router (off the quick channel: no unit messages or asks it), opened on the ledger, never started
   in the spawn registry (counted in no cap, holds no spawn right, asks and is asked nothing), held as `Spawner.overseer`
-  (`Overseer`). Never spawnable: no grant may name it (`definitions.RUN_ONLY_DEFINITIONS`, refused by
+  (`Overseer`). It runs no process (`execution: false`, its opener never read) and calls no model before
+  its first review; its lines at launch are its seat's (`unit.seat`, `unit.spawn`), at the end `unit.end`. Never spawnable: no grant may name it (`definitions.RUN_ONLY_DEFINITIONS`, refused by
   `resolve_problems`, so at launch, at a seat file and at a spawn). Its member runs on our own loop (the
   shipped member; an SDK member is untested).
 - **A review** is one keyed turn (`OverseerAgent.review(task, key=)`, action `hand_out`, its lines
@@ -1458,9 +1460,9 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   review's request line to the next request (the lock makes each that review's alone); of them,
   `compaction_cost_usd` those before the review's turn started: the fork compacting its earlier reviews
   into the turn's seed (main's ruling C6).
-- **Its seat's edits** (main's ruling C4): `seats={"overseer": {...}}` takes `model` and `caps` only
-  (`SEAT_EDITS`); any other field is refused at the launch's seat check (`graph.runtime.check_seat_topology`,
-  `wire_seat_files`), before any file.
+- **Its model** is the `models.yaml` role `overseer` (its first member; `--seats overseer=` switches it in a
+  test session), its caps `orchestration.yaml`'s; its seat takes no edits (row ON: the seat edits of main's
+  ruling C4 went with the launch switch that carried them).
 - **Resume** (D5). A stopped keyed turn holds its seat busy until its key is re-issued, so the overseer's
   reviews are restored by the spawn registry (`Spawner.restore` → `Overseer.restore`: the unit's turns,
   every request key taken, a request without its review pending) and re-issued at the start
@@ -1662,8 +1664,7 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   ToolOutcome`; `team_view(spawner, rows) -> str`; `review_task(*, caller, definition, brief, grant,
   view, name=None, notices=()) -> str`; `NOTICE` (`"overseer.notice"`); `OverseerDraft`; jobs `overseer_written(turn, verdict)`, `overseer_rules(turn, verdict)`;
   `OVERSEER` (`"overseer"`), `REQUEST` (`"overseer.request"`), `REVIEW` (`"overseer.review"`), `ACTION`
-  (`"hand_out"`), `YOUR_TURN`, `VIEW_TEXT_CHARS` (4000), `FAILURE_LIMIT` (3), `SEAT_EDITS`
-  (`model`, `caps`), `seat_edit_problem(edits) -> str | None`.
+  (`"hand_out"`), `YOUR_TURN`, `VIEW_TEXT_CHARS` (4000), `FAILURE_LIMIT` (3).
 - `units.run.Run.check_spawn(parent, definition, *, call) -> None`: the rules of `spawn` without recording
   (raises `SpawnRefused`); the overseer reviews only a spawn they let go.
 
@@ -2257,3 +2258,7 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   (`fail_over`: Claude a new CLI process resuming its session; Codex a new app-server over R2e's
   resume path, main's ruling B); Codex's `CONFIG` drops `preferred_auth_method` (ignored by 0.171).
 - 2026-12-05 — Row AUTH review fixes: a resumed booking is billed as the dead process's `session.open` recorded (#4); a reopen on the key that fails is `SessionNotResumable` and the driver reseeds (`reseed(history, reason=)`; Codex starts a new app-server, #6); the Codex reset is drained before the refusal is built (no watcher thread, #10); Claude's login signals are cleared at each request's `message_start` (#11); the failover `session.open` carries `booked_through` (#15); a Codex unit's `auth.json` copy is retired at close and before `prune_home` (#8, #9).
+- 2026-12-05 — Row ON (user ruling, option A): the overseer in every run, no switch; it reviews every spawn
+  the grants and caps let go, and a run in which nothing spawns never calls it. `SEAT_EDITS` and
+  `seat_edit_problem` removed with the launch switch that carried them (main's ruling Q1: its model is the
+  `overseer` role); `run.start` records `overseer: true`; a run recorded without it resumes without it.

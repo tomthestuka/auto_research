@@ -366,13 +366,12 @@ class Team:
 
 
 @contextlib.asynccontextmanager
-async def open_team(run: TeamRun, monitor: Any, topology: Any, *, human_handler: Any = None,
-                    overseer: dict[str, Any] | None = None) -> AsyncIterator[Team]:
+async def open_team(run: TeamRun, monitor: Any, topology: Any, *, human_handler: Any = None) -> AsyncIterator[Team]:
     """The run launched and its seats wired on ``topology`` (module docstring); torn down by its own
     teardown (``end_run``, then the launch's end) whatever the block raises, or, when a ``/stop``
     (``RunControl.interrupt``) cancelled the block, by the stop's cleanup (``_interrupt_cleanup``), the
-    block then raising ``UserInterruptionError`` as ``run_research`` does. ``overseer``: the run launched
-    with the overseer, its seat edits (``{}`` for none), as ``run_research(overseer=)`` launches it."""
+    block then raising ``UserInterruptionError`` as ``run_research`` does. The run holds the overseer, as
+    every run does (row ON)."""
     from auto_research.graph.runtime import (
         RunLaunch, RunSeats, _interrupt_cleanup, _user_interruption, check_seat_topology, end_run, launch_topology,
         prepare_run_environments, take_stop, wire_seats,
@@ -388,7 +387,7 @@ async def open_team(run: TeamRun, monitor: Any, topology: Any, *, human_handler:
     try:
         orch = await launch.start()
         topology = launch_topology(topology)
-        await check_seat_topology(run.run_id, topology, resume=False, monitor=monitor, overseer=overseer,
+        await check_seat_topology(run.run_id, topology, resume=False, monitor=monitor,
                                   human_attended=human_handler is not None)
         check_database_health()
         settings, env_error = await prepare_run_environments(run.run_id, orch, monitor)
@@ -401,7 +400,7 @@ async def open_team(run: TeamRun, monitor: Any, topology: Any, *, human_handler:
         async with contextlib.AsyncExitStack() as setup:
             await wire_seats(seats, topology=topology, run_id=run.run_id, orch=orch, keys=launch.keys,
                              monitor=monitor, run_control=control, sandbox_settings=settings, closing=setup,
-                             human_handler=human_handler, overseer=overseer)
+                             human_handler=human_handler)
             setup.pop_all()  # the run is under way: its own teardown ends it
         cleaned = False
         try:
@@ -594,12 +593,11 @@ async def _briefed(team: Team, parent: str, child: str, held: Any, brief: str, t
 
 
 def drive(run: TeamRun, monitor: Any, topology: Any, step: Callable[[Team], Awaitable[Any]], *,
-          human_handler: Any = None, timeout: float = 2400, overseer: dict[str, Any] | None = None) -> Any:
-    """Open the team on ``topology`` (with the overseer when ``overseer`` holds its edits) and run
-    ``step(team)`` inside it; returns what ``step`` returns."""
+          human_handler: Any = None, timeout: float = 2400) -> Any:
+    """Open the team on ``topology`` and run ``step(team)`` inside it; returns what ``step`` returns."""
 
     async def main() -> Any:
-        async with open_team(run, monitor, topology, human_handler=human_handler, overseer=overseer) as team:
+        async with open_team(run, monitor, topology, human_handler=human_handler) as team:
             return await step(team)
 
     return asyncio.run(asyncio.wait_for(main(), timeout=timeout))

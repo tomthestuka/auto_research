@@ -1,8 +1,8 @@
-"""The overseer: an opt-in unit that reviews each spawn before it goes (user rulings 2026-11-30).
+"""The overseer: a unit that reviews each spawn before it goes (user rulings 2026-11-30; in every run
+since row ON, user ruling 2026-12-05: no switch, and a run in which nothing spawns never calls it).
 
-When a run is launched with it (``run_research(overseer=True)``), every ``spawn(definition, brief,
-grant)`` is routed to it once the run's own rules let the spawn go (``units.spawn.Spawner``: the grant,
-the caps): the call waits for its verdict, goes on an approval, and on a rejection returns its reasons
+Every ``spawn(definition, brief, grant)`` is routed to it once the run's own rules let the spawn go
+(``units.spawn.Spawner``: the grant, the caps): the call waits for its verdict, goes on an approval, and on a rejection returns its reasons
 to the caller as the tool's answer, so the caller may revise and spawn again (no cap). An ``ask`` is
 never reviewed (user ruling 2026-11-30: an ask is like a message, anywhere to anywhere, the honest path
 to a citable value), nor is a ``regrant``. A ``rebrief`` is not reviewed either, but the overseer is told
@@ -13,8 +13,8 @@ what the agents do; it shares no context with the units it reviews (its model ro
 C5: "the key is context isolation, not provider").
 
 :class:`OverseerAgent` is a unit of its own definition (``config/units/overseer.yaml``): one seat per
-run, started with the run (never spawnable: no grant may name it, ``units.definitions
-.RUN_ONLY_DEFINITIONS``), off the quick channel (no unit messages or asks it), counted in no cap. Each
+run, its seat made with the run's, no process and no model call before its first review (never
+spawnable: no grant may name it, ``units.definitions.RUN_ONLY_DEFINITIONS``), off the quick channel (no unit messages or asks it), counted in no cap. Each
 review is one keyed turn (:meth:`OverseerAgent.review`) whose task is the spawn and a live view of
 the team (:func:`team_view`, from the run's instance table and ledger), minted as its input receipt;
 the turn files an ``OverseerVerdict`` through ``turn_end`` (report class ``overseer_verdict``, judged by
@@ -76,18 +76,6 @@ YOUR_TURN = ("Review this spawn against the team as it stands. Write your verdic
              "(approved, reasons), then call turn_end.")
 #: Reviews failed in a row that end the run as a run incident (main's ruling C3, 2026-11-30).
 FAILURE_LIMIT = 3
-#: The fields a launch may edit on the overseer's seat (main's ruling C4): the model it runs on and its
-#: caps; its tools, reach, execution and grant are fixed by what it is.
-SEAT_EDITS = frozenset({"model", "caps"})
-
-
-def seat_edit_problem(edits: Mapping[str, Mapping[str, Any]] | None) -> str | None:
-    """Why the launch's ``edits`` to the overseer's seat are refused, or ``None``."""
-    fields = sorted(set((edits or {}).get(OVERSEER) or ()) - SEAT_EDITS)
-    if not fields:
-        return None
-    return (f"seat {OVERSEER}: {', '.join(fields)}: the overseer's seat takes edits to "
-            f"{' and '.join(sorted(SEAT_EDITS))} only")
 #: The longest brief or task text the team view shows of one unit (characters); the rest is cut.
 VIEW_TEXT_CHARS = 4000
 

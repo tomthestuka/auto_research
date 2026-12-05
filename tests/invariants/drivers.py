@@ -29,7 +29,8 @@ parent's inbox for its next turn instead of resuming its kept one.
 What is faked lies outside the code under test: the model's provider network (a configuration naming
 one stand-in member per seat, ``models.yaml``, whose provider adapter answers each member from its
 :class:`ScriptedProvider` by the member's name, so a real ``ModelHandle``, the sanitiser, the retry and
-every loop run for real), the literature sources' search network, the web network (``WebSource.search``
+every loop run for real; the run's overseer, which every run holds (row ON), approves every spawn,
+:func:`approving_overseer`), the literature sources' search network, the web network (``WebSource.search``
 / ``WebSource.fetch``, for every seat), the PDF download (``sources.downloads.download_pdf``) and the
 store's records (``tests.fixtures.store_records``). The working analysts' tools run in production's
 jailed REPL on the fixture toolkit. The configuration sets the provider retry cooldowns to zero (timing
@@ -475,6 +476,21 @@ class _Network:
             raise ScriptError(f"member {getattr(config, 'name', None)!r} ({getattr(config, 'provider', None)}) "
                               "was called, and no script serves it in this run")
         return await target.call(messages, config, **kwargs)
+
+
+#: The overseer's verdict in a scripted run that does not test the overseer (row ON): the spawn goes.
+OVERSEER_APPROVES = "# approved\ntrue\n# reasons\nOne finishable task no unit covers.\n"
+
+
+def approving_overseer(reviews: int = 20) -> ScriptedProvider:
+    """The overseer's provider network for a scripted run (row ON: every run holds the overseer, user
+    ruling 2026-12-05): each of ``reviews`` reviews files :data:`OVERSEER_APPROVES` through its own
+    ``turn_end``, so a spawn the run's rules let go goes, as before row ON. ``reviews`` defaults to the
+    run's ``max_agents``: no run hands out more."""
+    net = ScriptedProvider()
+    net.load([item for _ in range(reviews) for item in (
+        ("write_report", {"content": OVERSEER_APPROVES}), ("turn_end", {"summary": "approved"}))])
+    return net
 
 
 
@@ -975,6 +991,9 @@ class Run:
         self.models = {role: ScriptedProvider() for role in ROLES}
         #: The provider networks of worker seats 1..n-1 (seat 0's is ``models["worker"]``).
         self.peer_models = [ScriptedProvider() for _ in range(workers - 1)]
+        #: The overseer's provider network (row ON), set when the run opens: its script errors fail a turn
+        #: (:meth:`_check_spent`); its unused verdicts do not.
+        self.overseer_model: ScriptedProvider | None = None
         self.worker_count = workers
         self.human = human if human is None or isinstance(human, ScriptedHuman) else ScriptedHuman(human)
         self.pipeline = pipeline
@@ -1149,6 +1168,7 @@ class Run:
         by_member.update({f"worker_{i}": self._model("worker", i) for i in range(self.worker_count)})
         if self.pipeline:
             by_member["openai_stand_in"] = self.aux["colead"]
+        self.overseer_model = by_member["overseer"] = approving_overseer()  # the overseer role's stand-in member
         network = _Network(by_member)
         stack.enter_context(mock.patch.object(registry, "provider_for", lambda vendor: network))
         if self.leg == SESSION_LEG:
@@ -1544,7 +1564,7 @@ class Run:
     def _check_spent(self, role: str, model: ScriptedProvider) -> None:
         """Every script the turn was given was spent exactly, and no faked actor's script failed."""
         actors = [*self.models.values(), *self.peer_models, *self.aux.values(),
-                  *(a for a in (self.human, self.coder) if a)]
+                  *(a for a in (self.human, self.coder, self.overseer_model) if a)]
         failed = [error for actor in actors for error in actor.errors]
         for actor in actors:
             actor.errors.clear()

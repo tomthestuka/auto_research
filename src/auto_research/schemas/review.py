@@ -139,8 +139,8 @@ class ReviewerReport(MessageModel):
 
 
 class OverseerVerdict(MessageModel):
-    """The overseer's verdict on one ``spawn``, filed through its own ``turn_end`` (opt-in per run,
-    user rulings 2026-11-30): ``approved`` lets the spawn go; a rejection's ``reasons`` reach the unit
+    """The overseer's verdict on one ``spawn``, filed through its own ``turn_end`` (every run's seat,
+    user rulings 2026-11-30, 2026-12-05): ``approved`` lets the spawn go; a rejection's ``reasons`` reach the unit
     that asked for it as its tool's answer, so it may revise and resubmit. It judges how the work is cut, never the science; it makes no claim and cites
     nothing."""
 
