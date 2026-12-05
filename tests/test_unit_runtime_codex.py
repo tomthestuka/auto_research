@@ -1057,10 +1057,11 @@ def test_a_librarian_on_codex_is_sent_no_hosted_web_search(tmp_path):
 
 class _LoginGate(FakeResponses):
     """The provider network as it answers a ChatGPT login at its usage limit: a request bearing the
-    login's access token is refused with HTTP 429 ``usage_limit_reached`` (codex-rs reads it as
-    ``UsageLimitReached``, reported as ``codexErrorInfo: usageLimitExceeded``; to verify against the
-    installed Codex); a request bearing the API key is answered from the script. ``auths`` records
-    which credential each request carried."""
+    login's access token is refused with HTTP 429 ``usage_limit_reached`` (verified against Codex
+    0.171: reported as ``codexErrorInfo: usageLimitExceeded``; a ChatGPT login addresses the member's
+    ``openai_base_url`` at ``/responses`` with ``Authorization: Bearer <access token>``); a request
+    bearing the API key is answered from the script. ``auths`` records which credential each request
+    carried."""
 
     def __init__(self, script: list[Any], access_token: str) -> None:
         super().__init__(script)
@@ -1075,34 +1076,44 @@ class _LoginGate(FakeResponses):
         on_login = self.access_token in request.headers.get("authorization", "")
         self.auths.append("login" if on_login else "key")
         if on_login:
+            # With the backend's rate-limit headers, which Codex reads into ``account/rateLimits/updated``
+            # (codex-rs 0.171: ``x-codex-primary-used-percent``, ``-reset-at``, ``-window-minutes``); the
+            # failed turn's message names the reset only as a local clock time.
+            resets = int(time.time()) + 3600
             return JSONResponse({"error": {"type": "usage_limit_reached", "message": "You've hit your usage limit.",
-                                           "plan_type": "plus", "resets_at": int(time.time()) + 3600}},
-                                status_code=429)
+                                           "plan_type": "plus", "resets_at": resets}},
+                                status_code=429, headers={"x-codex-primary-used-percent": "100",
+                                                          "x-codex-primary-window-minutes": "300",
+                                                          "x-codex-primary-reset-at": str(resets)})
         return await super()._responses(request)
 
 
 @pytest.mark.slow
 @pytest.mark.xfail(strict=True, reason="row AUTH: a Codex session on the login fails over to the key at the door")
 def test_a_codex_login_at_its_usage_limit_fails_over_to_the_key_and_the_turn_files(tmp_path, monkeypatch):
-    """Main's rule 9: the live app-server logs in with the key (``account/login/start apiKey``), the
-    turn is told once and goes on, and the ledger names the switch; no token or key reaches it."""
-    from auto_research.env import RUNTIME_DIR_ENV
+    """Main's rule 9 and ruling (B): the session goes on in a new app-server on the key (Codex 0.171
+    refuses ``account/login/start apiKey`` under ``forced_login_method="chatgpt"``), the turn is told
+    once and goes on, and the ledger names the switch; no token or key reaches it. The login and the
+    key are set once the run is open: the run owns its runtime dir and replaces the provider keys
+    with stand-ins (W4)."""
     from auto_research.models import keys
     from tests.test_harness_login import codex_auth
 
-    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
     auth = codex_auth()
-    login = tmp_path / "runtime" / "logins" / "openai-codex" / "auth.json"
-    login.parent.mkdir(parents=True)
-    login.write_text(json.dumps(auth), encoding="utf-8")
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-oai-key")
-    keys.reset_pools()
+    monkeypatch.setenv("OPENAI_API_KEY", "")  # the process's own value, put back at teardown
 
     async def go():
         fake = _LoginGate(filing(), auth["tokens"]["access_token"])
         url = await fake.start()
         try:
             async with open_run(tmp_path / "run") as run:
+                from auto_research.models.logins import codex_login_home
+
+                login = codex_login_home() / "auth.json"  # the run's runtime dir's
+                login.parent.mkdir(parents=True)
+                login.write_text(json.dumps(auth), encoding="utf-8")
+                monkeypatch.setenv("OPENAI_API_KEY", "sk-oai-key")
+                keys.reset_pools()
                 driver = on_codex(run, url)
                 try:
                     turn = await run.turn("worker", [])

@@ -113,6 +113,27 @@ class Failed:
 RuntimeEvent = Union[Request, ToolResult, TextSampled, Stopped, Failed, Usage]
 
 
+class LoginRefused(RuntimeError):
+    """The vendor refused the runtime's login (row AUTH, main's rule 9): the user's subscription
+    answered a request with a login-scoped refusal, read from the runtime's own signals. ``reason``
+    is ``unauthorized`` (401/403: the login is refused for the process) or ``usage_limit`` (429, the
+    subscription's limit: refused until ``resets_at``, epoch seconds, when the runtime says);
+    ``status`` the HTTP status it stands for (``status_code``, read by ``harness.loop.provider_status``,
+    so a refusal no key relieves is today's account-wide failure)."""
+
+    def __init__(self, message: str, *, provider: str, reason: str, status: int | None = None,
+                 resets_at: float | None = None) -> None:
+        super().__init__(message)
+        self.provider = provider
+        self.reason = reason
+        self.status = status
+        self.resets_at = resets_at
+
+    @property
+    def status_code(self) -> int | None:
+        return self.status
+
+
 class SessionNotResumable(RuntimeError):
     """A session an earlier process recorded cannot be reopened (its home or transcript is gone, the
     runtime refused it, another process still holds it): the driver starts a new session seeded
@@ -173,8 +194,16 @@ class Runtime(Protocol):
         ``spec.history`` is empty (the session holds its conversation). Raises
         :class:`SessionNotResumable` when it cannot."""
 
+    # Optional (row AUTH): a runtime without it ends a refused login's turn as today.
+    async def fail_over(self, cause: LoginRefused) -> str | None:
+        """After a :class:`Failed` carrying ``cause``: the login is refused (``models.logins.
+        refuse_login``), the session goes on on the next credential (the same conversation, the SDK
+        turn ended), and its label is returned (``primary``, ``fallback1``); ``None`` when no key is
+        left, the session left as it was."""
+
 
 __all__ = [
-    "FORK_TIMEOUT_S", "RUNTIME_TOOL_CALL_EVENT", "RUNTIME_TOOL_RESULT_EVENT", "Failed", "Request", "Runtime",
+    "FORK_TIMEOUT_S", "RUNTIME_TOOL_CALL_EVENT", "RUNTIME_TOOL_RESULT_EVENT", "Failed", "LoginRefused", "Request",
+    "Runtime",
     "RuntimeEvent", "SessionNotResumable", "Stopped", "TextSampled", "ToolResult", "Usage",
 ]

@@ -246,10 +246,14 @@ def make_rotator(provider: str):
 
 
 def reset_pools() -> None:
-    """Drop every cached pool so the next lookup re-reads the environment (tests)."""
+    """Drop every cached pool so the next lookup re-reads the environment (tests), and every refused
+    login with them (``models.logins.refuse_login``: the login and the keys are one credential order)."""
+
+    from auto_research.models.logins import clear_logins
 
     with _POOLS_LOCK:
         _POOLS.clear()
+    clear_logins()
 
 
 def check_api_key_fallbacks() -> None:
