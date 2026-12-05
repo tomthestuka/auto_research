@@ -29,7 +29,7 @@ active: generalize the MTA unit.** Every role is one unit, the **Minimal Trustab
 quick channel, and one report written in its loop that leaves only through `turn_end`'s validator, every cited value
 bound to a runtime-minted receipt and shown in the box the runtime draws. Phase 3 makes the unit **one configurable thing** (per unit: toolkit roots; sandbox,
 execution backend and environments; whether it may spawn a unit or the coding pipeline); the roles become
-**definitions** (today `reviewer`, `librarian_io`, `analyst` and the opt-in `overseer`). The MTA is a **membrane around an untrusted agent** (ruling 2026-11-22): a jail bounds its reach, one
+**definitions** (today `reviewer`, `librarian_io`, `analyst` and the `overseer`, every run's seat). The MTA is a **membrane around an untrusted agent** (ruling 2026-11-22): a jail bounds its reach, one
 door carries every call into our tools (the input validator on the way in, `turn_end`'s validator on the way out), a
 driver owns its lifecycle; the agent inside is any runtime (`auto_research`, `claude-agent-sdk`, `openai-codex`).
 **An MTA unit is any agent harness plus the MTA membrane, usable under any orchestrator, its mechanisms kept as
@@ -274,7 +274,7 @@ All model selection lives in `config/models.yaml`: **role → members**, each a 
 runs its first member unless one is named. No model id appears in source; a thin provider abstraction backs any role
 with any provider (no routing framework).
 - **Required roles** (`models/registry.py` `REQUIRED_ROLES`): `reviewer`, `analyst`, `librarian_io`, `coder`,
-  `analyst_colead`, `status_monitor`, `overseer` (opt-in per run; its template loads with every definition).
+  `analyst_colead`, `status_monitor`, `overseer` (every run's seat, called at the first spawn; its template loads with every definition).
   **Compaction has no model role:** its fork runs on each unit's own model (§9.12). **No member is named in code**
   (2026-12-01): a seat names its member in its topology (`config/topology.yaml`), a spawn names one or takes its role's
   first.
@@ -306,7 +306,7 @@ with any provider (no routing framework).
   `gpt-5.6-sol`, status monitor `gpt-5.6-luna` (no output cap: Anthropic's required `max_tokens` is the adapter's constant
   `anthropic.MAX_TOKENS` = 128000, the documented maximum (platform.claude.com models overview; preflight
   `anthropic_max_output` refuses a member on our own harness whose model allows less), never a member parameter; a member naming `stream`, `max_tokens` or
-  `max_output_tokens` is refused at load), overseer `claude-opus-5` (opt-in; no vendor decorrelation: the key is
+  `max_output_tokens` is refused at load), overseer `claude-opus-5` (every run; no seat edits, `--seats overseer=` switches it in a test session; no vendor decorrelation: the key is
   context isolation, user 2026-11-30); embeddings deferred (§12).
 - **Logins on official harnesses** (user 2026-12-05, module auth_cap): a model on its own vendor's official harness
   (Anthropic on claude-agent-sdk, OpenAI on openai-codex) signs in with the operator's subscription first
@@ -764,7 +764,7 @@ they hold for the one unit whatever its definition; `tests/invariants/` freezes 
 
 One data-only YAML per definition, `config/units/<name>.yaml` (ruling 2026-11-18), validated by
 `schemas.unit.UnitDefinition` (frozen, `extra="forbid"`); every choice is a name resolved by `units.definitions`; its
-JSON Schema feeds the agent map's forms (6b). Today: `reviewer`, `librarian_io`, `analyst`, and the run-only `overseer` (opt-in) and `colead` (one per coding link, row C1); no grant names a run-only one. **A
+JSON Schema feeds the agent map's forms (6b). Today: `reviewer`, `librarian_io`, `analyst`, and the run-only `overseer` (one in every run) and `colead` (one per coding link, row C1); no grant names a run-only one. **A
 field exists only where two roles differ, plus identity.**
 
 | Field | Meaning | Where roles differ |
@@ -1053,8 +1053,11 @@ state under the data dir).
   infrastructure failure (no credit); a review in flight at a crash is re-run as a new keyed turn. A unit is told the
   landings of the toolkits it runs and of its author target only; a holder's task catalogue lists its own toolkits and
   those its children and spawnable definitions run.
-- **The overseer** (opt-in, user rulings 2026-11-30; `units/overseer.py`): launched with `run_research(overseer=True)` /
-  `--overseer`, recorded on `run.start`; one seat per run, off the channel, counted in no cap, never spawnable. Every
+- **The overseer** (user rulings 2026-11-30, 2026-12-05; `units/overseer.py`): in every run, no switch (row ON, option
+  A): a fixed team (no seat may spawn) never calls it and a run in which nothing spawns pays nothing for it (its seat
+  file and `unit.seat`/`unit.spawn` lines at launch, no process, no model call); recorded on `run.start` (`overseer:
+  true`; a run recorded without it resumes without it); one seat per run, its model the `models.yaml` role `overseer`
+  (no seat edits), off the channel, counted in no cap, never spawnable. Every
   `spawn` the run's rules let go (grant, caps, checked first) waits for its verdict (an `ask`, like a message anywhere
   to anywhere and the honest path to a citable value, and a `regrant` are never reviewed; user ruling 2026-11-30), a keyed turn filing an `OverseerVerdict` through its own `turn_end` (class `overseer_verdict`): approval
   lets it go, a rejection's reasons are the caller's answer (resubmission uncapped), a review without a verdict is the
@@ -1062,9 +1065,10 @@ state under the data dir).
   finishable task, new work, receiver, size, grant, proportion, fit to the caller's whole task), never the science; its
   task holds the hand-out and a view of the team from the instance table and the ledger; its conversation carries
   across reviews. Lines `overseer.request`, `overseer.review` (verdict, reasons, `cost_usd`, `compaction_cost_usd`). A
-  resume re-issues a stopped review by key and records its verdict, performing nothing. Kept as an opt-in feature
-  (user 2026-12-05: the topology experiment cancelled as too expensive; a fixed team and a dynamic one with the
-  overseer are both features, the human choosing by which agents may spawn).
+  resume re-issues a stopped review by key and records its verdict, performing nothing. The default team's coordinator, which
+  spawns its working analysts, is reviewed too; the human chooses a fixed or a dynamic team by grants (user
+  2026-12-05: the topology experiment cancelled as too expensive). `run.metrics` counts no verdict on work (the
+  overseer's, the co-lead's) as a result report, and the overseer is no root of the team's tree (its own spend line).
 - **No routing by turns** (user rulings 2026-11-30, built 6a row S): a parent reaches its children in its own turn;
   another round is a `rebrief` (a brief turn `brief/<n>` on the child, at most `max_briefs` per edge); a non-root
   reviewer files to its parent. **Resume** under the router: a topology identical to the recorded one (canonical hash,
@@ -1484,11 +1488,15 @@ when closed.
   lock); a wait bounded only by `wait_for_reply`'s timeout (X ends its turn, Y asks X, X is resumed and waits on Y);
   a tool brief's `arguments` and `returns`, and what it expects of a `depends_on` tool, are not yet compared with the
   toolkit's manifest.
-- **Overseer (2026-11-30; `units/DOCS.md`):** the caps race between the check before a review and the one at creation;
+- **Overseer (2026-11-30, every run since row ON; `units/DOCS.md`):** the caps race between the check before a review and the one at creation;
   a review re-issued at a resume performs nothing; reviews are serial, so hand-outs queue; an SDK-runtime caller waiting
   on a long queue can exceed Codex's MCP tool timeout (`door_timeout_s`, revisit with K10); an SDK member for the
   overseer untested; runs launched before `overseer_verdict` are refused at resume; the decorrelation check returns early
-  on a config whose `units/` holds no template (preflight `unit_definitions` refuses such a launch).
+  on a config whose `units/` holds no template (preflight `unit_definitions` refuses such a launch); every live cell whose team spawns (blue_spawn, blue_ask, blue_lead,
+  blue_reviewer_only, red_lead, red_reviewer, stop_mid_drive, lead_providers, b_run, schema_limits) now pays one
+  overseer review (Opus 5) per spawn, and a rejection can remove a cell's child, so their premises are audited before
+  the next live run (row ON, D2); the Codex MCP-timeout residual now applies to every run that spawns; a run resumed
+  from before row ON runs without the overseer.
 - **Spawning (step 5, S1, R2g; `units/DOCS.md`):** the run's scope is
   narrowed by no configuration yet (a reach lies beyond it in production only by an environment; one the pipeline
   defines mid-run lies outside a named list, only `all` admits it); a kill between a child's seat file and its
@@ -2097,3 +2105,10 @@ periods, one clause per ruling; detail in git history.
   allows; login → primary key → fallback key on an official harness, its own vendor only; DeepSeek keys only.
   Main's: Codex fails over by a new app-server (the key never in a file); a login no key relieves is a run incident;
   coder jails mount no Claude credential file.
+- 2026-12-05 — **Row ON** (user ruling, option A): the overseer in every run, no switch (`run_research(overseer=)`,
+  `--overseer` and the detached launch's flag removed); it reviews every spawn the grants and caps let go, a run in
+  which nothing spawns never calls it; `run.start` records `overseer: true`, a run recorded without it resumes
+  without it (no `LEDGER_FORMAT` bump). Main's rulings: the overseer's seat edits dropped (its model the `overseer`
+  role); seat eager, processes lazy; metrics count no verdict as a result report, the overseer no root (D1); live
+  cells' premises audited before the next live run (D2); an Opus review per spawn accepted (D4); a process-wide price
+  cache no longer leaks between test files.

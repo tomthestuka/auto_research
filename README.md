@@ -175,7 +175,7 @@ put extra read-only software folders under `agent_fs_readonly` instead.
 | `config/model_capabilities.yaml` | What each model accepts (images, PDFs), from each vendor's model page. A model without an entry is refused at launch. |
 | `config/orchestration.yaml` | Machine-local (gitignored; template `orchestration.yaml.example`): `runtime_dir`, caps (`max_briefs`, `react_loop_cap`, `max_agents`, `max_depth`, `tool_author_cap`), the toolkit block `toolkits:`, `human_envs`, `env_externals`, `test_data`, `stores:`, `agent_fs_readonly`, compaction and `view_receipt` settings, how long to wait for an agent SDK's own context-size reading (`runtime_context_usage_timeout_s`), `report_formats`, `report_jobs` (each report type's validation steps; keep the template's), the chat channel (`human_channel`, `channel_mirror`, `human_response_timeout_s`), provider retry policy. |
 | `config/topology.yaml` | The default team (template `topology.yaml.example`): the starting seats, the root holding the human edge, each seat's definition, model member and edits, and an optional first brief. A run launched without a topology runs it. |
-| `config/units/<name>.yaml` | One template per role: `reviewer`, `librarian_io`, `analyst` (and the run-only `overseer`, opt-in, and `colead`, one per coding link). Each agent of a run runs from its own copy, `<runtime_dir>/runs/<run_id>/seats/<instance>.yaml`, written at launch from its template plus its seat's edits in the run's topology (`run_research(topology=…)`, or `--topology FILE`), or at spawn from the template and its parent's choices, so, for example, one analyst can use another toolkit. |
+| `config/units/<name>.yaml` | One template per role: `reviewer`, `librarian_io`, `analyst` (and the run-only `overseer`, one in every run, and `colead`, one per coding link). Each agent of a run runs from its own copy, `<runtime_dir>/runs/<run_id>/seats/<instance>.yaml`, written at launch from its template plus its seat's edits in the run's topology (`run_research(topology=…)`, or `--topology FILE`), or at spawn from the template and its parent's choices, so, for example, one analyst can use another toolkit. |
 | `config/code_gate.yaml` | The coding pipeline's no-fabrication scan lists. |
 | `prompts/` | The only text a model sees as its instructions: `conventions.md`, then (for an agent on an SDK) `runtime_<package>.md`, then the role's own file. |
 | `AUTO_RESEARCH_CONFIG_DIR` | Optional: use another configuration directory (all the files above and `units/`), for example to try other models in the seats without editing this one. |
@@ -224,7 +224,7 @@ pipeline never touches the real store: each of its test runs gets a throwaway on
 ```bash
 python -m auto_research "your research question"
 # --context TEXT   --constraint TEXT (repeatable)   --report-format {jsonl,tex,html} (repeatable)
-# --human {auto,cli,none,slack,telegram}   --topology FILE   --overseer   --chatter 1..10
+# --human {auto,cli,none,slack,telegram}   --topology FILE   --chatter 1..10
 # --run-id ID   --format {text,json}   --monitor-jsonl PATH   --monitor-md PATH
 python -m auto_research --run-id ID --resume   # resume a stopped or crashed run on its recorded question
 ```
@@ -278,10 +278,11 @@ Questions an agent asks you, and the reports the reviewer sends, arrive on the s
 in plain text. With `channel_mirror: true` the agents' messages to each other are copied to your
 chat, read-only.
 
-### The overseer (optional)
+### The overseer
 
-Add `--overseer` (or `run_research(..., overseer=True)`) to have an extra agent review every new helper agent an agent
-starts before it starts; a rejected one returns to its author with the reasons. Off by default; it uses the `overseer` model role in `config/models.yaml`.
+Every run has an extra agent that reviews each new helper agent an agent starts, before it starts; a rejected one
+returns to its author with the reasons. A team whose agents may not start helpers never uses it, and a run in which
+no helper is started costs nothing for it. It uses the `overseer` model role in `config/models.yaml`.
 
 ### Resuming
 
