@@ -121,3 +121,4 @@ Compacted 2026-10-19 (every entry); detail in git history.
   (`librarian.source.error`); arXiv ANDs terms first, PDFs from `export.arxiv.org`. Ruling: papers
   cited, never text-matched; Docling, `parse_root`, then pypdf left the librarian's path.
 - 2026-11-05 — Live tests are opt-in by the `live` marker and `--live` (`tests/conftest.py`, user ruling); the per-file `AUTO_RESEARCH_LIVE_*` switches retire.
+- 2026-12-04 — `download_pdf` and the arXiv path also retry `http.client.HTTPException` (a body cut mid-read, a dropped connection), then return `None` as for any failed download; before, it escaped into `read_paper` and ended the librarian's turn as a harness fault (experiment trial R-1).

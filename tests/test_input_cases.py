@@ -470,13 +470,17 @@ def test_a_refused_call_asks_the_store_nothing(run):
     assert ASKED == [("db", "ixpe", "01/evt.fits")]
 
 
-def test_a_store_that_does_not_answer_is_the_calls_error(tmp_path, monkeypatch):
+def test_a_store_that_does_not_answer_within_its_bound_is_a_run_incident(tmp_path, monkeypatch):
+    """Main's ruling 2026-12-03 (review S1 F1, D8 before the bracket): a pin that outlasts
+    ``store_confirm_timeout_s`` is the store's outage, a run incident; the call does not run."""
     import threading
 
-    from auto_research.guard import inputs as guard_inputs
+    from auto_research import env
+    from auto_research.store.records import StoreUnreachable
 
     # The store's bound for naming a record's version (the guard's input stage, B23).
-    monkeypatch.setattr(guard_inputs, "STORE_TIMEOUT_S", 0.2)
+    waits = env.runtime_timeouts()._replace(store_confirm_s=0.2)
+    monkeypatch.setattr(env, "runtime_timeouts", lambda: waits)
     release = threading.Event()
     registry = _Registry(known={READ}, mcp=set())
     sandbox = FakeSandbox(commit=RECORDED_COMMIT)
@@ -491,8 +495,8 @@ def test_a_store_that_does_not_answer_is_the_calls_error(tmp_path, monkeypatch):
         finally:  # free the store's thread before asyncio.run waits for its executor
             release.set()
 
-    out = asyncio.run(call())
-    assert out.is_error and "did not name the records' current versions within 0.2 s" in out.text
+    with pytest.raises(StoreUnreachable, match=r"did not name the records' current versions within 0\.2 s"):
+        asyncio.run(call())
     assert not sandbox.tool_calls
 
 

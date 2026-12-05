@@ -41,6 +41,19 @@ HUMAN = "human"
 Seat = Any
 
 
+@dataclass(frozen=True)
+class StoppedSeat:
+    """The address of an instance a parent's stop ended, held by a resumed run that never wired it again
+    (:meth:`SeatRouter.register_stopped`, row S5): its name, who stopped it, its definition (``role``) and
+    its member's model handle (``model``, read from its seat file), as ``list_peers`` names a peer. It runs
+    nothing and keeps no turn."""
+
+    agent_key: str
+    stopped_by: str
+    role: str = ""
+    model: Any = None
+
+
 class SeatRouter:
     """Routes one seat's text to another, and the human's replies back.
 
@@ -82,6 +95,15 @@ class SeatRouter:
     def register(self, key: str, seat: Seat) -> None:
         self._seats[key] = seat
 
+    def register_stopped(self, key: str, by: str, *, role: str = "", model: Any = None) -> None:
+        """Keep the address of ``key``, an instance a parent's stop (``by``) ended and a resumed run never
+        wired again (row S5, main's ruling Q2): it stays in the directory, its state reads "stopped by
+        <by>" and a text to it is refused naming who stopped it (:meth:`send`); :meth:`restart`,
+        :meth:`wake` and a resume pass it by. ``role`` and ``model`` (its member's handle, from its seat
+        file) are what ``list_peers`` names. A live seat already registered under ``key`` is kept."""
+        if key not in self._seats:
+            self._seats[key] = StoppedSeat(agent_key=key, stopped_by=by, role=role, model=model)
+
     @property
     def attended(self) -> bool:
         return self.human_handler is not None
@@ -94,6 +116,17 @@ class SeatRouter:
     def seat(self, key: str) -> Seat:
         return self._seats[key]
 
+    def stopped_by(self, key: str | None) -> str | None:
+        """The parent whose stop ended ``key`` (``units.spawn.Spawner.stop`` marks the unit
+        ``stopped_by``), or ``None``: a stopped seat stays in the directory (its address declared, its
+        state read), and the channel reaches it no more."""
+        by = getattr(self._seats.get(key or ""), "stopped_by", None)
+        return by if isinstance(by, str) and by else None
+
+    def _reachable(self, sender: str | None) -> list[str]:
+        """Who a text from ``sender`` reaches: the directory but the seats a stop ended."""
+        return [key for key in self.directory(sender) if self.stopped_by(key) is None]
+
     def _busy(self, key: str) -> bool:
         """Whether ``key``'s loop runs now, a resume of it is starting, or (a resumed run, R2h) it is
         in a turn the run stopped in that its caller has yet to re-issue: a text reaches it there,
@@ -105,6 +138,9 @@ class SeatRouter:
 
     def state(self, key: str) -> str:
         """What ``key`` is doing now, as a seat choosing whom to text needs to know it."""
+        by = self.stopped_by(key)
+        if by is not None:
+            return f"stopped by {by}"
         if self._busy(key):
             return "working now, reads a text at its next step"
         if getattr(self._seats.get(key), "has_kept_turn", lambda: False)():
@@ -112,9 +148,11 @@ class SeatRouter:
         return "not started, reads a text when its turn begins"
 
     def outstanding(self, key: str | None) -> list[str]:
-        """What ``key`` could still hear back from: the human, and seats it resumed."""
+        """What ``key`` could still hear back from: the human, seats it resumed, and seats it texted
+        while they worked that have neither texted it back nor ended that turn."""
         pending = ["the human"] if self._open_human.get(key or "", 0) > 0 else []
-        return pending + list(self.run_control.resumed_by(key))
+        seats = [*self.run_control.resumed_by(key), *self.run_control.owed_by(key)]
+        return pending + list(dict.fromkeys(seats))
 
     # ── sending ──────────────────────────────────────────────────────────────
     async def send(
@@ -134,11 +172,15 @@ class SeatRouter:
         if not text:
             return "message was not sent: write the text you want delivered.", True
         handles = [h.strip() for h in handles if h and h.strip()]
+        stopped = self.stopped_by(sender)
+        if stopped is not None:
+            # A stopped unit's work was cancelled at its stop's mark; a call still in flight sends nothing.
+            return f"message was not sent: you were stopped by {stopped}.", True
         if to == HUMAN:
             if not self.attended:
                 return (
                     "message was not sent: no human is attending this run. "
-                    f"Seats you can reach: {', '.join(self.directory(sender)) or 'none'}.",
+                    f"Seats you can reach: {', '.join(self._reachable(sender)) or 'none'}.",
                     True,
                 )
             return await self._to_human(
@@ -148,7 +190,14 @@ class SeatRouter:
         if to == sender or to not in self._seats:
             return (
                 f"message was not sent: '{to}' is not a seat you can reach. "
-                f"Seats you can reach: {', '.join(self.directory(sender)) or 'none'}.",
+                f"Seats you can reach: {', '.join(self._reachable(sender)) or 'none'}.",
+                True,
+            )
+        stopped = self.stopped_by(to)
+        if stopped is not None:
+            return (
+                f"message was not sent: {to} was stopped by {'you' if stopped == sender else stopped}. "
+                f"Seats you can reach: {', '.join(self._reachable(sender)) or 'none'}.",
                 True,
             )
         return await self._to_seat(sender, to, text, handles=handles)
@@ -157,9 +206,12 @@ class SeatRouter:
         self, sender: str, to: str, text: str, *, handles: list[str]
     ) -> tuple[str, bool]:
         shown, problems = self._named(handles, text)
+        answering = sender in self.run_control.owed_by(to)  # an answer owes its answerer nothing
         self.run_control.add_steer(to, text, sender=sender, kind="message", handles=tuple(shown))
         seat = self._seats[to]
         if self._busy(to):
+            if not answering:
+                self.run_control.note_owed(sender, to)
             route, reply = "live", (
                 f"Delivered to {to}, which is working now and reads it at its next step."
             )
@@ -360,8 +412,8 @@ class SeatRouter:
         (:meth:`_resume_waiting`), as a text reaching an idle seat does. The seats whose texts the
         stopped resume was shown wait for it again and hear how it ended, as they did before."""
         seat = self._seats.get(key)
-        if seat is None or self._busy(key):
-            return  # live, or stopped in a turn its caller re-issues (``_busy``)
+        if seat is None or self._busy(key) or self.stopped_by(key) is not None:
+            return  # live, stopped in a turn its caller re-issues (``_busy``), or ended by a parent's stop
         unfinished = getattr(seat, "unfinished_turn", lambda: None)()
         if unfinished is None:
             self._resume_waiting(key)
@@ -385,6 +437,7 @@ class SeatRouter:
         if (
             seat is None
             or not waiting
+            or self.stopped_by(key) is not None
             or self._busy(key)
             or not getattr(seat, "has_kept_turn", lambda: False)()
         ):
@@ -405,13 +458,24 @@ class SeatRouter:
         ``turn_end``; with none it runs in the background. ``notify`` hears how it ended."""
         self._resuming.add(key)
         task = asyncio.create_task(self._resume(sender, key, seat, notify=notify))
-        # A resume that fails the run re-raises (D6); its exception reached the run through
-        # `RunControl.fail`, so it is read here rather than left for the loop to warn about.
-        task.add_done_callback(lambda t: t.cancelled() or t.exception())
+
+        def ended(t: asyncio.Task) -> None:
+            if t.cancelled():
+                if self.stopped_by(key) is not None:
+                    # Cancelled by a parent's stop, maybe before its first step (whose ``finally`` then
+                    # never ran): no resume of the seat follows, so its busy mark goes with it.
+                    self._resuming.discard(key)
+                    self._tell_stopped(key, notify)
+            else:
+                # A resume that fails the run re-raises (D6); its exception reached the run through
+                # `RunControl.fail`, so it is read here rather than left for the loop to warn about.
+                t.exception()
+
+        task.add_done_callback(ended)
         for waiter in waiting:
             self.run_control.register_resumed(waiter, key, task)
         if not waiting:
-            self.run_control.register_background(task)
+            self.run_control.register_background(task, seat=key)
 
     async def _resume(
         self, sender: str, key: str, seat: Seat, *, notify: Iterable[str] | None = None
@@ -493,6 +557,22 @@ class SeatRouter:
                 await self._notify_human(outcome)
         # A text that reached the seat as this resume filed, or after its loop ended, is read now.
         self._resume_waiting(key)
+
+    def _tell_stopped(self, key: str, recipients: Iterable[str]) -> None:
+        """A resume of ``key`` cancelled by a parent's stop of it (``units.spawn.Spawner.stop``): each seat
+        it was resumed for hears how it ended, once, as it would of a resume that ended (a cancel by the
+        run's own stop tells nobody: the run is ending). Read when the cancelled task is done
+        (:meth:`_start_resume`), so a resume cancelled before its first step tells them too."""
+        by = self.stopped_by(key)
+        if by is None:
+            return
+        for recipient in dict.fromkeys(recipients):
+            if recipient == key or recipient not in self._seats or self.stopped_by(recipient) is not None:
+                continue  # a seat the same stop ended reads nothing more
+            self.run_control.add_steer(
+                recipient, f"{key}'s resumed turn ended: {'you' if recipient == by else by} stopped it.",
+                sender=key, kind="notice",
+            )
 
     async def record_message(
         self, sender: str, to: str, text: str, *, route: str, is_error: bool = False
@@ -638,4 +718,4 @@ def _utc(value: Any) -> str:
         return "an unrecorded time"
 
 
-__all__ = ["ANSWER_PREFIX", "HUMAN", "OpenQuery", "QUERY_CLOSED", "SeatRouter", "open_queries"]
+__all__ = ["ANSWER_PREFIX", "HUMAN", "OpenQuery", "QUERY_CLOSED", "SeatRouter", "StoppedSeat", "open_queries"]

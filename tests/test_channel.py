@@ -335,6 +335,43 @@ def test_wait_for_reply_wakes_on_the_inbox_and_says_when_nothing_is_outstanding(
     _run(scenario())
 
 
+def test_a_message_to_a_working_seat_is_owed_until_it_texts_back_or_ends_its_turn():
+    """S7 run 1b (helper → worker, lead, both mid-call): a text to a seat at work is a reply owed,
+    so ``wait_for_reply`` holds until that seat texts back, and owes nothing once its turn ends."""
+    async def scenario():
+        control = RunControl()
+        router = SeatRouter(control)
+        helper = _seat("helper", _ScriptedModel(), control, router)
+        for key in ("worker", "lead"):
+            router.register(key, SimpleNamespace(has_kept_turn=lambda: False))
+            control.set_live(key, True)  # mid-call: working now
+        control.set_live("helper", True)  # the sender is in its own turn, as in production
+        tools = SeatSurface(_SeatTools(), role=helper)
+        await router.send("helper", "worker", "which store record?")
+        await router.send("helper", "lead", "which store record?")
+        assert router.outstanding("helper") == ["worker", "lead"]
+
+        asyncio.get_running_loop().call_later(
+            0.05, lambda: asyncio.ensure_future(router.send("worker", "helper", "rec x"))
+        )
+        woke = await tools.execute("wait_for_reply", {"timeout_s": 60})
+        assert "A message for you has arrived" in woke.text
+        assert router.outstanding("helper") == ["lead"]  # worker texted back
+        assert router.outstanding("worker") == []  # an answer owes its answerer nothing (review F1)
+
+        control.set_live("lead", False)  # lead ends its turn without texting back
+        assert router.outstanding("helper") == []
+        control.set_live("lead", True)  # a later turn owes nothing for the earlier text
+        assert router.outstanding("helper") == []
+
+        await router.send("helper", "lead", "and the band?")
+        control.set_live("helper", False)  # the sender's own turn ends: it waits for nothing more
+        control.set_live("helper", True)
+        assert router.outstanding("helper") == []
+
+    _run(scenario())
+
+
 def test_a_seat_without_a_router_runs_the_bare_loop():
     """No channel: `_react` is exactly the loop (the co-lead's, on its production provider): no
     channel tool declared, nothing kept."""
@@ -615,7 +652,7 @@ def test_view_receipt_hands_every_seat_the_figure_with_its_handle(tmp_path):
         return _run(SeatSurface(_SeatTools(), role=seat).execute(
             "view_receipt", {"handle": minted.handle}))
 
-    for provider, model in (("deepseek", "deepseek-v4-pro"), ("zai", "glm-5.3"),
+    for provider, model in (("deepseek", "deepseek-flash"), ("zai", "glm-5.3"), ("zai", "glm-5.2"),
                             ("zai", "glm-5.3-flash")):
         shown = view(provider, model)
         (ref,) = shown.figures
@@ -647,3 +684,30 @@ def test_a_pdf_the_human_sent_is_handed_on_like_a_paper(tmp_path):
     assert opened.text.startswith(f"[{paper.handle}] ") and opened.text.endswith("the paper follows.")
     named = _run(execute_view_receipt(store, {"handle": data.handle}))
     assert not named.documents and "not text to show here" in named.text
+
+
+def test_many_origins_list_the_first_n_then_one_count_line(tmp_path, monkeypatch):
+    """P1: a result built from many inputs lists the first ``provenance_origins`` origins (newest first,
+    the fold's order), then one count line, never one entry per input."""
+    from auto_research.env import CompactionConfig
+    from auto_research.provenance.calls import canonical_args
+    from auto_research.schemas.artifacts import InputFile, StoreObject
+
+    monkeypatch.setattr("auto_research.env.compaction_config",
+                        lambda: CompactionConfig(enabled=True, provenance_lines=2, provenance_origins=3))
+    store = ReceiptStore(tmp_path / "receipts")
+    obj = StoreObject(store="db", bucket="b", key="k", version_id="v1", size=1, sha256="3" * 64)
+
+    def mint(args, *, read=False):
+        receipt = store.mint(source="w", kind="result", produced_by="research_toolkit.tk.step", data="x",
+                             args=args, inputs=[InputFile(object=obj, sha256="3" * 64, basis="object")] if read else [])
+        store.put_blob(canonical_args(args))
+        return receipt
+
+    origins = [mint({"n": i}, read=True) for i in range(7)]
+    mid = mint({f"o{i}": {"$ref": f"{o.handle}#/x"} for i, o in enumerate(origins)})
+    top = mint({"a": {"$ref": f"{mid.handle}#/x"}})
+    text = _run(execute_view_receipt(store, {"handle": top.handle})).text
+    lines = text.split("Full provenance, newest first (outputs ← tool ← inputs):\n", 1)[1].split("\n")
+    assert [line.split("  ←")[0] for line in lines[-4:-1]] == [o.handle for o in origins[:-4:-1]]
+    assert lines[-1] == "… 4 more origins (calls that took no earlier receipt)"

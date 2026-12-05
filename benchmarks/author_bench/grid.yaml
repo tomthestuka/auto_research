@@ -11,4 +11,4 @@ coleads:
   - {slug: openai, provider: openai, model: gpt-5.6-sol}
   - {slug: zai, provider: zai, model: glm-5.3-flash, max_concurrency: 2}   # same model as its lead
   - {slug: qwen, provider: dashscope, model: qwen3.8-max}
-  - {slug: deepseek, provider: deepseek, model: deepseek-v4-pro}           # reviews without vision
+  - {slug: deepseek, provider: deepseek, model: deepseek-flash}            # the author's own model (user, 2026-12-02)

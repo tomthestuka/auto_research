@@ -231,10 +231,10 @@ class SessionDoor:
             # A runtime with no pre-tool hook (Codex) would start a call the model put after
             # ``turn_end`` in the same response as soon as this result is back: it goes back only
             # once the turn's interrupt is out (bounded: a turn that never sends one has ended).
-            from auto_research.harness.driven import INTERRUPT_TIMEOUT_S
+            from auto_research.env import runtime_timeouts
 
             try:
-                await asyncio.wait_for(driven.interrupt_sent(), INTERRUPT_TIMEOUT_S)
+                await asyncio.wait_for(driven.interrupt_sent(), runtime_timeouts().interrupt_s)
             except TimeoutError:
                 pass
         # The result that answered the request's last call waits for the caps check it made due:
@@ -322,6 +322,7 @@ class SessionDriver:
                 return list(seed_messages), [], []
         reopen = continuing is not None or (resumed and kept is None)
         turn = TurnState()
+        unit.turn_state = turn  # the current turn's record, read by a parent's stop (row S5, SS6 Q1)
         tool_set = loop_hooks.tool_set(tools, free=free_tools, terminal=terminal_tools,
                                        channel=channel, validator=validator, turn=turn)
         opened = await loop_hooks.open_turn(
@@ -413,7 +414,7 @@ class SessionDriver:
                 grace_rounds=react_grace_rounds() if terminal_tools else 0, hooks=hooks,
                 session=opened.session, notices=loop_hooks.NOTICES,
                 accepted=lambda: turn.accepted, close=turn.close, prepare=prepare,
-                context=session_context(unit, runtime),
+                context=session_context(unit, runtime), gate=getattr(unit, "stop_gate", None),
             )
             if continuing is not None:
                 # The turn's counters as its record left them, so a crash grants no budget.

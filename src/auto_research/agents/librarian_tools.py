@@ -11,6 +11,9 @@ graph role. This provider is its whole tool surface:
   PDF itself and assigns the handle (``lib:p1``, ``lib:p2`` …). A paper is cited, never text-matched.
 - ``web_fetch`` — the same for a web page (``lib:w1`` …).
 - ``text_search`` — search the local knowledge base of papers earlier runs already read.
+- its execution backend's tools (``extra_tools``: the shell, the environment tools and its
+  toolkit's tools, from the unit's ``SandboxToolProvider``), so it checks what data exists and
+  real data against the literature (user rulings 2026-12-04 1, Q5).
 - ``write_report`` / ``edit_report`` — write and edit the ``LiteratureReport`` draft document.
 - ``turn_end`` — submit it; the validator rejects with a reason and the loop continues.
 
@@ -26,7 +29,7 @@ the handles resolve to receipts this loop minted, and ``turn_end`` runs the shar
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -35,7 +38,9 @@ from pydantic import ValidationError
 from auto_research.agents.react import (
     EMPTY_SUMMARY,
     EDIT_REPORT_TOOL,
+    ExtraTool,
     ToolOutcome,
+    _run_extra_tool,
     report_shape_notes,
 )
 from auto_research.agents.report_edit import (
@@ -99,8 +104,13 @@ class LibrarianToolProvider:
         record: Recorder | None = None,
         downloader: Callable[[str, Path], Path | None] | None = None,
         paper_minter: Callable[..., Receipt | None] | None = None,
+        extra_tools: Sequence[ExtraTool] = (),
     ) -> None:
         self.sources = dict(sources)
+        # The unit's execution backend's tools (its shell, environment and toolkit tools), declared
+        # before its own so the report tools follow its own (``guard.report``), each run by the
+        # backend's provider, which validates, brackets and receipts it under the unit's source.
+        self.extra_tools = extra_tools  # iterated at each reading (a live view is read again)
         self.storage = storage
         self.store = store
         self.report_path = report_path
@@ -133,6 +143,7 @@ class LibrarianToolProvider:
 
     def tool_definitions(self) -> list[dict]:
         return [
+            *(definition for definition, _ in self.extra_tools),
             {
                 "name": SEARCH_LITERATURE_TOOL,
                 "description": (
@@ -194,24 +205,7 @@ class LibrarianToolProvider:
                     },
                 },
             },
-            {
-                "name": TEXT_SEARCH_TOOL,
-                "description": (
-                    "Search the local knowledge base of papers earlier runs already read; returns "
-                    "their titles and paths. Open one with read_paper(path=...)."
-                ),
-                "input_schema": {
-                    "type": "object",
-                    "properties": {
-                        "query": {"type": "string", "description": "Keywords to match."},
-                        "limit": {
-                            "type": "integer",
-                            "description": "Maximum number of papers (default 5).",
-                        },
-                    },
-                    "required": ["query"],
-                },
-            },
+            text_search_definition(),
             # write_report, edit_report and turn_end follow: the guard's report tool set, serving
             # this provider's own editor, validator and lock (`guard.report.compose`), B1.
         ]
@@ -227,6 +221,9 @@ class LibrarianToolProvider:
             return await self._web_fetch(arguments)
         if name == TEXT_SEARCH_TOOL:
             return await self._text_search(arguments)
+        extra = await _run_extra_tool(self.extra_tools, name, arguments)
+        if extra is not None:
+            return extra
         return ToolOutcome(text=f"unknown tool: {name}", is_error=True)
 
     # ------------------------------------------------------------------ search
@@ -269,21 +266,7 @@ class LibrarianToolProvider:
         return ToolOutcome(text="\n".join(lines))
 
     async def _text_search(self, arguments: Mapping[str, Any]) -> ToolOutcome:
-        from auto_research.retrieval.backend import SqliteRetrievalBackend
-
-        backend = self.retrieval or SqliteRetrievalBackend(self.storage)
-        try:
-            hits = await backend.text_search(
-                str(arguments.get("query", "")),
-                limit=_int(arguments.get("limit"), 5),
-                require_local_path=True,
-            )
-        except Exception as exc:  # noqa: BLE001 — keep the loop alive
-            return ToolOutcome(
-                text=f"local text_search failed: {type(exc).__name__}: {exc}", is_error=True
-            )
-        lines = [f"- {hit.title} — path: {hit.local_path}" for hit in hits if hit.local_path]
-        return ToolOutcome(text="\n".join(lines) or "(no local matches)")
+        return await run_text_search(self.retrieval, self.storage, arguments)
 
     # ------------------------------------------------------------------ reading
 
@@ -582,10 +565,73 @@ def librarian_support(turn: Any, report: LiteratureReport) -> list[str]:
     provider = turn.report
     return [
         f"Finding {n} cites '{handle}', which is not a document you opened in this "
-        "pass. Open it in this pass with read_paper (or web_fetch) to cite it. " + provider._opened_text()
+        "pass. Open it in this pass with read_paper (or web_fetch) to cite it. A finding's support names "
+        "papers and pages; cite a value your toolkit tools returned in the finding's claim. "
+        + provider._opened_text()
         for n, finding in enumerate(report.findings, 1)
         for handle in finding.support if handle not in provider.captures
     ]
+
+
+# ---------------------------------------------------------------------------- the text search
+
+
+def text_search_definition() -> dict:
+    """``text_search``: the local knowledge base of papers earlier runs already read, one definition
+    for every unit holding it (the librarian's own; the reviewer's ``papers`` set,
+    :func:`text_search_tool`)."""
+    return {
+        "name": TEXT_SEARCH_TOOL,
+        "description": (
+            "Search the local knowledge base of papers earlier runs already read; returns "
+            "their titles and paths. Open one with read_paper(path=...)."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Keywords to match."},
+                "limit": {
+                    "type": "integer",
+                    "description": "Maximum number of papers (default 5).",
+                },
+            },
+            "required": ["query"],
+        },
+    }
+
+
+async def run_text_search(retrieval: Any, storage: Any, arguments: Mapping[str, Any]) -> ToolOutcome:
+    """One ``text_search`` over ``retrieval`` (default the SQLite backend over ``storage``): each
+    matching paper's title and local PDF path."""
+    from auto_research.retrieval.backend import SqliteRetrievalBackend
+
+    backend = retrieval or SqliteRetrievalBackend(storage)
+    try:
+        hits = await backend.text_search(
+            str(arguments.get("query", "")),
+            limit=_int(arguments.get("limit"), 5),
+            require_local_path=True,
+        )
+    except Exception as exc:  # noqa: BLE001 — keep the loop alive
+        return ToolOutcome(
+            text=f"local text_search failed: {type(exc).__name__}: {exc}", is_error=True
+        )
+    lines = [f"- {hit.title} — path: {hit.local_path}" for hit in hits if hit.local_path]
+    return ToolOutcome(text="\n".join(lines) or "(no local matches)")
+
+
+def text_search_tool(retrieval: Any, storage: Any, scope: Scope) -> ExtraTool:
+    """``text_search`` as an extra tool of a unit's provider (the reviewer's ``papers`` set), its
+    outcome receipted under ``scope`` as the record of where the unit looked (never evidence)."""
+    from functools import partial
+
+    from auto_research.guard.receipts import Mint, guard_call
+
+    async def execute(arguments: Mapping[str, Any]) -> ToolOutcome:
+        return await guard_call(TEXT_SEARCH_TOOL, arguments, scope, partial(run_text_search, retrieval, storage),
+                                Mint("result"))
+
+    return text_search_definition(), execute
 
 
 # ---------------------------------------------------------------------------- helpers

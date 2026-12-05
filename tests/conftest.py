@@ -65,6 +65,9 @@ os.environ.update(TRACING_OFF)
 #: found from the cwd in an xdist worker (whose ``__main__`` has no file): the checkout's real keys would
 #: enter whichever test first imports it. Tests read no ``.env`` but a live test's (``_dotenv_for_live_tests``).
 os.environ["LITELLM_MODE"] = "PRODUCTION"
+#: litellm's import fetches its live price map unless told to read the one bundled with the pinned
+#: version: tests price at that bundled map (deterministic, no network at import; user ruling 2026-12-02).
+os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
 
 from auto_research.config_paths import CONFIG_DIR_ENV  # noqa: E402 — after the tracing switch
 from tests.seats import SEATS_ENV, parse_seats, write_config_dir  # noqa: E402
@@ -93,7 +96,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 #: ``-m "not slow"`` gives the quick tier. A file here keeps running in the full suite.
 SLOW_FILES = frozenset({
     "test_gate_returns.py", "test_gate_store.py", "test_toolkit_store.py",
-    "test_store_records.py", "test_store_keys.py", "test_store_query.py", "test_store_reconcile.py",
+    "test_store_records.py", "test_store_keys.py", "test_store_reconcile.py",
     "test_store_ingest.py", "test_store_servers.py", "test_store_catalog.py",
     "test_doubles_contract.py",
 })
@@ -110,6 +113,8 @@ SLOW_TESTS = frozenset({
     "test_toolkit_contract.py::test_a_worker_turn_on_the_fixture_mints_its_toolkit_results_as_evidence",
     "test_run_launch.py::test_a_store_that_cannot_serve_is_store_not_ready_and_a_reconciler_fault_is_itself",
     "test_run_launch.py::test_a_launch_binds_starts_holds_and_ends",
+    "test_store_liveness.py::test_a_catalog_that_does_not_answer_its_ping_is_retried_for_its_budget_then_unreachable",
+    "test_store_liveness.py::test_a_catalog_connection_that_times_out_is_no_answer_without_a_ping_within_its_connect_timeout",
     "test_gate.py::test_each_environment_group_watches_only_its_own_tools",
     "test_gate.py::test_the_gate_hides_the_real_worktree_from_its_tests",
     "test_gate.py::test_layer_b_runs_a_package_tests_in_the_environment_it_names",
@@ -285,7 +290,15 @@ def _dotenv_for_live_tests(request: pytest.FixtureRequest, monkeypatch: pytest.M
 
 @pytest.fixture(scope="session")
 def _session_runtime_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    return tmp_path_factory.mktemp("runtime")
+    """The session's runtime dir; its bytecode cache (``pycache``) is one for the whole run, shared by
+    the xdist workers (the run's base folder), so each environment state is seeded once per run (row
+    TT): content-addressed by fingerprint, placed by an atomic rename, read-only to every jail."""
+    runtime = tmp_path_factory.mktemp("runtime")
+    base = tmp_path_factory.getbasetemp()
+    shared = (base.parent if os.environ.get("PYTEST_XDIST_WORKER") else base) / "shared-pycache"
+    shared.mkdir(exist_ok=True)
+    (runtime / "pycache").symlink_to(shared)
+    return runtime
 
 
 @pytest.fixture(autouse=True)
@@ -365,12 +378,21 @@ def _stores_unbound():
     store_config.reset()
 
 
+@pytest.fixture(scope="session")
+def _session_parse_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("parsed_docs").resolve()
+
+
 @pytest.fixture(autouse=True)
-def _private_parse_cache(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Each test parses documents into its own cache, never the configured runtime dir (A2: every
-    member without a native document channel is sent the local parse)."""
-    monkeypatch.setattr("auto_research.models.providers._doc_parse.cache_root",
-                        lambda: (tmp_path / "parsed_docs").resolve())
+def _parse_cache(monkeypatch: pytest.MonkeyPatch, _session_parse_cache: Path) -> None:
+    """Documents are parsed into a cache of this xdist worker's, never the configured runtime dir (A2:
+    every member without a native document channel is sent the local parse). Content-addressed by the
+    document's sha256, as production's, so each paper is parsed once per worker, not once per test (row
+    TT, P4); a test whose subject is the parse or its cache sets a private root of its own
+    (``tests/test_model_inputs.py``; ``tests/test_provenance.py`` passes ``root``)."""
+    monkeypatch.setattr("auto_research.models.providers._doc_parse.cache_root", lambda: _session_parse_cache)
+    # The parses that failed are kept per cache path: a failure stays this test's own (review TT 7).
+    monkeypatch.setattr("auto_research.models.providers._doc_parse._FAILED", set())
 
 
 #: Stand-in model ids the deterministic tests build members with (``fake``, ``fake-model``, ``m``, ...),

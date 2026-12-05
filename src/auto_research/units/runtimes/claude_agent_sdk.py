@@ -16,7 +16,7 @@ driver (``units.runtime.SessionDriver``, ``harness.driven.DrivenTurn``) reads it
   the door the call's own id (:meth:`ClaudeAgentRuntime.call_ids`);
 - **its own tools** (ruling R6) are Claude Code's, mapped from the unit's basic tools
   (:data:`NATIVE`; the door omits those, ``units.runtimes.BASIC_TOOLS``): ``Read``/``Grep`` for
-  ``read_file``, ``Glob`` for ``list_dir``, ``WebSearch``/``WebFetch`` for the web tools, ``Bash`` for
+  ``read_file``, ``WebSearch``/``WebFetch`` for the web tools, ``Bash`` for
   the shell. ``tools=[...]`` is the only list that limits them ([F12]); their calls and results are
   logs (``runtime_tool_call``/``runtime_tool_result``), minting nothing (R3);
 - **requests**: the CLI streams each content block as its own message; with the partial stream
@@ -36,9 +36,15 @@ driver (``units.runtime.SessionDriver``, ``harness.driven.DrivenTurn``) reads it
   session for its sections (:meth:`ClaudeAgentRuntime.fork`: ``resume`` + ``fork_session``, the
   CLI's structured output) and restarts it on the record (:meth:`ClaudeAgentRuntime.reseed`: a new
   CLI process whose first message carries the history, as a new session's does);
-- **cost**: each ``ResultMessage`` carries the CLI process's cumulative dollar figure, fed to the
-  run's cost meter as a delta (``CostMeter.record_session_total``), marked billed to the subscription
-  or the API by the credential the process runs on;
+- **cost**: each ``ResultMessage`` carries the CLI process's cumulative dollar figure (Claude Code
+  prices every request itself, its side requests included), fed to the run's cost meter as a delta
+  (``CostMeter.record_session_total``), marked billed to the subscription or the API by the
+  credential the process runs on; a process that dies before its result has its streamed requests
+  priced by litellm from their usage, one ``cost.call`` each;
+- **size**: a request's size is Claude Code's own context figure (``get_context_usage``, a control
+  request the CLI answers while a call is held, probe 2026-12-02: equal to the request's
+  ``message_start`` prompt classes), asked when the driver reads the request
+  (:meth:`ClaudeAgentRuntime.context_size`); ``message_start``'s prompt classes when it does not answer;
 - **login** (row AUTH): an Anthropic member signs in with the user's login first
   (``models.logins.resolve_credential``: ``CLAUDE_CODE_OAUTH_TOKEN`` and no key variable), then its
   keys. A turn the subscription refuses (``ResultMessage.api_error_status`` 401/403/429,
@@ -64,9 +70,9 @@ from types import SimpleNamespace
 from typing import Any
 
 from auto_research.monitor.events import CURRENT_INSTANCE
-from auto_research.harness.driven import INTERRUPT_TIMEOUT_S
 from auto_research.harness.runtime import Failed, Request, Stopped, TextSampled, ToolResult
 from auto_research.models.registry import model_role
+from auto_research.models.providers.anthropic import _anthropic_usage
 from auto_research.models.types import (
     ModelMessage,
     ModelResponse,
@@ -84,8 +90,6 @@ PREFIX = f"mcp__{SERVER}__"
 #: for the ones its door omits (``units.runtimes.BASIC_TOOLS``), and no other built-in tool.
 NATIVE: Mapping[str, tuple[str, ...]] = {
     "read_file": ("Read", "Grep"),
-    "list_dir": ("Glob",),
-    "mcp_builtin_list_dir": ("Glob",),
     "web_search": ("WebSearch",),
     "web_fetch": ("WebFetch",),
     "mcp_builtin_bash_exec": ("Bash",),
@@ -96,10 +100,6 @@ NATIVE: Mapping[str, tuple[str, ...]] = {
 #: events); its cap on an MCP result's size lifted (the door's own media and volume limits bound it).
 SWITCHES = {"DISABLE_COMPACT": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
             "CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK": "1", "MAX_MCP_OUTPUT_TOKENS": "1000000"}
-
-#: How long the CLI waits for one of our hooks (seconds): a hook waits for the driver to read the
-#: request it belongs to, and the stop hook for the driver's stop policy.
-HOOK_TIMEOUT_S = 600
 
 #: The door's tool that attaches a paper (a PDF): on this runtime the paper goes to the unit's ``/tmp``
 #: as the file and the CLI's ``Read`` pages through it (``_PaperDoor``), never as the local parse.
@@ -125,12 +125,6 @@ TURN_OVER = "This turn has ended; the next message starts the next one."
 
 #: What the CLI is told when a turn ends after a door call returned (our interrupt, deferred).
 STOP_REASON = "The turn has ended."
-
-#: How long our interrupt waits for the door call in flight to return before it interrupts the CLI
-#: itself (seconds): the call's result is then recorded as rejected in the CLI's history. Half the
-#: driver's own wait for the interrupt's ``Stopped`` (``harness.driven.INTERRUPT_TIMEOUT_S``), both
-#: counted from our ``interrupt``, so a stop during a long door call ends with the CLI interrupted.
-INTERRUPT_FALLBACK_S = INTERRUPT_TIMEOUT_S / 2
 
 
 #: ``AssistantMessage.error`` values that are the login's (``claude_agent_sdk.types.AssistantMessageError``),
@@ -283,6 +277,23 @@ class ClaudeAgentRuntime:
     async def start(self, spec: Any) -> None:
         await self._begin(spec, None)
 
+    async def context_size(self) -> int | None:
+        """Claude Code's own size of the session's latest request (``get_context_usage``'s
+        ``totalTokens``: that request's input, cache reads and cache writes), or ``None`` when the
+        CLI does not answer within ``env.runtime_context_usage_timeout_s`` (the request's
+        ``message_start`` is read then, ``ModelResponse.prompt_tokens``)."""
+        from auto_research.env import runtime_context_usage_timeout_s
+
+        client = self._client
+        if client is None:
+            return None
+        try:
+            usage = await asyncio.wait_for(client.get_context_usage(), runtime_context_usage_timeout_s())
+            total = int(usage.get("totalTokens") or 0)
+        except Exception:  # noqa: BLE001 — no figure: the request's own reading stands
+            return None
+        return total or None
+
     async def resume(self, spec: Any, session: Mapping[str, Any]) -> None:
         """Reopen a session an earlier process recorded (``Runtime.resume``; step 5 R2e, probe P12):
         a CLI process on the same options with ``resume=<id>``, in the same home and working
@@ -318,6 +329,7 @@ class ClaudeAgentRuntime:
         from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
 
         from auto_research.agents.roles import _image_viewers
+        from auto_research.env import runtime_timeouts
         from auto_research.guard.server import sdk_mcp_server
         from auto_research.models.providers import media_capability, media_limits
         from auto_research.sandbox import jail
@@ -375,7 +387,9 @@ class ClaudeAgentRuntime:
             tools.append("Read")
         self.definitions = [{"name": tool, "description": f"Claude Code's own {tool} tool.",
                              "input_schema": {"type": "object"}} for tool in tools]
-        hook = dict(timeout=HOOK_TIMEOUT_S)
+        # How long the CLI waits for one of our hooks: a hook waits for the driver to read the request
+        # it belongs to, and the stop hook for the driver's stop policy (``claude_hook_timeout_s``).
+        hook = dict(timeout=runtime_timeouts().claude_hook_s)
         limits = media_limits(member)
         options = ClaudeAgentOptions(
             cwd=cwd, model=member.model, system_prompt=spec.system, setting_sources=[],
@@ -459,8 +473,12 @@ class ClaudeAgentRuntime:
         """Stop our SDK turn. With a door call in flight (the accepted ``turn_end`` among them), the
         stop waits for that call to return: its ``PostToolUse`` hook ends the turn there, so the CLI
         records the call's result (an interrupt would record it as rejected, measured:
-        ``logs/dev/ac/probe_fix2_{a,b}.log``); past :data:`INTERRUPT_FALLBACK_S` the CLI is
-        interrupted. From now on every hook answers at once and every call is denied."""
+        ``logs/dev/ac/probe_fix2_{a,b}.log``); past half the driver's own wait for the interrupt's
+        ``Stopped`` (``runtime_interrupt_timeout_s``; both counted from this call, so a stop during a
+        long door call ends with the CLI interrupted) the CLI is interrupted, the call's result then
+        recorded as rejected. From now on every hook answers at once and every call is denied."""
+        from auto_research.env import runtime_timeouts
+
         if self._client is None or not self._in_turn or self._interrupted:
             return
         self._interrupted = True
@@ -468,7 +486,7 @@ class ClaudeAgentRuntime:
         if self._flight:
             turn = self._turns
             self._fallback = asyncio.get_running_loop().call_later(
-                INTERRUPT_FALLBACK_S, lambda: _observe(asyncio.ensure_future(self._interrupt_cli(turn))))
+                runtime_timeouts().interrupt_s / 2, lambda: _observe(asyncio.ensure_future(self._interrupt_cli(turn))))
             return
         await self._interrupt_cli(self._turns)
 
@@ -494,10 +512,10 @@ class ClaudeAgentRuntime:
         (``tools=[]``, no MCP server, no hook) and ``schema`` as its ``output_format``; the answer
         is the result's ``structured_output`` (spike P1, item 6), ``None`` when the result holds
         none (so it is asked once more). The provider's error, a broken stream or no result within
-        ``FORK_TIMEOUT_S`` raises. Its cost is its own process's."""
+        ``runtime_fork_timeout_s`` raises. Its cost is its own process's."""
         from claude_agent_sdk import ClaudeSDKClient, ResultMessage
 
-        from auto_research.harness.runtime import FORK_TIMEOUT_S
+        from auto_research.env import runtime_timeouts
 
         if self.session_id is None:
             raise RuntimeError(f"the {self.name} session holds no conversation to fork")
@@ -507,7 +525,7 @@ class ClaudeAgentRuntime:
             output_format=fork_output_format(schema))
         client = ClaudeSDKClient(options=options, transport=self._transport_for(options))
         try:
-            async with asyncio.timeout(FORK_TIMEOUT_S):
+            async with asyncio.timeout(runtime_timeouts().fork_s):
                 await client.connect()
                 await client.query(instruction)
                 async for message in client.receive_response():
@@ -881,7 +899,7 @@ class ClaudeAgentRuntime:
             return
         self._decide_owner()
         opened, self._open = self._open, None
-        self._unbooked.append(_usage(opened["usage"] or {}))  # booked only if no result reports it
+        self._unbooked.append(_anthropic_usage(opened["usage"] or {}))  # booked only if no result reports it
         if self._owner == "ours":
             self._emit(Request(self._response(opened)))
 
@@ -913,7 +931,7 @@ class ClaudeAgentRuntime:
         response = ModelResponse(
             content="".join(opened["text"]), tool_calls=calls, provider_parts=opened["parts"],
             stop=stop_from_anthropic(SimpleNamespace(stop_reason=opened["stop"])),
-            usage=_usage(opened["usage"] or {}),
+            usage=_anthropic_usage(opened["usage"] or {}), prompt_tokens=opened["size"],
         )
         self._last = response
         return response
@@ -1044,7 +1062,7 @@ class ClaudeAgentRuntime:
         since its last result (and one cut short) are priced from their usage and booked."""
         usages, self._unbooked = self._unbooked, []
         if self._open is not None and self._open.get("usage"):
-            usages.append(_usage(self._open["usage"]))
+            usages.append(_anthropic_usage(self._open["usage"]))
             self._open["usage"] = {}  # booked once
         if not usages:
             return
@@ -1054,11 +1072,11 @@ class ClaudeAgentRuntime:
         meter = current_cost_meter()
         if meter is None:
             return
-        total = ModelUsage(**{field: sum(getattr(u, field) for u in usages) for field in ModelUsage.model_fields})
+        role = model_role(getattr(getattr(self.unit, "definition", None), "model", None) or self.unit.role)
         token = self._booking_instance()
         try:
-            await meter.record_call(model_role(getattr(getattr(self.unit, "definition", None), "model", None) or self.unit.role),
-                                    self.unit.model.config, total, billed=self._billed())
+            for usage in usages:  # one row per request, each priced from its own usage object
+                await meter.record_call(role, self.unit.model.config, usage, billed=self._billed())
         except Exception:  # noqa: BLE001 — cost accounting never breaks a turn
             pass
         finally:
@@ -1086,7 +1104,7 @@ class ClaudeAgentRuntime:
             if not isinstance(message, dict) or message.get("model") == "<synthetic>" \
                     or not message.get("id") or not message.get("usage"):
                 continue
-            usages[str(message["id"])] = _usage(message["usage"])  # the latest entry of the request
+            usages[str(message["id"])] = _anthropic_usage(message["usage"])  # the latest entry of the request
         ids = list(usages)
         if through is not None:
             if through not in usages:
@@ -1275,7 +1293,12 @@ def _observe(task: asyncio.Future) -> asyncio.Future:
 
 
 def _request(message_id: str | None, usage: Mapping[str, Any] | None) -> dict[str, Any]:
-    return {"id": message_id, "text": [], "parts": [], "calls": [], "stop": None, "usage": dict(usage or {})}
+    """A request being gathered; its ``size`` is its first usage's prompt classes (``message_start``'s:
+    the request as sent), what the compaction reads when the CLI gives no figure of its own."""
+    first = dict(usage or {})
+    size = sum(int(first.get(key) or 0) for key in (
+        "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")) or None
+    return {"id": message_id, "text": [], "parts": [], "calls": [], "stop": None, "usage": first, "size": size}
 
 
 def _response_text(response: Any) -> str:
@@ -1306,14 +1329,6 @@ def _without_payloads(value: Any) -> Any:
 
 #: The page images a paged ``Read`` renders (the CLI runs ``pdftoppm -jpeg``), by suffix.
 _PAGE_MIMES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
-
-
-def _usage(usage: Mapping[str, Any]) -> ModelUsage:
-    """A request's usage as the stream carries it (``message_start``/``message_delta``)."""
-    return ModelUsage(input_tokens=int(usage.get("input_tokens") or 0),
-                      output_tokens=int(usage.get("output_tokens") or 0),
-                      cache_read_tokens=int(usage.get("cache_read_input_tokens") or 0),
-                      cache_write_tokens=int(usage.get("cache_creation_input_tokens") or 0))
 
 
 def _canonical(arguments: Mapping[str, Any]) -> str:

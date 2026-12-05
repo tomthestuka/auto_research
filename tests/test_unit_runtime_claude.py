@@ -86,16 +86,35 @@ def _lines(turn, kind: str) -> list[dict]:
 def test_a_worker_files_through_the_door_over_the_sdks_mcp_server(tmp_path):
     """Each report call reaches the door over the SDK's MCP server after the CLI's ``PreToolUse``
     hook, under the CLI's own call id; the accepted ``turn_end`` interrupts the session (ruling C6),
-    the turn files, and the session is kept for a resume."""
+    the turn files, and the session is kept for a resume.
+
+    One filed worker turn on the Claude runtime carries, since row TT (main's ruling on consolidating
+    tests that set up the same scenario), the assertions of three tests it absorbed:
+    ``test_the_door_serves_no_basic_tool_and_the_agent_gets_claude_codes_own`` (ruling R6: the worker's
+    ``read_file``, web tools and shell are Claude Code's, ``tools=[...]`` the only limiter [F12], the door
+    lists none of them), ``test_the_cost_of_each_sdk_turn_reaches_the_runs_meter`` (the run's meter,
+    installed at its launch, books the turn), and
+    ``test_the_session_hands_the_cli_its_shell_prefix_bound_in_the_jail`` (the session's options carry the
+    prefix, a script in its runtime-owned launch folder, which the CLI's jail binds read-only)."""
+    from pathlib import Path
+
+    from auto_research.models.providers.anthropic import MAX_TOKENS
+
     write, _, end = report_tools("worker")
 
     async def go():
         async with open_run(tmp_path) as run:
             sessions = _on_claude(run)
+            # The run's meter, installed at its launch as run_research installs it; a child's turn runs
+            # in the task its spawn started, so it books there (step 6a row S).
+            meter = run.monitor.cost_meter
             turn = await run.turn("worker", run.file_script("worker"))
-            return turn, sessions
+            (runtime, _), = sessions
+            prefix = Path(runtime._options.env["CLAUDE_CODE_SHELL_PREFIX"])
+            launcher = Path(runtime._options.cli_path).read_text()
+            return turn, sessions, meter, prefix, prefix.read_text(), launcher
 
-    turn, [(runtime, cli)] = _run(go())
+    turn, [(runtime, cli)], meter, prefix, script, launcher = _run(go())
     assert turn.filed, turn.error
     assert [r.name for r in turn.tool_results] == [write, end]
     calls = _lines(turn, "tool_call")
@@ -117,29 +136,20 @@ def test_a_worker_files_through_the_door_over_the_sdks_mcp_server(tmp_path):
                 if p.name == end]
     assert not filed.is_error and filed.content == turn.tool_results[-1].text
     assert "filed" in _kinds(turn) and "no_report" not in _kinds(turn)
-
-
-def test_the_door_serves_no_basic_tool_and_the_agent_gets_claude_codes_own(tmp_path):
-    """Ruling R6: the worker's ``read_file``, web tools, shell and listing are Claude Code's
-    (``tools=[...]``, the only limiter, [F12]); the door lists none of them over MCP."""
-    async def go():
-        async with open_run(tmp_path) as run:
-            sessions = _on_claude(run)
-            await run.turn("worker", run.file_script("worker"))
-            return sessions
-
-    [(runtime, cli)] = _run(go())
+    # (absorbed) The door serves no basic tool; the agent gets Claude Code's own.
     assert not set(cli.tools) & BASIC_TOOLS and "turn_end" in cli.tools
     options = runtime._client.options
-    assert sorted(options.tools) == ["Bash", "Glob", "Grep", "Read", "WebFetch", "WebSearch"]
+    assert sorted(options.tools) == ["Bash", "Grep", "Read", "WebFetch", "WebSearch"]
     assert options.setting_sources == [] and options.env["DISABLE_COMPACT"] == "1"
     assert options.system_prompt == runtime.spec.system and options.cli_path.endswith("claude-jailed")
     # The CLI writes as long as our own adapter would for the member (Anthropic's code constant).
-    from auto_research.models.providers.anthropic import MAX_TOKENS
-
     assert runtime.unit.model.config.provider == "anthropic"
     assert options.env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] == str(MAX_TOKENS)
-
+    # (absorbed) The cost of the SDK turn reaches the run's meter.
+    assert meter.total_usd == pytest.approx(0.01)
+    # (absorbed) The session hands the CLI its shell prefix, bound read-only in its jail.
+    assert prefix.parent == runtime._launch and "unset" in script and "ANTHROPIC_API_KEY" in script
+    assert f"--ro-bind {prefix.parent.resolve()} {prefix.parent.resolve()}" in launcher
 
 def test_the_runtimes_own_tool_calls_are_logs_and_mint_nothing(tmp_path):
     """Ruling R3: a ``Bash`` call is recorded as ``runtime_tool_call``/``runtime_tool_result``, never
@@ -250,21 +260,6 @@ def test_a_provider_error_is_the_units_model_call_failed(tmp_path):
     turn, [(runtime, cli)] = _run(go())
     assert isinstance(turn.error, ModelCallFailed) and turn.error.account_wide, turn.error
     assert runtime._client is None and "model_call_failed" in _kinds(turn)
-
-
-def test_the_cost_of_each_sdk_turn_reaches_the_runs_meter(tmp_path):
-    async def go():
-        async with open_run(tmp_path) as run:
-            _on_claude(run)
-            # The run's meter, installed at its launch as run_research installs it; a child's turn runs
-            # in the task its spawn started, so it books there (step 6a row S).
-            meter = run.monitor.cost_meter
-            turn = await run.turn("worker", run.file_script("worker"))
-            return turn, meter
-
-    turn, meter = _run(go())
-    assert turn.filed, turn.error
-    assert meter.total_usd == pytest.approx(0.01)
 
 
 def test_launch_refuses_a_unit_member_pairing_claude_agent_sdk_with_another_vendor():
@@ -572,16 +567,16 @@ def test_a_unit_on_this_runtime_reads_its_tool_name_note_after_the_conventions()
     with seated(analyst=seat("anthropic", "claude-sonnet-5")):
         on_ours = AnalystAgent().prompt
     assert on_sdk.index(conventions) < on_sdk.index(note)
-    assert "## Your tools on this runtime" not in on_ours and on_ours == load_prompt("analyst", execution=True)
+    assert "## Your tools on this runtime" not in on_ours and on_ours == load_prompt("analyst")
     assert "mcp__guard__turn_end" in note
 
 
 @pytest.mark.parametrize("runtime", ["claude-agent-sdk", "openai-codex"])
 def test_each_roles_runtime_note_names_only_the_tools_it_holds(runtime):
-    """Re-review item 5: the note is rendered from what the unit holds: the librarian (no basic tool)
-    is told of no shell or reader; the reviewer of a reader and the web, never of a shell for `bash`
-    (Codex reads files with its shell command); the worker of its shell, and that ``use_env`` moves its REPL while that shell stays in its default
-    environment."""
+    """Re-review item 5: the note is rendered from what the unit holds. Every team unit executes (row
+    E1), so each is told of its shell, and that ``use_env`` moves its REPL while that shell stays in its
+    default environment; the reviewer and the worker of the web too; the librarian of no web, its
+    ``web_fetch`` being its own literature tool."""
     from auto_research.agents.prompts import load_prompt
     from auto_research.units.definitions import definition_of
     from auto_research.units.runtimes import note_tools
@@ -599,10 +594,10 @@ def test_each_roles_runtime_note_names_only_the_tools_it_holds(runtime):
     librarian = note("librarian_io", "librarian_io")
     reviewer = note("reviewer", "reviewer")
     worker = note("analyst", "analyst")
-    assert shell not in librarian and "web_fetch" not in librarian and "basic tools" not in librarian
-    assert "say `bash`" not in reviewer and "where these instructions say `web`" in reviewer
-    assert shell in worker and "say `bash`" in worker and "`use_env` switches the environment of your REPL" in worker
-    assert "use_env" not in reviewer
+    for unit in (librarian, reviewer, worker):
+        assert shell in unit and "say `bash`" in unit and "`use_env` switches the environment of your REPL" in unit
+    assert "web_fetch" not in librarian and "say `web`" not in librarian
+    assert "where these instructions say `web`" in reviewer and "where these instructions say `web`" in worker
 
 
 def test_a_seat_moving_the_unit_to_another_runtime_rebuilds_its_note():
@@ -730,8 +725,8 @@ def test_the_librarian_keeps_its_own_web_fetch_on_either_sdk(tmp_path):
     assert claude.filed and codex.filed, (claude.error, codex.error)
     assert "web_fetch" not in codex_omit and "web_fetch" not in basic_tools(definition)
     assert "web_fetch" in cli.tools and "web_fetch" in listed
-    # No basic tool of the CLI's: only Read, for the papers its read_paper hands over (LV2 item 1).
-    assert runtime._client is None or runtime._client.options.tools == ["Read"]
+    # Its shell (row E1: it executes) and Read, for the papers its read_paper hands over (LV2 item 1).
+    assert runtime._client is None or runtime._client.options.tools == ["Bash", "Read"]
 
 
 def test_the_shell_prefix_hides_the_model_key_from_the_clis_shell(tmp_path):
@@ -749,25 +744,6 @@ def test_the_shell_prefix_hides_the_model_key_from_the_clis_shell(tmp_path):
     assert done.returncode == 0 and "ran" in done.stdout, done.stderr
     assert "k1" not in done.stdout and "k2" not in done.stdout and "k3" not in done.stdout
     assert "AR_KEEP=kept" in done.stdout
-
-
-def test_the_session_hands_the_cli_its_shell_prefix_bound_in_the_jail(tmp_path):
-    """The session's options carry the prefix, a script in its runtime-owned launch folder, which
-    the CLI's jail binds read-only."""
-    from pathlib import Path
-
-    async def go():
-        async with open_run(tmp_path) as run:
-            sessions = _on_claude(run)
-            await run.turn("worker", run.file_script("worker"))
-            (runtime, _), = sessions
-            prefix = Path(runtime._options.env["CLAUDE_CODE_SHELL_PREFIX"])
-            launcher = Path(runtime._options.cli_path).read_text()
-            return runtime, prefix, prefix.read_text(), launcher
-
-    runtime, prefix, script, launcher = _run(go())
-    assert prefix.parent == runtime._launch and "unset" in script and "ANTHROPIC_API_KEY" in script
-    assert f"--ro-bind {prefix.parent.resolve()} {prefix.parent.resolve()}" in launcher
 
 
 def test_a_unit_without_network_gets_a_shell_prefix_that_cuts_it(tmp_path):
@@ -829,30 +805,28 @@ def test_a_command_through_the_no_network_prefix_in_the_agent_jail_has_no_networ
     assert open_.splitlines()[0] != "['lo']" and "w" in open_.splitlines()
 
 
-def test_a_deferred_interrupt_reaches_the_cli_before_the_driver_gives_up():
+def test_a_deferred_interrupt_reaches_the_cli_before_the_driver_gives_up(monkeypatch):
     """Re-review item 11: with a door call in flight, the deferred interrupt falls back to the CLI's
-    own interrupt within half the driver's wait (both counted from our interrupt)."""
-    from auto_research.harness.driven import INTERRUPT_TIMEOUT_S
-    from auto_research.units.runtimes import claude_agent_sdk as module
+    own interrupt within half the driver's wait (``runtime_interrupt_timeout_s``, both counted from
+    our interrupt): not yet at a quarter of it, done by three quarters."""
+    from auto_research import env
 
-    assert module.INTERRUPT_FALLBACK_S < INTERRUPT_TIMEOUT_S
+    waits = env.runtime_timeouts()._replace(interrupt_s=0.4)
+    monkeypatch.setattr(env, "runtime_timeouts", lambda: waits)
 
-    async def go(monkeypatch_value: float):
+    async def go():
         runtime = _bare()
         await runtime.send(ModelMessage(role="user", content="OPEN1"))
         runtime._flight.add("t1")  # a door call runs
-        original = module.INTERRUPT_FALLBACK_S
-        module.INTERRUPT_FALLBACK_S = monkeypatch_value
-        try:
-            await runtime.interrupt()
-            early = list(runtime._client.log)
-            await asyncio.sleep(monkeypatch_value * 5)
-        finally:
-            module.INTERRUPT_FALLBACK_S = original
-        return early, runtime._client.log
+        await runtime.interrupt()
+        early = list(runtime._client.log)
+        await asyncio.sleep(0.1)
+        quarter = list(runtime._client.log)
+        await asyncio.sleep(0.2)
+        return early, quarter, runtime._client.log
 
-    early, late = _run(go(0.01))
-    assert ("interrupt",) not in early and ("interrupt",) in late
+    early, quarter, late = _run(go())
+    assert ("interrupt",) not in early and ("interrupt",) not in quarter and ("interrupt",) in late
 
 
 # ── LV2 item 1: large results, papers read natively, a dead session's spend ─────────────────────
@@ -937,8 +911,7 @@ def test_a_session_that_dies_before_its_result_books_the_requests_it_streamed():
     from auto_research.models.types import RoleModelConfig
     from auto_research.observability.costs import install_cost_meter
 
-    member = RoleModelConfig(name="m", provider="anthropic", model="claude-sonnet-5",
-                             priceMTk={"input": 2.0, "output": 10.0})
+    member = RoleModelConfig(name="m", provider="anthropic", model="claude-sonnet-5")
 
     class Dying(_Client):
         async def disconnect(self) -> None:
@@ -968,6 +941,55 @@ def test_a_session_that_dies_before_its_result_books_the_requests_it_streamed():
     expected = (1000 + 2000) * 2.0 / 1e6 + 500 * 10.0 / 1e6
     assert booked == pytest.approx(expected) and after == booked
     assert type(events[-1]).__name__ == "Failed"
+
+
+def test_a_request_s_size_is_claude_code_s_own_figure_else_its_message_start():
+    """User ruling 2026-12-02: a claude-agent-sdk unit reads Claude Code's own context figure
+    (``get_context_usage``, which the CLI answers while a call is held: probe 2026-12-02); when the
+    CLI does not answer, the request's ``message_start`` prompt classes, never its final usage (which
+    sums every pass of a server-side loop)."""
+    from claude_agent_sdk import ClaudeSDKClient
+
+    from auto_research.harness.runtime import Request
+
+    m = _messages()
+    start = {"input_tokens": 2, "cache_read_input_tokens": 3948, "cache_creation_input_tokens": 77}
+
+    class Answering(_Client):
+        async def get_context_usage(self) -> dict:
+            return {"totalTokens": 4027, "maxTokens": 1_000_000}
+
+    class Silent(_Client):
+        async def get_context_usage(self) -> dict:
+            raise RuntimeError("Control request timeout: get_context_usage")
+
+    assert hasattr(ClaudeSDKClient, "get_context_usage")  # the method the doubles stand in for
+
+    async def go():
+        runtime = _bare()
+        await runtime.send(ModelMessage(role="user", content="OPEN1"))
+        await runtime._on(m.init())
+        await runtime._on(m.echo("OPEN1"))
+        await runtime._on(StreamEvent(uuid="u", session_id="s", event={
+            "type": "message_start", "message": {"id": "m1", "usage": start}}))
+        await runtime._on(m.assistant(content=[m.text(text="hi")], model="x", message_id="m1"))
+        await runtime._on(StreamEvent(uuid="u", session_id="s", event={
+            "type": "message_delta", "delta": {"stop_reason": "end_turn"},
+            "usage": {"cache_read_input_tokens": 12_000, "output_tokens": 9}}))  # a second pass's sum
+        await runtime._on(StreamEvent(uuid="u", session_id="s", event={"type": "message_stop"}))
+        (request,) = [e for e in _drain(runtime) if isinstance(e, Request)]
+        runtime._client = Answering()
+        own = await runtime.context_size()
+        runtime._client = Silent()
+        silent = await runtime.context_size()
+        return request.response, own, silent
+
+    from claude_agent_sdk import StreamEvent
+
+    response, own, silent = _run(go())
+    assert own == 4027 and silent is None
+    assert response.prompt_size() == 2 + 3948 + 77  # message_start's, not the final usage's 12,079
+    assert response.usage.cache_read_tokens == 12_000  # the final usage stays what is billed
 
 
 def test_a_native_reads_file_payload_is_recorded_by_its_size():
@@ -1064,8 +1086,7 @@ def test_close_stops_the_reader_then_books_once_and_reseed_books_before_its_new_
     from auto_research.models.types import RoleModelConfig
     from auto_research.observability.costs import install_cost_meter
 
-    member = RoleModelConfig(name="m", provider="anthropic", model="claude-sonnet-5",
-                             priceMTk={"input": 2.0, "output": 10.0})
+    member = RoleModelConfig(name="m", provider="anthropic", model="claude-sonnet-5")
 
     class Hanging(_Client):
         async def disconnect(self) -> None:

@@ -226,14 +226,11 @@ def test_a_fresh_turn_refuses_a_seat_file_changed_outside_the_runtime(tmp_path):
 
 
 @pytest.mark.parametrize("edit, says", [
-    ({"toolkits": []}, "seat analyst_worker_0: unit analyst runs its tools in one toolkit"),
-    ({"reach": {"read": ["runs", "software", "toolkits"], "write": ["own"], "stores": {"db": "producer"},
-                "network": True, "environments": "all"}},
-     "seats: an executing unit's reach would include a toolkit it does not name"),
+    ({"toolkits": []}, "seat analyst_worker_0: (seat): Value error, execution is true, so toolkits must name one"),
 ])
 def test_a_seat_edit_is_checked_as_its_template_is(tmp_path, two_toolkits, edit, says):
-    """Review P3, P4: an executing seat naming no toolkit, or reading another toolkit's checkout, is
-    refused before any file is written."""
+    """Review P3: an executing seat naming no toolkit is refused before any file is written (reading
+    another toolkit's checkout is navigation since row E1, D11)."""
     with pytest.raises(SeatError) as refused:
         _wire("r13", _units(1), RunMonitor(chatter=1, jsonl_path=None, run_id="r13"),
               edits={"analyst_worker_0": edit})

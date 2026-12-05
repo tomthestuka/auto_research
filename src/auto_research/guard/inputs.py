@@ -29,10 +29,6 @@ RUNTIME_ARGUMENTS = frozenset({"env"})
 #: The builtin shell's producer key: it runs in the unit's working folder.
 SHELL = "mcp.builtin.bash_exec"
 
-#: How long the store has to name or confirm a record's version before the call is refused.
-STORE_TIMEOUT_S = 60
-
-
 @dataclass(frozen=True)
 class Scope:
     """The unit a guarded call runs for: where its receipts go and what it may resolve.
@@ -101,6 +97,19 @@ class ToolEntry:
 ShellLookup = Callable[[], Awaitable[tuple[Any | None, ToolOutcome | None]]]
 
 
+def _raise_if_unanswered(exc: BaseException | None, what: str) -> None:
+    """Raise the store's outage for ``exc`` when it is one: a ``StoreUnreachable`` as it is, an
+    exception botocore reports as no answer (``store.records.unanswered``) as a
+    ``StoreUnreachable`` naming ``what`` the store did not do; else return."""
+    from auto_research.store.records import StoreUnreachable, unanswered
+
+    if isinstance(exc, StoreUnreachable):
+        raise exc
+    if exc is not None and unanswered(exc):
+        raise StoreUnreachable(f"the store did not {what}, its client's attempts spent "
+                               f"({type(exc).__name__})") from exc
+
+
 async def call_context(
     entry: ToolEntry, call_id: str, arguments: Mapping[str, Any] | None, scope: Scope,
     shell: ShellLookup | None = None,
@@ -162,19 +171,24 @@ async def call_context(
 
     if declared_records(schema) and check_arguments(
             entry.producer, arguments or {}, schema, runtime=RUNTIME_ARGUMENTS) is None:
+        from auto_research.env import runtime_timeouts
+        from auto_research.store.records import StoreUnreachable
+
         # Pinned only for a call the validator accepts (a refused one reads no store), within the
-        # bound a read has: a store that does not answer is this call's error.
+        # bound a read has (``store_confirm_timeout_s``). A store that does not answer within it, or
+        # once its client's attempts are spent (``store.records.unanswered``), is the store's outage,
+        # a run incident, as at a call window's opening read (D8, main's ruling 2026-12-03); any
+        # other store fault is this call's error.
+        limit = runtime_timeouts().store_confirm_s
         try:
             pins = await asyncio.wait_for(asyncio.to_thread(
-                record_pins, arguments or {}, schema, scope.record_versions), timeout=STORE_TIMEOUT_S)
+                record_pins, arguments or {}, schema, scope.record_versions), timeout=limit)
         except RecordPinError as exc:
+            _raise_if_unanswered(exc.__cause__, "name the records' current versions")
             return context, None, ToolOutcome(text=f"This call was not run: {exc}.", is_error=True)
         except asyncio.TimeoutError:
-            return context, None, ToolOutcome(
-                text=(f"This call was not run: the store did not name the records' current versions "
-                      f"within {STORE_TIMEOUT_S} s; state the store fault in your report, with the "
-                      "records you needed."),
-                is_error=True)
+            raise StoreUnreachable(f"the store did not name the records' current versions within "
+                                   f"{limit:g} s (store_confirm_timeout_s)") from None
         if pins:
             context["records"] = pins
         if scope.records is not None:
@@ -182,11 +196,12 @@ async def call_context(
             try:
                 problem = await asyncio.wait_for(asyncio.to_thread(
                     named_version_problem, scope.records, arguments or {}, schema),
-                    timeout=STORE_TIMEOUT_S)
+                    timeout=limit)
             except asyncio.TimeoutError:
-                problem = (f"the store did not confirm the records' versions within {STORE_TIMEOUT_S} s; "
-                           "state the store fault in your report, with the records you needed")
+                raise StoreUnreachable(f"the store did not confirm the records' versions within "
+                                       f"{limit:g} s (store_confirm_timeout_s)") from None
             except Exception as exc:  # noqa: BLE001 — a store fault is this call's error (§9.3.8)
+                _raise_if_unanswered(exc, "confirm the records' versions")
                 problem = (f"the store did not confirm the records' versions ({type(exc).__name__}); "
                            "state the store fault in your report, with the records you needed")
             if problem is not None:

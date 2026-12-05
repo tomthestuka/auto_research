@@ -14,6 +14,8 @@ import os
 import re
 from pathlib import Path
 
+import pytest
+
 from auto_research.agents import compaction, history
 from auto_research.agents.roles import AnalystAgent
 from auto_research.harness import context
@@ -174,7 +176,7 @@ def _open_link_point(tmp_path, monkeypatch, script, verdicts):
     model_rows = [r for r in _rows(path) if r["actor"] == "analyst_lead"
                   and (r["data"].get("history") or {}).get("part") == "model"]
     k = next(i for i, call in enumerate(turn.calls) if any(
-        isinstance(m, ToolResultMessage) and any(p.name == "list_dir" for p in m.results)
+        isinstance(m, ToolResultMessage) and any(p.name == "read_file" for p in m.results)
         for m in call.messages))
     lead._ledger_source, lead._ledger_until = path, model_rows[k]["sequence"] - 1
     lead._chain_driver = None
@@ -212,7 +214,7 @@ def test_an_open_link_with_no_submission_yet_is_written_by_a_fork_of_its_own_con
         tmp_path, monkeypatch):
     from tests.test_chain_advance import CHAIN, FINISH, SUBMIT
 
-    look = ("list_dir", {"path": str(tmp_path)})
+    look = ("read_file", {"path": str(tmp_path)})
     lead, messages, network = _open_link_point(
         tmp_path, monkeypatch, [[CHAIN], [SUBMIT], [look], *FINISH], verdicts=[True])
     _assert_the_open_link_is_forked_from_its_own_start(lead, messages, network)
@@ -222,7 +224,7 @@ def test_an_open_link_after_a_rejected_submission_is_written_by_a_fork_of_its_ow
         tmp_path, monkeypatch):
     from tests.test_chain_advance import CHAIN, FINISH, SUBMIT
 
-    look = ("list_dir", {"path": str(tmp_path)})
+    look = ("read_file", {"path": str(tmp_path)})
     lead, messages, network = _open_link_point(
         tmp_path, monkeypatch, [[CHAIN], [SUBMIT], [SUBMIT], [look], *FINISH], verdicts=[True, False])
     result = _assert_the_open_link_is_forked_from_its_own_start(lead, messages, network)
@@ -267,8 +269,11 @@ def test_a_link_the_runs_stop_ended_writes_its_record_and_reads_as_closed(tmp_pa
     control = RunControl()
     monitor = RunMonitor(run_id="r1", jsonl_path=tmp_path / "monitor.jsonl", chatter=3)
 
+    held: dict = {}
+
     def stop_during_the_link(lead, model):
         real, calls = model.call, [0]
+        held["lead"] = lead
 
         async def call(messages, **kwargs):
             calls[0] += 1
@@ -277,13 +282,16 @@ def test_a_link_the_runs_stop_ended_writes_its_record_and_reads_as_closed(tmp_pa
             return await real(messages, **kwargs)
         model.call = call
 
-    look = ("list_dir", {"path": str(tmp_path)})
-    outcome, model, *_ = _cycle(tmp_path, monkeypatch, [[CHAIN], [look], *FINISH], verdicts=[],
-                                monitor=monitor, run_control=control, setup=stop_during_the_link)
+    look = ("read_file", {"path": str(tmp_path)})
+    # Since row TT nothing new starts once the run's stop is requested (guard.stop): the lead's next
+    # request is held and its turn ends cancelled, as the stop's cancel would end it.
+    with pytest.raises(asyncio.CancelledError):
+        _cycle(tmp_path, monkeypatch, [[CHAIN], [look], *FINISH], verdicts=[],
+               monitor=monitor, run_control=control, setup=stop_during_the_link)
     (record,) = [r["data"] for r in _rows(monitor.jsonl_path) if r["event"] == "analyst.tool.link_record"]
     assert (record["link"], record["brief_id"], record["status"]) == (1, "spec1", "stopped")
-    model.lead._ledger_source = monitor.jsonl_path
-    assert [k["status"] for k in compaction.seat_links(model.lead)] == ["stopped"]
+    held["lead"]._ledger_source = monitor.jsonl_path
+    assert [k["status"] for k in compaction.seat_links(held["lead"])] == ["stopped"]
 
 
 # ── a forced compaction while a coding link is open (user ruling 2026-11-20) ────────────────
@@ -300,7 +308,7 @@ def test_a_forced_compaction_runs_mid_link_and_the_links_cuts_still_find_their_s
     from tests.test_chain_state_pin import SECTIONS
 
     _config(monkeypatch, cache_ttl_s={"default": 3600.0})
-    look = ("list_dir", {"path": str(tmp_path)})
+    look = ("read_file", {"path": str(tmp_path)})
     monitor = RunMonitor(run_id="r1", jsonl_path=tmp_path / "monitor.jsonl", chatter=3)
     link_forks: list = []
 
@@ -317,7 +325,7 @@ def test_a_forced_compaction_runs_mid_link_and_the_links_cuts_still_find_their_s
             if schema is not None:
                 return ModelResponse(parsed=dict(SECTIONS))
             looked = [m for m in messages if isinstance(m, ToolResultMessage)
-                      and any(p.name == "list_dir" for p in m.results)]
+                      and any(p.name == "read_file" for p in m.results)]
             compacted = any(context.is_compaction_message(m) for m in messages)
             model.prompt_tokens = 95_000 if looked and not compacted else None
             return await real(messages, **kwargs)
@@ -369,7 +377,7 @@ def test_three_compactions_across_two_links_carry_each_links_standing(tmp_path, 
     from tests.test_chain_state_pin import SECTIONS
 
     _config(monkeypatch, cache_ttl_s={"default": 3600.0})
-    look = ("list_dir", {"path": str(tmp_path)})
+    look = ("read_file", {"path": str(tmp_path)})
     monitor = RunMonitor(run_id="r1", jsonl_path=tmp_path / "monitor.jsonl", chatter=3)
     link_forks: list = []
 
@@ -387,7 +395,7 @@ def test_three_compactions_across_two_links_carry_each_links_standing(tmp_path, 
                 return ModelResponse(parsed=dict(SECTIONS))
             last = max([k for k, m in enumerate(messages) if context.is_compaction_message(m)], default=-1)
             looked = [m for m in messages[last + 1:] if isinstance(m, ToolResultMessage)
-                      and any(p.name == "list_dir" for p in m.results)]
+                      and any(p.name == "read_file" for p in m.results)]
             model.prompt_tokens = 95_000 if looked else None
             return await real(messages, **kwargs)
         model.call = call
@@ -418,7 +426,7 @@ def test_an_open_links_fork_reads_an_oversize_result_as_its_stub(tmp_path, monke
     from auto_research.models.types import ToolCall as Call
     from tests.test_chain_advance import CHAIN, FINISH, SUBMIT
 
-    look = ("list_dir", {"path": str(tmp_path)})
+    look = ("read_file", {"path": str(tmp_path)})
     lead, messages, network = _open_link_point(
         tmp_path, monkeypatch, [[CHAIN], [SUBMIT], [look], *FINISH], verdicts=[True])
     huge = "row " * 150_000  # ~600k characters: far past a 100k-token window's line

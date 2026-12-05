@@ -295,7 +295,7 @@ carried by **reference** (`FigureRef`), never embedded
   `exit_code=127` indicates "tool unavailable".
 - `ValidationDataset(store: str, bucket: str, key: str, version_id: str)` — one record in a data
   store a `ToolSpec`'s checks run against: an object version, in the shape of a `record` argument
-  and of the catalog query's object rows (step 0b). All four required, non-empty; a record in one of
+  and of the toolkit catalog tool's records (step 0b). All four required, non-empty; a record in one of
   the store's `synthetic_buckets` marks every result computed on it synthetic.
 - `ProposedCheck(kind: str, description: str, tolerance: float | None = None)` — one
   *advisory* verification check; `kind` is an open free-text hint (§9.4 open menu), not an
@@ -422,8 +422,8 @@ carried by **reference** (`FigureRef`), never embedded
   — a run's starting team; `name` matches `NAME_PATTERN`.
 - `default_topology()` — the default starting team (step 6a row S): `reviewer` (root, human) →
   `librarian_io`, and `analyst_lead` (definition `analyst`, brief `COORDINATOR_BRIEF`, edits
-  `COORDINATOR_EDITS`: read tools and the catalog, no execution, `grant {spawn: [analyst], author_tools:
-  [research_toolkit]}`, the `db` reader store; no model, main's ruling S2-8); its working analysts are
+  `COORDINATOR_EDITS`: its `summary` and `grant {spawn: [analyst], author_tools: [research_toolkit]}`
+  alone, a plain analyst otherwise (user ruling Q6, 2026-12-04); no model, main's ruling S2-8); its working analysts are
   its own spawns. Config-free: the launch names each seat's member where the configuration is read
   (`config/topology.yaml` names each; without it, each seat's definition's role's first member)
   (`graph.runtime.launch_topology`). A root without the human edge is valid (main's ruling).
@@ -501,3 +501,11 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   `COORDINATOR_EDITS` naming no model (main's ruling S2-8: `config/topology.yaml` names each seat's member);
   `reviewer_only()` launched and tested end to end (X); docs and model-read descriptions name the holder, the
   analyst's parent, `'self'`, a child's name and `spectral_fit` (D, D2, P).
+- 2026-12-04 — Row D1 (module unit_repl, user ruling 2026-12-04 3): `COORDINATOR_EDITS` tool sets `[read_file, web]`.
+- 2026-12-04 — Row E1 (module unit_repl, user rulings 2026-12-04 1, 4, Q6): `UnitDefinition` refuses
+  `execution: true` with no toolkit and `reach.stores` without `execution`; `COORDINATOR_EDITS` holds the
+  summary and the grant only. R3: `ValidationDataset`, `JobInput` and the `validation_data` description
+  name "the toolkit's catalog tool (data_catalog)".
+- 2026-12-04 — Row C1 (module unit_repl): `UnitDefinition`'s E1 rule keyed on the reach: an executing unit
+  names at least one toolkit unless its reach reads `submission` (whose code it runs as navigation only);
+  `execution`'s description names the co-lead.

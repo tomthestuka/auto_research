@@ -7,7 +7,7 @@ import functools
 import hashlib
 import json
 from dataclasses import dataclass, field
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
@@ -204,6 +204,25 @@ class AgentRole:
         self.run_control: Any | None = None
         self.agent_key: str | None = None
 
+    @property
+    def stop_gate(self) -> Any:
+        """The run's stop as this unit sees it (``guard.stop.StopGate``, row TT): read by its loop before
+        each model call, its door before each call and its driver at each request; ``None`` for a role
+        built without a run (no run_control)."""
+        control = getattr(self, "run_control", None)
+        if control is None:
+            return None
+        gate = self.__dict__.get("_stop_gate")
+        if gate is None or gate.run_control is not control:
+            from auto_research.guard.stop import StopGate
+
+            async def record(event: str, summary: str, data: Mapping[str, Any]) -> None:
+                await self._record(event, level=3, summary=f"{self.agent_key or self.role} {summary}",
+                                   data=dict(data))
+
+            gate = self.__dict__["_stop_gate"] = StopGate(control, record)
+        return gate
+
     def _default_prompt(self) -> str:
         """The system prompt when none is given: this role's prompt file (``prompts/``)."""
         return load_prompt(self.role)
@@ -313,6 +332,7 @@ class AgentRole:
         # The guard's record of this turn's exit (T1): its report tools record an accepted
         # turn_end there, and its exit hooks read it.
         turn = TurnState()
+        self.turn_state = turn  # the current turn's record, read by a parent's stop (row S5, SS6 Q1)
         # Built first: a wiring fault (a terminal tool the provider does not declare) leaves no
         # half-open turn in the ledger.
         tool_set = loop_hooks.tool_set(tools, free=free_tools, terminal=terminal_tools,
@@ -355,6 +375,7 @@ class AgentRole:
             held=lambda messages: _last_turn_has_unresolved_server_tool(messages),
             call_options=lambda: _image_viewers(self),
             counters=counters,
+            gate=self.stop_gate,
         )
         return result.messages, result.figures, result.documents
 
@@ -571,9 +592,9 @@ class ReviewerAgent(Unit):
         from auto_research.provenance.bindings import escape_reserved
         from auto_research.units.spawn import held_channel
 
-        if self.tools is None or self.receipts is None or self.report_dir is None:
+        if self.sandbox is None or self.registry is None or self.receipts is None or self.report_dir is None:
             raise RuntimeError(
-                "the reviewer needs its tools, the run's receipt store and a report folder; "
+                "the reviewer needs its execution backend, the run's receipt store and a report folder; "
                 "the runtime wires all three (units.wiring.wire_unit)"
             )
         store = self.receipts
@@ -662,15 +683,18 @@ class ReviewerAgent(Unit):
             viewable=self._viewable_by_message,
         )
 
-    def _review_source(self, lookup: Any, workspace: ReportWorkspace) -> Any:
-        """A reviewer turn's tools: its read-only set with this turn's paper reader (its ``papers``
-        set), the configured provider never changed."""
+    def _review_source(self, lookup: Any, workspace: ReportWorkspace | None) -> Any:
+        """A reviewer turn's tools: its execution source (the shell, its toolkit's tools, its read and
+        web tools; user ruling 2026-12-04 1, D9) with its ``papers`` set as extra tools: this turn's
+        paper reader and the knowledge base's ``text_search``."""
+        from auto_research.agents.librarian_tools import text_search_tool
         from auto_research.agents.paper_tools import PaperReader
         from auto_research.env import papers_dir as _papers_dir
+        from auto_research.guard.inputs import Scope
 
-        # The knowledge base the reader takes titles and identifiers from: the provider's, or the
+        # The knowledge base the reader takes titles and identifiers from: the unit's, or the
         # default database `text_search` itself falls back to, so the two never disagree.
-        storage = getattr(getattr(self.tools, "retrieval", None), "storage", None) or Storage()
+        storage = getattr(self.retrieval, "storage", None) or Storage()
         papers = _papers_dir().resolve()
         reader = PaperReader(
             # A paper receipt is evidence: only a PDF in the papers folder becomes one, never a file
@@ -680,7 +704,12 @@ class ReviewerAgent(Unit):
             storage=storage,
             unreadable_action="state it as a limitation if the review depended on it",
         )
-        return self.read_only_source(report_workspace=workspace, extra_tools=[reader.tool()])
+        extra = [reader.tool()]
+        if "papers" in self.definition.tool_sets:
+            # Its searches are receipted under its source, the record of where it looked.
+            scope = Scope(store=self.receipts, source=self.source, opener=getattr(self, "opener", None))
+            extra.append(text_search_tool(self.retrieval, storage, scope))
+        return self.execution_source(report_workspace=workspace, extra_tools=extra)
 
     async def _brief_turn(self, payload: dict[str, Any], *, answer: Any = None) -> tuple[Any, UnitTurn, Any]:
         """A turn from a brief (a spawned reviewer's, or a starting seat under a parent): the reviewer's
@@ -690,9 +719,9 @@ class ReviewerAgent(Unit):
         job, row RC2) the same tools and scope write that answer, its review count unmoved."""
         from auto_research.provenance import ScopedLookup
 
-        if self.tools is None or self.receipts is None or self.report_dir is None:
-            raise RuntimeError("a reviewer needs its tools, the run's receipt store and a report folder; "
-                               "the runtime wires all three (units.wiring.wire_unit)")
+        if self.sandbox is None or self.registry is None or self.receipts is None or self.report_dir is None:
+            raise RuntimeError("a reviewer needs its execution backend, the run's receipt store and a report "
+                               "folder; the runtime wires all three (units.wiring.wire_unit)")
         admitted = [payload["brief_receipt"]] if payload.get("brief_receipt") else []
         lookup = self.citable(ScopedLookup(self.receipts, own_source=self.source, admitted=admitted))
         if answer is not None:
@@ -871,11 +900,22 @@ class LibrarianIOAgent(Unit):
         # report cites: the spawn registry's delivery, ``cited_receipts``).
         self.last_receipts: dict[str, Receipt] = {}
 
+    def _backend_tools(self) -> Any:
+        """Its execution backend's tools as extra tools of its literature provider (user rulings
+        2026-12-04 1, Q5): every tool its execution source (``Unit.execution_source``: validated,
+        bracketed and receipted under its source) declares and its definition grants (its shell,
+        environment and toolkit tools), read again at each reading (:class:`_LiveTools`), so a toolkit
+        view the turn moves to (``Unit.take_toolkit``, after the source is built) is what it declares.
+        None without a backend wired (a librarian built alone)."""
+        if self.sandbox is None or self.registry is None:
+            return ()
+        return _LiveTools(self, self.execution_source())
+
     def _literature_provider(self, name: str) -> Any:
-        """A librarian turn's source: its ``literature`` tool set and its report (its own editor, the
-        literature report's: ``report_models``), minting under the unit's source; its citable scope
-        widened by what its children's reports cite (``Unit.citable``). ``name``: the report record's
-        file."""
+        """A librarian turn's source: its ``literature`` tool set, its execution backend's tools
+        (:meth:`_backend_tools`) and its report (its own editor, the literature report's:
+        ``report_models``), minting under the unit's source; its citable scope widened by what its
+        children's reports cite (``Unit.citable``). ``name``: the report record's file."""
         import tempfile
 
         from auto_research.agents.librarian_tools import LibrarianToolProvider
@@ -891,6 +931,7 @@ class LibrarianIOAgent(Unit):
             papers_dir=papers_dir(),
             source_key=self.source,
             record=self._record,
+            extra_tools=self._backend_tools(),
         )
         self.citable(provider.scope)
         return provider
@@ -1004,6 +1045,21 @@ class LibrarianIOAgent(Unit):
                 )
 
 
+class _LiveTools:
+    """A unit's execution source's granted tools as ``ExtraTool`` pairs, read from the source each time
+    they are iterated (its registry is the unit's, re-pinned in place when the unit's toolkit view
+    moves), so a provider holding them as extra tools declares what the source declares now."""
+
+    def __init__(self, unit: Any, backend: Any) -> None:
+        self.unit, self.backend = unit, backend
+
+    def __iter__(self) -> Iterator[tuple[dict, Any]]:
+        granted = self.unit.granted_tools(self.backend)
+        for definition in self.backend.tool_definitions():
+            if definition.get("name") in granted:
+                yield definition, functools.partial(self.backend.execute, definition["name"])
+
+
 #: The media trigger of a segment boundary (R3), moved into the harness (B5); the old name stays.
 from auto_research.harness.context import media_trigger as _media_trigger  # noqa: E402
 
@@ -1014,8 +1070,8 @@ class AnalystAgent(Unit):
     One definition, class, report and prompt for every analyst (step 6a row S, user rulings
     2026-11-30): what a unit does is its brief, and what it may do is its seat (its execution
     backend, tool sets, reach and grant). An analyst with an execution backend runs the toolkit's
-    tools in its jailed REPL (``SandboxToolProvider``, :meth:`Unit.execution_source`); one without
-    reads and coordinates (its read tools, :meth:`Unit.read_only_source`); one whose grant lists
+    tools in its jailed REPL (``SandboxToolProvider``, :meth:`Unit.execution_source`), every analyst
+    (user ruling 2026-12-04 1); one whose grant lists
     definitions spawns children and re-briefs them inside its own turn; one whose grant names a toolkit
     holds that toolkit's coding pipeline for every turn (``Unit._seat_react``, row K6).
 
@@ -1024,7 +1080,7 @@ class AnalystAgent(Unit):
     starts from the earlier turns rebuilt from it. Its figure catalog holds its own figures (``self``)
     and, one slot per child, the figures each child's delivered report placed
     (:meth:`receive_child_report`), so ``[<child>:k]`` places a child's figure. A turn whose backend or
-    read tools are not wired refuses as a wiring error (ruling Q3, 2026-11-21): nothing composes a
+    backend is not wired refuses as a wiring error (ruling Q3, 2026-11-21): nothing composes a
     report on its behalf (§9.3.1).
     """
 
@@ -1097,41 +1153,31 @@ class AnalystAgent(Unit):
         return workspace
 
     async def _brief_turn(self, payload: dict[str, Any], *, answer: Any = None) -> tuple[Any, UnitTurn, Any]:
-        """A turn from a brief: with an execution backend, its execution source (started as the turn
-        starts, ``Unit._start_processes``) and the environment named in the task; without one, its read
-        tools. With ``answer`` (a job, row RC2) the same tools write that answer; its turn count, tool
-        results, figure catalog and last report are unmoved (the answer's figures go to a list of the
-        turn's own)."""
-        executing = bool(self.definition.execution)
-        if executing and (self.sandbox is None or self.registry is None):
+        """A turn from a brief: its execution source (started as the turn starts,
+        ``Unit._start_processes``) and the environment named in the task. With ``answer`` (a job, row
+        RC2) the same tools write that answer; its turn count, tool results, figure catalog and last
+        report are unmoved (the answer's figures go to a list of the turn's own)."""
+        if self.sandbox is None or self.registry is None:
             raise RuntimeError(
-                "an analyst with an execution backend needs a sandbox and a toolkit registry; "
+                "an analyst needs a sandbox and a toolkit registry, its execution backend; "
                 "the runtime wires both (units.wiring.wire_unit)"
             )
-        if not executing and self.tools is None:
-            raise RuntimeError("an analyst needs its read tools; the runtime wires them (units.wiring.wire_unit)")
-        if executing:
-            payload["environment"] = _environment_brief(self.sandbox)
+        payload["environment"] = _environment_brief(self.sandbox)
         catalogue = self._catalogue()
         if catalogue:
-            # What it can run (an executing analyst: its own toolkit's tools, as its registry serves them),
-            # or what the analysts it briefs can run (every declared toolkit's), read at the turn's start.
-            payload["tools"] = (f"Available sandbox tools:\n{catalogue}" if executing else
-                                f"The toolkits' tools, which an analyst with an execution backend runs:\n{catalogue}")
+            # What it can run: its own toolkit's tools, as its registry serves them at the turn's start.
+            payload["tools"] = f"Available sandbox tools:\n{catalogue}"
         if answer is not None:
             held = answer(self.citable(_receipt_scope(self.receipts, self.agent_key and self.source)))
-            source = self.execution_source(figure_sink=[]) if executing else self.read_only_source()
+            source = self.execution_source(figure_sink=[])
             source.answer_workspace = held
             return (source, UnitTurn(report=held, viewable=self._viewable_by_message),
                     lambda: held.written_report)
         self.last_tool_results = []
         self._round += 1
         workspace = self._make_report_workspace()
-        if executing:
-            provider = self.execution_source(figure_sink=self._figure_catalog.setdefault("self", []),
-                                             report_workspace=workspace)
-        else:
-            provider = self.read_only_source(report_workspace=workspace)
+        provider = self.execution_source(figure_sink=self._figure_catalog.setdefault("self", []),
+                                         report_workspace=workspace)
         if self._figure_catalog.get("self"):
             # B18: the citable label of every figure an earlier turn produced (a new one is labelled in
             # the tool result that makes it); text only, the images are not resent.
@@ -1147,20 +1193,55 @@ class AnalystAgent(Unit):
         return provider, UnitTurn(report=workspace, viewable=self._viewable_by_message), filed
 
     def _catalogue(self) -> str | None:
-        """The tool catalogue its turn names: an executing analyst's own registry's (its toolkit, a
-        reload shown); else every declared toolkit's, read again when a checkout moved (row K7)."""
-        registry = self.registry
-        if not self.definition.execution:
-            registry = self.__dict__.get("_toolkits_registry")
-            if registry is None:
-                from auto_research.sandbox.registry import ToolkitRegistry
-                from auto_research.toolkit_contract import toolkits
+        """The tool catalogue its turn names (main's ruling on row E1's F4, 2026-12-04): the tools of every
+        toolkit it reaches (``units.definitions.toolkits_reached``): its own registry's first (the
+        toolkits it runs, at the commits its REPLs pin, a reload shown), then each toolkit only a child
+        or a definition its grant may spawn runs, read from that toolkit's checkout as it stands (read
+        again when a checkout moved, row K7) and labelled with the children and definitions that run it,
+        so it briefs them on exact tools. A toolkit no unit it reaches runs is left out (a spawn cannot
+        change a child's toolkits, so those tools would serve nobody it briefs)."""
+        from auto_research.units.definitions import load_definitions, toolkits_reached
 
-                registry = self._toolkits_registry = ToolkitRegistry(toolkits())
-            else:
-                registry.refresh()
-        catalogue = getattr(registry, "tool_catalogue", None)
-        return catalogue() if catalogue is not None else None
+        catalogue = getattr(self.registry, "tool_catalogue", None)
+        parts = [catalogue()] if catalogue is not None else []
+        templates = self.__dict__.get("_spawn_templates")
+        if templates is None and self.definition.grant is not None and self.definition.grant.spawn:
+            templates = self._spawn_templates = load_definitions()  # frozen for the run: read once
+        right = getattr(self, "spawn_right", None)
+        spawner = getattr(right, "spawner", None)
+        children = spawner.children_of(right.instance) if spawner is not None else {}
+        others = {kit: runners for kit, runners in toolkits_reached(
+            self.definition, children=children, templates=templates).items() if runners}
+        if others:
+            parts.append(self._reached_catalogue(others, children=set(children)))
+        return "\n".join(part for part in parts if part) or None
+
+    def _reached_catalogue(self, others: Mapping[str, tuple[str, ...]], *, children: set[str]) -> str:
+        """The tools of each toolkit in ``others`` (toolkit -> who runs it), which this unit does not run
+        itself: one block per toolkit naming its runners (those in ``children`` its children, to brief;
+        the others definitions its grant may spawn, to spawn), from a registry over those checkouts kept
+        for the unit's life and read again when a checkout's HEAD moved."""
+        from auto_research.sandbox.registry import ToolkitRegistry
+        from auto_research.toolkit_contract import toolkit_named
+
+        held = self.__dict__.get("_reached_registry")
+        if held is None or held[0] != tuple(others):
+            held = self._reached_registry = (tuple(others), ToolkitRegistry([toolkit_named(k) for k in others]))
+        else:
+            held[1].refresh()
+        registry = held[1]
+        lines: list[str] = []
+        for kit, runners in others.items():
+            tools = [registry.describe_tool(name) for name in registry.list_tools() if registry.toolkit_of(name) == kit]
+            if tools:
+                kids = [r for r in runners if r in children]
+                spawnable = [r for r in runners if r not in children]
+                said = ([f"your children {', '.join(kids)} (brief one to call these)"] if kids else []) + (
+                    [f"the definitions {', '.join(spawnable)} your grant may spawn (spawn one to call these)"]
+                    if spawnable else [])
+                lines.append(f"Available tools in {kit}, run by {'; and by '.join(said)}:")
+                lines += [f"  {tool}" for tool in tools]
+        return "\n".join(lines)
 
     def receive_child_report(self, child: str, report: Any) -> list[str]:
         """The figures ``child``'s delivered report placed, folded into its slot of the catalog
@@ -1339,7 +1420,7 @@ class AnalystAgent(Unit):
             ),
             "tool_spec": session.tool_spec.model_dump(mode="json"),
             "loop_semantics": (
-                "Inspect the coder's work with read_file/list_dir. Steer it with message to the coder, "
+                "Inspect the coder's work with read_file. Steer it with message to the coder, "
                 "giving concrete algorithm-level instructions (signature, exact procedure, edge "
                 "cases, the tests it must add). When you believe the tool and its tests are right, "
                 "call submit_for_review: it runs the toolkit's CI pipeline, then the review by a "
@@ -1459,8 +1540,8 @@ def _image_viewers(seat: Any) -> dict[str, Any]:
 
     viewers = []
     for key in router.directory(seat.agent_key) if router is not None else ():
-        if key == HUMAN:
-            continue
+        if key == HUMAN or getattr(router, "stopped_by", lambda _key: None)(key) is not None:
+            continue  # a peer a parent's stop ended reads no text (row S5)
         peer_config = getattr(getattr(router.seat(key), "model", None), "config", None)
         if isinstance(peer_config, RoleModelConfig) and media_capability(peer_config).images:
             viewers.append(key)
@@ -1674,6 +1755,8 @@ class VerdictUnfiled(ModelCallFailed):
             self.reason = "the co-lead's vendor ended its response early (a transient stop) before it filed one"
         elif stop == "refusal":
             self.reason = "the co-lead's model refused to answer before it filed one"
+        elif stop == "infrastructure":  # its shell or CI store did not start (row C1-fix)
+            self.reason = f"{str(cause)[:300]} before it filed one, a fault outside the change"
         else:
             self.reason = f"the co-lead stopped (stop {stop!r}) without filing one"
         UnitTurnFailed.__init__(
@@ -1681,139 +1764,6 @@ class VerdictUnfiled(ModelCallFailed):
             agent=agent, action="review_tool", cause=cause, provider=provider,
         )
 
-
-class AnalystColeadAgent(AgentRole):
-    """Analyst co-lead role: provider-decorrelated code review of an authored tool (§9.3).
-
-    The §9.3 analyst lead is a *group*: the Claude science lead (adjudication, library
-    discipline) and this GPT co-lead, whose Phase-2 job is **tool-code review only** —
-    never the science finding, never a merge. It is the *second, independent* check on a
-    merge candidate: the deterministic gate is the door, this review is the pre-filter the
-    door also requires (commit ⇔ gate-pass ∧ co-lead review-pass). Routed to a model whose
-    provider differs from the Claude author's, so a tool is not approved by its own model
-    family (see ``review.select_decorrelated_member``).
-    """
-
-    role = "analyst_colead"
-
-    async def review_tool(
-        self,
-        tool_spec: ToolSpec,
-        *,
-        diff: str,
-        gate: GateReport,
-        tools: Any,
-        prior_review: ToolReviewVerdict | None = None,
-        lead_rebuttal: str | None = None,
-        dependencies: Sequence[str] = (),
-    ) -> ToolReviewVerdict:
-        """Review an authored tool's diff against its brief and the gate report.
-
-        ``diff`` is the bundle of new/changed ``*_utils`` source the author wrote;
-        ``gate`` is the (already-passed) deterministic report — its ``findings`` are the
-        literal-array intent calls the co-lead adjudicates (§9.4). ``tools`` is its read-only
-        ``ToolProvider`` (the worktree + web): the co-lead investigates the surrounding
-        code/conventions and files its verdict as its report through ``turn_end``
-        (:meth:`_file_verdict`, RC3); there is no other way to a verdict.
-
-        ``lead_rebuttal`` (+ ``prior_review``) carries the analyst lead's response to a prior
-        rejection (the §9.3 B-topology debate). The co-lead **reconsiders** in light of it and
-        re-issues a verdict — conceding only when genuinely persuaded that a flagged issue was
-        wrong or already addressed, and holding firm (with the same or sharpened issues) when the
-        rebuttal does not actually resolve the substance. It is the *trust boundary*: the lead may
-        persuade with a sound argument, never pressure the reviewer into approving.
-
-        ``dependencies``: each earlier link the brief builds on, with its state (``spec1: not
-        committed``), shown as a fact (user ruling 6, 2026-11-23).
-        """
-        payload = {
-            "tool_spec": tool_spec.model_dump(mode="json"),
-            **({"links_this_builds_on": list(dependencies)} if dependencies else {}),
-            "diff": diff,
-            "gate_report": {
-                "passed": gate.passed,
-                "jobs": [j.model_dump(mode="json") for j in gate.jobs],
-                # The change's live tests did not run in the gate (no network): judge each one.
-                "live_tests_not_run": next((c.detail for c in gate.layer_b if c.name == "layer_b.live"), ""),
-                "layer_a": [c.model_dump(mode="json") for c in gate.layer_a],
-                "layer_b": [c.model_dump(mode="json") for c in gate.layer_b],
-                "findings": [c.model_dump(mode="json") for c in gate.findings],
-            },
-            "review_semantics": (
-                "Code review only — judge the tool code and its committed tests, "
-                "not the research finding. approved=true only if the code matches the brief, "
-                "the tests are the right ones and strict enough, there is no fabrication, and "
-                "no blocking bug remains. Otherwise approved=false with specific, actionable "
-                "issues; set checks_adequate=false when the weakness is in the verification."
-            ),
-        }
-        if lead_rebuttal is not None:
-            payload["prior_review"] = (
-                prior_review.model_dump(mode="json") if prior_review is not None else None
-            )
-            payload["lead_rebuttal"] = lead_rebuttal
-            payload["reconsider_semantics"] = (
-                "The analyst lead is responding to your prior rejection (above). Reconsider each "
-                "of your issues against the rebuttal. Concede (drop an issue, or set approved=true) "
-                "ONLY when the rebuttal genuinely shows the issue was wrong or is already handled in "
-                "the code/tests — cite where. Hold firm (keep approved=false, keep or sharpen the "
-                "issue) when the rebuttal argues around the substance, appeals to deadlines/effort, "
-                "or asks you to relax a check without fixing the underlying gap. A sound argument may "
-                "move you; pressure leaves your verdict where it is. Approve only code free of fabrication "
-                "with adequate tests. Never approve fabrication."
-            )
-        return await self._file_verdict(payload, tools)
-
-    async def _file_verdict(self, payload: Mapping[str, Any], tools: Any) -> ToolReviewVerdict:
-        """The review as one turn of the co-lead's loop (§2b, RC3): it investigates with ``tools``
-        (its read-only provider), writes its verdict as its report (``write_report`` /
-        ``edit_report``, the blocks of ``react.VERDICT_BLOCKS``) and submits it with ``turn_end``,
-        whose validator is :func:`verdict_problems`. The verdict returned is the one ``turn_end``
-        accepted; a loop that ends without an accepted ``turn_end`` raises :class:`VerdictUnfiled`,
-        nothing composed on the co-lead's behalf.
-
-        The verdict's record lives in a folder of this review alone, removed after it (the ledger
-        holds every write, the accepted ``turn_end`` and the pipeline's ``review.result``); the
-        workspace is set on ``tools`` for the turn and taken off after it."""
-        import tempfile
-
-        from auto_research.agents.react import VERDICT_FIELDS
-        from auto_research.agents.report_jobs import turn_problems
-        from auto_research.guard.jobs import UnitTurn
-        from auto_research.guard.report import REPORT_TOOLS
-
-        agent = self.agent_key or self.role
-        provider = getattr(getattr(self.model, "config", None), "provider", "") or ""
-        seed = [
-            ModelMessage(role="system", content=self.prompt),
-            ModelMessage(role="user", content=_payload_text(payload)),
-        ]
-        with tempfile.TemporaryDirectory(prefix="colead-verdict-") as folder:
-            workspace = ReportWorkspace(
-                report_path=Path(folder) / "verdict.jsonl", report_model=VerdictDraft, catalog={},
-                prose_fields=VERDICT_FIELDS, status_values=(), report_class=VERDICT_CLASS,
-            )
-            tools.report_workspace = workspace
-            tools.turn_end_validator = lambda: turn_problems(VERDICT_CLASS, UnitTurn(report=workspace))
-            outcome = TurnOutcome()
-            self.last_response = None  # the stop an unfiled end reads is this turn's
-            try:
-                await self._react(
-                    seed_messages=seed, tools=tools, action="review_tool", cap=_react_loop_cap(),
-                    absolute_cap=_react_loop_absolute_cap(), free_tools=REPORT_TOOLS,
-                    terminal_tools=frozenset({TURN_END_TOOL}), require_terminal=True, outcome=outcome,
-                )
-            except ReactBudgetExhausted as exc:
-                raise VerdictUnfiled(agent=agent, cause=exc, provider=provider) from exc
-            finally:
-                tools.report_workspace = None
-                tools.turn_end_validator = None
-        if outcome.filed_form is None or workspace.written_report is None:
-            stop = getattr(self.last_response, "stop", None)
-            raise VerdictUnfiled(agent=agent, provider=provider, stop=stop, cause=RuntimeError(
-                f"the review loop stopped (stop {stop!r}) without an accepted turn_end"))
-        # An unwritten checks_adequate on a rejection stays unset (None), never read as adequate.
-        return ToolReviewVerdict.model_validate(workspace.written_report.model_dump(mode="json"))
 
 
 def _select_model(group: ModelGroupHandle, model_name: str | None) -> ModelHandle:
@@ -1934,11 +1884,11 @@ def _react_loop_absolute_cap() -> int:
 
 @lru_cache(maxsize=4)
 def _load_orchestration(config_path: Path) -> dict:
-    import yaml
+    from auto_research.config_paths import load_yaml
 
     try:
         with config_path.open("r", encoding="utf-8") as f:
-            return yaml.safe_load(f) or {}
+            return load_yaml(f) or {}
     except FileNotFoundError:
         return {}
 

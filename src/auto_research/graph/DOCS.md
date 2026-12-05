@@ -16,7 +16,7 @@ member is named in code), which names each seat's member; a configuration withou
 config-free `schemas.topology.default_topology` (each seat on its definition's role's first member,
 `launch_topology`). Either is the reviewer at the root, the librarian and the coordinating analyst
 `analyst_lead` under it, the coordinator briefed to coordinate (`COORDINATOR_BRIEF`) and edited to hold
-the catalog and the coding pipeline (`COORDINATOR_EDITS`). Every other edge is inside a unit's own turn:
+the coding pipeline (`COORDINATOR_EDITS`: its summary and grant; it executes like every analyst). Every other edge is inside a unit's own turn:
 `spawn`, `rebrief`, `wait_for_reply`, `ask`, `message` (`units.spawn`, `guard.channel`). A non-root
 starting seat is idle until its parent briefs it; its human brief is prefixed to its parent's first
 brief to it (Q1).
@@ -123,8 +123,10 @@ nothing re-spawns recursively.
   `router.topology_difference`; main's ruling S1-6), recorded report jobs this runtime cannot bind, a
   changed toolkit CI file, a toolkit the receipts recorded that the contract no longer declares, a
   dirty checkout a seat authors into or a git lock file (`_pipeline_refusal`). Then: the launch; the
-  seats wired dormant from their recorded files; `_restore_run` (the spawn registry, every instance's
-  turns, the inboxes and unanswered questions to the human); `run.resume`; `_start_resumed`
+  seats wired dormant from their recorded files, but every instance a parent's stop ended
+  (`units.run.stopped_set`, read before the wiring; row S5); `_restore_run` (the spawn registry, every instance's
+  turns, the inboxes and unanswered questions to the human, then each stop the run died during completed
+  once, `Spawner.complete_stops`); `run.resume`; `_start_resumed`
   (children's turns, resumes the run stopped in, idle seats a text wakes); the router from its own
   lines. A stopped run resumes; a finished one is refused.
 - `async run_request(request, *, topology=None, chatter=10, monitor=None, monitor_jsonl=None,
@@ -210,15 +212,20 @@ nothing re-spawns recursively.
 - `RunSeats` — `topology`, `units` (each starting seat's unit by instance), `root`, `retrieval`,
   `registry`, `mcp_client`, `sandboxes`, `router`, `spawner`, `overseer`; `all` its units.
 - `async wire_seats(seats, *, topology, run_id, orch, keys, monitor, run_control, sandbox_settings,
-  closing, human_handler=None, retrieval=None, resume=False, overseer=None) -> RunSeats` — the one
+  closing, human_handler=None, retrieval=None, resume=False, overseer=None, stopped=frozenset()) -> RunSeats`
+  (`stopped`, row S5: the seats a parent's stop ended, never built, wired, keyed or opened again) — the one
   wiring function for the run path and the oracle's drivers: each seat's unit
   (`_seat_unit`: the one place a seat's unit is made, so a test may stand one in), its parent pointer,
   the seat files, the workspace folders, the run's context (`units.wiring.RunContext`, its table under
   the topology's caps), each seat through `wire_unit`, the human's commands, the run's registry,
   `unit.spawn` for every starting unit (its parent named), and the spawn registry (`Spawner`: the root
-  a starting unit, every other seat its parent's child, `Spawner.seat`).
-- `command_context(run_control, *, units, monitor, run_id)` — the `/status`, `/steer`, `/stop`,
-  `/help` context; `units` a callable returning every unit the spawn registry holds.
+  a starting unit, every other seat its parent's child, `Spawner.seat`; its `seat_closer` the run's
+  `UnitProcesses.close`, so a parent's stop of a starting seat closes that seat's processes alone, row S3).
+- `command_context(run_control, *, units, monitor, run_id, spawner=None)` — the `/status`, `/steer`, `/stop`,
+  `/help` context; `units` a callable returning every unit the spawn registry holds; `spawner` (row S5)
+  one returning the registry: the roster names each instance a parent's stop ended "stopped by <parent>",
+  also one a resumed run never wired (its model from its seat file, `units.spawn.seat_model`), and
+  `CommandContext.stopped_by` reads the registry (`/steer` refuses a stopped unit).
 - `async open_unit_instances(seats, monitor)` / `async close_unit_instances(monitor, reason, spawner=None)` —
   `unit.spawn` for each starting unit (instance = its name, its topology parent named, no call) and
   `unit.end` for every instance still open (recorded, never raised, idempotent), leaf to root in
@@ -359,3 +366,7 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   path, the setup's order, the launch steps, `run_research_nohup`'s clauses, the events this package
   writes and the residuals (outer cancel, liveness, a fresh ledger, a re-publish) restored from the
   pre-6a text against the code; a human reply resets no `max_briefs` count.
+- 2026-12-03 — Row S3 (subtree stop): `wire_seats` sets `Spawner.seat_closer` to the run's `UnitProcesses.close`, so a parent's stop closes a starting seat's processes (REPL, driver, shell, opener, `/tmp`) and no one else's.
+- 2026-12-03 — Row S5 (subtree stop, resume): `run_research` reads the stopped set from the ledger before the wiring and passes it to `wire_seats(stopped=)`, which builds no stopped seat (main's ruling Q2); `_restore_run` completes each open stop (`Spawner.complete_stops`) after the inboxes, before `run.resume`.
+- 2026-12-03 — Row S5 (subtree stop): `command_context(spawner=)`: the roster lists stopped instances, unwired ones included, "stopped by <parent>" with their seat-file model; `wire_seats` passes the run's spawn registry.
+- 2026-12-04 — `FORMAT_CHANGES[7]` (row T1, module unit_repl): a unit may run several toolkits, each turn's start recording the commit each toolkit's REPL reads.

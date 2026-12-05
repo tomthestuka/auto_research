@@ -267,9 +267,17 @@ providers by editing YAML alone
   `ToolResultMessage` are ours and we own their shape; `ModelResponse` is the provider's and we
   carry it whole. **Carry on ingest; the adapter decides what is legal to send** — see the
   per-provider replay rules below.
-- `priceMTk` is optional per model member and stores USD rates per million
-  tokens with `input` and `output` keys. When absent, observability still
-  records token counts with zero calculated dollar cost.
+- **Usage is the vendor's object, counted for display** (user rulings 2026-12-02: billing belongs to
+  an external service): each adapter keeps the vendor's usage object as JSON on
+  `ModelUsage.vendor` (`_json.usage_json`), what litellm prices (`observability.costs`), and maps it
+  to the five counts for metrics and the ledger: `anthropic._anthropic_usage`,
+  `_responses._responses_usage` (the one mapping of an OpenAI-dialect Responses usage, shared with the
+  Codex unit and the Codex coder: fresh input = `input_tokens` − `cached_tokens` −
+  `cache_write_tokens`, OpenAI's cache writes being a subset of its input), `google._gemini_usage`.
+  `_responses.codex_response_usage(params)` reads one Codex response's usage from its
+  `rawResponse/completed` (OpenAI's object verbatim in `usageMetadata.metadata`, else Codex's
+  breakdown), `_responses.codex_breakdown_usage(breakdown)` maps Codex's breakdown (a fork's thread,
+  a rollout) back to the OpenAI object it was read from. No member carries a price.
 
 ### API-key fallback (rate limits and spent balances)
 A second key is optional; set `ANTHROPIC_API_KEY_FALLBACK` beside `ANTHROPIC_API_KEY` and
@@ -361,8 +369,8 @@ member on `auto_research` reads no login and passes none.
   `HarnessOnlyProvider`. Membership means a chat call *reaches* the vendor; role eligibility also
   requires the member's media and structured-output capabilities. Z.AI and Qwen reach schemas
   through function-tool arguments because their native strict-output path is unsuitable here.
-  DeepSeek's V4.1-Flash (`deepseek-flash`) takes images and `deepseek-v4-pro` does not (their table
-  entries, see `media_capability`); the 2026-08-25 text-only policy is retired (user ruling
+  DeepSeek's V4.1-Flash (`deepseek-flash`) takes images and no document inline (a document only as a Files API
+  `file_id`; the adapter sends the local parse; `deepseek-v4-pro` is no configured model, 2026-12-02); the 2026-08-25 text-only policy is retired (user ruling
   2026-11-04). Alibaba's current `qwen3.8-max` model page lists
   image, text, and video input.
 - `ResponsesVendor` — one vendor's Responses-API policy: `name`, `limits` (its own documented
@@ -465,12 +473,13 @@ member on `auto_research` reads no login and passes none.
 - `ModelMessage(role: MessageRole, content: str)` — provider-neutral text
   message. Unknown fields are forbidden.
 - `ModelUsage(input_tokens=0, output_tokens=0, cache_read_tokens=0, cache_write_tokens=0,
-  reasoning_tokens=0)` — normalized token usage in **non-overlapping** classes so cost is a plain
-  weighted sum ([I5]). `input_tokens` is full-price *uncached* prompt tokens (Anthropic reports this
-  directly; OpenAI/Google adapters subtract the cached subset from their reported total);
-  `cache_read_tokens` served from cache (~0.1x); `cache_write_tokens` cache-creation (~1.25x, 0 where
-  the provider caches implicitly); `output_tokens` includes reasoning/thinking; `reasoning_tokens` is
-  the reasoning subset of output, informational only (already priced within `output_tokens`).
+  reasoning_tokens=0, vendor=None)` — token usage in **non-overlapping** classes, for display,
+  metrics and the ledger. `input_tokens` is fresh prompt tokens (Anthropic reports this directly;
+  the OpenAI-dialect and Google adapters subtract the cached and written subsets from their reported
+  total); `cache_read_tokens` served from cache; `cache_write_tokens` written to it; `output_tokens`
+  includes reasoning/thinking; `reasoning_tokens` is its reasoning subset. `vendor` is the vendor's
+  own usage object as JSON, what litellm prices; `None` for a usage known only by its counts (a test
+  double).
 - `ToolCall(id: str = "", name: str, arguments: dict[str, Any] = {}, provider_fields: dict = {},
   arguments_error: str | None = None)` — one provider-native tool/function call extracted from a
   model response. ``id`` is the provider tool-call id, used to correlate a result back to the call
@@ -501,8 +510,13 @@ member on `auto_research` reads no login and passes none.
   `call(messages=…)` accepts the union.
 - `ModelResponse(role="assistant", content: str = "", parsed: Any | None = None,
   tool_calls: list[ToolCall] = [], provider_parts: list[dict] = [],
-  usage: ModelUsage = ModelUsage(), context_edits: list[dict] = [], raw: Any = None)` — one
-  provider-authored assistant turn, used as both the return value and the replayed input turn.
+  usage: ModelUsage = ModelUsage(), prompt_tokens: int | None = None, context_edits: list[dict] = [],
+  raw: Any = None)` — one provider-authored assistant turn, used as both the return value and the
+  replayed input turn. `usage` is what the call is billed; `prompt_tokens` the request's size as the
+  vendor read it, set by an adapter whose usage is not that size (Anthropic: `message_start`'s input +
+  cache read + cache write, since the final usage sums every pass of a server-side tool loop);
+  `prompt_size()` is the size compaction reads (`prompt_tokens`, else the usage's prompt classes:
+  one pass on every other adapter, OpenAI's hosted tool search included, measured 2026-12-02).
   `parsed` carries native structured output; `tool_calls` native function calls;
   `provider_parts` every part we do not interpret (Anthropic/Google carry the **whole** array —
   see the replay rules below); `context_edits` the provider-native context-management edits
@@ -530,7 +544,7 @@ member on `auto_research` reads no login and passes none.
   upstream instead: **a request that replays a trajectory declares its tools**, with
   `tool_choice="none"` when it must not call them. Only a turn we *synthesized* (a test fake) has
   no array to echo and is rebuilt from the interpreted views.
-- `RoleModelConfig(name: str, provider: ProviderName, model: str, priceMTk: dict[str, float] = {},
+- `RoleModelConfig(name: str, provider: ProviderName, model: str,
   parameters: dict[str, Any] = {}, context_tokens: int | None = None,
   harness: HarnessName | None = None, base_url: str | None = None, key_env: str | None = None)` —
   one model member from YAML. `context_tokens` overrides the member's input limit, which is
@@ -578,8 +592,7 @@ member on `auto_research` reads no login and passes none.
   `to_dict(mode="json")`: API names, only the fields the response set, at every depth; no
   `async_`, no SDK-filled nulls; openai-python #3008, `tmp_probe_m1.md`), then kept to the keys the
   input type declares (drops output-only `created_by`); a null the API sent goes back as sent,
-  except a hosted tool search's null `call_id`, which goes back absent, the form replayed live 27
-  times (main's ruling F3, 2026-12-02; the post-merge live replay decides whether it is needed).
+  a hosted tool search's null `call_id` included (accepted live, 2026-12-02).
 - `providers._streaming` — the shared streaming mechanics. `StreamErrorEvent(message, *,
   status_code, type=None, code=None)`: a vendor's error event (or failed terminal event) inside a
   stream that opened with 200, `status_code` the status its type stands for in that vendor's
@@ -604,7 +617,9 @@ member on `auto_research` reads no login and passes none.
   request, seen)` sends one request through the SDK's `messages.stream`
   and returns the accumulated message: no `message_stop` → `StreamInterrupted`; an `error` event →
   `StreamErrorEvent` with `_ERROR_STATUS[type]` (the errors page's type → status table);
-  `usage.iterations` on `message_delta` kept on the final usage (the non-beta accumulator drops it).
+  `usage.iterations` on `message_delta` kept on the final usage (the non-beta accumulator drops it);
+  `seen["prompt_tokens"]` the request's size from `message_start` (the adapter's
+  `ModelResponse.prompt_tokens`), `message_delta`'s cumulative usage billing only.
 - `providers._responses._stream_response(client, request)` — one Responses request with
   `stream=True`; returns the response its terminal event carries (`response.completed`,
   `response.incomplete` or `response.failed`, each keeping its status as the unstreamed call
@@ -829,6 +844,16 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   output counted so far, a call cancelled from outside books nothing, failed attempts count in `llm_calls`. Main's
   rulings (round 3): a backstop cut named as its limit and counted (never refunded, never a passing fault);
   `retry.retry_after_s` honoured as the cooldown, capped; a hosted tool search's null `call_id` replayed absent.
+- 2026-12-02 — Row R1 (ruling: the strip kept until a live replay shows it unneeded): `_as_input_item` replays a hosted
+  search's null `call_id` as sent, accepted live (gpt-5.6-terra, `logs/dev/c2-probe-20261202/null_call_id/`).
+- 2026-12-02 — Row C2 (user rulings 12-01/12-02): `ModelResponse.prompt_tokens` and `prompt_size()`; the Anthropic
+  adapter reads the request's size from `message_start` (live: 7,164 = `count_tokens`, final usage 14,752 under tool
+  search), the final usage billing only.
+- 2026-12-02 — Row U1 (user rulings: billing external, litellm alone): `ModelUsage.vendor` (the vendor's usage
+  object, kept by every adapter through `_json.usage_json`, what litellm prices); `_responses_usage` takes OpenAI's
+  cache writes out of fresh input (a subset of `input_tokens`) and is the one Responses mapping, shared with Codex
+  through `codex_response_usage` and `codex_breakdown_usage`; `RoleModelConfig.priceMTk` deleted.
+- 2026-12-02 — Row DS (user: "use DeepSeek V4.1-Flash for all"): `deepseek-v4-pro` no longer a configured model; the DeepSeek adapter's comments state that a document reaches Flash only as a Files API `file_id` (parsed server side), so the local parse stays; live probe `tests/test_live_deepseek_media.py` (image and parsed PDF answered; an inline `input_file` refused 400).
 - 2026-12-05 — Row CAP (user ruling: the Anthropic cap is the highest the API allows): `anthropic.MAX_TOKENS` 21000 → 128000, the documented maximum; preflight `anthropic_max_output` reads each member's model maximum from the Models API (lower refused, absent warned); a call the output limit cut is marked `arguments_error = CUT_OFF_ARGUMENTS` by every adapter (last block of a `truncated` response; a Responses item `incomplete`), never run on what arrived (F-1, ledger ar-b6f9d331 seq 504/524/530).
 - 2026-12-05 — Row AUTH: `logins.py` (the login before the keys on a model's own vendor's official
   harness: the Claude token, the Codex `auth.json` copy and write-back, refused logins, preflight

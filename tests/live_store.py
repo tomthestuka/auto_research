@@ -135,24 +135,30 @@ def unit_context(run_id: str, monitor: Any, control: Any, keys: Any = None, **fi
 async def product_record(bucket: str, subject: str, kind: str | None = None) -> dict[str, str]:
     """The record (``{store, bucket, key, version_id}``, its ``recipe.json``'s) of the verified product,
     with no live flag, of ``subject`` in ``bucket`` of the run's default store (of ``kind`` when
-    given): the current one, else the newest. Read with production's catalog query (``store.query``) on the store's admin
-    login, inside :func:`run_stores`. Skips the cell while the store holds none."""
-    from auto_research.store import query
+    given): the current one, else the newest by the catalog's recency (``catalog.claim_seq_sql``). Read
+    from the catalog on the store's admin login (``store.catalog``'s readers), inside :func:`run_stores`.
+    Skips the cell while the store holds none."""
+    from psycopg.rows import dict_row
+
+    from auto_research.store import catalog
     from auto_research.store.config import DEFAULT_STORE, store
     from auto_research.store.reconcile import RECIPE_FILE
 
     db = store(DEFAULT_STORE)
-    asked = {"view": "products", "bucket": bucket, "subject": subject, "state": "verified",
-             **({"kind": kind} if kind else {})}
-    rows = [row for row in (await query.run(db.admin_dsn(), query.check(asked), store=db.name))["rows"]
-            if not row["flags"]]
-    if not rows:
-        pytest.skip(f"store {db.name} holds no verified, unflagged product of {subject} in {bucket}"
-                    + (f" of kind {kind}" if kind else ""))
-    product = next((row for row in rows if row["current"]), rows[0])
-    objects = (await query.run(db.admin_dsn(), query.check(
-        {"view": "objects", "recipe_hash": product["recipe_hash"], "limit": query.MAX_LIMIT}),
-        store=db.name))["rows"]
+    where = "p.bucket = %s AND p.subject = %s AND p.state = 'verified'" + (" AND p.kind = %s" if kind else "")
+    params = (bucket, subject, *((kind,) if kind else ()))
+    async with await catalog.aconnect(db.admin_dsn(), autocommit=True) as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(f"SELECT p.recipe_hash, p.kind FROM catalog.product p WHERE {where} "
+                              f"ORDER BY {catalog.claim_seq_sql('p')} DESC, p.recipe_hash", params)
+            rows = [row for row in await cur.fetchall() if not await catalog.live_flags(conn, row["recipe_hash"])]
+        if not rows:
+            pytest.skip(f"store {db.name} holds no verified, unflagged product of {subject} in {bucket}"
+                        + (f" of kind {kind}" if kind else ""))
+        currents = {(await catalog.current(conn, bucket, row["kind"], subject) or {}).get("recipe_hash")
+                    for row in rows}
+        product = next((row for row in rows if row["recipe_hash"] in currents), rows[0])
+        objects = await catalog.objects(conn, product["recipe_hash"])
     recipe = next((o for o in objects if o["key"].rsplit("/", 1)[-1] == RECIPE_FILE), None)
     if recipe is None:
         pytest.fail(f"product {product['recipe_hash'][:16]} of {subject} lists no {RECIPE_FILE} object")

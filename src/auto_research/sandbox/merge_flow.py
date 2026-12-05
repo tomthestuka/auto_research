@@ -39,9 +39,8 @@ from functools import lru_cache, partial
 from pathlib import Path
 from typing import Any, NamedTuple
 
-import yaml
 
-from auto_research.config_paths import orchestration_yaml
+from auto_research.config_paths import load_yaml, orchestration_yaml
 from auto_research.agents.prompts import load_prompt
 from auto_research.hitl import HumanHandler, HumanInputRequired, resolve_human
 from auto_research.models.types import RoleModelConfig
@@ -83,7 +82,7 @@ ReviewHook = Callable[[Path, ToolSpec, GateReport], Awaitable[ToolReviewVerdict]
 def _load_orchestration(path: Path) -> dict:
     try:
         with path.open("r", encoding="utf-8") as f:
-            return yaml.safe_load(f) or {}
+            return load_yaml(f) or {}
     except OSError:
         return {}
 
@@ -1158,6 +1157,86 @@ async def run_builds(builds: Any, *, record: Any, runner: Any) -> Any:
         task.cancel()
         raise
     return task.result()
+
+
+async def build_commit_environments(toolkit_root: Path, manifest: dict[str, str] | None,
+                                    target: ToolkitContract | None, *, monitor: Any, commit_sha: str) -> str:
+    """Build the environments a landed commit concerns (B3c-4) from the root checkout ``toolkit_root``
+    it fast-forwarded (``manifest``: the commit against its parent, ``merge_queue.commit_manifest``),
+    before the registry reloads, so the catalogue lists them; each build and each definition it deleted
+    recorded on ``monitor`` under ``commit_sha``; returns the note for the holder. The one build of a
+    landing (``AuthoringSession.commit``), of K8's adoption at a resume (``AuthoringSession.adopt``)
+    and of a stopped holder's commit adopted at a resume (``units.pipeline.Pipeline.close_stopped``,
+    row S5)."""
+    if not manifest:
+        return ""
+    from auto_research.sandbox.env_build import StoppableRunner, forget
+
+    runner = StoppableRunner()
+    dropped: list[str] = []
+    try:
+        env_ids = committed_environments(toolkit_root, manifest, target)
+        deleted = deleted_environments(toolkit_root, manifest)
+        if deleted:
+            from auto_research.env import agent_conda_dir
+
+            for env_id in deleted:
+                if forget(agent_conda_dir(), env_id):  # recorded as it happens, whatever follows
+                    dropped.append(env_id)
+                    await _emit(monitor, "env.forget", level=3,
+                                summary=f"ar-{env_id} removed from the catalogue",
+                                data={"commit_sha": commit_sha, "env": env_id})
+        async def record(event: str, *, level: int, summary: str, data: dict) -> None:
+            await _emit(monitor, event, level=level, summary=summary,
+                        data={"commit_sha": commit_sha, **data})
+
+        # A commit's build can take half an hour as well: the same start and heartbeat events
+        # as the launch reconcile (D1b).
+        results = (await run_builds(
+            lambda on_start: build_committed_environments(
+                toolkit_root, env_ids, runner=runner, on_start=on_start),
+            record=record, runner=runner,
+        ) if env_ids else [])
+    except asyncio.CancelledError:
+        runner.stop()  # a stop ends the build's conda and pip, not only this coroutine
+        # The commit stands without its environments: said in the ledger; the launch drift
+        # check (B3c-5) builds a committed definition whose record is missing or stale.
+        await asyncio.shield(_emit(
+            monitor, "env.build.error", level=3,
+            summary="stopped while building the commit's environments; they are built at the next launch",
+            data={"commit_sha": commit_sha, "error": "stopped"}))
+        raise
+    except Exception as exc:  # noqa: BLE001 — the commit has landed; a build problem is a note
+        await _emit(monitor, "env.build.error", level=3,
+                    summary=f"environments not built: {type(exc).__name__}: {_cap_text(str(exc), 200)}",
+                    data={"commit_sha": commit_sha, "error": repr(exc)})
+        removed = f" Removed from the catalogue: {', '.join(f'ar-{i}' for i in dropped)}." if dropped else ""
+        return (f" The commit's environments were not built ({type(exc).__name__}: "
+                f"{_cap_text(str(exc), 300)}); the commit stands. State this in your report.{removed}")
+    for result in results:
+        await _emit(
+            monitor, ("env.restored" if result.get("restored") else "env.build") if result["ok"]
+            else "env.build.error", level=3,
+            summary=(restored_summary(result) if result.get("restored") else
+                     f"built {result['name']} in {result['seconds']}s" if result["ok"]
+                     else f"ar-{result['env']} did not build: {_cap_text(result['error'], 200)}"
+                     + (PREVIOUS_IN_USE if result.get("previous_in_use") else "")),
+            data={"commit_sha": commit_sha, **result},
+        )
+    built = [r["name"] for r in results if r["ok"] and not r.get("restored")]
+    restored = [r["name"] for r in results if r["ok"] and r.get("restored")]
+    failed = [r for r in results if not r["ok"]]
+    note = f" Environment{'s' if len(built) > 1 else ''} built: {', '.join(built)}." if built else ""
+    if restored:
+        note += (f" Environment{'s' if len(restored) > 1 else ''} restored from a kept build of "
+                 f"{'their' if len(restored) > 1 else 'its'} definition: {', '.join(restored)}.")
+    if dropped:
+        note += f" Removed from the catalogue (definition deleted): {', '.join(f'ar-{i}' for i in dropped)}."
+    for result in failed:
+        note += (f" The environment ar-{result['env']} did not build ({_cap_text(result['error'], 300)}); "
+                 "the commit stands." + (PREVIOUS_IN_USE if result.get("previous_in_use") else "")
+                 + " State this in your report.")
+    return note
 
 
 def build_committed_environments(
@@ -2581,78 +2660,13 @@ class AuthoringSession:
                             data={"error": repr(error)})
 
     async def _build_environments(self, manifest: dict[str, str] | None) -> str:
-        """Build the environments a landed commit concerns (B3c-4), from the root checkout it fast-forwarded, before the registry
-        reloads, so the catalogue lists them; the note for the lead. Worktree mode (tests,
-        benchmarks) commits to a branch nobody runs, and builds nothing."""
-        if self._direct_branch is None or not manifest:
+        """Build the environments a landed commit concerns (:func:`build_commit_environments`), from the root
+        checkout it fast-forwarded; the note for the lead. Worktree mode (tests, benchmarks) commits to a
+        branch nobody runs, and builds nothing."""
+        if self._direct_branch is None:
             return ""
-        from auto_research.sandbox.env_build import StoppableRunner, forget
-
-        runner = StoppableRunner()
-        dropped: list[str] = []
-        try:
-            env_ids = committed_environments(self._toolkit_root, manifest, self.target)
-            deleted = deleted_environments(self._toolkit_root, manifest)
-            if deleted:
-                from auto_research.env import agent_conda_dir
-
-                for env_id in deleted:
-                    if forget(agent_conda_dir(), env_id):  # recorded as it happens, whatever follows
-                        dropped.append(env_id)
-                        await _emit(self._monitor, "env.forget", level=3,
-                                    summary=f"ar-{env_id} removed from the catalogue",
-                                    data={"commit_sha": self.last_commit_sha, "env": env_id})
-            async def record(event: str, *, level: int, summary: str, data: dict) -> None:
-                await _emit(self._monitor, event, level=level, summary=summary,
-                            data={"commit_sha": self.last_commit_sha, **data})
-
-            # A commit's build can take half an hour as well: the same start and heartbeat events
-            # as the launch reconcile (D1b).
-            results = (await run_builds(
-                lambda on_start: build_committed_environments(
-                    self._toolkit_root, env_ids, runner=runner, on_start=on_start),
-                record=record, runner=runner,
-            ) if env_ids else [])
-        except asyncio.CancelledError:
-            runner.stop()  # a stop ends the build's conda and pip, not only this coroutine
-            # The commit stands without its environments: said in the ledger; the launch drift
-            # check (B3c-5) builds a committed definition whose record is missing or stale.
-            await asyncio.shield(_emit(
-                self._monitor, "env.build.error", level=3,
-                summary="stopped while building the commit's environments; they are built at the next launch",
-                data={"commit_sha": self.last_commit_sha, "error": "stopped"}))
-            raise
-        except Exception as exc:  # noqa: BLE001 — the commit has landed; a build problem is a note
-            await _emit(self._monitor, "env.build.error", level=3,
-                        summary=f"environments not built: {type(exc).__name__}: {_cap_text(str(exc), 200)}",
-                        data={"commit_sha": self.last_commit_sha, "error": repr(exc)})
-            removed = f" Removed from the catalogue: {', '.join(f'ar-{i}' for i in dropped)}." if dropped else ""
-            return (f" The commit's environments were not built ({type(exc).__name__}: "
-                    f"{_cap_text(str(exc), 300)}); the commit stands. State this in your report.{removed}")
-        for result in results:
-            await _emit(
-                self._monitor, ("env.restored" if result.get("restored") else "env.build") if result["ok"]
-                else "env.build.error", level=3,
-                summary=(restored_summary(result) if result.get("restored") else
-                         f"built {result['name']} in {result['seconds']}s" if result["ok"]
-                         else f"ar-{result['env']} did not build: {_cap_text(result['error'], 200)}"
-                         + (PREVIOUS_IN_USE if result.get("previous_in_use") else "")),
-                data={"commit_sha": self.last_commit_sha, **result},
-            )
-        built = [r["name"] for r in results if r["ok"] and not r.get("restored")]
-        restored = [r["name"] for r in results if r["ok"] and r.get("restored")]
-        failed = [r for r in results if not r["ok"]]
-        note = f" Environment{'s' if len(built) > 1 else ''} built: {', '.join(built)}." if built else ""
-        if restored:
-            note += (f" Environment{'s' if len(restored) > 1 else ''} restored from a kept build of "
-                     f"{'their' if len(restored) > 1 else 'its'} definition: {', '.join(restored)}.")
-        if dropped:
-            note += f" Removed from the catalogue (definition deleted): {', '.join(f'ar-{i}' for i in dropped)}."
-        for result in failed:
-            note += (f" The environment ar-{result['env']} did not build ({_cap_text(result['error'], 300)}); "
-                     "the commit stands." + (PREVIOUS_IN_USE if result.get("previous_in_use") else "")
-                     + " State this in your report.")
-        return note
+        return await build_commit_environments(self._toolkit_root, manifest, self.target, monitor=self._monitor,
+                                               commit_sha=self.last_commit_sha)
 
     async def aclose(self) -> None:
         """Disconnect the coder; on a direct-branch attempt holding **unbanked** work, reset the

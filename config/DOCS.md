@@ -40,7 +40,7 @@ uninstalled configuration rather than silently falling back here.
 
 ## Interfaces / Contracts
 - `models.yaml` — role → non-empty `members` list. Each member has `name`,
-  `provider`, `model`, `parameters`, and optional `priceMTk`. What a member may be sent (images,
+  `provider`, `model` and `parameters`; no price (litellm prices every member, below). What a member may be sent (images,
   documents) is its model's entry in `model_capabilities.yaml` (`models.providers.media_capability`,
   Z1d), never a key here; a retired `vision`/`documents` key is refused at load. No member's
   `parameters` names `stream`, `max_tokens` or `max_output_tokens`, refused at load (row M1,
@@ -81,8 +81,8 @@ uninstalled configuration rather than silently falling back here.
   `overseer`. Each names its model role,
   prompt file, report type, tool sets, execution, toolkits, coding pipeline and the
   `orchestration.yaml` key of its cap, and its `reach` (step 3: the places it reads and writes, by name,
-  and its store role; step 5: `network`, true for every one, and `environments`, the analyst `all`, the
-  others `[]`), and its `grant` (the definitions it may spawn; every shipped team template names all
+  and its store role; step 5: `network`, true for every one, and `environments`: every team template
+  `all`, the overseer `[]`), and its `grant` (the definitions it may spawn; every shipped team template names all
   three); the unit runs on its `model`, `prompt` and `report` (C3).
   Loaded and validated by `auto_research.units.definitions` (fields, loader and refusals in
   `src/auto_research/units/DOCS.md`); the launch preflight `unit_definitions` and each seat's wiring
@@ -149,16 +149,13 @@ uninstalled configuration rather than silently falling back here.
   per token. 40,000 fits a long-lived production unit's record with 20 team texts and the human's
   words written twice (measured 2026-12-01: 4 production runs, 41 real records); over it the fork
   is asked for shorter sections, then index lines fold, then the unit fails (`ContextTooLarge`).
-  `compaction_texts_lines` (50) and `view_receipt_provenance_lines` (30) (user rulings 2026-12-02;
+  `compaction_texts_lines` (50) and `view_receipt_provenance_lines` (30) and `view_receipt_provenance_origins` (30) (user rulings 2026-12-02;
   small tuning numbers are global settings): the record lists the newest 50 texts shown (reports,
   briefs, answers) and the newest 50 closed coding links one line each, older ones folded into a count
   line (their words stay in the unit's `reports/shown/` files), so a coordinator with many children
   stays under the cap; `view_receipt` lists the newest 30 calls of a result's provenance, then the
   receipt whose own view continues the chain and the origins, so one view stays a few thousand
   tokens. A value that does not read as a whole number takes its default.
-- `models.yaml.roles.<role>.members[].priceMTk` — optional USD rates per
-  million tokens (`input`, `output`, optional `cache_read`, `cache_write`): the **last fallback** for
-  a member neither online price source prices (`observability.prices`, below).
 - `orchestration.yaml.env_externals` — software outside conda the analysis environment uses,
   `{name: {root, stamps, private}}`: `stamps` are files under `root` hashed into every receipt's
   environment fingerprint; `private: {VARIABLE: separator}` (optional, D19) names a variable whose
@@ -172,6 +169,60 @@ uninstalled configuration rather than silently falling back here.
   declared variable the toolkit's default environment's activation leaves unset or sets without the
   separator. The
   `.example` ships the `heasoft` line commented.
+- `orchestration.yaml.runtime_context_usage_timeout_s` (10) — how long the driver waits for an SDK
+  runtime's own context figure (Claude Code's `get_context_usage`, asked as each request is read) before
+  the request's own size stands (`env.runtime_context_usage_timeout_s`; row U1, main's ruling B6).
+- **Runtime waits** (`orchestration.yaml`, seconds; `env.runtime_timeouts`, read at each wait, a missing,
+  malformed or non-positive value taking its default; row S, user ruling 2026-12-01 "small tuning numbers are
+  settings"). Each bounds a wait on something that may hang, so a hang becomes a recorded fault, never a hung
+  turn; none is a vendor limit:
+  - `runtime_interrupt_timeout_s` (30) — a driven turn's wait for its runtime to stop after our interrupt
+    (`harness.driven`: an ending turn's settle, the compaction stop, the interrupt's acknowledgement; and
+    `units.runtime`'s hold of an accepted `turn_end`'s result on Codex until the interrupt is out). Past it the
+    compaction record is written by code alone and the session restarts. The Claude runtime interrupts its CLI
+    itself at half of it (a door call still running is then recorded rejected), so the CLI is interrupted
+    before the driver gives up (both counted from our interrupt).
+  - `runtime_fork_timeout_s` (600) — a compaction fork's answer on an SDK runtime (`Runtime.fork`); past it the
+    fork raises and the record is written by code alone (row CX).
+  - `claude_hook_timeout_s` (600) — the Claude Code CLI's wait for one of our hooks (`HookMatcher.timeout`): a
+    PreToolUse hook waits for the driver to read its request, the Stop hook for the stop policy.
+  - `codex_start_timeout_s` (120) — the Codex app-server's start, sign-in and thread open (start, resume,
+    seed); a hung start is the unit's recorded fault.
+  - `codex_clean_timeout_s` (10) — a Codex session's close waits this for Codex to end its background
+    commands, then closes the process (its jail's pid 1 ends them with it).
+  - `codex_response_grace_s` (5) — a door call's item waits this for its response's end before its request
+    is framed at the call (a provider stream that dropped after the call sends no `rawResponse/completed`);
+    recorded `request_framed_at_call`.
+  - `codex_settle_timeout_s` (30) — before a compaction interrupts a Codex turn, the wait for Codex to
+    record each held call's output (an interrupt first would record it aborted); a give-up is recorded.
+  - `door_media_margin_s` (600) — added to Codex's MCP tool timeout (`tool_timeout_sec`) above the longest
+    door call, for the door's result step (a paper's first parse, about 40 s, and the wait behind the
+    process-wide parse lock).
+  - `door_call_id_wait_s` (10) — the door's wait for a runtime's own call id (an awaitable `call_ids`
+    answer) before it mints one, marked on the line.
+  - `store_confirm_timeout_s` (60) — the store's time to name a record's current version (pinning) or
+    confirm a named one before a toolkit call is refused, the model told to state the store fault.
+  - `child_close_timeout_s` (30) — the spawn registry's teardown wait for each open job and each child to
+    close (its REPL, shell and session); a timeout is recorded `spawn.close_timeout`.
+  - `shell_start_timeout_s` (120) — a unit's shell server start and tool listing (the launch probe and each
+    unit's lazy start); past it the start fails, as the unit's recorded failure.
+  - `store_ready_timeout_s` (30) — a local store's servers' time to serve when a launch finds a set running
+    (a server still not serving then refuses the launch, naming it) and to answer after a start
+    (`pg_ctl start -t` too) (store-liveness plan, D4; was `launch.READY_TIMEOUT_S`).
+  - `store_stop_timeout_s` (60) — a local store's servers' time to exit on a stop: `pg_ctl stop -t`, the
+    SIGTERM wait, and the wait on what a failed start had spawned. Apart from `store_ready_timeout_s`
+    (main's ruling 2026-12-03, row L1): waiting for a busy set and waiting out Postgres's shutdown
+    checkpoint are different quantities; a fast stop measured 1.3 to 10.7 s on this machine, so a short
+    readiness wait must not shorten the stop.
+  - `store_connect_timeout_s` (5) — the connect timeout of every liveness probe, every S3 client and every
+    catalog connection (libpq otherwise waits for ever; `PGCONNECT_TIMEOUT` for a tool process).
+  - `store_catalog_retry_s` (30) — how long a catalog connection is retried while Postgres does not answer
+    or rejects connections (startup, shutdown, crash recovery: seconds); past it the store is unreachable,
+    a run incident (ruling Q2).
+  - `store_s3_attempts` (3) — every S3 request's attempts in all, botocore's standard mode default (the
+    ingest keeps 1: a retried completion is answered without its version id). Once they are spent,
+    botocore's transport errors read as the store not answering and a 5xx as the store failing (both an
+    outage, a run incident); a 4xx is its answer.
 - `orchestration.yaml.model_silence_timeout_s` (120) and `model_attempt_timeout_s` (900) — the
   two limits on one streamed model call attempt (`env.model_call_timeouts`, read per call; row M1,
   2026-12-01). Silence is the SDK client's timeout on every phase: a stream that sends no byte for
@@ -395,41 +446,18 @@ Two things to know, both learned when the jail was first turned on:
 A host without `bwrap`, or one where user namespaces are administratively denied, is refused at
 launch (`jail.check_os_jail_available`, with the reason).
 
-## Model prices (where the cost meter's rates come from)
+## Model prices (litellm's, never this configuration's)
 
-Prices come from aggregated online sources, not hand-maintained numbers (user ruling 2026-11-30;
-`observability/DOCS.md` holds the mechanism): at each launch the no-LLM check `model_prices` fetches
-**models.dev** (`https://models.dev/api.json`) first and **litellm's live map** (the GitHub
-`model_prices_and_context_window.json`) second, keeps each under `<runtime_dir>/prices/` with its
-URL and fetch time, and records every member's input, output, cache-read and cache-write rates with
-their source and date on the run's ledger (`cost.prices`); every call of the run is booked at those
-rates, and a resume books at what its launch recorded. A failed fetch uses the newest cached copy,
-warned with its age. Where both sources price a model and differ by more than 5% on a rate both
-state, the launch warns naming both values.
-
-`priceMTk` on a member is the **last fallback**, used only for a model neither source prices, and
-the launch warns when it is used. It takes `input` and `output` in USD per million tokens, plus
-optional `cache_read` / `cache_write` (defaulted to 0.1x and 1.25x of input). A member neither source
-prices and without `priceMTk` books real usage at $0, warned at launch. A source entry carrying no
-rates (litellm knew `qwen3.7-plus` without prices, 2026-08-19) counts as absent, so the next source
-or `priceMTk` engages. The configured values were read from the vendor pages on 2026-11-30 (OpenAI
-GPT-5.6 Terra 2/12, Luna 0.2/1.2 after OpenAI's July price cut). Sol's 5/30 is kept: both sources
-give OpenAI's promotional 4/20 (until 2026-11-30), and the fallback is used only when neither does.
-
-Rate structures the meter does not follow:
-- **DeepSeek prices by time of day** (peak 2x off-peak; api-docs.deepseek.com/quick_start/pricing):
-  every DeepSeek call is **booked at the peak rate** (conservative, never undercounting; main's ruling
-  2026-11-30). models.dev lists the off-peak rates and litellm the peak ones, so a provider priced by
-  time of day books the highest rate its sources give (`deepseek-flash` 0.30/1.20, cache read 0.006)
-  and is not cross-checked; the launch line says so once.
-- **Long-context tiers** (GPT-5.6 Sol and Terra above 272k input tokens) are not applied: a call is
-  booked at the base rate. models.dev gives them as `tiers` and litellm as `*_above_272k_tokens`
-  keys; neither is used today.
-- Model Studio's 50 per cent batch discount and context-caching discount, which cannot be combined.
-
-For Z.AI and Qwen members (none configured today) models.dev lists GLM-5.x and the Qwen 3.6-3.8
-tiers (checked 2026-11-30); set `priceMTk` only for a model neither source lists. `tests/test_live_coder_matrix.py: _PRICES` keeps rates for the
-throwaway members that file constructs.
+Billing belongs to an external service (user rulings 2026-12-02; `observability/DOCS.md` holds the
+mechanism): every call is priced by litellm's cost functions over the vendor's own usage object, at
+the price map litellm loaded at the launch (its live map, else the one bundled with the pinned
+version), recorded on `run.start`, each call priced at its model's recorded entry (a resume too; nothing is registered into
+litellm's map); a Claude Code process reports its own cost. No member carries a price: a member litellm cannot price is refused at launch (preflight
+`model_prices`, naming it and litellm's version). litellm applies the rate structures the vendor
+objects carry: cache-write lifetimes (OpenAI 30-minute and 12-hour, Anthropic 5-minute and 1-hour),
+GPT-5.6's long-context tier above 272k input tokens, DeepSeek's off-peak hours (by the clock at the
+call's end; Chinese public holidays are not in its windows, booked at peak). Model Studio's batch
+and context-caching discounts are not applied (we use neither).
 
 ## Model capabilities (`model_capabilities.yaml`)
 
@@ -445,9 +473,8 @@ native PDF input; a Responses vendor whose dialect takes no inline document (`ac
 | anthropic / claude-opus-5, claude-sonnet-5, claude-fable-5, claude-opus-5-5 | yes | yes | platform.claude.com/docs/en/models/{opus-5,sonnet-5,fable-5,opus-5-5}/overview: "Input → output \| Text and images → text"; build-with-claude/pdf-support lists all four; PDF "As a base64-encoded PDF in `document` content blocks" |
 | openai / gpt-5.5, gpt-5.6-sol, gpt-5.6-terra, gpt-5.6-luna | yes | yes | developers.openai.com/api/docs/models/<id>: "Image \| Input only"; guides/file-inputs: "The Responses API accepts the file types listed below as `input_file` items", "PDF files: On models with vision capabilities, such as `gpt-4o` and later models, the API extracts both text and page images" |
 | google / gemini-3.5-flash | yes | yes | ai.google.dev/gemini-api/docs/models/gemini-3.5-flash: "Inputs Text, Image, Video, Audio, and PDF" (deprecated, "automatically routed to `gemini-3.6-flash`", same inputs) |
-| deepseek / deepseek-flash | yes | no | api-docs.deepseek.com/quick_start/pricing: model `deepseek-flash`, version "DeepSeek-V4.1-Flash-1017", Vision "✓"; guides/vision: "The `deepseek-flash` model accepts images alongside text"; guides/responses_api: "`deepseek-flash` processes `input_image` parts as real images", and on `message` "File inputs are not supported" (read 2026-11-04; the 2026-08-25 text-only policy is retired, user ruling 2026-11-04) |
+| deepseek / deepseek-flash | yes | no | api-docs.deepseek.com/quick_start/pricing: model `deepseek-flash`, version "DeepSeek-V4.1-Flash-1017", Vision "✓"; guides/vision: "The `deepseek-flash` model accepts images alongside text"; guides/responses_api: "`deepseek-flash` processes `input_image` parts as real images", and on `message` `input_file` with a `file_id` only, "`file_url` is not supported"; guides/document_parsing: a document "can be referenced only by `file_id`. Passing the file content or a file URL in the request is not supported" (uploaded to `POST /files` with `purpose` `text_recognition` or `rich_layout_recognition`, parsed server side). Read 2026-12-02: the 2026-11-13 "File Input" release is that Files API path, which this adapter does not use; a live inline `input_file` answered 400 "file_data only accepts images; upload documents … through the Files API", so a document stays the local parse (`tests/test_live_deepseek_media.py`; the 2026-08-25 text-only policy is retired, user ruling 2026-11-04) |
 | deepseek / deepseek-v4-flash | yes | no | quick_start/pricing, footnote (1): "The legacy names `deepseek-v4-flash` and `deepseek-v4-flash-vision-exp` are still accepted, but the corresponding models have been retired, their requests are served by the DeepSeek-V4.1-Flash-1017 model and billed at the Flash price" — the same model as `deepseek-flash` |
-| deepseek / deepseek-v4-pro | no | no | api-docs.deepseek.com/quick_start/pricing: "Vision \| … Not supported"; guides/responses_api: "File inputs are not supported" |
 | zai / glm-5.3 | no | no | docs.z.ai/guides/llm/glm-5.3: "GLM-5.3 currently supports text-only inputs" |
 | zai / glm-5.3-flash | yes | yes | docs.z.ai/guides/vlm/glm-5.3-flash: "Input Modality: Video / Image / Text / File"; api-reference/llm/chat-completion: `file_url` "Only GLM-5.3-Flash series. Supports formats such as pdf …". Both documented on Chat Completions only; this adapter's Responses dialect is not documented by Z.AI and not yet live-probed for media |
 | zai / glm-5.2 | no | no | docs.z.ai/guides/llm/glm-5.2: "Input Modalities: Text" |
@@ -520,7 +547,33 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   `stream`, `max_tokens` or `max_output_tokens` refused at load; `model_capabilities.yaml` gains `dashscope /
   qwen4-max` (images, no documents, probed live); `orchestration.yaml` `compaction_record_cap_tokens`,
   `compaction_index_entries`, `compaction_recent_team_messages` (user rulings 2026-12-01), `compaction_texts_lines`
-  (50) and `view_receipt_provenance_lines` (30) (user rulings 2026-12-02), read by `env.compaction_config`.
+  (50) and `view_receipt_provenance_lines` (30), `view_receipt_provenance_origins` (30) (user rulings 2026-12-02), read by `env.compaction_config`.
+- 2026-12-02 — P1: `view_receipt_provenance_origins: 30` added to `orchestration.yaml` (and `.example`), read by `env.compaction_config` (`provenance_origins`).
+- 2026-12-02 — Row U1 (user rulings: pricing relies on litellm alone): `priceMTk` retired from `models.yaml` and
+  `RoleModelConfig`; "Model prices" rewritten (litellm's map, recorded on `run.start`; an unpriceable member refused
+  at launch; the two-source and DeepSeek-at-peak rulings retired).
+- 2026-12-02 — Row U1 (main's ruling B6): `runtime_context_usage_timeout_s: 10` added to `orchestration.yaml` (and `.example`).
+- 2026-12-02 — Row DS (user: "use DeepSeek V4.1-Flash for all"): `deepseek-v4-pro` removed from `model_capabilities.yaml` (launch refuses a member naming it). `deepseek-flash` stays `documents: false`: DeepSeek's 2026-11-13 "File Input" is the Files API (`file_id` only, never inline; docs and a live inline `input_file` agree), which the adapter does not use.
+- 2026-12-03 — Row D (docs pass): "Model prices" says a resume prices at the recorded entries (no re-registration since U1's review fixes).
+- 2026-12-03 — Row S (user ruling 2026-12-01, small tuning numbers are settings): the runtime's own waits
+  (`runtime_interrupt_timeout_s`, `runtime_fork_timeout_s`, `claude_hook_timeout_s`, `codex_*`, `door_media_margin_s`,
+  `door_call_id_wait_s`, `store_confirm_timeout_s`, `child_close_timeout_s`, `shell_start_timeout_s`) moved from
+  code constants into `orchestration.yaml` (and `.example`), read by `env.runtime_timeouts`; defaults unchanged.
+- 2026-12-03 — Row S (main): `orchestration.yaml.example` carries every key of `orchestration.yaml` (guard `tests/test_preflight.py`): `compaction_trigger_fraction` and `compaction_server_providers` removed (read by nothing; the second contradicted provider compaction off), `compaction_cache_ttl_s`, `compaction_cold_min_tokens`, `react_grace_rounds` and `gate_layer_b_output_cap` added; `compaction_enabled`'s comment as the real file's. The template keeps its smaller ReAct caps (100/200) and `telegram_rich_messages`.
+- 2026-12-03 — Store liveness (plan `tmp_plan_store_health.md`, D4): `store_ready_timeout_s`, `store_connect_timeout_s`, `store_catalog_retry_s`, `store_s3_attempts` in `orchestration.yaml` (and `.example`), read by `env.runtime_timeouts`.
+- 2026-12-03 — Store liveness row L1 (main's ruling): `store_stop_timeout_s` (60) bounds a local store's stop (`pg_ctl stop -t`, the SIGTERM wait, a failed start's cleanup), apart from `store_ready_timeout_s`, which now bounds only waits to serve.
+- 2026-12-03 — Store liveness, the lean cut (user ruling): the four store settings and `store_stop_timeout_s` kept;
+  no setting of row G2 (`ci_store_record_wait_s`, never merged); `store_s3_attempts` states the wheel rule.
+- 2026-12-03 — Store liveness, two signals (main's size ruling): `store_ready_timeout_s` ends in a refusal naming
+  the servers not serving; a set no longer restarts at its deadline.
+- 2026-12-03 — Store liveness review F1 (main's ruling): `store_s3_attempts` states HTTP's line, a 5xx after the
+  attempts is the store failing, a 4xx its answer.
+- 2026-12-04 — Row D1 (module unit_repl, user ruling 2026-12-04 3): `topology.yaml` (and `.example`) coordinating seat tool sets `[read_file, web]`; `units/reviewer.yaml` tool sets `[read_file, web, papers]`.
+- 2026-12-04 — Row E1 (module unit_repl, user rulings 2026-12-04 1, 4, Q5, Q6): every team template executes on `research_toolkit` (`execution: true`, `environments: all`, `write: [own]`): `reviewer.yaml` stores `{db: reader}`, reads `[run, papers, toolkits, software]` (`software`: the analysis software its REPL's tools read, such as CALDB); `librarian_io.yaml` stores `{db: reader}`, reads `[software]`; `analyst.yaml` stores `{db: producer}`, reads `[runs, software, papers, toolkits]` (every analyst reads papers and every toolkit's source, navigation). `topology.yaml` (and `.example`) coordinating seat edits only `summary`, `model` and `grant` (a plain analyst otherwise, producer keys included); the overseer alone keeps `execution: false`.
+- 2026-12-04 — Row C1 (module unit_repl): `units/colead.yaml`, the run-only co-lead template (one instance per
+  coding link, `units.colead`): model role `analyst_colead` (each link's seat names its member), report
+  `verdict`, tool sets `[read_file]`, `execution: true`, `toolkits: []`, reach read `[submission, software]`,
+  write `[own]`, no store, `network: false`, `environments: all`, no grant.
 - 2026-12-05 — Row AUTH: `orchestration.yaml` `codex_login_refresh_days` (default 4): a Codex ChatGPT
   login (`<runtime_dir>/logins/openai-codex/auth.json`) whose `last_refresh` is older is refreshed once
   at launch (preflight `harness_logins`, `models/DOCS.md`), so no session starts on a token near its end

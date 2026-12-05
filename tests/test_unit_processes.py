@@ -207,8 +207,8 @@ def test_a_cancelled_teardown_still_ends_every_shell_and_opener_and_removes_ever
 
 def test_the_reviewers_reach_roots_are_made_before_its_opener_and_its_tmp_is_its_own(tmp_path, monkeypatch):
     """A reach root the runtime owns and that does not exist yet (a fresh papers folder) is made as the
-    unit is wired, so its opener binds it; the reviewer's opener has a /tmp of its own, made at its start
-    and removed at its close, so an opener never started leaves nothing."""
+    unit is wired, so its opener binds it; the reviewer executes (row E1), so its opener reads the unit's
+    own /tmp, made fresh at its wiring, rather than one of its own."""
     from auto_research import env as app_env
     from auto_research.agents.roles import ReviewerAgent
     from auto_research.units.wiring import RunContext, wire_unit
@@ -220,7 +220,9 @@ def test_the_reviewers_reach_roots_are_made_before_its_opener_and_its_tmp_is_its
     asyncio.run(wire_unit(reviewer, "reviewer", RunContext(run_id="l1c-roots")))
     assert papers.is_dir(), "the papers folder was not made before the reviewer's opener"
     assert str(papers.resolve()) in reviewer.opener.roots
-    assert reviewer.opener.owns_tmp and not Path(reviewer.opener.policy.tmp).exists()
+    from auto_research.units.wiring import unit_tmp
+
+    assert not reviewer.opener.owns_tmp and Path(reviewer.opener.policy.tmp) == unit_tmp("l1c-roots", "reviewer")
     reviewer.opener.close()
 
 

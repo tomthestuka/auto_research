@@ -442,7 +442,7 @@ def test_a_resumed_turn_that_rewrites_the_filed_report_shows_the_rewrite(tmp_pat
 #: Per role, the declared tools that are no harness navigation tool: the report and channel
 #: tools, and what produces evidence or mints nothing (the librarian's search tools).
 _NOT_HARNESS = {"write_report", "edit_report", "turn_end", "message", "view_receipt", "wait_for_reply", "spawn", "regrant",
-                "rebrief", "ask",
+                "rebrief", "stop", "ask",
                 "list_peers", "read_paper", "search_literature"}
 _NOT_HARNESS_BY_ROLE = {"librarian": {"text_search"}}
 
@@ -795,3 +795,55 @@ def test_a_tree_snapshot_names_each_change_and_passes_over_bytecode(tmp_path):
     assert d.tree_changes(before, d.tree_snapshot(tmp_path)) == sorted([
         f"+ {tmp_path / 'new.txt'}", f"- {tmp_path / 'gone.txt'}", f"~ {tmp_path / 'kept.txt'}",
         f"+ {tmp_path / '__pycache__' / 'hidden.py'}", f"+ {tmp_path / 'empty'}", f"+ {tmp_path / 'link'}"])
+
+
+def test_stop_briefs_the_child_warns_then_stops_it_through_production(tmp_path):
+    """``Run.stop`` (row S6): the worker is briefed by the coordinator's rebrief, its model held on its second
+    call; the coordinator's first stop is answered with the warning (the worker is in its turn), the
+    confirmed one stops it. ``Stopped`` reads the warning, the answer and the units the stop ended from
+    production's records, and the stopped turn as ``Run.turn`` reads a turn."""
+
+    async def go():
+        async with open_run(tmp_path) as run:
+            stopped = await run.stop("worker", [run.evidence_steps("worker")[0], d.HOLD], after=2)
+            return run, stopped
+
+    run, stopped = asyncio.run(go())
+    worker = run.unit("worker")
+    events = run.ledger_events()
+    (warned,) = [e for e in events if e["event"] == "stop.warned"]
+    (end,) = [e for e in events if e["event"] == "stop.end"]
+    assert warned["actor"] == end["actor"] == run.unit("lead") and end["data"]["instance"] == worker
+    assert stopped.warning is not None and f"- {worker}: working on your brief brief/1" in stopped.warning
+    assert stopped.answer.startswith(f"Stopped {worker} and its subtree")
+    assert stopped.stopped == [e["actor"] for e in events if e["event"] == "unit.stop"] == [worker]
+    assert len(stopped.turn.sent) == 2 and stopped.turn.handles("r") and not stopped.turn.filed
+    assert stopped.turn.unit == worker and stopped.turn.report is None
+
+
+def test_a_stop_whose_cancel_comes_after_the_turn_never_cancels_the_runs_teardown(tmp_path):
+    """Row TT (item 2): ``run_research`` unregisters its run task before its teardown ("nothing may cancel
+    this task from here on"), so a stop's cancel sent once its steps end never lands in ``end_run``. The
+    driver does the same: here a turn files, then a ``/stop`` whose step is held and released only as the
+    run's teardown begins, so its cancel is sent while the teardown runs; the teardown completes (the
+    worker's REPL closed), no ``CancelledError`` escaping it."""
+    seen: dict = {}
+
+    async def go():
+        async with open_run(tmp_path) as run:
+            filed = await run.turn("worker", run.file_script("worker"))
+            release = asyncio.Event()
+
+            async def held_step():
+                await release.wait()
+
+            run.control.add_stop_step(held_step)
+            await run.command("/stop")
+            seen["repl"] = run.workers[0].sandbox
+            # Released on the loop's next turn: the teardown below has begun, its first await pending.
+            asyncio.get_running_loop().call_soon(release.set)
+            return filed
+
+    filed = asyncio.run(go())
+    assert filed.filed
+    assert not seen["repl"].is_alive, "the worker's REPL outlived the run's teardown"

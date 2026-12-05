@@ -18,24 +18,23 @@ from typing import Any
 
 from auto_research.units.definitions import EXECUTION_TOOLS, TOOL_SETS
 
-#: Our tools a runtime's basic tools replace (R6): ``read_file`` and ``list_dir`` (its read and
-#: shell), ``web_search`` and ``web_fetch`` (its web), the shell server's ``bash_exec`` and
-#: ``list_dir`` (its shell). The door serves none of them to a runtime that has its own.
-BASIC_TOOLS: frozenset[str] = frozenset(
-    {*TOOL_SETS["read_file"], *TOOL_SETS["list_dir"], *TOOL_SETS["web"], *EXECUTION_TOOLS[:2]})
+#: Our tools a runtime's basic tools replace (R6): ``read_file`` (its read), ``web_search`` and
+#: ``web_fetch`` (its web), the shell server's ``bash_exec`` (its shell). The door serves none of them
+#: to a runtime that has its own.
+BASIC_TOOLS: frozenset[str] = frozenset({*TOOL_SETS["read_file"], *TOOL_SETS["web"], EXECUTION_TOOLS[0]})
 
 #: The tool sets a runtime's basic tools replace (R6), by the names a definition gives them; the
-#: execution's shell and listing besides. A tool another set also holds stays ours there (the
-#: librarian's ``literature`` keeps its ``web_fetch``).
-BASIC_SETS: tuple[str, ...] = ("read_file", "list_dir", "web")
+#: execution's shell besides. A tool another set also holds stays ours there (the librarian's
+#: ``literature`` keeps its ``web_fetch``).
+BASIC_SETS: tuple[str, ...] = ("read_file", "web")
 
 
 def basic_tools(definition: Any) -> frozenset[str]:
     """Our tools ``definition``'s unit holds that a runtime's own replace (its door omits them): the
-    tools of its basic sets (:data:`BASIC_SETS`), and the shell server's ``bash_exec`` and
-    ``list_dir`` when it executes; never a tool by its bare name."""
+    tools of its basic sets (:data:`BASIC_SETS`), and the shell server's ``bash_exec`` when it
+    executes; never a tool by its bare name."""
     names = {tool for name in definition.tool_sets if name in BASIC_SETS for tool in TOOL_SETS[name]}
-    return frozenset(names | (set(EXECUTION_TOOLS[:2]) if definition.execution else set()))
+    return frozenset(names | ({EXECUTION_TOOLS[0]} if definition.execution else set()))
 
 
 def note_tools(definition: Any) -> frozenset[str]:

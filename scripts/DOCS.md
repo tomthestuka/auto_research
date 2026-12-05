@@ -15,7 +15,9 @@ production code), and none is tested by the suite. Each writes only under `logs/
 | `check_qwen_entitlement.py` | Asks whether the configured DashScope key can make an inference call yet (CLAUDE.md §13 "Coder seats"); prints the answer, never the key. |
 | `compaction_replay.py` | Replays the compactor (`harness.context.compact`) over recorded run ledgers at chosen points, each ledger read bounded at its point; `--live CAP` makes paid fork calls only on the user's go. Its `LEDGERS` constant names the ledger folder (repoint it when the old ledgers arrive). |
 | `compaction_audit.py` | A block-level account of every replay point through the compactor's accounting seam (`harness.context.Seams`); reads `compaction_replay.py`'s points. |
+| `smoke_structured_output.py` | A paid one-off smoke (`AUTO_RESEARCH_LIVE_STRUCTURED_SMOKE=1`): one native structured-output call and one forced function call per provider of the configured reviewer members, logged under `logs/dev/structured-output/`; reads the checkout's `.env` when run. Moved from `tests/` (never collected there, row S). |
 | `experiment_topology.py` | The topology experiment's harness (plan row E4; arms as topologies, step 6a row X): arms F (the configured default topology, the reviewer's and librarian's `grant.spawn` emptied and `max_depth` 1, so only the coordinator spawns analysts), R (`reviewer_only()`, the reviewer holding `author_tools: [research_toolkit]` as a seat edit) and RC (R + `overseer=True`), each launched with `run_research(topology=)` on the same task and context line (`ask` and `message` in every arm, user ruling 2026-11-30) in a child process each, unattended (`human_channel="none"`); every trial on a fresh state in a neutral folder (its own config copy, runtime dir with its environments, papers dir, local store, toolkit clone at one base commit) and on the code `init` recorded; a stop past the limit inside the run's process by SIGTERM (production's signal handler, the interrupt `/stop` uses); scoring by `python -m auto_research.monitor metrics`; `summary.md`; a blind export of the final reports, shuffled, with the key apart; a dry mode capturing the first requests through a local fake provider network (no paid call); a leak audit of what agents can read (the brief and the context line exempt); `self-check` for its own logic (the stop, the blinding, the needles, and each arm's topology passing the launch's seat checks on the configuration in force). |
+| `measure_unit_memory.py` | Memory per unit (module unit_repl, row M0): N `analyst` seats (the template, `reach.stores` edited to `{}`: no keys, no store) seeded and wired through production (`wire_seat_files`, `wire_unit`) on a throwaway run under a copy of `config/` (the configured runtime dir for its built environments; the run folder, ledger and toolkit views removed after); each unit's shell server and default REPL started as its first turn starts them (`Unit._start_processes`), its opener at a first read; one `ar-xspec` pool REPL (routed by `PersistentSandbox.call_tool`, importing `xspec_utils.skills`), one claude-agent-sdk CLI and one openai-codex app-server through their adapters' `start()`, no model request sent; psutil PSS, USS and RSS per process, summed per jailed tree and grouped by kind; starts stop under `--floor-gib` of available memory; `measure.jsonl` and `summary.md` (per-kind table, per-unit totals, the orchestrator's one-time and per-unit growth, 20-unit projections on our loop and on each SDK, with and without an xspec pool per unit, against total RAM and a 60% budget). |
 
 ## How to run
 
@@ -27,8 +29,13 @@ python3 scripts/trial_heartbeat.py <run_dir> <notes_file> [interval_s] [<ledger_
 python scripts/check_qwen_entitlement.py
 python scripts/compaction_replay.py [--preview DIR | --plan | --live CAP]
 python scripts/compaction_audit.py [--slices]
+AUTO_RESEARCH_LIVE_STRUCTURED_SMOKE=1 python scripts/smoke_structured_output.py
 python scripts/experiment_topology.py init|dry|run|invalidate|score|blind|leak-check|self-check [...]
+PYTHONPATH=<checkout>/src python scripts/measure_unit_memory.py --units N [--floor-gib 3] [--sdk claude,codex] [--out DIR]
 ```
+
+`measure_unit_memory.py` starts jailed processes: take the master plan's "Suite running" line first, run N=3,
+then a larger N only while available memory stays well above the floor.
 
 Each script's docstring holds its full usage and outputs.
 
@@ -58,3 +65,8 @@ Each script's docstring holds its full usage and outputs.
   handles and instance paths), the others listed per report in the key (`names_left_as_words`) for a person to check.
 - 2026-12-01 — Row 6a D2: `trial_heartbeat.py` reads the current ledger and configuration: the retired `debate_max_rounds`, `max_iterations`, `review_submits`, lead cycles, reviewer verdicts, worker statuses and `analyst_worker.analyze.no_report` replaced by `max_briefs` (most briefs to one child), `tool_author_submit_cap`, author links (`pipeline.link.open`), child reports (`spawn.report`), unfiled turns (`unit.turn.end`) and the root's turns (`route.turn`); `coder.tool_use` for the coder's calls; the phase read from the router's and the spawns' lines; caps read from `orchestration.yaml` (defaults when it names none).
 - 2026-12-01 — Row 6a D2 review F6: `trial_heartbeat.py`'s phase is the one of the marker event that fired last (`finished` once `run.finish` fired); a configured cap of 0 is read as 0.
+- 2026-12-03 — Row S: `smoke_structured_output.py` moved here from `tests/dev_smoke_structured_output.py` (a dev tool pytest never collected; its `.env` read stays inside `main`).
+- 2026-12-04 — Row M0 (module unit_repl): `measure_unit_memory.py` added. It runs against the configured runtime dir
+  (a fresh one would need every environment built; production refuses a linked conda folder) under a throwaway run
+  id whose run folder, ledger and toolkit views it removes; a worktree holds no `.env`, so no key reaches the SDK
+  processes and no model request can be sent. Its outputs under `logs/dev/` are gitignored.

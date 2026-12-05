@@ -793,15 +793,19 @@ class DefinitionsOnlyRegistry:
 class FakeSandbox:
     """Records dispatches; result dicts come from injectable callables. ``commit``: the toolkit commit
     its calls ran at, as a REPL stamps its boot commit (``PersistentSandbox.call_commit``); ``None``
-    (default) leaves the attribute out, so the backend falls back to the toolkit's HEAD."""
+    (default) leaves the attribute out, so the backend falls back to the toolkit's HEAD.
+    ``mcp_client``: the unit's shell server as production wired it (``PersistentSandbox.mcp_client``);
+    when given, shell calls go to it as the REPL forwards them, so only the toolkit tools are faked
+    (a live cell whose tool's process lies outside the code under test); else ``mcp_fn`` answers."""
 
     stands_in_for = "auto_research.sandbox.persistent.PersistentSandbox"
     test_api = ()
 
-    def __init__(self, *, mcp_fn=None, tool_fn=None, commit: str | None = None) -> None:
+    def __init__(self, *, mcp_fn=None, tool_fn=None, commit: str | None = None, mcp_client=None) -> None:
         if commit is not None:
             self.call_commit = commit
         self.is_alive = True
+        self.mcp_client = mcp_client
         self.mcp_calls: list[tuple[str, dict]] = []
         self.tool_calls: list[tuple[str, str, dict]] = []
         self._mcp_fn = mcp_fn or (lambda kind, args: {"exit_code": 0, "stdout": "", "stderr": ""})
@@ -809,9 +813,11 @@ class FakeSandbox:
 
     async def call_mcp_tool(self, kind, args, *, timeout_s=None):
         self.mcp_calls.append((kind, dict(args)))
+        if self.mcp_client is not None:
+            return await self.mcp_client.call_tool(kind, args)
         return self._mcp_fn(kind, args)
 
-    async def call_tool(self, module, fn, args, *, timeout_s=None, environment=None):
+    async def call_tool(self, module, fn, args, *, timeout_s=None, environment=None, toolkit=None):
         self.tool_calls.append((module, fn, dict(args)))
         return self._tool_fn(module, fn, args)
 
@@ -1457,6 +1463,7 @@ class ProgramCodexClient:
         self.program = program
         program.configs.append(config)
         self.turns: dict[str, queue.Queue] = {}
+        self.raw_events = False  # the thread's ``experimentalRawEvents``: Codex sends raw events only then
 
     def start(self) -> None:
         self.program.bring_up()
@@ -1467,7 +1474,8 @@ class ProgramCodexClient:
     def account_login_start(self, _params: Any) -> Any:
         return SimpleNamespace(login_id="l1")
 
-    def thread_start(self, _params: Any) -> Any:
+    def thread_start(self, params: Any) -> Any:
+        self.raw_events = bool(dict(params or {}).get("experimentalRawEvents"))
         return SimpleNamespace(thread=SimpleNamespace(id=f"thread-{self.program.starts}"))
 
     def turn_start(self, _thread_id: str, message: str) -> Any:
@@ -1484,10 +1492,19 @@ class ProgramCodexClient:
             if failure is None:
                 notes.put(SimpleNamespace(method="item/completed", payload=SimpleNamespace(
                     item=SimpleNamespace(type="agentMessage", text=self.program.text))))
+            spent = {"input_tokens": 1000 if self.program.spend else 0,
+                     "output_tokens": 100 if self.program.spend else 0}
+            if self.raw_events:  # the response's end, OpenAI's usage verbatim (as Codex 0.171 sends it)
+                notes.put(SimpleNamespace(method="rawResponse/completed", payload=SimpleNamespace(params={
+                    "responseId": "r1", "usage": {"inputTokens": spent["input_tokens"],
+                                                  "outputTokens": spent["output_tokens"]},
+                    "usageMetadata": {"amount": None, "metadata": {
+                        **spent, "input_tokens_details": {"cached_tokens": 0}}}})))
+            # The thread's snapshot, which Codex also sends after a compaction or a usage-limit error.
             notes.put(SimpleNamespace(method="thread/tokenUsage/updated", payload=SimpleNamespace(
                 token_usage=SimpleNamespace(last=SimpleNamespace(
-                    input_tokens=1000 if self.program.spend else 0, cached_input_tokens=0,
-                    output_tokens=100 if self.program.spend else 0)))))
+                    input_tokens=spent["input_tokens"], cached_input_tokens=0,
+                    output_tokens=spent["output_tokens"])))))
             notes.put(SimpleNamespace(method="turn/completed", payload=SimpleNamespace(
                 turn=SimpleNamespace(status="failed" if failure else "completed", error=failure))))
 
@@ -1643,7 +1660,7 @@ class RefusingSandbox:
     stands_in_for = "auto_research.sandbox.persistent.PersistentSandbox"
     test_api = ()
 
-    async def call_tool(self, module, fn, args, *, timeout_s=None, environment=None):
+    async def call_tool(self, module, fn, args, *, timeout_s=None, environment=None, toolkit=None):
         return {
             "stdout": "",
             "stderr": (

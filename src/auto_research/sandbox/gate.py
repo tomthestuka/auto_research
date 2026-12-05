@@ -74,7 +74,7 @@ from typing import Any, NamedTuple
 
 import yaml
 
-from auto_research.config_paths import code_gate_yaml, orchestration_yaml
+from auto_research.config_paths import code_gate_yaml, load_yaml, orchestration_yaml
 from auto_research.sandbox import returns
 from auto_research.sandbox.registry import manifest_literal, manifest_rebinding
 from auto_research.schemas import GATE_JOBS, CheckResult, GateJob, GateReport, ToolSpec
@@ -101,7 +101,7 @@ def _load_yaml(path: Path) -> dict:
     """Read one config file, cached on its path (best-effort: absent reads as empty)."""
     try:
         with path.open("r", encoding="utf-8") as f:
-            return yaml.safe_load(f) or {}
+            return load_yaml(f) or {}
     except OSError:
         return {}
 
@@ -1245,7 +1245,7 @@ def _package_env(package_root: Path) -> str | None:
     if not path.is_file():
         return None
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        data = load_yaml(path.read_text(encoding="utf-8")) or {}
     except Exception:  # noqa: BLE001 — a malformed config fails resolution, visibly
         return "<tool_config.yaml does not parse>"
     if not isinstance(data, dict) or data.get("env") is None:
@@ -1551,7 +1551,8 @@ async def _default_test_runner(
             stopped = [CheckResult(
                 name="layer_b.validation_data", layer="B", passed=False,
                 detail=("The brief's validation data could not be copied into the CI pipeline's store: "
-                        + "; ".join(missing) + ". The lead names records the catalog query lists; message "
+                        + "; ".join(missing) + ". The lead names records the toolkit's catalog tool "
+                        "(data_catalog) lists; message "
                         "the lead with this check."))] if missing else []
             if unreachable:
                 stopped.append(CheckResult(name=INFRA_REAL_STORE, layer="B", passed=False, detail=(
@@ -1581,6 +1582,11 @@ async def _default_test_runner(
                         "change was not judged; this lies outside it."))) from None
             rc, out, outcomes = _pytest(junit_path, paths, ci_store)
             if ci_store is not None:
+                unanswered = next((c for c in ci_store.calls if c.get("unreachable")), None)
+                if unanswered is not None:  # a fault outside the change: the run is not judged (row G1)
+                    raise _Stopped(CheckResult(name=INFRA_STORE_UNANSWERED, layer="B", passed=False, detail=(
+                        f"the throwaway store did not answer a watched call ({unanswered.get('error', '')}). "
+                        "The change was not judged; this lies outside it.")))
                 try:
                     outside.extend(f"{v['bucket']}/{v['key']} version {v['version_id']}" for v in ci_store.sweep())
                 except Exception as exc:  # noqa: BLE001 — the sweep could not list the store
@@ -1972,7 +1978,7 @@ def _gate_test_timeout(worktree: Path, targets: dict[Path, set[int] | None],
         pkg_cfg = pkg_root / "tool_config.yaml"
         try:
             with pkg_cfg.open("r", encoding="utf-8") as f:
-                data = yaml.safe_load(f) or {}
+                data = load_yaml(f) or {}
             val = data.get("gate_test_timeout_s")
             if val is not None:
                 best = max(best, int(val))
@@ -2012,6 +2018,8 @@ class _Stopped(Exception):
 #: Faults outside the change (ruling B): the run's throwaway store did not start or could not be
 #: listed (passing: worth a retry), the real store did not answer (likely to recur until a human acts).
 INFRA_STORE_START, INFRA_REAL_STORE = "infrastructure.store_start", "infrastructure.real_store"
+#: The run's throwaway store did not answer a watched call's opening read (passing; row G1).
+INFRA_STORE_UNANSWERED = "infrastructure.store_unanswered"
 
 #: The checks whose name alone does not say their job (the rest go by prefix, ``_job_of``).
 _JOB_OF_CHECK = {

@@ -160,9 +160,10 @@ class Topology(BaseModel):
 
 
 #: The default topology's coordinating analyst (step 6a row S): the brief the human writes for it before
-#: the launch (it opens its first brief from the reviewer, main's ruling Q1), and its capabilities as seat
-#: edits over the analyst template, which holds a working analyst's values (user ruling 2026-11-30). No
-#: model: the configured topology (``config/topology.yaml``) names each seat's member (main's ruling S2-8).
+#: the launch (it opens its first brief from the reviewer, main's ruling Q1), and its seat edits over the
+#: analyst template: its summary and its grant alone, since a coordinating analyst is a plain analyst
+#: (user ruling Q6, 2026-12-04: it executes and holds producer keys like every analyst). No model: the
+#: configured topology (``config/topology.yaml``) names each seat's member (main's ruling S2-8).
 COORDINATOR_BRIEF = (
     "You coordinate the analysis. Cut the work your parent briefs you on into tasks, spawn analysts to run "
     "them on the data, weigh their reports, re-brief them where the evidence is thin, and file the analysis "
@@ -170,12 +171,7 @@ COORDINATOR_BRIEF = (
 )
 COORDINATOR_EDITS: dict[str, Any] = {
     "summary": "Coordinates the analysts: cuts the work into tasks, weighs their reports, and briefs new tools.",
-    "tool_sets": ["read_file", "list_dir", "web", "catalog"],
-    "execution": False,
-    "toolkits": [],
     "grant": {"spawn": ["analyst"], "author_tools": ["research_toolkit"]},
-    "reach": {"read": ["run", "papers", "toolkits"], "write": [], "stores": {"db": "reader"},
-              "network": True, "environments": []},
 }
 
 

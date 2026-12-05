@@ -39,18 +39,13 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol, Union
 
-from auto_research.models.types import ModelMessage, ModelResponse, ModelUsage, StopClass
+from auto_research.models.types import ModelMessage, ModelResponse, StopClass
 
 #: Ledger kinds (``<role>.<action>.<kind>``, level 7) of a call to one of the runtime's own tools
 #: (read, edit, web, shell; ruling R3) and of its result: logs, never receipts. Data:
 #: ``iteration``, ``tool``, ``tool_call_id``, ``args`` (JSON) / ``is_error``, ``chars``, ``text``.
 RUNTIME_TOOL_CALL_EVENT = "runtime_tool_call"
 RUNTIME_TOOL_RESULT_EVENT = "runtime_tool_result"
-
-
-#: How long a compaction fork (``Runtime.fork``) may take before it raises (the record is then
-#: written by code alone, row CX).
-FORK_TIMEOUT_S = 600.0
 
 
 @dataclass(frozen=True)
@@ -72,14 +67,6 @@ class ToolResult:
     is_error: bool = False
     figures: Sequence[Any] = field(default_factory=tuple)
     documents: Sequence[Any] = field(default_factory=tuple)
-
-
-@dataclass(frozen=True)
-class Usage:
-    """The usage of the runtime's latest :class:`Request`, reported only after it was emitted
-    (Codex emits a request at its call's start and reports its usage once the call ran)."""
-
-    usage: ModelUsage
 
 
 @dataclass(frozen=True)
@@ -110,7 +97,7 @@ class Failed:
     provider: str | None = None
 
 
-RuntimeEvent = Union[Request, ToolResult, TextSampled, Stopped, Failed, Usage]
+RuntimeEvent = Union[Request, ToolResult, TextSampled, Stopped, Failed]
 
 
 class LoginRefused(RuntimeError):
@@ -173,7 +160,8 @@ class Runtime(Protocol):
         session's own model over its conversation as it stands plus ``instruction``, running no
         tool; the session itself is left unchanged (row CX: the compaction's sections). ``None``
         when the fork gave no structured answer (it is asked once more); a provider or transport
-        failure, or no answer within :data:`FORK_TIMEOUT_S`, raises."""
+        failure, or no answer within ``runtime_fork_timeout_s`` (``env.runtime_timeouts``),
+        raises (the record is then written by code alone, row CX)."""
 
     async def reseed(self, history: list) -> None:
         """Restart the idle session on a fresh conversation: ``history`` (neutral messages, no
@@ -183,6 +171,12 @@ class Runtime(Protocol):
     async def close(self) -> None:
         """Take the session down, its process tree with it; idempotent. The session's home is kept
         (step 5 R2e: a later process may reopen it)."""
+
+    # Optional (U1, user ruling 2026-12-02): a runtime without it is read by its requests' sizes.
+    async def context_size(self) -> int | None:
+        """The size in tokens of the session's latest request as the runtime itself computes it for
+        its own compaction, asked when the driver reads that request (its calls still held); ``None``
+        when the runtime does not answer."""
 
     # Optional (step 5 R2e): a runtime without it is reseeded from the ledger instead.
     async def resume(self, spec: Any, session: Mapping[str, Any]) -> None:
@@ -203,7 +197,6 @@ class Runtime(Protocol):
 
 
 __all__ = [
-    "FORK_TIMEOUT_S", "RUNTIME_TOOL_CALL_EVENT", "RUNTIME_TOOL_RESULT_EVENT", "Failed", "LoginRefused", "Request",
-    "Runtime",
-    "RuntimeEvent", "SessionNotResumable", "Stopped", "TextSampled", "ToolResult", "Usage",
+    "RUNTIME_TOOL_CALL_EVENT", "RUNTIME_TOOL_RESULT_EVENT", "Failed", "LoginRefused", "Request", "Runtime",
+    "RuntimeEvent", "SessionNotResumable", "Stopped", "TextSampled", "ToolResult",
 ]

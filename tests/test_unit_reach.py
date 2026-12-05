@@ -32,7 +32,7 @@ def pinned(tmp_path, monkeypatch):
     """A configuration with every folder a place resolves from pinned under ``tmp_path``: the runtime
     dir, the papers, one toolkit and two software folders; returns ``tmp_path``. The repository's
     unit definitions and ``models.yaml``."""
-    from auto_research.env import RUNTIME_DIR_ENV
+    from tests.fixtures.reach import own_runtime_dir
     from tests.fixtures.toolkit import BRANCH, ENV_ID, PKG_NAME, TOOLKIT_NAME, copy_repo_config
 
     (tmp_path / "tk" / PKG_NAME).mkdir(parents=True)
@@ -45,7 +45,7 @@ def pinned(tmp_path, monkeypatch):
         "agent_fs_readonly": [str(tmp_path / "sw1"), str(tmp_path / "sw2")],
     }))
     monkeypatch.setenv(CONFIG_DIR_ENV, str(config))
-    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "rt"))
+    own_runtime_dir(monkeypatch, tmp_path / "rt")
     return tmp_path
 
 
@@ -55,24 +55,31 @@ def pinned(tmp_path, monkeypatch):
 def test_each_definition_resolves_to_todays_folders(pinned):
     t = pinned
     runs = t / "rt" / "runs"
+    # Row E1: every team unit executes, writes its own folder and holds a store role.
     expected = {
-        "reviewer": Reach(read=(runs / RUN, t / "papers", t / "tk"), write=(), environments=()),
-        "librarian_io": Reach(read=(), write=(), environments=()),
+        "reviewer": Reach(read=(runs / RUN, t / "papers", t / "tk", t / "sw1", t / "sw2"),
+                          write=(runs / RUN / "reviewer",), stores=(("db", "reader"),)),
+        "librarian_io": Reach(read=(t / "sw1", t / "sw2", t / "tk"), write=(runs / RUN / "librarian_io",),
+                              stores=(("db", "reader"),)),
         # The host /tmp, in the retired agent_fs_allow, is no place: every jailed process has a private one.
-        "analyst": Reach(read=(runs, t / "sw1", t / "sw2", t / "tk"), write=(runs / RUN / "analyst_worker_0",),
-                         stores=(("db", "producer"),)),
+        "analyst": Reach(read=(runs, t / "sw1", t / "sw2", t / "papers", t / "tk"),
+                         write=(runs / RUN / "analyst_worker_0",), stores=(("db", "producer"),)),
         # The overseer (opt-in per run) reaches nothing: its view arrives in each review's task.
         "overseer": Reach(read=(), write=(), environments=()),
+        # The co-lead (row C1): its submission is bound only during a review turn, so none here.
+        "colead": Reach(read=(t / "sw1", t / "sw2"), write=(runs / RUN / "analyst_lead_l1_colead",), network=False),
     }
     instance = {"reviewer": "reviewer", "librarian_io": "librarian_io", "analyst": "analyst_worker_0",
-                "overseer": "overseer"}
+                "overseer": "overseer", "colead": "analyst_lead_l1_colead"}
     definitions = load_definitions()
     assert {name: resolve_reach(d, run_id=RUN, instance=instance[name]) for name, d in definitions.items()} == expected
-    # The default topology's coordinating analyst (its seat edits, step 6a row S) reads as the lead did.
+    # The default topology's coordinating analyst (its seat edits, step 6a row S) reads as every analyst
+    # does (user ruling Q6, 2026-12-04: a plain analyst, producer keys included).
     from tests.seats import coordinator_definition
 
     assert resolve_reach(coordinator_definition(), run_id=RUN, instance="analyst_lead") == Reach(
-        read=(runs / RUN, t / "papers", t / "tk"), write=(), stores=(("db", "reader"),), environments=())
+        read=(runs, t / "sw1", t / "sw2", t / "papers", t / "tk"), write=(runs / RUN / "analyst_lead",),
+        stores=(("db", "producer"),))
 
 
 def test_each_worker_writes_its_own_folder_and_reads_its_toolkit_once(pinned):
@@ -88,16 +95,17 @@ def test_the_definitions_place_names_are_todays():
 
     definitions = {**definitions, "coordinator": coordinator_definition()}
     assert {n: (d.reach.read, d.reach.write, dict(d.reach.stores)) for n, d in definitions.items()} == {
-        "reviewer": (("run", "papers", "toolkits"), (), {}),
-        "coordinator": (("run", "papers", "toolkits"), (), {"db": "reader"}),
-        "librarian_io": ((), (), {}),
-        "analyst": (("runs", "software"), ("own",), {"db": "producer"}),
+        "reviewer": (("run", "papers", "toolkits", "software"), ("own",), {"db": "reader"}),
+        "coordinator": (("runs", "software", "papers", "toolkits"), ("own",), {"db": "producer"}),
+        "librarian_io": (("software",), ("own",), {"db": "reader"}),
+        "analyst": (("runs", "software", "papers", "toolkits"), ("own",), {"db": "producer"}),
         "overseer": ((), (), {}),
+        "colead": (("submission", "software"), ("own",), {}),
     }
-    # Step 5: every unit keeps the network; a working analyst keeps every environment its catalogue lists.
+    # Step 5: every unit keeps the network; every team unit keeps every environment its catalogue lists.
     assert {n: (d.reach.network, d.reach.environments) for n, d in definitions.items()} == {
-        "reviewer": (True, ()), "coordinator": (True, ()), "librarian_io": (True, ()),
-        "analyst": (True, "all"), "overseer": (True, ()),
+        "reviewer": (True, "all"), "coordinator": (True, "all"), "librarian_io": (True, "all"),
+        "analyst": (True, "all"), "overseer": (True, ()), "colead": (False, "all"),
     }
 
 
@@ -131,9 +139,6 @@ REFUSALS = [
     ("analyst", _r(read=[], write=[], stores={"db": "reader", "other": "reader"}), "at most 1 item"),
     ("analyst", _r(read=["runs"], write=["own"], stores={}, spawn=True), "Extra inputs are not permitted"),
     ("librarian_io", {"read": [], "write": [], "network": True, "environments": []}, "reach.stores: Field required"),
-    # Keys a unit holds reach only its REPLs (execution) or its catalog query: a store named for neither is refused.
-    ("reviewer", _r(read=["run"], write=[], stores={"db": "reader"}), "reach.stores: a store's keys are used only"),
-    ("librarian_io", _r(read=[], write=[], stores={"db": "producer"}), "reach.stores: a store's keys are used only"),
     ("librarian_io", None, "reach: Field required"),
     # Step 5: the network and the environments are required fields of the reach.
     ("librarian_io", {"read": [], "write": [], "stores": {}, "environments": []}, "reach.network: Field required"),
@@ -141,8 +146,8 @@ REFUSALS = [
     ("analyst", _r(read=["runs"], write=["own"], stores={}, network="yes"), "valid boolean"),
     ("analyst", _r(read=["runs"], write=["own"], stores={}, environments="every"), "reach.environments"),
     ("analyst", _r(read=["runs"], write=["own"], stores={}, environments=["all"]), "write environments: all (no list)"),
-    # An environment runs a REPL and a shell: a unit without execution names none.
-    ("reviewer", _r(read=["run"], write=[], stores={}, environments=["ar-analysis"]),
+    # An environment runs a REPL and a shell: a unit without execution (the overseer) names none.
+    ("overseer", _r(read=[], write=[], stores={}, environments=["ar-analysis"]),
      "reach.environments are named, so execution must be true"),
     # The jail holds the REPL and shell only: a tool set or a store reaching the network outside it is refused.
     ("reviewer", _r(read=["run"], write=[], stores={}, network=False), "reach.network: false, so name no tool set"),
@@ -233,8 +238,10 @@ def test_each_unit_gets_the_role_its_definition_names_and_a_unit_naming_none_get
         }, None, stores=runtime.bound_stores()))
     finally:
         runtime.release_run_stores(RUN)
-    assert keys.asked == [("db", "analyst_worker_0", "producer"), ("db", "analyst_lead", "reader")]
-    assert set(issued) == {"analyst_worker_0", "analyst_lead"}
+    # Row E1: every team unit holds a store role (the coordinator a producer, user ruling Q6).
+    assert keys.asked == [("db", "analyst_worker_0", "producer"), ("db", "analyst_lead", "producer"),
+                          ("db", "reviewer", "reader"), ("db", "librarian_io", "reader")]
+    assert set(issued) == {"analyst_worker_0", "analyst_lead", "reviewer", "librarian_io"}
 
 
 def test_a_store_the_run_does_not_bind_is_refused_naming_the_unit():
@@ -404,12 +411,13 @@ def test_the_shell_jail_binds_only_the_environments_the_reach_names(tmp_path, mo
     later in the run is visible."""
     import sys
 
-    from auto_research.env import RUNTIME_DIR_ENV, agent_conda_dir
+    from auto_research.env import agent_conda_dir
+    from tests.fixtures.reach import own_runtime_dir
     from auto_research.sandbox import jail
     from auto_research.sandbox.envs import Environment
     from auto_research.units.wiring import _builtin_server_config
 
-    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "rt"))
+    own_runtime_dir(monkeypatch, tmp_path / "rt")
     monkeypatch.setattr(jail, "bwrap_path", lambda: "/usr/bin/bwrap")
     init = tmp_path / "init.sh"
     init.write_text("export READY=1\n")

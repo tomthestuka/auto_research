@@ -28,11 +28,11 @@ from tests.test_pipeline_holder import _launch_holder, _pipeline_research, _rows
 
 
 def _seeded(tmp_path, monkeypatch):
-    from auto_research.env import RUNTIME_DIR_ENV
+    from tests.fixtures.reach import own_runtime_dir
     from auto_research.units.definitions import definition_of
     from auto_research.units.seats import add_seat
 
-    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    own_runtime_dir(monkeypatch, tmp_path / "runtime")
     worker = definition_of("analyst")
     return worker, add_seat("rg", "kid", worker)
 
@@ -78,7 +78,7 @@ def test_the_tools_a_narrowed_grant_withdraws():
     from auto_research.units.spawn import withdrawn_names
 
     full = Grant(spawn=("reviewer",), author_tools=("research_toolkit",))
-    assert withdrawn_names(full, Grant()) == ["spawn", "regrant", "rebrief", "author_chain"]
+    assert withdrawn_names(full, Grant()) == ["spawn", "regrant", "rebrief", "stop", "author_chain"]
     assert withdrawn_names(full, Grant(spawn=("analyst",))) == ["author_chain"]
     assert withdrawn_names(Grant(), full) == []
 
@@ -308,14 +308,14 @@ def _registry(tmp_path, monkeypatch, parent_grant, child_definition="analyst", c
     it; the child unit stands in for the wired one (its seat and withdrawn tools are what a regrant reads)."""
     from types import SimpleNamespace
 
-    from auto_research.env import RUNTIME_DIR_ENV
+    from tests.fixtures.reach import own_runtime_dir
     from auto_research.schemas.unit import Grant
     from auto_research.units import Run, RunScope
     from auto_research.units.definitions import definition_of
     from auto_research.units.seats import add_seat
     from auto_research.units.spawn import Child, Spawner
 
-    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    own_runtime_dir(monkeypatch, tmp_path / "runtime")
     run = Run(max_agents=20, max_depth=5, scope=RunScope(
         read=frozenset({"run", "papers", "toolkits", "runs", "software"}), write=frozenset({"own"}), network=True,
         environments=frozenset({"ar-analysis"})))
@@ -476,3 +476,53 @@ def test_a_regranted_child_resumes_with_its_latest_grant_and_its_withdrawn_tools
     assert "spawn" in seen["tools"] and "spawn was withdrawn by reviewer" in seen["refusal"]
     seat = next(r for r in _ledger(tmp_path) if r["event"] == "unit.seat" and r["actor"] == child)
     assert yaml.safe_load(Path(seat["data"]["path"]).read_text(encoding="utf-8"))["grant"]["spawn"] == []
+
+
+def test_a_turns_catalogue_is_built_under_the_grant_a_regrant_just_applied(tmp_path, monkeypatch):
+    """O1-fix2 F3 (main's ruling): a regrant applies at the child's next turn start, before that turn's
+    task (its tool catalogue, which reads the grant's spawn list) is built: the turn a rebrief starts
+    reads the grant in force, not the one before the regrant."""
+    from auto_research.agents.roles import AnalystAgent
+    from tests.invariants.drivers import report_content
+    from tests.test_spawn import _launch, _research_run
+
+    reviewer_net, child_net, _product, run_id = _research_run(tmp_path, monkeypatch)
+    read: list[tuple[str, ...]] = []
+    real = AnalystAgent._catalogue
+
+    def spy(self):
+        if self.agent_key == "kid":
+            read.append(tuple(self.definition.grant.spawn))
+        return real(self)
+
+    monkeypatch.setattr(AnalystAgent, "_catalogue", spy)
+    filed = ("write_report", {"content": report_content("worker", claim="The product holds two rows.")})
+    child_net.load([filed, ("turn_end", {"summary": "filed"}), filed, ("turn_end", {"summary": "filed"})])
+    reviewer_net.load([
+        ("spawn", {"definition": "analyst", "name": "kid", "brief": "Say what the product holds."}),
+        ("wait_for_reply", {"timeout_s": 240}),
+        ("regrant", {"child": "kid", "grant": {"spawn": ["librarian_io"]}}),
+        ("rebrief", {"child": "kid", "brief": "Say it again."}),
+        ("wait_for_reply", {"timeout_s": 240}),
+        ("write_report", {"content": report_content("reviewer", claim="The child was regranted.")}),
+        ("turn_end", {"summary": "filed"}),
+    ])
+
+    asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path), timeout=300))
+
+    assert not reviewer_net.errors and not child_net.errors and not child_net.script
+    assert read == [(), ("librarian_io",)], read
+
+
+def test_children_of_names_each_live_child_by_instance_with_its_seat_definition(tmp_path, monkeypatch):
+    """O1-fix2 F5 (main's ruling): ``Spawner.children_of`` is the one reading of a unit's live children
+    (the regrant's pipeline-target check and the analyst's catalogue share it): ``{instance: definition}``,
+    the seat file's definition, a child that failed or stopped left out."""
+    from auto_research.schemas.unit import Grant
+
+    spawner, seat = _registry(tmp_path, monkeypatch, Grant(spawn=("analyst",)))
+    assert spawner.children_of("reviewer") == {"kid": seat.definition}
+    assert spawner.children_of("kid") == {}
+    for ended in ("failed", "stopped"):
+        spawner.children["kid"].status = ended
+        assert spawner.children_of("reviewer") == {}, ended

@@ -40,7 +40,7 @@ POLICY_NAME = "ar-role"
 ROLE_VALID_FOR = timedelta(days=7)
 #: The variables a unit's jailed tool processes receive, and nothing else of the credential.
 ENV_NAMES = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_ENDPOINT_URL_S3", "AWS_REGION",
-             "PGHOST", "PGPORT", "PGUSER", "PGPASSWORD", "PGDATABASE", "TOOLKIT_STORE")
+             "PGHOST", "PGPORT", "PGUSER", "PGPASSWORD", "PGDATABASE", "PGCONNECT_TIMEOUT", "TOOLKIT_STORE")
 #: The variable naming the store the keys reach: the name a tool writes into its records (the CI
 #: pipeline's throwaway store sets the same, ``store.ci.ENV_STORE``).
 STORE_NAME_VARIABLE = "TOOLKIT_STORE"
@@ -73,11 +73,17 @@ class Credentials:
     pg_database: str = ""
 
     def env(self) -> dict[str, str]:
-        """The variables a tool process reaches the store with (boto3 and libpq read them)."""
+        """The variables a tool process reaches the store with (boto3 and libpq read them);
+        ``PGCONNECT_TIMEOUT`` bounds the catalog connection (libpq, whole seconds, at least 1)."""
+        from math import ceil
+
+        from ..env import runtime_timeouts
+
         return {"AWS_ACCESS_KEY_ID": self.access_key_id, "AWS_SECRET_ACCESS_KEY": self.secret_access_key,
                 "AWS_ENDPOINT_URL_S3": self.s3_endpoint, "AWS_REGION": self.region,
                 "PGHOST": "127.0.0.1", "PGPORT": str(self.pg_port), "PGUSER": self.principal,
-                "PGPASSWORD": self.pg_password, "PGDATABASE": self.pg_database, STORE_NAME_VARIABLE: self.store}
+                "PGPASSWORD": self.pg_password, "PGDATABASE": self.pg_database,
+                "PGCONNECT_TIMEOUT": str(max(1, ceil(runtime_timeouts().store_connect_s))), STORE_NAME_VARIABLE: self.store}
 
     def dsn(self) -> str:
         """The login's libpq conninfo (password included) over 127.0.0.1, as a tool connects."""
@@ -201,8 +207,6 @@ async def issue(store, unit: str, role_class: str, run: str) -> Credentials:
     password, valid for :data:`ROLE_VALID_FOR`. Keys an earlier issue of the same (run, unit) left
     are revoked first, and the login's open sessions ended. A failure part-way revokes what was made
     and raises (a failed revoke is noted on the error)."""
-    import psycopg
-
     from auto_research.store import catalog
 
     _adapter(store)
@@ -212,7 +216,7 @@ async def issue(store, unit: str, role_class: str, run: str) -> Credentials:
     until = datetime.now(timezone.utc) + ROLE_VALID_FOR
     iam = store.admin_client("iam")
     try:
-        async with await psycopg.AsyncConnection.connect(store.admin_dsn(), autocommit=True) as conn, \
+        async with await catalog.aconnect(store.admin_dsn(), autocommit=True) as conn, \
                 _principal_lock(conn, name):
             await asyncio.to_thread(_drop_user, iam, name)
             await _forget_keys(conn, name)
@@ -246,8 +250,6 @@ async def revoke_principal(store, name: str) -> None:
     (the catalog marks every live key of ``name`` revoked), its Postgres login ended (NOLOGIN, then
     its open sessions terminated, ``catalog.end_role``). What was never made passes; every failure is
     attempted past and raised together."""
-    import psycopg
-
     from auto_research.store import catalog
 
     _adapter(store)
@@ -256,7 +258,7 @@ async def revoke_principal(store, name: str) -> None:
         await asyncio.to_thread(_drop_user, store.admin_client("iam"), name)
     except Exception as exc:  # noqa: BLE001 - the login is still ended below
         problems.append(f"S3 user {name}: {exc}")
-    async with await psycopg.AsyncConnection.connect(store.admin_dsn(), autocommit=True) as conn, \
+    async with await catalog.aconnect(store.admin_dsn(), autocommit=True) as conn, \
             _principal_lock(conn, name):
         if not problems:
             await _forget_keys(conn, name)
@@ -271,9 +273,9 @@ async def revoke_principal(store, name: str) -> None:
 
 async def live_runs(store) -> dict[str, list[str]]:
     """``{run: [principal, ...]}`` of every live key the store's catalog records."""
-    import psycopg
+    from auto_research.store import catalog
 
-    async with await psycopg.AsyncConnection.connect(store.admin_dsn(), autocommit=True) as conn:
+    async with await catalog.aconnect(store.admin_dsn(), autocommit=True) as conn:
         cur = await conn.execute("SELECT run, agent FROM catalog.credential WHERE revoked_at IS NULL "
                                  "GROUP BY run, agent ORDER BY run, min(issued_at)")
         out: dict[str, list[str]] = {}

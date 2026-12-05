@@ -267,14 +267,19 @@ def test_the_chain_link_schema_asks_for_every_lead_owned_field():
 
 
 def _FormsProvider(cycle, turn_end_validator=None):
-    """A cycle-backed lead provider over a scripted call sequence (no model, no network): the
-    production ``ReadOnlyToolProvider``, whose report tools the loop composes (B1).
+    """A cycle-backed lead provider over a scripted call sequence (no model, no network): a
+    ``ReadOnlyToolProvider`` (with the holder's coding pipeline when authoring), whose report tools the
+    loop composes (B1) and whose ``turn_end`` reads its own validator.
 
     turn_end is declared only with a validator; an accepting one declares it for every test. A
     given ``turn_end_validator`` is what a test of ``turn_end``'s refusal exercises, and the
     validator IS that decision. Building a real report workspace needs a memory path too, and a
     half-built one returns None, which silently makes the validator vacuous and the test hollow."""
-    provider = _holder()[0] if cycle == "authoring" else ReadOnlyToolProvider(roots=[])
+    from tests.seats import holder_source
+
+    provider = ReadOnlyToolProvider(roots=[])
+    if cycle == "authoring":
+        holder_source(source=provider)
     provider.turn_end_validator = turn_end_validator if turn_end_validator is not None else (lambda: [])
     return provider
 
@@ -500,10 +505,12 @@ def test_a_unit_without_the_grant_declares_no_form_at_all():
     pipeline, so its turn declares no form and no coder address."""
     from tests.doubles import NoCallModel
 
+    from tests.doubles import DefinitionsOnlyRegistry
+
     analyst = AnalystAgent(model=NoCallModel())
-    analyst.tools = ReadOnlyToolProvider(roots=[], include_text_search=False)
+    analyst.registry = DefinitionsOnlyRegistry()  # its toolkit's tools are not under test
     assert analyst.pipeline is None
-    source = analyst.read_only_source()
+    source = analyst.execution_source()
     assert AUTHOR_CHAIN_TOOL not in set(_names(source))
     assert "coder" not in _message_addresses(source)
 
@@ -1141,15 +1148,15 @@ def test_a_refusal_still_ends_the_loop():
         assert _continuation_for(_silent("", stop=stop), frozenset({"turn_end"})) is None
 
 
-def test_the_colead_composes_after_its_loop_and_is_untouched():
-    """The co-lead produces its verdict in a SEPARATE call after the loop (it sits in the coding
-    pipeline, outside §2b's role edges), so a silent exit costs it nothing. Nudging it would be
-    wrong, and `require_terminal` defaults False so it keeps the old behaviour."""
+def test_the_colead_files_its_verdict_through_its_units_one_exit():
+    """Row C1: the co-lead is a unit; its review is one turn of the unit (``Unit.run_turn``, whose only
+    exit is an accepted ``turn_end``), never a loop of its own."""
     import inspect
 
-    from auto_research.agents.roles import AnalystColeadAgent
+    from auto_research.units.colead import AnalystColeadAgent
 
-    assert "require_terminal" not in inspect.getsource(AnalystColeadAgent.review_tool)
+    source = inspect.getsource(AnalystColeadAgent.review)
+    assert "self.run_turn(" in source and "_react(" not in source
 
 
 def test_require_terminal_defaults_off():

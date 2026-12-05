@@ -295,7 +295,10 @@ def test_a_runtime_that_does_not_stop_in_time_is_compacted_by_code_and_restarted
             return await super()._model(conversation, definitions)
 
     _compaction(monkeypatch)
-    monkeypatch.setattr("auto_research.harness.driven.INTERRUPT_TIMEOUT_S", 0.5)
+    from auto_research import env
+
+    waits = env.runtime_timeouts()._replace(interrupt_s=0.5)
+    monkeypatch.setattr(env, "runtime_timeouts", lambda: waits)
 
     async def go():
         async with open_run(tmp_path) as run:
@@ -657,7 +660,10 @@ def test_the_request_count_stays_aligned_after_a_reseed_drops_unread_requests(mo
     class Host:
         fork: Any = None
 
-    monkeypatch.setattr(drv, "INTERRUPT_TIMEOUT_S", 0.2)
+    from auto_research import env
+
+    waits = env.runtime_timeouts()._replace(interrupt_s=0.2)
+    monkeypatch.setattr(env, "runtime_timeouts", lambda: waits)
     asked = {"n": 0}
 
     def due(host: Any, messages: Any, session: Any, **kw: Any) -> tuple[str | None, int]:
@@ -728,47 +734,37 @@ def test_a_turn_that_stops_calling_tools_is_compacted_before_it_goes_on(tmp_path
     assert [m.role for m in sent[3].messages] == ["system", "user", "user"]
 
 
-def test_a_usage_reported_after_its_request_is_what_the_trigger_reads(tmp_path, monkeypatch):
-    """A runtime that emits a request before its usage (Codex, at its call's start) reports the usage
-    afterwards (``Usage``): it is recorded (``request_usage``) and the trigger reads it, so a large
-    prompt compacts though every request arrived with no usage."""
-    from auto_research.harness.driven import REQUEST_USAGE_EVENT
-    from auto_research.harness.runtime import Usage
+def test_the_runtime_s_own_context_figure_is_the_size_the_trigger_reads(tmp_path, monkeypatch):
+    """A runtime that computes its own context size (Claude Code's ``get_context_usage``) is asked it
+    as each request is read: a request whose usage reads small compacts on the runtime's figure (user
+    ruling 2026-12-02: an SDK runtime's unit reads the size its runtime computes)."""
     from tests.doubles import ScriptedRuntime
 
-    class LateUsage(ScriptedRuntime):
-        late: Any = None
+    class OwnFigure(ScriptedRuntime):
+        asked = 0
 
-        async def _model(self, conversation: list, definitions: list[dict]) -> Any:
-            response = await super()._model(conversation, definitions)
-            if response.parsed is None:
-                self.late = response.usage
-                response = response.model_copy(update={"usage": ModelUsage()})
-            return response
-
-        async def _settled(self) -> None:
-            if self.late is not None:
-                usage, self.late = self.late, None
-                self._emit(Usage(usage))
-            await super()._settled()
+        async def context_size(self) -> int | None:
+            self.asked += 1
+            return 90_000 if self.asked == 1 else None  # the first request's; the record's is small
 
     _compaction(monkeypatch)
 
     async def go():
         async with open_run(tmp_path) as run:
-            factory = scripted(LateUsage)
+            factory = scripted(OwnFigure)
             unit = run.seats["worker"]
             unit.driver = SessionDriver(unit, factory)
             _window(unit)
             first = ModelResponse(stop="tool_use", tool_calls=[
-                ToolCall(id="c1", name="list_peers", arguments={})], usage=ModelUsage(input_tokens=90_000))
+                ToolCall(id="c1", name="list_peers", arguments={})], usage=ModelUsage(input_tokens=1_000))
             fork = ModelResponse(stop="end_turn", parsed=_sections())
-            return await run.turn("worker", [first, fork, *run.file_script("worker")])
+            turn = await run.turn("worker", [first, fork, *run.file_script("worker")])
+            return turn, factory.sessions
 
-    turn = asyncio.run(go())
+    turn, sessions = asyncio.run(go())
     assert turn.filed, turn.error
-    assert _lines(turn, REQUEST_USAGE_EVENT)[0]["usage"]["input_tokens"] == 90_000
     assert [d["trigger"] for d in _compactions(turn)] == ["forced"]
+    assert sessions[0].asked >= 2  # each request read is asked
 
 
 def test_codex_requests_carry_their_responses_usage():

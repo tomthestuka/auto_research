@@ -7,7 +7,7 @@ granted come from there. It holds the seat machinery every graph role
 shares: the quick channel (E12), the kept turn a text resumes, one turn at a time, the history seed,
 the turn's figures. :meth:`Unit.run_turn` runs one fresh turn: the turn's in-process source (an
 existing provider, built for this turn by the role's task adapter through
-:meth:`Unit.read_only_source` or :meth:`Unit.execution_source`, never mutated) composed with the
+:meth:`Unit.execution_source`, never mutated) composed with the
 report tools (``guard.report``) and the channel (``guard.channel``) on the harness loop, exit only by
 an accepted ``turn_end`` whose validator runs every report of the turn through its class's jobs
 (§2b, §9.3.1; row RC0).
@@ -477,9 +477,10 @@ class Unit(AgentRole):
     sandbox: Any | None = None
     registry: Any | None = None
     store_records: Any | None = None
-    #: Starts the unit's shell server (``units.wiring.UnitProcesses.start``), set by its wiring for
-    #: an executing unit; called as each turn starts (:meth:`_start_processes`).
-    shell_start: Any | None = None
+    #: The paper knowledge base and the web source its turns' tools read (``units.wiring.wire_unit``,
+    #: the run's); ``None``: each tool builds its default (``SqliteRetrievalBackend``, ``WebSource``).
+    retrieval: Any | None = None
+    web_source: Any | None = None
     #: A spawned instance's parent (its instance name) and its own receipt source, set by the run's
     #: spawn registry (``units.spawn``, step 5); ``None`` for a starting unit, whose parent is the
     #: graph's (``guard.channel._parent_of``) and whose source is its definition's or its name.
@@ -592,8 +593,7 @@ class Unit(AgentRole):
         return roles.load_prompt(UNIT_PROMPTS[self.definition.prompt], runtime=runtime_name(self),
                                  tools=note_tools(self.definition),
                                  pipeline=bool(self.definition.author_toolkit),
-                                 channel=held_channel(self),
-                                 execution=bool(self.definition.execution))
+                                 channel=held_channel(self))
 
     @property
     def pipeline(self) -> Any:
@@ -771,6 +771,11 @@ class Unit(AgentRole):
         report = data.get("report")
         return None if report is None else self.report_kind.model.model_validate(report)
 
+    def _turn_start_fields(self) -> dict[str, Any]:
+        """What a role adds to its fresh turn's ``unit.turn.start`` line (the co-lead: the reach bound
+        for the turn, ``units.colead``); none by default."""
+        return {}
+
     def _turn_state(self) -> dict[str, Any] | None:
         """The role's state a later turn reads (its counters, catalogs), recorded with each result."""
         return None
@@ -908,7 +913,9 @@ class Unit(AgentRole):
             call.turn = kwargs["turn_id"]
         line = {"key": key, "turn": kwargs["turn_id"], "action": kwargs.get("action")}
         if continuing is None:
-            pinned = getattr(self.sandbox, "pinned_commit", None)
+            pinned = getattr(self.sandbox, "pinned_commits", None)
+            pinned = ({name: commit for name, commit in pinned.items() if isinstance(commit, str)}
+                      if isinstance(pinned, Mapping) else {})
             # How far the landing notices its first message carries reach (row K7, landing_notices).
             through = self.__dict__.pop("_notices_through", None)
             await self._turn_line(TURN_START, f"{self.agent_key or self.role} started a "
@@ -917,8 +924,9 @@ class Unit(AgentRole):
                                       "task_receipt": kwargs.get("task_receipt"),
                                       "base": dict(kwargs["history_base"]) if kwargs.get("history_base")
                                       else None,
-                                      # The toolkit commit its REPL reads this turn (row K7).
-                                      **({"toolkit": pinned} if isinstance(pinned, str) else {}),
+                                      # The commit each toolkit's REPL reads this turn (rows K7, T1).
+                                      **({"toolkits": pinned} if pinned else {}),
+                                      **self._turn_start_fields(),
                                       **({"notices_through": through} if isinstance(through, int)
                                          and kwargs.get("action") not in ("resume", JOB_ACTION) else {})})
             right = getattr(self, "spawn_right", None)
@@ -949,75 +957,87 @@ class Unit(AgentRole):
         return result
 
     async def _start_processes(self, tools: Any) -> None:
-        """The unit's processes, started at its first turn and held after (step 5 R2g, user ruling
-        Q7: one lazy start for every unit, starting units included): its shell server
-        (:attr:`shell_start`, set by its wiring), then its REPL (``sandbox``, the turn's tools' own
-        when they hold another); a REPL that died since is started again. Inside the turn, so a start
-        that fails is the turn's recorded failure. An agent runtime's process starts in its driver's
-        loop; an opener at its first read."""
-        if self.shell_start is not None:
-            await self.shell_start()
+        """The unit's REPL, started at its first turn and held after (step 5 R2g, user ruling Q7: one
+        lazy start for every unit, starting units included): ``sandbox``, the turn's tools' own when
+        they hold another; a REPL that died since is started again. Inside the turn, so a start that
+        fails is the turn's recorded failure; a toolkit REPL that never ran and could not start stays
+        failed for the unit (``PersistentSandbox.start_for_unit``, main's ruling on row T1's F5: each
+        other toolkit's REPL starts at its first call, the same way). Its shell server starts at its
+        first shell-server call (``units.wiring.UnitProcesses.start``; row TT, main's ruling), a start
+        that fails raising out of that call as the turn's recorded failure, kept for the unit. An agent
+        runtime's process starts in its driver's loop; an opener at its first read."""
         for sandbox in dict.fromkeys(s for s in (self.sandbox, getattr(tools, "sandbox", None)) if s is not None):
-            if hasattr(sandbox, "is_alive") and not sandbox.is_alive:
+            start = getattr(sandbox, "start_for_unit", None)
+            if start is not None:
+                await start()
+            elif hasattr(sandbox, "is_alive") and not sandbox.is_alive:
                 await sandbox.start()
 
     # ── the toolkit a unit sees: its pinned view, and the landings it is told (row K7) ─────────
 
     def toolkits_seen(self) -> list[str]:
-        """The toolkits this unit sees (CLAUDE.md §9.7 Kind B): those its definition runs (``toolkits``), the one
-        its grant authors into (``author_tools``), and every declared one when its reach reads the
-        ``toolkits`` place. A unit with no definition to read sees none."""
+        """The toolkits this unit sees (CLAUDE.md §9.7 Kind B): those its definition runs (``toolkits``) and the
+        one its grant authors into (``author_tools``). Reading another toolkit's source (the ``toolkits``
+        place) is navigation: its landings are told only to the units that run it (main's ruling on row
+        E1's F10, 2026-12-04). A unit with no definition to read sees none."""
         definable = "_definition" in self.__dict__ or getattr(type(self), "definition_name", None) is not None
         if not definable:
             return []
         definition = self.definition
         names = [*definition.toolkits, *([definition.author_toolkit] if definition.author_toolkit else [])]
-        if "toolkits" in definition.reach.read:
-            from auto_research.toolkit_contract import toolkits
-
-            names += [contract.name for contract in toolkits()]
         return list(dict.fromkeys(names))
 
-    async def move_toolkit(self, *, why: str) -> str | None:
-        """An executing unit's view of its toolkit moved to the checkout's HEAD (row K7): its registry
-        reads the manifests at that commit and its REPL restarts on it (one not started takes it at its
-        start). Returns the new commit when the view moved from an earlier one (recorded
-        ``unit.toolkit.view``), else ``None`` (nothing moved, or a first pin). A unit with no backend,
-        or whose toolkit's commit does not read, moves nothing."""
+    async def move_toolkit(self, *, why: str, toolkit: str | None = None) -> str | None:
+        """An executing unit's view of each toolkit it runs moved to that checkout's HEAD (rows K7, T1):
+        its registry reads that toolkit's manifests at that commit and the toolkit's REPL restarts on it
+        (one not started takes it at its start); the other toolkits' views are untouched. ``toolkit``:
+        that one alone (a holder's commit moves its target's); ``None``: each it runs (a fresh turn).
+        Each view that moved from an earlier commit is recorded (``unit.toolkit.view``, one line per
+        toolkit). Returns the new commit of ``toolkit`` (of its default toolkit when ``None``) when that
+        view moved from an earlier one, else ``None`` (nothing moved, or a first pin). A unit with no
+        backend, or a toolkit whose commit does not read, moves nothing there."""
         sandbox, registry = self.sandbox, self.registry
-        if sandbox is None or registry is None or not hasattr(sandbox, "move_to") or not hasattr(registry, "pin"):
+        if sandbox is None or registry is None or not hasattr(sandbox, "repl_of") or not hasattr(registry, "pin"):
             return None
         from auto_research.provenance.capture import toolkit_commit
-        from auto_research.toolkit_contract import unit_toolkit
+        from auto_research.toolkit_contract import unit_toolkits
 
         try:
-            contract = unit_toolkit(self.definition)
+            contracts = unit_toolkits(self.definition)
         except ValueError:
             return None
-        head = await asyncio.to_thread(toolkit_commit, contract.root)
-        before = sandbox.pinned_commit
-        if head is None or (head == before and head == registry.pinned):
+        if toolkit is not None:
+            contracts = [c for c in contracts if c.name == toolkit]
+        if not contracts:
             return None
-        await asyncio.to_thread(registry.pin, head, owner=getattr(sandbox, "_view_owner", None))
-        await sandbox.move_to(head)
-        if before is None or before == head:
+        heads = {c.name: await asyncio.to_thread(toolkit_commit, c.root) for c in contracts}
+        repls = {name: sandbox.repl_of(name) for name in heads}
+        before = {name: repl.pinned_commit for name, repl in repls.items()}
+        heads = {name: head for name, head in heads.items()
+                 if head is not None and not (head == before[name] and head == registry.pinned.get(name))}
+        if not heads:
             return None
-        await self._record(TOOLKIT_VIEW, level=4,
-                           summary=f"{self.agent_key or self.role} reads {contract.name} at {head[:10]} "
-                                   f"(was {before[:10]}; {why})",
-                           data={"toolkit": contract.name, "commit": head, "from": before, "why": why})
-        # What the new commit's manifests leave unserved is said loudly (the launch refuses it; a
-        # landing reaches no launch check).
-        problems = {"import_errors": dict(getattr(registry, "import_errors", None) or {}),
-                    "key_errors": list(getattr(registry, "key_errors", None) or []),
-                    "manifest_errors": list(getattr(registry, "manifest_errors", None) or [])}
-        if any(problems.values()):
-            said = [*(f"{pkg} ({why_})" for pkg, why_ in sorted(problems["import_errors"].items())),
-                    *problems["key_errors"], *problems["manifest_errors"]]
-            await self._record("analyst.toolkit.load_error", level=2,
-                               summary=f"{contract.name} at {head[:10]} serves not every tool: " + "; ".join(said),
-                               data=problems)
-        return head
+        await asyncio.to_thread(registry.pin, heads, owner=getattr(sandbox, "_view_owner", None))
+        moved: dict[str, str] = {}
+        for name, head in heads.items():
+            await repls[name].move_to(head)
+            if before[name] is not None and before[name] != head:
+                moved[name] = head
+                await self._record(TOOLKIT_VIEW, level=4,
+                                   summary=f"{self.agent_key or self.role} reads {name} at {head[:10]} "
+                                           f"(was {before[name][:10]}; {why})",
+                                   data={"toolkit": name, "commit": head, "from": before[name], "why": why})
+        if moved:
+            # What the new commits' manifests leave unserved is said loudly (the launch refuses it; a
+            # landing reaches no launch check): the problems of the toolkits that moved alone (T1-F8).
+            problems = registry.problems_of(moved)
+            if any(problems.values()):
+                said = [*(f"{pkg} ({why_})" for pkg, why_ in sorted(problems["import_errors"].items())),
+                        *problems["key_errors"], *problems["manifest_errors"]]
+                at = ", ".join(f"{name} at {head[:10]}" for name, head in moved.items())
+                await self._record("analyst.toolkit.load_error", level=2,
+                                   summary=f"{at} serves not every tool: " + "; ".join(said), data=problems)
+        return moved.get(toolkit if toolkit is not None else contracts[0].name)
 
     def landing_notices(self, *, restarted: str | None = None) -> list[str]:
         """The ruled notices (CLAUDE.md §9.7 Kind B) of every chain that landed a tool into a toolkit this unit
@@ -1084,31 +1104,36 @@ class Unit(AgentRole):
         return self.landing_notices(restarted=restarted)
 
     def _restore_toolkit_view(self, rows: Sequence[Mapping[str, Any]]) -> None:
-        """A resumed unit reads its toolkit at the commit its last turn read (row K7): its latest
-        ``unit.turn.start`` ``toolkit`` or ``unit.toolkit.view`` ``commit``, whichever came last."""
+        """A resumed unit reads each toolkit at the commit its last turn read (rows K7, T1): per
+        toolkit, its latest ``unit.turn.start`` ``toolkits`` entry or ``unit.toolkit.view`` ``commit``,
+        whichever came last."""
         sandbox, registry = self.sandbox, self.registry
-        if sandbox is None or not hasattr(sandbox, "move_to"):
+        if sandbox is None or not hasattr(sandbox, "repl_of"):
             return
         actor = self.agent_key or self.role
-        commit = None
+        commits: dict[str, str] = {}
         for row in rows:
             data = row.get("data") or {}
             if row.get("actor") != actor or not isinstance(data, Mapping):
                 continue
-            if row.get("event") == TURN_START and isinstance(data.get("toolkit"), str):
-                commit = data["toolkit"]
-            elif row.get("event") == TOOLKIT_VIEW and isinstance(data.get("commit"), str):
-                commit = data["commit"]
-        if commit is None:
-            return
-        if registry is not None and hasattr(registry, "pin"):
+            if row.get("event") == TURN_START and isinstance(data.get("toolkits"), Mapping):
+                commits.update({name: commit for name, commit in data["toolkits"].items() if isinstance(commit, str)})
+            elif (row.get("event") == TOOLKIT_VIEW and isinstance(data.get("commit"), str)
+                    and isinstance(data.get("toolkit"), str)):
+                commits[data["toolkit"]] = data["commit"]
+        for name, commit in commits.items():
             try:
-                registry.pin(commit, owner=getattr(sandbox, "_view_owner", None))
-            except Exception:  # noqa: BLE001 — a pin a resume cannot take leaves the view to follow the head
-                # The checkout no longer holds it (a human rewrote the branch): the view follows the
-                # head at the unit's next start, as a unit's first turn does.
-                return
-        sandbox.pinned_commit = commit
+                repl = sandbox.repl_of(name)
+            except KeyError:  # a toolkit its seat no longer runs: nothing of it to restore
+                continue
+            if registry is not None and hasattr(registry, "pin"):
+                try:
+                    registry.pin({name: commit}, owner=getattr(sandbox, "_view_owner", None))
+                except Exception:  # noqa: BLE001 — a pin a resume cannot take leaves the view to follow the head
+                    # The checkout no longer holds it (a human rewrote the branch): the view follows the
+                    # head at the unit's next start, as a unit's first turn does.
+                    continue
+            repl.pinned_commit = commit
 
     async def _seat_react(
         self,
@@ -1533,7 +1558,9 @@ class Unit(AgentRole):
             self.admit_received(tuple(getattr(entry, "handles", ()) or ()))
 
     async def _history_seed(self) -> tuple[list, dict | None]:
-        """This seat's opening messages for its next turn, and the base to record (B2).
+        """This seat's opening messages for its next turn, and the base to record (B2). A turn starting
+        while the run's stop is under way holds first (``guard.stop``, row TT): its record may fork on
+        the model.
 
         Every unit is one session across its turns (human ruling 2026-10-18): each brief turn and
         the reviewer's route turn open with this, then that turn's own task.
@@ -1551,6 +1578,9 @@ class Unit(AgentRole):
         The mechanism is the harness's (``harness.context.history_seed``); the ledger read of the
         earlier turns is this role's (``compaction.earlier_turns``).
         """
+        gate = getattr(self, "stop_gate", None)
+        if gate is not None:
+            await gate.hold()
         from auto_research.agents import compaction
         from auto_research.harness import context
 
@@ -1619,36 +1649,24 @@ class Unit(AgentRole):
             ModelMessage(role="user", content=_payload_text(payload)),
         ]
 
-    def read_only_source(self, **turn: Any) -> Any:
-        """This turn's read-only tools: the configured ``ReadOnlyToolProvider`` (``tools``) built
-        again with the definition's sets (``papers``: ``text_search``; ``web``; ``catalog``) and
-        the turn's fields (``report_workspace``, ``cycle``, ``extra_tools``), minting under the
-        unit's store and source. The configured provider is never changed."""
-        definition = self.definition
-        return self.tools.for_turn(
-            include_text_search="papers" in definition.tool_sets,
-            include_open_paper=False,
-            web=("web" in definition.tool_sets),
-            catalog=("catalog" in definition.tool_sets),
-            receipts=self.receipts,
-            receipt_source=self.source,
-            **turn,
-        )
-
     def execution_source(self, **turn: Any) -> Any:
-        """This turn's execution tools: a ``SandboxToolProvider`` over the unit's registry and
-        sandbox, in its work folder, with the web tools when the definition grants ``web``, minting
-        under the unit's store and source; ``turn`` holds the turn's fields (``figure_sink``,
-        ``report_workspace``). Its reads and input hashing go through the unit's opener
+        """This turn's tools, the one provider of every team unit (user ruling 2026-12-04, D9): a
+        ``SandboxToolProvider`` over the unit's registry and sandbox, in its work folder, with the web
+        tools when the definition grants ``web`` (the unit's web source), minting under the unit's
+        store and source, refusing a store-writing tool where the unit holds reader keys (its
+        ``reach.stores``); ``turn`` holds the turn's fields (``figure_sink``, ``report_workspace``,
+        ``extra_tools``: a role's own tools). Its reads and input hashing go through the unit's opener
         (``unit.opener``, set at its wiring)."""
         from auto_research.agents import roles
 
+        web = "web" in self.definition.tool_sets
         return roles.SandboxToolProvider(
             self.registry, self.sandbox, cwd=self.report_dir, opener=getattr(self, "opener", None),
-            web_source=roles.WebSource() if "web" in self.definition.tool_sets else None,
+            web_source=(self.web_source or roles.WebSource()) if web else None,
             receipts=self.receipts,
             receipt_source=self.source if self.receipts is not None else None,
             store_records=self.store_records,
+            store_roles=dict(self.definition.reach.stores),
             **turn,
         )
 
@@ -1704,7 +1722,9 @@ class Unit(AgentRole):
             from auto_research.guard.channel import ASK
 
             granted.add(ASK)
-        registry = getattr(source, "registry", None)
+        # The turn's source's registry, else the unit's own (the librarian's provider holds its backend's
+        # tools as extra tools, ``agents.roles.LibrarianIOAgent``).
+        registry = getattr(source, "registry", None) or self.registry
         if definition.toolkits and registry is not None:
             # Every tool but another declared toolkit's (`toolkit_contract.owner`: the declared
             # toolkit a tool's key names): the toolkits the definition names, the backend's MCP
@@ -1768,6 +1788,7 @@ class Unit(AgentRole):
             ),
         }
         history, base = await self._history_seed()
+        self._take_regrant()  # the turn's task reads the grant in force (O1-fix2 F3)
         source, checks, filed = await self._brief_turn(payload)
         end = await self.run_turn(TurnTask(
             action="brief", messages=self.seed(history, payload), base=base, source=source,
@@ -1887,6 +1908,7 @@ class Unit(AgentRole):
             ),
         }
         history, base = await self._history_seed()
+        self._take_regrant()  # as run_brief: the catalogue reads the grant in force
         source, checks, filed = await self._brief_turn(payload, answer=self._answer_workspace(job))
         checks = dataclasses.replace(checks, report_class=ANSWER_CLASS)
         end = await self.run_turn(TurnTask(

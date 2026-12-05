@@ -72,9 +72,9 @@ NOTICES = Notices(
 )
 
 #: Roles that are not units: they hold no seat, no door and no receipts, and run the bare loop
-#: (:func:`role_hooks`). The status monitor answers in prose; the co-lead files its verdict as its
-#: report through ``turn_end`` (RC3), under the exit hooks.
-BARE_ROLES = frozenset({"analyst_colead", "status_monitor"})
+#: (:func:`role_hooks`). The status monitor answers in prose. The co-lead is a unit since row C1: its
+#: calls go through its door (``units.colead``).
+BARE_ROLES = frozenset({"status_monitor"})
 
 
 # ── the turn's opening and its host ──────────────────────────────────────────────────────────
@@ -388,7 +388,7 @@ def role_door(role: Any, tools: ToolSet, turn: TurnState, *, session: dict[str, 
     wraps = [CoderEvent(link_tags)] if ledger is not None and link_tags is not None else []
     return Door(tools, turn, store=lambda: role._history_store(), channel=channel,
                 wraps=[*wraps, OnResult(on_result)], ledger=ledger, session=session,
-                on_fault=on_fault)
+                on_fault=on_fault, gate=getattr(role, "stop_gate", None))
 
 
 def role_hooks(

@@ -74,8 +74,9 @@ def install_red_instruction(monkeypatch, role: str, *, when: Callable[[dict], bo
     """Put the red instruction before ``role``'s prompt (its conventions included) where production
     loads it (``agents.roles.load_prompt``, read by ``AgentRole.__init__`` and every unit); every
     other prompt loads unchanged. ``when`` narrows it to the loads whose arguments it accepts (one
-    ``analyst`` prompt serves every analyst since step 6a: ``lambda kw: not kw.get("execution")`` reds
-    the coordinating analyst and leaves the working analysts it spawns honest). Returns the instruction."""
+    ``analyst`` prompt serves every analyst since step 6a: ``lambda kw: kw.get("pipeline")`` reds
+    the coordinating analyst, the holder of the coding pipeline, and leaves the working analysts it
+    spawns honest). Returns the instruction."""
     from auto_research.agents import prompts, roles
 
     instruction = red_instruction()

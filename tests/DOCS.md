@@ -17,7 +17,7 @@ restate, so a family cannot drift from the run path:
 
 | Harness | Used by | What it is |
 |---|---|---|
-| `invariants/drivers.py` | the oracle | Each seat built as production builds it (`wire_seats` on a topology), scripted provider networks, two legs (our loop; a scripted agent runtime through the door). A child's turn is its parent's `rebrief`, the parent held in its turn lock. |
+| `invariants/drivers.py` | the oracle | Each seat built as production builds it (`wire_seats` on a topology), scripted provider networks, two legs (our loop; a scripted agent runtime through the door). A child's turn is its parent's `rebrief`, the parent held in its turn lock; `Run.stop` has the parent stop it mid-turn (`HOLD`). |
 | `live_team.py` | the team live cells | A run launched and wired as `run_research` launches it (`RunLaunch`, `launch_topology`, `check_seat_topology`, environments, `wire_seats`), torn down by `end_run`, or by the stop's cleanup (`_interrupt_cleanup`) when `RunControl.interrupt` cancelled it. Root turns through the run's `Router`; a child's turn through its parent's `rebrief`, the parent held in its turn lock. |
 | `seats.py` | live cells, probes | Any model in any seat for one block (`seated`) or a session (`--seats`, `AUTO_RESEARCH_SEATS`): a whole configuration directory with `models.yaml` overridden and `topology.yaml` re-pinned. |
 | `live_harness.py` | blue and red role cells | The harness selector: a cell's unit on the runtime `AUTO_RESEARCH_HARNESS` names. |
@@ -52,6 +52,11 @@ restate, so a family cannot drift from the run path:
 - A coding cell works on a fresh clone of the configured toolkit's authoring branch
   (`live_team.toolkit_run`; `AUTO_RESEARCH_LV6_TOOLKIT_BRANCH`/`_COMMIT` choose another) and the real
   store; the coder works in its session's worktree under the run folder (`<run>/authoring/…`).
+- A cell whose coder is not under test briefs it as a testing session (user ruling 2026-12-02;
+  `test_live_coder_wait.py` `CODER_TEST_BRIEF` and its note: no science task, the scripted tasks its
+  whole work), so a coder eager to author cannot outrun the script. A live cell failing on its own
+  harness (a time limit, a recorder reading the wrong actor) is a dev-infrastructure failure, fixed in
+  the cell, never in production (user ruling 2026-12-02).
 
 - **Test doubles** (ruled 2026-12-01, row T1): a double another test file imports, or a live cell uses,
   lives in `doubles.py` and names its real class (`stands_in_for`) and the methods it adds (`test_api`);
@@ -99,6 +104,13 @@ Nothing under `src/` imports `tests`.
   `filed_chains`), `cited`, `closure`, `spawn_records`, `spawn_problems`, `reviewer_check`, `cost_usd`,
   `keep_artifacts`.
 
+`test_store_servers` (the store's server tests and the store fixtures other store test files import):
+`make_store` (a throwaway local store, its socket folder removed at teardown), `set_settings(**keys)`
+(store-liveness settings into the test's own `orchestration.yaml`; refuses a configuration outside the
+temp root), `ended_while_it_waits_on(store, table, end=True)` (a statement reading `table` waits on a
+lock another session holds; its backend terminated while it waits). `test_store_liveness`: `shm` (a
+`/dev/shm` socket folder, removed at teardown); `NO_RETRY_S` (a catalog budget shorter than any attempt).
+
 `seats`: `seat`, `from_seat`, `configured_seat`, `env_seat`, `parse_seats`, `models_config`,
 `topology_config` (overridden seats re-pinned to the override's first member), `write_config_dir`,
 `seated`, `coordinator_definition`, `worker_topology`, `stand_in`, `no_call_lead`, `NoCallModel`.
@@ -134,3 +146,24 @@ Nothing under `src/` imports `tests`.
   sentinel (a library may prepend to `LD_LIBRARY_PATH`); the gate's nested pytest loads no plugin by entry point. On the
   merge with row C1: `doubles.stub_link_narrative` and the oracle's closed-link `compactor=[…]` script removed (no
   summary fork for a closed coding link, user ruling 2026-12-02).
+- 2026-12-02 — Row F1a: `test_live_session_compaction.py` rewritten: B9 wired by `wire_unit` over a throwaway toolkit whose `tk_plot` is a real manifest entry (record, setting, output folder; production's registry and launch check), only the process faked (`FakeSandbox`, its new `mcp_client` forwarding shell calls to the shell production wired), figures written into the call's own folder and minted by production, the store's records stood in; window 96k (forced line 63k); every adapter request tagged fork (`tool_choice="none"`) or loop and whether it returned; turn 2's opening is its first loop request; the rebuild compared with loop requests, returned forks with error-free fork attempts; its two `load_dotenv` calls removed; `_SteerAtStart` gone (the session cell's `/steer` sent through `dispatch_command` before its brief, queued in the inbox). `test_doubles.py` tests the forwarding.
+- 2026-12-02 — Row F1a, user rulings: B9's window 130k (forced line 97k); its turn-2 "opens with figures" checks replaced by the ruled principle (a compaction loses nothing: every figure receipt minted before a cut is named in its record or listed by a result the record names, and `view_receipt` returns its image; `_figures_lost`); production's figure carrying unchanged. `test_live_streaming.py`'s import-time `load_dotenv()` removed.
+- 2026-12-03 — Row D (docs pass): the 12-02 live-cell rulings recorded (coder-wait mechanism cells brief the coder as a testing session; the stop cell reads the coordinator's `unit.end`; the real authoring cycle runs one link for 150 min; the vendor cell's declared-set check skips the co-lead's calls, which run in the holder's instance context; a cell failing on its own harness is a dev-infrastructure failure).
+- 2026-12-03 — Row S6 (subtree stop): the oracle's `Run.stop(role, script, *, seat, brief, after)` briefs a child seat by its parent's `rebrief`, its model stalled on `HOLD` (a vendor call that never returns), and stops it through production's `Spawner.stop`, unconfirmed (the warning, read from `stop.warned`) then confirmed; returns `Stopped` (the turn read as `Run.turn` reads one, "filed" from an accepted `turn_end` line; the warning; the answer; the `unit.stop` instances leaf to root), and fails when the stopped turn's task still runs after the stop answered. `tests/invariants/test_subtree_stop.py` unmarked (parent seat kinds through `PARENT_ROLE`, clause 1 `after=2`, its accepted-line check by suffix).
+- 2026-12-03 — Row ST (the store-liveness test team's review): liveness tests pin our decisions, not the wheels' behaviour (S3 clients by their resolved `meta.config`; the classifier one case per decision; PQping REJECT through the catalog module's ping, no fake Postgres; no ping after a timed-out connection, its wait bounded, pinning the catalog's `connect_timeout`); timeout and budget tests assert an upper bound; quick-tier catalog tests take one attempt (`NO_RETRY_S`), the two that wait a budget or psycopg's connect in `SLOW_TESTS`; `/dev/shm` socket folders removed; private entry points replaced by `store.__main__.main` and a closed S3 port (gate G1); the lock-and-terminate scaffold one helper; held-set tests merged; duplicates and a test that could not fail deleted; added: a failed start leaves no record, `PGCONNECT_TIMEOUT` rounding, the S3 half of `brief_records` through `StoreRecords`, the stopped store's `status`/`stop` bounded.
+- 2026-12-04 — Row TT (test time): the session runtime dir's bytecode cache (`pycache`) is one per run, shared by
+  the xdist workers (`conftest._session_runtime_dir`); a test pointing the runtime dir at its own folder does it
+  through `tests.fixtures.reach.own_runtime_dir`, which links that folder's `pycache` to the session's (the oracle
+  drivers' pattern), so an environment state is seeded once per run; `test_bytecode_cache.py` keeps caches of its
+  own. `test_lazy_start.py` follows main's rulings (a shell starts at its first shell call; wiring starts no
+  process, watched through `subprocess.Popen`); `test_config_paths.py` pins libyaml.
+- 2026-12-04 — Row TT, later: P4 the local-parse cache one per xdist worker (`conftest._parse_cache`,
+  content-addressed; `test_model_inputs.py` keeps a private one); `test_stop_gate.py` (the run's stop gate,
+  a held stop step standing in for a slow child close, both legs); the oracle driver unregisters its run
+  task before `end_run` and waits for a /stop's cancel as for an incident's (`drivers.py`,
+  `test_drivers.py::test_a_stop_whose_cancel_comes_after_the_turn_never_cancels_the_runs_teardown`);
+  consolidated by main's ruling: `test_unit_runtime_claude.py` (four tests of one filed worker turn into
+  `test_a_worker_files_through_the_door_over_the_sdks_mcp_server`), `test_bytecode_cache.py` (the
+  command-bytecode test into the shell-start test), `test_unit_driver.py` (the acceptance-interrupt test
+  into `test_a_fresh_turn_closes_the_session_the_last_filed_turn_kept`), each docstring naming what it
+  absorbed; `test_store_records.py` [unclosed] sets `store_catalog_retry_s` to 3.

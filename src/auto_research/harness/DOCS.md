@@ -185,9 +185,10 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   `ContextTooLarge` from the hook. **The record's cap** (user rulings 2026-12-01): the built
   record is measured in tokens (`_record_tokens`: its encoded message at the characters per token
   the unit's own latest request showed, `_chars_per_token`: the encoded messages before the latest
-  response reporting usage, plus the tools declared resident, over its prompt tokens less its
-  media's estimate; a response that ran a tool search, or reads outside `MEASURED_CHARS_PER_TOKEN`
-  (1.5–6), is passed over for the one before; none: the 3.5 estimate). Over
+  response reporting a size, plus the tools declared resident, over its size
+  (`ModelResponse.prompt_size()`, the adapter's one-pass reading, a tool search's included) less its
+  media's estimate; a response reading outside `MEASURED_CHARS_PER_TOKEN` (1.5–6) is passed over
+  for the one before; none: the 3.5 estimate). Over
   `compaction_record_cap_tokens` (40,000): the fork is asked once more for shorter sections (the
   feedback names the size, the cap and a target; an answer missing a section is not taken), then
   the index bound halves until the record fits or nothing foldable is left; still over raises
@@ -277,7 +278,7 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
     refused; any failure closes it before its end is recorded (a spent window only when the
     guard's `close` says no acceptance came first, F6), then interrupts the runtime and reads on to
     its `Stopped` (a `Failed` ends that read too: a runtime that failed has stopped), bounded by
-    `INTERRUPT_TIMEOUT_S`; a cancel passes with no end record, like the loop's;
+    `runtime_interrupt_timeout_s`; a cancel passes with no end record, like the loop's;
   - the door's results arrive through `door_result`, keyed by the call id the door used (parallel
     calls of one tool keep their own results; only an id no request of the turn issued, one the
     door minted, answers the first open call of that name), into the shadow transcript with their figures and documents, its
@@ -299,7 +300,7 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   results are handed back first and `settle(call_ids)` awaited, so the runtime records them before
   the interrupt (LV2 ruling 2: an interrupt records a held call as aborted); then the runtime is
   interrupted and read to its `Stopped` within
-  `INTERRUPT_TIMEOUT_S` (`_to_stop`: a request it made meanwhile counts for nothing and is recorded
+  `runtime_interrupt_timeout_s` (`_to_stop`: a request it made meanwhile counts for nothing and is recorded
   with its text and calls, `compaction_dropped`, its own tools' calls as `runtime_tool_call`; the
   door refuses every call while `compacting`, each refusal a `compaction_refused` line; the stop
   policy stays silent; a runtime that does not stop in time is recorded, `compaction_stop_timeout`,
@@ -310,7 +311,7 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   for a session is the runtime's own `Runtime.fork`), the session restarts on the messages before
   the record (`Runtime.reseed(history)`: the task) and the record is `send` as its next SDK turn
   (a fork that gives no structured answer is asked once more: the adapters return `None` for it and
-  raise only on a provider or transport failure or past `FORK_TIMEOUT_S`, 600 s),
+  raise only on a provider or transport failure or past `runtime_fork_timeout_s`, 600 s),
   so the model reads `[system, task, record]`. The record comes from the shadow transcript, not the
   SDK's own transcript: the shadow holds our receipts and figure references, and is what the
   ledger replays. A text shown and not read yet is in the record, so it counts as read by the next
@@ -327,6 +328,10 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   - a steer is placed in the shadow transcript after the request already running when it was sent;
   - a request read at a cap of a turn with no terminal tool is dropped unrecorded (no driven turn
     without a terminal tool exists);
+  - the response is in the shadow transcript before `after_model` records `sent_len`, so the
+    compaction trigger adds to the reported size only what follows it (tool results), never the
+    response's own text, calls and thinking (our loop counts them); small beside the 13k forced
+    margin (C2 review F4, 2026-12-02);
   - the grace notice opened at a request reaches the model with the next one (the countdown on the
     results is the loop's);
   - a spent window is decided when the next request arrives, so that request is made (its calls
@@ -353,6 +358,12 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   one at a time through it.
 
 ## Interfaces / Contracts
+
+- `run_loop(..., gate=None)`: any object with an awaitable `hold()`, awaited immediately before each
+  `model.call` (nothing awaited between it and the request; row TT); `DrivenTurn(..., gate=None)`: an
+  object with `requested()` and `hold()`; a request read while `requested()` is recorded `after_stop`
+  (`AFTER_STOP_EVENT`: spends nothing, not framed, its calls dropped), the session interrupted, then
+  `hold()`. The harness imports nothing of the gate (a unit's `guard.stop.StopGate`).
 - `Tool.definition()` is the provider-neutral dict the model layer takes (`models/DOCS.md`):
   `{name, description, input_schema, **extra}`. For a tool read through `from_provider` it equals
   the provider's dict key for key, in the provider's key order: `roles._record_turn` hashes the
@@ -401,7 +412,11 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   `<label>.history.compaction (3, the same data and through)`. `apply_compaction(messages, part,
   note=)` replays both shapes: version 2, and a retired segment boundary's part (under
   `part["note"]`, else `note`).
-- The session dict a context hook reads holds `task_index`, `since`, `prompt_tokens`, `sent_len`
+- The session dict a context hook reads holds `task_index`, `since`, `prompt_tokens` (the last
+  response's `prompt_size()`, never its billed usage; a response recorded before row C2 decodes with no
+  `prompt_tokens`, so a run resumed across C2 reads an old Anthropic server-tool turn (tool search, web
+  search) at its summed usage, `_chars_per_token` up to halved, until the first fresh response: C2 review
+  F3), `sent_len`
   (`open_session`; kept keys survive a resume, `sent_len` is reset), `last_call_at`, `key_label`,
   `compactions`, `refills` and `cache_pending`.
 - **Compaction record residuals** (accepted, B5c review 2026-11-20):
@@ -499,7 +514,7 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   `REFILL_CALLS` (3), `REFILLS_TO_STOP` (3). `Compaction.record_tokens`, `Compaction.chars_per_token`.
 - Replay and old shapes: `apply_compaction(messages, part, *, note=DEFAULT_SUMMARY_NOTE)`,
   `summary_message(summary, *, note=)`, `DEFAULT_SUMMARY_NOTE`, `KEEP_RECENT_TURNS` (4, old parts
-  only), `is_discovery_turn`, `has_server_compaction`; `record_context_edits`, `drop_thinking`,
+  only), `has_server_compaction`; `record_context_edits`, `drop_thinking`,
   `strip_thinking(messages)`, `THINKING_TYPES`; `RESTATED_MARK`, `RESTATED_END`, `restated(state)`,
   `without_restated(text)` (a holder's coding-span cut).
 - Media and images: `media_trigger(member, messages, kept=()) -> "media" | None`,
@@ -540,15 +555,18 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   receiving stay in its history; its `Stopped` still arrives; with no turn running nothing happens), `async next_event() -> RuntimeEvent` (cancel-safe), `async
   fork(instruction, schema) -> dict | None` (`schema` a Pydantic model; a fork of the idle session
   running no tool, the session unchanged; `None`: no structured answer; raises on a provider or
-  transport failure or past `FORK_TIMEOUT_S`), `async reseed(history)` (the idle session restarted on a fresh
+  transport failure or past `runtime_fork_timeout_s`), `async reseed(history)` (the idle session restarted on a fresh
   conversation holding `history` before the next `send`; `requests` keeps counting), `async
   close()` (idempotent); optional `compacts_at: int | None` (where the runtime compacts on its own),
   `own_compactions: int` (compactions it made on its own), `definitions` (its own tools'), `async
   settle(call_ids)` (wait until the runtime recorded these calls' results, before a compaction's
   interrupt; bounded by the runtime), `async resume(spec, session)` (step 5 R2e: reopen a session an
   earlier process recorded in `start`'s place; `session` its `session.open` data plus `answers` and
-  `unfinished`; raises `SessionNotResumable`; a runtime without it is reseeded by the driver). `close`
-  keeps the session's home.
+  `unfinished`; raises `SessionNotResumable`; a runtime without it is reseeded by the driver), `async
+  context_size() -> int | None` (U1: the size of the session's latest request as the runtime itself
+  computes it for its own compaction, asked as the driver reads each request, its calls still held;
+  `None`: no answer, the request's own `prompt_tokens` stand; a runtime without it is read by its
+  requests' sizes). `close` keeps the session's home.
   `SessionNotResumable` (RuntimeError) — a recorded session that cannot be reopened (its record gone,
   a refusal); the driver records `session.reseed` and starts one on the ledger's rebuild.
   `LoginRefused(message, *, provider, reason, status=None, resets_at=None)` (RuntimeError, row AUTH) —
@@ -557,9 +575,8 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   `fail_over(cause) -> str | None`: the login refused (`models.logins.refuse_login`), the session
   going on on the next credential (the conversation kept, the SDK turn ended), its label returned;
   `None` when no key is left.
-  `FORK_TIMEOUT_S` (600).
-- Events (frozen): `Usage(usage)` (the latest `Request`'s usage reported after it: Codex's request
-  at its call's start), `Request(response)`, `ToolResult(call_id, name, text, is_error=False,
+  A fork is bounded by the setting `runtime_fork_timeout_s` (600, `env.runtime_timeouts`).
+- Events (frozen): `Request(response)`, `ToolResult(call_id, name, text, is_error=False,
   figures=(), documents=())` (the runtime's own tools only), `TextSampled(token)` (read by the next `Request`), `Stopped(stop=
   "end_turn", content="", interrupted=False)`, `Failed(cause, provider=None)`; `RuntimeEvent`.
 - `RUNTIME_TOOL_CALL_EVENT` (`runtime_tool_call`), `RUNTIME_TOOL_RESULT_EVENT`
@@ -589,9 +606,9 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   `ToolResult`),
   `fault(cause, tool="", call_id="")`, `result_suffix() -> str`, `async stop_decision(stop,
   content="") -> str | None`.
-- `REQUEST_USAGE_EVENT` (`request_usage`: a `Usage` recorded), `RUNTIME_COMPACTION_EVENT` (`runtime_compaction`), `COMPACTION_DROPPED_EVENT`
+- `RUNTIME_COMPACTION_EVENT` (`runtime_compaction`), `COMPACTION_DROPPED_EVENT`
   (`compaction_dropped`), `STOP_TIMEOUT_EVENT` (`compaction_stop_timeout`) (row CX).
-- `INTERRUPT_TIMEOUT_S` (30; bounds every wait for the runtime's interrupt), `AFTER_ACCEPT_EVENT` (`after_accept`), `NOT_RETURNED` (the shadow's answer to a call that never returned),
+- The setting `runtime_interrupt_timeout_s` (30, `env.runtime_timeouts`; bounds every wait for the runtime's interrupt), `AFTER_ACCEPT_EVENT` (`after_accept`), `NOT_RETURNED` (the shadow's answer to a call that never returned),
   `RuntimeStreamEnded` (the stream ended inside a turn: a `HarnessFault`).
 
 `harness/loop.py`:
@@ -695,12 +712,12 @@ the body (fault routing and the cancel rule, compaction).
   `native_checked` (a post-tool hook; openai-codex has none, a residual), so a session makes no request
   past a spent window (`test_no_request_after_a_spent_window`, mutation-checked, and the oracle's four
   session-leg budget clauses, xfails removed); `_interrupt` sends, releases every held result, then
-  awaits the acknowledgement within `INTERRUPT_TIMEOUT_S` (no circular wait with a runtime that
+  awaits the acknowledgement within `runtime_interrupt_timeout_s` (no circular wait with a runtime that
   acknowledges only after its call in flight returned); a grace notice steered before the held
   result is released. CX (our compaction for SDK units): `context.compaction_due`, `compact_turn(due=)`
   (our loop unchanged); `DrivenTurn(context=)`, `_compact`, `_to_stop` (bounded by
   `compaction_stop_timeout`, then a code-only record), `stop_decision` silent while compacting;
-  `Runtime.fork(instruction, schema)` (`None` for no answer, asked once more; `FORK_TIMEOUT_S`) and
+  `Runtime.fork(instruction, schema)` (`None` for no answer, asked once more; `runtime_fork_timeout_s`) and
   `reseed(history)`, `transcript` removed (the record built from the shadow transcript), optional
   `compacts_at`; the trigger reads the round the next request carries; the runtime's own compaction
   recorded and followed by ours; a dropped request and a refused call recorded; the driver re-bases its request count after a reseed (requests an ended turn made and
@@ -738,6 +755,17 @@ the body (fault routing and the cancel rule, compaction).
   provider's text both sides): a shorter fork answer (taken only when smaller), a halving bound, then `ContextTooLarge`;
   a turn-boundary overflow the opening turn's recorded failure (held by the unit); a shown text's status from the
   delivery's words only; a brief has no status.
+- 2026-12-02 — Row C2 (user ruling): compaction reads each response's size (`ModelResponse.prompt_size()`: Anthropic's
+  `message_start`, else the one-pass usage) in `ContextBookkeeping`, `_chars_per_token` and the driver's late-usage
+  check, never the billed usage; `is_discovery_turn` and its skip removed (no adapter's size sums passes).
+- 2026-12-02 — Row U1 (user ruling: context size the harness's job; an SDK runtime's unit reads its runtime's own
+  figure): `Runtime.context_size()` (optional), asked by `DrivenTurn._sized` as each request is read and set as its
+  `prompt_tokens`. Deleted (main's ruling B2: dead since Codex's requests carry their usage): the `Usage` event,
+  `DrivenTurn._late_usage`, `REQUEST_USAGE_EVENT` (`request_usage`) and the reported-size bookkeeping.
+- 2026-12-03 — Row D (docs pass): C2 review residuals F3 (an old Anthropic tool-search turn read at its summed usage after a resume across C2) and F4 (a driven turn's trigger leaves the response itself out of its estimate) recorded.
+- 2026-12-03 — Row S (user ruling 2026-12-01, small tuning numbers are settings): the interrupt and fork bounds (`INTERRUPT_TIMEOUT_S`, `FORK_TIMEOUT_S`) are the settings `runtime_interrupt_timeout_s`, `runtime_fork_timeout_s` (`env.runtime_timeouts`); defaults unchanged.
+- 2026-12-04 — Row TT: the duck-typed stop `gate` on `run_loop` (before each model call) and `DrivenTurn`
+  (a request after the run's stop recorded `after_stop`, the session interrupted, then held).
 - 2026-12-05 — Row CAP: `harness_answer` answers a call carrying `arguments_error` as incomplete or not valid JSON, so a call the output limit cut (`models.types.CUT_OFF_ARGUMENTS`) is answered as cut off, never run on what arrived (F-1, ledger ar-b6f9d331: a cut `author_chain` reached its tool as `{}`).
 - 2026-12-05 — Row AUTH: `runtime.LoginRefused` and the optional `Runtime.fail_over`; `DrivenTurn`'s
   `Failed` branch fails a refused login over (`FAILOVER_EVENT` `auth.failover`, `FAILOVER_NOTICE`), the

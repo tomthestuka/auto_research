@@ -127,8 +127,9 @@ and formal.
 The team's data, and every product made from it, lives in a data store. The toolkit's
 `README.md` files say what its buckets, kinds and subjects mean.
 
-- Tools are your one way into the store: the analysts' toolkit tools read and write it, and their
-  catalog listings show what it holds. A member without those tools asks the analysts.
+- Tools are your one way into the store: the toolkit's tools read and write it, and its catalog
+  tool lists what it holds. A unit holding reader keys reads the store; an analyst runs the tools
+  that store a product.
 - A store file is named by a **record**, `{"store", "bucket", "key", "version_id"}`. Pass the
   record a tool or the catalog gave you, copied exactly. A product's record is the record of its
   `recipe.json`, which names the whole product; any other record names one file.
@@ -156,6 +157,11 @@ The team's data, and every product made from it, lives in a data store. The tool
 Each team member is a unit of this run; `list_peers` names them. Each kind of exchange has its own
 tool. Choose it by what you need back.
 
+The calls in one response run one after another, in the order you write them, and a long call
+holds every call after it: send a hand-off or a `message` before you start a long call. A time
+limit in a brief counts from when you receive that brief: run `date` in your shell when it
+arrives, and again before you judge whether its time is up.
+
 - **Talk: `message`.** A short text to a team member, or to the human when one is attending: a
   question about how a result was made, a clarification, a heads-up. It returns at once; the reply
   arrives later as a message, and `wait_for_reply` holds until it does. A member that has finished
@@ -175,8 +181,11 @@ tool. Choose it by what you need back.
 ?><?rebrief - **Your child units: `rebrief`.** `rebrief` hands a child its next brief once its report, or its
   failure, is in your inbox: it works on from what it did before, and its report arrives as the first
   did. A child the run started with you (`list_peers` shows it waiting for its first brief) takes its
-  first brief by `rebrief`. `list_peers` lists your children and your open jobs; `message` reaches a
-  child that has finished.
+  first brief by `rebrief`. `list_peers` lists your children and your open jobs, with how long a
+  working child has held its brief and when it last took a step; `message` reaches a child that has
+  finished. `stop` ends a child and every unit under it once its work no longer serves your task or
+  it has stalled: what they reported to you stays citable, and the stop counts toward your restart limit. With
+  work in progress, the first `stop` lists it; call `stop` again with `confirm` true to end it.
 ?>- **A hand-off: a brief.** When your report tools offer a brief (their `report` argument lists
   them), direction for the unit your report hands work to (a tool request) is a brief of its own
   beside your report, written with `write_report` and `report` set to the

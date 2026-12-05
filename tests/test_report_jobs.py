@@ -216,12 +216,10 @@ def test_an_absent_handle_is_a_resolve_problem_and_one_outside_the_scope_an_evid
 class _Records:
     """A unit's view of the store's records (``store.records.StoreRecords``' ``version_problem``)."""
 
-    def __init__(self, held=(), down=False):
-        self.held, self.down = set(held), down
+    def __init__(self, held=()):
+        self.held = set(held)
 
     def version_problem(self, argument, record):
-        if self.down:
-            raise ConnectionError("the gateway did not answer")
         return None if record["key"] in self.held else f"argument {argument}: no such version"
 
 
@@ -259,11 +257,22 @@ def test_a_brief_naming_a_record_the_human_retired_reads_the_stores_words(tmp_pa
         "superseded; read another product."]
 
 
-def test_a_store_that_does_not_answer_the_record_check_is_a_run_incident(tmp_path):
+def test_a_store_that_does_not_answer_the_record_check_is_a_run_incident(tmp_path, monkeypatch):
+    """The S3 half of the check through production's ``StoreRecords``: its gateway's port is closed
+    (botocore's transport error once its one attempt is spent); its catalog half (``retired``, a
+    Postgres this tier lacks) is stood in, answering that nothing is retired: that half's outage is the
+    worker test below, through production's ``retired``."""
+    from auto_research import env
+    from auto_research.store.records import StoreRecords
+
     _, workspace, cycle = _lead(tmp_path)
-    cycle.briefs["spec1"] = _spec_brief()
-    with pytest.raises(StoreUnreachable) as raised:
-        _run(turn_problems(None, UnitTurn(report=workspace, records=_Records(down=True))))
+    cycle.briefs["spec1"] = _spec_brief(validation_data=[RECORD])
+    view = _silent_store_view(tmp_path, monkeypatch)
+    timeouts = env.runtime_timeouts
+    monkeypatch.setattr(env, "runtime_timeouts", lambda: timeouts()._replace(store_s3_attempts=1))
+    monkeypatch.setattr(StoreRecords, "retired", lambda self, *args, **kwargs: None)
+    with pytest.raises(StoreUnreachable, match=r"the check of db data/k/s/a\.dat \(EndpointConnectionError") as raised:
+        _run(turn_problems(None, UnitTurn(report=workspace, records=view)))
     assert isinstance(raised.value, RunIncident)
     fault = HarnessFault(agent="analyst_lead", action="run_cycle", cause=raised.value, tool="turn_end")
     assert fault.account_wide  # the run stops; a shell resume restarts it (two failure scopes)
@@ -275,8 +284,9 @@ def test_a_store_that_does_not_answer_the_record_check_is_a_run_incident(tmp_pat
 
 @pytest.mark.parametrize("status", [403, 400])
 def test_a_store_that_answers_with_a_refusal_is_no_run_incident(tmp_path, status):
-    """Review RC0cd F6: only a store that does not answer (no connection, a timeout, a 5xx) stops the run;
-    a refusal it answered, or our own bug, stays what it is."""
+    """Review RC0cd F6: only a store that does not answer (botocore's transport error: no connection, a
+    timeout) or fails (a 5xx after botocore's retries; main's ruling, review F1) stops the run; a refusal
+    it answered (a 4xx), or our own bug, stays what it is."""
     from botocore.exceptions import ClientError
 
     class _Refusing(_Records):
@@ -290,12 +300,18 @@ def test_a_store_that_answers_with_a_refusal_is_no_run_incident(tmp_path, status
         _run(turn_problems(None, UnitTurn(report=workspace, records=_Refusing())))
     assert not isinstance(raised.value, RunIncident)
 
-    class _Busy(_Records):
-        def version_problem(self, argument, record):
-            raise ClientError({"Error": {"Code": "503"}, "ResponseMetadata": {"HTTPStatusCode": 503}}, "HeadObject")
+    from botocore.exceptions import EndpointConnectionError
 
-    with pytest.raises(StoreUnreachable):
-        _run(turn_problems(None, UnitTurn(report=workspace, records=_Busy())))
+    for outage in (EndpointConnectionError(endpoint_url="http://127.0.0.1:1"),  # no answer
+                   ClientError({"Error": {"Code": "503"}, "ResponseMetadata": {"HTTPStatusCode": 503}},
+                               "HeadObject")):  # the store failing
+
+        class _Busy(_Records):
+            def version_problem(self, argument, record, outage=outage):
+                raise outage
+
+        with pytest.raises(StoreUnreachable):
+            _run(turn_problems(None, UnitTurn(report=workspace, records=_Busy())))
 
 
 def test_a_toolkit_whose_branch_does_not_read_is_an_infrastructure_fault_not_an_uncommitted_tool(tmp_path):
@@ -382,21 +398,15 @@ def test_the_links_a_link_builds_on_are_shown_to_its_coder_and_colead_as_they_st
 
 
 def test_the_colead_reads_the_states_beside_the_brief(tmp_path):
-    from auto_research.agents.roles import AnalystColeadAgent
+    import json
+
     from auto_research.schemas import GateReport
+    from auto_research.units.colead import review_task
     from tests.test_review import _PASSING_JOBS
 
-    seen = {}
-
-    class _Colead(AnalystColeadAgent):
-        async def _file_verdict(self, payload, tools):
-            seen.update(payload)
-            return None
-
-    _run(_Colead(model=object(), prompt="p").review_tool(
-        ToolSpec.model_validate(_link(1)), diff="", tools=None,
-        gate=GateReport(passed=True, reason="", jobs=_PASSING_JOBS),
-        dependencies=["spec1: not committed"]))
+    seen = json.loads(review_task(ToolSpec.model_validate(_link(1)), diff="",
+                                  gate=GateReport(passed=True, reason="", jobs=_PASSING_JOBS),
+                                  dependencies=["spec1: not committed"]))
     assert seen["links_this_builds_on"] == ["spec1: not committed"]
 
 
@@ -462,8 +472,9 @@ def test_a_value_given_to_a_call_is_a_resolve_reference_for_any_argument(tmp_pat
 
 def _silent_store_view(tmp_path, monkeypatch, run_id="r1"):
     """A unit's view of the store's records (production's ``StoreRecords`` and its admin client) over a
-    declared store whose gateway does not answer: its S3 port is claimed and nothing listens there (the
-    network edge, faked by absence)."""
+    declared store whose gateway and catalog do not answer: their ports are claimed and nothing listens
+    there (the network edge, faked by absence)."""
+    from auto_research import env
     from auto_research.store.config import stores
     from auto_research.store.records import StoreRecords
     from tests.ports import free_ports
@@ -478,6 +489,8 @@ def _silent_store_view(tmp_path, monkeypatch, run_id="r1"):
         "admin_env": {"s3_access_key": "RC0_S3_KEY", "s3_secret_key": "RC0_S3_SECRET",
                       "catalog_password": "RC0_CATALOG"},
     }]})
+    real = env.runtime_timeouts  # one catalog attempt: the outage, not the wait, is under test
+    monkeypatch.setattr(env, "runtime_timeouts", lambda: real()._replace(store_catalog_retry_s=1e-9))
     return StoreRecords(agent="analyst_worker_0", run=run_id, stores=[store])
 
 

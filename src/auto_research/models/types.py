@@ -62,12 +62,14 @@ class ModelUsage(BaseModel):
     - ``cache_read_tokens`` — prompt tokens served from the provider cache
       (billed ~0.1x input).
     - ``cache_write_tokens`` — prompt tokens written to the cache (Anthropic
-      cache-creation, billed ~1.25x input; 0 where the provider caches
-      implicitly with no write premium).
+      cache creation; OpenAI's ``input_tokens_details.cache_write_tokens``, a subset of its
+      ``input_tokens`` taken out of ``input_tokens`` here; 0 where the provider reports none).
     - ``output_tokens`` — all generated tokens, **including** reasoning/thinking
       (providers bill thinking as output and count it here).
-    - ``reasoning_tokens`` — the reasoning/thinking subset of ``output_tokens``,
-      informational only (already priced within ``output_tokens``).
+    - ``reasoning_tokens`` — the reasoning/thinking subset of ``output_tokens``.
+
+    The counts are for display, metrics and the ledger; dollars come from ``vendor`` (user ruling
+    2026-12-02: billing is litellm's, ``observability.costs``).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -77,6 +79,11 @@ class ModelUsage(BaseModel):
     cache_read_tokens: int = Field(default=0, ge=0)
     cache_write_tokens: int = Field(default=0, ge=0)
     reasoning_tokens: int = Field(default=0, ge=0)
+    vendor: dict[str, Any] | None = None
+    """The vendor's own usage object, as JSON, as the adapter or runtime received it (Anthropic's
+    ``usage``, an OpenAI-dialect Responses ``usage``, Gemini's ``usageMetadata``): what litellm
+    prices, its cache lifetimes and tiers included. ``None`` for a usage known only by its counts
+    (a test double), which ``observability.costs`` prices from the counts and marks so."""
 
 
 class ToolCall(BaseModel):
@@ -369,8 +376,7 @@ class ModelResponse(BaseModel):
     Anthropic turn holds seven server calls in interleaved groups. **Never match by tool name** —
     our own *client* tools are named `web_search` and `web_fetch`, colliding with Anthropic's
     server tools of the same names. **Never key on OpenAI's `call_id`** — hosted mode sets it
-    `null` on both items and `_as_input_item` drops `None` values, so id-pairing would read `True`
-    on every real discovery turn.
+    `null` on both items, so id-pairing would read `True` on every real discovery turn.
 
     **Fail closed**: an unidentifiable server call reads `True`. A wrong hold costs one iteration;
     the wrong answer the other way cost a run ($42.11, 4 committed tools, 2026-09-10).
@@ -384,6 +390,23 @@ class ModelResponse(BaseModel):
     "no server tools", which is the honest answer for a turn no adapter captured."""
 
     usage: ModelUsage = Field(default_factory=ModelUsage)
+    """What the call is billed (every pass of a server-side tool loop included); never its size,
+    which :meth:`prompt_size` reads."""
+    prompt_tokens: int | None = Field(default=None, ge=0)
+    """The size in tokens of the request this turn answers, as the vendor read it, set by an
+    adapter whose usage is not that size: Anthropic's ``message_start`` usage (input + cache read +
+    cache write), since its final usage sums every pass of a server-side tool loop (Sonnet 5 with
+    tool search, 2026-12-02: ``message_start`` 7,164 = ``count_tokens``, final usage 14,752).
+    ``None``: the usage is one pass, and is the size."""
+
+    def prompt_size(self) -> int:
+        """The request's size in tokens, what compaction reads: :attr:`prompt_tokens` when the
+        adapter set it, else the usage's prompt classes."""
+        if self.prompt_tokens is not None:
+            return self.prompt_tokens
+        usage = self.usage
+        return usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens
+
     context_edits: list[dict[str, Any]] = Field(default_factory=list)
     """Provider-native context-management edits applied to THIS call (Anthropic context
     editing ``applied_edits``: each a plain dict with e.g. ``cleared_tool_uses`` /
@@ -410,7 +433,6 @@ class RoleModelConfig(BaseModel):
     (``models.registry.resolve``)."""
     provider: ProviderName
     model: str = Field(min_length=1)
-    priceMTk: dict[str, float] = Field(default_factory=dict)
     parameters: dict[str, Any] = Field(default_factory=dict)
     context_tokens: int | None = Field(default=None, ge=1)
     """An override of the member's input limit in tokens. Unset, the limit is litellm's

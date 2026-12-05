@@ -630,9 +630,9 @@ class CIStore:
         Returns the records as this store holds them, in the brief's order. Bytes come from
         :attr:`cache` when an earlier run of the same gate fetched them. Counted against
         :data:`SEED_MAX_BYTES`."""
-        import psycopg
         from psycopg.types.json import Jsonb
 
+        from auto_research.store import catalog
         from auto_research.store import reconcile as rc
 
         real, mine = self.mirror.admin_client("s3"), self.records.client(self.store.name)
@@ -684,7 +684,7 @@ class CIStore:
             meta[rc.META_SHA256] = hashlib.sha256(rewritten).hexdigest()
             marker = {**put(bucket, record["key"], rewritten, meta), "sha256": meta[rc.META_SHA256],
                       "size": len(rewritten)}
-            with psycopg.connect(self.store.admin_dsn(), autocommit=True) as conn:
+            with catalog.connect(self.store.admin_dsn(), autocommit=True) as conn:
                 answer = conn.execute("SELECT catalog.claim(%s)", (Jsonb(listed.recipe),)).fetchone()[0]
                 if answer["status"] != "claimed":
                     raise ValidationRefused(f"validation record {bucket}/{record['key']}: its recipe could not be "
@@ -729,8 +729,11 @@ class CIStore:
     async def _on_call(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         """One watched call: ``{"call", "tool"}`` opens the bracket (answered ``{"ok": true}`` once the
         store is listed); the next line, or the connection's end, closes it. What the store recorded
-        is kept in :attr:`calls`; the second answer follows."""
-        from auto_research.store.records import StoreRecordError
+        is kept in :attr:`calls`; the second answer follows. A store that refuses or does not answer
+        the opening read (``StoreRecordError``, ``StoreUnreachable``) is answered with its own error,
+        recorded for the call; one that did not answer (``StoreUnreachable``) is recorded
+        ``"unreachable": True``, a fault outside the change the gate does not judge (row G1)."""
+        from auto_research.store.records import StoreRecordError, StoreUnreachable
 
         try:
             begin = json.loads(await reader.readline() or b"{}")
@@ -740,8 +743,9 @@ class CIStore:
                     writer.write(b'{"ok": true}\n')
                     await writer.drain()
                     await reader.readline()
-            except StoreRecordError as exc:
-                self.calls.append({"call": call, "tool": tool, "error": str(exc)})
+            except (StoreRecordError, StoreUnreachable) as exc:
+                self.calls.append({"call": call, "tool": tool, "error": str(exc),
+                                   **({"unreachable": True} if isinstance(exc, StoreUnreachable) else {})})
                 writer.write((json.dumps({"ok": False, "error": str(exc)}) + "\n").encode())
             else:
                 self.calls.append(await asyncio.to_thread(self._facts, call, tool, io))
@@ -758,7 +762,9 @@ class CIStore:
         import psycopg
         from psycopg.types.json import Jsonb
 
+        from auto_research.store import catalog
         from auto_research.store.reconcile import RECIPE_FILE, RECIPE_FILE_MAX
+        from auto_research.store.records import StoreUnreachable
 
         client = self.records.client(self.store.name)
         writes = []
@@ -782,10 +788,10 @@ class CIStore:
                     recipe = parsed.get("recipe") if isinstance(parsed, dict) else None
                     if isinstance(recipe, dict):
                         try:
-                            with psycopg.connect(self.store.admin_dsn(), autocommit=True) as conn:
+                            with catalog.connect(self.store.admin_dsn(), autocommit=True) as conn:
                                 entry["recipe_hash_computed"] = conn.execute(
                                     "SELECT catalog.recipe_hash(%s)", (Jsonb(recipe),)).fetchone()[0]
-                        except psycopg.Error as exc:
+                        except (psycopg.Error, StoreUnreachable) as exc:
                             entry["read_error"] = f"the catalog did not hash its recipe ({type(exc).__name__}: {exc})"
             writes.append(entry)
         facts = {"call": call, "tool": tool, "flags": sorted(io.flags), "carried": sorted(io.carried),
@@ -796,7 +802,7 @@ class CIStore:
         reads = [r.object for r in io.reads if r.object is not None]
         hashes = sorted({(w.get("metadata") or {}).get("recipe-hash") for w in writes} - {None})
         try:
-            with psycopg.connect(self.store.admin_dsn(), autocommit=True) as conn:
+            with catalog.connect(self.store.admin_dsn(), autocommit=True) as conn:
                 def product_of(o: Mapping[str, Any]) -> str | None:
                     row = conn.execute("SELECT recipe_hash FROM catalog.object WHERE store = %s AND bucket = %s "
                                        "AND key = %s AND version_id = %s",
@@ -814,7 +820,7 @@ class CIStore:
                         "inputs": [{**i, "product": product_of(i)} for i in (row[2] or {}).get("inputs", [])
                                    if isinstance(i, dict)]}
                 facts["products"] = products
-        except psycopg.Error as exc:
+        except (psycopg.Error, StoreUnreachable) as exc:
             facts["catalog_error"] = f"{type(exc).__name__}: {exc}"
         return facts
 
@@ -922,15 +928,15 @@ class CIStore:
         file's record)``. Counted against :data:`SEED_MAX_BYTES`."""
         import io
 
-        import psycopg
         from psycopg.types.json import Jsonb
 
+        from auto_research.store import catalog
         from auto_research.store import reconcile as rc
 
         def keep(o: Mapping[str, Any]) -> dict[str, str]:
             return {k: o[k] for k in ("store", "bucket", "key", "version_id")}
 
-        with self._seed_lock, psycopg.connect(self.store.admin_dsn(), autocommit=True) as conn:
+        with self._seed_lock, catalog.connect(self.store.admin_dsn(), autocommit=True) as conn:
             answer = conn.execute("SELECT catalog.claim(%s)", (Jsonb(recipe),)).fetchone()[0]
             if answer["status"] == "reuse":
                 prefix = f"{recipe['kind']}/{recipe['subject']}/{answer['recipe_hash'][:8]}"

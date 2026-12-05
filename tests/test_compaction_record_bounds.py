@@ -221,19 +221,20 @@ def test_the_cap_is_measured_at_the_units_own_characters_per_token(monkeypatch):
     assert context._chars_per_token(host, measured, []) == 2.0
     result = _compact(host, measured, use_fork=False)
     assert result.record_tokens == math.ceil(len(result.text) / 2.0)
-    # A tool search sums its passes' usage; a reading outside any tokenizer's range: no measurement.
+    # A tool search whose billed usage sums its passes is measured at the adapter's size (C2).
     searched = list(measured)
-    searched[-2] = measured[-2].model_copy(update={"provider_parts": [
-        {"type": "server_tool_use", "name": "tool_search_tool_regex"}]})
+    searched[-2] = measured[-2].model_copy(update={
+        "provider_parts": [{"type": "server_tool_use", "name": "tool_search_tool_regex"}],
+        "usage": ModelUsage(input_tokens=40_000), "prompt_tokens": 2_003})
+    assert context._chars_per_token(host, searched, []) == 2.0
+    # A reading outside any tokenizer's range: no measurement.
     implausible = list(measured)
     implausible[-2] = measured[-2].model_copy(update={"usage": ModelUsage(input_tokens=40_000)})
-    for messages in (searched, implausible):
-        assert context._chars_per_token(host, messages, []) is None
+    assert context._chars_per_token(host, implausible, []) is None
     assert _compact(host, implausible, use_fork=False).record_tokens == math.ceil(
         len(result.text) / context.CHARS_PER_TOKEN)
-    # Either is passed over for the reading before it.
-    for later in (searched[-2:], implausible[-2:]):
-        assert context._chars_per_token(host, [*measured, *later], []) == 2.0
+    # It is passed over for the reading before it.
+    assert context._chars_per_token(host, [*measured, *implausible[-2:]], []) == 2.0
 
 
 def test_the_ledger_thread_folds_older_team_texts_and_keeps_the_humans(monkeypatch):

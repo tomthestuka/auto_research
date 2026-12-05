@@ -81,7 +81,8 @@ def _config_problems(store, mounts: list[Path]) -> list[str]:
 def _default_problems(declared) -> list[str]:
     """The default store (``DEFAULT_STORE``) missing from ``declared``."""
     return [] if any(s.name == DEFAULT_STORE for s in declared) else [
-        f"no store is named {DEFAULT_STORE!r}, the default store units' keys and the lead's catalog query "
+        f"no store is named {DEFAULT_STORE!r}, the default store units' keys and the toolkit's catalog "
+        "tool (data_catalog) "
         f"bind to (declared: {', '.join(s.name for s in declared)}); name one store {DEFAULT_STORE!r}"]
 
 
@@ -99,7 +100,7 @@ def config_defects() -> list[str]:
 
 def check_store_config() -> None:
     """The block parses; it declares the default store (``DEFAULT_STORE``: the one units' keys and the
-    lead's catalog query bind to); each store's admin variables are set; no jail may bind a local
+    toolkit's catalog tool (data_catalog) bind to); each store's admin variables are set; no jail may bind a local
     store's folders (its objects are reached only through the gateway, its state holds the IAM
     secrets)."""
     try:
@@ -234,22 +235,22 @@ def ready_problems(store) -> list[str]:
 
 
 async def _catalog_problem(store) -> str | None:
-    """Why ``store``'s catalog does not serve: it refuses the admin role, does not answer, or its schema
-    is not the one this code reads (``store.catalog.check_schema``); None when it serves."""
+    """Why ``store``'s catalog does not serve: it refuses the admin role (``catalog.aconnect`` raised the
+    server's answer), does not answer (``StoreUnreachable`` once ``store_catalog_retry_s`` is spent), or
+    its schema is not the one this code reads (``store.catalog.check_schema``); None when it serves."""
     import psycopg
 
-    from auto_research.store.catalog import check_schema
+    from auto_research.store.catalog import aconnect, check_schema
+    from auto_research.store.records import StoreUnreachable
 
     try:
         dsn = store.admin_dsn()
         try:
-            psycopg.connect(dsn, connect_timeout=5).close()
+            await (await aconnect(dsn)).close()
+        except StoreUnreachable as exc:
+            return f"the catalog does not answer: {exc}"
         except psycopg.OperationalError as exc:
-            # A failed connection carries no SQLSTATE: the server's FATAL text says why.
-            refused = any(t in str(exc) for t in ("password authentication failed", "does not exist",
-                                                  "no pg_hba.conf entry"))
-            return ("the catalog " + ("refuses the admin role" if refused else "does not answer")
-                    + f": {str(exc).strip()}")
+            return f"the catalog refuses the admin role: {str(exc).strip()}"
         await check_schema(dsn)
     except Exception as exc:  # noqa: BLE001 - reported as the store's problem
         return str(exc)

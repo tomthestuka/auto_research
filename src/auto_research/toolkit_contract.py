@@ -5,7 +5,7 @@ top-level folders are its packages, the package an author mirrors, the branch th
 onto, how its fast tests are selected) is a field of :class:`ToolkitContract`. The contracts come
 from the ``toolkits:`` block of ``orchestration.yaml``, a list of one or more toolkits (CLAUDE.md
 §9.5). Code reads these facts through this module only. Each unit runs the toolkits its definition
-names (``UnitDefinition.toolkits``; an executing unit exactly one, :func:`unit_toolkit`); the first
+names (``UnitDefinition.toolkits``, :func:`unit_toolkits`, the first its default); the first
 declared toolkit is :func:`toolkit` (the coding pipeline's target travels with its session; a
 pipeline function run by hand takes :func:`pipeline_toolkit`).
 Toolkits side by side share no name,
@@ -30,7 +30,7 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from auto_research.config_paths import orchestration_yaml
+from auto_research.config_paths import load_yaml, orchestration_yaml
 
 
 #: The toolkit's top-level folder of environment definitions (``envs/<name>/``): never a package.
@@ -196,7 +196,7 @@ def toolkits(config: dict | None = None) -> list[ToolkitContract]:
         path = orchestration_yaml()
         try:
             with path.open("r", encoding="utf-8") as handle:
-                data = yaml.safe_load(handle) or {}
+                data = load_yaml(handle) or {}
         except OSError as exc:
             raise ValueError(f"{path}: cannot read the toolkit contract ({exc})") from exc
         _BOUND = _parse(data, str(path))
@@ -205,19 +205,26 @@ def toolkits(config: dict | None = None) -> list[ToolkitContract]:
 
 def toolkit(config: dict | None = None) -> ToolkitContract:
     """The first declared toolkit: what a reader needing one toolkit and no unit takes (a unit's own
-    is its definition's, :func:`unit_toolkit`; the coding pipeline's target, its session's)."""
+    are its definition's, :func:`unit_toolkits`; the coding pipeline's target, its session's)."""
     return toolkits(config)[0]
 
 
-def unit_toolkit(definition) -> ToolkitContract:
-    """The toolkit an executing unit's REPL and shell run on: the one its definition names
-    (``UnitDefinition.toolkits``). An executing unit names exactly one: its receipts and its store
-    writes stamp one toolkit commit per process. Raises ``ValueError`` otherwise (the launch's
-    ``toolkit_grants`` item refuses such a definition first)."""
-    if len(definition.toolkits) != 1:
-        raise ValueError(f"unit {definition.name} runs its tools in one toolkit's processes; name exactly "
-                         f"one toolkit under toolkits (found {len(definition.toolkits)})")
-    return toolkit_named(definition.toolkits[0])
+def unit_toolkits(definition) -> list[ToolkitContract]:
+    """The toolkits a unit runs: the ones its definition names (``UnitDefinition.toolkits``), in order;
+    the first is its default (its shell, default REPL and agent process start in that toolkit's
+    ``default_env``). Each runs in REPLs of its own (``sandbox.persistent.PersistentSandbox``), so each
+    process stamps its own toolkit's commit. Raises ``ValueError`` for a name the contract does not
+    declare (:func:`toolkit_named`), for an executing unit naming none (its REPL and shell run on its
+    default toolkit) and for a name given twice (one REPL per toolkit)."""
+    if definition.execution and not definition.toolkits and "submission" not in definition.reach.read:
+        # Row C1: a unit whose reach reads a submission (the co-lead) runs that tree's code, as navigation.
+        raise ValueError(f"unit {definition.name} runs its tools in its toolkits' processes; name at least "
+                         "one toolkit under toolkits (the first is its default)")
+    twice = sorted({name for name in definition.toolkits if list(definition.toolkits).count(name) > 1})
+    if twice:
+        raise ValueError(f"unit {definition.name} names {', '.join(twice)} more than once under toolkits; "
+                         "name each toolkit once")
+    return [toolkit_named(name) for name in definition.toolkits]
 
 
 def toolkit_named(name: str, config: dict | None = None) -> ToolkitContract:
@@ -339,7 +346,7 @@ def read_ci(contract: ToolkitContract) -> ToolkitCi:
     sha = hashlib.sha256(data).hexdigest()
     where = f"toolkit {contract.name}: {contract.root / CI_FILE}"
     try:
-        block = yaml.safe_load(data.decode("utf-8"))
+        block = load_yaml(data.decode("utf-8"))
         if not isinstance(block, dict) or set(block) != {"jobs"} or not isinstance(block["jobs"], list):
             raise ValueError("the file holds one key, `jobs:`, a list of jobs {name, tests, marks, env}")
         jobs = [CiJob.model_validate(entry) for entry in block["jobs"]]
@@ -516,8 +523,8 @@ def check_toolkit_grants() -> None:
     a seat's edit may name, is a toolkit. Its root is a git checkout (a ``.git`` there) whose HEAD
     commit reads (``provenance.capture.toolkit_commit``, the commit every receipt of its tools
     stamps), with at least one package holding a non-empty ``TOOL_MANIFEST`` dict literal (read as
-    data); a refusal names the units that name it. An executing unit names exactly one toolkit
-    (:func:`unit_toolkit`). The authoring branch and a clean tree are
+    data); a refusal names the units that name it. A unit may name several, an executing one at least
+    one (:func:`unit_toolkits`). The authoring branch and a clean tree are
     ``check_toolkit_branch_clean``'s (preflight ``toolkit_branch_clean``), which runs on a checkout."""
     from auto_research.provenance.capture import toolkit_commit
     from auto_research.sandbox.registry import manifest_literal
@@ -528,11 +535,10 @@ def check_toolkit_grants() -> None:
     # Each template and each starting seat of the launch (its edits applied); a name outside the
     # contract fails the load.
     for label, definition in launch_definitions().items():
-        if definition.execution:
-            try:
-                unit_toolkit(definition)
-            except ValueError as exc:
-                problems.append(str(exc) if label == definition.name else f"{label}: {exc}")
+        try:
+            unit_toolkits(definition)
+        except ValueError as exc:
+            problems.append(str(exc) if label == definition.name else f"{label}: {exc}")
         for name in definition.toolkits:
             named.setdefault(name, []).append(label)
     for contract in toolkits():
@@ -582,7 +588,7 @@ def check_toolkit_stores() -> None:
             contract = toolkit_named(toolkit_name)
             declared = None
             try:
-                data = yaml.safe_load((contract.root / "storelib" / "tool_config.yaml").read_text(encoding="utf-8"))
+                data = load_yaml((contract.root / "storelib" / "tool_config.yaml").read_text(encoding="utf-8"))
                 declared = data.get("stores") if isinstance(data, dict) else None
             except (OSError, UnicodeDecodeError, yaml.YAMLError):
                 pass
@@ -689,7 +695,7 @@ def test_data(config: dict | None = None) -> dict[str, Path]:
     that is not lowercase ``[a-z][a-z0-9_]*`` or a folder that is not an absolute path."""
     if config is None:
         with orchestration_yaml().open("r", encoding="utf-8") as handle:
-            config = yaml.safe_load(handle) or {}
+            config = load_yaml(handle) or {}
     block = config.get("test_data") or {}
     if not isinstance(block, dict):
         raise ValueError(f"test_data is a mapping of data set name to folder (found {type(block).__name__})")

@@ -529,7 +529,7 @@ class _FailsOnInterrupt(_Runtime):
 
 def test_a_runtime_that_fails_after_the_interrupt_ends_the_drain():
     """A cancel interrupts the runtime and reads on to its end: a ``Failed`` ends it as a
-    ``Stopped`` does, at once (it used to wait out ``INTERRUPT_TIMEOUT_S``)."""
+    ``Stopped`` does, at once (it used to wait out ``runtime_interrupt_timeout_s``)."""
     driven, runtime, _, turn, door = _driven([Calls([(WORK, {})])] * 50, cap=40)
     failing = _FailsOnInterrupt(list(runtime.script), door)
     driven.runtime = failing

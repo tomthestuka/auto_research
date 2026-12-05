@@ -1,26 +1,22 @@
 """Per-call LLM cost accounting, accumulated per run and recorded in the monitor ledger.
 
-Cost is priced at the rates the run's launch resolved from aggregated online sources (models.dev,
-then litellm's live map, then ``config/models.yaml`` ``priceMTk``; ``observability.prices``, user
-ruling 2026-11-30) and recorded on the ledger (``cost.prices``); a resume books at what its launch
-recorded. The four neutral :class:`ModelUsage` token classes are non-overlapping, so cost is a plain
-weighted sum.
+Dollars come from outside (user rulings 2026-12-02): every call of our own harness, every Codex
+unit request and every coder (Codex) request is priced by litellm's cost functions over the
+vendor's own usage object (:attr:`ModelUsage.vendor`), at the price map the run's launch took and
+recorded (``observability.prices``); a claude-agent-sdk unit's spend is Claude Code's own
+``total_cost_usd`` (:meth:`CostMeter.record_session_total`). We keep no price arithmetic of ours.
 
 **Where cost is written:** into the run's **monitor JSONL**, as one ``cost.call`` event per call
 plus a cumulative ``cost_usd_total`` stamped on *every* monitor event. The monitor JSONL is the
-single source of truth for a run ([J1]) — recording and replay both read it, so a parallel cost log
-can neither drift from it nor need per-run attribution bolted on. (The pre-2026-07-29
-``<runtime_dir>/cost_ledger.jsonl`` is gone: it was a second, run-blind log whose rows also
-under-counted, and nothing derived from it that the event stream cannot answer.)
+single source of truth for a run ([J1]): recording and replay both read it.
 
 A :class:`CostMeter` is installed per run by ``run_research`` and found through a
 :class:`~contextvars.ContextVar`, because the cost chokepoint
 (:func:`~auto_research.observability.tracing.traced_model_call`) sits far below any run object.
-Calls made with no meter installed — a bare probe script, an isolated live test — are simply not
+Calls made with no meter installed (a bare probe script, an isolated live test) are not
 accumulated; wire a meter (``install_cost_meter(monitor=…)``) when such a caller wants the record.
 """
 
-import os
 from contextvars import ContextVar
 from pathlib import Path
 from threading import Lock
@@ -30,33 +26,20 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from auto_research.env import runtime_data_dir  # noqa: F401 — re-exported for observability callers
 from auto_research.models.types import ModelUsage, ProviderName, RoleModelConfig
-from auto_research.observability.prices import (
-    PRICES_EVENT,
-    ModelPrice,
-    PriceBook,
-    litellm_candidates,
-    unbound_price,
-)
+from auto_research.observability import prices
+from auto_research.observability.prices import PriceMap
 
-
-class TokenRates(BaseModel):
-    """Per-token USD rates for one model's four billable token classes."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    input: float = Field(ge=0)
-    output: float = Field(ge=0)
-    cache_read: float = Field(ge=0)
-    cache_write: float = Field(ge=0)
-    source: str  # which source priced this call: "models.dev", "litellm", "config", or "a+b" (highest)
+#: ``CallCost.price_source`` values.
+LITELLM, LITELLM_COUNTS, CLAUDE_SDK, UNPRICED = "litellm", "litellm_counts", "claude_sdk", "unpriced"
 
 
 class CallCost(BaseModel):
-    """One priced LLM call — the payload of a ``cost.call`` monitor event.
+    """One priced LLM call: the payload of a ``cost.call`` monitor event.
 
-    Token classes mirror :class:`ModelUsage` (non-overlapping). Cost is broken out per class so a
-    rollup can attribute spend to caching vs. fresh input vs. output. Every field defaults, so a
-    row recorded by an older/newer build still validates.
+    Token classes mirror :class:`ModelUsage` (non-overlapping), for display. The dollars are
+    litellm's: its prompt side (fresh input, cache reads and writes at their own rates) and its
+    completion side. Every field but the four names defaults; a row recorded before 2026-12-02
+    (with ``cache_read_cost_usd``) is read as JSON by the ledger's readers, never validated.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -71,48 +54,22 @@ class CallCost(BaseModel):
     cache_write_tokens: int = Field(default=0, ge=0)
     reasoning_tokens: int = Field(default=0, ge=0)
     input_cost_usd: float = Field(default=0.0, ge=0)
+    """litellm's prompt-side cost: fresh input, cache reads and cache writes."""
     output_cost_usd: float = Field(default=0.0, ge=0)
-    cache_read_cost_usd: float = Field(default=0.0, ge=0)
-    cache_write_cost_usd: float = Field(default=0.0, ge=0)
     total_cost_usd: float = Field(default=0.0, ge=0)
     failed_attempt: bool = False
     """The call raised after the vendor had billed tokens (a stream cut by silence or the backstop,
     an error event, an answer our extraction refused): booked from the usage it reported."""
-    price_source: str = "config"
+    price_source: str = LITELLM
+    """``litellm`` (the vendor's usage object) | ``litellm_counts`` (a usage known only by its
+    counts, reshaped into the vendor's object) | ``claude_sdk`` (Claude Code's own cost of a
+    session) | ``unpriced`` (litellm refused it: ``price_error`` says why; booked at $0)."""
+    price_error: str | None = None
+    usage: dict[str, Any] | None = None
+    """The vendor's usage object the row was priced from (``ModelUsage.vendor``)."""
     billed: str = "api"
     """Who pays (row AUTH): ``api`` (a metered key) or ``subscription`` (an official agent harness on
     its vendor's login, ``models.logins``); its dollar figure is the runtime's own report either way."""
-    """Which source priced this row: ``models.dev`` | ``litellm`` | ``config`` | ``<a>+<b>`` (the
-    highest of both, a provider priced by time of day) | ``claude_sdk`` (the coder's Agent-SDK
-    session reports its own dollar cost, so no token pricing of ours is involved)."""
-
-
-# Cached once: importing litellm is heavy. Read only for context windows; prices come from
-# ``observability.prices``.
-_LITELLM_MODEL_COST: dict | None = None
-_LITELLM_TRIED = False
-
-
-def _litellm_model_cost() -> dict:
-    """Return litellm's ``model_cost`` map (lazy, cached). ``{}`` if litellm is unavailable."""
-
-    global _LITELLM_MODEL_COST, _LITELLM_TRIED
-    if not _LITELLM_TRIED:
-        _LITELLM_TRIED = True
-        try:
-            # litellm's import loads a `.env` from wherever it finds one unless its mode is
-            # PRODUCTION (`litellm._process_defaults.apply_process_defaults`); our keys are loaded
-            # by `env.py` alone (user ruling 2026-12-02).
-            os.environ["LITELLM_MODE"] = "PRODUCTION"
-            import litellm  # heavy import — done once, only for the context windows
-
-            _LITELLM_MODEL_COST = dict(litellm.model_cost)
-        except Exception:  # noqa: BLE001 — any litellm import/attr failure → no window known
-            _LITELLM_MODEL_COST = {}
-    return _LITELLM_MODEL_COST or {}
-
-
-_litellm_candidates = litellm_candidates
 
 
 def context_window_for(config: RoleModelConfig) -> int | None:
@@ -122,67 +79,88 @@ def context_window_for(config: RoleModelConfig) -> int | None:
 
     if config.context_tokens:
         return int(config.context_tokens)
-    cost = _litellm_model_cost()
-    for key in _litellm_candidates(config.provider, config.model):
-        entry = cost.get(key) or {}
-        window = entry.get("max_input_tokens")
+    try:
+        held = prices.litellm().model_cost
+        keys = prices.map_keys(config.provider, config.model)
+    except Exception:  # noqa: BLE001 — litellm unavailable: no window known
+        return None
+    for key in keys:
+        window = (held.get(key) or {}).get("max_input_tokens")
         if isinstance(window, int | float) and window > 0:
             return int(window)
     return None
 
 
-def _token_rates(price: ModelPrice) -> TokenRates:
-    """A price (USD per million tokens) as per-token rates."""
+def vendor_usage(provider: str, usage: ModelUsage) -> dict[str, Any]:
+    """The vendor's usage object of ``usage``: its own when the adapter kept it, else its counts in
+    the vendor's shape (Anthropic's ``usage``; Gemini's ``usageMetadata``; an OpenAI-dialect
+    Responses ``usage`` for the other four): a usage known only by its counts (a test double)."""
 
-    return TokenRates(
-        input=price.input / 1_000_000,
-        output=price.output / 1_000_000,
-        cache_read=price.cache_read / 1_000_000,
-        cache_write=price.cache_write / 1_000_000,
-        source=price.source,
-    )
+    if usage.vendor is not None:
+        return usage.vendor
+    if provider == "anthropic":
+        return {"input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens,
+                "cache_read_input_tokens": usage.cache_read_tokens,
+                "cache_creation_input_tokens": usage.cache_write_tokens}
+    if provider == "google":
+        return {"promptTokenCount": usage.input_tokens + usage.cache_read_tokens,
+                "cachedContentTokenCount": usage.cache_read_tokens,
+                "candidatesTokenCount": usage.output_tokens - usage.reasoning_tokens,
+                "thoughtsTokenCount": usage.reasoning_tokens,
+                "totalTokenCount": usage.input_tokens + usage.cache_read_tokens + usage.output_tokens}
+    total = usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens
+    return {"input_tokens": total,
+            "input_tokens_details": {"cached_tokens": usage.cache_read_tokens,
+                                     "cache_write_tokens": usage.cache_write_tokens},
+            "output_tokens": usage.output_tokens,
+            "output_tokens_details": {"reasoning_tokens": usage.reasoning_tokens},
+            "total_tokens": total + usage.output_tokens}
 
 
-def token_rates_for(config: RoleModelConfig) -> TokenRates:
-    """The rates a call of ``config`` is booked at: in a run, the rates its launch resolved and
-    recorded (``cost.prices``, bound to the run's meter); outside one, or for a model the run's book
-    does not hold, the cached source copies (never a fetch), then ``priceMTk``."""
+def _litellm_usage(provider: str, raw: dict[str, Any]) -> Any:
+    """litellm's ``Usage`` for a vendor's usage object (litellm internals, pinned by version and by
+    ``tests/test_litellm_pricing.py``)."""
 
-    meter = current_cost_meter()
-    book = meter.prices if meter is not None else None
-    price = book.lookup(config.provider, config.model) if book is not None else None
-    return _token_rates(price if price is not None else unbound_price(config))
+    if provider == "anthropic":
+        from litellm.llms.anthropic.chat.transformation import AnthropicConfig
+
+        return AnthropicConfig().calculate_usage(raw, reasoning_content=None)
+    if provider == "google":
+        from litellm.llms.vertex_ai.gemini.vertex_and_google_ai_studio_gemini import VertexGeminiConfig
+
+        return VertexGeminiConfig._calculate_usage({"usageMetadata": raw})
+    from litellm.responses.utils import ResponseAPILoggingUtils
+
+    return ResponseAPILoggingUtils.transform_response_api_usage_to_chat_usage(raw)
 
 
-def cost_for_call(role: str, config: RoleModelConfig, usage: ModelUsage) -> CallCost:
-    """Price one call from resolved rates and token usage.
+def cost_for_call(role: str, config: RoleModelConfig, usage: ModelUsage,
+                  prices_map: PriceMap | None = None) -> CallCost:
+    """Price one call: litellm's ``cost_per_token`` over the vendor's usage object, at the model's
+    entry in ``prices_map`` (the run's, recorded on ``run.start``), handed to litellm as the
+    model's information; with no map, or a model it does not record, at litellm's own map. A call
+    litellm refuses is booked ``unpriced`` at $0 with its reason, never raised: cost accounting
+    never breaks a model call (preflight refuses a member litellm cannot price, so a run meets this
+    only for a member outside its config)."""
 
-    Prices each non-overlapping token class at its own rate; ``reasoning_tokens`` carries no separate
-    charge (it is a subset of ``output_tokens``, already priced).
-    """
-
-    rates = token_rates_for(config)
-    input_cost = usage.input_tokens * rates.input
-    output_cost = usage.output_tokens * rates.output
-    cache_read_cost = usage.cache_read_tokens * rates.cache_read
-    cache_write_cost = usage.cache_write_tokens * rates.cache_write
-    return CallCost(
-        role=role,
-        member=config.name,
-        provider=config.provider,
-        model=config.model,
-        input_tokens=usage.input_tokens,
-        output_tokens=usage.output_tokens,
-        cache_read_tokens=usage.cache_read_tokens,
-        cache_write_tokens=usage.cache_write_tokens,
-        reasoning_tokens=usage.reasoning_tokens,
-        input_cost_usd=input_cost,
-        output_cost_usd=output_cost,
-        cache_read_cost_usd=cache_read_cost,
-        cache_write_cost_usd=cache_write_cost,
-        total_cost_usd=input_cost + output_cost + cache_read_cost + cache_write_cost,
-        price_source=rates.source,
-    )
+    raw = vendor_usage(config.provider, usage)
+    row = CallCost(
+        role=role, member=config.name, provider=config.provider, model=config.model,
+        input_tokens=usage.input_tokens, output_tokens=usage.output_tokens,
+        cache_read_tokens=usage.cache_read_tokens, cache_write_tokens=usage.cache_write_tokens,
+        reasoning_tokens=usage.reasoning_tokens, usage=raw,
+        price_source=LITELLM if usage.vendor is not None else LITELLM_COUNTS)
+    found = prices_map.entry_for(config.provider, config.model) if prices_map is not None else None
+    try:
+        prompt, completion = prices.litellm().cost_per_token(
+            model=config.model, custom_llm_provider=prices.provider_of(config.provider),
+            usage_object=_litellm_usage(config.provider, raw),
+            requested_model_info_override={**found[1], "key": found[0]} if found is not None else None)
+    except Exception as exc:  # noqa: BLE001 — recorded on the row, never raised into the call
+        return row.model_copy(update={"price_source": UNPRICED,
+                                      "price_error": f"{type(exc).__name__}: {str(exc)[:300]}"})
+    return row.model_copy(update={"input_cost_usd": float(prompt), "output_cost_usd": float(completion),
+                                  "total_cost_usd": float(prompt) + float(completion)})
 
 
 class CostMeter:
@@ -190,9 +168,9 @@ class CostMeter:
 
     Two producers feed it, and both land in the same ``cost.call`` event stream:
 
-    - our own provider calls, priced here from token usage (``record_call``);
-    - the tool-authoring **coder**, which is the Claude Agent SDK — a separate process making its
-      own API calls, so it never passes through our provider layer. Its ``ResultMessage``
+    - calls litellm prices from the vendor's usage object (``record_call``, :meth:`record`): our
+      own provider calls, Codex unit requests, the Codex coder's requests;
+    - a Claude Code process (a claude-agent-sdk unit, the Claude coder), whose ``ResultMessage``
       reports a *session-cumulative* dollar figure, which ``record_session_total`` converts to a
       per-turn delta (``price_source="claude_sdk"``, no token attribution of ours).
 
@@ -207,18 +185,13 @@ class CostMeter:
         self._total_usd = 0.0
         self._calls = 0
         self._session_totals: dict[str, float] = {}
-        #: The run's resolved prices (``observability.prices``), bound at launch or from the ledger on
-        #: a resume; ``None`` until then (every call then priced from the cached copies and config).
-        self.prices: PriceBook | None = None
-
-    async def bind_prices(self, book: PriceBook) -> None:
-        """Book every later call at ``book`` and record it on the ledger (``cost.prices``), once per
-        run: a resume binds the recorded book through :meth:`seed_from_ledger` instead."""
-
-        self.prices = book
-        if self.monitor is not None:
-            await self.monitor.record("run", PRICES_EVENT, level=3, summary=book.summary(),
-                                      data=book.model_dump(mode="json"))
+        #: The litellm price map the run is priced at (``observability.prices``): taken at launch
+        #: (preflight ``model_prices``) and recorded on ``run.start``, or read back from it on a
+        #: resume; ``None`` until then.
+        self.prices: PriceMap | None = None
+        #: A resumed run whose ``run.start`` recorded no price map (launched before 2026-12-02):
+        #: the preflight item then binds the map loaded now and warns.
+        self.unrecorded_prices = False
 
     @property
     def total_usd(self) -> float:
@@ -249,26 +222,26 @@ class CostMeter:
         from zero). The ledger is the record, so the meter reads its own history back. A fresh
         run's ledger holds no ``cost.call`` rows, which makes this a no-op there.
 
-        A started run's ledger (one holding ``run.start``) also gives back the prices its launch
-        recorded (the last ``cost.prices`` line), bound so the resume books at them and never fetches;
-        a launch that never started (no ``run.start``) starts afresh and resolves its own.
+        A started run's ledger (one holding ``run.start``) also gives back the price map its launch
+        recorded there (``prices``), so the resume prices as its launch did; a launch that never
+        started (no ``run.start``) takes its own.
         """
 
         from auto_research.monitor.events import read_rows
 
         total, calls = 0.0, 0
-        started, recorded = False, None
-        for event in read_rows(path, needles=('"cost.call"', f'"{PRICES_EVENT}"', '"run.start"')):
+        start: dict[str, Any] | None = None
+        for event in read_rows(path, needles=('"cost.call"', '"run.start"')):
             name = event.get("event")
-            if name == "run.start":
-                started = True
-            elif name == PRICES_EVENT:
-                recorded = event.get("data") or {}
+            if name == "run.start" and start is None:
+                start = event.get("data") or {}
             elif name == "cost.call":
                 total += float((event.get("data") or {}).get("total_cost_usd", 0.0) or 0.0)
                 calls += 1
-        if started and recorded is not None:
-            self.prices = PriceBook.model_validate(recorded)
+        if start is not None:
+            recorded = start.get("prices")
+            self.prices = PriceMap.model_validate(recorded) if recorded is not None else None
+            self.unrecorded_prices = recorded is None
         if calls:
             with self._lock:
                 self._total_usd += total
@@ -283,12 +256,12 @@ class CostMeter:
         ``failed_attempt`` marks a call that raised after billing (``CallCost.failed_attempt``),
         ``billed`` who pays for it (``CallCost.billed``)."""
 
-        cost = cost_for_call(role, config, usage)
+        cost = cost_for_call(role, config, usage, self.prices)
         if failed_attempt:
             cost = cost.model_copy(update={"failed_attempt": True})
         if billed != "api":
             cost = cost.model_copy(update={"billed": billed})
-        await self._add(cost)
+        await self.record(cost)
         return cost
 
     async def record_session_total(
@@ -319,13 +292,13 @@ class CostMeter:
             provider=provider,
             model=model,
             total_cost_usd=delta,
-            price_source="claude_sdk",
+            price_source=CLAUDE_SDK,
             billed=billed,
         )
-        await self._add(cost)
+        await self.record(cost)
         return delta
 
-    async def _add(self, cost: CallCost) -> None:
+    async def record(self, cost: CallCost) -> None:
         """Accumulate one priced call, then emit its ``cost.call`` monitor event.
 
         The total is updated **before** the event is recorded (and the lock released before that

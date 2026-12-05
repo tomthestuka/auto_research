@@ -53,13 +53,14 @@ def make_toolkit(tmp_path, monkeypatch):
                                       **overrides)
         named = (contract or {}).get("name") or fixture.TOOLKIT_NAME
         if named != fixture.TOOLKIT_NAME:
-            # The worker's unit definition names the toolkit it runs (config/units/), as a
-            # configuration renaming its toolkit names it there too.
+            # Every team template names the toolkit it runs (config/units/; every team unit executes
+            # since row E1), as a configuration renaming its toolkit names it there too.
             import yaml
 
-            worker = config / "units" / "analyst.yaml"
-            definition = yaml.safe_load(worker.read_text(encoding="utf-8"))
-            worker.write_text(yaml.safe_dump({**definition, "toolkits": [named]}), encoding="utf-8")
+            for template in sorted((config / "units").glob("*.yaml")):
+                definition = yaml.safe_load(template.read_text(encoding="utf-8"))
+                if fixture.TOOLKIT_NAME in (definition.get("toolkits") or ()):
+                    template.write_text(yaml.safe_dump({**definition, "toolkits": [named]}), encoding="utf-8")
         monkeypatch.setenv(CONFIG_DIR_ENV, str(config))
         toolkit_contract.reset()
         return root

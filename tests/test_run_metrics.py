@@ -19,8 +19,17 @@ import pytest
 from auto_research.models.types import ModelUsage, RoleModelConfig
 from tests.test_toolkits_per_unit import configure, two_toolkits  # noqa: F401 — the configured toolkit
 
-PRICED = RoleModelConfig(name="priced", provider="anthropic", model="metrics-test-model",
-                         priceMTk={"input": 1_000_000.0, "output": 2_000_000.0})
+PRICED = RoleModelConfig(name="priced", provider="anthropic", model="metrics-test-model")
+
+
+def _price_map():
+    """The run's price map (``observability.prices.PriceMap``, as ``run.start`` records one) pricing
+    :data:`PRICED` at $1 an input token and $2 an output token."""
+    from auto_research.observability.prices import PriceMap
+
+    return PriceMap(litellm_version="test", source="test", entries={f"anthropic/{PRICED.model}": {
+        "input_cost_per_token": 1.0, "output_cost_per_token": 2.0, "litellm_provider": "anthropic",
+        "mode": "chat"}})
 
 
 async def _priced_call(meter, role: str, *, inputs: int, outputs: int) -> None:
@@ -48,6 +57,7 @@ def _write_ledger(path: Path) -> None:
     async def go():
         monitor = RunMonitor(chatter=10, jsonl_path=path)
         meter = CostMeter(monitor=monitor)
+        meter.prices = _price_map()  # as a launch binds it
         await monitor.open_instance("reviewer", definition="reviewer")
         await monitor.open_instance("reviewer/c1", definition="analyst", parent="reviewer", call="c1")
         await monitor.open_instance("reviewer/c1/c2", definition="analyst", parent="reviewer/c1", call="c2")
@@ -267,7 +277,7 @@ def test_a_claude_sdk_session_booked_at_its_close_names_its_unit(tmp_path):
     ledger = tmp_path / "monitor.jsonl"
 
     async def go():
-        install_cost_meter(run_id="sdk-close", monitor=RunMonitor(chatter=10, jsonl_path=ledger))
+        install_cost_meter(run_id="sdk-close", monitor=RunMonitor(chatter=10, jsonl_path=ledger)).prices = _price_map()
         runtime = _bare()
         runtime.unit.agent_key = "reviewer/c1"
         runtime.unit.model = type("Model", (), {"config": PRICED})()
@@ -302,11 +312,21 @@ def test_a_run_that_spawns_asks_and_cites_is_counted_exactly(tmp_path, monkeypat
 
     reviewer_net, child_net, product, run_id = _research_run(tmp_path, monkeypatch)
     child = source = "holder"
-    # The child's member is priced, and its first call reports its usage: the run spends $2.
+    # The child's member is priced at $1 an input token, and its first call reports its usage: the
+    # run spends $2.
     models = Path(os.environ[CONFIG_DIR_ENV]) / "models.yaml"
-    config = yaml.safe_load(models.read_text(encoding="utf-8"))
-    config["roles"]["analyst"]["members"][0]["priceMTk"] = {"input": 1_000_000.0, "output": 0.0}
-    models.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+    member = yaml.safe_load(models.read_text(encoding="utf-8"))["roles"]["analyst"]["members"][0]
+    # The harness skips the launch's price item (stand-in members), so the run prices at litellm's own
+    # map: the member's entry there is set for this test (litellm's caches cleared both ways).
+    from litellm.utils import _invalidate_model_cost_lowercase_map
+
+    from auto_research.observability import prices
+
+    price = pytest.MonkeyPatch()
+    price.setitem(prices.litellm().model_cost, f"{member['provider']}/{member['model']}", {
+        "input_cost_per_token": 1.0, "output_cost_per_token": 0.0, "litellm_provider": member["provider"],
+        "mode": "chat"})
+    _invalidate_model_cost_lowercase_map()
     first = ModelResponse(content="", stop="tool_use", usage=ModelUsage(input_tokens=2), tool_calls=[
         ToolCall(id="u0", name="write_report", arguments={"content": report_content("worker", claim=CLAIM)})])
 
@@ -336,7 +356,11 @@ def test_a_run_that_spawns_asks_and_cites_is_counted_exactly(tmp_path, monkeypat
         ("turn_end", {"summary": "answered"}),
     ])
 
-    asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path), timeout=300))
+    try:
+        asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path), timeout=300))
+    finally:
+        price.undo()
+        _invalidate_model_cost_lowercase_map()
 
     assert not reviewer_net.errors and not child_net.errors and not reviewer_net.script and not child_net.script
     rows = _ledger(tmp_path)

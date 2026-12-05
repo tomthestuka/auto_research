@@ -54,3 +54,21 @@ def loads_first_json_object(text: str):
             start, len(trailing),
         )
     return obj
+
+
+def usage_json(usage, *, by_alias: bool = False) -> dict:
+    """A vendor's usage object as JSON, what the cost path prices (``ModelUsage.vendor``): a dict as
+    it is, an SDK model through its own dump (``by_alias``: Gemini's camelCase names), any other
+    object by its attributes. Unset fields are left out."""
+    def plain(value):
+        if isinstance(value, dict):
+            return {str(k): plain(v) for k, v in value.items() if v is not None}
+        if isinstance(value, list | tuple):
+            return [plain(v) for v in value]
+        if hasattr(value, "model_dump"):
+            return value.model_dump(mode="json", by_alias=by_alias, exclude_none=True)
+        if hasattr(value, "__dict__"):
+            return plain(vars(value))
+        return value if isinstance(value, int | float | str | bool) else json.loads(json.dumps(value, default=str))
+    result = plain(usage)
+    return result if isinstance(result, dict) else {}

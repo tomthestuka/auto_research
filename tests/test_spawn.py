@@ -73,7 +73,7 @@ def test_a_name_the_run_holds_is_refused_naming_its_holder():
     from auto_research.units.spawn import Spawner
 
     spawner = Spawner(Run(max_agents=20, max_depth=5, scope=RunScope(
-        read=frozenset({"run", "papers", "toolkits"}), write=frozenset({"own"}), network=True,
+        read=frozenset({"run", "runs", "papers", "toolkits", "software"}), write=frozenset({"own"}), network=True,
         environments=frozenset())), context=None)
     reviewer = definition_of("reviewer")
     spawner.run.start(reviewer, instance="reviewer")
@@ -199,7 +199,8 @@ async def _launch(reviewer_net, run_id, tmp_path, *, human=None, workers: int = 
         stand_in(patch, reviewer=reviewer, librarian_io=_NeverRouted(), analyst_lead=no_call_lead())
         return await run_research(
             None if options.get("resume") else ResearchRequest(question=QUESTION),
-            topology=None if options.get("resume") else worker_topology(workers, keep_models=True),
+            topology=None if options.get("resume") else (options.pop("topology", None)
+                                                         or worker_topology(workers, keep_models=True)),
             retrieval=None,
             chatter=10, run_id=run_id, monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[],
             human_handler=human, **options,
@@ -429,7 +430,7 @@ def test_a_childs_failure_reaches_its_parent_and_the_run_goes_on(how, tmp_path, 
         write,
         ("turn_end", {"summary": "filed"}),
     ])
-    look = ("list_dir", {"path": str(product.parent)})
+    look = ("read_file", {"path": str(product)})
     child_net.load([_bad_request()] if how == "crash" else [look] * 3)
 
     result = asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path), timeout=300))
@@ -452,11 +453,20 @@ def test_a_spawn_beyond_the_runs_scope_is_refused_and_named(tmp_path, monkeypatc
     and nothing is wired."""
     from auto_research.config_paths import config_dir
 
+    from tests.seats import worker_topology
+
     reviewer_net, child_net, product, run_id = _research_run(tmp_path, monkeypatch)
     path = config_dir() / "units" / "analyst.yaml"
     template = yaml.safe_load(path.read_text(encoding="utf-8"))
+    # The starting coordinator runs the analyst template too (row E1: a plain analyst): its seat keeps
+    # the template's reach, so only the child's lies beyond the run.
+    within = dict(template["reach"])
     template["reach"]["environments"] = ["ar-elsewhere"]
     path.write_text(yaml.safe_dump(template, sort_keys=False), encoding="utf-8")
+    topology = worker_topology(0, keep_models=True)
+    topology = topology.model_copy(update={"seats": tuple(
+        s.model_copy(update={"edits": {**s.edits, "reach": within}}) if s.name == "analyst_lead" else s
+        for s in topology.seats)})
     seen: list[str] = []
 
     def refused(sent):
@@ -468,7 +478,7 @@ def test_a_spawn_beyond_the_runs_scope_is_refused_and_named(tmp_path, monkeypatc
         refused,
         ("turn_end", {"summary": "filed"}),
     ])
-    asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path), timeout=300))
+    asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path, topology=topology), timeout=300))
     assert not reviewer_net.errors and not child_net.sent, "the child never ran"
     assert "spawn was refused: reach:" in seen[0] and "ar-elsewhere" in seen[0]
     rows = _ledger(tmp_path)

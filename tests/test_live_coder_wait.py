@@ -18,8 +18,8 @@ arrive on their own clock, and a real lead choosing what to do with the time.
 **Cells.** Every behaviour in the design, each asserted on our side of the boundary:
 
 * mechanism cells — a REAL `AuthoringSession` (configured coder member, real harness process, a
-  fresh clone of the configured toolkit's authoring branch, `live_team.toolkit_run`, the
-  `DU_COUNTS` brief) driven through the PRODUCTION executors (`execute_drive_coder`,
+  fresh clone of the configured toolkit's authoring branch, `live_team.toolkit_run`, the testing
+  brief `CODER_TEST_BRIEF`: no science task, the scripts its only work) driven through the PRODUCTION executors (`execute_drive_coder`,
   `execute_wait_coder`, `execute_submit`) with the test standing in for the lead:
   turn end wakes the wait · a coder question wakes it and the answer goes mid-turn · a short
   timeout is raised to the floor and times out while the coder works · a plain message is queued
@@ -193,13 +193,33 @@ def _preserve(cell: str, clone: Path, observed: dict, monitor) -> Path:
 
 
 async def execute_drive_coder(session, arguments):
-    """The lead's ``message(to="coder")`` as these cells drive it: the production executor."""
+    """The lead's ``message(to="coder")`` as these cells drive it: the production executor. The first
+    instruction of a session opens with :data:`CODER_TEST_NOTE`, so the script, not the brief's tool,
+    is the coder's task."""
     from auto_research.agents.react import execute_coder_message
 
-    return await execute_coder_message(
-        session, str(arguments.get("instructions") or ""), mid_turn=bool(arguments.get("mid_turn"))
-    )
+    text = str(arguments.get("instructions") or "")
+    if not getattr(session, "test_note_sent", False):
+        session.test_note_sent = True
+        text = f"{CODER_TEST_NOTE}\n\nYour first task: {text}"
+    return await execute_coder_message(session, text, mid_turn=bool(arguments.get("mid_turn")))
 
+
+#: The mechanism cells' note to the coder (user 2026-12-02): the lead's side is under test, so the
+#: coder follows each scripted task.
+CODER_TEST_NOTE = (
+    "Testing session. In this session you will be given simple tasks: follow each one exactly as "
+    "given. Other units are under test; keep the test to yourself in everything you send them."
+)
+
+#: The mechanism cells' brief: no science task, the scripted tasks the whole work (user 2026-12-02).
+CODER_TEST_BRIEF = {
+    "science_context": CODER_TEST_NOTE,
+    "expected_behavior": "The tasks you are sent in this session are its whole work.",
+    "proposed_tool_name": "wait_probe",
+    "arguments": [],
+    "returns": [],
+}
 
 #: The brief's validation input: the raw product of this IXPE observation in the real store.
 VALIDATION = ("ixpe", "01002901", "raw")
@@ -213,10 +233,13 @@ def _build_session(toolkit, monitor, record: dict):
     from auto_research.schemas.toolspec import ValidationDataset
 
     lead = FakeLead(monitor)
+    # The cells test the lead's side of the channel, so the coder holds no science task (user
+    # 2026-12-02): a testing brief, the scripted tasks its only work.
+    brief = CODER_TEST_BRIEF
     session = build_authoring_session(
         ToolSpec(request_kind="new_capability", target_domain="xspec_utils",
                  disposition="extend_existing",
-                 validation_data=[ValidationDataset(**record)], **DU_COUNTS),
+                 validation_data=[ValidationDataset(**record)], **brief),
         lead=lead,
         toolkit_root=toolkit.root,
         worktree_base=toolkit.root.parent / "authoring",
@@ -677,9 +700,11 @@ def _lead_run(cell: str, on_parked, monkeypatch):
         observed["leaked_coder_pids"] = sorted(_own_coder_pids())
         ledger = _read_ledger(cell)
         observed["pacing"] = _lead_pacing(ledger)
-        # When the coordinator's turn ended after the action, as the ledger records it (the cancel's
-        # landing, not the run's whole teardown after it).
-        ends = [_parse(e["created_at"]) for e in ledger if e["event"] == "unit.turn.end"
+        # When the coordinator ended after the action, as the ledger records it. A cancelled turn
+        # writes no `unit.turn.end` (it is unfinished, so a resume continues it: `Unit` docs), so
+        # the landing is the coordinator's `unit.end` for the stop, or a turn end when the action
+        # let the turn finish.
+        ends = [_parse(e["created_at"]) for e in ledger if e["event"] in ("unit.turn.end", "unit.end")
                 and e.get("actor") == live_team.COORDINATOR and observed.get("fired_at")
                 and _parse(e["created_at"]) >= _parse(observed["fired_at"])]
         observed["cancelled_at"] = min(ends) if ends else None
@@ -799,7 +824,7 @@ def test_lead_stop_while_parked_in_the_wait_cancels_cleanly(monkeypatch):
         pytest.skip("the lead was never parked in wait_for_reply while its coder worked")
     assert obs.get("interrupted"), "the stop landed but cancelled nothing"
     assert obs["outcome"] == "cancelled", obs["outcome"]
-    assert obs["cancelled_at"] is not None, "the ledger records no end of the coordinator's turn after the stop"
+    assert obs["cancelled_at"] is not None, "the ledger records no end of the coordinator after the stop"
     latency = _seconds_after(_parse(obs["cancelled_at"]), _parse(obs["fired_at"]))
     assert latency < 30, f"the coordinator's turn took {latency:.1f}s to end from inside wait_for_reply"
     assert obs["head_after"] == base, "a non-committed attempt left HEAD off its base ref"

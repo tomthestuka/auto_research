@@ -52,8 +52,12 @@ thread, mapped onto ``harness.runtime.Runtime``.
   order (LV2 ruling 2: the held results handed back and recorded, :meth:`CodexRuntime.settle`, then
   the interrupt), forks the thread for its sections (:meth:`CodexRuntime.fork`) and restarts the session on a new thread
   (:meth:`CodexRuntime.reseed`, the same seeding path as a new session's history).
-- **Cost**: each request's token counts are priced through the run's cost meter, as a chat call is,
-  marked billed to the subscription or the API by the credential the app-server runs on.
+- **Cost and size**: each response is booked once, at its ``rawResponse/completed``, priced by litellm
+  over OpenAI's own usage object Codex carries there (``usageMetadata.metadata``); a fork's thread
+  carries no raw events, so a fork's responses are booked from the thread's usage report. The
+  request's size is that response's whole input, counted once (``ModelResponse.prompt_tokens``).
+  Each booking is marked billed to the subscription or the API by the credential the app-server
+  runs on.
 - **Login** (row AUTH): an OpenAI member signs in with the user's ChatGPT login first
   (``models.logins.resolve_credential``): a copy of the login's ``auth.json`` in the session's
   ``CODEX_HOME`` (``cli_auth_credentials_store="file"``, ``forced_login_method="chatgpt"``), written
@@ -70,6 +74,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -82,6 +87,7 @@ from typing import Any
 from auto_research.harness.runtime import Failed, Request, Stopped, TextSampled, ToolResult
 from auto_research.harness.tools import ToolOutcome
 from auto_research.models.types import ModelMessage, ModelResponse, ModelUsage, ToolCall
+from auto_research.models.providers._responses import codex_breakdown_usage, codex_response_usage
 
 #: The door's MCP server name (the model sees the namespace ``mcp__guard`` with each tool's bare name).
 SERVER = "guard"
@@ -141,10 +147,6 @@ def rollouts(home: Path, relative: Path) -> bool:
     return relative.parts[:2] == (".codex", "sessions") and len(relative.parts) > 2 \
         and relative.name.startswith("rollout-") and relative.name.endswith(".jsonl")
 
-#: How long the app-server may take to start, sign in and open a thread before the session's start
-#: fails (a hung start is the unit's recorded fault, never a hung turn).
-START_TIMEOUT_S = 120.0
-
 #: Codex item types of calls its process runs itself (a request with one is emitted when it
 #: starts; an ``mcpToolCall`` of the server ``codex`` is one of its MCP resource tools); a hosted
 #: ``webSearch`` runs at the provider, inside the streaming request.
@@ -168,19 +170,8 @@ NATIVE_DEFINITIONS: tuple[dict, ...] = tuple(
         ("codex.read_mcp_resource", "Codex's MCP resource reader."),
     ))
 
-#: How long a session's close waits for Codex to end its background commands before it closes the
-#: process (whose jail ends them with it).
-CLEAN_TIMEOUT_S = 10.0
-
-#: How long a door call's item may wait for its response's end before its request is framed at
-#: the call (:meth:`CodexRuntime._frame_late`).
-RESPONSE_GRACE_S = 5.0
-
 #: The ledger kind (``<role>.session.<kind>``) of a request framed at its call.
 LATE_EVENT = "request_framed_at_call"
-
-#: How long a compaction waits for Codex to record the held calls' outputs (:meth:`CodexRuntime.settle`).
-SETTLE_TIMEOUT_S = 30.0
 
 #: The ledger kind (``<role>.session.<kind>``) of a settle that gave up waiting.
 SETTLE_EVENT = "outputs_not_recorded"
@@ -269,9 +260,10 @@ def catalog(launcher: Path, env: dict[str, str], model: str, out: Path) -> Path 
 def door_timeout_s(unit: Any) -> int:
     """Codex's MCP tool timeout for the door (``tool_timeout_sec``): above the longest door call the
     configuration allows (guard/DOCS.md): the unit's longest toolkit call ceiling, the sandbox's
-    default, the longest ``wait_for_reply``; plus :data:`MEDIA_MARGIN_S` for the result's media step
-    (a first Docling parse)."""
-    from auto_research.env import coder_wait_limits_s, sandbox_call_timeout_default
+    default, the longest ``wait_for_reply``; plus ``door_media_margin_s`` (``env.runtime_timeouts``)
+    for the door's result step beyond the call (``guard.server.mcp_content``: a paper's first parse,
+    about 40 s, and the wait behind the process-wide parse lock)."""
+    from auto_research.env import coder_wait_limits_s, runtime_timeouts, sandbox_call_timeout_default
 
     longest = max(sandbox_call_timeout_default(), coder_wait_limits_s()[2])
     registry = getattr(unit, "registry", None) or getattr(getattr(unit, "tools", None), "registry", None)
@@ -279,12 +271,7 @@ def door_timeout_s(unit: Any) -> int:
         for definition in registry.tool_definitions():
             kind = registry.kind_for_function(definition["name"])
             longest = max(longest, registry.call_timeout_ceiling(kind))
-    return longest + MEDIA_MARGIN_S
-
-
-#: The door's result step beyond the call (``guard.server.mcp_content``: a paper's first parse,
-#: about 40 s, and the wait behind the process-wide parse lock).
-MEDIA_MARGIN_S = 600
+    return longest + math.ceil(runtime_timeouts().door_media_margin_s)
 
 
 def _overrides(config: dict[str, Any]) -> list[str]:
@@ -440,6 +427,9 @@ class CodexRuntime:
         self.credential: Any = None
         #: The reset (epoch seconds) of a usage limit Codex reported for the turn in flight.
         self._limit_resets: float | None = None
+        #: Each thread's cumulative usage as its latest ``thread/tokenUsage/updated`` reported it
+        #: (``_counts``): what a fork of it starts from (:meth:`fork`).
+        self._totals: dict[str, dict[str, int]] = {}
 
     @property
     def keeps_unsampled(self) -> bool:
@@ -464,8 +454,10 @@ class CodexRuntime:
         return self._thread
 
     async def start(self, spec: Any) -> None:
+        from auto_research.env import runtime_timeouts
+
         await self._begin(spec)
-        await asyncio.wait_for(self._seed_thread(spec.history, spec.reason), START_TIMEOUT_S)
+        await asyncio.wait_for(self._seed_thread(spec.history, spec.reason), runtime_timeouts().codex_start_s)
 
     async def resume(self, spec: Any, session: Mapping[str, Any]) -> None:
         """Reopen a thread an earlier process recorded (``Runtime.resume``; step 5 R2e, probe P12) as a
@@ -478,12 +470,13 @@ class CodexRuntime:
         rollout shows without its output takes the door's interrupted answer. Not ``thread/resume``: Codex 0.171 takes ``experimentalRawEvents``
         only on ``thread/start``, and a resumed thread without them loses the request framing (ruling,
         main 2026-11-23). The old thread is left as it ended. With ``unfinished``, the responses never
-        booked are booked from the rollout (past ``booked_through``, the count its close booked, else
-        those whose calls the dead process never drained: Codex reports a usage only then). A missing rollout or items Codex refuses is :class:`SessionNotResumable`."""
+        booked are booked from the rollout (past ``booked_through``, the count its close booked; a
+        dead process booked each response as it ended). A missing rollout or items Codex refuses is :class:`SessionNotResumable`."""
         await self._reopen(spec, session, "resume")
 
     async def _reopen(self, spec: Any, session: Mapping[str, Any], reason: str) -> None:
         """:meth:`resume`, its ``session.open`` line under ``reason`` (``resume``, ``failover``)."""
+        from auto_research.env import runtime_timeouts
         from auto_research.harness.runtime import SessionNotResumable
         from auto_research.units.runtimes import session_home
 
@@ -507,7 +500,7 @@ class CodexRuntime:
         await self._begin(spec)
         try:
             self._thread = (await asyncio.wait_for(asyncio.to_thread(
-                self._client.thread_start, self._params), START_TIMEOUT_S)).thread.id
+                self._client.thread_start, self._params), runtime_timeouts().codex_start_s)).thread.id
             await asyncio.to_thread(self._client._request_raw, "thread/inject_items",
                                     {"threadId": self._thread, "items": items})
         except Exception as exc:  # noqa: BLE001 — Codex would not take the conversation up
@@ -524,6 +517,7 @@ class CodexRuntime:
     async def _begin(self, spec: Any) -> None:
         """The session's process, before its thread: the door's server, the jail and launcher, the
         app-server signed in, and the thread parameters (:meth:`start`, :meth:`resume`)."""
+        from auto_research.env import runtime_timeouts
         from auto_research.guard.server import DoorHttpServer
         from auto_research.models.logins import resolve_credential, seed_codex_home
         from auto_research.sandbox import jail
@@ -565,7 +559,8 @@ class CodexRuntime:
             config["model_catalog_json"] = f"{inside}/catalog.json"
         # Bounded: a start that hangs fails the session's start (the unit's recorded fault); the
         # client is already ours to close (``_connect`` sets it first), which ends the waiting thread.
-        await asyncio.wait_for(asyncio.to_thread(self._connect, launcher, env, cell, config), START_TIMEOUT_S)
+        await asyncio.wait_for(asyncio.to_thread(self._connect, launcher, env, cell, config),
+                               runtime_timeouts().codex_start_s)
         # No ``sandbox`` mode: the session's ``default_permissions`` profile (:data:`CONFIG`) holds
         # (a mode would replace it); approvals ``never``, so an escalation a command asks is refused.
         params: dict[str, Any] = {
@@ -726,8 +721,8 @@ class CodexRuntime:
         answers its calls "not run" (``_Gate``, :data:`NOT_RUN_IN_FORK`) and the turn goes on. A
         call of Codex's own (its shell) ends the fork turn at once (its commands cleaned) as no
         answer, as does an answer that does not parse: ``None``, so it is asked once more. A failed
-        turn, or none ending within ``FORK_TIMEOUT_S``, raises."""
-        from auto_research.harness.runtime import FORK_TIMEOUT_S
+        turn, or none ending within ``runtime_fork_timeout_s``, raises."""
+        from auto_research.env import runtime_timeouts
         from auto_research.models.providers._responses import _strict_json_schema_format
 
         # ``excludeTurns``: the answer leaves out the turns (the fork still holds them); Codex 0.171
@@ -735,11 +730,14 @@ class CodexRuntime:
         forked = await asyncio.to_thread(self._client.thread_fork, self._thread,
                                          {"ephemeral": True, "excludeTurns": True})
         thread = forked.thread.id
+        # A fork carries its thread's cumulative usage over (Codex seeds it from the rollout's last
+        # report; probe 2026-12-02), so its responses are what its own reports add to it.
+        total = dict(self._totals.get(self._thread) or _counts(None))
         self._forking = True
         started = None
         text, native, ended = "", None, None
         try:
-            async with asyncio.timeout(FORK_TIMEOUT_S):
+            async with asyncio.timeout(runtime_timeouts().fork_s):
                 started = await asyncio.to_thread(
                     self._client.turn_start, thread, [{"type": "text", "text": instruction}],
                     {"outputSchema": _strict_json_schema_format(schema)["schema"]})
@@ -755,7 +753,13 @@ class CodexRuntime:
                     elif method == "item/completed" and kind == "agentMessage":
                         text = getattr(root, "text", "") or text
                     elif method == "thread/tokenUsage/updated":
-                        await self._book(_usage(getattr(payload, "token_usage", None)))
+                        # A fork's thread sends no raw events (Codex 0.171 takes them only on
+                        # ``thread/start``; probe 2026-12-02): its responses are booked as the change
+                        # in the thread's cumulative usage, which a repeated report (a usage-limit
+                        # error) leaves as it was and an overflow resets (Codex's
+                        # ``TokenUsageInfo::fill_to_context_window``), booking nothing either way.
+                        added, total = _total_change(total, getattr(payload, "token_usage", None))
+                        await self._book(added)
                     elif method == "turn/completed":
                         ended = getattr(payload, "turn", None)
         except TimeoutError:
@@ -781,8 +785,10 @@ class CodexRuntime:
         """Before a compaction interrupts the turn (``harness.driven``; LV2 ruling 2, Codex's own
         order): wait until Codex has recorded each call's output (``function_call_output``, which
         it writes once the door handed the result back; an interrupt first would record a held call
-        as aborted, and the fork would read that). Bounded by :data:`SETTLE_TIMEOUT_S`, the wait
+        as aborted, and the fork would read that). Bounded by ``codex_settle_timeout_s``, the wait
         given up recorded (the interrupt then follows as before)."""
+        from auto_research.env import runtime_timeouts
+
         assert self._cond is not None
         # Only calls Codex records an output for (its function calls, the door's included); a
         # hosted web search records none.
@@ -792,7 +798,7 @@ class CodexRuntime:
             return wanted <= self._outputs or self._ended or self._closed
 
         try:
-            async with asyncio.timeout(SETTLE_TIMEOUT_S):
+            async with asyncio.timeout(runtime_timeouts().codex_settle_s):
                 async with self._cond:
                     await self._cond.wait_for(done)
         except TimeoutError:
@@ -841,6 +847,8 @@ class CodexRuntime:
         await self._seed_thread(history, "compaction")
 
     async def close(self) -> None:
+        from auto_research.env import runtime_timeouts
+
         self._closed = True
         for task in list(self._late):
             task.cancel()
@@ -855,7 +863,7 @@ class CodexRuntime:
                     try:
                         await asyncio.wait_for(asyncio.to_thread(
                             _quietly, client._request_raw, "thread/backgroundTerminals/clean",
-                            {"threadId": self._thread}), CLEAN_TIMEOUT_S)
+                            {"threadId": self._thread}), runtime_timeouts().codex_clean_s)
                     except TimeoutError:
                         pass  # the process's close ends them (its jail's pid 1 dies with it)
                 await asyncio.to_thread(client.close)  # the jail's pid 1 dies with its parent
@@ -930,6 +938,8 @@ class CodexRuntime:
         """Emit the draft's ``Request`` and the results waiting for it; the next request starts a
         new draft. Its door calls may run once the driver has read it (:meth:`_claim`)."""
         draft = self._draft
+        # Its size (``prompt_size``) is the response's whole input as OpenAI counts it: the one
+        # mapping splits it into fresh, read and written tokens with nothing counted twice.
         response = ModelResponse(content="\n\n".join(draft.texts), tool_calls=list(draft.calls),
                                  stop="tool_use" if draft.calls else "end_turn",
                                  usage=usage or ModelUsage())
@@ -985,15 +995,21 @@ class CodexRuntime:
             self._background_done(root)
         elif method == RESPONSE_DONE:
             # One model response ended (its calls may still run): its ``Request``, with every call
-            # it holds and its own usage.
+            # it holds and its own usage, booked here, once per response (the thread's usage
+            # report is a snapshot Codex also sends after a compaction, an overflow and a
+            # usage-limit error, so it books nothing).
             self._sampled()
-            self._request(_breakdown(_params(payload).get("usage")))
+            usage = codex_response_usage(_params(payload))
+            self._request(usage)
+            await self._book(usage)
+            self.booked_through += 1  # one per response, in the rollout's order
             await self._changed()
         elif method == "thread/tokenUsage/updated":
             self._sampled()
-            self._window = getattr(getattr(payload, "token_usage", None), "model_context_window", None) or self._window
-            await self._book(_usage(getattr(payload, "token_usage", None)))
-            self.booked_through += 1  # one report per response, in the rollout's order
+            usage = getattr(payload, "token_usage", None)
+            self._window = getattr(usage, "model_context_window", None) or self._window
+            if self._thread is not None and getattr(usage, "total", None) is not None:
+                self._totals[self._thread] = _counts(usage.total)
         elif method == "account/rateLimits/updated":
             self._limit_resets = _limit_reset(payload) or self._limit_resets
         elif method == "turn/completed":
@@ -1029,12 +1045,15 @@ class CodexRuntime:
 
     async def _frame_late(self, call_id: str, serial: int) -> None:
         """A door call whose item started with no end of its response within
-        :data:`RESPONSE_GRACE_S` (a provider stream that dropped after the call: Codex sends no
+        ``codex_response_grace_s`` (a provider stream that dropped after the call: Codex sends no
         ``rawResponse/completed`` for that attempt and runs the call before it retries): the draft
         is emitted as its ``Request`` (no usage), so the call runs and is counted rather than
         waiting out the door's timeout; recorded."""
+        from auto_research.env import runtime_timeouts
+
+        grace = runtime_timeouts().codex_response_grace_s
         try:
-            await asyncio.sleep(RESPONSE_GRACE_S)
+            await asyncio.sleep(grace)
             if self._closed or self._ended or self._serial != serial or call_id in self._index:
                 return
             if all(call.id != call_id for call in self._draft.calls):
@@ -1044,7 +1063,7 @@ class CodexRuntime:
                 self._draft.calls.append(ToolCall(id=call_id, name=entry[0], arguments=json.loads(entry[1])))
             self._request()
             await self._changed()
-            await self._note(LATE_EVENT, f"a call's response did not end within {RESPONSE_GRACE_S:.0f} s; "
+            await self._note(LATE_EVENT, f"a call's response did not end within {grace:g} s; "
                              "its request is framed at the call", {"call": call_id})
         finally:
             self._late.discard(asyncio.current_task())
@@ -1323,31 +1342,36 @@ def _limit_reset(payload: Any) -> float | None:
     return max(resets) if resets else None
 
 
-def _usage(usage: Any) -> ModelUsage | None:
-    last = getattr(usage, "last", None)
-    if last is None:
-        return None
-    cached = int(getattr(last, "cached_input_tokens", 0) or 0)
-    return ModelUsage(
-        input_tokens=max(int(getattr(last, "input_tokens", 0) or 0) - cached, 0),
-        cache_read_tokens=cached,
-        cache_write_tokens=int(getattr(last, "cache_write_input_tokens", 0) or 0),
-        output_tokens=int(getattr(last, "output_tokens", 0) or 0),
-        reasoning_tokens=int(getattr(last, "reasoning_output_tokens", 0) or 0),
-    )
+#: The fields of Codex's ``TokenUsageBreakdown`` a booking reads (``_counts``).
+_BREAKDOWN_FIELDS = ("input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens",
+                     "reasoning_output_tokens")
+
+
+def _counts(breakdown: Any) -> dict[str, int]:
+    """A ``TokenUsageBreakdown``'s counts by field (zeros for ``None``)."""
+    return {name: int(getattr(breakdown, name, 0) or 0) for name in _BREAKDOWN_FIELDS}
+
+
+def _total_change(previous: dict[str, int], token_usage: Any) -> tuple[ModelUsage | None, dict[str, int]]:
+    """What a thread's usage report adds to ``previous`` (its cumulative counts before it), as a
+    usage to book, and the new counts. A report whose total did not grow (a usage-limit error repeats
+    it) or shrank (an overflow fills the window and zeroes its counts) adds nothing."""
+    now = _counts(getattr(token_usage, "total", None))
+    added = {name: now[name] - previous.get(name, 0) for name in _BREAKDOWN_FIELDS}
+    if any(value < 0 for value in added.values()) or not any(added.values()):
+        return None, now
+    return codex_breakdown_usage(added), now
 
 
 def _rollout_state(rollout: Path, booked: int | None = None) -> tuple[list[str], list[ModelUsage]]:
     """What a thread's rollout shows of its dead process (step 5 R2e): the calls with no output
     recorded (in order), and the usage of the responses never booked: those past the first
-    ``booked`` when its close recorded how many it booked, else each response holding a call with
-    no output (Codex records a response's usage in the rollout at its end, but reports it to us
-    only once its calls drained). A torn last line is skipped."""
-    from types import SimpleNamespace
+    ``booked`` when its close recorded how many it booked, else none (each response is booked at
+    its ``rawResponse/completed``, when Codex records its usage in the rollout too). A torn last
+    line is skipped."""
 
     open_calls: dict[str, None] = {}
-    responses: list[tuple[Any, list[str]]] = []
-    since: list[str] = []
+    responses: list[Any] = []
     for raw in rollout.read_text(encoding="utf-8", errors="replace").splitlines():
         try:
             row = json.loads(raw)
@@ -1359,16 +1383,12 @@ def _rollout_state(rollout: Path, booked: int | None = None) -> tuple[list[str],
         kind = payload.get("type")
         if row.get("type") == "response_item" and kind in ("function_call", "custom_tool_call"):
             open_calls[str(payload.get("call_id"))] = None
-            since.append(str(payload.get("call_id")))
         elif row.get("type") == "response_item" and kind in ("function_call_output", "custom_tool_call_output"):
             open_calls.pop(str(payload.get("call_id")), None)
         elif row.get("type") == "token_usage_record" and isinstance(payload.get("usage"), dict):
-            responses.append((payload["usage"], since))
-            since = []
-    dangling = list(open_calls)
-    unbooked = [_usage(SimpleNamespace(last=SimpleNamespace(**usage))) for i, (usage, calls) in enumerate(responses)
-                if (i >= booked if booked is not None else bool(set(calls) & set(dangling)))]
-    return dangling, [u for u in unbooked if u is not None]
+            responses.append(payload["usage"])
+    unbooked = [codex_breakdown_usage(usage) for usage in responses[booked:]] if booked is not None else []
+    return list(open_calls), [u for u in unbooked if u is not None]
 
 
 #: The Responses item types a rollout records that make up the conversation a resume carries over.
@@ -1484,20 +1504,6 @@ def _raw_call(item: dict[str, Any]) -> ToolCall:
     if name in RESOURCE_TOOLS:
         return ToolCall(id=call_id, name=f"codex.{name}", arguments=arguments)
     return ToolCall(id=call_id, name=f"{namespace}.{name}" if namespace else name, arguments=arguments)
-
-
-def _breakdown(usage: Any) -> ModelUsage | None:
-    """One response's usage as ``rawResponse/completed`` carries it (camelCase JSON)."""
-    if not isinstance(usage, dict):
-        return None
-    cached = int(usage.get("cachedInputTokens") or 0)
-    return ModelUsage(
-        input_tokens=max(int(usage.get("inputTokens") or 0) - cached, 0),
-        cache_read_tokens=cached,
-        cache_write_tokens=int(usage.get("cacheWriteInputTokens") or 0),
-        output_tokens=int(usage.get("outputTokens") or 0),
-        reasoning_tokens=int(usage.get("reasoningOutputTokens") or 0),
-    )
 
 
 def _capability(member: Any) -> Any:

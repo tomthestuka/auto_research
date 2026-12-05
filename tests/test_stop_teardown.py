@@ -83,12 +83,12 @@ def _stop_run(tmp_path, monkeypatch, *, stops: int = 1, shell_command: str | Non
 
     class Reviewer:
         async def route_turn(self, request, **_):
-            # Units start their processes at their first turn (step 5 R2g): the ones a first turn
-            # would start, started here as the units' own seams start them (the lead's opener at its
-            # first read, a worker's shell at its turn's start).
+            # Units start their processes at first use (step 5 R2g, row TT): started here as the units'
+            # own seams start them (the lead's opener at its first read, a worker's shell at its first
+            # shell call).
             lead.opener.start()
             for unit in workers:
-                await unit.shell_start()
+                await unit.sandbox.call_mcp_tool("mcp.builtin.bash_exec", {"command": "true"})
             # What the run started: its units' processes (each worker's shell, each unit's opener:
             # the lead's, with no worker) and anything under them.
             seen["servers"] = sorted(_children() - seen["before"])
@@ -143,7 +143,7 @@ def test_stop_tears_down_leaf_to_root_in_the_run_task(tmp_path, monkeypatch):
     assert steps == [
         ("run.interrupt.step", "close_child_units"),  # step 5: the spawned units first, leaf to root
         ("run.interrupt.step", "cancel_resumed_seats"),
-        ("run.interrupt.step_skipped", "kill_sandboxes"),
+        ("run.interrupt.step", "kill_sandbox_0"),  # the coordinator's REPL (every team unit executes, row E1)
         ("run.interrupt.step_skipped", "authoring_reset"),
         ("run.interrupt.step", "mcp_shutdown"),
         ("run.interrupt.step_skipped", "revoke_store_keys"),
@@ -159,7 +159,7 @@ def test_stop_tears_down_leaf_to_root_in_the_run_task(tmp_path, monkeypatch):
     assert any("/stop received, cleaning up" in t for t in texts)
     checklist = next(t for t in texts if "/stop landed" in t)
     order = ["child units closed leaf to root ✓", "agents interrupted and closed ✓",
-             "sandboxes killed – skipped (this run started no sandbox)",
+             "sandbox 0 killed ✓",
              "authoring branch reset – skipped (no tool was being authored)",
              "MCP closed ✓", "store keys revoked – skipped (this run holds no store keys)",
              "cleanup complete"]

@@ -89,7 +89,6 @@ class SeatOverride:
     provider: str
     model: str
     parameters: dict[str, Any] = field(default_factory=dict)
-    priceMTk: dict[str, float] = field(default_factory=dict)
     harness: str | None = None
     base_url: str | None = None
     key_env: str | None = None
@@ -109,8 +108,6 @@ class SeatOverride:
         }
         if self.parameters:
             entry["parameters"] = dict(self.parameters)
-        if self.priceMTk:
-            entry["priceMTk"] = dict(self.priceMTk)
         for key in ("harness", "base_url", "key_env", "context_tokens"):
             value = getattr(self, key)
             if value is not None:
@@ -149,12 +146,11 @@ def seat(
 
 
 def from_seat(sweep_seat: Any) -> SeatOverride:
-    """A :class:`benchmarks.science_bench.arms.Seat` as an override, prices included."""
+    """A :class:`benchmarks.science_bench.arms.Seat` as an override."""
     return SeatOverride(
         provider=sweep_seat.provider,
         model=sweep_seat.model,
         parameters=sweep_seat.parameters(),
-        priceMTk=sweep_seat.price(),
     )
 
 
@@ -176,8 +172,7 @@ def configured_seat(role: str, index: int = 0) -> SeatOverride:
     unknown = sorted(set(entry) - carried)
     if unknown:
         raise ValueError(f"configured member {role}[{index}] has fields a seat override cannot carry: {unknown}")
-    return SeatOverride(**{**entry, "parameters": dict(entry.get("parameters") or {}),
-                           "priceMTk": dict(entry.get("priceMTk") or {})})
+    return SeatOverride(**{**entry, "parameters": dict(entry.get("parameters") or {})})
 
 
 def env_seat(variable: str) -> SeatOverride | None:
@@ -361,8 +356,8 @@ def seated(
 def coordinator_definition() -> Any:
     """The default topology's coordinating analyst as its seat runs it (step 6a row S): the ``analyst``
     template loaded from the configuration, with the coordinator's seat edits
-    (``schemas.topology.COORDINATOR_EDITS``: read tools and the catalog, no execution, the coding
-    pipeline grant), validated as a seat edit is."""
+    (``schemas.topology.COORDINATOR_EDITS``: its summary and the coding pipeline grant), validated as a
+    seat edit is."""
     from auto_research.schemas.topology import COORDINATOR_EDITS
     from auto_research.schemas.unit import UnitDefinition
     from auto_research.units.definitions import definition_of
@@ -417,6 +412,7 @@ def no_call_lead() -> Any:
 
 __all__ = [
     "NoCallModel",
+    "give_backend",
     "no_call_lead",
     "coordinator_definition",
     "stand_in",
@@ -436,25 +432,42 @@ __all__ = [
 ]
 
 
-def holder_source(roots: Any = (), *, authoring: bool = True, author_budget: int = 3,
-                  report_workspace: Any = None, lead: Any = None, wired: bool = False) -> tuple[Any, Any]:
+def give_backend(unit: Any, *read: Any) -> Any:
+    """``unit`` (a role built by hand, outside ``units.wiring.wire_unit``) given an execution backend whose
+    toolkit is not under test, as every team unit holds one (row E1, user ruling 2026-12-04 1): a sandbox
+    that runs nothing (``FakeSandbox``), a registry declaring no tool (``DefinitionsOnlyRegistry``), and,
+    with ``read``, its opener over those folders (``tests.fixtures.reach.opener_for``: a unit that mints
+    hashes its calls' inputs through it). A backend already wired stays. Returns ``unit``."""
+    from tests.doubles import DefinitionsOnlyRegistry, FakeSandbox
+
+    if getattr(unit, "sandbox", None) is None:
+        unit.sandbox = FakeSandbox()
+    if getattr(unit, "registry", None) is None:
+        unit.registry = DefinitionsOnlyRegistry()
+    if read and getattr(unit, "opener", None) is None:
+        from tests.fixtures.reach import opener_for
+
+        unit.opener = opener_for(*read)
+    return unit
+
+
+def holder_source(*, authoring: bool = True, author_budget: int = 3, report_workspace: Any = None,
+                  lead: Any = None, wired: bool = False, source: Any = None) -> tuple[Any, Any]:
     """A holder's turn source with its coding pipeline, built as every holder's turn builds it (step 6a
-    row S: ``Unit._seat_react`` → ``Pipeline.open_turn``): its read-only source with the pipeline's tools,
-    the report workspace sharing the chain's briefs. A holder without read tools gets a plain
-    ``ReadOnlyToolProvider`` over ``roots`` (what ``wire_unit`` gives it). Returns ``(provider, chain)``.
-    ``authoring=False``: the chain begun disabled (no drive tool acts). ``author_budget``: the credits its
-    outcome starts with.
+    row S: ``Unit._seat_react`` → ``Pipeline.open_turn``): its execution source (``Unit.execution_source``,
+    every team unit's one provider) with the pipeline's tools, the report workspace sharing the chain's
+    briefs. A holder wired without a toolkit registry gets one declaring no tool (its toolkit's tools are
+    not under test here). ``source``: another provider to hold the pipeline on (a loop test whose
+    ``turn_end`` reads a provider's own validator). Returns ``(provider, chain)``. ``authoring=False``: the chain begun disabled
+    (no drive tool acts). ``author_budget``: the credits its outcome starts with.
 
     ``wired=False`` (the default) unsets the chain's ``advance_chain``, so filing ``author_chain``
     only files briefs and opens no link (no coder is built); ``wired=True`` keeps it as production does.
     """
-    from auto_research.agents.react import ReadOnlyToolProvider
     from auto_research.units.pipeline import TurnChainOutcome
 
-    lead = lead if lead is not None else no_call_lead()
-    if getattr(lead, "tools", None) is None:
-        lead.tools = ReadOnlyToolProvider(roots=list(roots), include_text_search=False)
-    provider = lead.read_only_source(report_workspace=report_workspace)
+    lead = give_backend(lead if lead is not None else no_call_lead())
+    provider = source if source is not None else lead.execution_source(report_workspace=report_workspace)
     chain = lead.pipeline.open_turn(provider, report_workspace, [])
     chain.authoring_enabled = authoring
     chain.outcome = TurnChainOutcome(author_budget=author_budget)

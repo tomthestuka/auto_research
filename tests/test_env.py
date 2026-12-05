@@ -94,10 +94,10 @@ def test_a_member_naming_key_env_makes_that_variable_required(monkeypatch, tmp_p
 roles:
   coder:
     members:
-      - name: deepseek_v4_pro
+      - name: deepseek_flash
         provider: deepseek
         harness: openai-codex
-        model: deepseek-v4-pro
+        model: deepseek-flash
         base_url: https://api.deepseek.com/
         key_env: DEEPSEEK_API_KEY
 """
@@ -107,7 +107,7 @@ roles:
     message = str(excinfo.value)
     assert "DEEPSEEK_API_KEY" in message
     # The message names who wanted it, because that is what makes it fixable.
-    assert "coder/deepseek_v4_pro" in message
+    assert "coder/deepseek_flash" in message
 
 
 def test_a_configured_key_env_that_is_set_passes(monkeypatch, tmp_path) -> None:
@@ -115,10 +115,10 @@ def test_a_configured_key_env_that_is_set_passes(monkeypatch, tmp_path) -> None:
 roles:
   coder:
     members:
-      - name: deepseek_v4_pro
+      - name: deepseek_flash
         provider: deepseek
         harness: openai-codex
-        model: deepseek-v4-pro
+        model: deepseek-flash
         key_env: DEEPSEEK_API_KEY
 """
     _isolate(monkeypatch, tmp_path, roles, _SOURCES + "DEEPSEEK_API_KEY=d\n")
@@ -244,3 +244,32 @@ def test_the_coder_harness_derives_the_same_variable_as_the_launch_check():
         member=member, worktree=Path("/tmp/wt"), system_prompt="p",
     )
     assert backend._key_env == provider_key_aliases("deepseek")[0]
+
+
+def test_runtime_timeouts_read_their_keys_and_ship_their_defaults(monkeypatch):
+    """Row S: the runtime's own waits are ``orchestration.yaml`` settings (``env.runtime_timeouts``).
+    Each field reads its key; a missing, malformed or non-positive value takes that field's
+    default; the template a person copies carries every key at its default (behaviour unchanged;
+    the machine-local ``orchestration.yaml`` may tune them, its keys guarded by ``test_preflight``)."""
+    from pathlib import Path
+
+    import yaml
+
+    defaults = env.RuntimeTimeouts()
+    config = {key: 7 for key in env._RUNTIME_TIMEOUT_KEYS.values()}
+    monkeypatch.setattr(env, "_orch_config", lambda: config)
+    assert set(env.runtime_timeouts()) == {7.0}
+    config.update({"runtime_interrupt_timeout_s": "x", "runtime_fork_timeout_s": 0,
+                   "claude_hook_timeout_s": True, "codex_start_timeout_s": None})
+    waits = env.runtime_timeouts()
+    assert (waits.interrupt_s, waits.fork_s, waits.claude_hook_s, waits.codex_start_s) == \
+        (defaults.interrupt_s, defaults.fork_s, defaults.claude_hook_s, defaults.codex_start_s)
+    assert waits.shell_start_s == 7.0
+    monkeypatch.setattr(env, "_orch_config", lambda: {})
+    assert env.runtime_timeouts() == defaults
+    assert set(env._RUNTIME_TIMEOUT_KEYS) == set(env.RuntimeTimeouts._fields)
+
+    template = Path(__file__).resolve().parents[1] / "config" / "orchestration.yaml.example"
+    shipped = yaml.safe_load(template.read_text(encoding="utf-8")) or {}
+    assert {key: shipped.get(key) for key in env._RUNTIME_TIMEOUT_KEYS.values()} == \
+        {key: getattr(defaults, field) for field, key in env._RUNTIME_TIMEOUT_KEYS.items()}

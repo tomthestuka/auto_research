@@ -17,10 +17,9 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated, Literal
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator, model_validator
 
-from auto_research.config_paths import orchestration_yaml
+from auto_research.config_paths import load_yaml, orchestration_yaml
 
 #: The store a unit uses unless it names another (human ruling 2026-11-10: "obsdb" is renamed "db").
 DEFAULT_STORE = "db"
@@ -107,17 +106,39 @@ class _Store(BaseModel):
         return values["s3_access_key"], values["s3_secret_key"]
 
     def admin_client(self, service: str = "s3"):
-        """A boto3 client signed with the admin key: ``s3`` at the store's endpoint, ``iam`` at a local
-        store's IAM API (a remote store's: AWS's own)."""
-        import boto3
-        from botocore.config import Config
+        """A boto3 client signed with the admin key (:func:`s3_client`, 30 s per read): ``s3`` at the
+        store's endpoint, ``iam`` at a local store's IAM API (a remote store's: AWS's own)."""
+        return s3_client(self, service, read_timeout=30)
 
-        key, secret = self.admin_s3()
-        endpoint = self.s3_endpoint if service == "s3" else getattr(self, "iam_endpoint", None)
-        return boto3.client(service, endpoint_url=endpoint, region_name=self.region, aws_access_key_id=key,
-                            aws_secret_access_key=secret,
-                            config=Config(s3={"addressing_style": "path"}, connect_timeout=5, read_timeout=30,
-                                          retries={"max_attempts": 2}))
+
+def s3_client(store: "_Store", service: str = "s3", *, read_timeout: float,
+              credentials: tuple[str, str] | None = None, attempts: int | None = None, **options):
+    """The one constructor of the store's boto3 clients: ``service`` (``s3`` at the store's endpoint,
+    ``iam`` at a local store's IAM API, a remote store's AWS's own), signed with ``credentials``
+    ``(access key id, secret key)``, default the admin key; path-style addressing,
+    ``store_connect_timeout_s`` to connect, ``read_timeout`` per read, ``options`` into the ``Config``.
+
+    Retries are botocore's **standard** mode, ``attempts`` in all (default ``store_s3_attempts``): the
+    mode AWS's SDK guide recommends, with exponential backoff, full jitter and a retry quota per client
+    (botocore ``retries/standard.py``). Both are named here, so a host's ``AWS_RETRY_MODE``,
+    ``AWS_MAX_ATTEMPTS`` or ``~/.aws/config`` cannot change them (explicit client configuration outranks
+    them). Once the attempts are spent, :func:`store.records.unanswered` reads botocore's transport
+    errors as the store not answering. Settings are read at each construction."""
+    import boto3
+    from botocore.config import Config
+
+    from auto_research.env import runtime_timeouts
+
+    waits = runtime_timeouts()
+    key, secret = credentials or store.admin_s3()
+    endpoint = store.s3_endpoint if service == "s3" else getattr(store, "iam_endpoint", None)
+    return boto3.client(service, endpoint_url=endpoint, region_name=store.region, aws_access_key_id=key,
+                        aws_secret_access_key=secret,
+                        config=Config(s3={"addressing_style": "path"}, connect_timeout=waits.store_connect_s,
+                                      read_timeout=read_timeout,
+                                      retries={"mode": "standard",
+                                               "total_max_attempts": attempts or waits.store_s3_attempts},
+                                      **options))
 
 
 class CatalogSettings(BaseModel):
@@ -313,7 +334,7 @@ def stores(config: dict | None = None) -> list[LocalStore | RemoteStore]:
         path = orchestration_yaml()
         try:
             with path.open("r", encoding="utf-8") as handle:
-                data = yaml.safe_load(handle) or {}
+                data = load_yaml(handle) or {}
         except OSError as exc:
             raise ValueError(f"{path}: cannot read the stores ({exc})") from exc
         _BOUND = _parse(data, str(path))

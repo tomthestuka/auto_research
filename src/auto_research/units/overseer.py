@@ -63,8 +63,12 @@ OVERSEER = "overseer"
 #: resumed]}`` after it.
 REQUEST = "overseer.request"
 REVIEW = "overseer.review"
-#: A re-brief the overseer is told of (row 6a N, user ruling 7): ``{from, to, key, task_receipt}``.
+#: A re-brief the overseer is told of (row 6a N, user ruling 7): ``{from, to, key, task_receipt}``; a
+#: parent's stop of its subtree (row S1): ``{from, to, kind: "stop", stopped}`` (a line without ``kind``
+#: is a re-brief's).
 NOTICE = "overseer.notice"
+#: The kinds of what the overseer is told of: a re-brief, a stop.
+REBRIEF_KIND, STOP_KIND = "rebrief", "stop"
 #: A review turn's action (its lines ``overseer.hand_out.*``, apart from the gate's ``overseer.review``).
 ACTION = "hand_out"
 #: What a review's task ends with.
@@ -280,6 +284,8 @@ def team_view(spawner: Any, rows: Sequence[Mapping[str, Any]]) -> str:
         where = (f"child of {instance.parent}, depth {instance.depth}" if instance.parent
                  else f"starting unit, depth {instance.depth}")
         state = _CHILD_STATES.get(child.status, child.status) if child is not None else _unit_state(unit)
+        if child is not None and child.stopped_by:
+            state = f"stopped by {child.stopped_by}"
         lines.append(f"- {name} — {definition.name}; {where}; {state}")
         lines.append(f"  grant: {_grant_line(definition.grant)}")
         handle, label = (briefs.get(name), "brief") if child is not None else (tasks.get(name), "task")
@@ -307,19 +313,23 @@ def review_task(*, caller: str, definition: str, brief: str, grant: Any, view: s
             f"Grant the new unit would hold: {_grant_line(grant)}"]
     # The spawn's own brief whole: the overseer judges what goes out (review E3 A3).
     head.append("Brief:\n" + "\n".join(f"    {line}" for line in _shown(brief, cut=False).splitlines()))
-    told = ("\n\nRe-briefs since your last review (each child's current brief is under Units):\n"
-            + "\n".join(notices)) if notices else ""
+    told = ("\n\nRe-briefs and stops since your last review (each child's current brief and state are under "
+            "Units):\n" + "\n".join(notices)) if notices else ""
     return "\n".join(head) + told + "\n\nThe team as it stands:\n" + view
 
 
 def rebrief_notices(rows: Sequence[Mapping[str, Any]]) -> list[str]:
-    """The re-briefs the overseer was told of since its last review (``overseer.notice`` lines after
-    the last ``overseer.request``), one line each."""
+    """The re-briefs and stops the overseer was told of since its last review (``overseer.notice`` lines
+    after the last ``overseer.request``), one line each."""
     notices: list[str] = []
     for row in rows:
         data = row.get("data") or {}
         if row.get("event") == REQUEST:
             notices = []
+        elif row.get("event") == NOTICE and data.get("kind") == STOP_KIND:
+            under = [str(name) for name in data.get("stopped") or () if name != data.get("to")]
+            notices.append(f"- {data.get('from')} stopped {data.get('to')}"
+                           + (f" and the units under it ({', '.join(under)})" if under else "") + ".")
         elif row.get("event") == NOTICE:
             notices.append(f"- {data.get('from')} handed {data.get('to')} its brief {data.get('key')}.")
     return notices
@@ -405,20 +415,38 @@ class Overseer:
             return await self._run(key, task, line)
 
     async def _run(self, key: str, task: str, line: Mapping[str, Any], *, resumed: bool = False) -> Review:
-        """The review's turn in a task of its own, in the run's context (cancelled with its caller),
-        then its ``overseer.review`` line."""
-        from auto_research.harness.loop import UnitTurnFailed, safe_str
-        from auto_research.units.runtime import TurnNotResumable
-
+        """The review's turn in a task of its own, in the run's context (cancelled with its caller, but
+        for a caller its parent's stop ended: then the review runs on and its verdict is recorded,
+        the hand-out not performed; row S1), then its ``overseer.review`` line (:meth:`_settle`)."""
         turn = asyncio.get_running_loop().create_task(self.unit.review(task, key=key),
                                                       context=self._context.copy())
         control = getattr(self.spawner.context, "run_control", None)
         if control is not None:
             control.register_background(turn)
+        settled = asyncio.ensure_future(self._settle(key, turn, line, resumed=resumed))
         try:
-            verdict = await asyncio.shield(turn)
+            return await asyncio.shield(settled)
         except asyncio.CancelledError:
-            turn.cancel()
+            stopped = getattr(self.spawner, "stopped_by", lambda _name: None)(line.get("from"))
+            if stopped is None:
+                turn.cancel()
+                raise
+            # Its caller was stopped by its parent (row S1): the review runs on and its verdict is recorded;
+            # the hand-out is not performed (its caller's turn is over).
+            if control is not None:
+                control.register_background(settled)
+            self._resumed.append(settled)  # the next review waits for it: one review at a time
+            raise
+
+    async def _settle(self, key: str, turn: asyncio.Task, line: Mapping[str, Any], *, resumed: bool) -> Review:
+        """A review's turn awaited, then its ``overseer.review`` line (:meth:`_run`)."""
+        from auto_research.harness.loop import UnitTurnFailed, safe_str
+        from auto_research.units.runtime import TurnNotResumable
+
+        control = getattr(self.spawner.context, "run_control", None)
+        try:
+            verdict = await turn
+        except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 — the hand-out's honest failure, answered to its caller
             await self._record(REVIEW, f"the overseer's review of {line['from']}'s spawn failed",
@@ -447,10 +475,16 @@ class Overseer:
                             **({"resumed": True} if resumed else {})})
         return Review(approved=bool(verdict.approved), reasons=verdict.reasons)
 
-    async def notice(self, caller: str, child: str, *, key: str, task_receipt: str | None) -> None:
-        """Tell the overseer of ``caller``'s re-brief of ``child`` (row 6a N, user ruling 7): recorded
-        (``overseer.notice``), read at its next review (:func:`rebrief_notices`); nothing runs and no
-        verdict is asked."""
+    async def notice(self, caller: str, child: str, *, key: str | None = None, task_receipt: str | None = None,
+                     kind: str = REBRIEF_KIND, stopped: Sequence[str] = ()) -> None:
+        """Tell the overseer of ``caller``'s re-brief of ``child`` (row 6a N, user ruling 7), or, ``kind``
+        :data:`STOP_KIND`, of its stop of ``child`` and the units under it (``stopped``, leaf to root; row
+        S1: a stop is never reviewed, the overseer is told): recorded (``overseer.notice``), read at its
+        next review (:func:`rebrief_notices`); nothing runs and no verdict is asked."""
+        if kind == STOP_KIND:
+            await self._record(NOTICE, f"{caller} stopped {child} and its subtree ({', '.join(stopped)})",
+                               {"from": caller, "to": child, "kind": STOP_KIND, "stopped": list(stopped)})
+            return
         await self._record(NOTICE, f"{caller} handed {child} its brief {key}",
                            {"from": caller, "to": child, "key": key, "task_receipt": task_receipt})
 
@@ -542,5 +576,5 @@ class Overseer:
                                  data=json.loads(json.dumps(dict(data), default=str)))
 
 
-__all__ = ["NOTICE", "OVERSEER", "OVERSEER_CLASS", "Overseer", "OverseerAgent", "OverseerDraft", "REQUEST",
+__all__ = ["NOTICE", "REBRIEF_KIND", "STOP_KIND", "OVERSEER", "OVERSEER_CLASS", "Overseer", "OverseerAgent", "OverseerDraft", "REQUEST",
            "REVIEW", "Review", "overseer_rules", "overseer_written", "rebrief_notices", "review_task", "team_view"]

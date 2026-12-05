@@ -13,28 +13,9 @@ from auto_research.models.providers.google import _gemini_usage
 from auto_research.models.providers.openai import _openai_usage
 from auto_research.models.types import RoleModelConfig
 from auto_research.monitor import RunMonitor
-from auto_research.observability import cost_for_call, install_cost_meter, token_rates_for
+from auto_research.observability import install_cost_meter
 from auto_research.observability.costs import CallCost, CostMeter
 from auto_research.observability.usage import _parse_since, load_cost_records, render_report
-
-
-def test_cost_entry_uses_configured_token_rates():
-    config = RoleModelConfig(
-        name="priced",
-        provider="openai",
-        model="priced-model",
-        priceMTk={"input": 2.0, "output": 8.0},
-    )
-
-    entry = cost_for_call(
-        "reviewer",
-        config,
-        ModelUsage(input_tokens=1_000_000, output_tokens=500_000),
-    )
-
-    assert entry.input_cost_usd == 2.0
-    assert entry.output_cost_usd == 4.0
-    assert entry.total_cost_usd == 6.0
 
 
 class FakeProvider:
@@ -48,12 +29,7 @@ class FakeProvider:
 def _metered_handle(monitor: RunMonitor) -> ModelHandle:
     return ModelHandle(
         role="analyst_worker",
-        config=RoleModelConfig(
-            name="fake",
-            provider="anthropic",
-            model="fake-model",
-            priceMTk={"input": 3.0, "output": 15.0},
-        ),
+        config=RoleModelConfig(name="fake", provider="anthropic", model="claude-sonnet-5"),
         provider=FakeProvider(),
     )
 
@@ -80,12 +56,14 @@ def test_model_call_records_cost_event_in_the_monitor_ledger(tmp_path, monkeypat
     assert len(cost_events) == 1
     data = cost_events[0]["data"]
     assert (data["role"], data["member"], data["provider"], data["model"]) == (
-        "analyst_worker", "fake", "anthropic", "fake-model"
+        "analyst_worker", "fake", "anthropic", "claude-sonnet-5"
     )
     assert (data["input_tokens"], data["output_tokens"]) == (100, 25)
-    assert data["total_cost_usd"] == 0.000675
+    # litellm at claude-sonnet-5's rates (2 / 10 per million); the double's usage has counts only.
+    assert data["total_cost_usd"] == pytest.approx(100 * 2e-6 + 25 * 10e-6)
+    assert data["price_source"] == "litellm_counts"
     # The accumulated total rides on the event itself (and on every event after it).
-    assert cost_events[0]["cost_usd_total"] == 0.000675
+    assert cost_events[0]["cost_usd_total"] == pytest.approx(0.00045)
 
 
 def test_unmetered_call_runs_without_recording_cost(monkeypatch):
@@ -122,41 +100,6 @@ def test_meter_folds_coder_sdk_session_totals_as_deltas():
     assert events[-1].cost_usd_total == 9.25
 
 
-# --- [I5] cache/reasoning pricing (config-fallback path: no source copy in the test's data dir) ---
-
-
-def test_config_fallback_prices_all_token_classes():
-    config = RoleModelConfig(
-        name="c", provider="anthropic", model="unknown-x",
-        priceMTk={"input": 10.0, "output": 20.0},
-    )
-    entry = cost_for_call(
-        "analyst_lead",
-        config,
-        ModelUsage(
-            input_tokens=1_000_000, output_tokens=1_000_000,
-            cache_read_tokens=1_000_000, cache_write_tokens=1_000_000, reasoning_tokens=500_000,
-        ),
-    )
-    assert entry.input_cost_usd == 10.0
-    assert entry.output_cost_usd == 20.0
-    assert entry.cache_read_cost_usd == 1.0  # default 0.1x input
-    assert entry.cache_write_cost_usd == 12.5  # default 1.25x input
-    assert entry.total_cost_usd == 43.5
-    assert entry.reasoning_tokens == 500_000  # recorded, never separately charged
-    assert entry.price_source == "config"
-
-
-def test_explicit_cache_rates_override_defaults():
-    config = RoleModelConfig(
-        name="c", provider="openai", model="unknown-y",
-        priceMTk={"input": 10.0, "output": 20.0, "cache_read": 5.0, "cache_write": 30.0},
-    )
-    rates = token_rates_for(config)
-    assert rates.cache_read == 5.0 / 1_000_000
-    assert rates.cache_write == 30.0 / 1_000_000
-
-
 # --- [I5] adapter usage normalization (pure functions, fake provider usage objects) ---
 
 
@@ -169,15 +112,16 @@ def test_anthropic_usage_reports_uncached_input_directly():
     assert u.reasoning_tokens == 0  # Anthropic folds thinking into output_tokens
 
 
-def test_openai_usage_subtracts_cached_from_total():
+def test_openai_usage_subtracts_cached_and_written_from_total():
     u = _openai_usage(SimpleNamespace(
         input_tokens=1000, output_tokens=200,
-        input_tokens_details=SimpleNamespace(cached_tokens=800),
+        input_tokens_details=SimpleNamespace(cached_tokens=700, cache_write_tokens=100),
         output_tokens_details=SimpleNamespace(reasoning_tokens=120),
     ))
-    assert u.input_tokens == 200  # 1000 total - 800 cached
-    assert u.cache_read_tokens == 800
-    assert u.cache_write_tokens == 0
+    assert u.input_tokens == 200  # 1000 total - 700 cached - 100 written ("do not add them again")
+    assert u.cache_read_tokens == 700
+    assert u.cache_write_tokens == 100
+    assert u.vendor["input_tokens"] == 1000  # the vendor's object, what litellm prices
     assert u.output_tokens == 200
     assert u.reasoning_tokens == 120
 
@@ -203,7 +147,7 @@ def test_partial_cost_payload_validates_via_defaults():
         }
     )
     assert entry.cache_read_tokens == 0 and entry.reasoning_tokens == 0
-    assert entry.price_source == "config"
+    assert entry.price_source == "litellm"
 
 
 # --- [I5] spend rollup over monitor ledgers ---
@@ -231,7 +175,7 @@ def test_usage_rollup_aggregates_monitor_ledgers_and_filters_since(tmp_path):
                     2, datetime(2026, 7, 20, tzinfo=UTC), "run-b", role="analyst_worker",
                     member="b", provider="openai", model="m2", input_tokens=20, output_tokens=10,
                     cache_read_tokens=100, input_cost_usd=0.5, output_cost_usd=1.5,
-                    cache_read_cost_usd=0.25, total_cost_usd=2.25,
+                    total_cost_usd=2.25,
                 ),
             ]
         )

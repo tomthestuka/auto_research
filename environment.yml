@@ -6,7 +6,7 @@ dependencies:
   - pip
   # schemas + config + env
   - pydantic>=2.7
-  - pyyaml>=6
+  - pyyaml>=6            # conda-forge links libyaml: config_paths.load_yaml parses with its C loader
   - lark=1.3.1           # the report-text parser (provenance/citation.lark, the citing syntax's grammar)
   - python-dotenv>=1
   # LLM provider SDKs
@@ -15,7 +15,7 @@ dependencies:
   - google-genai>=0.3
   # orchestration + observability
   - langsmith>=0.1.130
-  - litellm>=1.93   # community per-model price map (incl. cache/reasoning tokens); used for cost only, lazy-imported
+  - litellm=1.110.2  # pinned: prices every call (observability.costs) through usage transformers litellm does not document
   # literature sources
   - arxiv>=2.1
   - ads>=0.12
@@ -40,6 +40,7 @@ dependencies:
   - versitygw=1.11.0     # pinned: the gateway's behaviour is part of the store contract (probes 2026-11-10)
   - postgresql>=17       # initdb, pg_ctl, postgres for a local store's catalog
   - psycopg>=3.2
+  - tenacity>=9.1        # catalog connections: retry while Postgres does not answer (store.catalog.connect)
   - boto3>=1.43
   # tests
   - pytest>=8

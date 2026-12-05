@@ -19,9 +19,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-import yaml
 
-from auto_research.config_paths import orchestration_yaml
+from auto_research.config_paths import load_yaml, orchestration_yaml
 from auto_research.hitl.base import HumanHandler, resolve_human
 from auto_research.schemas import HumanQuery
 
@@ -30,7 +29,7 @@ from auto_research.schemas import HumanQuery
 def _load_orchestration(path: Path) -> dict:
     try:
         with path.open("r", encoding="utf-8") as f:
-            return yaml.safe_load(f) or {}
+            return load_yaml(f) or {}
     except OSError:
         return {}
 

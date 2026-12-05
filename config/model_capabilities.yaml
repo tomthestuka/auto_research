@@ -22,9 +22,8 @@ google:
   gemini-3.5-flash: {images: true, documents: true}   # "Text, Image, Video, Audio, and PDF"
 
 deepseek:
-  deepseek-flash:    {images: true, documents: false}   # V4.1-Flash: "Vision ✓"; "File inputs are not supported"
+  deepseek-flash:    {images: true, documents: false}   # "Vision ✓"; a document only by Files API file_id (guides/document_parsing), never inline
   deepseek-v4-flash: {images: true, documents: false}   # legacy name, "served by the DeepSeek-V4.1-Flash-1017 model"
-  deepseek-v4-pro:   {images: false, documents: false}  # pricing table: Vision "Not supported"
 
 zai:
   glm-5.3:       {images: false, documents: false}    # "currently supports text-only inputs"

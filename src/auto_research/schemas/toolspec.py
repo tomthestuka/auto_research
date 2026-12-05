@@ -69,14 +69,17 @@ RequestKind = Literal["new_capability", "fix_existing"]
 
 class ValidationDataset(MessageModel):
     """A record in a data store the tool's checks run against: one object version, named as a
-    ``record`` argument names it (``{store, bucket, key, version_id}``; step 0b). The catalog query
-    lists a product's objects in this form. A record in one of the store's synthetic buckets marks
+    ``record`` argument names it (``{store, bucket, key, version_id}``; step 0b). The toolkit's catalog
+    tool (data_catalog) lists a product's objects in this form. A record in one of the store's synthetic buckets marks
     every result computed on it synthetic (the store's ``synthetic_buckets``)."""
 
-    store: RecordPart = Field(description="The store holding the object (a name from the catalog query).")
-    bucket: RecordPart = Field(description="The object's bucket, as the catalog query lists it.")
-    key: RecordPart = Field(description="The object's key, as the catalog query lists it.")
-    version_id: RecordPart = Field(description="The object version the checks read, as the catalog query lists it.")
+    store: RecordPart = Field(
+        description="The store holding the object (a name the toolkit's catalog tool, data_catalog, lists).")
+    bucket: RecordPart = Field(
+        description="The object's bucket, as the toolkit's catalog tool (data_catalog) lists it.")
+    key: RecordPart = Field(description="The object's key, as the toolkit's catalog tool (data_catalog) lists it.")
+    version_id: RecordPart = Field(
+        description="The object version the checks read, as the toolkit's catalog tool (data_catalog) lists it.")
 
 
 class ProposedCheck(TypedItem):
@@ -318,7 +321,8 @@ class ToolSpec(MessageModel):
         min_length=1,
         description=(
             "At least one REAL input the tool's checks run against, as a record in a store (from "
-            "the catalog query) — this is what makes the tool verifiable rather than merely tested. "
+            "the toolkit's catalog tool, data_catalog) — this is what makes the tool verifiable rather "
+            "than merely tested. "
             "Real data reaches a test through a data set the CI pipeline provides (a test marked "
             "data(\"<name>\"))."
         ),

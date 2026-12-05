@@ -63,6 +63,25 @@ def _own(context: ReachContext) -> tuple[Path, ...]:
     return (agent_dir(context.run_id, context.instance),)
 
 
+#: The submission each co-lead instance reviews now, by (run, instance) (:func:`bind_submission`).
+_SUBMISSIONS: dict[tuple[str, str], Path] = {}
+
+
+def bind_submission(run_id: str, instance: str, worktree: Path | None) -> None:
+    """Bind the place ``submission`` of ``instance`` of run ``run_id`` to ``worktree`` (a coding link's
+    tree as it was submitted), or unbind it (``None``): set at each of a co-lead's review turns and
+    cleared at its end (``units.colead``), so the place names that turn's tree alone."""
+    if worktree is None:
+        _SUBMISSIONS.pop((run_id, instance), None)
+    else:
+        _SUBMISSIONS[(run_id, instance)] = Path(worktree)
+
+
+def _submission(context: ReachContext) -> tuple[Path, ...]:
+    bound = _SUBMISSIONS.get((context.run_id, context.instance))
+    return (bound,) if bound is not None else ()
+
+
 #: The places a definition may name, each with the folders it resolves to for one instance.
 PLACES: Mapping[str, Callable[[ReachContext], tuple[Path, ...]]] = {
     "run": _run,          # this run's workspace
@@ -71,6 +90,7 @@ PLACES: Mapping[str, Callable[[ReachContext], tuple[Path, ...]]] = {
     "toolkits": _toolkits,  # every toolkit checkout of the run: its source, read, never run
     "software": _software,  # the analysis software (orchestration.yaml agent_fs_readonly)
     "own": _own,          # the instance's own folder in the run's workspace
+    "submission": _submission,  # the coding link's tree a co-lead's review turn judges (bound per turn)
 }
 
 #: The places a definition may name under ``write``: its own folder only.
@@ -125,18 +145,25 @@ class Reach:
 
 def resolve_reach(definition: Any, *, run_id: str, instance: str) -> Reach:
     """``definition``'s reach for ``instance`` of run ``run_id``: its places' folders, then its own
-    toolkits' checkouts (read), each folder once, in order."""
+    toolkits' checkouts (read), each folder once, in order. Its environments: ``all``, or those it names
+    followed by the default environment (``ar-<default_env>``) of each toolkit it runs (main's ruling on
+    row T1's F4, 2026-12-04: a toolkit's tools run in that environment, so the unit lists it, points its
+    shell at it and binds it, whatever its reach names)."""
     from auto_research.toolkit_contract import toolkits
 
     spec = definition.reach
     context = ReachContext(run_id=run_id, instance=instance)
     read = [path for name in spec.read for path in PLACES[name](context)]
     declared = set(definition.toolkits)
-    if declared:
-        read += [contract.root for contract in toolkits() if contract.name in declared]
+    contracts = {contract.name: contract for contract in toolkits()} if declared else {}
+    read += [contracts[name].root for name in contracts if name in declared]
     write = [path for name in spec.write for path in PLACES[name](context)]
+    environments = spec.environments
+    if environments != "all":
+        defaults = [f"ar-{contracts[name].default_env}" for name in definition.toolkits if name in contracts]
+        environments = tuple(dict.fromkeys([*environments, *defaults]))
     return Reach(read=tuple(dict.fromkeys(read)), write=tuple(dict.fromkeys(write)), stores=tuple(spec.stores),
-                 network=spec.network, environments=spec.environments)
+                 network=spec.network, environments=environments)
 
 
 @dataclass(frozen=True)
@@ -246,42 +273,15 @@ def check_reach_excludes_repo(definitions: Mapping[str, Any] | None = None) -> N
                          "entry outside it.")
 
 
-def check_reach_excludes_other_toolkits(definitions: Mapping[str, Any] | None = None) -> None:
-    """Launch preflight ``reach_excludes_other_toolkits``: no folder an executing unit reads equals or
-    holds a declared toolkit's checkout the unit does not name (a ``software`` entry over a toolkit's
-    parent would hand a worker another toolkit's code and its own tools' sources). Checked on every
-    definition's reach, resolved for a stand-in run as :func:`check_reach_excludes_repo` does. The
-    ``runs`` place holds the coding pipeline's authoring worktrees (``<run>/authoring``), a residual.
-    ``definitions``: as :func:`check_reach_excludes_repo`'s."""
-    from auto_research.toolkit_contract import toolkits
-    from auto_research.units.definitions import load_definitions
-
-    problems: list[str] = []
-    for name, definition in sorted((load_definitions() if definitions is None else definitions).items()):
-        if not definition.execution:
-            continue
-        reach = resolve_reach(definition, run_id="preflight", instance=name)
-        for contract in toolkits():
-            if contract.name in definition.toolkits:
-                continue
-            checkout = contract.root.resolve()
-            problems += [f"{name}: {path} {'is' if path.resolve() == checkout else 'holds'} toolkit "
-                         f"{contract.name}'s checkout ({checkout})" for path in reach.read
-                         if checkout.is_relative_to(path.resolve())]
-    if problems:
-        raise ValueError("an executing unit's reach would include a toolkit it does not name: " + "; ".join(problems)
-                         + ". Move that toolkit, or the agent_fs_readonly entry, so neither holds the other.")
-
-
 __all__ = [
     "PLACES",
     "RUNTIME_PLACES",
     "STANDING_PLACES",
     "WRITE_PLACES",
     "Reach",
+    "bind_submission",
     "ReachContext",
     "RunScope",
-    "check_reach_excludes_other_toolkits",
     "check_reach_excludes_repo",
     "make_runtime_roots",
     "reach_beyond",

@@ -78,7 +78,6 @@ class Leg:
             harness=self.harness,
             base_url=self.base_url,
             key_env=self.key_env,
-            priceMTk=dict(_PRICES.get(self.model, {})),
             parameters=dict(_PARAMETERS.get(self.model, {})),
         )
 
@@ -112,25 +111,6 @@ _MODELS = {
     "zai": "glm-5.3",
     "dashscope": "qwen3.7-plus",
 }
-# Published per-million-token rates, for the models litellm's map does not carry. Without one of
-# these a leg books real usage against a zero rate and its cost column silently reads $0 (Z.AI did,
-# 2026-08-19: 40 booked calls, $0.00). litellm knows Anthropic, OpenAI and DeepSeek, so those are
-# absent here on purpose — a hand-copied rate that shadows a maintained one is a liability.
-#
-# Z.AI: docs.z.ai/guides/overview/pricing, read 2026-08-19 (their own page).
-# Qwen: aggregator figures, because QwenCloud's pricing page loads its table by script and the
-#   vendor's own numbers could not be read directly — treat as approximate until confirmed against
-#   the console, which is also where a plan discount would show. Only the Plus and Flash tiers are
-#   here: litellm carries real rates for `qwen3.8-max` and `qwen3.7-max`, and a hand-copied rate
-#   that shadows a maintained one is a liability rather than a safety net.
-_PRICES: dict[str, dict[str, float]] = {
-    "glm-5.3": {"input": 1.4, "output": 4.4, "cache_read": 0.26},
-    "glm-5.2": {"input": 1.4, "output": 4.4, "cache_read": 0.26},
-    "glm-5-turbo": {"input": 1.2, "output": 4.0, "cache_read": 0.24},
-    "qwen3.7-plus": {"input": 0.32, "output": 1.28},
-    "qwen3.6-flash": {"input": 0.19, "output": 1.13},
-}
-
 # Per-model Codex settings a vendor requires. `glm-5.3` fails every turn without an explicit
 # reasoning effort ("This model always engages in thinking and cannot be disabled; please use low,
 # high, or max"), and Z.AI's own Codex page notes its default level is max.
@@ -399,8 +379,9 @@ async def _run_leg(leg: Leg, root: Path, monitor: _Monitor, escalations: Escalat
 
     results["cost_usd"] = round(getattr(meter, "total_usd", 0.0), 4)
     # Booking and pricing are different layers: the backend's job is to hand every model call's
-    # usage to the meter, while turning tokens into dollars needs the model in litellm's map or a
-    # `priceMTk` on the member. An unpriced model books real usage at zero, so both are recorded.
+    # usage to the meter, while turning tokens into dollars needs the model in litellm's map (a launch
+    # refuses a member litellm cannot price). An unpriced model books real usage at zero, so both
+    # are recorded.
     results["cost_calls"] = monitor.names().count("cost.call")
     results["priced"] = results["cost_usd"] > 0
     results["event_names"] = sorted(set(monitor.names()))
@@ -576,8 +557,8 @@ def test_live_coder_matrix(leg: Leg, tmp_path: Path) -> None:
 
     # Usage is booked for every model call: a harness that reports none makes a campaign's cost
     # column a fiction. Pricing is a separate layer — a model litellm does not know books real
-    # usage at zero until its member carries `priceMTk`, which is worth seeing, not failing on.
+    # usage at zero (a launch refuses it), which is worth seeing here, not failing on.
     assert results["cost_calls"] >= 1, "the harness booked no usage at all for a live session"
     if not results["priced"]:
         print(f"  note: {leg.id} booked {results['cost_calls']} calls priced at $0 "
-              f"({leg.model} is unknown to litellm; set priceMTk on the member)")
+              f"({leg.model} is unknown to litellm {__import__('importlib.metadata').metadata.version('litellm')})")

@@ -67,11 +67,11 @@ ports the guard to other agent SDKs (the step-1 harness plan).
   sits where the provider declared it before B1, so every definition, its key order and the list's
   order are unchanged (`tools_sha256` and every prompt are byte-identical; see Interfaces). Each
   surface names the provider tools on either side of the place (`follows`, `precedes`):
-  - an executing analyst (`SandboxToolProvider`): after its `read_file`/web tools, before
-    `list_env`/`use_env` and its extra tools;
-  - the reviewer and an analyst without execution (`ReadOnlyToolProvider`): after every other tool
+  - the reviewer and every analyst (`SandboxToolProvider`, every team unit executes since row E1):
+    after its `read_file`/web tools, before `list_env`/`use_env` and its extra tools;
+  - a `ReadOnlyToolProvider` (the co-lead, the overseer's review source): after every other tool
     it declares; the edit pair and `turn_end` before the extra tools;
-  - the librarian: after all of its own tools.
+  - the librarian: after all of its own tools (its backend's tools come first).
   A provider tool found on neither side as named raises `RuntimeError` at the view (`_place`), so a
   new provider tool cannot move the report tools silently: `loop_hooks.tool_set` raises it before
   any model call.
@@ -131,7 +131,7 @@ ports the guard to other agent SDKs (the step-1 harness plan).
   refused. **Spawn (step 5 S1):** a seat holding a spawn right (`Seat.spawn`, the run's
   `units.spawn.SpawnRight`, given when its grant names any definition to spawn or it has children, row
   6a X) declares `spawn(definition, name, brief, grant?)` (only when its grant lists a definition),
-  `regrant(child, grant)` and `rebrief(child, brief)` last
+  `regrant(child, grant)`, `rebrief(child, brief)` and `stop(child, confirm?)` last
   (`SpawnRight.tool_defs()`; the child's allow-list chosen from the seat's own grant, omitted nothing:
   CLAUDE.md §9.7 Grants; the child named by its parent, row 6a N), from the start of its conversation;
   `ChannelGuard` runs each with the call's id (recorded on the child's `unit.spawn` or the re-brief's
@@ -143,7 +143,16 @@ ports the guard to other agent SDKs (the step-1 harness plan).
   answered at once with the job's id or the refusal as an error; `list_peers` adds the open jobs, and
   `wait_for_reply` counts the units answering them as outstanding; `ParentNotice` stays silent for a
   `job` turn (the registry tells the asker); an `ask` the run stopped during is answered from the ledger
-  (`_interrupted_ask`: the job its call sent, or none). `_parent_of(seat)` is the unit's parent pointer
+  (`_interrupted_ask`: the job its call sent, or none). **Stop (row S2 of the subtree stop):** `stop`
+  (`STOP_TOOL`, `agents.react.stop_tool_def`: `child`, `confirm`; non-strict) is declared with `rebrief`
+  (it follows having children, row 6a X), withdrawn with it (`units.spawn.withdrawn_names`; a kept turn
+  still declaring it answers "stop was withdrawn by <parent>"), and run by `ChannelGuard` with the call's id
+  through `SpawnRight.stop` (`units.spawn.Spawner.stop`; `confirm` true when given as `true`); a `stop` the
+  run stopped during is answered from the ledger (`_interrupted_stop`, over the lines its call recorded:
+  the subtree's `unit.stop` lines, stopped, "its cleanup finished before the run stopped" with the call's
+  `stop.end` (naming the steps it recorded undone), else, or when that `stop.end` was written at the restart
+  (`resumed`, `units.spawn.Spawner.complete_stops`, row S5), "at the restart"; a `stop.warned`, nothing stopped and the work it listed; a
+  `stop.refused`, its refusal; none, not stopped). `_parent_of(seat)` is the unit's parent pointer
   (`spawned_parent`: `Unit.parent_instance`, set for every unit under the root, a starting seat's included), else
   the human (the root's), for `ParentNotice` and `SeatRouter._resume`; `ParentNotice` leaves a spawned unit's fresh
   turn to its spawner (which delivers the failure once) and tells the parent of a resumed turn's fault.
@@ -265,7 +274,7 @@ ports the guard to other agent SDKs (the step-1 harness plan).
       events;
     - each id is answered once: an id used twice in one turn is the door's fault (`on_fault`),
       never silently shared;
-    - an awaitable answer is waited for `CALL_ID_WAIT_S` (10 s), then the door mints an id; with no
+    - an awaitable answer is waited for `door_call_id_wait_s` (10 s), then the door mints an id; with no
       answer the door mints `door_<8 hex>_<n>`, both lines carrying `call_id_minted: true`;
     - a resolver that raises is the door's fault.
     `Door.call` returns `(call_id, outcome)`, the id it used with the outcome, so the driver keys
@@ -334,6 +343,19 @@ ports the guard to other agent SDKs (the step-1 harness plan).
     a line, ignored at a resume); the fault ends the unit's turn as its recorded failure anyway.
 
 ## Interfaces / Contracts
+
+- **The run's stop gate** (`guard/stop.py`, row TT, main's ruling 2026-12-04): `StopGate(run_control,
+  record=None)`; `requested()` is true once the run's stop (or a failure ending the run) is requested,
+  for the rest of the run (a run ends at its stop; a resume is a fresh `RunControl`); `async hold()` returns
+  at once otherwise, else records `unit.stop.held` once (`HELD_EVENT`), awaits the stop's own task
+  (`RunControl.stopping`, shielded) and raises `CancelledError` if no cancel reached the task. Read by our
+  loop before each model call (`harness.loop`'s `gate`), by each runtime's driver at each request
+  (`harness.driven`), and by `Door.dispatch` (`gate=`), which answers a call arriving while it holds
+  `NOT_RUN` ("<name> was not run: the run is stopping.", nothing runs, no receipt). A unit's gate is
+  `roles.Role.stop_gate` (its run_control's; none without one); `loop_hooks.role_door` hands it to the
+  door. A parent's subtree stop keeps its own path; the gate holds new work only and drops nothing
+  filed. It also holds at the top of each loop iteration and at a turn's start (`Unit._history_seed`), whose
+  compaction may fork on the model (review TT 1).
 - **Tool-boundary parity (B23's contract).** For each role, driven through the freeze suite's
   drivers, the receipts minted, the ledger's `tool_call`/`tool_result` lines, `ledger_calls` and
   every tool result text equal the pre-B23 capture (`tests/test_guard_tool_wrapper.py`, fixture
@@ -409,8 +431,8 @@ ports the guard to other agent SDKs (the step-1 harness plan).
   and in order, the list the pre-B1 provider declared. `tests/test_guard_exit.py` pins this against
   `tests/fixtures/report_tool_definitions.json`, captured from the pre-B1 tree through the freeze
   suite's drivers: each role's tool names and its three report definitions, the fixture's keys kept
-  from before step 6a (`worker`, `lead`, `lead_pipeline`, `lead_catalog`, `worker_no_env`: an executing
-  analyst and an analyst without execution, with and without authoring and the catalog). Regenerate
+  from before step 6a (`worker`, `lead`, `lead_pipeline`, `worker_no_env`: a working analyst and the
+  coordinating analyst, with and without authoring, every seat executing since row E1; `lead_catalog` went with `catalog_query`, row D1). Regenerate
   it only for a definition change that is meant:
   `REGEN_REPORT_TOOL_DEFINITIONS=1 pytest tests/test_guard_exit.py -k regenerate` (the fixture's
   `_regenerate` key says the same). Run on the B1 tree, it reproduces the pre-B1 capture byte for
@@ -502,7 +524,12 @@ ports the guard to other agent SDKs (the step-1 harness plan).
   text | None)`, `kinds_of(entry)`, `made_products_dir(workdir, folder) -> refusal | None`,
   `store_location_problem(sent, names, cwd, records)`, `pinned_records(args, kinds)`,
   `named_version_problem(records, arguments, schema)`.
-- `RUNTIME_ARGUMENTS` (`env`), `SHELL` (`mcp.builtin.bash_exec`), `STORE_TIMEOUT_S` (60).
+- `RUNTIME_ARGUMENTS` (`env`), `SHELL` (`mcp.builtin.bash_exec`); the store's bound is the setting
+  `store_confirm_timeout_s` (60, `env.runtime_timeouts`). A pin or a named-version check the store does
+  not answer within it, or does not answer once its client's attempts are spent
+  (`store.records.unanswered`, or a `StoreUnreachable` from the catalog half), raises
+  `store.records.StoreUnreachable`, a run incident (D8, main's ruling 2026-12-03); any other store fault
+  refuses the call, "state the store fault in your report".
 
 `guard/receipts.py` (B23):
 - `NotRun(outcome)` — an executor's refusal before any work; never minted.
@@ -536,7 +563,7 @@ ports the guard to other agent SDKs (the step-1 harness plan).
   - `async call(name, arguments, call_id=None, *, iteration=None) -> (call_id, ToolOutcome)` — the chain plus
     the `tool_call`/`tool_result` lines through `ledger` (`iteration` joins both when known; a
     document rides the line of the first result that carried it), returned with the id used. With
-    no `call_id`, `call_ids(name, arguments)` (sync, or awaitable waited `CALL_ID_WAIT_S`) answers
+    no `call_id`, `call_ids(name, arguments)` (sync, or awaitable waited `door_call_id_wait_s`) answers
     `(call_id, iteration)` or `None`; with no answer the door mints `door_<8 hex>_<n>` and both
     lines carry `call_id_minted: true`. An id used twice in one turn, or a resolver raising, is a
     fault (as below). An exception escaping the chain (a
@@ -547,7 +574,7 @@ ports the guard to other agent SDKs (the step-1 harness plan).
     `run.receipt`, `run.ledger`, `run.history`; pins into `ctx.session` (`ctx` default the door's
     `DoorContext`).
   - `fault`, `context` (`DoorContext(session)`), `tools`, `turn`, `omit`.
-- `CALL_ID_WAIT_S` — 10.0, the bound on an awaitable `call_ids` answer.
+- The setting `door_call_id_wait_s` (10, `env.runtime_timeouts`) — the bound on an awaitable `call_ids` answer.
 - `DoorContext(session={}, host=None, turn_id=None)` — what a wrap hook sees when no loop hosts the
   door; `host` the door's `ledger`, `turn_id` its `turn_id` (a `RoleHost`'s), as a loop's context
   offers them.
@@ -649,7 +676,7 @@ ports the guard to other agent SDKs (the step-1 harness plan).
   `answer` class's jobs, no warnings, locked at `turn_end`, placed as the provider's kind places its report
   tools; `report_holder(provider)` names that workspace, else `report_workspace`), then an executing
   analyst's (`SandboxToolProvider` with a workspace: `validator` or its workspace class's jobs,
-  `report_warnings`, `lock_turn_reports(ws)`), the reviewer's or an analyst's without execution
+  `report_warnings`, `lock_turn_reports(ws)`; the reviewer's too since row E1), a read-only provider's
   (`ReadOnlyToolProvider`: edit pair with a workspace, its report kind's briefs and the tool briefs
   while its turn authors (`specs`); `turn_end`
   with `validator`, else with `turn_end_validator` plus every open brief's jobs
@@ -741,7 +768,7 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   Streamable HTTP behind a bearer token, for openai-codex; `mcp_content` in a worker thread through the
   adapters' media checks; the MCP servers read the current turn's door at each request; `store` and
   `session` required; `FAULT_TEXT` neutral on whether the call ran; the resolver contract with
-  `CALL_ID_WAIT_S`; the Codex timeout bound including `mcp_content`); the B23
+  `door_call_id_wait_s`; the Codex timeout bound including `mcp_content`); the B23
   ledger-sink residual closed (`receipts.call_record`, written by `ReceiptLedger` and the door); door
   parity on the B23 scenario for both hostings; the re-review found the parity tests had compared
   production with itself, so they now swap production's `DoorHook` for a door writing its own lines,
@@ -794,3 +821,13 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   spawned unit's fresh-turn fault its spawner's to deliver, `Inbox` attaching a delivered report's figures (main's
   ruling (b): R7 on the delivery path; S); a seat with children holds `rebrief` and `regrant` whatever its spawn list
   (main's ruling a, X); docs name surfaces by provider and the holder, the B1 fixture's pre-6a keys explained (D).
+- 2026-12-03 — Row S (user ruling 2026-12-01, small tuning numbers are settings): `STORE_TIMEOUT_S` and `CALL_ID_WAIT_S` are the settings `store_confirm_timeout_s`, `door_call_id_wait_s` (`env.runtime_timeouts`); defaults unchanged.
+- 2026-12-03 — Subtree stop row S2: `STOP_TOOL` declared with `rebrief` and run by `ChannelGuard` (`SpawnRight.stop`), withdrawn with it; `_interrupted_stop` answers an interrupted stop from its call's `unit.stop`, `stop.end`, `stop.warned` or `stop.refused` lines.
+- 2026-12-03 — Store liveness row S1 (review F1, main's ruling): `call_context`'s pin and named-version reads raise
+  `StoreUnreachable` for a store that does not answer (`_raise_if_unanswered`, or past `store_confirm_timeout_s`),
+  as the bracket's opening read does; `receipts.bracket`'s docstring names it.
+- 2026-12-03 — Subtree stop row S5: `_interrupted_stop` reads a `stop.end` the resume wrote (`resumed`) as cleanup finished at the restart.
+- 2026-12-04 — Row D1 (module unit_repl, user ruling 2026-12-04 3): `_READ_ONLY_FOLLOWS` loses `catalog_query`; the report-tool fixture's `lead_catalog` variant dropped and the fixture re-recorded; the tool-wrapper parity fixture re-recorded (folder reads in place of the listings).
+- 2026-12-04 — Row TT: `guard/stop.py` (`StopGate`, `NOT_RUN`, `HELD_EVENT`); `Door(gate=)` answers a call
+  arriving during the run's stop not run (the measured race: the root sent model requests between a /stop
+  and the run task's cancel, which waits for the stop's steps).

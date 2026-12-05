@@ -950,20 +950,55 @@ class _CaptureHandler(BaseHTTPRequestHandler):
                 self._send(400, {"error": {"message": message, "type": "invalid_request_error", "code": None}})
             return
         model = body.get("model", "dry")
+        stream = bool(body.get("stream"))
         if anthropic:
-            self._send(200, {"id": "msg_dry", "type": "message", "role": "assistant", "model": model,
-                             "content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn",
-                             "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1}})
-        else:
-            self._send(200, {"id": "resp_dry", "object": "response", "created_at": int(time.time()),
-                             "status": "completed", "model": model, "parallel_tool_calls": True,
-                             "tool_choice": "auto", "tools": [],
-                             "output": [{"type": "message", "id": "msg_dry", "status": "completed",
-                                         "role": "assistant",
-                                         "content": [{"type": "output_text", "text": "ok", "annotations": []}]}],
-                             "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2,
-                                       "input_tokens_details": {"cached_tokens": 0},
-                                       "output_tokens_details": {"reasoning_tokens": 0}}})
+            message = {"id": "msg_dry", "type": "message", "role": "assistant", "model": model,
+                       "content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn",
+                       "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1}}
+            if not stream:
+                self._send(200, message)
+                return
+            # Every provider call streams since row M1 (2026-12-01): the Messages API's event sequence.
+            self._sse([
+                ("message_start", {"type": "message_start", "message": {
+                    **message, "content": [], "stop_reason": None,
+                    "usage": {"input_tokens": 1, "output_tokens": 0}}}),
+                ("content_block_start", {"type": "content_block_start", "index": 0,
+                                         "content_block": {"type": "text", "text": ""}}),
+                ("content_block_delta", {"type": "content_block_delta", "index": 0,
+                                         "delta": {"type": "text_delta", "text": "ok"}}),
+                ("content_block_stop", {"type": "content_block_stop", "index": 0}),
+                ("message_delta", {"type": "message_delta", "delta": {"stop_reason": "end_turn",
+                                                                      "stop_sequence": None},
+                                   "usage": {"output_tokens": 1}}),
+                ("message_stop", {"type": "message_stop"})])
+            return
+        response = {"id": "resp_dry", "object": "response", "created_at": int(time.time()),
+                    "status": "completed", "model": model, "parallel_tool_calls": True,
+                    "tool_choice": "auto", "tools": [],
+                    "output": [{"type": "message", "id": "msg_dry", "status": "completed",
+                                "role": "assistant",
+                                "content": [{"type": "output_text", "text": "ok", "annotations": []}]}],
+                    "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2,
+                              "input_tokens_details": {"cached_tokens": 0},
+                              "output_tokens_details": {"reasoning_tokens": 0}}}
+        if not stream:
+            self._send(200, response)
+            return
+        # The Responses dialect's stream ends with an event holding the whole response.
+        self._sse([
+            ("response.created", {"type": "response.created", "sequence_number": 0,
+                                  "response": {**response, "status": "in_progress", "output": []}}),
+            ("response.completed", {"type": "response.completed", "sequence_number": 1,
+                                    "response": response})])
+
+    def _sse(self, events: list[tuple[str, dict]]) -> None:
+        raw = "".join(f"event: {name}\ndata: {json.dumps(data)}\n\n" for name, data in events).encode()
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream")
+        self.send_header("content-length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
 
     def do_GET(self) -> None:  # noqa: N802
         self._send(404, {"error": {"message": f"dry run: no {self.path}"}})
@@ -1028,8 +1063,7 @@ def child_prompts(arm: str) -> int:
         runtime = resolve(definition.model).handles[0].config.runtime
         channel = channel_tools(definition) | ({"rebrief"} if name in parents else set())
         out[name] = load_prompt(UNIT_PROMPTS[definition.prompt], runtime=runtime, tools=note_tools(definition),
-                                pipeline=bool(definition.author_toolkit), channel=channel,
-                                execution=bool(definition.execution))
+                                pipeline=bool(definition.author_toolkit), channel=channel)
     print(json.dumps(out))
     return 0
 

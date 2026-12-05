@@ -8,7 +8,7 @@ starting seat by its topology name, a spawned unit by the name its parent gave i
 
 :func:`seat_definitions` applies the edits and refuses, naming the seat and the field, what the
 launch's checks of the templates would refuse (an unknown seat or field, a value that does not validate
-or resolve, an executing seat naming other than one toolkit, a reach holding this repository or another
+or resolve, an executing seat naming no toolkit or one twice, a reach holding this repository or another
 toolkit, a model role on a runtime the seat cannot run on, a coding pipeline grant whose target no
 unit the holder runs, may spawn or has as a starting child runs, or whose vendors no (coder, co-lead)
 pair passes); :func:`seed` writes the files and the run's seat record (:func:`record_path`, beside the
@@ -35,6 +35,7 @@ from typing import Any
 import yaml
 from pydantic import ValidationError
 
+from auto_research.config_paths import load_yaml
 from auto_research.schemas.topology import Topology
 from auto_research.schemas.unit import UnitDefinition
 from auto_research.units.definitions import (RUN_ONLY_DEFINITIONS, DefinitionError, load_definitions,
@@ -178,8 +179,8 @@ def topology_definitions(
 def _launch_problems(seats: Mapping[str, UnitDefinition], classes: Mapping[str, Any],
                      members: Mapping[str, Any], children: Mapping[str, Any]) -> None:
     """The launch's checks of the templates, run over the seats (a seat's edit must pass what its
-    template passed): ``toolkit_contract.unit_toolkit`` for an executing seat (preflight
-    ``toolkit_grants``'s per-unit check; every declared toolkit's checkout is that item's), the reach
+    template passed): every toolkit a seat names is declared (``toolkit_contract.unit_toolkits``;
+    every declared toolkit's checkout is preflight ``toolkit_grants``'s), the reach
     checks (``units.reach``), the runtimes the seats' model roles name
     (``sandbox.coder.harness.check_unit_runtimes``), a report each seat's role class files
     (``report_problem``), and for each seat holding a coding pipeline grant (any seat, row K6): a
@@ -190,8 +191,8 @@ def _launch_problems(seats: Mapping[str, UnitDefinition], classes: Mapping[str, 
     from auto_research.models import resolve
     from auto_research.sandbox.coder.harness import check_unit_runtimes
     from auto_research.sandbox.review import PipelineVendorRefused, holder_provider, select_pipeline_pair
-    from auto_research.toolkit_contract import unit_toolkit
-    from auto_research.units.reach import check_reach_excludes_other_toolkits, check_reach_excludes_repo
+    from auto_research.toolkit_contract import unit_toolkits
+    from auto_research.units.reach import check_reach_excludes_repo
 
     problems: list[str] = []
     templates: dict[str, UnitDefinition] = {}
@@ -202,7 +203,7 @@ def _launch_problems(seats: Mapping[str, UnitDefinition], classes: Mapping[str, 
         member = members.get(instance) or resolve(definition.model).handles[0].config
         if definition.execution:
             try:
-                unit_toolkit(definition)
+                unit_toolkits(definition)
             except ValueError as exc:
                 problems.append(f"seat {instance}: {exc}")
         target = definition.author_toolkit
@@ -217,7 +218,7 @@ def _launch_problems(seats: Mapping[str, UnitDefinition], classes: Mapping[str, 
             select_pipeline_pair(getattr(member, "provider", None) or holder_provider(definition), holder=instance)
         except PipelineVendorRefused as exc:
             problems.append(f"seat {instance}: grant.author_tools: {exc}")
-    for check in (check_reach_excludes_repo, check_reach_excludes_other_toolkits, check_unit_runtimes):
+    for check in (check_reach_excludes_repo, check_unit_runtimes):
         try:
             check(seats)
         except (ValueError, RuntimeError) as exc:
@@ -349,7 +350,7 @@ def read_seat(path: Path, *, sha256: str | None = None) -> Seat:
         raise SeatError(f"{path}: the seat's file changed outside the runtime (sha256 {digest[:12]}, "
                         f"recorded {sha256[:12]}); a seat's file changes only through the runtime")
     try:
-        loaded = yaml.safe_load(data.decode("utf-8"))
+        loaded = load_yaml(data.decode("utf-8"))
         definition = UnitDefinition.model_validate(loaded)
     except (UnicodeDecodeError, yaml.YAMLError) as exc:
         raise SeatError(f"{path}: the seat's file cannot be read ({exc})") from exc

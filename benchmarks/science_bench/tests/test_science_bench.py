@@ -256,19 +256,15 @@ def test_every_axis_vendor_has_pinned_parameters():
         assert arms._PINNED_PARAMETERS.get(vendor), vendor
 
 
-def test_prices_are_read_or_declared_unread_never_invented():
-    """Every model on an axis is priced, by litellm or from its vendor's page, or named as unread.
-    A guessed rate is indistinguishable from a read one once it is in a cost table. Read through
-    the run's own pricer (`observability.costs.token_rates_for`), litellm first."""
+def test_every_seat_is_priced_by_litellm():
+    """Every model on an axis is priced by litellm (user ruling 2026-12-02: litellm alone; a run
+    refuses a member it cannot price), so no member bills nothing."""
     from auto_research.models.types import RoleModelConfig
-    from auto_research.observability.costs import token_rates_for
+    from auto_research.observability.prices import price_problem
 
     for seat in (*LEADS, *REVIEWERS, CODER, COLEAD, *(m for p in WORKER_PAIRS for m in p.members)):
-        rates = token_rates_for(RoleModelConfig(
-            name=seat.slug, provider=seat.provider, model=seat.model, priceMTk=seat.price()))
-        priced = rates.input > 0 and rates.output > 0
-        assert priced or seat.model in arms.PRICES_UNREAD, seat.model
-        assert not (priced and seat.model in arms.PRICES_UNREAD), f"{seat.model} is priced now: drop it"
+        member = RoleModelConfig(name=seat.slug, provider=seat.provider, model=seat.model)
+        assert price_problem(member) is None, price_problem(member)
 
 
 

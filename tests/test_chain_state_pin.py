@@ -100,7 +100,7 @@ def test_a_compaction_after_the_chain_restates_it_in_the_record(tmp_path, monkey
 
     _config(monkeypatch, cache_ttl_s={"default": 3600.0})
     one = ("author_chain", {"links": [_link(0)], "rationale": "r"})
-    look = [("list_dir", {"path": str(tmp_path)})]
+    look = [("read_file", {"path": str(tmp_path)})]
 
     def near_the_window(lead, model):
         # A holder apart from its coding pipeline's vendors (row K6: the coder deepseek, the co-lead openai).
@@ -114,7 +114,7 @@ def test_a_compaction_after_the_chain_restates_it_in_the_record(tmp_path, monkey
             # Near the window once the holder looks around after its link committed (the link's span
             # is cut by then, so the conversation is short).
             model.prompt_tokens = 95_000 if any(
-                any(c.name == "list_dir" for c in getattr(m, "tool_calls", None) or ())
+                any(c.name == "read_file" for c in getattr(m, "tool_calls", None) or ())
                 for m in messages) else None
             return await real(messages, **kwargs)
         model.call = call

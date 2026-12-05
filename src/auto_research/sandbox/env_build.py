@@ -132,6 +132,8 @@ def _load_yaml(path, *, dir_fd: int | None = None) -> dict:
     ``ValueError`` carrying a list of problems that name at most the line, never the file's text."""
     import yaml
 
+    from auto_research.config_paths import YAML_LOADER, load_yaml
+
     try:
         text = _read_plain(path, single_link=True, limit=_MAX_YAML, dir_fd=dir_fd).decode("utf-8")
     except FileNotFoundError:
@@ -142,11 +144,11 @@ def _load_yaml(path, *, dir_fd: int | None = None) -> dict:
         raise ValueError(["env.yaml: write externals as a short list; it holds too many brackets to read."])
     aliased = False
     try:
-        for event in yaml.parse(text, Loader=yaml.SafeLoader):
+        for event in yaml.parse(text, Loader=YAML_LOADER):
             if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None):
                 aliased = True
                 break
-        data = None if aliased else yaml.safe_load(text)
+        data = None if aliased else load_yaml(text)
     except (yaml.YAMLError, ValueError, RecursionError, MemoryError) as exc:
         mark = getattr(exc, "problem_mark", None)
         where = f" at line {mark.line + 1}" if mark is not None else ""

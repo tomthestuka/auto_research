@@ -76,7 +76,7 @@ def test_a_seat_runs_on_its_members_runtime(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("role,match", [("reviewer", "no unit runtime serves"),
                                         ("analyst", "no unit runtime serves"),
-                                        ("analyst_colead", "is no unit")])
+                                        ("analyst_colead", "no unit runtime serves")])  # a unit since row C1
 def test_launch_refuses_a_runtime_a_role_cannot_run_on(role, match, monkeypatch):
     from auto_research.sandbox.coder.harness import check_coder_harness_supported
     from auto_research.units import runtime as units_runtime
@@ -102,24 +102,6 @@ def test_launch_accepts_a_registered_runtime_on_a_unit(monkeypatch):
 
 
 # ── a turn on a session ────────────────────────────────────────────────────────────────────
-
-
-def test_a_worker_files_on_a_session_and_the_runtime_is_interrupted_at_acceptance(tmp_path):
-    """The door serves the seat's tools (its lines, its receipts); the accepted ``turn_end`` is the
-    last thing the runtime sees (ruling C6): interrupted, no request after it, the turn filed."""
-    async def go():
-        async with open_run(tmp_path) as run:
-            factory = _on_session(run, "worker")
-            turn = await run.turn("worker", run.file_script("worker"))
-            return turn, factory.sessions
-
-    turn, sessions = asyncio.run(go())
-    assert turn.filed, turn.error
-    (session,) = sessions
-    _, _, end = report_tools("worker")
-    assert session.interrupts == 1 and session.requests == 2 and not session.closed
-    assert [r.name for r in turn.tool_results] == [report_tools("worker")[0], end]
-    assert "filed" in _kinds(turn) and "no_report" not in _kinds(turn)
 
 
 def test_the_same_turn_records_alike_on_our_loop_and_on_a_session(tmp_path):
@@ -296,15 +278,16 @@ def test_no_request_after_a_spent_window(batch, runtime, tmp_path, monkeypatch):
     (``ReactBudgetExhausted``, recorded) with the runtime interrupted before it samples again, so the
     session makes exactly the requests the budget and the grace window allow, as our loop does,
     whether the request's last result is a door result (held) or the runtime's own tool's."""
-    from auto_research.harness import driven
+    from auto_research import env
     from auto_research.harness.loop import ReactBudgetExhausted
 
-    monkeypatch.setattr(driven, "INTERRUPT_TIMEOUT_S", 10.0)  # a circular wait would end at it
+    waits = env.runtime_timeouts()._replace(interrupt_s=10.0)
+    monkeypatch.setattr(env, "runtime_timeouts", lambda: waits)  # a circular wait would end at it
 
     async def go():
         async with open_run(tmp_path, config=_SPENT) as run:
             factory = _on_session(run, "worker", runtime=runtime)
-            step = run.harness_call("worker", "list_dir").step()
+            step = run.harness_call("worker", "list_env").step()
             item = {"door": step, "door+door": [step, step], "door+native": [step, ("Read", {})],
                     "native+door": [("Read", {}), step]}[batch]
             turn = await run.turn("worker", [item] * (_SPENT["react_loop_cap"] + _SPENT["react_grace_rounds"]))
@@ -321,7 +304,7 @@ def test_no_request_after_a_spent_window(batch, runtime, tmp_path, monkeypatch):
     assert notice in turn.sent[_SPENT["react_loop_cap"]].user_text()
     assert notice not in turn.sent[_SPENT["react_loop_cap"] - 1].user_text()
     # The interrupt was answered at once, never after a wait the held result caused.
-    assert getattr(session, "waited", 0.0) < driven.INTERRUPT_TIMEOUT_S / 2
+    assert getattr(session, "waited", 0.0) < waits.interrupt_s / 2
     assert "grace_exhausted" in _kinds(turn) and "after_accept" not in _kinds(turn)
     assert not turn.filed
 
@@ -401,16 +384,30 @@ def test_an_unfiled_fresh_turn_drops_the_kept_turn_and_its_own_session(tmp_path,
 
 
 def test_a_fresh_turn_closes_the_session_the_last_filed_turn_kept(tmp_path):
+    """Two filed worker turns on a session: the second closes the session the first kept.
+
+    Since row TT (main's ruling on consolidating tests over one setup), the first turn also makes the
+    assertions of ``test_a_worker_files_on_a_session_and_the_runtime_is_interrupted_at_acceptance``: the
+    door serves the seat's tools (its lines, its receipts); the accepted ``turn_end`` is the last thing
+    the runtime sees (ruling C6): interrupted, no request after it, the turn filed, its session kept."""
     async def go():
         async with open_run(tmp_path) as run:
             factory = _on_session(run, "worker")
+            turn = await run.turn("worker", run.file_script("worker"))
+            (session,) = factory.sessions
+            after_first = (session.interrupts, session.requests, session.closed)
             await run.turn("worker", run.file_script("worker"))
-            await run.turn("worker", run.file_script("worker"))
-            return factory.sessions
+            return turn, after_first, factory.sessions
 
-    first, second = asyncio.run(go())
+    turn, (interrupts, requests, closed), (first, second) = asyncio.run(go())
+    # (absorbed) The first turn files on its session, interrupted at its acceptance, the session kept.
+    assert turn.filed, turn.error
+    _, _, end = report_tools("worker")
+    assert interrupts == 1 and requests == 2 and not closed
+    assert [r.name for r in turn.tool_results] == [report_tools("worker")[0], end]
+    assert "filed" in _kinds(turn) and "no_report" not in _kinds(turn)
+    # The second, fresh turn closes the session the first kept.
     assert first.closed and not second.closed
-
 
 def test_a_resume_with_its_session_closed_ends_recorded_and_leaves_the_text(tmp_path):
     """The kept session is gone (closed by a teardown): the resume ends at once with a record,

@@ -50,17 +50,6 @@ BRAND_COLOURS: dict[str, str] = {
     "dashscope": "#7c5cd6",   # purple
 }
 
-# Published per-million-token rates for the models litellm does not price. Read from each vendor's
-# own pricing page 2026-08-19; Qwen's page renders its table by script and could not be read
-# directly, so its figures are aggregator numbers and it is not in the roster anyway.
-_PRICES: dict[str, dict[str, float]] = {
-    "glm-5.3": {"input": 1.4, "output": 4.4, "cache_read": 0.26},
-    "glm-5.2": {"input": 1.4, "output": 4.4, "cache_read": 0.26},
-}
-
-# Codex settings a vendor requires. `glm-5.3` fails every turn without an explicit reasoning
-# effort ("This model always engages in thinking and cannot be disabled; please use low, high, or
-# max"), and Z.AI's own Codex page notes its default level is max.
 _PARAMETERS: dict[str, dict[str, object]] = {
     "glm-5.3": {"model_reasoning_effort": "high"},
     "glm-5.2": {"model_reasoning_effort": "high"},
@@ -162,7 +151,6 @@ class Leg:
             harness=self.harness,
             base_url=self.base_url,
             key_env=self.key_env,
-            priceMTk=dict(_PRICES.get(self.model, {})),
             parameters=dict(_PARAMETERS.get(self.model, {})),
         )
 
@@ -345,7 +333,7 @@ CURATED: tuple[Leg, ...] = (
 # the co-lead is not, by construction -- its review passes no images and its tool set excludes the
 # knowledge-base tools -- so vision binds the lead axis alone (audited 2026-08-25, CLAUDE.md §6).
 # DeepSeek is not on the lead axis (the grid's design, run under the 2026-08-25 text-only policy,
-# since retired; its co-lead `deepseek-v4-pro` is text-only by its vendor), so it reviews without
+# since retired; its co-lead is `deepseek-flash`, the author's own model, user 2026-12-02), so it reviews without
 # leading. Google is out of both axes: its second tool call in any loop is a hard 400 (handoff [I8]), so it cannot
 # run a ReAct role at all.
 #
@@ -404,14 +392,9 @@ GRID_LEADS: tuple[GridMember, ...] = _grid_axis("leads")
 
 #: The co-lead axis: every lead, so the lead-correlated diagonal is same-model in all four cells
 #: (Z.AI's co-lead is `glm-5.3-flash`, user ruling 2026-11-04), plus DeepSeek, which reviews without
-#: vision. `deepseek-v4-pro` rather than the author's Flash, for two reasons. It is the stronger
-#: reviewer on the axis that matters here -- independent testing puts it at 77 against Flash's 60,
-#: with Flash's win confined to agentic tool use, which a reviewer barely exercises -- and it keeps
-#: the author-correlated column same-provider-different-model, which is the shape of the one
-#: author-correlated arm already measured (`claude-sonnet-5` authored, `claude-opus-5` reviewed).
-#: A Flash co-lead would make that column same-*model* and not comparable to it.
-#: Live-probed 2026-08-25: nine of nine real schemas, tools declared, `tool_choice="none"`, so Pro
-#: honours every DeepSeek descriptor flag that had been measured on Flash alone.
+#: leading. DeepSeek's only model is `deepseek-flash` (user, 2026-12-02), the author's own, so the
+#: author-correlated column is same-*model* and no longer comparable to the one author-correlated arm
+#: already measured (`claude-sonnet-5` authored, `claude-opus-5` reviewed, same provider, another model).
 GRID_COLEADS: tuple[GridMember, ...] = _grid_axis("coleads")
 
 

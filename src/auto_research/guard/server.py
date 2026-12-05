@@ -60,10 +60,6 @@ FAULT_TEXT = (
 STILL_RUNNING = "{name} was not run: {running} still running. Call {name} again once {done}."
 
 
-#: How long :meth:`Door.call` waits for an awaitable ``call_ids`` answer before it mints an id.
-CALL_ID_WAIT_S = 10.0
-
-
 @dataclass
 class DoorContext:
     """What a ``wrap_tool`` hook inside the door sees of its host when no loop runs the unit:
@@ -91,14 +87,16 @@ class Door:
     required, so no caller drops a receipt handle or a pin by leaving them out. ``omit``: tool names
     the door does not serve (a runtime's own basic tools, R6): neither listed nor run.
     ``call_ids(name, arguments)``: the runtime's own id for a call :meth:`call` is given none, as
-    ``(call_id, iteration)`` or ``None`` (may be awaitable, waited for :data:`CALL_ID_WAIT_S`). Its
+    ``(call_id, iteration)`` or ``None`` (may be awaitable, waited for ``door_call_id_wait_s``). Its
     contract: it is fed by an event its runtime orders **before** the MCP request (Claude's
     PreToolUse hook, which the CLI awaits before calling the tool; Codex's ``item/started``
     ``mcpToolCall`` notification, awaited), never by a stream read that races the request; two
     identical calls (same name and arguments) are answered in the order of their pre-call events;
     each id is answered once (an id used twice in one turn is the door's fault). A resolver that
     raises is the door's fault. ``on_fault(exc, name, call_id)``: called once, when an exception
-    escapes a call or the resolver (:attr:`fault`).
+    escapes a call or the resolver (:attr:`fault`). ``gate``: the run's stop (``guard.stop.StopGate``);
+    a call arriving once it is requested is answered :data:`guard.stop.NOT_RUN` and runs nothing (row
+    TT, main's ruling 2026-12-04: after a stop nothing new starts).
 
     One door serves one turn: a fault, the documents its lines carried and the turn's state stay
     with it. A transport that outlives a turn resolves the current door at each call."""
@@ -116,6 +114,7 @@ class Door:
         omit: Iterable[str] = (),
         call_ids: Callable[[str, Mapping[str, Any]], Any] | None = None,
         on_fault: Callable[[BaseException, str, str], Any] | None = None,
+        gate: Any = None,
     ) -> None:
         if not isinstance(turn, TurnState):
             raise TypeError("Door needs the turn's guard.turn.TurnState: its exit rules read it")
@@ -129,6 +128,7 @@ class Door:
         self.omit = frozenset(omit)
         self.call_ids = call_ids
         self.on_fault = on_fault
+        self.gate = gate
         self._minted = (f"door_{secrets.token_hex(4)}", itertools.count(1))
         self._used: set[str] = set()  # the call ids this turn's lines carry
         #: The first exception that escaped a call (a fault of the runtime's own code), or ``None``.
@@ -159,7 +159,7 @@ class Door:
         by it.
 
         The id: ``call_id`` when given, else the runtime's own from ``call_ids`` (an awaitable
-        answer waited for at most :data:`CALL_ID_WAIT_S`), else one the door mints
+        answer waited for at most ``door_call_id_wait_s``), else one the door mints
         (``door_<8 hex>_<n>``), both lines saying so (``call_id_minted``). An id used twice in one
         turn is a fault, never reused. An exception escaping the call or the resolver becomes
         :attr:`fault`: ``on_fault`` is told, the call is answered with :data:`FAULT_TEXT` and no
@@ -204,12 +204,14 @@ class Door:
 
     async def _resolved(self, name: str, arguments: Mapping[str, Any]) -> tuple[str, int | None] | None:
         """The runtime's own ``(call_id, iteration)`` from ``call_ids``, or ``None`` (no answer, or
-        an awaitable answer later than :data:`CALL_ID_WAIT_S`)."""
+        an awaitable answer later than ``door_call_id_wait_s``, ``env.runtime_timeouts``)."""
+        from auto_research.env import runtime_timeouts
+
         assert self.call_ids is not None
         found = self.call_ids(name, arguments)
         if inspect.isawaitable(found):
             try:
-                found = await asyncio.wait_for(found, CALL_ID_WAIT_S)
+                found = await asyncio.wait_for(found, runtime_timeouts().door_call_id_wait_s)
             except TimeoutError:
                 return None
         return found
@@ -228,6 +230,10 @@ class Door:
         name = run.call.name
         if self.fault is not None:
             return ToolOutcome(text=FAULT_TEXT.format(name=name), is_error=True)
+        if self.gate is not None and self.gate.requested():
+            from auto_research.guard.stop import NOT_RUN as STOPPING
+
+            return ToolOutcome(text=STOPPING.format(name=name), is_error=True)
         terminal = run.tool is not None and run.tool.terminal
         idle = self._condition()
         counted = ExitStack()
@@ -682,7 +688,7 @@ async def record_interrupted(ledger: LoopHost, call: OpenCall,
 
 
 __all__ = [
-    "CALL_ID_WAIT_S", "FAULT_TEXT", "INTERRUPTED_ANSWERS", "INTERRUPTED_TEXT", "NOT_STARTED_TEXT",
+    "FAULT_TEXT", "INTERRUPTED_ANSWERS", "INTERRUPTED_TEXT", "NOT_STARTED_TEXT",
     "STILL_RUNNING", "Door", "DoorContext", "DoorHook", "DoorHttpServer", "InterruptedAnswer",
     "OpenCall", "answer_interrupted", "interrupted_outcome", "mcp_content", "mcp_server", "open_calls",
     "record_interrupted", "result_line", "sdk_mcp_server",

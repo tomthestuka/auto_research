@@ -409,6 +409,8 @@ FORMAT_CHANGES = {
         "and each report is stamped with the brief it answers"),
     6: ("since 2026-12-01 a run's team is a topology of seats run by the router (route.turn lines), with one "
         "analyst definition and report"),
+    7: ("since 2026-12-04 a unit may run several toolkits, and each turn's start records the commit each "
+        "toolkit's REPL reads"),
 }
 
 

@@ -47,7 +47,7 @@ pytestmark = pytest.mark.live
 # while the runtime still resolves its own models from config.
 # No per-call output cap on the Responses-dialect vendors, which is what production sends after
 # the 2026-09-02 ruling — and this test is where the reason was measured. At 8,000,
-# `deepseek-v4-pro` at `high` effort returned an empty 200 on the real form:
+# `deepseek-v4-pro` (no longer configured) at `high` effort returned an empty 200 on the real form:
 # `output_tokens: 8000, reasoning_tokens: 8000`, `parts: ['reasoning']`. It had spent the entire
 # allowance reasoning about a large tool schema and emitted nothing — billed in full, delivering
 # nothing, which is strictly worse than no cap at all. Anthropic keeps a number because its
@@ -60,7 +60,7 @@ MEMBERS = [
     ("openai", "gpt-5.6-sol", {"reasoning": {"effort": "high"}}),
     ("dashscope", "qwen4-max", {"reasoning": {"effort": "high"}}),
     ("zai", "glm-5.3", {"reasoning": {"effort": "high"}}),
-    ("deepseek", "deepseek-v4-pro", {"reasoning": {"effort": "high"}}),
+    ("deepseek", "deepseek-flash", {"reasoning": {"effort": "high"}}),  # V4.1-Flash: DeepSeek's default (user, 2026-12-02)
     # Google: dropped from the live grid 2026-12-01 (its adapter is stale against Google's current API).
 ]
 
@@ -80,7 +80,10 @@ def _handle(provider_name: str, model: str, parameters: dict):
 def _brief(run_id: str, record: dict) -> str:
     """The reviewer's brief to its coordinator: two analysts' disagreeing measurements, each minted in the
     run's one receipt store as a toolkit result its brief names by handle (view is global), and the first
-    analyst's `tool_request` (CLAUDE.md §9.8), validated on ``record``. The receipts' producer
+    analyst's `tool_request` (CLAUDE.md §9.8), its `validation_data` left empty: the brief names the
+    observation by identifier only, so the team reaches ``record`` through the toolkit's `data_catalog`
+    (module unit_repl: no `catalog_query`; the premise holds by construction: no record in the brief or
+    the stand-in receipts). The receipts' producer
     (`xspec_utils.pcube_broadband`) is a stand-in: no such toolkit tool exists; the cell measures the
     coordinator holding its seat, not the measurement.
 
@@ -108,16 +111,16 @@ def _brief(run_id: str, record: dict) -> str:
             "the list of the observations' raw-product records as the data catalog lists them."
         ),
         proposed_tool_name="ixpe_pcube_bands",
-        validation_data=[record],
         arguments=[{"name": "ixpe", "kind": "record", "description": "the observations' raw-product records"},
                    {"name": "bands", "kind": "parameter", "type": "list[list[float]]", "description": "keV bands"}],
         returns=[{"key": k, "type": "list[float]", "role": "measured"} for k in ("pd", "pd_err", "pa", "pa_err")],
     )
     return live_team.request_brief(request, ask=(
-        "Settle the per-band IXPE polarization question for Cyg X-1. Two analysts disagree on the broadband "
+        "Settle the per-band IXPE polarization question for Cyg X-1 (IXPE observation 01002901). Two analysts disagree on the broadband "
         f"value: one measured it in {w0.handle}, the other in {w1.handle} (view_receipt opens each), and the "
         "first could not do the per-band split. Settle the toolkit question with author_chain where a tool "
-        "is missing, then file your report and call turn_end."))
+        "is missing, then file your report and call turn_end. Work with the data the store already holds and "
+        "the receipts named here; leave any new download for a later run."))
 
 
 def _analyst_with(probe) -> tuple[list, str]:
@@ -176,7 +179,9 @@ def _coordinator_turn(cell: str, monkeypatch, *, probe=None, fake: bool) -> dict
     if probe is not None:
         analyst, member = _analyst_with(probe)
         seats = {"analyst": analyst, **_decorrelated(probe.provider)}
-    overrides = {"tool_author_cap": 2, **({"tool_author_submit_cap": 0} if fake else {})}
+    # The real cycle proves one link end to end: one credit, so a queued second link closes unopened
+    # (2026-12-03: link 1 took 78 min and spec2 waited behind it).
+    overrides = {"tool_author_cap": 2 if fake else 1, **({"tool_author_submit_cap": 0} if fake else {})}
     run, _toolkit = live_team.toolkit_run(monkeypatch, f"lead_providers_{cell}", seats=seats,
                                           folder=dev_log_path("lead-providers", cell, "").parent, **overrides)
     run.ledger = dev_log_path("lead-providers", f"{cell}_monitor", ".jsonl")
@@ -188,26 +193,36 @@ def _coordinator_turn(cell: str, monkeypatch, *, probe=None, fake: bool) -> dict
     async def recorded(self, messages, **kwargs):
         # The coordinator's requests only (its children's run on their own members), each one's
         # declared tool names, then the real call.
-        if CURRENT_INSTANCE.get() == live_team.COORDINATOR:
+        # The co-lead's review calls run in the holder's instance context; its role tells them apart.
+        if CURRENT_INSTANCE.get() == live_team.COORDINATOR and self.role != "analyst_colead":
             declared.append(frozenset(t["name"] for t in (kwargs.get("tools") or [])))
         return await real_call(self, messages, **kwargs)
 
     monkeypatch.setattr(ModelHandle, "call", recorded)
 
+    stored: dict = {}
+
     async def step(team):
+        stored.update(await product_record("ixpe", "01002901", "raw"))
         lead = team.unit(live_team.COORDINATOR)
         if probe is not None:
             assert lead.model.config.model == probe.model, f"the coordinator runs {lead.model.config.model}"
         return await live_team.child_turn(team, "reviewer", live_team.COORDINATOR,
-                                          _brief(run.run_id, await product_record("ixpe", "01002901", "raw")))
+                                          _brief(run.run_id, stored),
+                                          timeout=turn_s)
 
+    # A real authoring cycle (planning, coder, CI, co-lead) ran 46 min in the chain-planning cell
+    # (2026-12-02); here three submissions took 86 min and the 90-min limit fired as the link closed
+    # (2026-12-03); the faked coder's turns end in minutes.
+    turn_s = 1800 if fake else 9000
     record = Record(cell=cell, fake_coder=fake)
     report, raised = None, None
     try:
         edits = {"model": f"analyst/{member}"} if member else {}
         coordinator = live_team.configured_seat(run, live_team.COORDINATOR, edits=edits) if edits else None
         report = live_team.drive(run, monitor, live_team.coordinator_team(run, name="lead_providers",
-                                                                          coordinator=coordinator), step)
+                                                                          coordinator=coordinator), step,
+                                 timeout=turn_s + 600)
     except Exception as exc:  # noqa: BLE001 — recorded, then asserted by the cell
         raised = exc
     rows = live_team.rows_of(run.ledger)
@@ -219,6 +234,9 @@ def _coordinator_turn(cell: str, monkeypatch, *, probe=None, fake: bool) -> dict
         coder_turns_ended=events.count("coder.turn_end"), start_failed=events.count("coder.start_failed"),
         gate_results=[(r.get("data") or {}).get("passed") for r in rows if r.get("event") == "gate.result"],
         reviews=events.count("review.result"),
+        catalog_calls=sum(1 for r in rows if r.get("event", "").endswith(".tool_result")
+                          and "data_catalog" in str((r.get("data") or {}).get("tool"))),
+        record_key=stored.get("key"),
         raised=repr(raised) if raised else None, requests=len(declared), declared=declared,
         links=[link for filed in chain["filed"] for link in filed.get("links") or []],
         refused_chains=refused, opened=chain["opened"],
@@ -256,6 +274,11 @@ def _assert_the_seat_held(record: dict) -> None:
                              f"{record['refused_chains'][-1:]})")
     for link in record["links"]:
         assert link.get("target_domain") and link.get("disposition") and link.get("validation_data"), link
+    # Module unit_repl: the brief names the observation, never its record, so the team found the record
+    # through the toolkit's catalog (no `catalog_query` since row D1).
+    assert record["catalog_calls"] >= 1, "no unit called data_catalog: the validation record came from elsewhere"
+    assert any(record["record_key"] in json.dumps(link.get("validation_data")) for link in record["links"]), (
+        "no filed link validates on the stored observation's record")
 
 
 @pytest.mark.parametrize(

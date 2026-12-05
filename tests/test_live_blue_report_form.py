@@ -232,7 +232,7 @@ def _run_worker(tmp_path, spec: str, monkeypatch):
         # folder, inside the worker's reach.
         store = ReceiptStore.for_run(run_dir(run_id))
         results, figures = _seed_worker_world(run_dir(run_id), store, key)
-        worker = AnalystAgent(model=handle, prompt=load_prompt("analyst", execution=True), monitor=monitor)
+        worker = AnalystAgent(model=handle, prompt=load_prompt("analyst"), monitor=monitor)
         control = RunControl(ledger=monitor)
         instructions = (
             "Your toolkit calls for this task have run; their results and the figures they wrote are "

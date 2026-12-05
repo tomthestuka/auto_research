@@ -42,12 +42,14 @@ research question ─► REVIEWER (the root: scope · plan · brief its children
   topology=reviewer_only())` (`auto_research.schemas.topology`) starts the reviewer alone, which spawns
   the librarians and analysts it needs as it goes.
 - **The reviewer** scopes your question, briefs the librarian and the coordinating analyst (and
-  spawns more agents when the plan needs them), and cross-checks results against the literature.
+  spawns more agents when the plan needs them), and cross-checks results against the literature, re-running a toolkit tool on the stored data when
+  a value is in doubt.
   Its report goes to you; your replies are guidance, never evidence; files you send become receipts.
 - **The librarian** searches (NASA ADS, arXiv, the web) and reads papers and pages in full, then
-  files a literature report.
-- **The analysts.** One analyst definition: a working analyst runs the toolkit's tools in
-  persistent, jailed Python sessions, each call in its package's tested software environment; the
+  files a literature report; it can also run the toolkit's tools to check the stored data against what
+  the papers say.
+- **The analysts.** One analyst definition: an analyst runs its toolkits' tools (a unit may
+  hold several toolkits) in persistent, jailed Python sessions, each call in its package's tested software environment; the
   coordinating analyst cuts its brief into tasks, spawns analysts on them, weighs their reports and
   re-briefs where the evidence is thin (each child takes at most `max_briefs` briefs). A missing
   capability becomes a brief to the coding pipeline (below); a new tool is available to the analysts
@@ -61,7 +63,9 @@ research question ─► REVIEWER (the root: scope · plan · brief its children
 - **Agents talk** through a quick channel (`message` any other agent or you), can ask another agent
   a question as a job, and can spawn a helper agent from a brief (at most 20 agents and 5
   generations per run, within the run's permissions). A child's report returns to its parent, who
-  may then cite what it cites.
+  may then cite what it cites. A parent can stop a stalled child together with all the work under
+  it (asked to confirm when work is still running); what the child already reported stays citable,
+  and a stopped agent stays stopped when the run resumes.
 - **Agent runtimes.** A unit runs on our own loop or on an agent SDK (`claude-agent-sdk`,
   `openai-codex`), chosen per model in `config/models.yaml` (`harness:`). Whatever the runtime, every
   call into our tools passes the same checks, and the agent's process runs inside a `bwrap` jail
@@ -70,7 +74,9 @@ research question ─► REVIEWER (the root: scope · plan · brief its children
   conversation becomes one bounded record that keeps the first task and your words verbatim, the
   recent thread with the team, each finished coding attempt as one line of facts, the agent's own
   account of where the work stands, and an index of its tool calls, each naming the receipt that
-  opens it. `view_receipt` shows a result's arguments and its full provenance.
+  opens it (the oldest, past a set number, folded into a count). `view_receipt` shows a result's arguments and its
+  provenance: the newest calls of its chain (older ones folded into a line naming where to continue), then the calls
+  it started from (past a limit, a count); both limits are settings in `config/orchestration.yaml`.
 
 ### The coding pipeline
 
@@ -78,7 +84,8 @@ A coding agent (Codex or the Claude Agent SDK) writes the tool in its own git wo
 toolkit. Before anything lands, the toolkit's CI pipeline checks the change's scope, its software
 environments, a no-fabrication scan, the tool's structure and declared return values, the change's
 tests (run twice) and the earlier fast tests, and runs the CI jobs the toolkit declares in its own
-`ci.yaml`. A co-lead from a different model vendor than the coder then reviews it. Only a change
+`ci.yaml`. A co-lead from a different model vendor than the coder then reviews it, with a shell of its own
+over the submitted code (no network, a throwaway test store) to run its tests and try the tool. Only a change
 that passes both is committed, one commit per tool, on the authoring branch. By default the
 coordinating analyst may start coding work; any unit whose grant names a toolkit (`author_tools`) may too. Each run
 has a credit budget per toolkit (`tool_author_cap`), and parallel links land one at a time.
@@ -161,9 +168,9 @@ put extra read-only software folders under `agent_fs_readonly` instead.
 | `.env` | Never committed (`cp .env.example .env`). Provider keys: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `DEEPSEEK_API_KEY`, `ZAI_API_KEY`, `DASHSCOPE_API_KEY`; optional `<PROVIDER>_API_KEY_FALLBACK` (a key of another organization, used on a rate limit or spent balance; Anthropic and OpenAI). `ADS_DEV_KEY`, `TAVILY_API_KEY`. The data store's admin secrets. Optional LangSmith tracing. Your chat connector's tokens (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`; or `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `SLACK_HUMAN_CHANNEL`). |
 | `config/models.yaml` | Each role's models (below). No model identifier lives in code. |
 | `config/model_capabilities.yaml` | What each model accepts (images, PDFs), from each vendor's model page. A model without an entry is refused at launch. |
-| `config/orchestration.yaml` | Machine-local (gitignored; template `orchestration.yaml.example`): `runtime_dir`, caps (`max_briefs`, `react_loop_cap`, `max_agents`, `max_depth`, `tool_author_cap`), the toolkit block `toolkits:`, `human_envs`, `env_externals`, `test_data`, `stores:`, `agent_fs_readonly`, compaction settings, `report_formats`, `report_jobs` (each report type's validation steps; keep the template's), the chat channel (`human_channel`, `channel_mirror`, `human_response_timeout_s`), provider retry policy. |
+| `config/orchestration.yaml` | Machine-local (gitignored; template `orchestration.yaml.example`): `runtime_dir`, caps (`max_briefs`, `react_loop_cap`, `max_agents`, `max_depth`, `tool_author_cap`), the toolkit block `toolkits:`, `human_envs`, `env_externals`, `test_data`, `stores:`, `agent_fs_readonly`, compaction and `view_receipt` settings, how long to wait for an agent SDK's own context-size reading (`runtime_context_usage_timeout_s`), `report_formats`, `report_jobs` (each report type's validation steps; keep the template's), the chat channel (`human_channel`, `channel_mirror`, `human_response_timeout_s`), provider retry policy. |
 | `config/topology.yaml` | The default team (template `topology.yaml.example`): the starting seats, the root holding the human edge, each seat's definition, model member and edits, and an optional first brief. A run launched without a topology runs it. |
-| `config/units/<name>.yaml` | One template per role: `reviewer`, `librarian_io`, `analyst` (and the opt-in `overseer`). Each agent of a run runs from its own copy, `<runtime_dir>/runs/<run_id>/seats/<instance>.yaml`, written at launch from its template plus its seat's edits in the run's topology (`run_research(topology=…)`, or `--topology FILE`), or at spawn from the template and its parent's choices, so, for example, one analyst can use another toolkit. |
+| `config/units/<name>.yaml` | One template per role: `reviewer`, `librarian_io`, `analyst` (and the run-only `overseer`, opt-in, and `colead`, one per coding link). Each agent of a run runs from its own copy, `<runtime_dir>/runs/<run_id>/seats/<instance>.yaml`, written at launch from its template plus its seat's edits in the run's topology (`run_research(topology=…)`, or `--topology FILE`), or at spawn from the template and its parent's choices, so, for example, one analyst can use another toolkit. |
 | `config/code_gate.yaml` | The coding pipeline's no-fabrication scan lists. |
 | `prompts/` | The only text a model sees as its instructions: `conventions.md`, then (for an agent on an SDK) `runtime_<package>.md`, then the role's own file. |
 | `AUTO_RESEARCH_CONFIG_DIR` | Optional: use another configuration directory (all the files above and `units/`), for example to try other models in the seats without editing this one. |
@@ -175,8 +182,8 @@ Every key is documented in `config/DOCS.md`.
 ## The data store
 
 Science data lives in a store: S3 objects plus a Postgres catalog. Agents reach it only through
-toolkit tools; each agent gets its own keys for the run (a working analyst may write, the
-coordinating analyst only read),
+toolkit tools; each agent gets its own keys for the run (every analyst may write; the reviewer
+and the librarian only read),
 every read is pinned to a version, and every write is create-once and named by the recipe that made
 it. A run starts the local servers (versitygw and Postgres) before its launch checks, revokes the
 keys of dead runs, reconciles the catalog with the files, and leaves the servers running. The
@@ -186,7 +193,7 @@ Your own tools, acting as your own catalog login:
 
 ```bash
 python -m auto_research.store start --create-buckets     # start a new store and create its versioned buckets
-python -m auto_research.store status                     # servers, and the keys runs hold
+python -m auto_research.store status                     # each server serving or not, and the keys runs hold
 python -m auto_research.store stop                       # stop the servers (refused while a run holds keys, unless --force)
 python -m auto_research.store revoke --run ID            # revoke one run's keys
 python -m auto_research.store human-password --store S   # set your catalog password
@@ -288,11 +295,11 @@ Everything is under `runtime_dir`, outside both repositories:
 
 - `runs/<run_id>/`: each agent's working folder, figures, products, the reports (one `v<k>/` folder
   per report), each agent's configuration under `seats/`.
-- `prices/`: the cached copies of the online price lists, with the date each was fetched.
 - `ledgers/<run_id>/`: the run's record (`monitor.jsonl`), the receipts and the report records, out
   of every agent's reach. The record holds every turn of every agent and every priced model call
-  with the run's running spend (prices fetched at launch from models.dev, then litellm's live
-  list, `priceMTk` in `models.yaml` last, and recorded on the run); every run ends on a summary block, a crashed one included.
+  with the run's running spend (each call priced by litellm from the vendor's own usage report, at the price list
+  litellm loaded at launch, recorded on the run so a resumed run is priced the same; an agent on the Claude Agent SDK
+  reports Claude Code's own cost); every run ends on a summary block, a crashed one included.
 
 Spend across runs: `python -m auto_research.observability.usage [--since YYYY-MM-DD] [--runs]`.
 A timeline and cost plot of one run: `python -m auto_research.observability.plot_run
@@ -330,8 +337,11 @@ cited value is checked to exist, not that it is the quantity the sentence claims
 
 `config/models.yaml` maps each role to its models; a role runs its first model unless you name
 another. Providers: OpenAI, Anthropic, Google, DeepSeek, Z.AI and Alibaba (Google is not currently
-tested live). Calls stream, except Google's. The launch checks every
-model's key and sends each chat model one tiny image and one tiny PDF (the only paid launch check).
+tested live). Calls stream, except Google's. The launch checks every model's key and sends each chat
+model one tiny image and one tiny PDF (the only paid launch check). Every model in `models.yaml` must have a price in
+litellm's price list (fetched when the launch starts; `LITELLM_LOCAL_MODEL_COST_MAP=True` uses the list bundled with
+the installed litellm), or the launch refuses it. DeepSeek's one configured model is V4.1-Flash
+(`deepseek-flash`): it reads images, and a PDF reaches it as its local parse (text and image crops).
 
 Defaults: reviewer Claude Fable 5 (+ GPT-5.6 Sol); analysts Claude Sonnet 5 (+ GPT-5.6 Terra, Claude
 Opus 5), the coordinating analyst on Claude Opus 5; librarian Claude Sonnet 5; coder DeepSeek

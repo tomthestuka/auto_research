@@ -69,7 +69,7 @@ def test_the_team_view_shows_each_unit_its_grant_state_and_the_open_jobs():
     from auto_research.units.overseer import review_task, team_view
     from auto_research.units.spawn import Child, Job, Spawner
 
-    scope = RunScope(read=frozenset({"run", "papers", "toolkits"}), write=frozenset({"own"}), network=True,
+    scope = RunScope(read=frozenset({"run", "runs", "papers", "toolkits", "software"}), write=frozenset({"own"}), network=True,
                      environments=frozenset())
     spawner = Spawner(Run(max_agents=20, max_depth=5, scope=scope), context=SimpleNamespace(run_id=None))
     reviewer = definition_of("reviewer")
@@ -160,7 +160,7 @@ def _gate(rows: list, control=None):
         async def record(self, team, event, *, level, actor, summary, data):
             rows.append({"event": event, "actor": actor, "data": data})
 
-    scope = RunScope(read=frozenset({"run", "papers", "toolkits"}), write=frozenset({"own"}), network=True,
+    scope = RunScope(read=frozenset({"run", "runs", "papers", "toolkits", "software"}), write=frozenset({"own"}), network=True,
                      environments=frozenset())
     spawner = Spawner(Run(max_agents=20, max_depth=5, scope=scope),
                       context=SimpleNamespace(run_id=None, run_control=control, monitor=Monitor()))

@@ -37,7 +37,7 @@ from pydantic import BaseModel
 
 from auto_research.env import ToolSearchConfig, tool_search_config
 from auto_research.models.keys import resolve_key
-from auto_research.models.providers._json import loads_first_json_object
+from auto_research.models.providers._json import loads_first_json_object, usage_json
 from auto_research.models.providers._streaming import (
     StreamErrorEvent,
     StreamInterrupted,
@@ -66,7 +66,6 @@ from auto_research.models.types import (
 from auto_research.schemas import DocumentRef, FigureRef
 
 
-_DISCOVERY_ITEM_TYPES = frozenset({"tool_search_call", "tool_search_output"})
 """Tool-search items: the reason any of this exists. A tool discovered once stays callable only
 while these survive replay."""
 
@@ -220,7 +219,8 @@ def _as_input_item(item: Any) -> dict[str, Any]:
     ``async_``, ``tmp_probe_m1.md``). **Keep only what the input type declares**, which drops
     output-only bookkeeping (``created_by``). A null the API sent (a hosted call's ``call_id``)
     goes back as it came: "use `item.to_dict(mode="json")` … These preserve the returned fields
-    without adding unset defaults" (openai-python #3008, maintainer, 2026-09-10).
+    without adding unset defaults" (openai-python #3008, maintainer, 2026-09-10); a replay keeping
+    the null was accepted live (gpt-5.6-terra, 2026-12-02, ``logs/dev/c2-probe-20261202/null_call_id/``).
 
     Both run **once, here at capture**, so the stored item is fixed for the life of the
     conversation and replays as identical bytes on every turn. That is what protects the cached
@@ -232,10 +232,6 @@ def _as_input_item(item: Any) -> dict[str, Any]:
     allowed = _input_fields(str(raw.get("type") or ""))
     if allowed:
         raw = {key: value for key, value in raw.items() if key in allowed}
-    if raw.get("type") in _DISCOVERY_ITEM_TYPES and raw.get("call_id", "") is None:
-        # A hosted search's null `call_id` goes back absent, the form replayed live 27 times;
-        # whether the API takes the null itself is untried (main's ruling F3, 2026-12-02).
-        del raw["call_id"]
     return raw
 
 
@@ -815,7 +811,7 @@ class ResponsesProvider:
                 # DeepSeek's JSON-output guide states "the API may occasionally return empty
                 # content. We are actively working on optimizing this issue"
                 # (api-docs.deepseek.com/guides/json_mode), and deepseek-ai/DeepSeek-V3#1453
-                # reports `deepseek-v4-pro` returning an empty response specifically after tool
+                # reports a DeepSeek V4 model returning an empty response specifically after tool
                 # results are fed back — the long-trajectory shape, which is why this hit 25 per
                 # cent of authoring reviews and 2 per cent of the much shorter gate reviews.
                 #
@@ -1308,22 +1304,64 @@ def _response(
 
 
 def _responses_usage(usage: Any) -> ModelUsage:
-    """Map an OpenAI Responses ``usage`` object into the neutral non-overlapping buckets ([I5]).
+    """An OpenAI-dialect Responses ``usage`` object (the SDK's, or its JSON) as counts, the object
+    itself kept as ``vendor`` (what litellm prices, ``observability.costs``). The one mapping for our
+    Responses adapter, Codex units and the coder.
 
-    ``usage.input_tokens`` is the TOTAL prompt tokens (cached + uncached); the cached subset is
-    ``input_tokens_details.cached_tokens`` (billed at a reduced rate), so uncached full-price
-    input = total - cached. ``output_tokens`` already includes reasoning tokens (billed as output);
-    ``output_tokens_details.reasoning_tokens`` is surfaced for visibility only. OpenAI caches
-    implicitly with no write premium, so ``cache_write_tokens`` stays 0.
+    ``input_tokens`` is the whole prompt, of which ``input_tokens_details.cached_tokens`` were read
+    from the cache and ``cache_write_tokens`` written to it: "Do not add `cache_write_tokens` again"
+    (developers.openai.com/api/docs/guides/prompt-caching), so fresh input = total - read - written.
+    ``output_tokens`` includes ``output_tokens_details.reasoning_tokens``.
     """
     if usage is None:
         return ModelUsage()
-    total_input = getattr(usage, "input_tokens", 0) or 0
-    cached = getattr(getattr(usage, "input_tokens_details", None), "cached_tokens", 0) or 0
-    reasoning = getattr(getattr(usage, "output_tokens_details", None), "reasoning_tokens", 0) or 0
+    raw = usage_json(usage)
+    details = raw.get("input_tokens_details") or {}
+    cached = int(details.get("cached_tokens") or 0)
+    written = int(details.get("cache_write_tokens") or 0)
     return ModelUsage(
-        input_tokens=max(total_input - cached, 0),
-        output_tokens=getattr(usage, "output_tokens", 0) or 0,
+        input_tokens=max(int(raw.get("input_tokens") or 0) - cached - written, 0),
         cache_read_tokens=cached,
-        reasoning_tokens=reasoning,
+        cache_write_tokens=written,
+        output_tokens=int(raw.get("output_tokens") or 0),
+        reasoning_tokens=int((raw.get("output_tokens_details") or {}).get("reasoning_tokens") or 0),
+        vendor=raw,
     )
+
+
+def codex_breakdown_usage(breakdown: Any) -> ModelUsage | None:
+    """Codex's per-response token breakdown (its ``TokenUsageBreakdown``, the camelCase JSON a
+    notification carries, or a rollout's snake_case ``token_usage_record``) as the OpenAI usage
+    object it was read from (Codex maps OpenAI's one to one, ``codex-api/src/sse/responses.rs``),
+    through :func:`_responses_usage`. Used where Codex sends no raw usage: a fork's thread (it takes
+    no raw events, probe 2026-12-02) and a dead process's rollout."""
+    if breakdown is None:
+        return None
+
+    def count(*names: str) -> int:
+        for name in names:
+            value = breakdown.get(name) if isinstance(breakdown, Mapping) else getattr(breakdown, name, None)
+            if value is not None:
+                return int(value)
+        return 0
+
+    total, output = count("inputTokens", "input_tokens"), count("outputTokens", "output_tokens")
+    return _responses_usage({
+        "input_tokens": total,
+        "input_tokens_details": {"cached_tokens": count("cachedInputTokens", "cached_input_tokens"),
+                                 "cache_write_tokens": count("cacheWriteInputTokens", "cache_write_input_tokens")},
+        "output_tokens": output,
+        "output_tokens_details": {"reasoning_tokens": count("reasoningOutputTokens", "reasoning_output_tokens")},
+        "total_tokens": total + output,
+    })
+
+
+def codex_response_usage(params: Mapping[str, Any]) -> ModelUsage | None:
+    """One model response's usage as Codex's ``rawResponse/completed`` carries it: OpenAI's own
+    usage object verbatim (``usageMetadata.metadata``, its cache-write lifetimes included; probe
+    2026-12-02), else Codex's breakdown (``usage``)."""
+    metadata = params.get("usageMetadata")
+    raw = metadata.get("metadata") if isinstance(metadata, Mapping) else None
+    if isinstance(raw, Mapping) and "input_tokens" in raw:
+        return _responses_usage(dict(raw))
+    return codex_breakdown_usage(params.get("usage"))

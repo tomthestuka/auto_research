@@ -32,8 +32,8 @@ rendered from that stored dict by every consumer (live stream, detached follower
 `run.summary` and prints the block rather than a one-line summary.
 
 **Cost lives here, and only here.** Each priced LLM call is one level-10 `cost.call` event
-carrying the `CallCost` payload (role, member, provider, model, the four token classes, per-class
-cost, `price_source`), and *every* event carries `cost_usd_total`. The monitor JSONL is therefore
+carrying the `CallCost` payload (role, member, provider, model, the token classes, litellm's
+prompt-side and completion-side dollars, `price_source`, the vendor's usage object), and *every* event carries `cost_usd_total`. The monitor JSONL is therefore
 the single source of truth for a run's spend as well as its trace ([J1]); there is no separate
 cost ledger, so per-run attribution is intrinsic and cannot drift. The accumulator itself lives in
 `observability.costs.CostMeter` and is attached as `RunMonitor.cost_meter` (duck-typed, so this
@@ -123,7 +123,7 @@ files); the torn/NUL rule covers the lost tail itself; a resume re-runs from the
 ends its unfinished line with a newline (`_terminate_partial_line`), splitting that event into two
 torn lines; `ReceiptStore._load` in a process other than the run's would cut a receipt line the run
 is still writing (only the run's process opens its store today).
-`run.start` carries `ledger_format` (`LEDGER_FORMAT = 6`): the ledger is the run's checkpoint from
+`run.start` carries `ledger_format` (`LEDGER_FORMAT = 7`): the ledger is the run's checkpoint from
 format 1 on (CLAUDE.md §9.7, Resume); 2 (row BR) records briefs as reports of their own; 3 (row RC0)
 records each report class's jobs; 4 (2026-11-30) records an `author_chain` call's chain as one list,
 `links`; 5 (row 6a N) names a spawned unit by the name its parent gave it, keys its briefs `brief/<n>`
@@ -218,9 +218,15 @@ JSONL line is unchanged.
 - `python -m auto_research.monitor metrics <ledger> [--receipts DIR] [--json]` (`__main__.py`).
 - `await RunMonitor.open_instance(name, *, definition, parent=None, call=None, model=None) -> UnitIdentity`
   (`model`: a spawned unit's model as its seat file names it, recorded on `unit.spawn` when given, row 6a M)
-  (`unit.spawn`; opening a name already open records nothing) and `await
+  (`unit.spawn`; opening a name already open records nothing, nor a name holding a `unit.stop` line, written
+  here or read back from the ledger: a stopped instance is never opened again, main's ruling Q4, row S5) and `await
   RunMonitor.close_instances(*, reason) -> list[str]` (`unit.end` for each open instance, once).
   Callers: `graph.runtime.open_unit_instances` / `close_unit_instances` / `end_units`.
+- `await RunMonitor.close_instance(name, *, reason) -> bool`: `unit.end` for one open instance (a parent's
+  stop of its subtree ends each of its instances so, leaf to root, `units.spawn.Spawner.stop`); `False`, and
+  nothing written, for a name never opened or already ended (a reopened ledger knows which).
+- `RunMonitor.last_event_at(actor) -> float | None`: when `actor` last recorded an event in this process
+  (`time.monotonic`), a display clock only (a parent's "last step N ago"); lines whose actor is the unit a thing was done to (`inbox.put`, `inbox.cleared`, `spawn.task`, `unit.regrant`, `unit.seat`, `unit.spawn`, `unit.stop`, `unit.end`) are not its steps; ledger order stays by `sequence`.
 - Instance identity residuals (C3): the starting units' `unit.spawn` lines precede `run.start`;
   the unstamped classes above.
 
@@ -231,7 +237,7 @@ JSONL line is unchanged.
 
 ## Dictionary-level reference
 - `TEAM_ORDER` - canonical team grouping order for reports.
-- `LEDGER_FORMAT = 6` - the ledger format `run.start` carries (`data["ledger_format"]`); 2 since row BR, 3 since row RC0, 4 since 2026-11-30 (`author_chain` files `links`), 5 since row 6a N (children named by their parents, briefs keyed `brief/<n>`, `answers` stamps, the `brief` report class), 6 since step 6a row S (the topology on `run.start`, `route.*` lines, one `analyst` report class); what each changed, as a resume refusal says it: `graph.router.FORMAT_CHANGES`.
+- `LEDGER_FORMAT = 7` - the ledger format `run.start` carries (`data["ledger_format"]`); 2 since row BR, 3 since row RC0, 4 since 2026-11-30 (`author_chain` files `links`), 5 since row 6a N (children named by their parents, briefs keyed `brief/<n>`, `answers` stamps, the `brief` report class), 6 since step 6a row S (the topology on `run.start`, `route.*` lines, one `analyst` report class), 7 since row T1 (`unit.turn.start` `toolkits {name: commit}`, `unit.toolkit.view` one line per toolkit); what each changed, as a resume refusal says it: `graph.router.FORMAT_CHANGES`.
 - `TORN_EVENT = "run.resume.torn"` - the event recording skipped torn lines, `{file, lines}`.
 - `ledger_end(path) -> int` - the byte after the last newline (0 for an absent or line-less file):
   where a window over a growing ledger ends.
@@ -300,3 +306,7 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
   the root's report from `reviewer.route.filed`, counts `human_rounds` from `run.finish`, and falls back to the route's
   end for its status (S review S1 9); `history.team_of` is the seat's own; the lock's writers named as units and the
   router.
+- 2026-12-02 — Row U1: the `cost.call` payload as `observability.CallCost` now holds it (litellm's dollars, the vendor's usage object).
+- 2026-12-03 — Row S1 (subtree stop): `RunMonitor.close_instance(name, *, reason)` ends one instance (`unit.end`), `last_event_at(actor)` a display clock.
+- 2026-12-03 — Row S5 (subtree stop, resume): `RunMonitor.open_instance` writes nothing for a name holding a `unit.stop` line (`STOPPED_EVENT`; tracked live and read back by `_instances_of`, which now also returns the stopped names).
+- 2026-12-04 — `LEDGER_FORMAT` 7 (row T1, module unit_repl): a unit may run several toolkits; `unit.turn.start` records `toolkits {name: commit}` in place of `toolkit`, `unit.toolkit.view` names its toolkit, one line per moved toolkit; a format-6 ledger is refused at resume.

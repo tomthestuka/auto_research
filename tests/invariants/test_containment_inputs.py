@@ -392,3 +392,21 @@ def test_a_call_to_a_tool_the_unit_does_not_declare_is_rejected_and_mints_no_rec
     (seen,) = result.results_named(fetch.tool)
     assert not seen.is_error
     assert [r.produced_by for r in minted] == [fetch.producer], [(r.handle, r.produced_by) for r in minted]
+
+
+# ── the co-lead, a unit serving the coding pipeline (row C1) ───────────────────────────────
+
+
+def test_a_coleads_provider_exception_is_its_recorded_failure_and_its_holder_serves_on(tmp_path):
+    # §9.3.8 for the co-lead: its model call failing ends its review turn as its recorded failure; the
+    # holder's call is answered with it, nothing is committed, and the holder's turn files
+    chain = asyncio.run(d.run_chain(tmp_path, approved=False, colead=[_bad_request()]))
+
+    rows = chain.run.ledger_events()
+    (instance,) = [r["actor"] for r in rows if r.get("event") == "unit.spawn"
+                   and (r.get("data") or {}).get("definition") == "colead"]
+    (end,) = [r["data"] for r in rows if r.get("actor") == instance and r["event"] == "unit.turn.end"]
+    assert end["outcome"] != "filed" and end.get("error_type") == "ModelCallFailed", end
+    (submitted, *_) = chain.lead.results_named("submit_for_review")
+    assert submitted.is_error and "co-lead review did not run" in submitted.text, submitted.text
+    assert chain.lead.error is None and chain.log == []

@@ -20,9 +20,8 @@ import pytest
 
 from auto_research import toolkit_contract
 from auto_research.config_paths import CONFIG_DIR_ENV
-from auto_research.env import RUNTIME_DIR_ENV
 from tests.fixtures import toolkit as fixture
-from tests.fixtures.reach import own_folder
+from tests.fixtures.reach import own_folder, own_runtime_dir
 
 ANALYSIS_PREFIX = Path(sys.prefix)
 OTHER = "other_toolkit"  # the second fixture toolkit's name: registered for no unit
@@ -67,7 +66,7 @@ def test_a_named_toolkit_that_is_not_a_git_checkout_is_refused(tmp_path, configu
     configure(plain)
     with pytest.raises(RuntimeError) as refused:
         _grants_check()()
-    assert f"unit analyst: toolkit {fixture.TOOLKIT_NAME} ({plain}) is not a git checkout" in str(refused.value)
+    assert f"unit analyst, librarian_io, reviewer: toolkit {fixture.TOOLKIT_NAME} ({plain}) is not a git checkout" in str(refused.value)
 
 
 def test_a_named_toolkit_whose_head_does_not_read_is_refused(tmp_path, configure):
@@ -78,7 +77,7 @@ def test_a_named_toolkit_whose_head_does_not_read_is_refused(tmp_path, configure
     configure(fresh)
     with pytest.raises(RuntimeError) as refused:
         _grants_check()()
-    assert (f"unit analyst: toolkit {fixture.TOOLKIT_NAME} ({fresh}): its HEAD commit does not read"
+    assert (f"unit analyst, librarian_io, reviewer: toolkit {fixture.TOOLKIT_NAME} ({fresh}): its HEAD commit does not read"
             in str(refused.value))
 
 
@@ -104,7 +103,7 @@ def test_a_named_toolkit_without_a_tool_is_refused(tmp_path, configure):
         manifest.write_text("TOOL_MANIFEST = {}\n", encoding="utf-8")
     fixture.git(root, "commit", "-qam", "no tools")
     configure(root)
-    with pytest.raises(RuntimeError, match=r"unit analyst: toolkit research_toolkit .*: no package "
+    with pytest.raises(RuntimeError, match=r"unit analyst, librarian_io, reviewer: toolkit research_toolkit .*: no package "
                                            r"matching '\*_utils' holds a TOOL_MANIFEST with a tool"):
         _grants_check()()
 
@@ -204,7 +203,7 @@ def test_run_research_refuses_a_renamed_resume_before_its_preflight(tmp_path, co
 
     root = _toolkit(tmp_path)
     configure(root)
-    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    own_runtime_dir(monkeypatch, tmp_path / "runtime")
     run_id = "resume-renamed"
     store = ReceiptStore.for_run(runtime.run_dir(run_id))
     store.mint(source="analyst_worker_0", kind="result", produced_by=f"old_name.{fixture.PKG_NAME}.x",

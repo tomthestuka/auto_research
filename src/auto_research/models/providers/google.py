@@ -8,7 +8,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from auto_research.models.providers._json import loads_first_json_object
+from auto_research.models.providers._json import loads_first_json_object, usage_json
 from auto_research.models.providers._media import (
     MediaLimits,
     MediaPlan,
@@ -60,10 +60,12 @@ def _gemini_usage(usage: Any) -> ModelUsage:
     ``candidates_token_count`` excludes thinking, which Gemini reports separately as
     ``thoughts_token_count`` and bills as output — so output = candidates + thoughts, with thoughts
     surfaced as ``reasoning_tokens``. Implicit caching has no write premium, so ``cache_write_tokens``
-    stays 0.
+    stays 0. The object itself (as Gemini's JSON, ``usageMetadata``) rides as ``vendor``, what litellm
+    prices.
     """
     if usage is None:
         return ModelUsage()
+    vendor = usage_json(usage, by_alias=True)
     total_input = getattr(usage, "prompt_token_count", 0) or 0
     cached = getattr(usage, "cached_content_token_count", 0) or 0
     candidates = getattr(usage, "candidates_token_count", 0) or 0
@@ -73,6 +75,7 @@ def _gemini_usage(usage: Any) -> ModelUsage:
         output_tokens=candidates + thoughts,
         cache_read_tokens=cached,
         reasoning_tokens=thoughts,
+        vendor=vendor,
     )
 
 

@@ -622,8 +622,8 @@ def test_an_item_parsed_from_the_wire_goes_back_unchanged():
     its wire name `async` (never the SDK's attribute `async_`) and gains no SDK-filled null
     (`allowed_callers`, `output_schema`, …) (`tmp_probe_m1.md`; openai-python #3008: "use
     `item.to_dict(mode="json")` … without adding unset defaults"). It loses only the output-only
-    `created_by`, and a hosted search's null `call_id`, which goes back absent, the form replayed
-    live (main's ruling F3, 2026-12-02)."""
+    `created_by`; a hosted search's null `call_id` goes back as it came, which the API accepted live
+    (2026-12-02, `logs/dev/c2-probe-20261202/null_call_id/`)."""
     from auto_research.models.providers.openai import _as_input_item
 
     tool = {"type": "function", "name": "fit_spectrum", "description": "Fit a spectrum.",
@@ -633,5 +633,5 @@ def test_an_item_parsed_from_the_wire_goes_back_unchanged():
             "status": "completed", "tools": [tool]}
     out = _as_input_item(_parsed({**sent, "created_by": "assistant"}))
 
-    assert out == {key: value for key, value in sent.items() if key != "call_id"}
+    assert out == sent and out["call_id"] is None
     assert "async_" not in json.dumps(out) and "null" not in json.dumps(out["tools"])

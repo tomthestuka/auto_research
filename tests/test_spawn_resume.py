@@ -28,7 +28,7 @@ from tests.fixtures.store_records import RECORD as STORE_RECORD
 def _scope():
     from auto_research.units import RunScope
 
-    return RunScope(read=frozenset({"run", "papers", "toolkits"}), write=frozenset({"own"}), network=True,
+    return RunScope(read=frozenset({"run", "runs", "papers", "toolkits", "software"}), write=frozenset({"own"}), network=True,
                     environments=frozenset())
 
 

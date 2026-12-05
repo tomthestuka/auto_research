@@ -1,6 +1,6 @@
 """A unit's opener (Phase 3 step 3, L1c): the unit's in-process reads answered inside its jail.
 
-The runtime reads files for a unit (``read_file``, ``list_dir``, the hashing of a call's inputs, the
+The runtime reads files for a unit (``read_file``, the co-lead's ``list_dir``, the hashing of a call's inputs, the
 check that a product is reachable). Deciding those reads by a path rule in this process saw a
 different filesystem from the one the unit's processes see ([F29] ``/tmp``, [F35] spellings, links
 resolved on the host). The opener moves the decision into the unit's own mount view: one persistent

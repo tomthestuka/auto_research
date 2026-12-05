@@ -289,15 +289,15 @@ SPEND = ROOT / "logs" / "dev" / "compaction-billing-spend.jsonl"
 def max_output(role) -> int:
     """The member's output limit: its ``max_tokens`` / ``max_output_tokens`` parameter, else the
     price map's ``max_output_tokens``, else 128,000."""
-    from auto_research.observability.costs import _litellm_candidates, _litellm_model_cost
+    from auto_research.observability import prices
 
     config = role.model.config
     params = dict(config.parameters or {})
     value = params.get("max_tokens") or params.get("max_output_tokens")
     if value:
         return int(value)
-    table = _litellm_model_cost()
-    for key in _litellm_candidates(config.provider, config.model):
+    table = prices.litellm().model_cost
+    for key in prices.map_keys(config.provider, config.model):
         found = (table.get(key) or {}).get("max_output_tokens")
         if found:
             return int(found)
@@ -309,25 +309,30 @@ def tokens_of(messages) -> int:
                  / context.CHARS_PER_TOKEN)
 
 
-def reservation(role, tokens: int) -> float:
-    """What one call reserves on the spend ledger: its input written cold to the cache (the
-    cache-write rate; a vendor without one at its input rate) and the member's whole output limit
-    at the output rate — the most the call can cost, so a call in flight at a stop is held at it."""
-    from auto_research.observability.costs import token_rates_for
+def priced(role, **counts: int) -> float:
+    """litellm's price of one call of the role's member with these token counts."""
+    from auto_research.models.types import ModelUsage
+    from auto_research.observability.costs import cost_for_call
 
-    rates = token_rates_for(role.model.config)
-    rate_in = rates.cache_write if role.model.config.provider == "anthropic" else rates.input
-    return tokens * max(rate_in, rates.input) + max_output(role) * rates.output
+    config = role.model.config
+    return cost_for_call(config.name, config, ModelUsage(**counts)).total_cost_usd
+
+
+def reservation(role, tokens: int) -> float:
+    """What one call reserves on the spend ledger: its input written cold to the cache or read
+    fresh, whichever litellm prices higher, and the member's whole output limit — the most the
+    call can cost, so a call in flight at a stop is held at it."""
+    out = max_output(role)
+    return max(priced(role, cache_write_tokens=tokens, output_tokens=out),
+               priced(role, input_tokens=tokens, output_tokens=out))
 
 
 def expected(role, tokens: int) -> float:
-    """What one cold call is likely to cost: its input written to the cache and the output
-    allowance (:data:`FORK_OUTPUT_ESTIMATE`)."""
-    from auto_research.observability.costs import token_rates_for
-
-    rates = token_rates_for(role.model.config)
-    rate_in = rates.cache_write if role.model.config.provider == "anthropic" else rates.input
-    return tokens * rate_in + FORK_OUTPUT_ESTIMATE * rates.output
+    """What one cold call is likely to cost: its input written to the cache (Anthropic; fresh
+    input elsewhere) and the output allowance (:data:`FORK_OUTPUT_ESTIMATE`)."""
+    if role.model.config.provider == "anthropic":
+        return priced(role, cache_write_tokens=tokens, output_tokens=FORK_OUTPUT_ESTIMATE)
+    return priced(role, input_tokens=tokens, output_tokens=FORK_OUTPUT_ESTIMATE)
 
 
 def replay_host(role, *, live: bool, bill: list, point_id: str, ledger: SpendLedger | None = None,
@@ -872,7 +877,7 @@ def run_compaction_costs(run: str, rows: list[dict]) -> dict[str, Any]:
             continue
         response = json.loads(part["response_json"])
         usage = ModelUsage(**{k: int((response.get("usage") or {}).get(k) or 0)
-                              for k in ModelUsage.model_fields})
+                              for k in ModelUsage.model_fields if k != "vendor"})
         model = data.get("model") or ""
         provider = "anthropic" if model.startswith("claude") else "openai"
         config = RoleModelConfig(name="x", provider=provider, model=model)
@@ -886,7 +891,8 @@ def run_compaction_costs(run: str, rows: list[dict]) -> dict[str, Any]:
             entry = out["after_events"][(actor, pending.pop(actor))]
             entry["events"] += 1
             entry["cache_write_tokens"] += usage.cache_write_tokens
-            entry["usd"] += cost.cache_write_cost_usd
+            entry["usd"] += cost_for_call(SEAT_ROLE[actor], config, ModelUsage(
+                cache_write_tokens=usage.cache_write_tokens)).total_cost_usd
     return {"summariser_calls": dict(out["summariser_calls"]),
             "provider_compaction_calls": out["provider_compaction_calls"],
             "after_events": {f"{a} after {k}": v for (a, k), v in out["after_events"].items()},
@@ -981,15 +987,16 @@ def write_costs(bill, forks, skipped, paid_by_runs, sizes) -> None:
               "Ours per compaction = the fork (paid, cold cache) + the next call writing the "
               "compacted context (its tokens after compaction × the seat's cache-write rate).", ""]
     from auto_research.models import resolve
-    from auto_research.observability.costs import token_rates_for
+    from auto_research.models.types import ModelUsage
+    from auto_research.observability.costs import cost_for_call
 
     lines += ["| point | ours: fork $ | ours: next-call write $ | theirs at this seat: after-event writes $ (events) |",
               "|---|---|---|---|"]
     for f in forks:
         handle = next((h for h in resolve(SEAT_ROLE[f["seat"]]).handles
                        if h.config.model == f["model"]), None)
-        rate = token_rates_for(handle.config).cache_write if handle else 0.0
-        write = sum(f["after"].values()) * rate
+        write = (cost_for_call(SEAT_ROLE[f["seat"]], handle.config, ModelUsage(
+            cache_write_tokens=sum(f["after"].values()))).total_cost_usd if handle else 0.0)
         theirs = paid_by_runs[next(r for r in RUNS if r.startswith(f["run"][:12]))]["after_events"]
         mine = {k: v for k, v in theirs.items() if k.startswith(f["seat"] + " after")}
         lines.append(f"| {f['point']} | {f['paid_usd']:.3f} | {write:.3f} | " + "; ".join(

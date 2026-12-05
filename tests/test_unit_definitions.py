@@ -33,7 +33,6 @@ from auto_research.config_paths import CONFIG_DIR_ENV, repo_config_dir
 from auto_research.guard.report import REPORT_TOOLS
 from auto_research.schemas import AnalystReport, ReviewerReport, UnitDefinition
 from auto_research.schemas.artifacts import HANDLE_PATTERN
-from auto_research.units.wiring import readonly_tools_for
 from auto_research.schemas.literature import LiteratureReport
 from auto_research.toolkit_contract import toolkits
 from auto_research.units import DefinitionError, definition_json_schema, load_definitions
@@ -79,13 +78,14 @@ def offered():
 
 
 def test_the_four_definitions_load_on_the_default_config(definitions):
-    # The four team definitions, and the overseer's (opt-in per run, units.overseer).
-    assert set(definitions) == {*NAMES, "overseer"}
+    # The team definitions, the overseer's (opt-in per run, units.overseer) and the co-lead's (row C1).
+    assert set(definitions) == {*NAMES, "overseer", "colead"}
     assert all(isinstance(d, UnitDefinition) for d in definitions.values())
 
 
 def test_the_definitions_are_read_from_the_configured_directory(tmp_path, monkeypatch):
-    for name in ("models.yaml", "model_capabilities.yaml"):
+    # The reviewer names its toolkit (row E1), so its configuration declares one.
+    for name in ("models.yaml", "model_capabilities.yaml", "orchestration.yaml"):
         shutil.copy(repo_config_dir() / name, tmp_path / name)
     (tmp_path / "units").mkdir()
     shutil.copy(repo_config_dir() / "units" / "reviewer.yaml", tmp_path / "units" / "reviewer.yaml")
@@ -142,8 +142,8 @@ REFUSALS = [
     ("reviewer", "source", "rev:d1", "should match pattern"),
     ("analyst", "execution", _DROP, "Field required"),
     ("analyst", "execution", "yes", "valid boolean"),
-    ("reviewer", "toolkits", ["research_toolkit"], "execution must be true"),
-    ("reviewer", "tool_sets", ["read_file", "list_dir", "web", "papers", "literature"], "more than once"),
+    ("overseer", "toolkits", ["research_toolkit"], "execution must be true"),
+    ("reviewer", "tool_sets", ["read_file", "web", "papers", "literature"], "more than once"),
 ]
 
 
@@ -163,6 +163,23 @@ def test_each_refusal_names_the_file_and_the_field(tmp_path, name, field, value,
     message = str(refused.value)
     assert message.startswith(f"{path}: "), message
     assert field in message and says in message, message
+
+
+@pytest.mark.parametrize("name", ["reviewer", "librarian_io", "analyst"])
+def test_a_team_definition_turned_to_no_execution_is_refused_even_when_its_schema_allows_it(tmp_path, name):
+    """Row E1 (user ruling 2026-12-04 1): every team unit executes. A definition the schema alone accepts
+    without execution (no toolkit, no environment, no store) is refused at load naming ``execution``;
+    only the run's own units (``RUN_ONLY_DEFINITIONS``, the overseer) run no process."""
+    folder = _copy_units(tmp_path)
+    path = folder / f"{name}.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data.update(execution=False, toolkits=[])
+    data["reach"].update(environments=[], stores={})
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    with pytest.raises(DefinitionError) as refused:
+        load_definitions(folder)
+    message = str(refused.value)
+    assert message.startswith(f"{path}: ") and "execution: false, and every unit of the team executes" in message, message
 
 
 def test_a_file_that_is_not_a_mapping_is_refused(tmp_path):
@@ -223,7 +240,7 @@ def _record_jobs(monkeypatch, calls: list[str]) -> None:
 
 def _spend(run, role):
     """One call that costs the seat's budget (the librarian's reads in its filing script spend it)."""
-    return run.harness_call(role, "list_dir").step()
+    return run.harness_call(role, "read_file").step()
 
 
 _GRACE = 4  # enough for a librarian whose two reads fall inside the window
@@ -281,7 +298,7 @@ def test_the_tool_sets_execution_toolkits_and_pipeline_are_what_each_seat_offers
     assert ("spawn" in own) == (definition.grant is not None)
     # Row RC2: every unit of a run may ask another a job (no grant: no two roles differ).
     assert "ask" in own
-    own -= {"spawn", "regrant", "rebrief", "ask"}  # regrant (row K6b) and rebrief (row 6a N) come with spawn
+    own -= {"spawn", "regrant", "rebrief", "stop", "ask"}  # regrant (row K6b), rebrief (row 6a N), stop come with spawn
     toolkit_tools = {n for n in own if any(n.startswith(f"{t.name}_") for t in toolkits())}
     assert bool(toolkit_tools) == bool(definition.toolkits)
     assert all(any(n.startswith(f"{t}_") for t in definition.toolkits) for n in toolkit_tools)
@@ -289,22 +306,10 @@ def test_the_tool_sets_execution_toolkits_and_pipeline_are_what_each_seat_offers
     assert (set(EXECUTION_TOOLS) <= own) == definition.execution
     own -= set(EXECUTION_TOOLS)
     declared = {tool for s in definition.tool_sets for tool in TOOL_SETS[s]}
-    # The drivers wire no store, so the lead's catalog query is checked below.
-    assert own == declared - set(TOOL_SETS["catalog"])
+    assert own == declared
     with_pipeline = set(offered.get(f"{seat}_pipeline", {}).get("names", ())) - set(offered[seat]["names"])
     assert (with_pipeline == set(CODING_PIPELINE_TOOLS)) == (definition.author_toolkit is not None)
     assert not set(CODING_PIPELINE_TOOLS) & set(names)
-
-
-def test_only_the_coordinator_queries_the_catalog_and_it_does_with_a_store(definitions, tmp_path):
-    # Step 6a row S: no template holds the catalog; the default topology's coordinating seat does (its edits).
-    from tests.seats import coordinator_definition
-
-    coordinator = coordinator_definition()
-    lead = readonly_tools_for(coordinator, roots=[tmp_path], catalog={"db": object()})
-    assert "catalog" in coordinator.tool_sets
-    assert set(TOOL_SETS["catalog"]) <= {d["name"] for d in lead.tool_definitions()}
-    assert [n for n, d in definitions.items() if "catalog" in d.tool_sets] == []
 
 
 # -- the JSON Schema ---------------------------------------------------------------------------

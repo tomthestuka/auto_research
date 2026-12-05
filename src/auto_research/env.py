@@ -16,7 +16,7 @@ from typing import Any, NamedTuple
 
 from dotenv import load_dotenv
 
-from auto_research.config_paths import models_yaml, orchestration_yaml
+from auto_research.config_paths import load_yaml, models_yaml, orchestration_yaml
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 # The secrets file stays with the repository whatever a run is configured with: an API key is a
@@ -114,7 +114,7 @@ def _model_key_groups() -> tuple[tuple[tuple[str, ...], ...], dict[tuple[str, ..
 
     try:
         with models_yaml().open("r", encoding="utf-8") as stream:
-            config = yaml.safe_load(stream) or {}
+            config = load_yaml(stream) or {}
     except (FileNotFoundError, OSError, yaml.YAMLError):
         return _FALLBACK_MODEL_KEYS, {}
 
@@ -174,11 +174,9 @@ def check_required_env() -> None:
 
 
 def _orch_config() -> dict:
-    import yaml  # local import — yaml not needed at module load time
-
     try:
         with orchestration_yaml().open("r", encoding="utf-8") as f:
-            return yaml.safe_load(f) or {}
+            return load_yaml(f) or {}
     except FileNotFoundError:
         return {}
 
@@ -289,6 +287,79 @@ def model_call_timeouts() -> ModelCallTimeouts:
         silence_s=_read("model_silence_timeout_s", _TIMEOUT_DEFAULTS.silence_s),
         attempt_s=_read("model_attempt_timeout_s", _TIMEOUT_DEFAULTS.attempt_s),
     )
+
+def runtime_context_usage_timeout_s() -> float:
+    """How long the driver waits for an SDK runtime's own context figure (Claude Code's
+    ``get_context_usage``) before it reads the request's own size: ``runtime_context_usage_timeout_s``
+    in config/orchestration.yaml (default 10; a missing or malformed value takes the default)."""
+    try:
+        value = float(_orch_config().get("runtime_context_usage_timeout_s", 10))
+    except (TypeError, ValueError):
+        return 10.0
+    return value if value > 0 else 10.0
+
+
+class RuntimeTimeouts(NamedTuple):
+    """The runtime's own waits, in seconds (the "Runtime waits" keys of config/orchestration.yaml;
+    each key's reason in config/DOCS.md). Field → key: :data:`_RUNTIME_TIMEOUT_KEYS`."""
+
+    interrupt_s: float = 30.0
+    fork_s: float = 600.0
+    claude_hook_s: float = 600.0
+    codex_start_s: float = 120.0
+    codex_clean_s: float = 10.0
+    codex_response_grace_s: float = 5.0
+    codex_settle_s: float = 30.0
+    door_media_margin_s: float = 600.0
+    door_call_id_wait_s: float = 10.0
+    store_confirm_s: float = 60.0
+    child_close_s: float = 30.0
+    shell_start_s: float = 120.0
+    store_ready_s: float = 30.0
+    store_stop_s: float = 60.0
+    store_connect_s: float = 5.0
+    store_catalog_retry_s: float = 30.0
+    store_s3_attempts: int = 3
+
+
+_RUNTIME_TIMEOUT_KEYS = {
+    "interrupt_s": "runtime_interrupt_timeout_s",
+    "fork_s": "runtime_fork_timeout_s",
+    "claude_hook_s": "claude_hook_timeout_s",
+    "codex_start_s": "codex_start_timeout_s",
+    "codex_clean_s": "codex_clean_timeout_s",
+    "codex_response_grace_s": "codex_response_grace_s",
+    "codex_settle_s": "codex_settle_timeout_s",
+    "door_media_margin_s": "door_media_margin_s",
+    "door_call_id_wait_s": "door_call_id_wait_s",
+    "store_confirm_s": "store_confirm_timeout_s",
+    "child_close_s": "child_close_timeout_s",
+    "shell_start_s": "shell_start_timeout_s",
+    "store_ready_s": "store_ready_timeout_s",
+    "store_stop_s": "store_stop_timeout_s",
+    "store_connect_s": "store_connect_timeout_s",
+    "store_catalog_retry_s": "store_catalog_retry_s",
+    "store_s3_attempts": "store_s3_attempts",
+}
+
+
+def runtime_timeouts() -> RuntimeTimeouts:
+    """The runtime's own waits from config/orchestration.yaml (:class:`RuntimeTimeouts`, keys in
+    :data:`_RUNTIME_TIMEOUT_KEYS`); a missing, malformed or non-positive value takes its field's
+    default, per field; a count (``store_s3_attempts``) is read as an int."""
+    cfg = _orch_config()
+    defaults = RuntimeTimeouts()
+    values = {}
+    for field, key in _RUNTIME_TIMEOUT_KEYS.items():
+        fallback = getattr(defaults, field)
+        raw = cfg.get(key, fallback)
+        try:
+            value = type(fallback)(raw) if not isinstance(raw, bool) else fallback
+        except (TypeError, ValueError):
+            value = fallback
+        values[field] = value if value > 0 else fallback
+    return RuntimeTimeouts(**values)
+
 
 class ContextEditingConfig(NamedTuple):
     """Anthropic provider-native context-editing settings (``context_mgmt_*`` keys).
@@ -465,7 +536,7 @@ class CompactionConfig(NamedTuple):
     ``recent_team_messages`` texts with the team word for word, and is at most
     ``record_cap_tokens`` tokens; it lists the newest ``texts_lines`` texts shown and closed coding
     links one line each. ``view_receipt`` shows the newest ``provenance_lines`` calls of a result's
-    provenance.
+    provenance, then the first ``provenance_origins`` of its origins.
     """
 
     enabled: bool
@@ -476,6 +547,7 @@ class CompactionConfig(NamedTuple):
     recent_team_messages: int = 20
     texts_lines: int = 50
     provenance_lines: int = 30
+    provenance_origins: int = 30
 
 
 _COMPACTION_DEFAULTS = CompactionConfig(enabled=False)
@@ -489,7 +561,7 @@ def compaction_config() -> CompactionConfig:
     provider), ``compaction_cold_min_tokens`` (default 20,000), ``compaction_record_cap_tokens``
     (default 40,000), ``compaction_index_entries`` (default 200), ``compaction_recent_team_messages``
     (default 20), ``compaction_texts_lines`` (default 50), ``view_receipt_provenance_lines`` (default
-    30); a value that does not read as a whole number takes its default.
+    30), ``view_receipt_provenance_origins`` (default 30); a value that does not read as a whole number takes its default.
     """
     cfg = _orch_config()
     enabled = cfg.get("compaction_enabled")
@@ -521,6 +593,7 @@ def compaction_config() -> CompactionConfig:
         recent_team_messages=whole("compaction_recent_team_messages", d.recent_team_messages),
         texts_lines=whole("compaction_texts_lines", d.texts_lines),
         provenance_lines=whole("view_receipt_provenance_lines", d.provenance_lines),
+        provenance_origins=whole("view_receipt_provenance_origins", d.provenance_origins),
     )
 
 

@@ -55,14 +55,20 @@ import time
 
 def _live_keys(store) -> list[tuple[str, str, str]] | str:
     """``(kind, agent, run)`` of every live credential in ``store``'s catalog, or why it was not read."""
-    import psycopg
+    from auto_research.store import catalog
 
     try:
-        with psycopg.connect(store.admin_dsn(), connect_timeout=5) as conn:
+        with catalog.connect(store.admin_dsn()) as conn:
             return conn.execute("SELECT kind, agent, run FROM catalog.credential WHERE revoked_at IS NULL "
                                 "ORDER BY issued_at").fetchall()
     except Exception as exc:  # noqa: BLE001 - status reports what it cannot read
         return f"catalog not read ({str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__})"
+
+
+#: Why a local store's catalog is not asked: its servers not running, or its Postgres not serving (asking
+#: would only learn so after the catalog's retry budget, ``store_catalog_retry_s``).
+_NOT_RUNNING = "catalog not read (its servers are not running)"
+_NOT_SERVING = "catalog not read (its Postgres does not serve)"
 
 
 def _status(store) -> list[str]:
@@ -70,16 +76,24 @@ def _status(store) -> list[str]:
     from auto_research.store.config import LocalStore
 
     lines = [f"store {store.name} ({store.kind}, S3 {store.s3_endpoint})"]
+    skip = None
     if isinstance(store, LocalStore):
         record = launch.status(store)
         if record is None:
             lines.append("  servers: not running")
+            skip = _NOT_RUNNING
         else:
-            started = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(record.get("started_at", 0)))
-            lines.append(f"  servers: running on {record.get('host')} since {started}, pids {record.get('pids')}")
-            down = launch.down(store)
-            lines.append("  answering: all" if not down else f"  not answering: {', '.join(down)}")
-    keys = _live_keys(store)
+            if record:
+                started = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(record.get("started_at", 0)))
+                lines.append(f"  servers: running on {record.get('host')} since {started}, pids {record.get('pids')}")
+            else:  # held, its record removed: the lock's holders are the set
+                lines.append(f"  servers: running without a record, pids {launch.holders(store)}")
+            served = launch.serving(store)
+            lines += [f"  {server}: {'serving' if ok else 'not serving'}" for server, ok in served.items()]
+            skip = None if served["postgres"] else _NOT_SERVING
+    keys = _live_keys(store) if skip is None else skip
+    if isinstance(keys, str):
+        lines.append(f"  live keys: {keys}")
     if isinstance(keys, str):
         lines.append(f"  live keys: {keys}")
     else:
@@ -96,7 +110,7 @@ def _stop(store, force: bool) -> str:
         return f"store {store.name}: remote, nothing to stop"
     if launch.status(store) is None:
         return f"store {store.name}: not running"
-    keys = _live_keys(store)
+    keys = _live_keys(store) if launch.serving(store)["postgres"] else _NOT_SERVING
     if not force and isinstance(keys, str):
         raise SystemExit(f"store {store.name}: {keys}, so whether a run uses it is unknown; pass --force to stop it")
     if not force and keys:
@@ -167,15 +181,18 @@ def _as_human(store, password_file: str | None, act):
 
     import psycopg
 
+    from auto_research.store import catalog
+    from auto_research.store.records import StoreUnreachable
+
     password = _human_password(password_file)
 
     async def run():
-        async with await psycopg.AsyncConnection.connect(_human_dsn(store, password), autocommit=True) as conn:
+        async with await catalog.aconnect(_human_dsn(store, password), autocommit=True) as conn:
             return await act(conn)
 
     try:
         return asyncio.run(run())
-    except psycopg.Error as exc:
+    except (psycopg.Error, StoreUnreachable) as exc:
         first = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
         raise SystemExit(f"store {store.name}: {first}") from None
 
@@ -187,16 +204,17 @@ def _set_human_password(store, password_file: str | None) -> str:
     import psycopg
 
     from auto_research.store import catalog
+    from auto_research.store.records import StoreUnreachable
 
     password = _human_password(password_file, confirm=True)
 
     async def run():
-        async with await psycopg.AsyncConnection.connect(store.admin_dsn(), autocommit=True) as conn:
+        async with await catalog.aconnect(store.admin_dsn(), autocommit=True) as conn:
             await catalog.set_human_password(conn, password)
 
     try:
         asyncio.run(run())
-    except (psycopg.Error, catalog.CatalogError) as exc:
+    except (psycopg.Error, catalog.CatalogError, StoreUnreachable) as exc:
         first = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
         raise SystemExit(f"store {store.name}: {first}") from None
     return f"store {store.name}: the password of {catalog.HUMAN_ROLE} is set"

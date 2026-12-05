@@ -63,6 +63,12 @@ the session leg skips a lead-only clause and every ``pipeline=True`` run (:data:
 the resumed turn's observables; its ``report`` is read back from the record production keeps
 (:meth:`Run.report_file`), never remembered by the driver.
 
+:meth:`Run.stop` (row S6 of the subtree-stop plan) briefs a child seat as :meth:`Run.turn` does, its
+model stalled on :data:`HOLD`, and has its parent stop it through production's stop
+(``units.spawn.Spawner.stop``, the ``stop`` tool's entry): first unconfirmed (the warning), then
+confirmed. It returns :class:`Stopped`: the stopped turn, read as :meth:`Run.turn` reads one, and the
+stop's answers and the units it ended, from production's records.
+
 Role-neutral access a clause test uses instead of naming a role's internals:
 
 - :attr:`TurnResult.outcome` (:class:`Outcome`): filed or not, what raised, the failure the unit
@@ -109,7 +115,8 @@ A script is a list with one item per model call. An item is:
 - a ``ModelResponse``: returned as it is (a truncation, an empty turn, ...);
 - an exception instance: raised by the provider, as the network would;
 - a callable ``item(sent: Sent)``: returns one of the above, chosen from what this call was sent, or
-  an awaitable of one (a control action sent while the model call runs, :meth:`Run.command`).
+  an awaitable of one (a control action sent while the model call runs, :meth:`Run.command`);
+- :data:`HOLD`: a stalled vendor, a model call that never returns (a stop or the run's end cancels it).
 
 A script is exact: a model call past its end, a malformed item, a callable item that raises, or an
 item left unused when the turn ends raises :class:`ScriptError`, which no containment in the code
@@ -386,6 +393,16 @@ class ScriptError(BaseException):
 
 #: A script item: the model stops with no call (``stop="refusal"``).
 STOP = "<stop>"
+
+
+async def _stalled(sent: Any) -> Any:
+    """A model call the vendor never answers: the call waits until it is cancelled."""
+    await asyncio.Event().wait()
+
+
+#: A script item: a stalled vendor, whose call never returns; only a cancel (a stop, the run's end)
+#: ends it (:meth:`Run.stop`).
+HOLD = _stalled
 
 
 @dataclass
@@ -729,6 +746,21 @@ class Handoff:
         return self.turn.sent[0].user_text() if self.turn is not None and self.turn.sent else ""
 
 
+@dataclass(frozen=True)
+class Stopped:
+    """A child seat's turn its parent stopped (:meth:`Run.stop`)."""
+
+    turn: TurnResult
+    """The stopped child's turn, read as :meth:`Run.turn` reads one (``filed``, its events, ``sent``)."""
+    warning: str | None
+    """The first stop call's answer when it was the warning (the child's subtree held open work, so
+    production stopped nothing on it), else ``None``."""
+    answer: str
+    """The answer of the stop call that stopped the subtree (its checklist)."""
+    stopped: list[str]
+    """The instances the stop ended, from its ``unit.stop`` lines, leaf to root."""
+
+
 def _outcome(filed: bool, error: BaseException | None, events: list[dict], unit: str,
              handed: Any | None) -> Outcome:
     from auto_research.agents.react import EDIT_REPORT_TOOL, WRITE_REPORT_TOOL
@@ -759,7 +791,7 @@ class HarnessCall:
     """One harness tool of a role whose return the runtime mints as a navigation receipt."""
 
     kind: str
-    """What it does, the same for every role: ``read_file``, ``list_dir``, ``web_fetch``,
+    """What it does, the same for every role: ``read_file``, ``web_fetch``,
     ``web_search``, ``text_search`` (the knowledge base), ``shell``, ``list_env`` or ``use_env``."""
     tool: str
     """The tool's declared name for this role."""
@@ -782,19 +814,21 @@ class HarnessCall:
         return self.tool, {**self.arguments, **arguments}
 
 
+#: Every team unit's execution backend (row E1, user ruling 2026-12-04 1): its shell and environment tools.
+_BACKEND = [("shell", "mcp_builtin_bash_exec", "r", "mcp.builtin.bash_exec"),
+            ("list_env", "list_env", "r", "list_env"), ("use_env", "use_env", "r", "use_env")]
 #: Per role, the harness tools that mint a navigation receipt: (kind, tool, letter, producer).
 _HARNESS = {
-    "reviewer": [("read_file", "read_file", "r", "read_file"), ("list_dir", "list_dir", "r", "list_dir"),
+    "reviewer": [("read_file", "read_file", "r", "read_file"),
                  ("web_fetch", "web_fetch", "w", "web_fetch"), ("web_search", "web_search", "r", "web_search"),
-                 ("text_search", "text_search", "r", "text_search")],
-    "librarian": [("web_fetch", "web_fetch", "w", "web_fetch")],
+                 ("text_search", "text_search", "r", "text_search"), *_BACKEND],
+    "librarian": [("web_fetch", "web_fetch", "w", "web_fetch"), *_BACKEND],
     "worker": [("read_file", "read_file", "r", "read_file"),
-               ("list_dir", "mcp_builtin_list_dir", "r", "mcp.builtin.list_dir"),
                ("web_fetch", "web_fetch", "w", "web_fetch"), ("web_search", "web_search", "r", "web_search"),
-               ("shell", "mcp_builtin_bash_exec", "r", "mcp.builtin.bash_exec"),
-               ("list_env", "list_env", "r", "list_env"), ("use_env", "use_env", "r", "use_env")],
-    "lead": [("read_file", "read_file", "r", "read_file"), ("list_dir", "list_dir", "r", "list_dir"),
-             ("web_fetch", "web_fetch", "w", "web_fetch"), ("web_search", "web_search", "r", "web_search")],
+               *_BACKEND],
+    "lead": [("read_file", "read_file", "r", "read_file"),
+             ("web_fetch", "web_fetch", "w", "web_fetch"), ("web_search", "web_search", "r", "web_search"),
+             *_BACKEND],
 }
 
 
@@ -852,6 +886,16 @@ def _clear_config_caches() -> None:
     from auto_research.agents import roles
 
     roles._react_loop_cap.cache_clear()
+
+
+def _stop_served(control: Any) -> None:
+    """A stop's cancel has landed in the turn it ended: the run's stop state put back, so the oracle's run
+    serves the next turn (a cell reuses one run after a stop; a production run ends at its stop, and a
+    resume starts a fresh ``RunControl``). Without this, the run's stop gate (``guard.stop``, row TT),
+    which holds new work for the rest of a stopped run, would hold the next turn too."""
+    control.stop_requested, control.stop_reason, control.stopped_by = False, "", ""
+    control.stop_event.clear()
+    control._cancel_sent, control._stopping = False, None
 
 
 def _set_env(stack: contextlib.ExitStack | contextlib.AsyncExitStack, name: str, value: str) -> None:
@@ -1159,6 +1203,9 @@ class Run:
             end_run, control, sandboxes=seats.sandboxes, mcp_client=seats.mcp_client, launch=launch,
             human_handler=self.human, monitor=monitor, spawner=seats.spawner,
         )
+        # Before the teardown, as run_research's (graph.runtime: "nothing may cancel this task from
+        # here on"): a stop's cancel sent once its steps end never lands in end_run (row TT, item 2).
+        stack.callback(control.register_run_task, None)
         self.units = dict(seats.units)
         self.workers = [self.units[worker_name(i)] for i in range(self.worker_count)]
         # The store's servers lie outside the code under test: each working analyst's view of the store's
@@ -1335,6 +1382,7 @@ class Run:
             # run_research takes it (`take_stop`), so nothing counted is left for a later await.
             if self.control.stop_requested:
                 take_stop(asyncio.current_task())
+                _stop_served(self.control)
                 raise  # a stop ends the turn: the entry point did not contain the cancel
             if self.control.fatal is None:
                 raise
@@ -1447,12 +1495,14 @@ class Run:
                 # cancels this task, and the cancel lands here.
                 for _ in range(3):
                     await asyncio.sleep(0)
+                await self._incident_cancel()
             if end["event"] == "channel.resume.error":
                 error = ResumedTurnFailed(end["data"].get("error", ""))
         except asyncio.CancelledError:
             # The resumed turn exhausted its caps and failed the run (ruling D6), as in `turn`.
             if self.control.stop_requested:
                 take_stop(asyncio.current_task())
+                _stop_served(self.control)
                 raise
             if self.control.fatal is None:
                 raise
@@ -1551,6 +1601,18 @@ class Run:
         async with _held_in_turn(self.spawner.units.get(parent) or self.units.get(parent)):
             return await self._briefed(parent, name, child, brief)
 
+    async def _incident_cancel(self) -> None:
+        """A run incident (``RunControl.fail``, ruling D6) cancels the run task (this one) only once the
+        run's stop steps ran (``Spawner.close``: every child cancelled and awaited, leaf to root), which
+        can take many loop turns: wait for that cancel here, so it lands in the entry the incident ended,
+        as it lands in ``run_research``'s, never later in the run's own teardown. A ``/stop`` the same
+        way (row TT: its steps stop the child before the run task's cancel). Nothing to wait for without
+        an incident or a stop, or once the steps ended."""
+        stopping = self.control.stopping
+        ending = self.control.fatal is not None or self.control.stop_requested
+        if ending and stopping is not None and not stopping.done():
+            await asyncio.shield(stopping)
+
     async def _briefed(self, parent: str, name: str, child: Any, brief: str) -> Any:
         """The parent's ``rebrief`` of ``name`` and the wait for its delivery (:meth:`_child_turn`)."""
         self.control.set_live(parent, True)
@@ -1565,6 +1627,7 @@ class Run:
                 await asyncio.sleep(0.01)
             for _ in range(3):
                 await asyncio.sleep(0)  # the delivery's last steps (its wake) run
+            await self._incident_cancel()  # a child's run incident ends the run here, as in run_research
         finally:
             self.control.set_live(parent, False)
         if child.status == "filed" and child.last_report is not None:
@@ -1572,6 +1635,99 @@ class Run:
         if child.last_failure is not None:
             raise child.last_failure
         raise ScriptError(f"{name}'s brief {child.key} ended without a report or a failure (status {child.status})")
+
+    async def stop(self, role: str, script: Sequence[Any], *, seat: int = 0, brief: str | None = None,
+                   after: int = 1, timeout: float = 120.0) -> Stopped:
+        """Brief ``role``'s seat as :meth:`turn` does (its parent's ``rebrief``, the parent held in its
+        turn), its model answering from ``script`` (whose last item is the call it stalls in,
+        :data:`HOLD`); once its model has been sent ``after`` calls of this turn, its parent stops it
+        through production's stop (``units.spawn.Spawner.stop``, the ``stop`` tool's own entry, call id
+        ``driver-<n>``): unconfirmed first, and, when that call was the warning (production recorded
+        ``stop.warned`` for it), again with ``confirm=True``. Returns :class:`Stopped`, the stopped turn
+        read as :meth:`turn` reads one. The script is exact (a stop before its last item is the test's
+        error); a refused brief or stop, or a child turn that ends before its model was sent ``after``
+        calls, is the test's error (:class:`ScriptError`)."""
+        from auto_research.units.spawn import STOP_WARNED, call_segment
+        from auto_research.units.run import UNIT_STOP
+
+        if _check(role) == "reviewer":
+            raise ValueError("the reviewer is the root: no parent stops it")
+        if not 1 <= after <= len(script):
+            raise ScriptError(f"after={after}: the stop comes once the model was sent 1..{len(script)} calls "
+                              "(the script's last item, HOLD, is the call it stalls in)")
+        name, parent = self._name(role, seat), PARENT_OF[role]
+        child = self.spawner.children[name]
+        model = self._model(role, seat)
+        model.load(script)
+        sent_mark, line_mark = len(model.sent), len(self._ledger_events())
+        before, filed_before, failed_before = self._records(name), child.last_report, child.last_failure
+        calls: list[str] = []
+
+        async def call_stop(confirm: bool) -> Any:
+            calls.append(f"driver-{next(self._calls)}")
+            out = await self.spawner.stop(parent, name, call=calls[-1], confirm=confirm)
+            if out.is_error:
+                raise ScriptError(f"{parent}'s stop of {name} was refused: {out.text}")
+            return out
+
+        async with _held_in_turn(self.spawner.units.get(parent) or self.units.get(parent)):
+            self.control.set_live(parent, True)
+            try:
+                out = await self.spawner.rebrief(parent, name, brief if brief is not None else QUESTION,
+                                                 call=f"driver-{next(self._calls)}")
+                if out.is_error:
+                    raise ScriptError(f"{parent}'s brief to {name} was refused: {out.text}")
+                try:
+                    async with asyncio.timeout(timeout):
+                        while len(model.sent) - sent_mark < after:
+                            if child.status != "working" or child.task is None or child.task.done():
+                                raise ScriptError(f"{name}'s turn ended (status {child.status}) before its model "
+                                                  f"was sent {after} call(s); it was sent {len(model.sent) - sent_mark}")
+                            await asyncio.sleep(0.01)
+                except TimeoutError as exc:
+                    raise ScriptError(f"{name}'s model was not sent {after} call(s) within {timeout} s") from exc
+                first = await call_stop(False)
+                warned = any(e["event"] == STOP_WARNED and e["data"].get("call") == call_segment(calls[0])
+                             for e in self._ledger_events()[line_mark:])
+                answer = (await call_stop(True)).text if warned else first.text
+                for _ in range(3):
+                    await asyncio.sleep(0)  # the stopped turn's last steps run
+            finally:
+                self.control.set_live(parent, False)
+        if child.task is not None and not child.task.done():
+            # Production's stop awaits the child's task (bounded, then recorded as a failed step): a turn
+            # still running once it answered was not ended, whatever its lines say.
+            raise AssertionError(f"{name}'s turn is still running after {parent}'s stop answered: {answer}")
+        self._check_spent(role, model)
+        events = self._ledger_events()[line_mark:]
+        results = _tool_results(events, name)
+        returned = child.last_report if child.last_report is not filed_before else None
+        # Filed: an accepted turn_end in this turn (the ledger's own record), and the report production
+        # then holds: the one the registry received, else the newest record the unit wrote this turn, read
+        # as its report class (the registry receives nothing from a stopped unit, so it alone proves nothing).
+        report = None
+        if _accepted_terminal(results):
+            kinds = getattr(self._seat(role, seat), "report_models", ())
+            written = [(p, kind) for p in self._changed_records(name, before) for kind in kinds[:1]
+                       if _stored(p, kind) is not None]
+            if returned is not None:
+                report = returned
+                self._report_files[(role, seat)] = (self._written_record(name, before, report), type(report))
+            elif written:
+                report = _stored(*written[0])
+                self._report_files[(role, seat)] = written[0]
+        error = child.last_failure if child.last_failure is not failed_before else None
+        stopped = [e["actor"] for e in events if e["event"] == UNIT_STOP
+                   and e["data"].get("call") == call_segment(calls[-1])]
+        return Stopped(
+            turn=TurnResult(
+                role=role, unit=name, source=self.source(role, seat), report=report, error=error,
+                run_failure=self.control.fatal, events=events, receipts=self.receipts,
+                tool_results=results, sent=model.sent[sent_mark:], returned=returned,
+                outcome=_outcome(report is not None, error, events, name,
+                                 returned if returned is not None else self._failure_handed(role, name, error, events)),
+            ),
+            warning=first.text if warned else None, answer=answer, stopped=stopped)
 
 
     # ── helpers a clause test reads ──
@@ -1620,7 +1776,7 @@ class Run:
         minimal valid arguments in this run (the product, its folder, a web address, a query, a
         shell command)."""
         arguments = {
-            "read_file": {"path": str(self.product)}, "list_dir": {"path": str(self.product.parent)},
+            "read_file": {"path": str(self.product)},
             "web_fetch": {"url": "https://example.org/a"}, "web_search": {"query": "band ratios"},
             "text_search": {"query": "band ratios"}, "shell": {"command": "ls"}, "list_env": {}, "use_env": {},
         }
@@ -1716,7 +1872,9 @@ class Run:
         (``PersistentSandbox.call_tool``) with a standard-library function, so nothing is written.
         Like any call it takes the REPL's pending environment notice; probe before a turn, not
         between a turn's calls."""
-        out = await self.sandboxes[seat].call_tool("os", "access", {"path": str(path), "mode": os.W_OK})
+        # The worker seat's own REPL (every team unit holds one since row E1, so the run's list of REPLs
+        # is not the workers' alone).
+        out = await self.workers[seat].sandbox.call_tool("os", "access", {"path": str(path), "mode": os.W_OK})
         if out.get("exit_code") != 0 or out.get("stdout") not in ("True", "False"):
             raise ScriptError(f"the REPL's write probe of {path} did not answer: {out!r}")
         return out["stdout"] == "True"

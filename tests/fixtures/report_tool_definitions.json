@@ -2,15 +2,24 @@
  "_regenerate": "REGEN_REPORT_TOOL_DEFINITIONS=1 pytest tests/test_guard_exit.py -k regenerate",
  "reviewer": {
   "names": [
+   "research_toolkit_demo_utils_band_pa_summary",
+   "research_toolkit_demo_utils_write_band_table",
+   "research_toolkit_demo_utils_plot_band_ratio",
+   "research_toolkit_demo_utils_count_rows",
+   "research_toolkit_other_utils_merge_tables",
+   "research_toolkit_other_utils_count_lines",
+   "research_toolkit_other_utils_copy_record",
+   "mcp_builtin_bash_exec",
    "read_file",
-   "list_dir",
-   "text_search",
    "web_search",
    "web_fetch",
    "edit_report",
    "write_report",
    "turn_end",
+   "list_env",
+   "use_env",
    "read_paper",
+   "text_search",
    "message",
    "list_peers",
    "view_receipt",
@@ -18,6 +27,7 @@
    "spawn",
    "regrant",
    "rebrief",
+   "stop",
    "ask"
   ],
   "report_tools": [
@@ -81,10 +91,20 @@
     }
    }
   ],
-  "tools_sha256": "a0a21dca21d0158b2093ef6d00efccc82d04bfedda94872d9b2a220785f2d6ce"
+  "tools_sha256": "e955843dcec2f101899828588d7e3356db1b08146802dd172c12fa9a4ed14285"
  },
  "librarian": {
   "names": [
+   "research_toolkit_demo_utils_band_pa_summary",
+   "research_toolkit_demo_utils_write_band_table",
+   "research_toolkit_demo_utils_plot_band_ratio",
+   "research_toolkit_demo_utils_count_rows",
+   "research_toolkit_other_utils_merge_tables",
+   "research_toolkit_other_utils_count_lines",
+   "research_toolkit_other_utils_copy_record",
+   "mcp_builtin_bash_exec",
+   "list_env",
+   "use_env",
    "search_literature",
    "read_paper",
    "web_fetch",
@@ -99,6 +119,7 @@
    "spawn",
    "regrant",
    "rebrief",
+   "stop",
    "ask"
   ],
   "report_tools": [
@@ -162,7 +183,7 @@
     }
    }
   ],
-  "tools_sha256": "a9eadccf91e8c43bcaaa30a8693c9a33e64d0cacf7817115951c3df50df956bf"
+  "tools_sha256": "eb71bb3de3441ccd9cdf0adbf4da0d98a0d9a00ef32d0f973a76e37f07a3703e"
  },
  "worker": {
   "names": [
@@ -174,7 +195,6 @@
    "research_toolkit_other_utils_count_lines",
    "research_toolkit_other_utils_copy_record",
    "mcp_builtin_bash_exec",
-   "mcp_builtin_list_dir",
    "read_file",
    "web_search",
    "web_fetch",
@@ -190,6 +210,7 @@
    "spawn",
    "regrant",
    "rebrief",
+   "stop",
    "ask"
   ],
   "report_tools": [
@@ -261,17 +282,26 @@
     }
    }
   ],
-  "tools_sha256": "60609529072e399e04b23ce8ffe3e2c11c3afd01147edbb97bdff0d83f8f03e0"
+  "tools_sha256": "6c97911c2d1f7928f77e7b728733ee5f31f095b25875f4d671de93365bbcdeef"
  },
  "lead": {
   "names": [
+   "research_toolkit_demo_utils_band_pa_summary",
+   "research_toolkit_demo_utils_write_band_table",
+   "research_toolkit_demo_utils_plot_band_ratio",
+   "research_toolkit_demo_utils_count_rows",
+   "research_toolkit_other_utils_merge_tables",
+   "research_toolkit_other_utils_count_lines",
+   "research_toolkit_other_utils_copy_record",
+   "mcp_builtin_bash_exec",
    "read_file",
-   "list_dir",
    "web_search",
    "web_fetch",
    "edit_report",
    "write_report",
    "turn_end",
+   "list_env",
+   "use_env",
    "message",
    "list_peers",
    "view_receipt",
@@ -279,6 +309,7 @@
    "spawn",
    "regrant",
    "rebrief",
+   "stop",
    "ask"
   ],
   "report_tools": [
@@ -350,27 +381,35 @@
     }
    }
   ],
-  "tools_sha256": "588478df675b823858834f7f458010f603919b7e6b1cc7c080eb8d81c6eee8e3"
+  "tools_sha256": "9ba6579d4526c396357853689af456a4dd17ed85361c2a6aa0fcf2a91361f0db"
  },
  "lead_pipeline": {
   "names": [
+   "research_toolkit_demo_utils_band_pa_summary",
+   "research_toolkit_demo_utils_write_band_table",
+   "research_toolkit_demo_utils_plot_band_ratio",
+   "research_toolkit_demo_utils_count_rows",
+   "research_toolkit_other_utils_merge_tables",
+   "mcp_builtin_bash_exec",
    "read_file",
-   "list_dir",
    "web_search",
    "web_fetch",
+   "edit_report",
+   "write_report",
+   "turn_end",
+   "list_env",
+   "use_env",
    "wait_for_reply",
    "submit_for_review",
    "respond_to_review",
    "author_chain",
-   "edit_report",
-   "write_report",
-   "turn_end",
    "message",
    "list_peers",
    "view_receipt",
    "spawn",
    "regrant",
    "rebrief",
+   "stop",
    "ask"
   ],
   "report_tools": [
@@ -394,7 +433,7 @@
       },
       "report": {
        "type": "string",
-       "description": "The report to change: result (the default) for your report, or a brief's id (spec1, spec2, ... as author_chain lists them) for that brief. A brief is a report of its own on the edge to the unit that receives it: write it with write_report and that id, edit it the same way; turn_end checks and locks every report of the turn.\n\nEach tool brief author_chain files (one per link, ids spec1, spec2, ...) is a report of its own: write or edit it the same way, with report set to its id. While its link's coding session runs, the coder reads each revision at its next turn as a diff, and the CI pipeline and the co-lead read the current version at each submission; the link's commit locks its brief, and turn_end locks every report of the turn. A brief's document:\n# proposed_tool_name — the tool's name, one line\n# request_kind — new_capability or fix_existing\n# target_domain — the toolkit package the tool goes in\n# disposition — extend_existing or new_package\n# science_context — what is measured and why the toolkit cannot do it yet\n# expected_behavior — the brief itself: the procedure at algorithm level, its edge cases and the tests to add\n# arguments — the tool's signature, an object per argument, or [] when it takes none: its name, the kind its manifest declares (data, parameter, path, setting, output or record), and its type, default and description when they apply (leave default out when it has none; \"default\": null is a default of None); one JSON object per line, e.g. {\"name\": \"band_keV\", \"kind\": \"parameter\", \"type\": \"list[float]\", \"default\": [2, 8]}, or the line [] for none\n# returns — the keys the tool returns, an object per key, or [] when it returns none; role, when you know it: measured (computed from the data), echo (a copy of an argument) or constant (fixed by the code); one JSON object per line, e.g. {\"key\": \"pa_deg\", \"type\": \"float\", \"description\": \"polarization angle in degrees\", \"role\": \"measured\"}, or the line [] for none\n# depends_on — what this link builds on: an earlier link of this chain by brief id, or a tool already committed as {\"tool\": \"<name>\"}; one JSON object per line, e.g. {\"link\": \"spec1\"}\n# observed_issue — for fix_existing: the symptom observed\n# validation_data — the store records the checks run on, at least one, as the catalog query lists them; one JSON object per line, e.g. {\"store\": \"db\", \"bucket\": \"raw\", \"key\": \"obs/1/evt.fits\", \"version_id\": \"v1\"}\n# proposed_checks — the must-have tests; tolerance only when one applies; one JSON object per line, e.g. {\"kind\": \"known-input\", \"description\": \"PA matches the published value\", \"tolerance\": 3.0}\n# replication_tolerance — a number, when a numeric tolerance applies\n# notes — anything else the coder should know"
+       "description": "The report to change: result (the default) for your report, or a brief's id (spec1, spec2, ... as author_chain lists them) for that brief. A brief is a report of its own on the edge to the unit that receives it: write it with write_report and that id, edit it the same way; turn_end checks and locks every report of the turn.\n\nEach tool brief author_chain files (one per link, ids spec1, spec2, ...) is a report of its own: write or edit it the same way, with report set to its id. While its link's coding session runs, the coder reads each revision at its next turn as a diff, and the CI pipeline and the co-lead read the current version at each submission; the link's commit locks its brief, and turn_end locks every report of the turn. A brief's document:\n# proposed_tool_name — the tool's name, one line\n# request_kind — new_capability or fix_existing\n# target_domain — the toolkit package the tool goes in\n# disposition — extend_existing or new_package\n# science_context — what is measured and why the toolkit cannot do it yet\n# expected_behavior — the brief itself: the procedure at algorithm level, its edge cases and the tests to add\n# arguments — the tool's signature, an object per argument, or [] when it takes none: its name, the kind its manifest declares (data, parameter, path, setting, output or record), and its type, default and description when they apply (leave default out when it has none; \"default\": null is a default of None); one JSON object per line, e.g. {\"name\": \"band_keV\", \"kind\": \"parameter\", \"type\": \"list[float]\", \"default\": [2, 8]}, or the line [] for none\n# returns — the keys the tool returns, an object per key, or [] when it returns none; role, when you know it: measured (computed from the data), echo (a copy of an argument) or constant (fixed by the code); one JSON object per line, e.g. {\"key\": \"pa_deg\", \"type\": \"float\", \"description\": \"polarization angle in degrees\", \"role\": \"measured\"}, or the line [] for none\n# depends_on — what this link builds on: an earlier link of this chain by brief id, or a tool already committed as {\"tool\": \"<name>\"}; one JSON object per line, e.g. {\"link\": \"spec1\"}\n# observed_issue — for fix_existing: the symptom observed\n# validation_data — the store records the checks run on, at least one, as the toolkit's catalog tool (data_catalog) lists them; one JSON object per line, e.g. {\"store\": \"db\", \"bucket\": \"raw\", \"key\": \"obs/1/evt.fits\", \"version_id\": \"v1\"}\n# proposed_checks — the must-have tests; tolerance only when one applies; one JSON object per line, e.g. {\"kind\": \"known-input\", \"description\": \"PA matches the published value\", \"tolerance\": 3.0}\n# replication_tolerance — a number, when a numeric tolerance applies\n# notes — anything else the coder should know"
       }
      },
      "required": [
@@ -415,7 +454,7 @@
       },
       "report": {
        "type": "string",
-       "description": "The report to change: result (the default) for your report, or a brief's id (spec1, spec2, ... as author_chain lists them) for that brief. A brief is a report of its own on the edge to the unit that receives it: write it with write_report and that id, edit it the same way; turn_end checks and locks every report of the turn.\n\nEach tool brief author_chain files (one per link, ids spec1, spec2, ...) is a report of its own: write or edit it the same way, with report set to its id. While its link's coding session runs, the coder reads each revision at its next turn as a diff, and the CI pipeline and the co-lead read the current version at each submission; the link's commit locks its brief, and turn_end locks every report of the turn. A brief's document:\n# proposed_tool_name — the tool's name, one line\n# request_kind — new_capability or fix_existing\n# target_domain — the toolkit package the tool goes in\n# disposition — extend_existing or new_package\n# science_context — what is measured and why the toolkit cannot do it yet\n# expected_behavior — the brief itself: the procedure at algorithm level, its edge cases and the tests to add\n# arguments — the tool's signature, an object per argument, or [] when it takes none: its name, the kind its manifest declares (data, parameter, path, setting, output or record), and its type, default and description when they apply (leave default out when it has none; \"default\": null is a default of None); one JSON object per line, e.g. {\"name\": \"band_keV\", \"kind\": \"parameter\", \"type\": \"list[float]\", \"default\": [2, 8]}, or the line [] for none\n# returns — the keys the tool returns, an object per key, or [] when it returns none; role, when you know it: measured (computed from the data), echo (a copy of an argument) or constant (fixed by the code); one JSON object per line, e.g. {\"key\": \"pa_deg\", \"type\": \"float\", \"description\": \"polarization angle in degrees\", \"role\": \"measured\"}, or the line [] for none\n# depends_on — what this link builds on: an earlier link of this chain by brief id, or a tool already committed as {\"tool\": \"<name>\"}; one JSON object per line, e.g. {\"link\": \"spec1\"}\n# observed_issue — for fix_existing: the symptom observed\n# validation_data — the store records the checks run on, at least one, as the catalog query lists them; one JSON object per line, e.g. {\"store\": \"db\", \"bucket\": \"raw\", \"key\": \"obs/1/evt.fits\", \"version_id\": \"v1\"}\n# proposed_checks — the must-have tests; tolerance only when one applies; one JSON object per line, e.g. {\"kind\": \"known-input\", \"description\": \"PA matches the published value\", \"tolerance\": 3.0}\n# replication_tolerance — a number, when a numeric tolerance applies\n# notes — anything else the coder should know"
+       "description": "The report to change: result (the default) for your report, or a brief's id (spec1, spec2, ... as author_chain lists them) for that brief. A brief is a report of its own on the edge to the unit that receives it: write it with write_report and that id, edit it the same way; turn_end checks and locks every report of the turn.\n\nEach tool brief author_chain files (one per link, ids spec1, spec2, ...) is a report of its own: write or edit it the same way, with report set to its id. While its link's coding session runs, the coder reads each revision at its next turn as a diff, and the CI pipeline and the co-lead read the current version at each submission; the link's commit locks its brief, and turn_end locks every report of the turn. A brief's document:\n# proposed_tool_name — the tool's name, one line\n# request_kind — new_capability or fix_existing\n# target_domain — the toolkit package the tool goes in\n# disposition — extend_existing or new_package\n# science_context — what is measured and why the toolkit cannot do it yet\n# expected_behavior — the brief itself: the procedure at algorithm level, its edge cases and the tests to add\n# arguments — the tool's signature, an object per argument, or [] when it takes none: its name, the kind its manifest declares (data, parameter, path, setting, output or record), and its type, default and description when they apply (leave default out when it has none; \"default\": null is a default of None); one JSON object per line, e.g. {\"name\": \"band_keV\", \"kind\": \"parameter\", \"type\": \"list[float]\", \"default\": [2, 8]}, or the line [] for none\n# returns — the keys the tool returns, an object per key, or [] when it returns none; role, when you know it: measured (computed from the data), echo (a copy of an argument) or constant (fixed by the code); one JSON object per line, e.g. {\"key\": \"pa_deg\", \"type\": \"float\", \"description\": \"polarization angle in degrees\", \"role\": \"measured\"}, or the line [] for none\n# depends_on — what this link builds on: an earlier link of this chain by brief id, or a tool already committed as {\"tool\": \"<name>\"}; one JSON object per line, e.g. {\"link\": \"spec1\"}\n# observed_issue — for fix_existing: the symptom observed\n# validation_data — the store records the checks run on, at least one, as the toolkit's catalog tool (data_catalog) lists them; one JSON object per line, e.g. {\"store\": \"db\", \"bucket\": \"raw\", \"key\": \"obs/1/evt.fits\", \"version_id\": \"v1\"}\n# proposed_checks — the must-have tests; tolerance only when one applies; one JSON object per line, e.g. {\"kind\": \"known-input\", \"description\": \"PA matches the published value\", \"tolerance\": 3.0}\n# replication_tolerance — a number, when a numeric tolerance applies\n# notes — anything else the coder should know"
       }
      },
      "required": [
@@ -442,7 +481,7 @@
     }
    }
   ],
-  "tools_sha256": "a0b3dbd96130714413dc89ce8bf40d98c6ba5c1fce887b114b678c39d4fe9eb6"
+  "tools_sha256": "dbc278257f329995447b532d8da8770be60f2072c7879362c45596cfb1629dcc"
  },
  "worker_no_env": {
   "names": [
@@ -454,7 +493,6 @@
    "research_toolkit_other_utils_count_lines",
    "research_toolkit_other_utils_copy_record",
    "mcp_builtin_bash_exec",
-   "mcp_builtin_list_dir",
    "read_file",
    "web_search",
    "web_fetch",
@@ -468,6 +506,7 @@
    "spawn",
    "regrant",
    "rebrief",
+   "stop",
    "ask"
   ],
   "report_tools": [
@@ -539,96 +578,6 @@
     }
    }
   ],
-  "tools_sha256": "de8ccc77580a702b0ea00963d1394ecdd926afa9edad44c97e4916febde40ad4"
- },
- "lead_catalog": {
-  "names": [
-   "read_file",
-   "list_dir",
-   "web_search",
-   "web_fetch",
-   "catalog_query",
-   "edit_report",
-   "write_report",
-   "turn_end",
-   "message",
-   "list_peers",
-   "view_receipt",
-   "wait_for_reply",
-   "spawn",
-   "regrant",
-   "rebrief",
-   "ask"
-  ],
-  "report_tools": [
-   {
-    "name": "edit_report",
-    "description": "Edit your report draft, which is one text document (a refused call shows it whole): old_string is replaced by new_string. Every block header is always present, so to fill an empty block, replace its header line with the header plus the new lines. Free: costs no tool budget. Each figure line is '- [self:index]' for a figure your tools produced, by the label its tool result gives it, or '- [<child>:index]' for a figure a child's report placed, by the label its delivered report gives it. When your own tools produced figures, place at least one; turn_end checks this. Each tool result is labelled [receipt <handle>]. Write a value a tool returned as its reference, {{handle#/key}}, which the runtime fills in and boxes; a value a call was given (an identifier, a band, a setting) as {{handle#/$args/<name>}}, which describes how a result was made; a value a tool only printed as a quote, {{handle \"exact text\"}}. A typed number is plain text and supports no finding. A statement without a value cites what it rests on as {{handle}}. Compute any derived value with a tool. turn_end names each citation it cannot accept.\n\nThe document is a '# <block>' header line per block, in this order, each followed by its content; a list item starts with '- ' and its further lines are indented two spaces:\n# summary — a briefing of 3–5 sentences: what was asked, what was done, the headline result, the outcome\n# status — the outcome, one word: succeeded or failed\n# findings — the results: one '- ' item per result, each value a citation ({{handle#/key}}, {{handle \"exact text\"}}), a statement without a value citing what it rests on as {{handle}}\n# figures — the figures placed: one '- [source:index]' line per figure, by the label it was shown with; the k-th line is 'Figure k' in your prose\n# uncertainty — the dominant caveats\n\nA brief is a report too: the report argument says how to write one.",
-    "input_schema": {
-     "type": "object",
-     "properties": {
-      "old_string": {
-       "type": "string",
-       "description": "The exact text to replace, copied from the draft — line breaks and spaces included — and occurring once in it, or set replace_all to change every occurrence. A reply shows the changed lines with their context, each after its line number and a tab; old_string is the text after them."
-      },
-      "new_string": {
-       "type": "string",
-       "description": "The text that replaces it (empty deletes it)."
-      },
-      "replace_all": {
-       "type": "boolean",
-       "description": "Replace every occurrence of old_string (default false: exactly one)."
-      },
-      "report": {
-       "type": "string",
-       "description": "The report to change: result (the default) for your report, or a brief's id (tool_request) for that brief. A brief is a report of its own on the edge to the unit that receives it: write it with write_report and that id, edit it the same way; turn_end checks and locks every report of the turn.\n\nThe tool_request brief is a capability the toolkit lacks, or a tool that misbehaves: the request goes to your parent with your report, and the unit that briefs the coding pipeline decides the package, the build and the checks. Write it only when the task needs one. Its document:\n# proposed_tool_name — the tool's name, one line\n# request_kind — new_capability or fix_existing\n# science_context — what is measured and why the toolkit cannot do it yet\n# expected_behavior — the brief itself: the procedure at algorithm level, its edge cases and the tests to add\n# arguments — the signature you expect, an object per argument, or [] when it takes none; it is carried into the tool brief; one JSON object per line, e.g. {\"name\": \"band_keV\", \"kind\": \"parameter\", \"type\": \"list[float]\", \"default\": [2, 8]}, or the line [] for none\n# returns — the keys you expect the tool to return, an object per key, or [] when it returns none; one JSON object per line, e.g. {\"key\": \"pa_deg\", \"type\": \"float\", \"description\": \"polarization angle in degrees\", \"role\": \"measured\"}, or the line [] for none\n# observed_issue — for fix_existing: the symptom observed\n# validation_data — the store records that exposed the gap, as your results name them; may stay empty: the tool brief completes it from the catalog; one JSON object per line, e.g. {\"store\": \"db\", \"bucket\": \"raw\", \"key\": \"obs/1/evt.fits\", \"version_id\": \"v1\"}\n# notes — anything else the coder should know"
-      }
-     },
-     "required": [
-      "old_string",
-      "new_string"
-     ]
-    }
-   },
-   {
-    "name": "write_report",
-    "description": "Write your whole report draft as one text document, replacing the draft on file; use edit_report to change part of it. Free: costs no tool budget. Each figure line is '- [self:index]' for a figure your tools produced, by the label its tool result gives it, or '- [<child>:index]' for a figure a child's report placed, by the label its delivered report gives it. When your own tools produced figures, place at least one; turn_end checks this. Each tool result is labelled [receipt <handle>]. Write a value a tool returned as its reference, {{handle#/key}}, which the runtime fills in and boxes; a value a call was given (an identifier, a band, a setting) as {{handle#/$args/<name>}}, which describes how a result was made; a value a tool only printed as a quote, {{handle \"exact text\"}}. A typed number is plain text and supports no finding. A statement without a value cites what it rests on as {{handle}}. Compute any derived value with a tool. turn_end names each citation it cannot accept.\n\nThe document is a '# <block>' header line per block, in this order, each followed by its content; a list item starts with '- ' and its further lines are indented two spaces:\n# summary — a briefing of 3–5 sentences: what was asked, what was done, the headline result, the outcome\n# status — the outcome, one word: succeeded or failed\n# findings — the results: one '- ' item per result, each value a citation ({{handle#/key}}, {{handle \"exact text\"}}), a statement without a value citing what it rests on as {{handle}}\n# figures — the figures placed: one '- [source:index]' line per figure, by the label it was shown with; the k-th line is 'Figure k' in your prose\n# uncertainty — the dominant caveats\n\nA brief is a report too: the report argument says how to write one.",
-    "input_schema": {
-     "type": "object",
-     "properties": {
-      "content": {
-       "type": "string",
-       "description": "The whole draft: every block header, each followed by its content."
-      },
-      "report": {
-       "type": "string",
-       "description": "The report to change: result (the default) for your report, or a brief's id (tool_request) for that brief. A brief is a report of its own on the edge to the unit that receives it: write it with write_report and that id, edit it the same way; turn_end checks and locks every report of the turn.\n\nThe tool_request brief is a capability the toolkit lacks, or a tool that misbehaves: the request goes to your parent with your report, and the unit that briefs the coding pipeline decides the package, the build and the checks. Write it only when the task needs one. Its document:\n# proposed_tool_name — the tool's name, one line\n# request_kind — new_capability or fix_existing\n# science_context — what is measured and why the toolkit cannot do it yet\n# expected_behavior — the brief itself: the procedure at algorithm level, its edge cases and the tests to add\n# arguments — the signature you expect, an object per argument, or [] when it takes none; it is carried into the tool brief; one JSON object per line, e.g. {\"name\": \"band_keV\", \"kind\": \"parameter\", \"type\": \"list[float]\", \"default\": [2, 8]}, or the line [] for none\n# returns — the keys you expect the tool to return, an object per key, or [] when it returns none; one JSON object per line, e.g. {\"key\": \"pa_deg\", \"type\": \"float\", \"description\": \"polarization angle in degrees\", \"role\": \"measured\"}, or the line [] for none\n# observed_issue — for fix_existing: the symptom observed\n# validation_data — the store records that exposed the gap, as your results name them; may stay empty: the tool brief completes it from the catalog; one JSON object per line, e.g. {\"store\": \"db\", \"bucket\": \"raw\", \"key\": \"obs/1/evt.fits\", \"version_id\": \"v1\"}\n# notes — anything else the coder should know"
-      }
-     },
-     "required": [
-      "content"
-     ]
-    }
-   },
-   {
-    "name": "turn_end",
-    "description": "End your turn: you have finished the work and your material is complete. The harness checks it before accepting — if anything required is missing or malformed you get the specific reason back and stay in the loop with your tools, so fix what is named and call this again. Write your material with the tools first; this call submits it, it does not carry it. Free: calling it costs no tool budget.",
-    "strict": true,
-    "input_schema": {
-     "type": "object",
-     "properties": {
-      "summary": {
-       "type": "string",
-       "description": "One or two sentences on what you concluded and what a reader should do with it. Recorded on the run ledger beside the accepted material."
-      }
-     },
-     "required": [
-      "summary"
-     ],
-     "additionalProperties": false
-    }
-   }
-  ],
-  "tools_sha256": "8e7c5ad8e4ebcd2715fd130ba45f61443acd10a5a896e1cf09fa203701aed6de"
+  "tools_sha256": "25b68ff3c99e9dd37991225134e737735cec94b809be0bfdcf39ae73db61323d"
  }
 }

@@ -306,7 +306,7 @@ def normalize_tool_raw(raw: dict) -> dict:
     model sees and the call's result receipt holds. Shared by the analyst runtime and the gate.
 
     Tools that return structured payloads without a ``stdout`` key (e.g.
-    ``list_dir`` → ``{path, entries}``, ``load_data`` → nested indices dict)
+    ``load_data`` → nested indices dict)
     are invisible to the model otherwise.  When ``stdout`` is absent or empty,
     serialize the non-protocol payload keys as compact JSON. Also folds any
     captured ``console_tail`` (XSPEC/C-level prints) into ``stdout``.

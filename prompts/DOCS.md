@@ -64,10 +64,11 @@ Runtime prompt files:
   attributed to the paper that published it. Observation and data work belongs to the analysts.
   Examples are domain-neutral.
 - `analyst.md` — the one analyst (step 6a row S), its spans rendered for what the unit's definition
-  holds (`agents.prompts.render_channel`; terms `spawn`, `execution`, `author_tools`): its job (an
-  executing analyst runs the toolkit's tools; a coordinating one, holding `spawn`, cuts its brief into
-  tasks, spawns analysts to run them on the data, weighs their reports and re-briefs where the evidence
-  is thin: "## Coordinating analysts"), what the team owns, its tools, how it works (investigate, then
+  holds (`agents.prompts.render_channel`; terms `spawn`, `author_tools`): its job (every analyst runs
+  the toolkit's tools; a coordinating one, holding `spawn`, reads the store with the toolkit's catalog
+  tool, cuts its brief into tasks, spawns analysts to run them on the data, weighs their reports,
+  spot-checks a value by running the cheapest toolkit tool on the receipt's record and settings, and
+  re-briefs where the evidence is thin: "## Coordinating analysts"), what the team owns, its tools, how it works (investigate, then
   report: the analysis-is-tool-driven / authors-no-code policy, `bash`/`python -c` read-only inspection),
   weighing what it is told, adjudicating on evidence, writing its report (`summary`, `findings`,
   `uncertainty`, `status`, figures placed as `[self:k]` or `[<child>:k]`), requesting or fixing a tool (a
@@ -143,7 +144,7 @@ logic here.
 ## Dictionary-level reference
 - `reviewer.md` — system prompt for the reviewer role.
 - `librarian_io.md` — system prompt for the librarian (research loop → `turn_end`).
-- `analyst.md` — system prompt for the one analyst role (spans for `spawn`, `execution`, `author_tools`).
+- `analyst.md` — system prompt for the one analyst role (spans for `spawn`, `author_tools`).
 - `coding_pipeline.md` — how a unit granted the coding pipeline plans, briefs and drives it
   (choosing between its own chain and a `tool_request` to its coordinator, planning the chain,
   writing the brief, owning the verification checks, settling the design, driving the coder, and the
@@ -236,3 +237,9 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   calls, one line each, opened by `view_receipt`; texts shown and closed coding links one line each, older calls
   counted); `needed` marks index lines; the sections carry what each report, answer and link found; the closed coding
   link's section removed (no fork summarises a closed link), the open link's stays.
+- 2026-12-03 — Subtree stop row S2: `stop` described inside the existing rebrief spans (`conventions.md`'s child-units item, `reviewer.md`'s turn paragraph) and in `analyst.md`'s coordinating paragraph (a `spawn` span): when to stop a child and its subtree, the confirm after the listed work, what stays citable, the restart limit; the children table's time on a brief and since the last step.
+- 2026-12-04 — Row D1 (module unit_repl, user ruling 2026-12-04 3): the runtime notes lose their `[list_dir]`/`[mcp_builtin_list_dir]` lines (the Claude note's `Bash` lists folders); `analyst.md`'s coordinating paragraph and `coding_pipeline.md` name no `list_dir` or `catalog_query`: stored data through the toolkit's catalog tool, source through `read_file` from the README files.
+- 2026-12-04 — Row E1 (module unit_repl, user rulings 2026-12-04 1, Q5, Q15: "checking without reproduction is not really checking"): every team unit executes, so no span turns on `execution` (`analyst.md`'s execution spans unwrapped, its coordinator-only tools paragraph gone, the toolkit-inspection paragraph kept for every analyst). The reviewer checks by reproducing (a disputed value rerun with the cheapest toolkit tool on its receipt's record and settings) and reads the store with the toolkit's catalog tool; the coordinator reads the store with it before cutting the work and spot-checks values; the librarian checks what data exists and a published value on a stored record (step 5 of "How to work"); a unit holding reader keys briefs an analyst for a tool that stores a product (`conventions.md`, `reviewer.md`, `librarian_io.md`); `coding_pipeline.md` drops the holder-without-toolkit-tools aside.
+- 2026-12-04 — Row C1 (module unit_repl): `analyst_colead.md` names its shell over the submitted tree
+  (`bash_exec`, no network, the tree read-only on its Python path), `read_file`, and the task's `ci_store`;
+  its web and directory-listing tools are gone. The co-lead's prompt is a unit definition's, read alone.

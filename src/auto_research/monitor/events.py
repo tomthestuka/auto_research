@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass, is_dataclass
 from datetime import UTC, datetime
 import json
 from pathlib import Path
+import time
 from threading import Lock
 from typing import Any, TextIO
 from uuid import uuid4
@@ -40,8 +41,11 @@ TEAM_LABELS = {
 #: 6a row S, 2026-12-01): the run's team is a topology (``run.start`` ``topology``) run by the router
 #: (``route.turn``, ``route.end``; the root's turns keyed ``route@<n>``; no ``orch.node.*`` lines), a
 #: starting seat under a parent opens with it (``unit.spawn`` with ``parent``, no ``call``), one ``analyst``
-#: definition and ``analyst_report`` class, and no ``follow_up`` or ``what_to_probe`` brief.
-LEDGER_FORMAT = 6
+#: definition and ``analyst_report`` class, and no ``follow_up`` or ``what_to_probe`` brief. 7 (row T1,
+#: module unit_repl, 2026-12-04): a unit may run several toolkits; ``unit.turn.start`` records the commit
+#: each toolkit's REPL reads (``toolkits``, by name; no single ``toolkit``) and ``unit.toolkit.view``
+#: names the toolkit whose view moved, one line per toolkit.
+LEDGER_FORMAT = 7
 
 #: The event recording the torn lines a reopened ledger (or receipt store) skipped:
 #: ``{"file": <name>, "lines": [{"offset", "bytes", "after"}]}``, each line once.
@@ -158,28 +162,34 @@ def _sequence_of(row: Mapping[str, Any]) -> int:
         return 0
 
 
-def _ledger_state(path: Path) -> tuple[int, dict[str, "UnitIdentity"], set[str], list[TornLine]]:
+def _ledger_state(path: Path) -> tuple[int, dict[str, "UnitIdentity"], set[str], set[str], list[TornLine]]:
     """What a reopened ledger holds, in one pass: its highest ``sequence`` (so a resumed run
-    continues one coherent numbering: readers key on ``(run_id, sequence)``), its unit instances
-    (:func:`_instances_of`), and its torn lines (each recorded once, checked when recorded)."""
+    continues one coherent numbering: readers key on ``(run_id, sequence)``), its unit instances, those
+    that ended and those a parent's stop ended (:func:`_instances_of`), and its torn lines (each recorded
+    once, checked when recorded)."""
     torn: list[TornLine] = []
     highest, rows = 0, []
     for row in read_rows(path, torn=torn):
         highest = max(highest, _sequence_of(row))
         rows.append((row.get("actor"), row.get("event"), row.get("unit")))
     try:
-        instances, ended = _instances_of(rows)
+        instances, ended, stopped = _instances_of(rows)
     except ValueError:
-        instances, ended = {}, set()
-    return highest, instances, ended, torn
+        instances, ended, stopped = {}, set(), set()
+    return highest, instances, ended, stopped, torn
 
 
-def _instances_of(rows: Any) -> tuple[dict[str, "UnitIdentity"], set[str]]:
-    """The unit instances a ledger's events name, by actor, and the actors whose instance ended last
-    (a ``unit.spawn`` after a ``unit.end`` reopens it). ``rows``: ``(actor, event, unit)``."""
+def _instances_of(rows: Any) -> tuple[dict[str, "UnitIdentity"], set[str], set[str]]:
+    """The unit instances a ledger's events name, by actor, the actors whose instance ended last
+    (a ``unit.spawn`` after a ``unit.end`` reopens it), and the actors a parent's stop ended (a
+    ``unit.stop`` line, row S5: never opened again, :meth:`RunMonitor.open_instance`). ``rows``:
+    ``(actor, event, unit)``."""
     instances: dict[str, UnitIdentity] = {}
     ended: set[str] = set()
+    stopped: set[str] = set()
     for actor, event, unit in rows:
+        if actor and event == STOPPED_EVENT:
+            stopped.add(actor)  # an instance stopped while it was wired holds no identity
         if not actor or unit is None:
             continue
         instances[actor] = unit if isinstance(unit, UnitIdentity) else UnitIdentity.model_validate(unit)
@@ -187,7 +197,7 @@ def _instances_of(rows: Any) -> tuple[dict[str, "UnitIdentity"], set[str]]:
             ended.add(actor)
         elif event == "unit.spawn":
             ended.discard(actor)
-    return instances, ended
+    return instances, ended, stopped
 
 
 def _terminate_partial_line(path: Path) -> None:
@@ -283,6 +293,14 @@ def _ledger_line(event: MonitorEvent) -> str:
     return json.dumps(data, sort_keys=True)
 
 
+#: Lines whose actor is the unit a thing was done to, not the unit doing it: never its "last step"
+#: (:meth:`RunMonitor.last_event_at`): a text put in its inbox, a brief or grant handed to it.
+#: A parent's stop of an instance (``units.run.UNIT_STOP``): a name holding one is never opened again.
+STOPPED_EVENT = "unit.stop"
+_NOT_A_STEP = frozenset({"inbox.put", "inbox.cleared", "spawn.task", "unit.regrant", "unit.seat", "unit.spawn",
+                         "unit.stop", "unit.end"})
+
+
 class RunMonitor:
     """Collect and render run events at an XSPEC-like chatter level."""
 
@@ -309,6 +327,12 @@ class RunMonitor:
         #: and the names whose instance ended (§9.7).
         self._instances: dict[str, UnitIdentity] = {}
         self._ended: set[str] = set()
+        #: The names a parent's stop ended (their ``unit.stop`` line, written here or read back): never
+        #: opened again (:meth:`open_instance`, row S5).
+        self._stopped: set[str] = set()
+        #: When each actor last recorded an event in this process (``time.monotonic``), a display
+        #: clock only (:meth:`last_event_at`); ledger order stays by ``sequence``.
+        self._last_at: dict[str, float] = {}
         #: Torn lines of the reopened ledger not yet recorded: written as one :data:`TORN_EVENT`
         #: before the first event this monitor records (so it carries the run's id).
         self._torn: list[TornLine] = []
@@ -323,7 +347,8 @@ class RunMonitor:
             # first — so nothing here needs to clear anything.
             # A resumed run continues the numbering and the instances its ledger holds: one still
             # open is not opened (spawned) again, one that ended is opened anew.
-            self._sequence, self._instances, self._ended, self._torn = _ledger_state(self.jsonl_path)
+            (self._sequence, self._instances, self._ended, self._stopped,
+             self._torn) = _ledger_state(self.jsonl_path)
             _terminate_partial_line(self.jsonl_path)
 
     @property
@@ -399,6 +424,10 @@ class RunMonitor:
         if self.jsonl_path is not None:
             with self.jsonl_path.open("a", encoding="utf-8") as stream:
                 stream.write(_ledger_line(monitor_event) + "\n")
+        if actor is not None and event == STOPPED_EVENT:
+            self._stopped.add(actor)
+        if actor is not None and event not in _NOT_A_STEP:
+            self._last_at[actor] = time.monotonic()
         if level > self.chatter:
             return None
         self._events.append(monitor_event)
@@ -414,11 +443,15 @@ class RunMonitor:
         whose ``actor`` is ``name`` carries its identity. ``parent`` and ``call``: the instance that
         spawned it and the call that did; a starting unit has neither (depth 0). ``model``: the model a
         spawned unit runs on, as its seat file names it (row 6a M), recorded when given. Opening a name
-        already open records nothing and returns its identity."""
+        already open records nothing and returns its identity; so does opening a name a parent's stop
+        ended (its ``unit.stop`` line, written by this monitor or read back from its ledger; main's ruling
+        Q4, row S5): a stopped instance is never opened again."""
         identity = UnitIdentity(instance=instance_id(name, parent=parent, call=call),
                                 definition=definition, parent=parent, call=call)
         with self._lock:
             known = self._instances.get(name)
+            if name in self._stopped:
+                return known or identity
             if known is not None and name not in self._ended:
                 return known
             self._instances[name] = identity
@@ -446,6 +479,23 @@ class RunMonitor:
                               summary=f"{name} ended: {reason}",
                               data={"instance": self._instances[name].instance, "reason": reason})
         return names
+
+    async def close_instance(self, name: str, *, reason: str) -> bool:
+        """End one open unit instance on the ledger (``unit.end`` with ``reason``; a parent's stop of its
+        subtree ends each of its instances so, leaf to root, ``units.spawn.Spawner.stop``). Returns
+        whether it ended now: an instance never opened or already ended is left as it is."""
+        with self._lock:
+            if name not in self._instances or name in self._ended:
+                return False
+            self._ended.add(name)
+        await self.record("run", "unit.end", level=3, actor=name, summary=f"{name} ended: {reason}",
+                          data={"instance": self._instances[name].instance, "reason": reason})
+        return True
+
+    def last_event_at(self, actor: str) -> float | None:
+        """When ``actor`` last recorded an event in this process (``time.monotonic``), or ``None``: what a
+        parent reads as its child's last step (display only)."""
+        return self._last_at.get(actor)
 
     def _cost_total(self) -> float | None:
         """Read the attached cost meter's running total (guarded — a meter fault never blocks a
@@ -548,7 +598,7 @@ class RunMonitor:
         monitor._sequence = max((event.sequence for event in events), default=0)
         monitor._lock = Lock()
         monitor._torn = []
-        monitor._instances, monitor._ended = _instances_of(
+        monitor._instances, monitor._ended, monitor._stopped = _instances_of(
             (e.actor, e.event, e.unit) for e in events
         )
         monitor.cost_meter = None  # a replayed run's cost lives in the events, not a live meter

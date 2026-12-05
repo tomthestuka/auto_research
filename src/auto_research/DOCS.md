@@ -12,7 +12,7 @@ A src-layout package. Submodules (CLAUDE.md §8 is the tour; §9 the Phase 3 bui
 | Submodule | Step | Role |
 |---|---|---|
 | `config_paths.py` | — | Where the four config files are, resolved when asked for. `config_dir()` answers with the repository's own `config/` unless `AUTO_RESEARCH_CONFIG_DIR` names another, so a process can be run against a different configuration and every reader agrees. Before it, eleven modules each computed the location relative to their own source file. |
-| `env.py` | — | Launch-time `.env` loading and required-env check (`check_required_env()`, whose model-key requirements are **derived from `config/models.yaml`**: one group per provider a role is configured with, or the exact variable a member names with `key_env`); small `orchestration.yaml` accessors (`runtime_data_dir`, `papers_dir`, `sandbox_call_timeout_default`, `provider_retry_policy`, `model_call_timeouts` (the streamed model call's silence limit and attempt backstop, `model_*_timeout_s`), `compaction_config` (the `compaction_*` keys, read per call), `private_variables` — `{variable: separator}` from `env_externals.<name>.private`, refused unless a variable name and a non-empty separator, a name outside `_RESERVED_PRIVATE`, and declared once, also up to case). |
+| `env.py` | — | Launch-time `.env` loading and required-env check (`check_required_env()`, whose model-key requirements are **derived from `config/models.yaml`**: one group per provider a role is configured with, or the exact variable a member names with `key_env`); small `orchestration.yaml` accessors (`runtime_data_dir`, `papers_dir`, `sandbox_call_timeout_default`, `provider_retry_policy`, `model_call_timeouts` (the streamed model call's silence limit and attempt backstop, `model_*_timeout_s`), `runtime_context_usage_timeout_s` (how long the driver waits for an SDK runtime's own context figure), `runtime_timeouts` (the runtime's own waits, `RuntimeTimeouts`, config/DOCS.md "Runtime waits"), `compaction_config` (the `compaction_*` keys, read per call), `private_variables` — `{variable: separator}` from `env_externals.<name>.private`, refused unless a variable name and a non-empty separator, a name outside `_RESERVED_PRIVATE`, and declared once, also up to case). |
 | `setup.py` | — | The install-script Python stage (`python -m auto_research.setup`, run by `install.sh`): discovers defaults, prompts (interactive `questionary`) or reads `--answers` (headless), then writes the gitignored `config/orchestration.yaml` from its `*.example` template (deriving `agent_fs_allow` from the answered paths) and runs the preflight smoke test. |
 | `preflight.py` | — | Launch-time **checklist** (`Preflight` / async `run_preflight()`): runs every launch precondition (all no-LLM but the last, `member_media`, one tiny image and PDF per chat member, Z1e), and carries a warning tier (`PreflightWarning`) for a precondition that is satisfiable but never proven live — the launch continues and the caution is recorded (`.env` shape, API-key fallback usability, runtime DB schema health, author↔reviewer decorrelation, toolkit git identity/branch, the data stores, human environments, the default environment's private variables and `probe` stack smoke-test, human-channel ping) before any model client is built. |
 | `hitl` | 5 | The human channel and the quick channel between seats (`SeatRouter`): the injectable `HumanHandler`, the Telegram/CLI/Slack connectors (WhatsApp deprecated), the resolver, slash commands and the launch-time channel ping. |
@@ -53,6 +53,13 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `graph.runtime` (step 5 W1) so units and the sandbox read it without importing the pipeline. A
   test standing a configuration in patches it here (`graph.runtime`, `units.wiring`, `sandbox.jail`
   and `sandbox.registry` read it through this module's attribute).
+- `auto_research.config_paths.load_yaml(source) -> Any` and `YAML_LOADER` (`yaml.CSafeLoader`) — the one
+  way the runtime parses a YAML text or stream (row TT, main's ruling 2026-12-04): what `yaml.safe_load`
+  gives, parsed by libyaml's C parser (~13x faster; configuration is re-read at each call by design, so
+  the parse sat on hot paths: ~350 s of the oracle's 1,081 s of test time). A PyYAML without libyaml
+  fails at import (`environment.yml`'s conda-forge `pyyaml` links it; pinned by
+  `tests/test_config_paths.py`). A loader of our own derives from `YAML_LOADER` (the capability table's
+  duplicate-key loader). The installer (`setup.py`, frozen) keeps its own `yaml.safe_load`.
 - `auto_research.config_paths.config_dir()` / `orchestration_yaml()` / `models_yaml()` /
   `code_gate_yaml()` / `model_capabilities_yaml()` — the configuration
   directory and the four files in it, resolved **per call** (the capability table, Z1d, describes
@@ -90,11 +97,11 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   official harness has a readable login or a key; a stale Codex login refreshed once),
   `models.capabilities.check_member_capabilities` (every configured member's model has an entry in
   `config/model_capabilities.yaml`, Z1d),
-  `observability.prices.check_model_prices` (after it: every configured member's rates from
-  models.dev, then litellm's live map, then `priceMTk`, fetched over the network, recorded on the
-  ledger as `cost.prices` and bound to the run's cost meter; a resume binds what its launch recorded
-  and fetches nothing; a failed fetch, a member priced from config or sources disagreeing by more
-  than 5% is a warning),
+  `observability.prices.check_model_prices` (after it: the price map litellm loaded, its version,
+  source and revision and every configured model's entries, bound to the run's cost meter and recorded
+  on `run.start`; a member litellm cannot price is refused, naming it and litellm's version; a resume
+  prices each call at the recorded entries (nothing is registered into litellm's map); a map litellm fell back to, or a resume whose launch recorded none,
+  is a warning),
   `models.media_probe.check_member_media` (registered last: every distinct configured chat
   member answers one tiny image and one tiny PDF through the real call; paid, its cost on the
   ledger; Z1e),
@@ -135,7 +142,7 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `graph.runtime.check_topology_file` (`topology`: the configuration's `topology.yaml`, when present,
   passes the launch's seat checks), `toolkit_contract.check_toolkit_grants` (`toolkit_grants`, after it: every declared toolkit is a
   git checkout whose HEAD commit reads, with a package holding a non-empty `TOOL_MANIFEST`, and every
-  executing definition names exactly one toolkit; the failure names the units naming the toolkit, the
+  executing definition names at least one toolkit; the failure names the units naming the toolkit, the
   toolkit and what is wrong; branch and clean tree are `toolkit_branch_clean`'s),
   `env.check_human_envs` (each `human_envs` prefix has a Python; every toolkit definition's `base`
   is declared), `check_private_variables` (each declared private variable is set, with its
@@ -156,7 +163,7 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `PreflightError`.
 - `auto_research.toolkit_contract` — the toolkit contract: every fact the orchestration relies on
   about a toolkit, read from the `toolkits:` block of `orchestration.yaml` (one or more toolkits, side
-  by side: each unit runs the ones its definition names, an executing unit exactly one). Code reads the toolkit root, package glob, template package, authoring
+  by side: each unit runs the ones its definition names, an executing unit at least one, the first its default). Code reads the toolkit root, package glob, template package, authoring
   branch, fast-test selection and the declared name through it only. The declared name decides
   evidence (`is_toolkit_receipt`, used by `provenance.store.is_evidence`, Phase 3 step 2): a receipt
   records the toolkit whose tool minted it (`owner`, `Receipt.toolkit`), and it is a toolkit result
@@ -218,11 +225,15 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `interrupt` (a second `/stop`) does nothing, so it cannot cancel the cleanup the first started.
   `cancel_resumed(timeout=None)` cancels the channel tasks and waits at most `timeout`, raising
   `TimeoutError` with how many still run. `running` says whether a run task is registered and
-  live; the stop's or failure's cancel goes out once (`_cancel_sent`). Only the first
+  live; `stopping` (read-only) is the task running a stop's or failure's stop steps, which cancels
+  the run task when they end (`None` before any, or when no stop step is registered); the stop's or
+  failure's cancel goes out once (`_cancel_sent`). Only the first
   failure counts and none after a human stop (the stop wins); `interrupt` after a failure does
   nothing. Both cancel through `_cancel_run`, which reads the run task when it fires (none once the
   router has returned and unregistered it) and never cancels a task twice. `set_live`/`is_live` mark a running loop; `register_resumed(sender, seat,
-  task)` / `resumed_by(sender)` track seats a message resumed; `register_background(task)` holds
+  task)` / `resumed_by(sender)` track seats a message resumed; `note_owed(sender, seat)` / `owed_by(sender)` track seats a
+  message reached while they worked (none for a text answering one owed), settled by a text from `seat` to
+  `sender` (`add_steer`) or either one's turn ending (`set_live(…, False)`), in this process only; `register_background(task)` holds
   awaited human replies; `cancel_resumed()` cancels both (the interrupt cleanup's first step).
   **The inbox on the ledger (step 5 R2c; design R1 §1, the channel's row):** the run binds its
   ledger where it builds its run control (`RunControl(ledger=run_monitor)` in `run_research`;
@@ -284,6 +295,10 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `provider_retry_max_cooldown_s` 600 — the "Internet stability" section; per-field
   fallback on missing/malformed values). Consumed by `models.retry` at the
   `ModelHandle.call` choke point.
+- `RuntimeTimeouts(interrupt_s, fork_s, claude_hook_s, codex_start_s, codex_clean_s, codex_response_grace_s,
+  codex_settle_s, door_media_margin_s, door_call_id_wait_s, store_confirm_s, child_close_s, shell_start_s)` /
+  `runtime_timeouts() -> RuntimeTimeouts` — the runtime's own waits in seconds, one `orchestration.yaml` key each
+  (`_RUNTIME_TIMEOUT_KEYS`), read at each wait; a missing, malformed or non-positive value takes its default (row S).
 - `ModelCallTimeouts(silence_s, attempt_s)` / `model_call_timeouts() -> ModelCallTimeouts` — the
   streamed model call's two limits (`model_silence_timeout_s` 120, `model_attempt_timeout_s` 900;
   per-field fallback on a missing, malformed or non-positive value), read per call by
@@ -359,9 +374,11 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   one folder or nest; a `ValidationError` on a bad field. `toolkit(config=None)` — the first entry
   (what a reader needing one toolkit and no unit takes: the run's default analysis environment, a
   `ToolkitRegistry(Path)`); `toolkit_named(name, config=None)` — the declared toolkit `name` (raises
-  `ValueError` naming the declared ones); `unit_toolkit(definition)` — the one toolkit an executing
-  unit's REPL and shell run on (raises `ValueError` unless its definition names exactly one: a
-  process's receipts and store writes stamp one toolkit commit); `environment_names(contract)` — its
+  `ValueError` naming the declared ones); `unit_toolkits(definition)` — the toolkits a unit runs, in
+  its definition's order, the first its default (its shell, default REPL and agent process start in that
+  toolkit's `default_env`); each runs in REPLs of its own, so each process stamps its own toolkit's
+  commit (row T1; raises `ValueError` for an undeclared name or an executing unit naming none);
+  `environment_names(contract)` — its
   `envs/<name>/` folders holding an `env.yaml`. `bind(config)` — bind a configuration held as
   data; `reset()` — unbind (tests: `tests/conftest.py` resets around every test).
   `is_toolkit_producer(produced_by) -> bool`; `owner(produced_by) -> str | None` (the declared
@@ -462,5 +479,15 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   `InboxEntry.figures` and `add_steer(figures=)`; preflight `topology` (`check_topology_file`),
   `config_paths.topology_yaml()`, the definition checks reading the launch's seats beside the templates; docs describe
   the run's state, the resume and `ResearchRun` by the router; `env.model_call_timeouts`.
+- 2026-12-02 — Row U1: preflight `model_prices` reads litellm's loaded map (recorded on `run.start`), refuses a member litellm cannot price; `cost.prices` retired.
+- 2026-12-02 — Row U1: `env.runtime_context_usage_timeout_s` (main's ruling B6).
+- 2026-12-03 — Row D (docs pass): `check_model_prices` described as built (a resume prices at the recorded entries; no registration into litellm's map).
+- 2026-12-03 — Row S: `env.runtime_timeouts` / `RuntimeTimeouts` (the runtime's own waits as settings, user ruling 2026-12-01).
+- 2026-12-03 — `RunControl.stopping` (read-only): the stop steps' task, which the oracle's drivers await after a run incident so its cancel lands in the entry it ended (main's ruling after the S3 merge).
+- 2026-12-03 — `RunControl.note_owed`/`owed_by`: a text to a working seat is owed until it texts back or
+  ends its turn (read by `SeatRouter.outstanding`, so `wait_for_reply` holds for it).
+- 2026-12-04 — Row T1 (module unit_repl): a unit may run several toolkits. `unit_toolkit` retired for `unit_toolkits(definition)` (in order, the first the default; an executing unit names at least one, each name once); `check_toolkit_grants` drops "exactly one" and keeps every refusal of a name that is not a toolkit.
+- 2026-12-04 — Row TT: `config_paths.load_yaml`/`YAML_LOADER` (libyaml's C parser) for every runtime YAML read
+  (the installer excepted, frozen); `config_paths` imports PyYAML at module load.
 - 2026-12-05 — Row AUTH: `check_required_env` accepts a login for a member on its own vendor's official
   harness; preflight `harness_logins` after `api_key_fallbacks`.

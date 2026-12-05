@@ -279,7 +279,7 @@ def _real_lead(tmp_path, adapter, monitor, *, provider: str = "anthropic") -> An
         monitor=monitor,
     )
     lead.report_dir = tmp_path / "lead"
-    lead.tools = ReadOnlyToolProvider(roots=[tmp_path])
+    lead.tools = ReadOnlyToolProvider(roots=[tmp_path], list_dir=False)
     return lead
 
 

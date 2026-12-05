@@ -4,6 +4,7 @@ for cells that drive roles outside the graph (``tests/live_store.run_stores``)."
 from __future__ import annotations
 
 import asyncio
+import types
 
 import pytest
 
@@ -155,7 +156,8 @@ def test_a_store_that_cannot_serve_is_store_not_ready_and_a_reconciler_fault_is_
     """``start_run_stores`` raises ``StoreNotReady`` only for servers that do not answer (the
     preflight's ``store_servers`` words). A running store without its buckets is a plain
     ``RuntimeError`` (``store_buckets``), and so is a fault of the launch step's own code (the
-    reconciler), which comes through as itself; neither is ever a store refusal."""
+    reconciler), which comes through as itself; neither is ever a store refusal. (Which of
+    ``launch.start`` or ``store_servers`` names the gateway is pinned in ``test_store_servers``.)"""
     import yaml
 
     from auto_research.config_paths import orchestration_yaml
@@ -177,14 +179,21 @@ def test_a_store_that_cannot_serve_is_store_not_ready_and_a_reconciler_fault_is_
         with pytest.raises(RuntimeError, match="store db is not ready: store_buckets") as raised:
             asyncio.run(runtime.start_run_stores(RUN, held, monitor))
         assert not isinstance(raised.value, runtime.StoreNotReady)
-        real_down, real_timeout = launch.down, launch.READY_TIMEOUT_S
-        monkeypatch.setattr(launch, "down", lambda store: ["gateway"])  # the S3 gateway stopped answering
-        # launch.start waits READY_TIMEOUT_S for a running set to answer: 1 s here, not the full 30 s.
-        monkeypatch.setattr(launch, "READY_TIMEOUT_S", 1.0)
-        with pytest.raises(runtime.StoreNotReady, match="answer.*gateway"):  # launch.start or store_servers
-            asyncio.run(runtime.start_run_stores(RUN, held, monitor))
-        monkeypatch.setattr(launch, "down", real_down)
-        monkeypatch.setattr(launch, "READY_TIMEOUT_S", real_timeout)
+        import os
+        import signal
+
+        from tests.test_store_servers import set_settings
+
+        # The S3 gateway not serving (stopped: its port accepts, nothing answers); launch.start waits
+        # store_ready_timeout_s for a running set to serve: 1 s here, not the full 30 s.
+        gateway = launch.status(made)["pids"]["gateway"]
+        set_settings(store_ready_timeout_s=1, store_connect_timeout_s=0.5)
+        os.kill(gateway, signal.SIGSTOP)
+        try:
+            with pytest.raises(runtime.StoreNotReady, match="S3 gateway"):  # launch.start or store_servers
+                asyncio.run(runtime.start_run_stores(RUN, held, monitor))
+        finally:
+            os.kill(gateway, signal.SIGCONT)
         s3 = made.admin_client("s3")
         for bucket in made.buckets:
             s3.create_bucket(Bucket=bucket)
@@ -313,19 +322,21 @@ def test_the_live_cells_skip_on_a_store_that_is_not_ready_and_fail_on_anything_e
     assert RUN not in runtime._STORE_RUNS and RUN not in runtime._CONTRACT_RUNS
 
 
-def test_wire_unit_issues_the_leads_login_and_gives_it_productions_read_tools(monkeypatch, tmp_path):
+def test_wire_unit_issues_the_leads_login_and_gives_it_productions_tools(monkeypatch, tmp_path):
     """``units.wiring.wire_unit`` issues the lead's own login into the run's keys (its definition's
-    ``reach.stores``, against the run's bound stores) and builds its read-only tools with that catalog,
-    production's web source and retrieval (that ``run_research`` wires its lead through it is driven
-    in ``tests/test_role_wiring_seams.py``)."""
+    ``reach.stores``, against the run's bound stores), with which it reads the store's records, and wires
+    its execution backend, whose turn source holds production's web source (row E1: every team unit
+    executes; that ``run_research`` wires its lead through it is driven in
+    ``tests/test_role_wiring_seams.py``)."""
 
-    from auto_research.agents.react import CATALOG_QUERY_TOOL
-    from auto_research.retrieval import SqliteRetrievalBackend
     from auto_research.sources import WebSource
     from auto_research.units import wiring
 
     class _Login:
         store = "db"
+
+        def env(self) -> dict:  # the keys its REPL's environment holds
+            return {}
 
     issued: list[tuple] = []
 
@@ -334,7 +345,7 @@ def test_wire_unit_issues_the_leads_login_and_gives_it_productions_read_tools(mo
         return {next(iter(units)): _Login()}
 
     monkeypatch.setattr(wiring, "issue_unit_keys", issue)
-    view = object()  # its view of the store's records: a brief's validation records are read there (RC0)
+    view = types.SimpleNamespace(current_version=lambda *record: "v1")  # its view of the store's records (RC0)
     monkeypatch.setattr(wiring, "run_reconciler", lambda keys, store: None)
     monkeypatch.setattr(wiring, "store_records", lambda login, reconciler: view if isinstance(login, _Login) else None)
     monkeypatch.setenv("AUTO_RESEARCH_RUNTIME_DIR", str(tmp_path / "runtime"))
@@ -353,10 +364,11 @@ def test_wire_unit_issues_the_leads_login_and_gives_it_productions_read_tools(mo
     asyncio.run(wiring.wire_unit(lead, "analyst_lead", run))
     assert issued == [(held, ("analyst_lead",), ("analyst",), bound)]
     assert lead.agent_key == "analyst_lead"
-    assert isinstance(lead.tools.catalog["db"], _Login) and lead.store_records is view
-    assert isinstance(lead.tools.web_source, WebSource)
-    assert isinstance(lead.tools.retrieval, SqliteRetrievalBackend)
-    assert CATALOG_QUERY_TOOL in {d["name"] for d in lead.tools.tool_definitions()}
+    assert lead.store_records is view
+    source = lead.execution_source()
+    assert isinstance(source.web_source, WebSource) and source.store_records is view
+    assert dict(source.store_roles) == {"db": "producer"}  # a coordinating analyst is a plain analyst (Q6)
+    assert not {"list_dir", "catalog_query"} & {d["name"] for d in source.tool_definitions()}
 
 
 #: Live modules that build an `AnalystAgent` for something other than a lead's turn, with why:
@@ -368,7 +380,7 @@ _LEAD_SHELLS = {
         "reads the built prompt; no model is called",
     # Step 6a row S: one analyst class, so a working analyst driven over a provider of its own is no lead.
     "test_live_injection_race.py:_worker": "a working analyst's `_react` over the deferred registry surface",
-    "test_live_session_compaction.py:test_live_one_seat_two_turns_compaction_and_boundary_eviction":
+    "test_live_session_compaction.py:test_live_one_seat_two_turns_compactions_lose_no_figure":
         "a working analyst's two turns over a recording provider",
 }
 _SEAM_FIELDS = {"agent_key", "report_dir", "tools", "receipts", "receipt_source", "monitor", "run_control"}

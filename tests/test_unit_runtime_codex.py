@@ -392,11 +392,12 @@ def test_a_shell_command_after_turn_end_in_its_response_never_runs(tmp_path):
 def test_a_stream_dropped_after_a_door_call_frames_its_request_at_the_call(tmp_path):
     """Review LV2 item 1: the provider's stream drops after a door call's item, so Codex sends no
     end of that response and runs the call before it retries; the request is framed at the call
-    after ``RESPONSE_GRACE_S``, so the call runs and is counted at once instead of waiting out the
+    after ``codex_response_grace_s``, so the call runs and is counted at once instead of waiting out the
     door's timeout (recorded)."""
     from starlette.responses import StreamingResponse
 
-    from auto_research.units.runtimes.openai_codex import LATE_EVENT, RESPONSE_GRACE_S
+    from auto_research.env import runtime_timeouts
+    from auto_research.units.runtimes.openai_codex import LATE_EVENT
 
     class Dropping(FakeResponses):
         async def _responses(self, request: Any) -> Any:
@@ -438,7 +439,7 @@ def test_a_stream_dropped_after_a_door_call_frames_its_request_at_the_call(tmp_p
     assert turn.filed, turn.error
     assert [e["data"]["tool_call_id"] for e in _events(turn, "tool_call")] == ["call_lost", "call_write", "call_end"]
     assert [e["data"]["iteration"] for e in _events(turn, "tool_call")] == [1, 2, 3]
-    assert _events(turn, LATE_EVENT) and took < RESPONSE_GRACE_S + 40
+    assert _events(turn, LATE_EVENT) and took < runtime_timeouts().codex_response_grace_s + 40
 
 
 @pytest.mark.slow
@@ -657,6 +658,105 @@ _REQUEST = [("item/started", {"item": _user("hello", "u0")}), ("item/completed",
             ("item/started", {"item": _agent("", "a1")}), ("item/completed", {"item": _agent("hi", "a1")}),
             _raw(_said("hi")), _done(_RESPONSE_USAGE), ("thread/tokenUsage/updated", _USAGE)]
 _LAST = len(_REQUEST) - 1
+
+
+#: OpenAI's usage object of one response as ``rawResponse/completed`` carries it (probe 2026-12-02).
+_OPENAI_USAGE = {"input_tokens": 10418, "input_tokens_details": {
+    "cached_tokens": 0, "cache_write_tokens": 10415,
+    "cache_write_tokens_details": {"ttl_30m_tokens": 10415, "ttl_12h_tokens": 0}},
+    "output_tokens": 116, "output_tokens_details": {"reasoning_tokens": 20}, "total_tokens": 10534}
+
+
+def test_each_codex_response_is_booked_once_at_its_end_never_from_the_threads_report():
+    """The response's end books OpenAI's own usage object (priced by litellm, user ruling 2026-12-02);
+    the thread's usage report, which Codex repeats after a usage-limit error, books nothing; the
+    request's size is the response's whole input, counted once."""
+    from auto_research.harness.runtime import Request
+    from auto_research.models.types import RoleModelConfig
+    from auto_research.monitor import RunMonitor
+    from auto_research.observability import install_cost_meter
+    from auto_research.units.runtimes.openai_codex import CodexRuntime
+
+    luna = RoleModelConfig(name="m", provider="openai", model="gpt-5.6-luna")
+
+    class Unit:
+        role, agent_key = "analyst", "analyst"
+        model = type("Handle", (), {"config": luna, "role": "analyst"})()
+
+    done = ("rawResponse/completed", {"responseId": "resp", "usage": {
+        "inputTokens": 10418, "cachedInputTokens": 0, "cacheWriteInputTokens": 10415, "outputTokens": 116,
+        "reasoningOutputTokens": 20, "totalTokens": 10534}, "usageMetadata": {"amount": None,
+                                                                             "metadata": _OPENAI_USAGE}})
+    notes = [("item/started", {"item": _agent("", "a1")}), ("item/completed", {"item": _agent("hi", "a1")}),
+             _raw(_said("hi")), done, ("thread/tokenUsage/updated", _USAGE), ("thread/tokenUsage/updated", _USAGE)]
+
+    async def go():
+        monitor = RunMonitor(chatter=10)
+        meter = install_cost_meter(run_id="codex-booking", monitor=monitor)
+        runtime = CodexRuntime(Unit())
+        runtime._client, runtime._thread, runtime._turn = _Stub(), "th", "tu"
+        for method, params in notes:
+            await runtime._on_note(_note(method, params))
+        return runtime._events.get_nowait(), [e.data for e in monitor.events if e.event == "cost.call"], \
+            runtime.booked_through, meter, runtime._totals
+
+    request, booked, through, meter, totals = asyncio.run(go())
+    # The thread's cumulative usage, what a fork of it starts from (``fork``).
+    assert totals == {"th": {"input_tokens": 10, "cached_input_tokens": 0, "cache_write_input_tokens": 0,
+                             "output_tokens": 2, "reasoning_output_tokens": 0}}
+    assert isinstance(request, Request) and request.response.prompt_size() == 10418
+    assert through == 1 and len(booked) == 1
+    (row,) = booked
+    assert (row["input_tokens"], row["cache_write_tokens"], row["usage"]) == (3, 10415, _OPENAI_USAGE)
+    # gpt-5.6-luna (OpenAI's page): input 0.20/M, output 1.20/M, a 30-minute cache write 1.25x input.
+    assert row["total_cost_usd"] == pytest.approx(3 * 0.2e-6 + 10415 * 0.25e-6 + 116 * 1.2e-6)
+    assert meter.total_usd == pytest.approx(row["total_cost_usd"])
+
+
+def test_a_forks_responses_are_what_its_reports_add_to_the_thread_s_total():
+    """A fork's thread takes no raw events, so its responses are booked from its usage reports as the
+    change in the cumulative total it inherited from the thread (probe 2026-12-02: 32,739 = the
+    thread's 10,418 + the fork's 22,321): a report Codex repeats (a usage-limit error) and an overflow
+    (Codex's ``fill_to_context_window`` zeroes the counts) add nothing; a response after it does."""
+    from auto_research.units.runtimes.openai_codex import _counts, _total_change
+
+    def report(total_in: int, total_out: int, last_in: int, last_out: int) -> Any:
+        breakdown = lambda i, o: {"inputTokens": i, "cachedInputTokens": 0, "cacheWriteInputTokens": 0,  # noqa: E731
+                                  "outputTokens": o, "reasoningOutputTokens": 0, "totalTokens": i + o}
+        return _note("thread/tokenUsage/updated", {"tokenUsage": {
+            "last": breakdown(last_in, last_out), "total": breakdown(total_in, total_out),
+            "modelContextWindow": 258400}}).payload.token_usage
+
+    thread = report(10418, 5, 10418, 5)
+    total = _counts(thread.total)
+    booked = []
+    for note in (report(32739, 10, 22321, 5),  # the fork's response
+                 report(32739, 10, 22321, 5),  # repeated (a usage-limit error)
+                 report(0, 0, 0, 0),  # an overflow: counts zeroed, the window filled
+                 report(500, 7, 500, 7)):  # the next response
+        added, total = _total_change(total, note)
+        booked.append(None if added is None else (added.input_tokens, added.output_tokens))
+    assert booked == [(22321, 5), None, None, (500, 7)]
+
+
+def test_a_dead_threads_rollout_books_only_the_responses_past_its_recorded_count(tmp_path):
+    """Each response was booked as it ended, so a rollout books those past the count its close
+    recorded, and none when the process died with no close."""
+    from auto_research.units.runtimes.openai_codex import _rollout_state
+
+    rows = [{"type": "response_item", "payload": {"type": "function_call", "call_id": "c1"}},
+            {"type": "token_usage_record", "payload": {"usage": {"input_tokens": 100, "cached_input_tokens": 40,
+                                                                 "cache_write_input_tokens": 60, "output_tokens": 5}}},
+            {"type": "token_usage_record", "payload": {"usage": {"input_tokens": 200, "cached_input_tokens": 100,
+                                                                 "cache_write_input_tokens": 0, "output_tokens": 7}}}]
+    rollout = tmp_path / "rollout-x.jsonl"
+    rollout.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    dangling, unbooked = _rollout_state(rollout, 1)
+    assert dangling == ["c1"] and [(u.input_tokens, u.cache_read_tokens, u.output_tokens) for u in unbooked] == [
+        (100, 100, 7)]
+    assert _rollout_state(rollout, None)[1] == []
+    first = _rollout_state(rollout, 0)[1][0]
+    assert (first.input_tokens, first.cache_read_tokens, first.cache_write_tokens) == (0, 40, 60)
 
 
 def test_e13_a_steer_codex_recorded_after_the_last_request_is_never_sampled():

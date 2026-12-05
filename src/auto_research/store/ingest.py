@@ -124,8 +124,10 @@ def load_mapping(path: Path | str) -> IngestMapping:
     import yaml
     from pydantic import ValidationError
 
+    from auto_research.config_paths import load_yaml
+
     try:
-        data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+        data = load_yaml(Path(path).read_text(encoding="utf-8"))
         return IngestMapping.model_validate(data)
     except (OSError, yaml.YAMLError, ValidationError) as exc:
         raise IngestError(f"mapping {path}: {exc}") from None
@@ -193,16 +195,11 @@ def plan(store, mapping: IngestMapping) -> list[Planned]:
 
 
 def client(store):
-    """The ingest's S3 client: the admin key, path-style, :data:`READ_TIMEOUT_S` per request and no retry
-    (a retried completion is answered without its version id)."""
-    import boto3
-    from botocore.config import Config
+    """The ingest's S3 client (``store.config.s3_client``): the admin key, :data:`READ_TIMEOUT_S` per
+    request and one attempt, no retry (a retried completion is answered without its version id)."""
+    from auto_research.store.config import s3_client
 
-    key, secret = store.admin_s3()
-    return boto3.client("s3", endpoint_url=store.s3_endpoint, region_name=store.region, aws_access_key_id=key,
-                        aws_secret_access_key=secret,
-                        config=Config(s3={"addressing_style": "path"}, connect_timeout=10,
-                                      read_timeout=READ_TIMEOUT_S, retries={"total_max_attempts": 1}))
+    return s3_client(store, read_timeout=READ_TIMEOUT_S, attempts=1)
 
 
 def _code(exc) -> str:

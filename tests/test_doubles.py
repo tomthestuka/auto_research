@@ -69,7 +69,6 @@ LIVE_CLASSES = {
     "tests.test_live_tool_search._Verdict": "structured output (data)",
     "tests.test_live_coder_concurrency._Leg": "one (vendor, harness) pair (data)",
     "tests.test_live_schema_matrix._Capture": "a logging handler keeping the retry warnings",
-    "tests.test_live_session_compaction._SteerAtStart": "frozen with its file until row C1 (F1a) lands",
     "tests.test_live_read_file._RecordingProvider": "ReadOnlyToolProvider subclassed to record its returns",
     "tests.test_live_web_all_members._RecordingProvider": "ReadOnlyToolProvider subclassed to record its returns",
     "tests.test_live_web_all_members._Probe": "AgentRole made concrete with no override",
@@ -295,3 +294,24 @@ def test_a_fake_tool_production_would_refuse_is_refused_where_it_is_built():
     entry = doubles.FakeRegistry({"tk_fit"}, set()).spec("tk_fit")
     assert doubles.manifest_problems("tk_fit", entry) == []
     assert doubles.manifest_problems("tk_fit", {**entry, "returns": None})  # launch's rule, checked
+
+
+def test_a_fake_sandbox_given_the_unit_s_shell_forwards_shell_calls_to_it():
+    """``FakeSandbox(mcp_client=)`` fakes only the toolkit process: a shell call goes to the shell client
+    production wired, as ``PersistentSandbox.call_mcp_tool`` forwards it, and is recorded."""
+    import asyncio
+
+    class _Shell:
+        def __init__(self):
+            self.calls = []
+
+        async def call_tool(self, kind, args):
+            self.calls.append((kind, dict(args)))
+            return {"exit_code": 0, "stdout": f"ran {args['command']}", "stderr": ""}
+
+    shell = _Shell()
+    sandbox = doubles.FakeSandbox(mcp_client=shell, mcp_fn=lambda kind, args: {"exit_code": 9})
+    answer = asyncio.run(sandbox.call_mcp_tool("mcp.builtin.bash_exec", {"command": "ls"}))
+    assert answer == {"exit_code": 0, "stdout": "ran ls", "stderr": ""}
+    assert shell.calls == [("mcp.builtin.bash_exec", {"command": "ls"})]
+    assert sandbox.mcp_calls == [("mcp.builtin.bash_exec", {"command": "ls"})]

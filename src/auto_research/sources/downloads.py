@@ -15,6 +15,7 @@ and its version and no person: this repository is shared, and arXiv documents no
 import threading
 import time
 from pathlib import Path
+from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit, urlunsplit
 from urllib.request import Request, urlopen
@@ -102,7 +103,7 @@ def download_pdf(url: str, destination: Path) -> Path | None:
                 return None  # not a PDF (e.g. an HTML landing page) — degrade to metadata
             destination.write_bytes(data)
             return destination
-        except (HTTPError, URLError, TimeoutError):
+        except (HTTPError, URLError, TimeoutError, HTTPException):  # HTTPException: a body cut mid-read
             if attempt == _DOWNLOAD_ATTEMPTS:
                 return None
             time.sleep(_DOWNLOAD_BACKOFF * attempt)
@@ -128,7 +129,7 @@ def _download_arxiv(url: str, destination: Path) -> Path | None:
                     time.sleep(_ARXIV_REFUSAL_WAIT_S)
                     continue
                 return None
-            except (URLError, TimeoutError):
+            except (URLError, TimeoutError, HTTPException):
                 if attempt == 1:
                     continue
                 return None

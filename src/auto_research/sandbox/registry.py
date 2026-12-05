@@ -33,10 +33,11 @@ from __future__ import annotations
 import ast
 import logging
 import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict
 
-import yaml
+from auto_research.config_paths import load_yaml
 
 _log = logging.getLogger(__name__)
 
@@ -262,11 +263,16 @@ class ToolkitRegistry:
         #: manifest keys outside ``<toolkit name>.<package>.<tool>`` (``ToolkitContract.key_problem``);
         #: their tools are not served.
         self.key_errors: list[str] = []
+        #: Each toolkit's share of the last load's problems (:meth:`problems_of`): its packages, the
+        #: manifest keys it declares outside its name, the entries the validator cannot check.
+        self._packages_of: dict[str, list[str]] = {}
+        self._key_errors_of: dict[str, list[str]] = {}
+        self._manifest_errors_of: dict[str, list[str]] = {}
         self._loaded = False
-        #: The commit this registry reads its toolkit's manifests at (row K7, the pinned view of an
-        #: executing unit: :meth:`pin`), or ``None``: it reads each checkout as it stands.
-        self.pinned: str | None = None
-        self._view: Path | None = None
+        #: The commit this registry reads each toolkit's manifests at, by toolkit name (row K7, the
+        #: pinned views of an executing unit: :meth:`pin`); empty: it reads each checkout as it stands.
+        self.pinned: dict[str, str] = {}
+        self._views: dict[str, Path] = {}
         #: Each served checkout's HEAD when an unpinned registry last loaded (:meth:`refresh`).
         self._heads: dict[str, str | None] = {}
 
@@ -301,6 +307,7 @@ class ToolkitRegistry:
         self.import_errors = {}
         self.key_errors = []
         self._owner = {}
+        self._packages_of, self._key_errors_of, self._manifest_errors_of = {}, {}, {}
         try:
             from auto_research.env import sandbox_call_timeout_default
 
@@ -308,7 +315,7 @@ class ToolkitRegistry:
         except Exception:  # noqa: BLE001 — fall back to the module constant if config is unreadable
             self._default_call_timeout_s = _CALL_TIMEOUT_FALLBACK_S
         self._contracts = self.contracts()
-        if self.pinned is None:
+        if not self.pinned:
             self._heads = self._current_heads()
         for contract in self._contracts:
             self._load_toolkit(contract)
@@ -316,8 +323,13 @@ class ToolkitRegistry:
             self._tools.pop(name, None)
         from auto_research.provenance.inputs import required_returns_problems, spec_problems
 
-        self.manifest_errors = [problem for name, spec in self._tools.items()
-                                for problem in spec_problems(name, spec)]
+        self.manifest_errors = []
+        for name, spec in self._tools.items():
+            problems = spec_problems(name, spec)
+            self.manifest_errors += problems
+            owner = self._owner.get(name)
+            if problems and owner is not None:
+                self._manifest_errors_of.setdefault(owner.name, []).extend(problems)
         self.returns_errors = [problem for name, spec in self._tools.items()
                                for problem in required_returns_problems(name, spec)]
         self._loaded = True
@@ -325,8 +337,9 @@ class ToolkitRegistry:
     def _load_toolkit(self, contract: Any) -> None:
         """Read the manifests of one toolkit's packages into the index, each tool owned by ``contract``:
         from its pinned view when :meth:`pin` set one, else from its checkout."""
-        root = self._view if self._view is not None else contract.root
-        for pkg in _discover_manifest_packages(root, contract):
+        root = self._views.get(contract.name, contract.root)
+        packages = self._packages_of[contract.name] = _discover_manifest_packages(root, contract)
+        for pkg in packages:
             # The manifest entry IS the agent-facing interface (§9.2 two halves): the
             # ``skills/__init__.py`` literal is the ai-half, ``lib/`` docstrings are the human-half.
             source = root / pkg / "skills" / "__init__.py"
@@ -346,6 +359,7 @@ class ToolkitRegistry:
                 continue
             wrong = {key: why for key in manifest if (why := contract.key_problem(key, pkg))}
             self.key_errors.extend(wrong.values())
+            self._key_errors_of.setdefault(contract.name, []).extend(wrong.values())
             for why in wrong.values():  # recorded, refused at launch, said after a reload
                 _log.warning("toolkit manifest key not served: %s", why)
             manifest = {key: spec for key, spec in manifest.items() if key not in wrong}
@@ -366,21 +380,45 @@ class ToolkitRegistry:
         self._loaded = False
         self.load()
 
-    def pin(self, commit: str, *, owner: str | None = None) -> bool:
-        """Read the one toolkit this registry serves at ``commit`` from now on (row K7): its manifests
-        from that commit's view (``sandbox.toolkit_view``, the folder its unit's REPL binds), so the
-        tools it declares are the ones its REPL can run. Returns whether the pin moved."""
+    def pin(self, commits: Mapping[str, str], *, owner: str | None = None) -> list[str]:
+        """Read each toolkit ``commits`` names (toolkit name → commit) at its commit from now on (row
+        K7): its manifests from that commit's view (``sandbox.toolkit_view``, the folder the REPL of
+        that toolkit binds), so the tools it declares are the ones that REPL can run; a toolkit it does
+        not name keeps its view. Returns the names whose view moved, in ``commits``' order (the
+        manifests are read again once when any did). Raises ``ValueError`` for a name this registry
+        does not serve."""
         from auto_research.sandbox.toolkit_view import toolkit_view
 
-        contracts = self.contracts()
-        if len(contracts) != 1:
-            raise ValueError(f"a registry pins one toolkit's view; this one serves {len(contracts)}")
-        if commit == self.pinned:
-            return False
-        self._view = toolkit_view(contracts[0].root, commit, owner=owner)
-        self.pinned = commit
-        self.reload()
-        return True
+        served = {contract.name: contract for contract in self.contracts()}
+        unknown = sorted(set(commits) - set(served))
+        if unknown:
+            raise ValueError(f"this registry serves {', '.join(served)}, not {', '.join(unknown)}")
+        moved = [name for name, commit in commits.items() if self.pinned.get(name) != commit]
+        for name in moved:
+            self._views[name] = toolkit_view(served[name].root, commits[name], owner=owner)
+            self.pinned[name] = commits[name]
+        if moved:
+            self.reload()
+        return moved
+
+    def problems_of(self, toolkits: Any) -> dict[str, Any]:
+        """What the last load left unserved in the toolkits named (``toolkits``, names), in the shape of
+        this registry's own attributes: ``import_errors`` (their packages'), ``key_errors``,
+        ``manifest_errors`` (main's ruling on row T1's F8: a toolkit that moved is told its own problems,
+        never another's)."""
+        self.load()
+        names = list(dict.fromkeys(toolkits))
+        packages = {pkg for name in names for pkg in self._packages_of.get(name, ())}
+        return {"import_errors": {pkg: why for pkg, why in self.import_errors.items() if pkg in packages},
+                "key_errors": [why for name in names for why in self._key_errors_of.get(name, ())],
+                "manifest_errors": [why for name in names for why in self._manifest_errors_of.get(name, ())]}
+
+    def toolkit_of(self, tool_name: str) -> str | None:
+        """The name of the toolkit serving ``tool_name`` (``None`` for an MCP tool or one it does not
+        serve): the toolkit whose REPL runs it."""
+        self.load()
+        contract = self._owner.get(tool_name)
+        return contract.name if contract is not None else None
 
     def _current_heads(self) -> dict[str, str | None]:
         from auto_research.provenance.capture import toolkit_commit
@@ -391,7 +429,7 @@ class ToolkitRegistry:
         """An unpinned registry (the run's catalogue, a lead's) re-reads its manifests when a served
         checkout's HEAD moved since it last loaded; returns whether it did. A pinned one moves only by
         :meth:`pin`."""
-        if self.pinned is not None or (self._loaded and self._current_heads() == self._heads):
+        if self.pinned or (self._loaded and self._current_heads() == self._heads):
             return False
         self.reload()
         return True
@@ -462,7 +500,7 @@ class ToolkitRegistry:
         if not cfg_path.is_file():
             return
         try:
-            cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+            cfg = load_yaml(cfg_path.read_text(encoding="utf-8")) or {}
         except Exception as exc:  # noqa: BLE001 — recorded: its tools would run outside their environment
             self.import_errors[pkg] = f"tool_config.yaml unreadable: {type(exc).__name__}: {exc}"
             return

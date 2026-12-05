@@ -467,6 +467,42 @@ def test_a_store_that_does_not_start_is_infrastructure_not_the_change(tmp_path, 
     assert "the throwaway store did not start" in check.detail and "lies outside it" in check.detail
 
 
+def test_a_ci_store_that_does_not_answer_a_call_is_infrastructure_not_the_change(tmp_path, store_config, real_store,
+                                                                                  monkeypatch):
+    """Row G1 (main's ruling 2026-12-03, S1 review F2): the run's throwaway store not answering a
+    watched call's opening listing (once the store has started and taken its validation data, its
+    records' S3 client is made on a port nothing listens on: the gateway's network refusing) is a fault
+    outside the change: the run is not judged (no ``layer_b.returns.store`` failure, no write read as
+    written outside a call), the submission is not charged (``passing``)."""
+    from auto_research.store.records import StoreRecords
+    from tests.ports import free_ports
+
+    real_start, real_client, started, refused = ci.CIStore.start, StoreRecords.client, [], []
+
+    def start(self):
+        store = real_start(self)
+        started.append(self)
+        return store
+
+    def gateway_refusing_once_started(self, store):
+        if not started:
+            return real_client(self, store)
+        refused.append(store)
+        closed = self.stores[store]
+        return closed.model_copy(update={"ports": closed.ports.model_copy(update={"s3": free_ports(1)[0]})}
+                                 ).admin_client("s3")
+
+    monkeypatch.setattr(ci.CIStore, "start", start)
+    monkeypatch.setattr(StoreRecords, "client", gateway_refusing_once_started)
+    report = _run(_store_repo(tmp_path, _tool(), _CALL, _WRITES), [real_store["plain"]])
+    assert refused, "no watched call's opening listing reached the store"
+    assert not report.passed and report.infrastructure == "passing", report.reason
+    assert not [c for c in _failed(report) if not c.name.startswith("infrastructure.")], \
+        [(c.name, c.detail) for c in _failed(report)]
+    check = next(c for c in report.layer_b if c.name == gate.INFRA_STORE_UNANSWERED)
+    assert "did not answer" in check.detail and "lies outside it" in check.detail, check.detail
+
+
 def test_a_real_store_that_does_not_answer_is_infrastructure_likely_to_recur(tmp_path, store_config, monkeypatch):
     """Ruling B: the validation precheck reaching no real store is outside the change (``recurring``)."""
     for name in ("UNSET_A", "UNSET_B", "UNSET_C"):

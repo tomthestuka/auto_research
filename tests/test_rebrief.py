@@ -63,7 +63,7 @@ def test_a_child_whose_life_ended_takes_no_brief_and_a_name_the_run_folder_holds
             rows.append({"event": event, "data": data})
 
     spawner = Spawner(Run(max_agents=20, max_depth=5, scope=RunScope(
-        read=frozenset({"run", "papers", "toolkits"}), write=frozenset({"own"}), network=True,
+        read=frozenset({"run", "runs", "papers", "toolkits", "software"}), write=frozenset({"own"}), network=True,
         environments=frozenset())), context=SimpleNamespace(run_id="rb", run_control=None, monitor=Monitor()))
     spawner.run.start(definition_of("reviewer"), instance="reviewer")
 
@@ -198,8 +198,8 @@ def test_an_overseen_run_tells_the_overseer_of_a_rebrief_and_asks_nothing(tmp_pa
     assert notice["actor"] == "overseer" and notice["data"] == {
         "from": "reviewer", "to": CHILD, "key": "brief/2", "task_receipt": task2["task_receipt"]}
     # Read at its next review, never in a turn of its own: its first review saw no re-brief.
-    assert "Re-briefs since your last review" not in tasks[0]
-    told = tasks[1].split("Re-briefs since your last review", 1)[1].split("The team as it stands:", 1)
+    assert "Re-briefs and stops since your last review" not in tasks[0]
+    told = tasks[1].split("Re-briefs and stops since your last review", 1)[1].split("The team as it stands:", 1)
     assert f"- reviewer handed {CHILD} its brief brief/2." in told[0]
     assert SECOND in told[1] and FIRST not in told[1], "the team view shows the child's current brief"
     assert "Name of the new unit: second_counter" in tasks[1]
