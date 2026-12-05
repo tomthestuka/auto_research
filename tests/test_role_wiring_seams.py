@@ -135,7 +135,8 @@ def test_run_research_wires_its_seats_through_the_run_path_functions(tmp_path, m
         ), timeout=60))
 
     assert {name: calls.get(name, 0) for name in RUN_PATH_CALLS} == dict.fromkeys(RUN_PATH_CALLS, 1)
-    assert calls.get("wire_unit", 0) == 4  # the reviewer, the librarian, the lead, the worker
+    # The reviewer, the librarian, the lead, the worker, and the run's overseer (every run's seat, row ON).
+    assert calls.get("wire_unit", 0) == 5
     assert calls.get("_wire_execution", 0) == 2  # the lead's and the worker's (the reviewer is a fake)
     seats, router = wired["seats"], wired["router"]
     # The router runs the seats wire_seats filled: its root the topology's root.

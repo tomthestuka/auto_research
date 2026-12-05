@@ -247,7 +247,9 @@ def test_a_coordinated_analysis_killed_mid_batch_after_its_acceptance_and_in_rou
 
     rows = run.rows()
     starts = [(r["actor"], r["data"].get("key")) for r in _of(rows, "unit.turn.start")]
-    assert starts == [("reviewer", "route@0"), ("analyst_lead", "brief/1"), (worker, "brief/1"),
+    # The run's overseer reviewed the coordinator's spawn of the worker before it went (row ON).
+    assert starts == [("reviewer", "route@0"), ("analyst_lead", "brief/1"),
+                      ("overseer", "overseer/analyst_lead/L1leadc1_0"), (worker, "brief/1"),
                       (worker, "brief/2")], starts
     # The call in flight at the first kill was answered as interrupted, on the turn that went on.
     (interrupted,) = [r for r in _of(rows, "tool_result", worker) if r["data"].get("interrupted")]
@@ -260,9 +262,10 @@ def test_a_coordinated_analysis_killed_mid_batch_after_its_acceptance_and_in_rou
     iterations = [(r["data"]["tool"].rsplit("_utils_", 1)[-1], r["data"].get("iteration")) for leg in (1, 2)
                   for r in _of(run.rows(leg), "tool_call", worker)]
     assert iterations == [("band_pa_summary", 1), ("write_report", 2), ("turn_end", 3)], iterations
-    # Each turn ended once, the round-1 turn filed in leg 3 from its accepted turn_end.
+    # Each turn ended once (the overseer's review among them, row ON), the round-1 turn filed in leg 3 from
+    # its accepted turn_end.
     ends = [r["data"]["turn"] for r in _of(rows, "unit.turn.end")]
-    assert len(ends) == len(set(ends)) == 4
+    assert len(ends) == len(set(ends)) == 5
     assert [r["data"]["turn"] for r in _of(run.rows(3), "unit.turn.end", worker)][0] == r0
     # Each brief paired with one report, the second stamped with the re-brief it answers.
     reports = [r["data"] for r in _of(rows, "spawn.report") if r["data"]["instance"] == worker]
@@ -952,7 +955,9 @@ def test_a_reviewer_only_run_builds_its_team_by_spawn_is_killed_and_resumes_to_t
     opened = [r["data"] for r in _of(rows, "unit.spawn") if r["actor"] in (PAPERS, TABULATOR)]
     assert [d["instance"] for d in opened] == [PAPERS, TABULATOR], opened
     assert all(d["parent"] == "reviewer" and d["call"] for d in opened)
-    assert [r["actor"] for r in _of(rows, "unit.turn.start") if r["actor"] != "reviewer"] == [PAPERS, TABULATOR]
+    # Each child's spawn reviewed by the run's overseer first (row ON).
+    assert [r["actor"] for r in _of(rows, "unit.turn.start") if r["actor"] != "reviewer"] == [
+        "overseer", PAPERS, "overseer", TABULATOR]
     msg_id = f"report/{TABULATOR}/brief/1"
     assert [r["data"]["msg_id"] for r in _of(rows, "inbox.put", "reviewer")].count(msg_id) == 1
     assert sum(msg_id in r["data"]["msg_ids"] for r in _of(rows, "inbox.shown", "reviewer")) == 1
