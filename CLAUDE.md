@@ -1054,8 +1054,9 @@ state under the data dir).
   finishable task, new work, receiver, size, grant, proportion, fit to the caller's whole task), never the science; its
   task holds the hand-out and a view of the team from the instance table and the ledger; its conversation carries
   across reviews. Lines `overseer.request`, `overseer.review` (verdict, reasons, `cost_usd`, `compaction_cost_usd`). A
-  resume re-issues a stopped review by key and records its verdict, performing nothing. Built for the topology
-  experiment; deleted with its template if the experiment shows no gain (user).
+  resume re-issues a stopped review by key and records its verdict, performing nothing. Kept as an opt-in feature
+  (user 2026-12-05: the topology experiment cancelled as too expensive; a fixed team and a dynamic one with the
+  overseer are both features, the human choosing by which agents may spawn).
 - **No routing by turns** (user rulings 2026-11-30, built 6a row S): a parent reaches its children in its own turn;
   another round is a `rebrief` (a brief turn `brief/<n>` on the child, at most `max_briefs` per edge); a non-root
   reviewer files to its parent. **Resume** under the router: a topology identical to the recorded one (canonical hash,
@@ -2066,3 +2067,6 @@ periods, one clause per ruling; detail in git history.
   any unit (the race it closes predated the row; the lazy shell made it frequent). Rulings (user): consolidate
   overlapping tests with no assertion lost. Main's: libyaml without fallback, the shell lazy (Q13 covered the REPL
   only), the gate closed for the rest of the run.
+- 2026-12-05 — Ruling (user): the topology experiment is cancelled (too expensive; five trials ran, $73.35, each
+  stopped at ~$14 before any report, too early to tell layouts apart, `logs/dev/experiment-topology/`); a fixed team
+  and a dynamic one with the opt-in overseer stay as features the human chooses by grants.
