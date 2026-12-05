@@ -36,6 +36,8 @@ from typing import Any, Literal, Protocol
 
 from auto_research.harness.tools import Tool, ToolOutcome, ToolSet
 from auto_research.models.types import (
+    CUT_OFF_ARGUMENTS,
+    REFUSED_TURN_ARGUMENTS,
     ModelMessage,
     ModelResponse,
     ToolCall,
@@ -152,8 +154,14 @@ class ModelCallFailed(UnitTurnFailed):
     @property
     def account_wide(self) -> bool:
         """An auth refusal, or every key spent — read in the vocabulary of the seat that failed
-        (``provider``). It ends the run (ruling (c), A4b), wherever it is raised."""
+        (``provider``). It ends the run (ruling (c), A4b), wherever it is raised. A refused login
+        (``harness.runtime.LoginRefused``) reaches here only when no key relieved it, whatever its
+        reason or status: a subscription is a shared account (main's ruling R6, row AUTH)."""
         if self.status_code in (401, 403):
+            return True
+        from auto_research.harness.runtime import LoginRefused
+
+        if isinstance(self.cause, LoginRefused):
             return True
         from auto_research.models.retry import is_exhausted_key_error
 
@@ -464,12 +472,31 @@ def harness_answer(run: ToolRun) -> ToolOutcome | None:
             text=f"{call.name}: {NO_SUCH_TOOL}. Call one of the tools declared to you in this turn.",
             is_error=True,
         )
-    if call.arguments_error:
-        # A garbled call is answered, never run on empty arguments ([I4]).
+    if call.arguments_error == CUT_OFF_ARGUMENTS:
+        # Cut at the output limit (row CAP): the same call again would be cut again (review 5).
         return ToolOutcome(
             text=(
-                f"{call.name} was not run: its arguments were not valid JSON "
-                f"({call.arguments_error}). Re-issue the call with valid JSON arguments."
+                f"{call.name} was not run: the output budget ran out before its arguments were "
+                "complete; re-issue it shorter, or split the work across several calls."
+            ),
+            is_error=True,
+        )
+    if call.arguments_error == REFUSED_TURN_ARGUMENTS:
+        # A refusal runs no call of its response (review R1).
+        return ToolOutcome(
+            text=(
+                f"{call.name} was not run: {REFUSED_TURN_ARGUMENTS}. Re-issue the calls the work "
+                "still needs in your next response."
+            ),
+            is_error=True,
+        )
+    if call.arguments_error:
+        # A garbled call is answered, never run on what arrived ([I4]).
+        return ToolOutcome(
+            text=(
+                f"{call.name} was not run: its arguments were incomplete or not valid JSON "
+                f"({call.arguments_error}). Re-issue the call with complete, valid JSON "
+                "arguments."
             ),
             is_error=True,
         )

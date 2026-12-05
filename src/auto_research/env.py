@@ -65,6 +65,30 @@ def provider_key_aliases(provider: str) -> tuple[str, ...]:
         return ()
     return (env_var_names(provider)[0], *_PROVIDER_EXTRA_KEY_ALIASES.get(provider, ()))
 
+#: The alias standing for the Codex login file in a required-key group (row AUTH): a member on its own
+#: vendor's official harness is satisfied by its login, and Codex's is a file, not a variable.
+CODEX_LOGIN_ALIAS = "a Codex login"
+
+
+def _login_aliases(provider: str, harness: Any) -> tuple[str, ...]:
+    """The login that also satisfies a member's key: only on its own vendor's official harness."""
+    from auto_research.models.logins import CODEX_PROVIDER, LOGIN_VARIABLES, official_pairing
+
+    if not official_pairing(provider, harness if isinstance(harness, str) else None):
+        return ()
+    if provider in LOGIN_VARIABLES:
+        return (LOGIN_VARIABLES[provider],)
+    return (CODEX_LOGIN_ALIAS,) if provider == CODEX_PROVIDER else ()
+
+
+def _alias_set(alias: str) -> bool:
+    if alias == CODEX_LOGIN_ALIAS:
+        from auto_research.models.logins import CODEX_AUTH_FILE, codex_login_home
+
+        return (codex_login_home() / CODEX_AUTH_FILE).is_file()
+    return bool(os.environ.get(alias))
+
+
 # Kept so a config that cannot be read still demands the historical set rather than nothing.
 _FALLBACK_MODEL_KEYS: tuple[tuple[str, ...], ...] = (
     ("ANTHROPIC_API_KEY",),
@@ -112,6 +136,7 @@ def _model_key_groups() -> tuple[tuple[tuple[str, ...], ...], dict[tuple[str, ..
             )
             if not aliases:
                 continue
+            aliases = (*aliases, *_login_aliases(str(member.get("provider") or ""), member.get("harness")))
             label = f"{role}/{member.get('name') or member.get('model') or '?'}"
             wanted.setdefault(aliases, []).append(label)
 
@@ -127,14 +152,15 @@ def check_required_env() -> None:
     Two sources: the keys every run needs (literature sources), and the key variables
     ``config/models.yaml`` implies — one per provider a role is configured with, or the exact
     variable a member names with ``key_env``. Each group is satisfied when any alias in it is set
-    and non-empty. Raises before any SDK client is constructed, and names the member that wanted
-    each missing key.
+    and non-empty; a member on its own vendor's official harness is also satisfied by its login
+    (``CLAUDE_CODE_OAUTH_TOKEN``, or the Codex login file; row AUTH). Raises before any SDK client
+    is constructed, and names the member that wanted each missing key.
     """
     load_dotenv(_ENV_FILE, override=False)
     model_groups, notes = _model_key_groups()
     missing: list[str] = []
     for group in (*_REQUIRED, *model_groups):
-        if any(os.environ.get(key) for key in group):
+        if any(_alias_set(key) for key in group):
             continue
         label = group[0] if len(group) == 1 else f"{group[0]} (or {group[1]})"
         used_by = notes.get(group)
@@ -236,15 +262,15 @@ class ModelCallTimeouts(NamedTuple):
     attempt_s: float
 
 
-_TIMEOUT_DEFAULTS = ModelCallTimeouts(silence_s=120.0, attempt_s=900.0)
+_TIMEOUT_DEFAULTS = ModelCallTimeouts(silence_s=120.0, attempt_s=3600.0)
 
 
 def model_call_timeouts() -> ModelCallTimeouts:
     """The streamed model call's limits from config/orchestration.yaml.
 
     Keys (the "Internet stability" section): ``model_silence_timeout_s`` (default 120: no byte for
-    that long is a dead connection) and ``model_attempt_timeout_s`` (default 900: the backstop on
-    one attempt). Both end the attempt with a transient error; the retry policy above decides
+    that long is a dead connection) and ``model_attempt_timeout_s`` (default 3600: the backstop on
+    one attempt, covering a whole 128000-token Anthropic answer at 40 tokens/s). Both end the attempt with a transient error; the retry policy above decides
     what follows, an attempt cut by the backstop retried at most once. A missing or malformed
     value falls back per field.
     """

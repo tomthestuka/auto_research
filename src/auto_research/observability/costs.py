@@ -67,6 +67,11 @@ class CallCost(BaseModel):
     price_error: str | None = None
     usage: dict[str, Any] | None = None
     """The vendor's usage object the row was priced from (``ModelUsage.vendor``)."""
+    billed: str = "api"
+    """Who pays (row AUTH): ``api`` (a metered key) or ``subscription`` (an official agent harness on
+    its vendor's login, ``models.logins``); the dollar figure is priced as any call's (Claude Code's
+    own report for a claude-agent-sdk process, litellm's for a Codex response), the list price of what
+    a subscription covers (``run.metrics`` ``subscription_usd``)."""
 
 
 def context_window_for(config: RoleModelConfig) -> int | None:
@@ -246,14 +251,18 @@ class CostMeter:
         return total
 
     async def record_call(
-        self, role: str, config: RoleModelConfig, usage: ModelUsage, *, failed_attempt: bool = False
+        self, role: str, config: RoleModelConfig, usage: ModelUsage, *, failed_attempt: bool = False,
+        billed: str = "api",
     ) -> CallCost:
         """Price one provider call, add it to the running total, and log a ``cost.call`` event;
-        ``failed_attempt`` marks a call that raised after billing (``CallCost.failed_attempt``)."""
+        ``failed_attempt`` marks a call that raised after billing (``CallCost.failed_attempt``),
+        ``billed`` who pays for it (``CallCost.billed``)."""
 
         cost = cost_for_call(role, config, usage, self.prices)
         if failed_attempt:
             cost = cost.model_copy(update={"failed_attempt": True})
+        if billed != "api":
+            cost = cost.model_copy(update={"billed": billed})
         await self.record(cost)
         return cost
 
@@ -266,6 +275,7 @@ class CostMeter:
         model: str,
         session_id: str,
         cumulative_usd: float,
+        billed: str = "api",
     ) -> float:
         """Record an externally-priced session's **delta** and return it.
 
@@ -285,6 +295,7 @@ class CostMeter:
             model=model,
             total_cost_usd=delta,
             price_source=CLAUDE_SDK,
+            billed=billed,
         )
         await self.record(cost)
         return delta

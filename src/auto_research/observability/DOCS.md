@@ -119,21 +119,24 @@ cost pie) and `usage.py` (cumulative spend rollup CLI).
   `PreflightWarning` with its warnings, `RuntimeError` naming the members it refuses).
 - `CallCost(role, member, provider, model, input_tokens=0, output_tokens=0, cache_read_tokens=0,
   cache_write_tokens=0, reasoning_tokens=0, input_cost_usd=0, output_cost_usd=0, total_cost_usd=0,
-  failed_attempt=False, price_source="litellm", price_error=None, usage=None)` — one priced call; the
-  payload of a `cost.call` monitor event. `price_source`: `litellm`, `litellm_counts`, `claude_sdk`,
-  `unpriced` (`costs.LITELLM`, `LITELLM_COUNTS`, `CLAUDE_SDK`, `UNPRICED`). A row recorded before
-  2026-12-02 is read as JSON by the ledger's readers, never validated.
+  failed_attempt=False, price_source="litellm", price_error=None, usage=None, billed="api")` — one priced
+  call; the payload of a `cost.call` monitor event. `price_source`: `litellm`, `litellm_counts`, `claude_sdk`,
+  `unpriced` (`costs.LITELLM`, `LITELLM_COUNTS`, `CLAUDE_SDK`, `UNPRICED`). `billed` who pays (row AUTH):
+  `api`, or `subscription` for an official agent harness on its vendor's login (`models.logins`), its
+  figure priced as any call's (Claude Code's own report, or litellm's for a Codex response): the list
+  price a subscription covers. A row recorded before 2026-12-02 is read as JSON by the
+  ledger's readers, never validated.
 - `runtime_data_dir() -> Path` — re-exported from `auto_research.env`.
 - `cost_for_call(role, config, usage, prices_map=None) -> CallCost` (at the model's entry in
   `prices_map`, else litellm's map) / `vendor_usage(provider, usage) -> dict` /
   `context_window_for(config) -> int | None`.
 - `CostMeter(run_id="", monitor=None)` — run-scoped accumulator. `.total_usd` / `.calls` /
   `.snapshot()` read the running state; `await .record_call(role, config, usage, *,
-  failed_attempt=False) -> CallCost` prices one call at `.prices` and records it; `await .record(cost)` records a
-  priced one; `await .record_session_total(role, member, provider, model, session_id,
-  cumulative_usd) -> float` folds a Claude Code session's cumulative figure in as a delta. Recording
-  is best-effort ([J2]). `.prices` (the bound `PriceMap` or `None`); `.unrecorded_prices` (a resumed
-  run whose `run.start` recorded none).
+  failed_attempt=False, billed="api") -> CallCost` prices one call at `.prices` and records it, marked
+  `billed`; `await .record(cost)` records a priced one; `await .record_session_total(role, member, provider,
+  model, session_id, cumulative_usd, billed="api") -> float` folds a Claude Code session's cumulative figure
+  in as a delta. Recording is best-effort ([J2]). `.prices` (the bound `PriceMap` or `None`);
+  `.unrecorded_prices` (a resumed run whose `run.start` recorded none).
 - `install_cost_meter(run_id="", monitor=None) -> CostMeter` / `current_cost_meter() -> CostMeter |
   None` — install the meter for this run / read the installed one. Install seeds the meter from the
   monitor's existing ledger (`CostMeter.seed_from_ledger`): the spend so far and the recorded map.
@@ -185,3 +188,6 @@ Compacted 2026-08-05, again 2026-09-24 and 2026-10-19 (every entry); detail in g
 - 2026-12-02 — Row U1 review fixes: a run's calls are priced at their model's recorded entry handed to litellm as
   its model information (`PriceMap.entry_for`, `cost_for_call(prices_map=)`), nothing written into litellm's map
   (`prices.bind` deleted); a failed attempt reaches LangSmith as the ledger books it (main's ruling B5).
+- 2026-12-05 — Row AUTH: `CallCost.billed` (`api` | `subscription`), passed by `record_call` and
+  `record_session_total` from the credential a harness process runs on.
+- 2026-12-05 — Row AUTH review (#19): `CallCost.billed`'s figure is priced as any call's (Claude Code or litellm), the list price a subscription covers.

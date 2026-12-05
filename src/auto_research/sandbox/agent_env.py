@@ -38,7 +38,7 @@ _HARNESS = {
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
-def agent_env_names(member: Any, sets: Iterable[str] = ()) -> tuple[str, ...]:
+def agent_env_names(member: Any, sets: Iterable[str] = (), *, credential: Any = None) -> tuple[str, ...]:
     """The variable names an SDK process for ``member`` (a ``RoleModelConfig``) keeps, sorted.
 
     - identity, locale, proxy and CA bundles, ``PATH``, ``HOME``, ``SHELL``;
@@ -46,6 +46,12 @@ def agent_env_names(member: Any, sets: Iterable[str] = ()) -> tuple[str, ...]:
       base-URL variable. The key is handed over under that name: a rotated or fallback key is
       copied into it by the caller (``models.keys.resolve_key``), so a ``*_FALLBACK`` variable is
       never passed;
+    - under a login (``credential``, a ``models.logins.Credential`` whose label is ``login``) the key
+      variable is left out and the vendor's login variable named instead (Claude's
+      ``CLAUDE_CODE_OAUTH_TOKEN``; Codex's login is a file, so none): Claude Code ranks
+      ``ANTHROPIC_API_KEY`` above the token (code.claude.com/docs/en/authentication, "Authentication
+      precedence"), so the key must not reach a child on the login. A member not on its own vendor's
+      official harness never names a login variable (row AUTH);
     - the runtime's switches for ``member.harness`` (:data:`_HARNESS`);
     - ``sets``: the names of the variables the caller puts into the child's environment itself (an
       activation's, the private folders', an escalation token's). Each must be a value the caller
@@ -53,9 +59,15 @@ def agent_env_names(member: Any, sets: Iterable[str] = ()) -> tuple[str, ...]:
       (an exported shell function, ``BASH_FUNC_x%%``) is left out: ``jail.launcher`` takes names only.
     """
     from auto_research.models.keys import env_var_names
+    from auto_research.models.logins import LOGIN_VARIABLES, official_harness
 
     provider = str(member.provider)
     key = member.key_env or env_var_names(provider)[0]
-    names = {*_BASE, key, f"{provider.upper()}_BASE_URL", *_HARNESS.get(member.harness or "", ())}
+    login = credential is not None and getattr(credential, "login", False) and official_harness(member)
+    names = {*_BASE, f"{provider.upper()}_BASE_URL", *_HARNESS.get(member.harness or "", ())}
+    if login:
+        names.update(name for name in (LOGIN_VARIABLES.get(provider),) if name)
+    else:
+        names.add(key)
     names.update(name for name in sets if _NAME.fullmatch(name))
     return tuple(sorted(names))

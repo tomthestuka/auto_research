@@ -989,9 +989,22 @@ called `_react_loop`, so the channel, the kept turn, the wake and the turn's out
   writes `session.open {turn, runtime, session_id, home, reason, tools_sha256}` (`SESSION_OPEN`)
   once the runtime reports a session's id through `SessionSpec.on_session` (Claude: the id it chose,
   before its CLI starts; Codex: the thread's, right after `thread/start`; `reason` `fresh`,
-  `compaction` for a compaction's reseed, `resume`, `reseed`; a resume adds `booked`,
-  `booked_through`, `injected`), and `session.closed {session_id, home, home_bytes}` when it closed
-  one. A session's home is kept (`units.runtimes.session_home`, below). `SessionDriver.resumes` is
+  `compaction` for a compaction's reseed, `resume`, `reseed`, `failover` (row AUTH: the session going
+  on on the key after a refused login); a resume adds `booked`, `booked_through`, `injected`; a
+  runtime naming its `credential` adds `credential` (`login|primary|fallback1`) and `billed`
+  (`subscription|api`), names only), and `session.closed {session_id, home, home_bytes}` when it closed
+  one. **The login (row AUTH):** both SDK runtimes start from `models.logins.resolve_credential`
+  (`agent_launcher(credential=)`): Claude the token `CLAUDE_CODE_OAUTH_TOKEN` and no key variable
+  (`KEY_VARIABLES` holds it, so the CLI's shell commands never see it); Codex a copy of the user's
+  `auth.json` in the session's `CODEX_HOME` (`cli_auth_credentials_store="file"`,
+  `forced_login_method="chatgpt"`), written back at close when refreshed. A refused login is
+  `Failed(LoginRefused)` (Claude: `api_error_status` 401/403/429, `AssistantMessage.error`, a rejecting
+  `RateLimitEvent`; Codex: `codexErrorInfo` `unauthorized`/`usageLimitExceeded`, its reset from
+  `account/rateLimits/updated`, drained from the client's global notifications when the failed turn
+  is read: the SDK's one reader thread queues it before the turn's completion), and
+  `fail_over` goes on on the key: Claude reopens its session id in a new CLI process; Codex closes its
+  app-server and goes on in a new one on a new thread carrying the old rollout's items (R2e's resume
+  path; main's ruling B, since Codex 0.171 refuses a live API-key login under a forced ChatGPT login). A session's home is kept (`units.runtimes.session_home`, below). `SessionDriver.resumes` is
   true: a turn the run stopped in (`continuing=`, R2d's `Unit._from_record`) goes on in the last
   session the ledger records for that turn (`Runtime.resume`, its counters replayed and its drafts'
   versions taken as our loop takes them), opening on the restart text with no history; a kept turn
@@ -1615,7 +1628,7 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   `SWITCHES` (the CLI's environment switches), `TURN_OVER` (a denied call's answer),
   `STOP_REASON` (its waits are settings: `claude_hook_timeout_s`, half `runtime_interrupt_timeout_s`); on the runtime also `definitions` (its own tools as offered,
   recorded on `model_turn` by `harness.driven`). `units.runtimes.agent_launcher(unit, member, binary,
-  policy, folder, env, *, name="agent-jailed") -> (launcher, env)`: ruling (a), the SDK process in an
+  policy, folder, env, *, name="agent-jailed", credential=None) -> (launcher, env)`: ruling (a), the SDK process in an
   executing unit's default environment (its REPL's and shell's `Environment`; a pipeline one sourced
   inside the jail through `envs.in_environment`, a human one sourced clean here), the member's
   pass-list kept; a unit that does not execute gets the plain `jail.launcher`.
@@ -1624,11 +1637,13 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   basic sets, plus `bash_exec` when it executes: the omit set of its door),
   `note_tools(definition) -> frozenset[str]` (`basic_tools` plus `use_env` when it executes: what its runtime
   note is rendered for), `AgentJail(policy, home, cwd)` (frozen), `agent_jail(unit, *, label) -> AgentJail`,
-  `agent_launcher(unit, member, binary, policy, folder, env, *, name="agent-jailed") -> (launcher, env)`.
+  `agent_launcher(unit, member, binary, policy, folder, env, *, name="agent-jailed", credential=None) ->
+  (launcher, env)` (the pass-list for `credential`, row AUTH).
 - `units.runtimes.openai_codex`: `CodexRuntime(unit)` (`harness.runtime.Runtime`: `name="openai-codex"`,
   `stop_hook=False`, `keeps_unsampled` (property), `omit`, `requests`; `start(spec)`,
   `send(message)`, `steer(text) -> token | None`, `interrupt()`, `next_event()`, `close()`;
-  `fork(instruction, schema) -> dict`, `reseed(history)`, `compacts_at` (property); no `call_ids`);
+  `fork(instruction, schema) -> dict`, `reseed(history)`, `compacts_at` (property), `credential`,
+  `fail_over(cause) -> label | None` (row AUTH); no `call_ids`); `LOGIN_ERRORS`;
   `OWN_COMPACTION_SHARE` (0.9), `NOT_RUN_IN_FORK`;
   `CodexTurnFailed(message, status_code=None)`; `turn_failure(error) -> (CodexTurnFailed, by_provider)`;
   `catalog(launcher, env, model, out) -> Path | None`; `door_timeout_s(unit) -> int`;
@@ -2236,3 +2251,9 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   the spawned worker's shell at its first shell call; the reviewer starts none).
 - 2026-12-04 — Row TT: `SessionDriver` hands its `DrivenTurn` the unit's stop gate (`Role.stop_gate`): after
   the run's stop no request is framed and the session is interrupted (`harness.driven`, `guard.stop`).
+- 2026-12-05 — Row AUTH: both SDK runtimes start from `models.logins.resolve_credential`
+  (`agent_launcher(credential=)`; `KEY_VARIABLES` gains `CLAUDE_CODE_OAUTH_TOKEN`), name it on
+  `session.open` (`credential`, `billed`) and their costs (`billed`), and fail a refused login over
+  (`fail_over`: Claude a new CLI process resuming its session; Codex a new app-server over R2e's
+  resume path, main's ruling B); Codex's `CONFIG` drops `preferred_auth_method` (ignored by 0.171).
+- 2026-12-05 — Row AUTH review fixes: a resumed booking is billed as the dead process's `session.open` recorded (#4); a reopen on the key that fails is `SessionNotResumable` and the driver reseeds (`reseed(history, reason=)`; Codex starts a new app-server, #6); the Codex reset is drained before the refusal is built (no watcher thread, #10); Claude's login signals are cleared at each request's `message_start` (#11); the failover `session.open` carries `booked_through` (#15); a Codex unit's `auth.json` copy is retired at close and before `prune_home` (#8, #9).

@@ -409,7 +409,7 @@ def test_a_resumed_turn_answers_a_garbled_or_undeclared_turn_end_as_the_harness_
 
     resumed = _run(go())
     seen = [(r.name, r.is_error, r.text) for r in resumed.tool_results]
-    assert seen[0][1] and "its arguments were not valid JSON" in seen[0][2]
+    assert seen[0][1] and "its arguments were incomplete or not valid JSON" in seen[0][2]
     assert seen[1][1] and "argument bogus is not one this tool takes" in seen[1][2]
     assert seen[2] == ("turn_end", False, TURN_ENDED)
 

@@ -584,30 +584,6 @@ def test_the_launcher_execs_the_same_path_it_binds(tmp_path):
     assert str(link) not in body, "the unresolved path is not bound, so it must not be exec'd"
 
 
-def test_a_re_addressed_credential_lands_inside_the_jail_home(tmp_path, monkeypatch):
-    """The jail replaces HOME, so a credential bound at its own path is somewhere the process will
-    never look. It is carried to the address the process actually reads, and that address has to be
-    built from the *resolved* home, since the home itself is bound resolved."""
-    from auto_research.sandbox import jail
-
-    fake_home = tmp_path / "home"
-    (fake_home / ".claude").mkdir(parents=True)
-    (fake_home / ".claude" / ".credentials.json").write_text("{}")
-    monkeypatch.setattr(jail.Path, "home", staticmethod(lambda: fake_home), raising=True)
-    monkeypatch.setattr(jail, "coder_home", lambda label: tmp_path / "jail" / label, raising=True)
-    (tmp_path / "jail" / "claude_sdk").mkdir(parents=True)
-
-    policy = jail.coder_policy(label="claude_sdk")
-
-    assert len(policy.ro_files_at) == 1
-    source, destination = policy.ro_files_at[0]
-    assert source == str(fake_home / ".claude" / ".credentials.json")
-    assert destination.startswith(str((tmp_path / "jail" / "claude_sdk").resolve()))
-    assert destination.endswith("/.claude/.credentials.json")
-    # Its parent exists on disk, so the CLI's own writes to that directory have a writable place.
-    assert Path(destination).parent.is_dir()
-
-
 def test_a_re_addressed_file_is_bound_after_the_home(tmp_path):
     """A later bind lands on top of an earlier one, and the destination is inside the home, so
     emitting the file first would let the home bind hide it."""

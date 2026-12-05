@@ -38,12 +38,20 @@ driver (``units.runtime.SessionDriver``, ``harness.driven.DrivenTurn``) reads it
   CLI process whose first message carries the history, as a new session's does);
 - **cost**: each ``ResultMessage`` carries the CLI process's cumulative dollar figure (Claude Code
   prices every request itself, its side requests included), fed to the run's cost meter as a delta
-  (``CostMeter.record_session_total``); a process that dies before its result has its streamed
-  requests priced by litellm from their usage, one ``cost.call`` each;
+  (``CostMeter.record_session_total``), marked billed to the subscription or the API by the
+  credential the process runs on; a process that dies before its result has its streamed requests
+  priced by litellm from their usage, one ``cost.call`` each;
 - **size**: a request's size is Claude Code's own context figure (``get_context_usage``, a control
   request the CLI answers while a call is held, probe 2026-12-02: equal to the request's
   ``message_start`` prompt classes), asked when the driver reads the request
-  (:meth:`ClaudeAgentRuntime.context_size`); ``message_start``'s prompt classes when it does not answer.
+  (:meth:`ClaudeAgentRuntime.context_size`); ``message_start``'s prompt classes when it does not answer;
+- **login** (row AUTH): an Anthropic member signs in with the user's login first
+  (``models.logins.resolve_credential``: ``CLAUDE_CODE_OAUTH_TOKEN`` and no key variable), then its
+  keys. A turn the subscription refuses (``ResultMessage.api_error_status`` 401/403/429,
+  ``AssistantMessage.error`` ``authentication_failed``/``billing_error``/``rate_limit``, a
+  ``RateLimitEvent`` ``rejected`` with its ``resets_at``) is ``Failed(LoginRefused)``; the driver's
+  :meth:`ClaudeAgentRuntime.fail_over` then reopens the recorded session (R2e's ``resume``) in a new
+  CLI process on the key.
 """
 
 from __future__ import annotations
@@ -117,6 +125,26 @@ TURN_OVER = "This turn has ended; the next message starts the next one."
 
 #: What the CLI is told when a turn ends after a door call returned (our interrupt, deferred).
 STOP_REASON = "The turn has ended."
+
+
+#: ``AssistantMessage.error`` values that are the login's (``claude_agent_sdk.types.AssistantMessageError``),
+#: and the refusal each is (``models.logins``): a refused token, a subscription out of its allowance.
+LOGIN_ERRORS: Mapping[str, str] = {"authentication_failed": "unauthorized", "billing_error": "usage_limit",
+                                   "rate_limit": "usage_limit"}
+#: ``ResultMessage.api_error_status`` values that are the login's, and the refusal each is.
+LOGIN_STATUSES: Mapping[int, str] = {401: "unauthorized", 403: "unauthorized", 429: "usage_limit"}
+
+
+def login_refusal(status: int | None, error: str | None, rejected: bool) -> str | None:
+    """The refusal (``unauthorized``, ``usage_limit``) a failed CLI turn on the login stands for, read
+    from the CLI's own signals: the API's status (``ResultMessage.api_error_status``), the assistant
+    message's ``error``, a ``RateLimitEvent`` that rejected the request; ``None`` for any other
+    failure. Shared by the unit runtime and the Claude coder (row AUTH)."""
+    if status in LOGIN_STATUSES:
+        return LOGIN_STATUSES[status]
+    if error in LOGIN_ERRORS:
+        return LOGIN_ERRORS[error]
+    return "usage_limit" if rejected else None
 
 
 class ClaudeTurnError(RuntimeError):
@@ -240,6 +268,17 @@ class ClaudeAgentRuntime:
         self._home: Any = None
         self._launch: Any = None  # the launcher's folder, outside the jail
         self._cost_key = f"{getattr(unit, 'agent_key', None) or unit.role}/{uuid.uuid4().hex[:8]}"
+        #: What the CLI process authenticates with (``models.logins.Credential``, row AUTH); the
+        #: driver's ``session.open`` line names it.
+        self.credential: Any = None
+        self._env: dict[str, str] = {}  # the CLI's environment but the credential's variables
+        self._launcher_args: tuple[Any, ...] = ()
+        #: The login-scoped signals of the SDK turn in flight: ``AssistantMessage.error``, and the
+        #: reset of a ``RateLimitEvent`` that rejected it.
+        self._login_error: str | None = None
+        self._limit_resets: float | None = None
+        self._limit_rejected = False
+        self._booking_billed: str | None = None  # a resume's booking of a dead process (row AUTH)
 
     # -- the contract --
 
@@ -291,7 +330,12 @@ class ClaudeAgentRuntime:
         data: dict[str, Any] = {"session_id": session_id, "reason": "resume"}
         self.booked_through = session.get("booked_through")
         if session.get("unfinished"):
-            data.update(await self._book_transcript(found[-1], session.get("booked_through")))
+            # Billed as the dead process was (its ``session.open``'s ``billed``, row AUTH).
+            self._booking_billed = session.get("billed")
+            try:
+                data.update(await self._book_transcript(found[-1], session.get("booked_through")))
+            finally:
+                self._booking_billed = None
         if session.get("tail") is not None:
             data["rewritten"] = await asyncio.to_thread(
                 _rewrite_tail, found[-1], session["tail"], dict(session.get("answers") or {}))
@@ -307,9 +351,9 @@ class ClaudeAgentRuntime:
         from auto_research.guard.server import sdk_mcp_server
         from auto_research.models.providers import media_capability, media_limits
         from auto_research.sandbox import jail
-        from auto_research.sandbox.coder.claude_sdk import _with_live_anthropic_key
+        from auto_research.models.logins import resolve_credential
         from auto_research.sandbox.workspace import agent_dir
-        from auto_research.units.runtimes import agent_jail, agent_launcher, prune_home
+        from auto_research.units.runtimes import agent_jail, prune_home
 
         self.spec = spec
         unit = self.unit
@@ -341,7 +385,6 @@ class ClaudeAgentRuntime:
             env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(max_tokens)
         if member.base_url:
             env["ANTHROPIC_BASE_URL"] = member.base_url
-        env = _with_live_anthropic_key(env, member.key_env) or env
         binary = jail.harness_binary(self.name)
         if binary is None:
             raise RuntimeError(f"the {self.name} CLI cannot be found, so the unit's session cannot start")
@@ -354,7 +397,8 @@ class ClaudeAgentRuntime:
         network = definition is None or definition.reach.network
         env["CLAUDE_CODE_SHELL_PREFIX"] = str(_shell_prefix(launch, member, network=network))
         policy = dataclasses.replace(place.policy, ro=(*place.policy.ro, str(launch)))
-        launcher, env = agent_launcher(unit, member, binary, policy, launch, env, name="claude-jailed")
+        self._env, self._launcher_args = env, (unit, member, binary, policy, launch)
+        launcher, env = self._launcher(resolve_credential(member))
         names = spec.door.tools.names()
         tools = list(dict.fromkeys(t for name in names if name in self.omit for t in NATIVE.get(name, ())))
         if PAPER_TOOL in names and "Read" not in tools:  # a paper is read natively, from the unit's /tmp
@@ -411,6 +455,7 @@ class ClaudeAgentRuntime:
         documents = [*(d for m in history if isinstance(m, ModelMessage) for d in m.documents),
                      *message.documents]
         self._turns += 1
+        self._login_error, self._limit_resets, self._limit_rejected = None, None, False
         self._ids.clear()  # ids a call of an earlier SDK turn never took
         self._in_turn, self._interrupted = True, False
         if figures or documents:
@@ -514,10 +559,74 @@ class ClaudeAgentRuntime:
         finally:
             await client.disconnect()
 
-    async def reseed(self, history: list) -> None:
+    def _launcher(self, credential: Any) -> tuple[Any, dict[str, str]]:
+        """The CLI's launcher and environment for ``credential`` (row AUTH): its variables (the token,
+        or the live key) over the session's environment, the pass-list keeping that credential's
+        names only (``agent_env.agent_env_names``), so a process on the login holds no key."""
+        from auto_research.units.runtimes import agent_launcher
+
+        unit, member, binary, policy, launch = self._launcher_args
+        self.credential = credential
+        env = {**self._env, **dict(credential.env)}
+        return agent_launcher(unit, member, binary, policy, launch, env, name="claude-jailed", credential=credential)
+
+    async def fail_over(self, cause: Any) -> str | None:
+        """The login was refused (``Runtime.fail_over``, row AUTH, main's rule 9): blocked
+        (``models.logins.refuse_login``), the ended process closed (what it streamed booked), and the
+        recorded session reopened (R2e's ``resume``) in a new CLI process on the next credential, its
+        ``session.open`` line ``reason: "failover"``. ``None`` when no key is left (nothing changed)."""
+        from auto_research.models.logins import refuse_login, resolve_credential
+
+        member = self.unit.model.config
+        refuse_login(member.provider, reason=cause.reason, resets_at=cause.resets_at)
+        credential = resolve_credential(member)
+        if credential.login or not credential.env or self.session_id is None:
+            return None
+        self._closing = True
+        self._poke()
+        reader, self._reader = self._reader, None
+        client, self._client = self._client, None
+        await _stopped(reader)
+        await self._book_unfinished()
+        try:
+            if client is not None:
+                await client.disconnect()
+        finally:
+            if reader is not None:
+                reader.cancel()
+                await asyncio.gather(reader, return_exceptions=True)
+        while not self._events.empty():  # the ended process's, never read by a turn
+            self._events.get_nowait()
+        self._closing = False
+        self._in_turn = self._interrupted = False
+        self._owner, self._open, self._last, self._resend = None, None, None, []
+        self._sent.clear()
+        if self._fallback is not None:
+            self._fallback.cancel()
+        self._fallback, self._streaming, self._unechoed, self._flight = None, False, [], set()
+        self._cost_key = f"{getattr(self.unit, 'agent_key', None) or self.unit.role}/{uuid.uuid4().hex[:8]}"
+        launcher, env = self._launcher(credential)
+        self._options = dataclasses.replace(self._options, env=env, cli_path=str(launcher))
+        try:
+            await self._connect(resume=self.session_id)
+        except Exception as exc:  # noqa: BLE001 — the CLI would not take the session up (R2e)
+            from auto_research.harness.runtime import SessionNotResumable
+
+            client, self._client = self._client, None
+            if client is not None:
+                await asyncio.gather(client.disconnect(), return_exceptions=True)
+            raise SessionNotResumable(f"the {self.name} CLI did not resume it on the key: {exc!r}") from exc
+        report = getattr(self.spec, "on_session", None)
+        if report is not None:
+            await report({"session_id": self.session_id, "reason": "failover",
+                          "booked_through": self.booked_through})
+        return credential.label
+
+    async def reseed(self, history: list, *, reason: str = "compaction") -> None:
         """A new CLI process on the session's options (a fresh conversation, the old process
         ended); ``history`` goes before the next ``send`` as a new session's history does. Its cost
-        is a new process's (a cumulative figure of its own)."""
+        is a new process's (a cumulative figure of its own). ``reason`` names it on ``session.open``
+        (``compaction``; ``failover`` when a refused login's session could not be reopened)."""
         self._closing = True
         self._poke()
         reader, self._reader = self._reader, None
@@ -547,7 +656,7 @@ class ClaudeAgentRuntime:
         self._options = dataclasses.replace(self._options, session_id=self.session_id)
         report = getattr(self.spec, "on_session", None)  # a spec with no driver records nothing
         if report is not None:
-            await report({"session_id": self.session_id, "reason": "compaction"})
+            await report({"session_id": self.session_id, "reason": reason})
         await self._connect()
 
     async def _connect(self, resume: str | None = None) -> None:
@@ -706,6 +815,7 @@ class ClaudeAgentRuntime:
     async def _on(self, message: Any) -> None:
         from claude_agent_sdk import (
             AssistantMessage,
+            RateLimitEvent,
             ResultMessage,
             StreamEvent,
             SystemMessage,
@@ -714,6 +824,14 @@ class ClaudeAgentRuntime:
             UserMessage,
         )
 
+        if isinstance(message, RateLimitEvent):
+            info = message.rate_limit_info
+            if info.status == "rejected":  # the subscription refused the request (its usage limit)
+                self._limit_rejected = True
+                self._limit_resets = float(info.resets_at) if info.resets_at is not None else None
+            return
+        if isinstance(message, AssistantMessage) and message.error:
+            self._login_error = str(message.error)
         if isinstance(message, SystemMessage):
             if message.subtype == "init":
                 self.session_id = message.data.get("session_id") or self.session_id
@@ -792,6 +910,8 @@ class ClaudeAgentRuntime:
     def _stream(self, event: Mapping[str, Any]) -> None:
         kind = event.get("type")
         if kind == "message_start":
+            # A request's own login signals only (row AUTH): an earlier request's never classify it.
+            self._login_error, self._limit_resets, self._limit_rejected = None, None, False
             message = event.get("message") or {}
             self._open = _request(message.get("id"), message.get("usage"))
             self._streamed = message.get("id") or self._streamed
@@ -871,10 +991,24 @@ class ClaudeAgentRuntime:
         elif message.is_error:
             status = getattr(message, "api_error_status", None)
             text = "; ".join(getattr(message, "errors", None) or []) or str(message.result or message.subtype)
-            self._emit(Failed(ClaudeTurnError(f"the {self.name} turn failed: {text}", status),
-                              provider=self.unit.model.config.provider if status else None))
+            provider = self.unit.model.config.provider
+            refused = self._login_refusal(status)
+            if refused is not None:
+                self._emit(Failed(_login_refused(f"the {self.name} turn failed on the login: {text}",
+                                                 provider, refused, status, self._limit_resets),
+                                  provider=provider))
+            else:
+                self._emit(Failed(ClaudeTurnError(f"the {self.name} turn failed: {text}", status),
+                                  provider=provider if status else None))
         else:
             self._emit(Stopped(stop=last.stop if last else "unknown", content=last.content if last else ""))
+
+    def _login_refusal(self, status: int | None) -> str | None:
+        """The refusal a failed turn on the login stands for (:func:`login_refusal`); ``None`` off the
+        login."""
+        if self.credential is None or not self.credential.login:
+            return None
+        return login_refusal(status, self._login_error, self._limit_rejected)
 
     def _end_turn(self) -> None:
         """Our SDK turn is over: its deferred interrupt dropped, its never-echoed steers moved out of
@@ -967,7 +1101,7 @@ class ClaudeAgentRuntime:
         token = self._booking_instance()
         try:
             for usage in usages:  # one row per request, each priced from its own usage object
-                await meter.record_call(role, self.unit.model.config, usage)
+                await meter.record_call(role, self.unit.model.config, usage, billed=self._billed())
         except Exception:  # noqa: BLE001 — cost accounting never breaks a turn
             pass
         finally:
@@ -1022,11 +1156,17 @@ class ClaudeAgentRuntime:
             await meter.record_session_total(
                 role=model_role(getattr(getattr(self.unit, "definition", None), "model", None) or self.unit.role),
                 member=member.name, provider=member.provider, model=member.model,
-                session_id=key or self._cost_key, cumulative_usd=float(total))
+                session_id=key or self._cost_key, cumulative_usd=float(total), billed=self._billed())
         except Exception:  # noqa: BLE001 — cost accounting never breaks a turn
             pass
         finally:
             CURRENT_INSTANCE.reset(token)
+
+    def _billed(self) -> str:
+        """Who pays for this process's requests: the subscription on the login, else the API; a
+        dead process's requests booked at a resume, as its ``session.open`` recorded."""
+        recorded = getattr(self, "_booking_billed", None)
+        return recorded or getattr(getattr(self, "credential", None), "billed", None) or "api"
 
     async def _blocks(self, text: str, figures: Sequence[Any], documents: Sequence[Any]) -> list[dict]:
         """A user message with media as the API's content blocks, each medium through the model-input
@@ -1050,8 +1190,9 @@ class ClaudeAgentRuntime:
         return blocks
 
 
-#: The key variables a shell command of the CLI never sees (with the member's own ``key_env``).
-KEY_VARIABLES = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+#: The key variables a shell command of the CLI never sees (with the member's own ``key_env``): the
+#: login token too (row AUTH), which the CLI itself reads.
+KEY_VARIABLES = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
 
 
 #: Runs a command in a user and network namespace of its own, the caller's uid kept, the mounts
@@ -1132,6 +1273,13 @@ def _rewrite_tail(transcript: Path, tail: Mapping[str, Any], answers: Mapping[st
     temporary.write_text("\n".join([*lines[: cut + 1], *written]) + "\n", encoding="utf-8")
     temporary.replace(transcript)
     return len(written)
+
+
+def _login_refused(text: str, provider: str, reason: str, status: int | None, resets_at: float | None) -> Any:
+    from auto_research.harness.runtime import LoginRefused
+
+    return LoginRefused(text, provider=provider, reason=reason, status=status,
+                        resets_at=resets_at if reason == "usage_limit" else None)
 
 
 def _shell_prefix(folder: Any, member: Any, *, network: bool = True) -> Any:

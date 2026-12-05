@@ -587,6 +587,9 @@ class SessionDriver:
         line = {"turn": self._turn, "runtime": getattr(runtime, "name", None), "session_id": session_id,
                 "home": str(getattr(runtime, "home", None) or "") or None, **dict(data),
                 "tools_sha256": self._tools_sha(runtime)}
+        credential = getattr(runtime, "credential", None)
+        if credential is not None:  # what the process signs in with, by name only (row AUTH)
+            line.update(credential=credential.label, billed=credential.billed)
         await self.unit._record(
             SESSION_OPEN, level=4,
             summary=f"{self.unit.agent_key or self.unit.role} opened session {session_id} ({line['reason']})",
@@ -719,9 +722,11 @@ NO_SESSION_EVENT = "no_session"
 #: A unit's runtime sessions on the ledger (step 5 R2e; actor: the instance), written by
 #: :class:`SessionDriver`: ``session.open {turn, runtime, session_id, home, reason, tools_sha256}``
 #: once the runtime knows a session's id (``reason``: ``fresh``, ``resume``, ``reseed``,
-#: ``compaction``; a resume adds what it booked and injected), ``session.closed {session_id, home,
-#: home_bytes}`` once the driver closed it, ``session.reseed {turn, reason, session_id}`` when a
-#: recorded session could not be reopened and one starts anew from the ledger's rebuild.
+#: ``compaction``, ``failover``; a resume adds what it booked and injected; ``credential``
+#: ``login|primary|fallback1`` and ``billed`` ``subscription|api`` for a runtime that names them, row
+#: AUTH), ``session.closed {session_id, home, home_bytes}`` once the driver closed it,
+#: ``session.reseed {turn, reason, session_id}`` when a recorded session could not be reopened and
+#: one starts anew from the ledger's rebuild.
 SESSION_OPEN = "session.open"
 SESSION_CLOSED = "session.closed"
 SESSION_RESEED = "session.reseed"
