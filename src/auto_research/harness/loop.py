@@ -465,11 +465,12 @@ def harness_answer(run: ToolRun) -> ToolOutcome | None:
             is_error=True,
         )
     if call.arguments_error:
-        # A garbled call is answered, never run on empty arguments ([I4]).
+        # A garbled or cut-off call is answered, never run on what arrived ([I4], row CAP).
         return ToolOutcome(
             text=(
-                f"{call.name} was not run: its arguments were not valid JSON "
-                f"({call.arguments_error}). Re-issue the call with valid JSON arguments."
+                f"{call.name} was not run: its arguments were incomplete or not valid JSON "
+                f"({call.arguments_error}). Re-issue the call with complete, valid JSON "
+                "arguments."
             ),
             is_error=True,
         )

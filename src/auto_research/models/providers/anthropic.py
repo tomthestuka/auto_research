@@ -26,6 +26,7 @@ from auto_research.models.types import (
     ToolCall,
     ToolResultMessage,
     ToolResultPart,
+    CUT_OFF_ARGUMENTS,
     stop_from_anthropic,
 )
 from auto_research.models.providers._streaming import (
@@ -38,11 +39,15 @@ from auto_research.models.providers._streaming import (
 from auto_research.schemas import DocumentRef, FigureRef
 
 
-MAX_TOKENS = 21000
+MAX_TOKENS = 128000
 """The output cap every Anthropic request carries. The Messages API requires ``max_tokens``
 ("The maximum number of tokens to generate before stopping … Required",
 platform.claude.com/docs/en/api/messages/create), so this is the one output cap in the system; it
-bounds thinking and the answer together. Read by this adapter, the claude-agent-sdk runtime
+bounds thinking and the answer together. It is the documented maximum of the configured models
+("Max output 128K tokens" for Claude Fable 5, Opus 5 and Sonnet 5,
+platform.claude.com/docs/en/about-claude/models/overview); preflight ``anthropic_max_output``
+refuses a member whose model the Models API reports a lower ``max_tokens`` for
+(:func:`check_anthropic_max_output`). Read by this adapter, the claude-agent-sdk runtime
 (``CLAUDE_CODE_MAX_OUTPUT_TOKENS``) and compaction's output reserve
 (``providers.output_limit``); a member's ``parameters`` cannot set it (``RoleModelConfig``)."""
 
@@ -188,6 +193,46 @@ def _limits_for(config: RoleModelConfig) -> MediaLimits:
         max_images=600 if window > 200_000 else _LIMITS.max_images,
         max_pdf_pages=600 if window >= 1_000_000 else _LIMITS.max_pdf_pages,
     )
+
+
+async def check_anthropic_max_output() -> None:
+    """Launch preflight ``anthropic_max_output``: every configured Anthropic member's model allows
+    :data:`MAX_TOKENS`, as the vendor reports it.
+
+    Each distinct model is asked once through the Models API, ``GET /v1/models/{model_id}``, whose
+    ``ModelInfo.max_tokens`` is the model's maximum output (platform.claude.com/docs/en/api/models).
+    A lower maximum refuses the launch, naming each member on that model and both numbers; an
+    answer without the field is a :class:`~auto_research.preflight.PreflightWarning` (unproven,
+    not refused). The client is looked up on the ``anthropic`` module at call time and closed.
+    """
+    import anthropic
+
+    from auto_research.models.registry import load_registry
+    from auto_research.preflight import PreflightWarning
+
+    members: dict[str, list[str]] = {}
+    for role, group in sorted(load_registry().config.roles.items()):
+        for member in group.members:
+            if member.provider == ANTHROPIC:
+                members.setdefault(member.model, []).append(f"role {role}, member {member.name}")
+    if not members:
+        return
+    refused: list[str] = []
+    unreported: list[str] = []
+    async with anthropic.AsyncAnthropic(api_key=active_key(ANTHROPIC), max_retries=0) as client:
+        for model, users in members.items():
+            reported = getattr(await client.models.retrieve(model), "max_tokens", None)
+            if reported is None:
+                unreported.append(f"model {model} ({'; '.join(users)})")
+            elif reported < MAX_TOKENS:
+                refused.extend(f"{user}: model {model} allows at most {reported} output tokens, "
+                               f"below the adapter's cap of {MAX_TOKENS}" for user in users)
+    if refused:
+        raise RuntimeError("; ".join(refused))
+    if unreported:
+        raise PreflightWarning(
+            "the Models API reports no max_tokens for " + "; ".join(unreported)
+            + f", so the adapter's cap of {MAX_TOKENS} output tokens is unproven for it")
 
 
 class AnthropicProvider:
@@ -454,13 +499,21 @@ class AnthropicProvider:
                     ToolCall(id=block.id, name=block.name, arguments=dict(block.input or {}))
                 )
 
+        stop = stop_from_anthropic(response)
+        if (stop == "truncated" and response.content
+                and getattr(response.content[-1], "type", None) == "tool_use"):
+            # The output limit cut the last block mid-call: what arrived of its input (the SDK's
+            # partial parse, `{}` at worst) is never run (row CAP; F-1, ledger ar-b6f9d331).
+            tool_calls[-1] = tool_calls[-1].model_copy(
+                update={"arguments_error": CUT_OFF_ARGUMENTS})
+
         usage = getattr(response, "usage", None)
         return ModelResponse(
             content="".join(text_parts),
             parsed=parsed,
             tool_calls=tool_calls,
             usage=_anthropic_usage(usage),
-            stop=stop_from_anthropic(response),
+            stop=stop,
             has_unresolved_server_tool=_has_unresolved_server_tool(provider_parts),
             context_edits=_context_edits(response) + (
                 [{"type": "thinking_dropped", "from_message": dropped_from}]

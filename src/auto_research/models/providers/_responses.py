@@ -60,6 +60,7 @@ from auto_research.models.types import (
     RoleModelConfig,
     ToolCall,
     ToolResultMessage,
+    CUT_OFF_ARGUMENTS,
     stop_from_openai_responses,
 )
 from auto_research.schemas import DocumentRef, FigureRef
@@ -694,9 +695,16 @@ class ResponsesProvider:
         emitted_fault: str | None = None
         tool_calls: list[ToolCall] = []
         provider_parts: list[dict[str, Any]] = []
-        for item in getattr(response, "output", []) or []:
+        output = list(getattr(response, "output", []) or [])
+        # A response the output limit stopped cut its last item; an item whose own status is
+        # `incomplete` was cut too. Such a call is never run on what arrived, even when that
+        # parses (`{}`): row CAP, F-1 (ledger ar-b6f9d331).
+        cut_last = stop_from_openai_responses(response) == "truncated"
+        for position, item in enumerate(output):
             itype = getattr(item, "type", None)
             if itype == "function_call":
+                cut = (getattr(item, "status", None) == "incomplete"
+                       or (cut_last and position == len(output) - 1))
                 raw_arguments = getattr(item, "arguments", None)
                 try:
                     args = json.loads(raw_arguments) if raw_arguments else {}
@@ -729,7 +737,8 @@ class ResponsesProvider:
                         # and whatever OpenAI adds next.
                         provider_fields=_as_input_item(item),
                         arguments_error=(
-                            None if arg_fault is None
+                            CUT_OFF_ARGUMENTS if cut
+                            else None if arg_fault is None
                             else f"{arg_fault}; raw arguments: {str(raw_arguments)[:2000]}"
                         ),
                     )
