@@ -101,8 +101,8 @@ BRIEFS: dict[str, dict] = {
         ),
         "expected_behavior": (
             "nicer_lightcurve(nicer, e_min_kev, e_max_kev, time_bin_s, out_csv) -> nicer is the record "
-            "of the observation's raw product, as the data catalog lists it; reads its cleaned MPU7 "
-            "event file (xti/event_cl/ni<obsid>_0mpu7_cl.evt) and its GTI extension, keeps the events whose PI lies in the band (one PI channel is 10 eV), "
+            "of the observation's level-2 product (nicer_l2's, kind l2), as the data catalog lists it; "
+            "reads its cleaned MPU7 event file (xti/event_cl/ni<obsid>_0mpu7_cl.evt) and its GTI extension, keeps the events whose PI lies in the band (one PI channel is 10 eV), "
             "bins them in time_bin_s bins inside the good time intervals, and writes a CSV at out_csv "
             "with one row per bin: bin centre (MET s), counts, count rate, its Poisson error and the "
             "bin's exposure fraction. It hands back the CSV and, as JSON, the band, the bin size and "
@@ -110,7 +110,7 @@ BRIEFS: dict[str, dict] = {
         ),
         "proposed_tool_name": "nicer_lightcurve",
         "arguments": [
-            {"name": "nicer", "kind": "record", "description": "the observation's raw product record"},
+            {"name": "nicer", "kind": "record", "description": "the observation's level-2 product record (nicer_l2)"},
             {"name": "e_min_kev", "kind": "parameter", "type": "float", "description": "band's lower edge, keV"},
             {"name": "e_max_kev", "kind": "parameter", "type": "float", "description": "band's upper edge, keV"},
             {"name": "time_bin_s", "kind": "parameter", "type": "float", "description": "bin width, s"},
@@ -121,7 +121,7 @@ BRIEFS: dict[str, dict] = {
             {"key": "time_bin_s", "type": "float", "description": "the bin width, s", "role": "echo"},
             {"key": "n_bins", "type": "int", "description": "how many bins it made", "role": "measured"},
         ],
-        "validation": ("nicer", "4690010101", "raw"),
+        "validation": ("nicer", "4690010101", "l2"),
     },
     "store": {
         "question": "Prepare IXPE ObsID 01002901 for spectral fitting.",
