@@ -198,7 +198,9 @@ criterion, scratch folder and the documents to read; this part holds what every 
   - **A report-only agent** returns its report's text in its reply: a gitignored file in an unchanged worktree is
     removed with it.
 - **Worktree:** work in the git worktree you were started in and commit on its branch; main merges. The editable install
-  points at the main checkout, so run every test with `PYTHONPATH=<worktree>/src`.
+  points at the main checkout, so run every test with `PYTHONPATH=<worktree>/src`. `config/orchestration.yaml` is machine-local and
+  untracked (user 2026-12-05): copy the main checkout's into a new worktree before testing; a row adding a setting
+  adds it to `orchestration.yaml.example` and sends main the line for the main checkout's copy.
 - **Plan files** (user ruling 2026-12-03; gitignored, in the main checkout's root): one **master plan** per session,
   `tmp_plan_master_<name>.md` (the session's goals, its modules and their status, main's rulings, and the machine's
   one "Suite running" line); one **module plan** per module, `tmp_plan_module_<name>.md` (the module's rows, each row's
