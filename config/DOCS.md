@@ -45,7 +45,7 @@ uninstalled configuration rather than silently falling back here.
   Z1d), never a key here; a retired `vision`/`documents` key is refused at load. No member's
   `parameters` names `stream`, `max_tokens` or `max_output_tokens`, refused at load (row M1,
   2026-12-01): every call streams, Anthropic's required output cap is the adapter's constant
-  (`models.providers.anthropic.MAX_TOKENS`, 21000; the claude-agent-sdk runtime and compaction's
+  (`models.providers.anthropic.MAX_TOKENS`, 128000, the documented maximum, row CAP; the claude-agent-sdk runtime and compaction's
   output reserve read it too), and no member carries an optional output cap (ruling 2026-09-02:
   a vendor bills what it generated, and a cap only destroys the call that reaches it).
   Loaded and validated by `auto_research.models.registry`. Required roles:
@@ -223,14 +223,14 @@ uninstalled configuration rather than silently falling back here.
     ingest keeps 1: a retried completion is answered without its version id). Once they are spent,
     botocore's transport errors read as the store not answering and a 5xx as the store failing (both an
     outage, a run incident); a 4xx is its answer.
-- `orchestration.yaml.model_silence_timeout_s` (120) and `model_attempt_timeout_s` (900) — the
+- `orchestration.yaml.model_silence_timeout_s` (120) and `model_attempt_timeout_s` (3600) — the
   two limits on one streamed model call attempt (`env.model_call_timeouts`, read per call; row M1,
   2026-12-01). Silence is the SDK client's timeout on every phase: a stream that sends no byte for
   that long is a dead connection (a thinking model streams events, Anthropic adds `ping`s, so a
   live answer never goes quiet that long; measured gaps: OpenAI 5 s, Anthropic 30 s). The attempt
-  limit is a backstop on the whole attempt (15 min, user ruling 2026-12-02). Both end the attempt
+  limit is a backstop on the whole attempt (60 min since row CAP, main 2026-12-05: a 128000-token Anthropic answer at 40 tokens/s is ~53 min; 15 min before, user ruling 2026-12-02). Both end the attempt
   with a transient error; `provider_retry_*` decides what follows, except that an attempt cut by the
-  backstop is retried at most once (a call that ran 15 minutes is unlikely to finish next time, and
+  backstop is retried at most once (a call that ran its whole backstop is unlikely to finish next time, and
   eight retries would hold it for hours) and read as its limit, likely to recur. A vendor's
   `retry-after` is honoured as the cooldown, capped at `provider_retry_max_cooldown_s`. They replace the Responses client's 300 s per-read
   timeout.
@@ -578,3 +578,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   login (`<runtime_dir>/logins/openai-codex/auth.json`) whose `last_refresh` is older is refreshed once
   at launch (preflight `harness_logins`, `models/DOCS.md`), so no session starts on a token near its end
   and no two sessions refresh one file at once.
+- 2026-12-05 — Row CAP: `anthropic.MAX_TOKENS` 21000 → 128000 (the documented maximum) and `model_attempt_timeout_s` 900 → 3600 (main's ruling R2: a whole 128000-token answer at 40 tokens/s is ~53 min; the 120 s silence limit still catches a stall).

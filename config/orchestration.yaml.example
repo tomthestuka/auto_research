@@ -46,7 +46,7 @@ provider_retry_max: 8                # retries per model call after the first fa
 provider_retry_base_cooldown_s: 60   # first cooldown; doubles each retry, jittered down so agents desynchronize
 provider_retry_max_cooldown_s: 600   # cooldown ceiling
 model_silence_timeout_s: 120         # a model stream silent this long is a dead connection (transient)
-model_attempt_timeout_s: 900         # backstop on one streamed model call attempt (retried once)
+model_attempt_timeout_s: 3600        # backstop on one streamed model call attempt (retried once)
 runtime_context_usage_timeout_s: 10  # wait for an SDK runtime's own context figure, else the request's own reading
 
 # ── Runtime waits (seconds; the reasons in config/DOCS.md "Runtime waits") ──

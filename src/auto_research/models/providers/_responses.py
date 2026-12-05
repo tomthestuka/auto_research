@@ -61,6 +61,7 @@ from auto_research.models.types import (
     ToolCall,
     ToolResultMessage,
     CUT_OFF_ARGUMENTS,
+    REFUSED_TURN_ARGUMENTS,
     stop_from_openai_responses,
 )
 from auto_research.schemas import DocumentRef, FigureRef
@@ -692,15 +693,20 @@ class ResponsesProvider:
         tool_calls: list[ToolCall] = []
         provider_parts: list[dict[str, Any]] = []
         output = list(getattr(response, "output", []) or [])
-        # A response the output limit stopped cut its last item; an item whose own status is
-        # `incomplete` was cut too. Such a call is never run on what arrived, even when that
-        # parses (`{}`): row CAP, F-1 (ledger ar-b6f9d331).
-        cut_last = stop_from_openai_responses(response) == "truncated"
+        # A call the output limit cut is never run on what arrived, even when that parses
+        # (`{}`): row CAP, F-1 (ledger ar-b6f9d331). An item's own `status` decides when it has
+        # one; an item without a status is read as cut when it is the last item of a truncated
+        # response (review 6a: an item rebuilt from `output_item.done` events carries its own).
+        # A refusal runs no call of its response (review R1; Anthropic's "a refusal can cut a
+        # tool_use off mid-input, so never execute that turn's tools", claude-api skill,
+        # shared/tool-use-concepts.md, holds for `content_filter` alike).
+        stop = stop_from_openai_responses(response)
         for position, item in enumerate(output):
             itype = getattr(item, "type", None)
             if itype == "function_call":
-                cut = (getattr(item, "status", None) == "incomplete"
-                       or (cut_last and position == len(output) - 1))
+                status = getattr(item, "status", None)
+                cut = (status == "incomplete" if status is not None
+                       else stop == "truncated" and position == len(output) - 1)
                 raw_arguments = getattr(item, "arguments", None)
                 try:
                     args = json.loads(raw_arguments) if raw_arguments else {}
@@ -733,7 +739,8 @@ class ResponsesProvider:
                         # and whatever OpenAI adds next.
                         provider_fields=_as_input_item(item),
                         arguments_error=(
-                            CUT_OFF_ARGUMENTS if cut
+                            REFUSED_TURN_ARGUMENTS if stop == "refusal"
+                            else CUT_OFF_ARGUMENTS if cut
                             else None if arg_fault is None
                             else f"{arg_fault}; raw arguments: {str(raw_arguments)[:2000]}"
                         ),

@@ -654,10 +654,15 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   `account_wide`: status 401/403 or every key spent. `HarnessFault(*, agent, action, cause,
   tool="")`, `status_code` always `None` (no provider answered), with `told` (who was told of it before it was raised, set by the host's hook; class default `None`) and `incident` (its cause a `RunIncident`; `account_wide` reads it, so the run stops). `RunIncident` — a fault of our code that hits every agent of the run (a shared service that did not answer once its own retries were spent; row RC0, user ruling 2026-11-23 two failure scopes): the turn it ends is the run's incident, never the unit's. `ReactBudgetExhausted` — a spent cap and grace window.
 - `harness_answer(run) -> ToolOutcome | None` — the harness's own answer to a call it never runs
-  (no such tool, `arguments_error` set (garbled JSON, or a call the output limit cut, row CAP:
-  "`{name}` was not run: its arguments were incomplete or not valid JSON (`{arguments_error}`).
-  Re-issue the call with complete, valid JSON arguments."), an undeclared argument, in that
-  order), or `None`; the innermost
+  (no such tool, `arguments_error` set, an undeclared argument, in that order), or `None`. For
+  `arguments_error`: a call the output limit cut (`CUT_OFF_ARGUMENTS`, row CAP) reads "`{name}`
+  was not run: the output budget ran out before its arguments were complete; re-issue it
+  shorter, or split the work across several calls."; a call of a refused response
+  (`REFUSED_TURN_ARGUMENTS`, review R1) "`{name}` was not run: the response stopped at a
+  refusal, … so no call of that response runs. Re-issue the calls the work still needs in your
+  next response."; any other (garbled JSON) "`{name}` was not run: its arguments were incomplete
+  or not valid JSON (`{arguments_error}`). Re-issue the call with complete, valid JSON
+  arguments."; the innermost
   layer (`_execute`) and the channel guard (`guard.channel.ChannelGuard`) both use it.
 - `continuation_for(response, terminal) -> str | None`, `last_turn_has_unresolved_server_tool(messages)
   -> bool`, `provider_status(exc) -> int | None`, `safe_repr(value) -> str` / `safe_str(value) ->
@@ -770,3 +775,4 @@ the body (fault routing and the cancel rule, compaction).
 - 2026-12-05 — Row AUTH: `runtime.LoginRefused` and the optional `Runtime.fail_over`; `DrivenTurn`'s
   `Failed` branch fails a refused login over (`FAILOVER_EVENT` `auth.failover`, `FAILOVER_NOTICE`), the
   turn going on; no key left is today's account-wide failure.
+- 2026-12-05 — Row CAP review fixes: `harness_answer` answers a cut-off call by telling the model to re-issue it shorter or split the work (review 5), and a call of a refused response as not run (`REFUSED_TURN_ARGUMENTS`, review R1).

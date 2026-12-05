@@ -23,7 +23,8 @@ providers by editing YAML alone
   connection shows as silence, never as a cut-off request. Each attempt has two limits, both in
   `orchestration.yaml` (`env.model_call_timeouts`): **silence** (`model_silence_timeout_s`, 120 s,
   the client's timeout on every phase: no byte for that long raises the SDK's timeout) and a
-  **backstop** (`model_attempt_timeout_s`, 900 s, on the whole attempt). Both are transient for
+  **backstop** (`model_attempt_timeout_s`, 3600 s, on the whole attempt: a 128000-token Anthropic
+  answer at 40 tokens/s is ~53 min; review R2). Both are transient for
   `retry.py`, as is a stream that closes before its terminal event, but an attempt cut by the
   backstop is retried at most once (`retry._BACKSTOP_RETRIES`; user ruling 2026-12-02), and a
   reader names it as its limit, "the call ran past its 15-minute limit", likely to recur
@@ -487,8 +488,13 @@ member on `auto_research` reads no login and passes none.
   parse (Responses dialect), or to `CUT_OFF_ARGUMENTS` ("cut off at the output limit before its
   arguments were complete", row CAP) when the output limit cut the call: a response whose stop class
   is `truncated` marks its last output block when that block is a tool call (Anthropic, Responses,
-  Google), and Responses also every `function_call` item whose `status` is `incomplete` (overriding
-  a parse error's text); earlier complete calls stay unmarked. `harness_answer` answers such a call
+  Google); in Responses an item's own `status` decides when it has one (`incomplete` cut,
+  overriding a parse error's text; `completed` whole), the position rule reading only an item
+  without a status; earlier complete calls stay unmarked. A response whose stop class is
+  `refusal` (Anthropic `refusal`, Responses `content_filter`, Google `SAFETY` and the other refusal
+  reasons) marks **every** call `REFUSED_TURN_ARGUMENTS` (review R1: "a refusal can cut a tool_use
+  off mid-input, so never execute that turn's tools", claude-api skill,
+  `shared/tool-use-concepts.md`). `harness_answer` answers such a call
   with an error result instead of running it.
 - `ModelMessage(role, content, figures=[], documents=[])` — a text message; a user message may carry figures
   (the turn's first-call figures, a boundary transcript's newest sets), which every adapter renders
@@ -609,11 +615,15 @@ member on `auto_research` reads no login and passes none.
   CLI lowers a value above a model's cap to the cap, code.claude.com/docs/en/env-vars) and
   compaction's output reserve (the forced line keeps min(128000, 20000) = 20000).
   `check_anthropic_max_output()` (async, preflight `anthropic_max_output`, right after
-  `member_capabilities`): each distinct model of the configured Anthropic members asked once through
-  the Models API (`client.models.retrieve`, `ModelInfo.max_tokens`, platform.claude.com/docs/en/api/
-  models; `anthropic.AsyncAnthropic` read at call time, `max_retries=0`, closed after); a maximum
-  below `MAX_TOKENS` refuses the launch naming role, member, model and both numbers; an answer
-  without the field is a `PreflightWarning`. `_stream(messages_api,
+  `member_capabilities`): only Anthropic members on our own harness (`runtime == "auto_research"`;
+  the claude-agent-sdk CLI lowers its cap to the model's itself, and a login-only SDK member holds
+  no key), each distinct (model, key) asked once through the Models API with the member's own key
+  (`keys.resolve_key(provider, key_env or the primary)`; `client.models.retrieve`,
+  `ModelInfo.max_tokens`, platform.claude.com/docs/en/api/models; `anthropic.AsyncAnthropic` read
+  at call time, closed after), under `retry.call_with_transient_retry` and within
+  `media_probe.PROBE_TIMEOUT_S` (180 s), retries included; a maximum below `MAX_TOKENS`, an error,
+  or no answer within the bound refuses the launch naming role, member and model (and both
+  numbers); an answer without the field is a `PreflightWarning`. `_stream(messages_api,
   request, seen)` sends one request through the SDK's `messages.stream`
   and returns the accumulated message: no `message_stop` → `StreamInterrupted`; an `error` event →
   `StreamErrorEvent` with `_ERROR_STATUS[type]` (the errors page's type → status table);
@@ -861,3 +871,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   login refuses a live API-key login, `preferred_auth_method` ignored (probe
   `scratchpad/auth_cap/AUTH/probe_forced.py`, offline). Main's ruling (B): Codex fails over in a new
   app-server on the key.
+- 2026-12-05 — Row CAP review fixes (main's rulings): a `refusal` stop runs no call of its response (`REFUSED_TURN_ARGUMENTS` on every call, all three adapters, R1); `model_attempt_timeout_s` 900 → 3600 (R2); `anthropic_max_output` asks only our-harness members, each with its own key, under transient retries within `PROBE_TIMEOUT_S`, a silent API refused (R3); Responses trusts an item's own `status`, the position rule only for an item without one (6a/6b).
