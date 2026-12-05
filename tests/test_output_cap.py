@@ -66,9 +66,9 @@ def test_the_forced_compaction_line_keeps_its_20k_reserve():
 # ── the launch reads each member's maximum from the Models API ───────────────────────────────
 
 
-def _models_api(monkeypatch, reported):
+def _models_api(monkeypatch, reported, keys=None):
     """The Models API answering ``GET /v1/models/{id}`` with ``max_tokens`` = ``reported`` (absent when
-    ``None``); a Messages call would fail the test."""
+    ``None``); a Messages call would fail the test. ``keys`` collects each model's key header."""
     seen: list[str] = []
 
     def reply(_body):
@@ -76,6 +76,8 @@ def _models_api(monkeypatch, reported):
         assert request.method == "GET" and "/v1/models/" in str(request.url), request.url
         model = str(request.url).rstrip("/").rsplit("/", 1)[-1]
         seen.append(model)
+        if keys is not None:
+            keys[model] = request.headers.get("x-api-key") or request.headers.get("authorization")
         info = {"type": "model", "id": model, "display_name": model, "created_at": "2026-01-01T00:00:00Z"}
         if reported is not None:
             info["max_tokens"] = reported
@@ -106,8 +108,77 @@ def test_a_member_whose_model_allows_the_cap_passes_and_every_anthropic_model_is
     seen = _models_api(monkeypatch, 128000)
     _check()
     configured = {m.model for g in load_registry().config.roles.values() for m in g.members
-                  if m.provider == "anthropic"}
+                  if m.provider == "anthropic" and m.runtime == "auto_research"}
     assert configured and configured <= set(seen)
+
+
+def _anthropic_config(tmp_path, monkeypatch):
+    """Every required role on Anthropic's ``fake-model`` (our harness), the reviewer on
+    ``sdk-model`` driven by claude-agent-sdk, the analyst on ``own-key-model`` with its own key."""
+    import yaml
+
+    from auto_research.models.registry import REQUIRED_ROLES
+
+    roles = {role: {"members": [{"name": f"{role}_member", "provider": "anthropic",
+                                 "model": "fake-model", "parameters": {}}]}
+             for role in REQUIRED_ROLES}
+    roles["reviewer"]["members"][0].update(model="sdk-model", harness="claude-agent-sdk")
+    roles["analyst"]["members"][0].update(model="own-key-model", key_env="OWN_ANTHROPIC_KEY")
+    config = tmp_path / "cfg"
+    config.mkdir()
+    (config / "models.yaml").write_text(yaml.safe_dump({"roles": roles}), encoding="utf-8")
+    monkeypatch.setenv("AUTO_RESEARCH_CONFIG_DIR", str(config))
+    monkeypatch.setenv("OWN_ANTHROPIC_KEY", "own-key")
+
+
+def test_only_our_harness_members_are_asked_each_with_its_own_key(tmp_path, monkeypatch):
+    """Review R3: the claude-agent-sdk CLI lowers its cap to the model's itself (a login-only
+    launch has no key), so only members on our harness are asked, each with the member's key."""
+    _anthropic_config(tmp_path, monkeypatch)
+    keys: dict[str, str | None] = {}
+    seen = _models_api(monkeypatch, 128000, keys)
+    _check()
+    assert sorted(set(seen)) == ["fake-model", "own-key-model"]
+    assert keys["own-key-model"] in ("own-key", "Bearer own-key")
+    assert keys["fake-model"] not in ("own-key", "Bearer own-key")
+
+
+def test_a_models_api_that_never_answers_refuses_the_launch_within_the_bound(tmp_path, monkeypatch):
+    """Review R3: a silent Models API is refused, naming it, within the probe bound."""
+    import time
+
+    from auto_research.models import media_probe
+
+    _anthropic_config(tmp_path, monkeypatch)
+
+    async def silent(_body):
+        await asyncio.sleep(30)
+
+    patch_anthropic(monkeypatch, silent)
+    monkeypatch.setattr(media_probe, "PROBE_TIMEOUT_S", 0.3)
+    started = time.monotonic()
+    with pytest.raises(RuntimeError) as caught:
+        _check()
+    elapsed = time.monotonic() - started
+    from auto_research.preflight import PreflightWarning
+
+    assert not isinstance(caught.value, PreflightWarning)
+    assert "did not answer" in str(caught.value) and "fake-model" in str(caught.value)
+    assert elapsed < 5, elapsed
+
+
+def test_the_attempt_backstop_covers_a_whole_128k_answer(tmp_path, monkeypatch):
+    """Review R2: 128000 tokens at 40 tok/s is ~53 min, so the backstop's default and the
+    example config are 3600 s; the 120 s silence limit still catches a stall."""
+    from pathlib import Path
+
+    import yaml
+
+    from auto_research.env import _TIMEOUT_DEFAULTS
+
+    example = Path(__file__).resolve().parents[1] / "config" / "orchestration.yaml.example"
+    assert yaml.safe_load(example.read_text(encoding="utf-8"))["model_attempt_timeout_s"] == 3600
+    assert _TIMEOUT_DEFAULTS.attempt_s == 3600 and _TIMEOUT_DEFAULTS.silence_s == 120
 
 
 def test_a_member_whose_model_allows_less_than_the_cap_is_refused(monkeypatch):
@@ -184,16 +255,20 @@ def test_a_responses_call_cut_at_the_output_limit_is_marked_cut_off(monkeypatch,
     assert CUT in (cut.arguments_error or ""), cut
 
 
-@pytest.mark.parametrize("leg", ["last item of a truncated response", "an item marked incomplete"])
+@pytest.mark.parametrize("leg", ["last item without a status", "last item marked completed",
+                                 "an item marked incomplete"])
 def test_each_responses_cut_signal_marks_the_call_on_its_own(monkeypatch, leg):
-    """Added after the code (row CAP mutation check): the truncated response's last item and an
-    item's own ``incomplete`` status each mark the call, whichever the other says."""
-    if leg == "last item of a truncated response":
-        items = [_function_call("c1", "note", "{}", "completed"),
-                 _function_call("c2", "author_chain", "{}", "completed")]
+    """Added after the code (row CAP mutation check), changed by review 6a/6b: an item's own
+    ``status`` decides when it has one (``incomplete`` cut, ``completed`` whole, wherever it
+    stands); only an item without a status, last in a truncated response, is read as cut."""
+    if leg != "an item marked incomplete":
+        last = _function_call("c2", "author_chain", "{}", "completed")
+        if leg == "last item without a status":
+            del last["status"]
+        items = [_function_call("c1", "note", "{}", "completed"), last]
         response = responses_response(items, status="incomplete",
                                       incomplete_details={"reason": "max_output_tokens"})
-        expected = [False, True]
+        expected = [False, leg == "last item without a status"]
     else:
         items = [_function_call("c1", "author_chain", "{}", "incomplete"),
                  _function_call("c2", "note", "{}", "completed")]
@@ -238,6 +313,80 @@ def test_a_google_call_cut_at_the_output_limit_is_marked_cut_off(monkeypatch):
     assert CUT in (cut.arguments_error or ""), cut
 
 
+# ── a refusal runs no call of its turn (review R1) ──────────────────────────────────────────
+
+REFUSED = "refusal"
+
+
+def _refused(calls) -> list[bool]:
+    return [REFUSED in (call.arguments_error or "") for call in calls]
+
+
+def test_an_anthropic_refusal_runs_no_call_of_its_turn(monkeypatch):
+    """claude-api skill, shared/tool-use-concepts.md: "a refusal can cut a tool_use off mid-input,
+    so never execute that turn's tools"."""
+    events = _cut_anthropic_events('{"links": [{"name": "x"')
+    message_delta = [e for name, e in events if name == "message_delta"][-1]
+    message_delta["delta"]["stop_reason"] = "refusal"
+    patch_anthropic(monkeypatch, events)
+    response = _anthropic(tools=_TOOLS)
+    assert response.stop == "refusal"
+    assert _refused(response.tool_calls) == [True, True]
+
+
+def test_a_responses_refusal_runs_no_call_of_its_turn(monkeypatch):
+    response = responses_response([_function_call("c1", "note", "{}", "completed"),
+                                   _function_call("c2", "author_chain", "{}", "completed")],
+                                  status="incomplete", incomplete_details={"reason": "content_filter"})
+    patch_openai(monkeypatch, response)
+    out = _openai(tools=_TOOLS)
+    assert out.stop == "refusal"
+    assert _refused(out.tool_calls) == [True, True]
+
+
+@pytest.mark.parametrize("reason", ["SAFETY", "PROHIBITED_CONTENT"])
+def test_a_google_refusal_runs_no_call_of_its_turn(monkeypatch, reason):
+    from auto_research.models.providers.google import GoogleProvider
+
+    parts = [_g_part(function_call=SimpleNamespace(name="note", args={})),
+             _g_part(function_call=SimpleNamespace(name="author_chain", args={}))]
+    response = SimpleNamespace(
+        parsed=None, text="", function_calls=[p.function_call for p in parts],
+        candidates=[SimpleNamespace(content=SimpleNamespace(parts=parts), finish_reason=reason)],
+        usage_metadata=SimpleNamespace(prompt_token_count=3, candidates_token_count=1))
+
+    class _Client:
+        def __init__(self, *a, **k):
+            self.aio = SimpleNamespace(models=self)
+
+        async def generate_content(self, *, model, contents, config):
+            return response
+
+    monkeypatch.setattr("google.genai.Client", _Client)
+    config = RoleModelConfig(name="g", provider="google", model="fake")
+    out = asyncio.run(GoogleProvider().call(_MESSAGES, config, tools=_TOOLS))
+    assert out.stop == "refusal"
+    assert _refused(out.tool_calls) == [True, True]
+
+
+def test_a_refused_turns_call_is_answered_as_not_run():
+    from auto_research.harness.loop import ToolRun, harness_answer
+    from auto_research.harness.tools import Tool
+    from auto_research.models.types import REFUSED_TURN_ARGUMENTS
+
+    ran: list = []
+
+    async def execute(**arguments):
+        ran.append(arguments)
+
+    tool = Tool(name="note", description="d", input_schema=_TOOLS[1]["input_schema"], execute=execute)
+    call = ToolCall(id="c1", name="note", arguments={}, arguments_error=REFUSED_TURN_ARGUMENTS)
+    outcome = harness_answer(ToolRun(call=call, tool=tool, arguments={}))
+    assert outcome is not None and outcome.is_error and not ran
+    assert "note was not run" in outcome.text and REFUSED in outcome.text
+    assert "not valid JSON" not in outcome.text
+
+
 # ── the harness answers a cut call, never runs it ───────────────────────────────────────────
 
 
@@ -256,6 +405,8 @@ def test_a_cut_off_call_is_answered_as_incomplete_and_never_run():
                     arguments_error=f"{CUT} before its arguments were complete")
     outcome = harness_answer(ToolRun(call=call, tool=tool, arguments={}))
     assert outcome is not None and outcome.is_error and not ran
-    assert "incomplete" in outcome.text and CUT in outcome.text
+    # Review 5: the answer tells the model to re-issue it shorter or split, never the same call.
+    assert outcome.text == ("author_chain was not run: the output budget ran out before its arguments "
+                            "were complete; re-issue it shorter, or split the work across several calls.")
     assert "File at least one link" not in outcome.text
     json.dumps(outcome.text)

@@ -25,6 +25,7 @@ from auto_research.models.types import (
     ToolCall,
     ToolResultMessage,
     CUT_OFF_ARGUMENTS,
+    REFUSED_TURN_ARGUMENTS,
     stop_from_google,
 )
 from auto_research.schemas import DocumentRef, FigureRef
@@ -482,6 +483,12 @@ class GoogleProvider:
             # (row CAP; F-1, ledger ar-b6f9d331).
             tool_calls[-1] = tool_calls[-1].model_copy(
                 update={"arguments_error": CUT_OFF_ARGUMENTS})
+        elif stop == "refusal":
+            # A refusal runs no call of its response (review R1; Anthropic's "a refusal can cut a
+            # tool_use off mid-input, so never execute that turn's tools", claude-api skill,
+            # shared/tool-use-concepts.md, holds for Google's SAFETY and other refusal reasons).
+            tool_calls = [call.model_copy(update={"arguments_error": REFUSED_TURN_ARGUMENTS})
+                          for call in tool_calls]
 
         usage = getattr(response, "usage_metadata", None)
         return ModelResponse(
