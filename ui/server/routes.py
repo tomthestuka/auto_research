@@ -86,8 +86,8 @@ async def report_file(run_id: str, version: int, path: str, request: Request) ->
         return _reason(404, f"no report {version} in run {run_id}")
     try:
         return await StaticFiles(directory=folder, check_dir=False).get_response(path, request.scope)
-    except HTTPException as exc:
-        return _reason(exc.status_code, f"no file {path} in report {version}")
+    except HTTPException:  # not found, or unreadable (Starlette says 401, which the web reads as signed out)
+        return _reason(404, f"no file {path} in report {version}")
 
 
 # ── design ───────────────────────────────────────────────────────────────────────────────────
@@ -133,8 +133,10 @@ def design_seat_schema() -> dict[str, Any]:
             responses={404: {"model": Refused, "description": "No such run, or none recorded a topology."}})
 def design_run_topology(run_id: str) -> Any:
     """The topology the run's launch recorded."""
-    topology = run_access.run_topology(run_id) if _exists(run_id) else None
-    return _no_run(run_id) if topology is None else topology
+    if not _exists(run_id):
+        return _no_run(run_id)
+    topology = run_access.run_topology(run_id)
+    return _reason(404, f"run {run_id} recorded no topology") if topology is None else topology
 
 
 def _problems(body: CheckBody) -> list[Problem]:
