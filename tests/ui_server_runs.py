@@ -32,15 +32,16 @@ def _ledger_options() -> dict:
     return {"monitor_jsonl": run_access.ledger_path(RUN_ID)}
 
 
-def spawn_run(tmp_path, monkeypatch, *, formats: Sequence[str] = ()) -> list[dict]:
+def spawn_run(tmp_path, monkeypatch, *, formats: Sequence[str] = (), config: dict | None = None) -> list[dict]:
     """The reviewer spawns ``band_worker``, waits, and files; the worker runs a toolkit tool and files.
     The worker's first call waits until the reviewer has asked for ``wait_for_reply``, so a cut at the
     reviewer's wait finds the worker still working (by construction). ``formats``: the report's published
-    formats (none by default; ``["html"]`` publishes ``report.html``)."""
+    formats (none by default; ``["html"]`` publishes ``report.html``); ``config``: ``orchestration.yaml``
+    settings for the run's configuration."""
     from tests.invariants.drivers import handles_in, handles_shown, report_content, tool_named
     from tests.fixtures.store_records import RECORD as STORE_RECORD
 
-    reviewer_net, child_net, product, run_id = _research_run(tmp_path, monkeypatch)
+    reviewer_net, child_net, product, run_id = _research_run(tmp_path, monkeypatch, config=config)
     brief = f"Run the band position-angle summary on {product} and report the band ratio it returns."
     waiting = asyncio.Event()
 

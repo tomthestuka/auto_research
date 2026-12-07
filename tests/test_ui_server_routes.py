@@ -34,7 +34,8 @@ def _json(value: Any) -> Any:
 def launches(monkeypatch):
     """Stand in for the detached run process's start: record each command line (its run id, human channel,
     and whether it resumes) and start in its place a process that holds the run's lock as a starting
-    backend does (production's ``run_lock.hold``), which the launcher waits for; ended at teardown."""
+    backend does (production's ``run_lock.hold``), held before the spawn returns (a resume reads liveness at
+    once); ended at teardown."""
     import subprocess
     import sys
 
@@ -48,7 +49,9 @@ def launches(monkeypatch):
         calls.append({"argv": list(argv), "run_id": run_id,
                       "human_channel": argv[argv.index("--human") + 1], "resume": "--resume" in argv})
         started.append(subprocess.Popen([sys.executable, "-c", "import time; from auto_research.run_lock import hold\n"
-                                         f"with hold({run_id!r}):\n    time.sleep(120)"]))
+                                         f"with hold({run_id!r}):\n    print('held', flush=True); time.sleep(120)"],
+                                        stdout=subprocess.PIPE, text=True))
+        assert started[-1].stdout.readline().strip() == "held", "the stand-in backend holds the run's lock"
         return started[-1].pid
 
     monkeypatch.setattr(detached, "_spawn_orphaned", spawn)
@@ -186,7 +189,9 @@ def test_a_launch_the_check_refuses_is_422_with_pointers_and_starts_nothing(tmp_
 def test_a_resume_is_refused_with_productions_reason_or_relaunched(tmp_path, monkeypatch, launches):
     from auto_research import run_access
 
-    rows = spawn_run(tmp_path, monkeypatch)
+    # A resumed backend is taken as resumed at its ``run.start``, or once ``run_launch_wait_s`` passed
+    # with it still alive (``run_access.resume``): the stand-in holds the lock and writes nothing.
+    rows = spawn_run(tmp_path, monkeypatch, config={"run_launch_wait_s": 1})
     app = _app()
     finished = app.post(f"/api/runs/{RUN_ID}/resume", headers=ORIGIN)
     assert finished.status_code == 409 and finished.json()["reason"], "a finished run is refused, with why"
@@ -196,7 +201,7 @@ def test_a_resume_is_refused_with_productions_reason_or_relaunched(tmp_path, mon
     ledger.write_text("".join(json.dumps(r) + "\n" for r in rows[:end]), encoding="utf-8")
     assert run_access.run_summary(RUN_ID).resumable, "premise: production calls the cut run resumable"
     resumed = app.post(f"/api/runs/{RUN_ID}/resume", headers=ORIGIN)
-    assert resumed.status_code == 202 and resumed.json() == {"run_id": RUN_ID}
+    assert resumed.status_code == 202 and resumed.json() == {"run_id": RUN_ID}, resumed.text
     assert launches and launches[0]["run_id"] == RUN_ID and launches[0]["resume"] is True
 
 
