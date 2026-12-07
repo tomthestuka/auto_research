@@ -1,0 +1,133 @@
+"""The UI server's walls (step 6b, row S0; CLAUDE.md §9.10 row 6b; ``tmp_plan_module_ui_server.md``): one
+test per refusal. The server binds 127.0.0.1 only; a per-start token is exchanged for a signed cookie
+(Starlette's ``SessionMiddleware``); a Host outside the allow-list is refused (``TrustedHostMiddleware``);
+a write needs our own Origin; every response carries a CSP, a report file its own sandboxed one (main's
+ruling 5). Driven through ``ui.server.create_app``, the app ``python -m ui.server`` serves."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.xfail(strict=True, reason="row S0: ui.server.create_app not built")
+
+PORT = 8765
+TOKEN = "per-start-token"
+BASE = f"http://127.0.0.1:{PORT}"
+APP_CSP = ("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+           "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+
+
+#: A bundle folder no test builds: the app says the bundle is not built (503).
+NO_DIST = Path("/nonexistent/ui-web-dist")
+
+
+def _client(*, token: str = TOKEN, dist: Path = NO_DIST):
+    from fastapi.testclient import TestClient
+
+    from ui.server import create_app
+
+    return TestClient(create_app(token=token, port=PORT, dist=dist), base_url=BASE, follow_redirects=False)
+
+
+def _signed_in(client):
+    answer = client.get(f"/auth?token={TOKEN}")
+    assert answer.status_code == 303, answer.text
+    return client
+
+
+def _dist(tmp_path: Path) -> Path:
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("<!doctype html><title>agent map</title>", encoding="utf-8")
+    (dist / "assets" / "app.js").write_text("console.log('map')", encoding="utf-8")
+    return dist
+
+
+def test_the_start_token_is_exchanged_for_a_signed_session_cookie():
+    client = _client()
+    answer = client.get(f"/auth?token={TOKEN}")
+    assert answer.status_code == 303 and answer.headers["location"] == "/"
+    cookie = answer.headers["set-cookie"].lower()
+    assert "httponly" in cookie and "samesite=strict" in cookie
+    assert TOKEN not in answer.headers["set-cookie"], "the cookie is signed state, never the token"
+
+
+def test_a_wrong_token_is_refused():
+    answer = _client().get("/auth?token=guess")
+    assert answer.status_code == 401 and "set-cookie" not in answer.headers
+
+
+@pytest.mark.parametrize("path", ["/", "/api/runs", "/api/anything", "/assets/app.js"])
+def test_every_path_without_the_cookie_is_refused(tmp_path, path):
+    answer = _client(dist=_dist(tmp_path)).get(path)
+    assert answer.status_code == 401
+
+
+def test_a_cookie_from_another_start_is_refused():
+    first = _signed_in(_client())
+    cookies = dict(first.cookies)
+    second = _client(token="another-start")
+    second.cookies.update(cookies)
+    assert second.get("/api/anything").status_code == 401
+
+
+@pytest.mark.parametrize("host", ["evil.example", "127.0.0.1.evil.example", "0.0.0.0"])
+def test_a_host_outside_the_allow_list_is_refused(host):
+    client = _signed_in(_client())
+    answer = client.get("/api/anything", headers={"host": f"{host}:{PORT}"})
+    assert answer.status_code == 400
+
+
+@pytest.mark.parametrize("origin", [None, "http://evil.example", f"http://127.0.0.1:{PORT + 1}", "null"])
+def test_a_write_without_our_origin_is_refused(origin):
+    client = _signed_in(_client())
+    headers = {} if origin is None else {"origin": origin}
+    answer = client.post("/api/anything", json={}, headers=headers)
+    assert answer.status_code == 403
+
+
+@pytest.mark.parametrize("origin", [f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"])
+def test_a_write_from_our_origin_passes_the_walls(origin):
+    client = _signed_in(_client())
+    answer = client.post("/api/anything", json={}, headers={"origin": origin})
+    assert answer.status_code == 404, "past the walls, the route is simply not there"
+
+
+def test_every_response_carries_the_csp_refusals_included():
+    client = _client()
+    for answer in (client.get("/api/anything"), client.get("/auth?token=guess"),
+                   _signed_in(_client()).get("/api/anything"),
+                   client.get("/api/anything", headers={"host": "evil.example"})):
+        assert answer.headers.get("content-security-policy") == APP_CSP, answer.status_code
+
+
+def test_a_report_file_gets_its_own_sandboxed_csp():
+    from ui.server.security import REPORT_CSP, csp_for
+
+    assert csp_for("/api/runs/r1/reports/1/report.html") == REPORT_CSP
+    assert REPORT_CSP.startswith("sandbox allow-scripts")
+    assert "connect-src 'none'" in REPORT_CSP and "script-src 'unsafe-inline'" in REPORT_CSP
+    assert csp_for("/api/runs/r1/events") == APP_CSP == csp_for("/")
+
+
+def test_the_bundle_is_served_with_the_app_as_fallback(tmp_path):
+    client = _signed_in(_client(dist=_dist(tmp_path)))
+    assert "agent map" in client.get("/").text
+    assert client.get("/assets/app.js").text == "console.log('map')"
+    assert "agent map" in client.get("/runs/r1/units/reviewer").text, "a client route reaches the app"
+    api = client.get("/api/nothing-here")
+    assert api.status_code == 404 and "agent map" not in api.text, "an unknown API path is no page"
+
+
+def test_a_missing_bundle_says_so(tmp_path):
+    answer = _signed_in(_client()).get("/")
+    assert answer.status_code == 503 and "not built" in answer.text
+
+
+def test_no_documentation_route_is_served():
+    client = _signed_in(_client())
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        answer = client.get(path)
+        assert answer.status_code in (404, 503) and "swagger" not in answer.text.lower(), path
