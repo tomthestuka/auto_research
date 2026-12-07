@@ -87,7 +87,8 @@ class UserInterruptionError(RuntimeError):
 WAKING_KINDS = frozenset({"message", "reply", "steer", "report", "answer", "alert"})
 
 #: The inbox's ledger events (step 5 R2c; design R1 §1, the channel's row), team ``channel``, actor
-#: the recipient: every text put in an inbox (``{to, msg_id, from, kind, text, handles, noted}``,
+#: the recipient: every text put in an inbox (``{to, msg_id, from, kind, text, handles, noted}``, with
+#: ``segments`` for a text the runtime drew boxes in (``InboxEntry.segments``),
 #: ``requeued`` when a text shown is handed back unread), every batch shown to its seat
 #: (``{to, msg_ids, turn}``, written once the conversation's ``user`` part is recorded) and every
 #: batch cleared unshown (``{to, msg_ids, reason}``). A seat's pending inbox is put − shown − cleared
@@ -106,15 +107,19 @@ class InboxEntry:
     """
 
     __slots__ = ("sender", "text", "handles", "kind", "in_conversation", "noted", "conversation", "msg_id",
-                 "figures")
+                 "figures", "segments")
 
     def __init__(
         self, sender: str, text: str, handles: tuple[str, ...] = (), kind: str = "message",
         in_conversation: bool = False, noted: bool = False, msg_id: str | None = None,
-        figures: tuple[Any, ...] = (),
+        figures: tuple[Any, ...] = (), segments: tuple[Mapping[str, Any], ...] = (),
     ) -> None:
         self.sender = sender
         self.text = text
+        # The text as recorded segments where the runtime drew boxes in it (a child's report, a job's
+        # answer: ``agents.roles._reader_segments``), printing back to ``text``; recorded with the put
+        # for the run's view (step 6b, main's ruling 1). Empty for a text with none drawn.
+        self.segments = tuple(segments)
         self.handles = tuple(handles)
         # The figures the text shows (``FigureRef``: a child's report's placed figures, step 6a row S),
         # attached as images where it is shown, within the seat's image budget (``guard.channel.Inbox``).
@@ -146,7 +151,7 @@ class InboxEntry:
         receipts the text names (any seat may open any receipt, so the list grants nothing). A text
         someone wrote (a message, a reply, a steer, a brief) prints each ⟦ or ⟧ as [ or ], so only the
         runtime draws a value's box (main's call F2, 2026-11-28); a child's report and an answer
-        carry the boxes the runtime drew (``agents.roles._for_reader``)."""
+        carry the boxes the runtime drew (``bindings.print_segments`` of their segments)."""
         if self.kind not in ("report", "answer", "notice", "alert"):
             from auto_research.provenance.bindings import escape_reserved
 
@@ -388,10 +393,13 @@ class RunControl:
         noted: bool = False,
         msg_id: str | None = None,
         figures: tuple[Any, ...] = (),
+        segments: tuple[Mapping[str, Any], ...] = (),
     ) -> bool:
         """Queue a text for ``agent_key``'s inbox (delivered at its next ReAct boundary), recorded
         ``inbox.put`` on the bound ledger; returns whether it was queued.
         ``figures``: the figures the text shows (``FigureRef``), recorded with the put;
+        ``segments``: the text as the segments the runtime printed it from (boxes drawn), recorded with
+        the put (``bindings.print_segments`` gives ``message`` back);
         ``in_conversation``: a text put back that the seat's runtime already holds (E13);
         ``noted``: a text put back that the seat was shown already (its exchange holds it);
         ``msg_id``: the put's deterministic id, when the runtime re-issues it (R1); else one is
@@ -411,7 +419,7 @@ class RunControl:
         """
         entry = InboxEntry(sender, message, handles=handles, kind=kind,
                            in_conversation=in_conversation, noted=noted, msg_id=msg_id or uuid4().hex,
-                           figures=figures)
+                           figures=figures, segments=segments)
         if entry.msg_id in self._known:
             return False
         self._journal(INBOX_PUT, agent_key, _put_data(agent_key, entry))
@@ -650,6 +658,8 @@ def _put_data(agent_key: str, entry: InboxEntry, *, requeued: bool = False) -> d
             "text": entry.text, "handles": list(entry.handles), "noted": entry.noted}
     if entry.figures:
         data["figures"] = [f.model_dump(mode="json") for f in entry.figures]
+    if entry.segments:
+        data["segments"] = [dict(s) for s in entry.segments]
     return {**data, "requeued": True} if requeued else data
 
 
@@ -695,7 +705,8 @@ def inbox_state(rows: Iterable[Mapping[str, Any]]) -> InboxState:
             str(data.get("from") or ""), str(data.get("text") or ""),
             handles=tuple(str(h) for h in data.get("handles") or ()), kind=str(data.get("kind") or "message"),
             noted=bool(data.get("noted")), msg_id=msg_id,
-            figures=tuple(FigureRef.model_validate(f) for f in data.get("figures") or ())))
+            figures=tuple(FigureRef.model_validate(f) for f in data.get("figures") or ()),
+            segments=tuple(data.get("segments") or ())))
     return InboxState(pending, frozenset(known))
 
 

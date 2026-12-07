@@ -16,6 +16,7 @@ attempt's skipped; a ledger whose last row is no ``run.end`` reads ``died``.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -24,7 +25,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from auto_research.monitor.events import RUN_END, ledger_end, read_rows
+from auto_research.monitor.events import END_STATUSES, RUN_END, ledger_end, read_rows
 from auto_research.sandbox.workspace import ledger_dir, resolve_record, run_dir
 from auto_research.schemas.run_view import (
     Channel,
@@ -60,6 +61,16 @@ class LaunchDuplicate(RuntimeError):
         super().__init__(f"run {run_id} already exists ({run_state or state})")
 
 
+class LaunchRefused(ValueError):
+    """A launch refused before anything ran, for a problem in what was given: ``path`` a JSON pointer into
+    the launch's ``{request, topology, channel, run_id}`` (``/run_id``, ``/channel``), ``message`` why. The
+    one refusal type for a launch problem that names a path (the UI answers it 422)."""
+
+    def __init__(self, path: str, message: str) -> None:
+        self.path, self.message = path, message
+        super().__init__(f"{path}: {message}")
+
+
 class ResumeRefusedError(RuntimeError):
     """A resume refused before anything ran: ``reason`` says why (production's own words where it has them)."""
 
@@ -79,6 +90,58 @@ def ledger_path(run_id: str) -> Path:
 def socket_path(run_id: str) -> Path:
     """The run's UI socket (``ui.sock`` in its record folder)."""
     return ledger_dir(run_id) / SOCKET
+
+
+def report_folder(run_id: str, version: int) -> Path:
+    """The folder the router published report ``version`` of the run in (``graph.router.version_path``, the
+    folder ``version_dir`` makes), created by nothing here; an unsafe ``run_id`` is refused (``ValueError``,
+    ``graph.detached.check_run_id``)."""
+    from auto_research.graph.detached import check_run_id
+    from auto_research.graph.router import version_path
+
+    return version_path(check_run_id(run_id), int(version))
+
+
+def connect(run_id: str) -> Any:
+    """An ``httpx.AsyncClient`` speaking to the run's UI socket (:data:`SOCKET`, row U), its own async
+    context manager (``async with connect(run_id) as client``). It reaches the socket through its folder's
+    descriptor, as the run binds it (``hitl.ui.RunSocket.start``), so any depth of record folder works
+    (a Unix socket's address holds at most 107 bytes); the descriptor is closed with the client. Raises
+    ``OSError`` when the run's record folder does not exist."""
+    import os
+
+    import httpx
+
+    path = socket_path(run_id)
+
+    class _RunClient(httpx.AsyncClient):
+        def __init__(self) -> None:
+            self._folder = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+            try:
+                super().__init__(transport=httpx.AsyncHTTPTransport(uds=f"/proc/self/fd/{self._folder}/{path.name}"),
+                                 base_url="http://run")
+            except BaseException:
+                os.close(self._folder)
+                raise
+
+        async def aclose(self) -> None:
+            try:
+                await super().aclose()
+            finally:
+                self._release()
+
+        async def __aexit__(self, *exc: Any) -> None:  # httpx's own exit closes its transport, not aclose()
+            try:
+                await super().__aexit__(*exc)
+            finally:
+                self._release()
+
+        def _release(self) -> None:
+            if self._folder is not None:
+                os.close(self._folder)
+                self._folder = None
+
+    return _RunClient()
 
 
 def run_id_for(request: Any, topology: Any) -> str:
@@ -109,6 +172,10 @@ def _rows(run_id: str) -> list[dict[str, Any]]:
     return list(read_rows(path, end=ledger_end(path)))
 
 
+#: The ``run.end`` statuses a run that ended reads as its state (``refused`` decides none).
+_ENDED = frozenset(END_STATUSES) - {_REFUSED}
+
+
 def _state(rows: Sequence[Mapping[str, Any]], started: bool) -> tuple[str, str | None]:
     """Where a run that is not running stands, from its ledger ``rows`` (module docstring): its state and
     the error its deciding end names."""
@@ -118,7 +185,11 @@ def _state(rows: Sequence[Mapping[str, Any]], started: bool) -> tuple[str, str |
     decided = [end for end in ends if end.get("status") != _REFUSED]
     if decided:
         end = decided[-1]
-        return str(end.get("status") or "failed"), end.get("error")
+        status = end.get("status")
+        if not isinstance(status, str) or status not in _ENDED:  # a status this runtime does not write reads failed, named (main's S1b b)
+            return "failed", f"the run's end line names an unknown status {status!r}" + (
+                f": {end['error']}" if end.get("error") else "")
+        return str(status), end.get("error")
     if started:
         return "died", None  # a started run whose every later attempt was refused never ended
     return "failed", ends[-1].get("error")
@@ -242,11 +313,11 @@ def open_questions(run_id: str) -> list[OpenQuestion]:
     return found
 
 
-def _entries(message: Any, lookup: Any) -> list[SessionEntry]:
+def _entries(message: Any, lookup: Any, delivered: Mapping[str, list]) -> list[SessionEntry]:
     """One rebuilt message as entries: a model's text as segments (written: its citations boxed); a text the
-    unit received (a user message, a tool result) as it read it, its drawn boxes read back as segments
-    (``bindings.drawn_segments``, review B-7); the system prompt as written (configuration, whose examples of
-    a box are text); each call and each result."""
+    unit received (a user message, a tool result) as it read it, plain but where it holds a delivered text
+    the runtime drew boxes in (:func:`_received`, main's ruling 4); the system prompt as written
+    (configuration, whose examples of a box are text); each call and each result."""
     from auto_research.models.types import ModelMessage, ModelResponse, ToolResultMessage
 
     if isinstance(message, ModelResponse):
@@ -254,38 +325,92 @@ def _entries(message: Any, lookup: Any) -> list[SessionEntry]:
         return said + [SessionEntry(kind="tool_call", name=call.name, call_id=call.id, arguments=dict(call.arguments))
                        for call in message.tool_calls]
     if isinstance(message, ToolResultMessage):
-        return [SessionEntry(kind="tool_result", segments=_received(part.content), name=part.name,
+        return [SessionEntry(kind="tool_result", segments=_received(part.content, delivered), name=part.name,
                              call_id=part.tool_call_id, is_error=part.is_error) for part in message.results]
     if isinstance(message, ModelMessage):
         if message.role == "assistant":
             return [SessionEntry(kind="assistant", segments=segments(message.content, lookup))]
         if message.role == "user":
-            return [SessionEntry(kind="user", segments=_received(message.content))]
+            return [SessionEntry(kind="user", segments=_received(message.content, delivered))]
         return [SessionEntry(kind=message.role, segments=[PlainSegment(text=message.content)])]
     return []
 
 
-def _received(text: str) -> list:
-    """A text a unit received, as it read it (the runtime printed it, its boxes drawn), its boxes read back."""
-    from auto_research.provenance.bindings import drawn_segments
+def _delivered(rows: Sequence[Mapping[str, Any]], instance: str) -> dict[str, list]:
+    """Every text delivered to ``instance`` with the boxes the runtime drew in it, by the text the unit read
+    (``bindings.print_segments`` of the segments its ``inbox.put`` recorded; main's ruling 1)."""
+    from auto_research.provenance.bindings import print_segments
+    from auto_research.run_control import INBOX_PUT
+    from auto_research.schemas.run_view import BoxSegment
 
-    return drawn_segments(text)
+    found: dict[str, list] = {}
+    for row in rows:
+        data = row.get("data")
+        if row.get("event") == INBOX_PUT and isinstance(data, Mapping) and data.get("to") == instance \
+                and data.get("segments"):
+            try:
+                parts = [part if part.get("type") == "plain" else
+                         BoxSegment.model_validate({k: v for k, v in part.items() if k != "drawn"})
+                         for part in data["segments"]]
+                found.setdefault(print_segments(data["segments"]), parts)
+            except (AttributeError, KeyError, TypeError, ValueError):  # a line this runtime cannot read: plain
+                continue
+    return {text: parts for text, parts in found.items() if text}
+
+
+def _received(text: str, delivered: Mapping[str, list]) -> list:
+    """A text a unit received, as it read it: plain, but each delivered text it holds (:func:`_delivered`)
+    shown by its recorded segments, so a box is only what the runtime drew at a delivery; a ⟦ ⟧ a model
+    typed (a tool's output, the compaction record) reads as the plain text it is (main's ruling 4)."""
+    from auto_research.schemas.run_view import BoxSegment
+
+    spans: list[tuple[int, int, list]] = []
+    for printed, parts in delivered.items():
+        at = text.find(printed)
+        while at != -1:
+            spans.append((at, at + len(printed), parts))
+            at = text.find(printed, at + len(printed))
+    out: list = []
+
+    def plain(piece: str) -> None:
+        if piece:
+            if out and isinstance(out[-1], PlainSegment):
+                out[-1] = PlainSegment(text=out[-1].text + piece)
+            else:
+                out.append(PlainSegment(text=piece))
+
+    at = 0
+    for start, end, parts in sorted(spans, key=lambda span: (span[0], -span[1])):
+        if start < at:
+            continue  # inside a delivered text already shown
+        plain(text[at:start])
+        for part in parts:
+            if isinstance(part, BoxSegment):
+                out.append(part)
+            else:
+                plain(str(part.get("text") or ""))
+        at = end
+    plain(text[at:])
+    return out
 
 
 def session(run_id: str, instance: str) -> SessionView:
     """A unit's whole conversation, turn by turn (``agents.history.turns_for`` over the run's ledger),
-    its texts as segments, and its spend as ``monitor.metrics.run_metrics`` attributes it (review B-8)."""
+    its texts as segments (a delivered text by the segments its delivery recorded), and its spend as
+    ``monitor.metrics.run_metrics`` attributes it (review B-8)."""
     from auto_research.agents.history import turns_for
     from auto_research.monitor.metrics import run_metrics
 
     path = ledger_path(run_id)
     lookup = receipts(run_id)
     turns = turns_for(path, instance) if path.is_file() else {}
-    spent = run_metrics(_rows(run_id))["instances"].get(instance) or {}
+    rows = _rows(run_id)
+    delivered = _delivered(rows, instance)
+    spent = run_metrics(rows)["instances"].get(instance) or {}
     cost = float(spent.get("cost_usd") or 0.0)
     return SessionView(run_id=run_id, instance=instance, cost_usd=cost, turns=[
         SessionTurn(id=turn.id, event=turn.event, task_receipt=turn.task_receipt,
-                    entries=[entry for message in turn.messages for entry in _entries(message, lookup)])
+                    entries=[entry for message in turn.messages for entry in _entries(message, lookup, delivered)])
         for turn in turns.values()])
 
 
@@ -361,65 +486,28 @@ def default_topology() -> dict[str, Any]:
     return launch_topology(configured_topology()).model_dump(mode="json")
 
 
-#: The human channels a detached run reopens, by name: each handler's module and class (``run.start`` records a
-#: run's handler by its class, ``human_channel``). ``ui`` is row H's ``hitl.edge.HumanEdge``.
-_HANDLERS = {
-    "ui": ("auto_research.hitl.edge", "HumanEdge"),
-    "telegram": ("auto_research.hitl.telegram", "TelegramHandler"),
-    "slack": ("auto_research.hitl.slack", "SlackHandler"),
-    "whatsapp": ("auto_research.hitl.whatsapp", "WhatsAppHandler"),
-}
-
-
-def _handler(name: str) -> type | None:
-    """The handler class of channel ``name``, or ``None`` where this runtime holds none."""
-    import importlib
-
-    module, cls = _HANDLERS[name]
-    try:
-        return getattr(importlib.import_module(module), cls)
-    except (ImportError, AttributeError):
-        return None
-
-
-def _connectors() -> dict[str, type]:
-    """The chat connectors by channel name, each naming the environment variables it reads (``ENV_VARS``)."""
-    return {name: handler for name in _HANDLERS if (handler := _handler(name)) is not None
-            and hasattr(handler, "ENV_VARS")}
-
-
-#: Why a detached run cannot use the terminal channel.
-_NO_TERMINAL = "a detached run has no terminal"
-
-
 def channels() -> list[Channel]:
-    """The human channels a detached run may be launched with, and whether each can run here: ``ui`` and
-    ``none`` always; ``cli`` never (:data:`_NO_TERMINAL`); a connector while every variable it reads is set
-    where the launch finds it (``env.env_names_set``: this process or the ``.env`` it loads; review B-9;
-    ``why`` names those unset, never a value)."""
-    from auto_research.env import env_names_set
+    """Every human channel of the one table (``hitl.resolve.CHANNELS``), and whether a detached run may be
+    launched on it here (``hitl.resolve.channel_problem``, the launch check's own words in ``why``): not a
+    channel the table marks not detached (the terminal's), nor one whose variables are unset where the launch
+    finds them (``env.env_names_set``: this process or the ``.env`` it loads; names, never a value)."""
+    from auto_research.hitl.resolve import CHANNELS, channel_problem
 
-    found = [Channel(name="ui", available=True), Channel(name="none", available=True),
-             Channel(name="cli", available=False, why=_NO_TERMINAL)]
-    for name, connector in _connectors().items():
-        present = env_names_set(connector.ENV_VARS)
-        unset = [var for var in connector.ENV_VARS if var not in present]
-        found.append(Channel(name=name, available=not unset,
-                             why=f"unset: {', '.join(unset)}" if unset else None))
-    return found
+    return [Channel(name=name, available=(why := channel_problem(name)) is None, why=why) for name in CHANNELS]
 
 
 def _channel_of(launched: Mapping[str, Any]) -> str | None:
-    """The name of the channel a run's ``run.start`` recorded (``human_channel``, its handler's class): ``none``
-    when nobody attended; by :data:`_HANDLERS`, the handler's own ``channel_name`` where it has one; ``None``
-    for a channel no detached resume reopens (the terminal's), so the run is not resumable (review B-6, B-14)."""
+    """The name of the channel a run's ``run.start`` recorded (``human_channel``, its handler's class, read
+    through the table: ``hitl.resolve.channel_named``): ``none`` when nobody attended; ``None`` for a channel
+    no detached resume reopens (one the table does not hold, or marks not detached: the terminal's), so the
+    run is not resumable (review B-6, B-14)."""
+    from auto_research.hitl.resolve import CHANNELS, channel_named
+
     recorded = launched.get("human_channel")
     if not launched.get("human_attended") or recorded is None:
         return "none"
-    for name, (_, cls) in _HANDLERS.items():
-        if recorded in (cls, name):
-            return name
-    return None
+    name = channel_named(recorded)
+    return name if name is not None and CHANNELS[name].detached else None
 
 
 # -- check and actions -----------------------------------------------------------------------------
@@ -464,14 +552,30 @@ def launch(request: Any, topology: Any, *, channel: str = "ui", run_id: str | No
            new_id: bool = False) -> str:
     """Start a detached run of ``request`` on ``topology`` (``graph.detached``'s launcher, a topology given
     as data written beside the run's records) attended on ``channel``, and return its id: ``run_id`` when
-    given, else a fresh one (``new_id``), else :func:`run_id_for`. Raises :class:`LaunchDuplicate` when a
-    run already holds that id (its ledger has a ``run.start``, or its process holds the lock)."""
-    from auto_research.graph.detached import _default_launcher, topology_file
+    given (``graph.detached.resolve_run_id``'s rule: path-safe, ``auto`` the request's own), else a fresh
+    one (``new_id``), else :func:`run_id_for`. Raises :class:`LaunchRefused` for an unsafe ``run_id``
+    (``/run_id``) or a channel a detached run cannot be attended on (``/channel``, ``hitl.resolve.channel_problem``), and :class:`LaunchDuplicate` when a run already
+    holds that id (its ledger has a ``run.start``, or its process holds the lock). A request given as its
+    mapping is read as ``ResearchRequest`` first (a mapping that does not read raises pydantic's error)."""
+    from auto_research.graph.detached import _default_launcher, check_run_id, resolve_run_id, topology_file
     from auto_research.graph.router import recorded_launch
+    from auto_research.hitl.resolve import channel_problem
 
-    if channel == "cli":
-        raise ValueError(f"channel cli: {_NO_TERMINAL}")
-    rid = run_id or (new_run_id() if new_id else run_id_for(request, topology))
+    if (why := channel_problem(channel)) is not None:  # the launch check's own rule (row T1)
+        raise LaunchRefused("/channel", f"channel {channel}: {why}")
+    if isinstance(request, Mapping):  # the UI's JSON: read as the request the launcher takes (row T5)
+        from auto_research.schemas import ResearchRequest
+
+        request = ResearchRequest.model_validate(request)
+    if run_id is not None and run_id != "auto":
+        try:
+            rid = check_run_id(run_id)  # resolve_run_id's rule for a named run
+        except ValueError as exc:
+            raise LaunchRefused("/run_id", str(exc)) from exc
+    elif run_id == "auto":
+        rid = resolve_run_id(request, run_id, topology=topology)  # a topology that does not read raises its own
+    else:
+        rid = new_run_id() if new_id else run_id_for(request, topology)
     if is_running(rid):
         raise LaunchDuplicate("running", rid)
     if recorded_launch(_rows(rid)) is not None:
@@ -483,10 +587,12 @@ def launch(request: Any, topology: Any, *, channel: str = "ui", run_id: str | No
 
 
 def resume(run_id: str) -> None:
-    """Re-launch a stopped or died run under ``--resume`` on the human channel its launch recorded. Raises
-    :class:`ResumeRefusedError` while it runs, for a run that never started, and with production's reason
-    (``graph.router.resume_refusal``: a finished run, another ledger format)."""
-    from auto_research.graph.detached import _default_launcher
+    """Re-launch a stopped or died run under ``--resume`` on the human channel its launch recorded, and
+    return once its backend took the run up (:func:`_await_resumed`). Raises :class:`ResumeRefusedError`
+    while it runs, for a run that never started, with production's reason (``graph.router.resume_refusal``:
+    a finished run, another ledger format), and with the backend's own reason when it refuses the resume
+    (its ``run.end`` refused, or its log; review L-2)."""
+    from auto_research.graph.detached import RunDied, _default_launcher
     from auto_research.graph.router import recorded_launch, resume_refusal
     from auto_research.schemas import ResearchRequest
 
@@ -503,13 +609,76 @@ def resume(run_id: str) -> None:
     if channel is None:
         raise ResumeRefusedError(f"the run was launched on the human channel {launched.get('human_channel')}, "
                                  "which a detached resume cannot reopen")
-    _default_launcher(ResearchRequest.model_validate(launched.get("request") or {}), run_id, run_dir(run_id),
-                      chatter=10, report_formats=None, human_channel=channel, resume=True)
+    path = ledger_path(run_id)
+    log = resolve_record(run_id, _BACKEND_LOG)
+    before, log_before = ledger_end(path), (log.stat().st_size if log.is_file() else 0)
+    try:
+        _default_launcher(ResearchRequest.model_validate(launched.get("request") or {}), run_id, run_dir(run_id),
+                          chatter=10, report_formats=None, human_channel=channel, resume=True)
+    except RunDied as exc:
+        reason = _logged_refusal(log, log_before)
+        if reason is not None:
+            raise ResumeRefusedError(reason) from exc
+        raise
+    _await_resumed(run_id, before, log, log_before)
+
+
+#: The detached backend's own output (``graph.detached``), where a refusal before its ledger is printed.
+_BACKEND_LOG = "backend.log"
+#: How the backend's log names a refused resume (``graph.runtime.ResumeRefused``, raised to the CLI's exit).
+_LOGGED_REFUSAL = re.compile(r"ResumeRefused: (.+)")
+
+
+def _logged_refusal(log: Path, start: int) -> str | None:
+    """The last refused resume the backend's log printed past byte ``start``, in its own words, or ``None``."""
+    try:
+        with log.open("rb") as handle:
+            handle.seek(start)
+            text = handle.read().decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    found = _LOGGED_REFUSAL.findall(text)
+    return found[-1].strip() if found else None
+
+
+def _await_resumed(run_id: str, before: int, log: Path, log_before: int) -> None:
+    """Wait until the resumed backend decides past ledger byte ``before`` (review L-2): its ``run.start``
+    (every check passed), or its ``run.end`` (``refused``: :class:`ResumeRefusedError` with the error the
+    backend wrote; any other end returns, the run's state saying it), or its exit with neither (refused,
+    with the refusal its log printed, else naming the log). Bounded by ``run_launch_wait_s``
+    (``orchestration.yaml``, the detached launch's wait): a backend still checking then returns, its ledger
+    telling the rest."""
+    import time
+
+    from auto_research.env import runtime_timeouts
+
+    path = ledger_path(run_id)
+    deadline = time.monotonic() + runtime_timeouts().run_launch_wait_s
+    while True:
+        alive = is_running(run_id)  # read before the ledger: an exit after it leaves its end on the ledger
+        for row in read_rows(path, start=before, end=ledger_end(path)):
+            if row.get("event") == "run.start":
+                return
+            if row.get("event") == RUN_END:
+                end = row.get("data") or {}
+                if end.get("status") == _REFUSED:
+                    raise ResumeRefusedError(str(end.get("error") or "the backend refused the resume"))
+                return
+        if not alive:
+            raise ResumeRefusedError(_logged_refusal(log, log_before)
+                                     or f"the backend exited before it resumed the run; its log: {log}")
+        if time.monotonic() > deadline:
+            return
+        time.sleep(_RESUME_POLL_S)
+
+
+#: How often a resume reads the backend's ledger while it decides.
+_RESUME_POLL_S = 0.05
 
 
 __all__ = [
-    "LaunchDuplicate", "ResumeRefusedError", "channels", "check", "default_topology", "is_running", "launch",
-    "ledger_path", "models", "new_run_id", "open_questions", "receipts", "reports", "resume", "rows_from",
-    "run_id_for", "run_summary", "run_topology", "runs", "schemas", "seat_schema", "segments", "session",
-    "socket_path", "templates",
+    "LaunchDuplicate", "LaunchRefused", "ResumeRefusedError", "channels", "check", "connect", "default_topology",
+    "is_running", "launch", "ledger_path", "models", "new_run_id", "open_questions", "receipts", "report_folder",
+    "reports", "resume", "rows_from", "run_id_for", "run_summary", "run_topology", "runs", "schemas", "seat_schema",
+    "segments", "session", "socket_path", "templates",
 ]

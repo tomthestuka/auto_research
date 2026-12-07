@@ -401,16 +401,34 @@ def test_a_key_scoped_error_rotates_only_the_runs_own_keys(tmp_path, monkeypatch
 
 
 def test_a_failed_human_script_reaches_the_seat_as_a_channel_fault_and_fails_the_turn(tmp_path):
-    """The human is called from the channel's task: a query past its script is a channel fault the
-    seat hears at once, and the turn raises the script's error."""
+    """The human is called from the channel's task: a query past its script is a channel fault, which leaves
+    the UI answering for the rest of the response window (row T1, ruling 7); the seat hears the fault when the
+    window ends (a short one here), and the turn raises the script's error."""
 
     async def go():
-        async with open_run(tmp_path, human=[]) as run:
+        async with open_run(tmp_path, human=[], config={"human_response_timeout_s": 1}) as run:
             ask = ("message", {"to": "human", "text": "Which product should I tabulate?"})
             await run.turn("worker", [ask, ("wait_for_reply", {}), *run.file_script("worker")])
 
     with pytest.raises(ScriptError, match="past the end of the human's script"):
         asyncio.run(asyncio.wait_for(go(), timeout=120))
+
+
+def test_an_exhausted_human_script_fails_fast_on_the_drivers_own_window(tmp_path):
+    """Row T4 (main's ruling 2): the drivers' run config sets a short ``human_response_timeout_s``, so a query
+    past the human's script fails the turn within seconds, not the configured window (12 h on this machine)."""
+    import time
+
+    async def go():
+        async with open_run(tmp_path, human=[]) as run:
+            assert run.config["human_response_timeout_s"] <= 10
+            ask = ("message", {"to": "human", "text": "Which product should I tabulate?"})
+            await run.turn("worker", [ask, ("wait_for_reply", {}), *run.file_script("worker")])
+
+    started = time.monotonic()
+    with pytest.raises(ScriptError, match="past the end of the human's script"):
+        asyncio.run(asyncio.wait_for(go(), timeout=90))
+    assert time.monotonic() - started < 60
 
 
 def test_a_failed_coder_script_stops_the_coder_at_once_and_fails_the_turn(tmp_path):

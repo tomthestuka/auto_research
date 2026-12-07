@@ -173,6 +173,7 @@ def test_a_refused_resume_ends_its_ledger_with_run_end_refused(runtime):
     assert "finished" in rows[-1]["data"]["error"]
 
 
+@pytest.mark.real_backend  # the CLI resumes a finished run, refused before any model call
 def test_the_cli_writes_no_result_file_and_the_ledger_ends_with_run_end(runtime):
     from auto_research.monitor.events import read_rows
     from auto_research.sandbox.workspace import ledger_dir, run_dir

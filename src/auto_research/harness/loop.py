@@ -187,6 +187,10 @@ class HarnessFault(UnitTurnFailed):
     #: Who was told of the fault before it was raised (the unit's parent, set by the host's hook),
     #: or ``None``.
     told: str | None = None
+    #: Whose record holds a notice of the fault: ``told``'s recipient, or the human when the notice was only
+    #: recorded for the UI (a channel that posts nothing: told nobody); so a later reader sends no second
+    #: notice (one record per fault, module ui_runtime row T4).
+    noticed: str | None = None
 
     def __init__(self, *, agent: str, action: str, cause: BaseException, tool: str = "") -> None:
         self.tool = tool

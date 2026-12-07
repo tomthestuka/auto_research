@@ -338,13 +338,17 @@ uninstalled configuration rather than silently falling back here.
   toolkit (`units.pipeline.ToolkitQueue` on the run's table, step 6 row K5), drawn by every holder, one
   credit per link opened (a link whose coding program never started gives it back), never refilled.
 - `orchestration.yaml.human_channel` — default raise-to-human connector for an unattended
-  (library/non-TTY) run with no explicit channel: `cli|slack|whatsapp|none`. Default `none`
+  (library/non-TTY) run with no explicit channel: a name of the one channel table, `hitl.resolve.CHANNELS`
+  (`ui`, `none`, `cli`, `telegram`, `slack`, `whatsapp`). Default `none`
   (headless) so unattended runs and tests never block; an interactive CLI auto-detects the
   terminal regardless. Consumed by `hitl.resolve_handler` (§9.8).
 - `orchestration.yaml.telegram_rich_messages` (default `true`) — send Telegram questions as Bot API
   rich messages (native tables/math); `false` keeps the HTML-subset rendering.
 - `orchestration.yaml.human_channel_ping_timeout_s` — how long the launch-time preflight
-  channel ping waits for a reply before failing the run (green only when a reply arrives).
+  channel ping waits for a reply before failing the run (green only when a reply arrives; a channel error fails
+  it at once, the channel pinged itself, never the UI in its stead, row T4).
+- `orchestration.yaml.human_response_timeout_s` — the mid-run window a human question waits (every channel, and
+  the UI beside it on the run's human edge, `hitl.edge.HumanEdge`) before it fails.
 - `code_gate.yaml.hard_fail_vocabulary` — explicit fabrication phrases that, in a
   comment/docstring/string literal of an added line, fail the gate (`example data`,
   `fake data`, `in operational mode this would`, `placeholder`, `TODO`, …). Whole-word/phrase
@@ -592,3 +596,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-12-07 — Row U (module ui_runtime): `ui_socket_close_timeout_s` (5), the run's UI socket's close wait (`env.RuntimeTimeouts.ui_socket_close_s`).
 - 2026-12-07 — Row L (module ui_runtime): `run_launch_wait_s` (120), a detached launch's wait for its backend to hold
   the run's lock (`env.RuntimeTimeouts.run_launch_wait_s`; a backend that exits first ends the wait at once).
+- 2026-12-07 — Row T4 (module ui_runtime): docs: `human_channel` names the channel table's names (`ui`, `telegram` were missing); `human_response_timeout_s` described; the ping tests the channel itself.

@@ -1,0 +1,4 @@
+node_modules/
+*.tsbuildinfo
+# the built page is committed, so the mockup opens without Node
+!dist/

@@ -147,6 +147,14 @@ def _model_key_groups() -> tuple[tuple[tuple[str, ...], ...], dict[tuple[str, ..
     return tuple(wanted), notes
 
 
+def load_env_file() -> None:
+    """Load the repository's ``.env`` into this process's environment (python-dotenv, ``override=False``: a
+    variable the process already holds is kept). The one load: :func:`check_required_env` reads the keys after
+    it, and ``run_research`` calls it before it builds the human channel, whose connector reads its variables
+    at construction ([F31])."""
+    load_dotenv(_ENV_FILE, override=False)
+
+
 def check_required_env() -> None:
     """Raise RuntimeError listing every missing required env var.
 
@@ -157,7 +165,7 @@ def check_required_env() -> None:
     (``CLAUDE_CODE_OAUTH_TOKEN``, or the Codex login file; row AUTH). Raises before any SDK client
     is constructed, and names the member that wanted each missing key.
     """
-    load_dotenv(_ENV_FILE, override=False)
+    load_env_file()
     model_groups, notes = _model_key_groups()
     missing: list[str] = []
     for group in (*_REQUIRED, *model_groups):

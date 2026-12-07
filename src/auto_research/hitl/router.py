@@ -541,7 +541,7 @@ class SeatRouter:
         from auto_research.agents.roles import ReactBudgetExhausted
         from auto_research.guard.channel import _parent_of, spawned_parent
 
-        if (isinstance(failure, HarnessFault) and failure.told is None) or (
+        if (isinstance(failure, HarnessFault) and failure.noticed is None) or (
                 isinstance(failure, ReactBudgetExhausted) and spawned_parent(seat) is not None):
             # A harness fault the seat's own notice told nobody of reaches its parent too (§9.3.8); a
             # spawned unit's exhausted turn is its own failure, told to its parent (ruling 2026-11-23).
@@ -549,13 +549,19 @@ class SeatRouter:
             if parent is not None and parent not in recipients:
                 recipients.append(parent)
         for recipient in recipients:
-            # A harness fault the seat itself already told this recipient of gets no second notice.
-            if isinstance(failure, HarnessFault) and failure.told == recipient:
+            # A harness fault whose notice to this recipient is already on the record (told, or recorded for
+            # the UI) gets no second one (one record per fault, row T4).
+            if isinstance(failure, HarnessFault) and failure.noticed == recipient:
                 continue
             if recipient in self._seats:
                 self.run_control.add_steer(recipient, outcome, sender=key, kind="notice")
             elif recipient == HUMAN and isinstance(failure, HarnessFault):
-                await self._notify_human(outcome)
+                if await self._notify_human(outcome):
+                    from auto_research.hitl.edge import channel_notify
+
+                    failure.noticed = HUMAN
+                    if failure.told is None and channel_notify(self.human_handler) is not None:
+                        failure.told = HUMAN  # a channel posted it: the human was told
         # A text that reached the seat as this resume filed, or after its loop ended, is read now.
         self._resume_waiting(key)
 
@@ -611,9 +617,12 @@ class SeatRouter:
         return told
 
     # ── plumbing ─────────────────────────────────────────────────────────────
-    async def _notify_human(self, text: str) -> None:
-        """A notice to the human on the connector (``notify``); a connector without one, or one
-        that raises, is recorded (``channel.notice.error``), never the resume's failure."""
+    async def _notify_human(self, text: str) -> bool:
+        """A notice to the human on the connector (``notify``); whether it is on the record (posted, or
+        recorded for the UI). A connector without one, or one that raises, is recorded
+        (``channel.notice.error``), never the resume's failure. A human edge whose channel posts nothing
+        records the notice for the UI (its ``hitl.notice`` line, the one record; ruling 5, row T4): nobody is
+        told, and no error is recorded."""
         notify = getattr(self.human_handler, "notify", None)
         try:
             if notify is None:
@@ -627,9 +636,15 @@ class SeatRouter:
                 summary=f"a notice to the human was not delivered: {exc!r}",
                 data={"text": text, "error": repr(exc)},
             )
+            return False
+        return True
 
     async def _mirror(self, text: str) -> None:
-        notify = getattr(self.human_handler, "notify", None) if self.mirror else None
+        """A seat-to-seat text mirrored to the human's channel, straight to the channel's ``notify``: no
+        ``hitl.notice`` line (the UI shows ``channel.message``; ruling 5)."""
+        from auto_research.hitl.edge import channel_notify
+
+        notify = channel_notify(self.human_handler) if self.mirror else None
         if notify is None:
             return
 

@@ -658,6 +658,7 @@ def run_dir(run_id: str) -> Path
 def round_report_path(agent_dir_path: Path, *, role: str, model: str, round_n: int) -> Path
 def report_record_path(agent_dir_path: Path, filename: str) -> Path
 def report_dir(run_id: str) -> Path
+def report_path(run_id: str) -> Path   # report_dir's folder, made by nothing (a reader's path)
 ```
 
 - `create_run_workspace()` creates `<runtime_dir>/runs/{run_id}/{key}/figures/`
@@ -2643,3 +2644,5 @@ says otherwise.
 - 2026-12-07 — Row L (module ui_runtime): `merge_flow`'s `coder.ask_human`, `coder.ask_human.answer` and
   `coder.ask_human.unattended` lines record the query's `query_id` (the UI answers a coding agent's question by id;
   `run_access.open_questions` lists it); the launch's session prune judges a run dead by its lock (`run_lock.gone`).
+- 2026-12-07 — Row T2 (module ui_runtime): `workspace.report_path(run_id)`, the reviewer's report folder created
+  by nothing (`report_dir` makes it over it).

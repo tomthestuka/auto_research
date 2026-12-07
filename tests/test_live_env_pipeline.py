@@ -33,7 +33,7 @@ from auto_research.graph.detached import run_research_nohup
 from auto_research.sandbox.workspace import ledger_dir
 from auto_research.schemas import ResearchRequest
 
-pytestmark = pytest.mark.live
+pytestmark = [pytest.mark.live, pytest.mark.real_backend]  # run_research_nohup launches a real backend
 
 REPO = Path(__file__).resolve().parents[1]
 SHERPANA = Path("/data/fzhou/sherpana")

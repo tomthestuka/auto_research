@@ -547,7 +547,9 @@ async def check_launch(payload: Any) -> list[dict[str, str]]:
     """The launch's model-free checks of ``payload`` (``{request, topology, channel}``; ``python -m
     auto_research --check``), as ``[{path, message}]``, ``path`` a JSON pointer into ``payload``: the request
     validated as ``ResearchRequest``, the topology read by :func:`launch_topology` (every Pydantic error),
-    then, when it reads, :func:`check_seat_topology`'s first refusal (``resume=False``, no monitor,
+    the channel by ``hitl.resolve.channel_problem`` (``/channel``: a name the table does not hold, ``auto``
+    included, one a detached run cannot use, one whose variables are unset), then, when the topology reads,
+    :func:`check_seat_topology`'s first refusal (``resume=False``, no monitor,
     attended when ``channel`` is not ``none``), a ``SeatError`` pointed by its ``seat`` and ``field``
     (``/topology/seats/<index>/<field>``, a definition field under ``edits``). Nothing is written: a refusal
     is recorded only on a monitor, and none is given. Empty: the launch would pass these checks."""
@@ -573,9 +575,15 @@ async def check_launch(payload: Any) -> list[dict[str, str]]:
         problems += _pydantic_problems("topology", exc)
     except Exception as exc:  # noqa: BLE001 — what production raises on this topology, said as it says it
         problems.append({"path": "/topology", "message": str(exc)})
+    from auto_research.hitl.resolve import channel_problem
+
+    channel = payload.get("channel")
+    why = channel_problem(channel)  # the one table's rule (row T1): a detached launch names its channel
+    if why is not None:
+        problems.append({"path": "/channel", "message": why})
     if topology is None:
         return problems
-    attended = str(payload.get("channel") or "none").lower() != "none"
+    attended = channel is not None and channel != "none"  # a missing channel is refused above, not attended
     try:
         await check_seat_topology("check", topology, resume=False, monitor=None, human_attended=attended)
     except SeatError as exc:
@@ -1420,6 +1428,11 @@ async def _run_research(
     ending: _RunEnd,
 ) -> ResearchRun:
     """:func:`run_research`'s body, inside the run's lock; ``ending`` takes what its end reads."""
+    # The `.env` first ([F31]): a connector reads its variables when it is built, so a channel configured
+    # only there starts (the same load the preflight's `required_env` makes).
+    from auto_research.env import load_env_file
+
+    load_env_file()
     # Resolve the human-in-the-loop channel (explicit handler → channel → auto-detect).
     human_handler = resolve_handler(human_handler, human_channel)
 
@@ -2094,11 +2107,16 @@ def _user_interruption(run_control: RunControl, run_id: str, monitor: Any) -> Us
 async def _tell_human_of_fault(exc: BaseException, human_handler: Any) -> bool | None:
     """Tell the human of a harness fault that ends the run untold (``HarnessFault.told`` unset:
     the reviewer's, whose parent is the human, §9.3.8). ``None`` for any other error; else whether
-    the connector's ``notify`` took the notice (a failed notice is recorded as untold)."""
+    a channel posted the notice (``hitl.edge.channel_notify``): a failed notice, or one only recorded for the
+    UI (a UI-only or terminal run; ruling 5), is recorded as untold. A fault whose notice is already on the
+    record for the UI (``HarnessFault.noticed``) gets no second one (one record per fault, row T4)."""
     from auto_research.harness.loop import HarnessFault, safe_str
+    from auto_research.hitl.edge import channel_notify
 
     if not isinstance(exc, HarnessFault) or exc.told is not None:
         return None
+    if exc.noticed is not None:
+        return False
     notify = getattr(human_handler, "notify", None)
     if notify is None:
         return False
@@ -2112,6 +2130,9 @@ async def _tell_human_of_fault(exc: BaseException, human_handler: Any) -> bool |
         if hasattr(result, "__await__"):
             await result
     except Exception:  # noqa: BLE001 — the run's own error stands; the notice is recorded as untold
+        return False
+    exc.noticed = "human"
+    if channel_notify(human_handler) is None:
         return False
     exc.told = "human"
     return True
@@ -2320,9 +2341,16 @@ async def _interrupt_cleanup(
         await _record(monitor, "run.interrupt.commands_cancelled", level=3,
                       summary=f"Commands cancelled by the stop: {', '.join(cancelled)}",
                       data={"commands": cancelled})
+    # Sent only where a channel posts it (``hitl.edge.channel_notify``; ruling 5): a UI-only or terminal
+    # edge records it for the UI (``hitl.notice``) and the step reads skipped, nobody told.
+    from auto_research.hitl.edge import channel_notify
+
     notify = getattr(human_handler, "notify", None)
-    if notify is not None:
+    if notify is not None and channel_notify(human_handler) is not None:
         await _step("checklist sent", "stop_checklist",
+                    notify(_stop_checklist(steps, fatal, cancelled)))
+    elif notify is not None:  # the line the UI shows, through the step's own bounds and cancel handling
+        await _step("checklist recorded for the UI (the channel posts no notice)", "stop_checklist_recorded",
                     notify(_stop_checklist(steps, fatal, cancelled)))
     elif human_handler is not None:
         await _skipped("checklist sent", "stop_checklist", "the connector cannot post a notice")

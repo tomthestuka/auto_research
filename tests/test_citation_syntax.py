@@ -189,3 +189,35 @@ def test_a_job_brief_holding_a_reserved_delimiter_is_refused_at_the_ask(tmp_path
     refused = _run(go())
     assert refused.is_error and "job · parse:" in refused.text
     assert "question, line 1:6: ⟦ is drawn by the runtime" in refused.text
+
+
+def test_a_report_another_unit_reads_is_printed_from_the_segments_text_segments_decides(tmp_path, monkeypatch):
+    """Row T4 (main's ruling 5, one printer): ``_for_reader`` and ``render_values`` print what
+    ``text_segments`` decided through ``print_segments``, the printer of every delivered report's recorded
+    segments, so production, the oracle and the UI pass one path; no second printer stands beside it."""
+    from auto_research.provenance import bindings
+
+    store = ReceiptStore(tmp_path / "receipts")
+    fit = store.mint(source="analyst_worker_0", kind="result", produced_by="research_toolkit.demo_utils.fit",
+                     toolkit_commit=RECORDED_COMMIT, data='{"kT": 1.2345}', inputs=[store_read()])
+    decided: list[str] = []
+    printed: list[int] = []
+    segments, printer = bindings.text_segments, bindings.print_segments
+
+    def decide(prose, lookup, **kwargs):
+        decided.append(prose)
+        return segments(prose, lookup, **kwargs)
+
+    def print_(parts):
+        printed.append(len(parts))
+        return printer(parts)
+
+    monkeypatch.setattr(bindings, "text_segments", decide)
+    monkeypatch.setattr(bindings, "print_segments", print_)
+    report = AnalystReport(summary=f"kT {{{{{fit.handle}#/kT}}}}", findings=["plain ⟦x⟧"])
+    shown = _for_reader(report, store)
+    assert shown["summary"] == f"kT ⟦evidence 1.23 {fit.handle}#/kT⟧" and shown["findings"] == ["plain [x]"]
+    assert {report.summary, "plain ⟦x⟧"} <= set(decided) and printed
+    decided.clear(), printed.clear()
+    assert render_values(f"kT {{{{{fit.handle}#/kT}}}}", store) == f"kT ⟦evidence 1.23 {fit.handle}#/kT⟧"
+    assert decided and printed == [len(segments(f"kT {{{{{fit.handle}#/kT}}}}", store))]

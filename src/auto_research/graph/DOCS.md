@@ -83,7 +83,13 @@ nothing re-spawns recursively.
   and runs the router. Every run holds the overseer (row ON; `units.overseer`), recorded on `run.start`
   as `overseer: true`; a resume runs as its launch recorded (a run launched before row ON, holding no key,
   resumes without it). A `HarnessFault` that ends the run untold is sent to the human first
-  (`_tell_human_of_fault`; `run.error` carries `human_told`); `run.summary` and `run.metrics` follow
+  (`_tell_human_of_fault`; `run.error` carries `human_told`, true only when a channel posted it:
+  `hitl.edge.channel_notify`, so a UI-only or terminal run records the human untold, ruling 5; a fault whose
+  notice is already on the record, `HarnessFault.noticed`, is not noticed again: one record per fault, row
+  T4); the stop
+  checklist likewise is step `stop_checklist` only through a channel that posts (on a UI-only edge it is
+  recorded for the UI as step `stop_checklist_recorded`, through the step's bounds; on a channel without
+  `notify`, skipped); `run.summary` and `run.metrics` follow
   `run.finish` or `run.error`. `run.finish` carries `final_state` (as JSON) and the report paths
   (`report_jsonl`, `report_latex`, `report_pdf`, `report_html`), what a reader rebuilds the run from.
   **The run's lock and end marker** (row L): `run_research` holds the run's lock (`hold_run`, `run_lock`)
@@ -216,7 +222,7 @@ nothing re-spawns recursively.
   `RUN_FINISH`, `RAN_PREFIXES`, `END_REPLY = "done"`, `HUMAN_SENT`, `HUMAN_REPLY`, `HUMAN_ENDS`;
   `route_key(n)` (`route@<n>`); `RouteState` (`n`, `started`, `reply`, `files`, `replies`,
   `published`, `ended`, `sent`, `human_end`) and `route_replay(rows) -> RouteState`; `RouteResult`; `Router`;
-  `version_dir(run_id, k)` (`report/v<k>/` with `figures/`); `report_message(report, *, attached)`;
+  `version_dir(run_id, k)` (`report/v<k>/` with `figures/`; `version_path(run_id, k)` the same folder, made by nothing); `report_message(report, *, attached)`;
   `FORMAT_CHANGES`; `resume_refusal(rows, run_id)`; `recorded_launch(rows)`;
   `launch_mismatch(launched, *, request, topology, report_formats)`; `topology_sha256(topology)` (the
   canonical hash: the serialized mapping, keys sorted); `topology_difference(recorded, given) -> str |
@@ -289,6 +295,11 @@ nothing re-spawns recursively.
   the run's own reconciler login (`RECONCILER_UNIT`, `store.reconcile`); a failure recorded
   (`store.launch.error`) and raised. `StoreNotReady(RuntimeError)` — a store's servers are not running
   here, in the store's own words; the live cells skip on it and fail on a configuration defect.
+- `async check_launch(payload) -> list[{path, message}]` — the launch's model-free checks (the CLI's `--check`,
+  `run_access.check`; row C): `payload` `{request, topology, channel}`, each problem's `path` a JSON pointer into
+  it: the request as `ResearchRequest`, the topology by `launch_topology`, the channel by
+  `hitl.resolve.channel_problem` (`/channel`), then `check_seat_topology`'s first refusal (attended unless the
+  channel is missing or `none`) at `/topology/seats/<index>/<field>`. Writes nothing.
 - `hold_run(run_id, *, resume=False)` — a context manager holding the run's lock (`run_lock.hold`,
   re-entrant): `run_lock.RunStillRunning` when another process holds it, `ResumeRefused` "still running"
   for a resume. `async sweep_dead_runs(store, run_id, monitor)` (every other run with live keys whose
@@ -436,3 +447,13 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   process is gone (L-1); `run_research_nohup` raises `RunDied` "the resume was refused: …" when the resume it launched
   ended `refused` (L-2), launches off the event loop (`asyncio.to_thread`, L-7); `run_status` reads only the ledger's
   last 64 KiB (`_ends_with_run_end`, L-6); a backend gone without an end is named so (L-10).
+- 2026-12-07 — Row T1 (module ui_runtime): `_run_research` loads `.env` (`env.load_env_file`) before it builds the
+  human handler ([F31]); `check_launch` refuses the channel at `/channel` by `hitl.resolve.channel_problem` (an
+  unknown name, `auto`, `cli`, unset variables) and reads attendance as `channel != "none"`; `_tell_human_of_fault`
+  and the stop checklist count the human told only through a channel's own `notify` (ruling 5).
+- 2026-12-07 — Row T1 review: the stop checklist on a UI-only edge is step `stop_checklist_recorded` (bounded and
+  cancel-safe as every step); `check_launch` reads a missing channel as unattended (one `/channel` problem).
+- 2026-12-07 — Row T2 (module ui_runtime): `router.version_path(run_id, version)`, the report version's folder
+  created by nothing (`version_dir` makes it over it); `detached.check_run_id`, the path-safe rule
+  `resolve_run_id` holds a named run to.
+- 2026-12-07 — Row T4 (module ui_runtime): `_tell_human_of_fault` notices a fault once (`HarnessFault.noticed`, main's ruling 3); docs: `check_launch` in the dictionary.

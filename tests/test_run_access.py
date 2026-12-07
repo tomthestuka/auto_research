@@ -216,37 +216,6 @@ def test_a_quote_and_a_paper_value_are_boxes_with_their_place(tmp_path):
     assert drawn == render_values(prose, store)
 
 
-def test_drawn_boxes_parse_back_to_the_segments_they_were_drawn_from(tmp_path):
-    """Review B-7: a text a reader received holds its boxes drawn (``render_values``); parsed back
-    (``bindings.drawn_segments``) it gives the segments ``text_segments`` gives for the text it was drawn from,
-    so the two views share one format and cannot drift."""
-    from auto_research.provenance import ReceiptStore, sha256_file
-    from auto_research.provenance.bindings import drawn_segments, render_values, text_segments
-    from tests.fixtures.store_records import store_read
-    from tests.fixtures.toolkit import RECORDED_COMMIT
-
-    store = ReceiptStore(tmp_path / "receipts")
-    pdf = tmp_path / "p.pdf"
-    pdf.write_bytes(b"%PDF-1.7\nPD = 4.0 plain ascii body")
-    paper = store.mint(source="lib", kind="paper", produced_by="read_paper", path=pdf, title="T",
-                       source_path=pdf, source_sha256=sha256_file(pdf))
-    fit = store.mint(source="analyst_worker_0", kind="result", produced_by="research_toolkit.demo_utils.fit",
-                     toolkit_commit=RECORDED_COMMIT, inputs=[store_read()],
-                     data='{"kT": 1.2345, "model": "tbabs * powerlaw x:r1#", "n": 3}')
-    printed = store.mint(source="analyst_worker_0", kind="result", produced_by="research_toolkit.xspec_utils.fit",
-                         toolkit_commit=RECORDED_COMMIT, data="slope = 1.27 over 3 bins", inputs=[store_read()])
-    texts = [
-        f"kT {{{{{fit.handle}#/kT}}}}, model {{{{{fit.handle}#/model}}}} n={{{{{fit.handle}#/n}}}} ⟦typed⟧",
-        f'PD {{{{{paper.handle} "4.0 ± 0.2 %" Table 2}}}}; slope {{{{{printed.handle} "slope = 1.27"}}}}.',
-        f"whole {{{{{fit.handle}}}}}, unknown {{{{nope:r9#/x}}}}, stray }}}} and [{fit.handle}#/kT]",
-        "no citation at all", "",
-    ]
-    for prose in texts:
-        assert drawn_segments(render_values(prose, store)) == text_segments(prose, store), prose
-    assert any(s.type == "box" and s.kind == "paper" and s.locator == "Table 2"
-               for s in drawn_segments(render_values(texts[1], store)))
-
-
 class _Script:
     """The worker's model in this file's session test: answers each call with its script's next response."""
 
@@ -300,8 +269,11 @@ def test_a_session_is_the_ledger_rebuild_with_texts_as_segments(runtime, tmp_pat
     call = next(e for e in entries if e.kind == "tool_call" and e.name == "note")
     assert call.call_id == "c1" and call.arguments == {"text": "hi"}
     assert any(e.kind == "tool_result" and e.call_id == "c1" for e in entries)
-    task = next(e for e in entries if e.kind == "user")  # received: its drawn box parsed back (B-7)
-    assert [(s.kind, s.shown) for s in task.segments if s.type == "box"] == [("evidence", "1.23")]
+    # Main's ruling 4 (row T2): a box is only what a delivery recorded; a user message no delivery recorded
+    # reads as the plain text it is, even holding a drawn-looking box (the delivered case:
+    # tests/test_run_access_tail.py).
+    task = next(e for e in entries if e.kind == "user")
+    assert all(s.type == "plain" for s in task.segments) and "⟦evidence 1.23" in task.segments[0].text
     json.loads(view.model_dump_json())
 
 
@@ -356,7 +328,9 @@ def test_channels_say_which_can_run_here(runtime, monkeypatch, tmp_path):
     assert found["ui"].available and found["none"].available
     assert not found["telegram"].available and "TELEGRAM_BOT_TOKEN" in found["telegram"].why
     assert not found["cli"].available  # a detached run has no terminal
-    assert not found["slack"].available and found["slack"].why == "unset: SLACK_APP_TOKEN"  # an empty value is unset
+    # an empty value is unset; the launch check's own words (hitl.resolve.channel_problem, row T1)
+    assert not found["slack"].available and "SLACK_APP_TOKEN" in found["slack"].why
+    assert "SLACK_BOT_TOKEN" not in found["slack"].why and "SLACK_HUMAN_CHANNEL" not in found["slack"].why
     assert "xb" not in json.dumps([c.model_dump() for c in found.values()])
     assert not any(var in os.environ for var in SlackHandler.ENV_VARS)
     monkeypatch.setenv("SLACK_APP_TOKEN", "xa")
@@ -368,11 +342,15 @@ def test_channels_say_which_can_run_here(runtime, monkeypatch, tmp_path):
 @pytest.fixture
 def launched(monkeypatch):
     """Every backend ``run_access`` would spawn, recorded instead (``graph.detached._default_launcher``): a
-    test never starts a real run, and a refusal that regresses fails here rather than launching."""
+    test never starts a real run, and a refusal that regresses fails here rather than launching. A resumed
+    stand-in takes the run up as a backend does past its checks: its ``run.start`` on the ledger (row T2, L-2:
+    ``run_access.resume`` returns once the backend decided)."""
     calls: list[dict] = []
 
     def record(request, run_id, run_directory, **kw):
         calls.append({"request": request, "run_id": run_id, **kw})
+        if kw.get("resume"):
+            _record(_monitor(run_id), "run.start", {"run_id": run_id})
         return 0
 
     monkeypatch.setattr("auto_research.graph.detached._default_launcher", record)
@@ -522,3 +500,27 @@ def test_reading_a_run_writes_nothing(runtime):
     run_access.open_questions("nobody")
     assert run_access.run_summary("nobody").state == "absent"
     assert not ledger_dir("nobody").exists()
+
+
+def test_an_unknown_end_status_reads_failed_naming_it_never_a_raise(runtime):
+    """Main's S1b (b): a ``run.end`` status this runtime does not know (a newer writer, a torn edit) reads
+    ``failed`` with the status named, so one odd ledger never breaks the whole runs list."""
+    from auto_research import run_access
+
+    monitor = _started("r_odd")
+    _record(monitor, "run.end", {"status": "exploded"})
+    summary = run_access.run_summary("r_odd")
+    assert summary.state == "failed" and "exploded" in (summary.error or "")
+    assert "r_odd" in [s.id for s in run_access.runs()]
+    _record(monitor, "run.end", {"status": ["not", "a", "name"]})  # unhashable: still read, never raised (review T3 F1)
+    assert run_access.run_summary("r_odd").state == "failed"
+
+
+def test_a_request_given_as_its_mapping_is_launched_as_the_request(runtime, launched):
+    """The UI sends JSON: ``launch`` reads a request mapping as ``ResearchRequest`` before anything else, so the
+    launcher (``detached._backend_argv``) is handed the model it takes."""
+    from auto_research import run_access
+
+    rid = run_access.launch({"question": "why?", "constraints": ["c1"]}, None, channel="ui", new_id=True)
+    assert launched[0]["run_id"] == rid
+    assert launched[0]["request"] == ResearchRequest(question="why?", constraints=["c1"])

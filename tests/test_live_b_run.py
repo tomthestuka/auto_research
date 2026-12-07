@@ -54,7 +54,7 @@ import pytest
 
 HITL = os.getenv("AUTO_RESEARCH_B_RUN_HITL") == "1"
 _OVERWRITE = os.getenv("AUTO_RESEARCH_B_RUN_OVERWRITE") == "1"
-pytestmark = [pytest.mark.live, pytest.mark.skipif(
+pytestmark = [pytest.mark.live, pytest.mark.real_backend, pytest.mark.skipif(
     os.getenv("AUTO_RESEARCH_LIVE_B_RUN") != "1",
     reason="set AUTO_RESEARCH_LIVE_B_RUN=1 with --live: it launches on the real Telegram channel, kills "
     "backend trees and leaves the configured toolkit branch dirty mid-authoring",

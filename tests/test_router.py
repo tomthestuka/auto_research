@@ -275,10 +275,14 @@ def test_a_human_channel_for_a_root_without_the_human_edge_is_refused():
 
 def test_the_route_reply_names_where_the_human_answered(tmp_path, monkeypatch):
     """``run.human.reply`` carries the answer's ``source`` (step 6b row H): through the run's human edge, the
-    channel's own name when its connector names none."""
+    channel's name in the one table (``hitl.resolve.CHANNELS``, row T1) when its connector names none; a
+    stand-in is named by the connector it stands in for, never by its class."""
     from auto_research.hitl.edge import HumanEdge
 
+    class _Telegram(_Human):
+        stands_in_for = "auto_research.hitl.telegram.TelegramHandler"
+
     root = _Root()
-    router, monitor = _router(tmp_path, monkeypatch, root, handler=HumanEdge(_Human(["Go on.", END_REPLY])))
+    router, monitor = _router(tmp_path, monkeypatch, root, handler=HumanEdge(_Telegram(["Go on.", END_REPLY])))
     asyncio.run(router.run())
-    assert [e.data["source"] for e in monitor.events if e.event == "run.human.reply"] == ["_Human"]
+    assert [e.data["source"] for e in monitor.events if e.event == "run.human.reply"] == ["telegram"]

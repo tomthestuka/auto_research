@@ -194,6 +194,7 @@ def test_a_resumed_reviewers_untold_fault_reaches_the_human():
     router.register("reviewer", _RoleSeat(fault, "reviewer"))
     asyncio.run(router._resume(LEAD, "reviewer", router.seat("reviewer"), notify=[LEAD]))
     assert len(human.sent) == 1 and "reviewer's resumed turn failed" in human.sent[0]
+    assert fault.told == "human" and fault.noticed == "human"  # a channel posted it (review T4 #4)
 
 
 def test_the_run_failure_tells_the_human_of_an_untold_reviewer_fault_once():
@@ -211,3 +212,74 @@ def test_the_run_failure_tells_the_human_of_an_untold_reviewer_fault_once():
 
 
 
+
+
+# ── One record per fault (module ui_runtime row T4, main's ruling 3, review T1 #5 and #6) ──────────────────
+
+
+def _person_who_posts_nothing(query):
+    """The terminal's handler shape: a function answering questions, with no ``notify`` (it posts no notice)."""
+    raise AssertionError("no question is asked here")
+
+
+def _edges(tmp_path):
+    """The two channels that post nothing, each inside the run's human edge with the run's monitor: a UI-only
+    run's edge (no channel) and the terminal's."""
+    from auto_research.hitl.edge import HumanEdge
+    from auto_research.monitor import RunMonitor
+
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    for name, inner in (("ui", None), ("terminal", _person_who_posts_nothing)):
+        monitor = RunMonitor(run_id=name, jsonl_path=tmp_path / f"{name}.jsonl", chatter=10)
+        yield name, HumanEdge(inner, monitor=monitor), monitor
+
+
+def _human_lines(monitor) -> list[str]:
+    from auto_research.monitor.events import read_rows
+
+    return [row["event"] for row in read_rows(monitor.jsonl_path)
+            if row["event"].startswith(("hitl.", "channel.notice"))]
+
+
+@pytest.mark.parametrize("action,sender", [("route", None), ("resume", LEAD), ("resume", "human")])
+def test_a_root_fault_on_a_channel_that_posts_nothing_is_one_notice_line_and_the_human_untold(tmp_path, action,
+                                                                                               sender):
+    """The root's harness fault reaches the human through the unit's own notice (``ParentNotice``), the router's
+    resume outcome (a turn a peer's or the human's text resumed) and the run's end (``_tell_human_of_fault``); on
+    a channel that posts nothing the ledger holds its one ``hitl.notice``, no ``channel.notice.error``, and the
+    run records the human untold."""
+    from auto_research.graph.runtime import _tell_human_of_fault
+
+    for name, edge, monitor in _edges(tmp_path / f"{action}-{sender}"):
+        fault = _fault("reviewer", action=action, human=edge)
+        assert fault.told is None, name
+        if action == "resume":
+            control = RunControl(ledger=monitor)
+            router = SeatRouter(control, edge, mirror=False, monitor=monitor)
+            router.register(LEAD, _Seat(None))
+            router.register("reviewer", _RoleSeat(fault, "reviewer"))
+            asyncio.run(router._resume(sender, "reviewer", router.seat("reviewer"), notify=[sender]))
+        assert asyncio.run(_tell_human_of_fault(fault, edge)) is False, name
+        assert _human_lines(monitor) == ["hitl.notice"], name
+
+
+def test_a_fault_a_channel_posted_still_tells_the_human_once(tmp_path):
+    """The other half: a channel that posts tells the human once, and the run's end reads it told."""
+    from auto_research.graph.runtime import _tell_human_of_fault
+    from auto_research.hitl.edge import HumanEdge
+    from auto_research.monitor import RunMonitor
+
+    class Posting:
+        def __init__(self):
+            self.sent = []
+
+        async def notify(self, text):
+            self.sent.append(text)
+
+    monitor = RunMonitor(run_id="chat", jsonl_path=tmp_path / "chat.jsonl", chatter=10)
+    posting = Posting()
+    edge = HumanEdge(posting, monitor=monitor)
+    fault = _fault("reviewer", action="route", human=edge)
+    assert fault.told == "human" and len(posting.sent) == 1
+    assert asyncio.run(_tell_human_of_fault(fault, edge)) is None and len(posting.sent) == 1
+    assert _human_lines(monitor) == ["hitl.notice"]

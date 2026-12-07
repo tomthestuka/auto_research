@@ -22,7 +22,7 @@ import warnings
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from auto_research.hitl.resolve import response_timeout_s
+from auto_research.hitl.resolve import CHANNELS, response_timeout_s
 from auto_research.schemas import HumanQuery, HumanResponse
 
 
@@ -35,14 +35,10 @@ def _wa(number: str) -> str:
 class WhatsAppHandler:
     """A ``HumanHandler`` that asks over WhatsApp and polls Twilio for the reply."""
 
-    #: The environment variables the connector reads (the numbers it sends from and to, the Twilio
-    #: account and API key): the one list its reads and ``run_access.channels`` name.
-    FROM_ENV = "TWILIO_WHATSAPP_FROM"
-    TO_ENV = "WHATSAPP_TO"
-    ACCOUNT_ENV = "TWILIO_ACCOUNT_SID"
-    KEY_SID_ENV = "TWILIO_API_KEY_SID"
-    KEY_SECRET_ENV = "TWILIO_API_KEY_SECRET"
-    ENV_VARS = (FROM_ENV, TO_ENV, ACCOUNT_ENV, KEY_SID_ENV, KEY_SECRET_ENV)
+    #: The environment variables the connector reads (the numbers it sends from and to, the Twilio account
+    #: and API key): its entry's in the one channel table (``hitl.resolve.CHANNELS``), the same tuple.
+    ENV_VARS = CHANNELS["whatsapp"].env_vars
+    FROM_ENV, TO_ENV, ACCOUNT_ENV, KEY_SID_ENV, KEY_SECRET_ENV = ENV_VARS
 
     def __init__(
         self,
@@ -111,7 +107,7 @@ class WhatsAppHandler:
         while asyncio.get_event_loop().time() < deadline:
             reply = await asyncio.to_thread(self._latest_inbound, sent_at)
             if reply is not None:
-                return HumanResponse(query_id=query.id, answer=reply)
+                return HumanResponse(query_id=query.id, answer=reply, source="whatsapp")
             await asyncio.sleep(self.poll_interval_s)
         raise TimeoutError(
             f"no WhatsApp reply from {self.to_number} within {self.timeout_s:.0f}s"
