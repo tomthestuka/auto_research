@@ -127,6 +127,18 @@ on radix-ui, class-variance-authority, clsx, tailwind-merge, lucide-react, tw-an
 origin); Tailwind v4 through @tailwindcss/vite. Tests: Vitest on jsdom, Testing Library, MSW 3 (the server mocked at the network edge),
 `eventsource` (EventSource for jsdom). Types: json-schema-to-typescript (Q1).
 
+**Tests** (`src/test/`, the coordinator's; CLAUDE.md §3 tests first). Every app-level test renders production's
+`AppProviders` + `AppRoutes` at a path (`renderAt`); the server is mocked only at the network edge by MSW 3
+(`server.ts`, one handler per contract-C route, every request recorded from MSW's `request:start` event so a test's
+own `server.use` override is recorded too) with contract-shaped data (`fixtures.ts`; the design payloads captured
+from production's `run_access`, `design.fixture.json`); `stream.ts` hands each test every EventSource connection
+the app opens (its Last-Event-ID, `send`, `drop`, `close`). `setup.ts` dismisses sonner's toasts after each test
+(sonner hands every active toast to the next Toaster), resets the stores and the recorder; `polyfills.ts` gives
+jsdom EventSource (the `eventsource` package), what React Flow measures, and Radix's pointer calls. A test written
+before its code is `xtest` (Vitest's `test.fails`, strict; `XFAIL_OFF=1` runs it plain to read why it fails); the
+marker comes off in a commit changing nothing else. pytest `tests/test_ui_web.py`: the bundle's source hash, the
+theme import, the types' source, the packaging, and the Vitest run (`slow`).
+
 **CSP the server sends** (ui_server's ruling 6): `default-src 'self'; style-src 'self' 'unsafe-inline';
 img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`. The bundle holds no inline
 script (`theme-init.js` is a same-origin file, allowed by `default-src 'self'`), no `eval` or `new Function`, no
@@ -447,3 +459,5 @@ Run-view names (plan §4b, as built): region "Team map", region "Overseer", regi
   text; object edits described against their template; undefined members absent in validation; seat files checked.
 - 2026-12-07 — Row D: an emptied brief is sent and saved as `null` (main's ruling: the brief's schema says null for
   none and a blank one is refused); the form keeps `''`, so its text box stays (`team.sendable`).
+- 2026-12-07 — Module close (coordinator): rows F, F2, F3, F4, D, R merged on `module-ui_web`; the tests'
+  harness documented (Architecture, "Tests"); Vitest 127 passed, tsc and the build clean, pytest `test_ui_web` 5.
