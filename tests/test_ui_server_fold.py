@@ -303,7 +303,7 @@ def test_once_the_run_has_an_end_row_liveness_changes_no_unit(tmp_path, monkeypa
     built alive, so the end row re-sends the worker (a cut whose units wrote no end line)."""
     rows = _spawn_run(tmp_path, monkeypatch)
     started = next(i for i, r in enumerate(rows) if r["event"] == "unit.turn.start" and r["actor"] == "band_worker")
-    end = next(r for r in rows if r["event"] in ("run.end", "run.finish"))
+    end = next(r for r in rows if r["event"] == "run.end")
     from ui.server.fold import RunView
 
     views = {alive: RunView(segments=_no_text, alive=alive) for alive in (True, False)}
@@ -323,7 +323,7 @@ def test_the_runs_end_row_resends_the_report_it_leaves_unanswered_closed(tmp_pat
     again in that batch, closed."""
     rows = _human_run(tmp_path, monkeypatch)
     sent = next(r for r in rows if r["event"] == "run.human.sent")
-    end = next(r for r in rows if r["event"] in ("run.end", "run.finish"))
+    end = next(r for r in rows if r["event"] == "run.end")
     view = _view(_segments(RUN_ID))
     view.apply(rows[: rows.index(sent) + 1])
     closing = [e.data for e in view.apply([end]) if e.type == "conversation" and e.data.kind == "report"]
@@ -359,6 +359,52 @@ def test_the_run_end_line_decides_the_state_and_a_refused_attempt_changes_nothin
     view.apply(cut)
     assert [e.data.state for e in view.snapshot() if e.type == "run"] == ["running"]
     assert [e.data.state for e in view.set_alive(False) if e.type == "run"] == ["died"]
+
+
+#: Ledgers by their run lines (``("end", status)`` a ``run.end``; a ``status`` None writes none): a finished
+#: run; a refused resume of it; a stopped run resumed and still going, or ending again; a resume refused
+#: after its own preflight rows; a resume that died wiring, before its ``run.resume``; a launch refused before
+#: ``run.start``; a started run whose later attempts were all refused; an end with no status; a run killed
+#: after the lines that decided its state before row L, before its ``run.end``.
+END_LEDGERS = {
+    "finished": ["run.start", "unit.spawn", ("end", "finished")],
+    "refused_resume": ["run.start", ("end", "finished"), "preflight.check", ("end", "refused")],
+    "resumed": ["run.start", ("end", "stopped"), "unit.spawn", "run.resume", "unit.turn.start"],
+    "resumed_and_failed": ["run.start", ("end", "stopped"), "run.resume", ("end", "failed")],
+    "died_wiring_a_resume": ["run.start", ("end", "stopped"), "unit.spawn"],
+    "refused_at_launch": ["preflight.check", ("end", "refused")],
+    "started_then_refused": ["run.start", "unit.spawn", ("end", "refused"), ("end", "refused")],
+    "no_status": ["run.start", ("end", None)],
+    "killed_before_its_end": ["run.start", "run.interrupted", "run.error", "run.finish"],
+}
+
+
+@pytest.mark.parametrize("name", sorted(END_LEDGERS))
+def test_every_cut_of_a_ledger_reads_the_state_run_summary_reads(name, tmp_path, monkeypatch):
+    """Guard (row S1b, added after its code): every prefix of each ledger, folded row by row by one view
+    built not alive, reads the state ``run_access.run_summary`` reads from that prefix with no process
+    holding the lock; built alive, it reads ``running`` wherever that state is ``died``, else the same."""
+    from auto_research import run_access
+    from auto_research.env import RUNTIME_DIR_ENV
+
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    ledger = run_access.ledger_path(RUN_ID)
+    ledger.parent.mkdir(parents=True)
+    rows = []
+    for seq, line in enumerate(END_LEDGERS[name], start=1):
+        event, data = (line, {}) if isinstance(line, str) else (
+            "run.end", {} if line[1] is None else {"status": line[1]})
+        rows.append({"sequence": seq, "event": event, "team": "run", "actor": "run", "data": data,
+                     "created_at": f"2026-12-07T00:00:{seq:02d}Z"})
+    views = {alive: _view(alive=alive) for alive in (True, False)}
+    for cut in range(1, len(rows) + 1):
+        ledger.write_text("".join(json.dumps(r) + "\n" for r in rows[:cut]), encoding="utf-8")
+        summary = run_access.run_summary(RUN_ID).state
+        for view in views.values():
+            view.apply(rows[cut - 1: cut])
+        states = {alive: [e.data.state for e in view.snapshot() if e.type == "run"] for alive, view in views.items()}
+        assert states[False] == [summary], (cut, rows[cut - 1]["event"])
+        assert states[True] == ["running" if summary == "died" else summary], cut
 
 
 def test_rows_the_fold_does_not_know_change_nothing():

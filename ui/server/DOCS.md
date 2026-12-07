@@ -92,9 +92,9 @@ and keys it reads are module constants.
 - `.apply(rows) -> list[StreamEvent]`: one batch; the updates in sequence order, each stamped with the row it
   changed on, then one `activity {instance, seq}` per unit that wrote in the batch (its last row). A row at
   or below `.seq` is skipped (a ledger recreated under one run id needs a new view).
-- `.set_alive(alive)`: process liveness; with no end line, not alive reads `died`; stamped at `.seq`. When
-  whether the run runs or reads dead changes (here or by an end or resume line), every unit is re-sent
-  (`can_steer`, `status`) and every question and report held open (`open`).
+- `.set_alive(alive)`: process liveness; with no end (below), not alive reads `died`; stamped at `.seq`.
+  When whether the run runs or reads dead changes (here or by a row: a `run.end`, or any row after one), the
+  run, every unit (`can_steer`, `status`) and every question and report held open (`open`) are re-sent.
 - `.snapshot()`: the run, every unit (parents first, siblings in opening order), every conversation entry in
   ledger order. The stream sends it first, then each `set_alive`'s updates (stamped at `.seq`, so a
   reconnect by `Last-Event-ID` that skips rows up to it would miss them: review S0b1c F2; main's round-3
@@ -108,19 +108,28 @@ and keys it reads are module constants.
   failed or stopped: `stopped`; "the run failed" over working or waiting: `failed`; "the run ended" or "the
   run's setup failed" over working or waiting: `stopped`, `stopped_by` None (a cancelled turn writes no turn
   end; main's round-2 ruling 4); a resume's `unit.spawn` restores the status these replaced (a continuing
-  turn writes no turn line). While the run reads dead (no end line, its process gone: a kill writes no
+  turn writes no turn line). While the run reads dead (no end, its process gone: a kill writes no
   `unit.end`), a unit working or waiting reads `stopped`, `stopped_by` None, and reads as its rows left it
   once the process lives again (a resume; main's round-3 ruling 3); a parent's stop stays final. Spend: `cost.call`
   `total_cost_usd` by `data.instance`. `can_steer`: the run runs, kind `unit`, not stopped.
-- Run: `running` -> `run.finish` `finished`, `run.error` `failed`, `run.interrupted` `stopped`; `run.resume`
-  -> `running`; spend the last row's `cost_usd_total`.
+- Run (row S1b, main's round-2 ruling 8): its state is `run_access.run_summary`'s, read from the rows alone.
+  The run has an **end** when the last row read is a `run.end` (`monitor.events.RUN_END`, the line a run's
+  process writes last): its state is then the last `run.end` whose `status` is not `refused` (`finished`,
+  `stopped`, `failed`; a missing or unknown status reads `failed`), or, when every end was refused, `failed`
+  before any `run.start` (a launch refused before it ran) and no end after one. With no end the run reads
+  `running` while its process lives, else `died`: any row after a `run.end` (a resume's, `run.resume` among
+  them, or a refused attempt's own rows before its `refused` end) reads running again, and a process killed
+  before its `run.end` reads `died`. `run.finish`, `run.error` and `run.interrupted` decide nothing. One
+  difference from `run_summary`, by design: a ledger ending on a deciding `run.end` reads that end while the
+  process still holds its lock (between the line and its exit), where `run_summary` reads `running` (the
+  socket is closed by then, so nothing could be steered). Spend: the last row's `cost_usd_total`.
 - Conversation: `channel.message` to `human` -> `question`, closed (re-sent) by `channel.reply*` or an
   `inbox.put` of `answer/<id>`; `channel.reply` -> `reply` (sender `human`, its `source`); the reply's
   timeout, error and unanswered lines -> `notice`; `run.report` -> `report` (closed, no text); `run.human.sent`
   gives that version's report its message and query id, open (a new entry when no `run.report` came first);
   `run.human.reply`, `run.human.done` -> `reply`, report closed; `run.human.timeout`, `.unattended` ->
   `notice`, report closed; `hitl.command` -> `notice` (sender `human`); `hitl.command.reply` -> `notice`
-  (sender `run`). A question or report reads `open` only while the run runs (an end line or a dead process
+  (sender `run`). A question or report reads `open` only while the run runs (an end or a dead process
   closes it, a resume reopens it until its own rows close or re-send it; main's round-2 ruling 6): nothing
   awaits a reply otherwise.
 
@@ -138,7 +147,7 @@ dropping the updates the re-send repeats. Then it follows:
 `watchfiles.awatch(<ledger folder>, watch_filter=None, rust_timeout=LIVENESS_MS, yield_on_timeout=True,
 recursive=False)` wakes it at any change in the folder and at least every `LIVENESS_MS` (2000 ms). At each wake,
 in a worker thread: liveness, then the new complete lines, folded and sent, then `set_alive`'s updates (a
-process found gone wrote every row it ever will, so its end line is folded before `died` could be read).
+process found gone wrote every row it ever will, so its `run.end` is folded before `died` could be read).
 Receipts (`run_access.receipts`) load once per batch, after its rows. The client's disconnect and the server's
 shutdown set the watcher's stop event, which ends the follower at once. It follows only while the run's process
 lives: a process not alive at the start or found gone at a wake is read once more (liveness, then rows), then
@@ -212,7 +221,8 @@ A socket file is never read as a running run. Each call uses a fresh client and 
 - `security.origins(port)`, `token_matches(given, token)`, `cookie_name(port)`.
 - `security.PolicyHeaders`, `OriginCheck`, `SignedIn` — our ASGI walls; `security.walls(*, port)` — the middleware list,
   outermost first.
-- `fold.RunView`; constants `HUMAN`, `ANSWER_PREFIX`, `QUESTION_CLOSERS`, `RUN_ENDS`, `REPORT_NOTICES`,
+- `fold.RunView`; constants `HUMAN`, `ANSWER_PREFIX`, `QUESTION_CLOSERS`, `RUN_END`, `END_STATES`, `RUN_START`,
+  `REPORT_NOTICES`,
   `RUN_STOPPED`, `RUN_FAILED`, `RUN_ENDED`, `WAIT_TOOL`, `SOURCES`, `KINDS`.
 - `stream.LEDGER_WAIT_S`, `LEDGER_POLL_S`, `ERROR_RETRY_MS`; `_ledger(run_id, request)` (the bounded wait);
   `_Follower.alive`, `_Follower.end()`; `_resent(updates, view)`; `_key(event)`; `_sse(event, *, retry, with_id)`.
@@ -272,3 +282,9 @@ A socket file is never read as a running run. Each call uses a fresh client and 
   timeout bounds each httpx step, not the whole call (F5); the OpenAPI types every 422 as `Problems`, though a
   run-side 422 passes through as `{ok, text}` (F6); a permission error on the socket reads as not running (one
   user for UI and run). Row S4b (part): the 409 `Duplicate` carries `run_state`.
+- 2026-12-07 — Row S1b (main's round-2 ruling 8): the run's state from its `run.end` lines as
+  `run_access.run_summary` reads them (a `refused` attempt skipped; an end only while the last row is a
+  `run.end`; all refused: `failed` before `run.start`, no end after); `run.finish`, `run.error`,
+  `run.interrupted` and the `run.resume` branch dropped (`RUN_ENDS` gone; `RUN_END`, `END_STATES`,
+  `RUN_START`); a change of whether the run runs re-sends the run too. Residual: a deciding end reads as such
+  while the process still holds its lock, where `run_summary` reads `running`.

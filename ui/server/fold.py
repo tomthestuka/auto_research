@@ -7,8 +7,8 @@ reads are production's ledger lines (``monitor/DOCS.md``), named here once.
 
 What it keeps per row: the unit tree (``unit.spawn`` opens an instance; its status from the turn,
 ``wait_for_reply``, stop and end lines, and a dead run's working or waiting units read stopped; its
-spend from ``cost.call``), the run (its state from the end
-line, its spend from the row's ``cost_usd_total``) and the conversation with the human (questions and
+spend from ``cost.call``), the run (its state from its ``run.end`` lines as ``run_access.run_summary``
+reads them, its spend from the row's ``cost_usd_total``) and the conversation with the human (questions and
 their closers, reports, replies, notices). After each row every entity the row touched is rebuilt and
 sent only if it changed, stamped with that row's sequence, so any cut of the rows folds to the same
 snapshot."""
@@ -35,8 +35,14 @@ ANSWER_PREFIX = "answer/"
 #: Lines that close a question to the human (``hitl.router.QUERY_CLOSED``).
 QUESTION_CLOSERS = frozenset({"channel.reply", "channel.reply.timeout", "channel.reply.error",
                               "channel.reply.unanswered"})
-#: A run's end lines and the state each leaves (``graph.runtime``).
-RUN_ENDS = {"run.finish": "finished", "run.error": "failed", "run.interrupted": "stopped"}
+#: The line a run's process writes last, ``{status, error?}`` (``monitor.events.RUN_END``, step 6b row L).
+RUN_END = "run.end"
+#: The ``run.end`` statuses that decide the run's state (``monitor.events.END_STATUSES`` but ``refused``:
+#: an attempt refused before it ran leaves the run as its last other end says).
+END_STATES = frozenset({"finished", "stopped", "failed"})
+#: The line a run's launch records first (``graph.router.RUN_START``): a run every end of which was
+#: refused reads ``died`` once it had started, ``failed`` (refused at launch) otherwise.
+RUN_START = "run.start"
 #: The lines that end the human's hold on a sent report without a reply to discuss (``graph.router``).
 REPORT_NOTICES = frozenset({"run.human.timeout", "run.human.unattended"})
 #: ``unit.end`` reasons the fold reads (``graph.runtime``).
@@ -59,13 +65,20 @@ class RunView:
 
     ``segments`` turns a written text into its segments (production's citation parser and box code,
     ``run_access.segments``); it is called once per text, when the entry holding it is made or given
-    new text. ``alive``: whether the run's process holds its lock; a run with no end line whose process
-    is gone reads ``died``."""
+    new text. ``alive``: whether the run's process holds its lock. The run's state is
+    ``run_access.run_summary``'s, read from the rows: a ledger whose last row is a ``run.end`` reads as its
+    last ``run.end`` not ``refused`` (``failed`` with none, before any ``run.start``); any other reads
+    ``running`` while ``alive``, else ``died`` (a resume's rows, ``run.resume`` among them, read running
+    again). One difference, by design: a ledger ending on a deciding ``run.end`` reads that end even while
+    the process still holds its lock (between the line and its exit), where ``run_summary`` reads
+    ``running``."""
 
     def __init__(self, *, segments: Callable[[str], list[Segment]], alive: bool = True) -> None:
         self._segments = segments
         self._alive = alive
-        self._ended: str | None = None  # the state the run's end line left
+        self._decided: str | None = None  # the last deciding run.end's state
+        self._closed = False  # whether the last row read is a run.end
+        self._launched = False  # whether a run.start was read
         self._cost = 0.0
         self._units: dict[str, dict[str, Any]] = {}  # in the order they opened
         self._spend: dict[str, float] = {}
@@ -93,7 +106,7 @@ class RunView:
             phase = self._phase()
             touched = self._fold(row)
             if self._phase() != phase:
-                touched += self._following_the_run()
+                touched += [_RUN, *self._following_the_run()]
             events += self._send(touched, seq)
             actor = row.get("actor")
             if isinstance(actor, str):
@@ -129,6 +142,9 @@ class RunView:
         data = row.get("data") if isinstance(row.get("data"), Mapping) else {}
         actor = row.get("actor") if isinstance(row.get("actor"), str) else None
         touched: list[tuple[str, Any]] = []
+        self._closed = event == RUN_END  # every other row reopens it: a resume's, or a refused attempt's
+        if event == RUN_START:
+            self._launched = True
         total = row.get("cost_usd_total")
         if isinstance(total, (int, float)) and not isinstance(total, bool):
             self._cost = float(total)
@@ -176,11 +192,10 @@ class RunView:
             if isinstance(spent, (int, float)) and not isinstance(spent, bool):
                 self._spend[data["instance"]] = self._spend.get(data["instance"], 0.0) + float(spent)
                 touched.append(("unit", data["instance"]))
-        elif event in RUN_ENDS:
-            self._ended = RUN_ENDS[event]
-            touched.append(_RUN)
-        elif event == "run.resume":
-            self._ended = None
+        elif event == RUN_END:
+            status = data.get("status")
+            if status != "refused":  # run_access reads an unknown or missing status as failed
+                self._decided = status if isinstance(status, str) and status in END_STATES else "failed"
             touched.append(_RUN)
         else:
             touched += self._converse(event, data, actor, row)
@@ -284,19 +299,26 @@ class RunView:
 
     def _status(self, name: str) -> str:
         """The status shown: the rows' own, but a unit working or waiting in a run that reads dead (no
-        end line, its process gone: a kill writes no ``unit.end``) reads ``stopped`` until the process
+        ``run.end`` last, its process gone: a kill writes no ``unit.end``) reads ``stopped`` until the process
         lives again (main's round-3 ruling 3)."""
         held = self._held(name)
         return "stopped" if held in ("working", "waiting") and self._dead() else held
 
+    def _ended(self) -> str | None:
+        """The state the ledger's end leaves (``run_access._state``): ``None`` when the last row read is no
+        ``run.end``, or every end was refused after the run started."""
+        if not self._closed:
+            return None
+        return self._decided or (None if self._launched else "failed")
+
     def _run(self) -> RunUpdate:
-        return RunUpdate(state=self._ended or ("running" if self._alive else "died"), cost_usd=self._cost)
+        return RunUpdate(state=self._ended() or ("running" if self._alive else "died"), cost_usd=self._cost)
 
     def _running(self) -> bool:
-        return self._ended is None and self._alive
+        return self._ended() is None and self._alive
 
     def _dead(self) -> bool:
-        return self._ended is None and not self._alive
+        return self._ended() is None and not self._alive
 
     def _phase(self) -> tuple[bool, bool]:
         """What every unit and open entry reads from the run: whether it runs, whether it reads dead."""
