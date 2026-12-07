@@ -17,9 +17,6 @@ import pytest
 from auto_research.monitor import RunMonitor
 from auto_research.schemas import ResearchRequest
 
-pytestmark = pytest.mark.xfail(strict=True, reason="row T2: run_access tail (run_id, report folder, connect)")
-
-
 @pytest.fixture
 def runtime(tmp_path, monkeypatch):
     monkeypatch.setenv("AUTO_RESEARCH_RUNTIME_DIR", str(tmp_path / "rt"))
