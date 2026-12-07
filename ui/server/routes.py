@@ -19,7 +19,17 @@ from starlette.staticfiles import StaticFiles
 from auto_research import run_access
 from auto_research.schemas import ResearchRequest, Topology
 from auto_research.schemas.run_view import Channel, Problem, RunSummary, SessionView
-from ui.server.models import CheckBody, Duplicate, LaunchBody, Launched, Problems, Refused
+from ui.server.models import (
+    CheckBody,
+    DesignSchemas,
+    Duplicate,
+    LaunchBody,
+    Launched,
+    Models,
+    Problems,
+    Refused,
+    Templates,
+)
 
 router = APIRouter(prefix="/api")
 
@@ -88,26 +98,26 @@ async def report_file(run_id: str, version: int, path: str, request: Request) ->
 # ── design ───────────────────────────────────────────────────────────────────────────────────
 
 
-@router.get("/design/schemas")
-def design_schemas() -> dict[str, dict[str, Any]]:
+@router.get("/design/schemas", response_model=DesignSchemas)
+def design_schemas() -> Any:
     """The JSON Schemas of a topology, a seat and a unit definition, by model name."""
     return run_access.schemas()
 
 
-@router.get("/design/templates")
-def design_templates() -> dict[str, dict[str, Any]]:
+@router.get("/design/templates", response_model=Templates)
+def design_templates() -> Any:
     """Each definition a seat may instantiate, by name."""
     return run_access.templates()
 
 
-@router.get("/design/models")
-def design_models() -> dict[str, list[str]]:
+@router.get("/design/models", response_model=Models)
+def design_models() -> Any:
     """Each model role and its members' names, in order."""
     return run_access.models()
 
 
-@router.get("/design/default-topology")
-def design_default_topology() -> dict[str, Any]:
+@router.get("/design/default-topology", response_model=Topology)
+def design_default_topology() -> Any:
     """The team a launch with no topology runs."""
     return run_access.default_topology()
 
@@ -124,14 +134,28 @@ def design_seat_schema() -> dict[str, Any]:
     return run_access.seat_schema()
 
 
-@router.get("/design/runs/{run_id}/topology", response_model=dict[str, Any],
-            responses={404: {"model": Refused, "description": "No such run, or none recorded a topology."}})
+@router.get("/design/runs/{run_id}/topology", response_model=Topology,
+            responses={404: {"model": Refused, "description": "No such run, or none recorded a topology."},
+                       409: {"model": Refused, "description": "The run recorded its topology in an older shape, "
+                                                              "which today's Topology does not read."}})
 def design_run_topology(run_id: str) -> Any:
     """The topology the run's launch recorded."""
     if not _exists(run_id):
         return _no_run(run_id)
     topology = run_access.run_topology(run_id)
-    return _reason(404, f"run {run_id} recorded no topology") if topology is None else topology
+    if topology is None:
+        return _reason(404, f"run {run_id} recorded no topology")
+    try:  # main's ruling Q2: a run launched under an older shape is said so, never a 500 from the response's check
+        return Topology.model_validate(topology)
+    except ValidationError as exc:
+        return _reason(409, f"run {run_id} recorded its topology in an older shape, which today's topology does "
+                            f"not read ({exc.error_count()} problem(s), first: {_first_problem(exc)})")
+
+
+def _first_problem(exc: ValidationError) -> str:
+    """The first of ``exc``'s problems as ``<pointer>: <message>``."""
+    error = exc.errors()[0]
+    return f"{_pointer('', error['loc']) or '/'}: {error['msg']}"
 
 
 def _problems(body: CheckBody) -> list[Problem]:
@@ -165,13 +189,13 @@ def design_check(body: CheckBody) -> Any:
 @router.post("/runs", status_code=201, response_model=Launched,
              responses={409: {"model": Duplicate, "description": "A run already holds this id."},
                         422: {"model": Problems},
-                        500: {"model": Refused, "description": "The check did not run, or the run's backend died "
-                                                               "or held no run lock in time (its reason)."}})
+                        500: {"model": Refused, "description": "The check did not run, or the run's backend did not "
+                                                               "start (run_access.LaunchFailed: its reason)."}})
 def launch(body: LaunchBody) -> Any:
     """Check ``body`` (any problem: 422, nothing started), then start a detached run under ``run_id``,
     a fresh id (``new_id``) or production's id for this request and topology. A refusal of the launch's own
     (``LaunchRefused``, or a request it cannot read) is a 422 at its path; a backend that died at its start
-    a 500 with why."""
+    a 500 with why (``run_access.LaunchFailed``)."""
     try:
         problems = _problems(body)
     except RuntimeError as exc:
@@ -192,10 +216,8 @@ def launch(body: LaunchBody) -> Any:
             raise
         return _refused([Problem(path=_pointer(_READ_AS[exc.title], error["loc"]), message=error["msg"])
                          for error in exc.errors()])
-    except RuntimeError as exc:  # ``graph.detached.RunDied``: the backend died, or held no lock within the wait
-        if not _died(exc):
-            raise
-        return _reason(500, str(exc))
+    except run_access.LaunchFailed as exc:  # the backend did not start, died, or held no lock within the wait
+        return _reason(500, exc.reason)
     return Launched(run_id=run_id)
 
 
@@ -203,16 +225,10 @@ def _refused(problems: list[Problem]) -> JSONResponse:
     return JSONResponse(Problems(problems=problems).model_dump(), 422)
 
 
-def _died(exc: BaseException) -> bool:
-    """Whether ``exc`` is the launcher's ``RunDied``, read by its class name: the UI imports only
-    ``run_access`` and ``schemas`` from the runtime, and ``run_access`` passes ``RunDied`` through."""
-    return any(cls.__name__ == "RunDied" for cls in type(exc).__mro__)
-
-
 @router.post("/runs/{run_id}/resume", status_code=202, response_model=Launched,
              responses={409: {"model": Refused, "description": "The resume was refused, with its reason."},
-                        500: {"model": Refused, "description": "The run's backend died or held no run lock in time "
-                                                               "(its reason)."},
+                        500: {"model": Refused, "description": "The run's backend did not start "
+                                                               "(run_access.LaunchFailed: its reason)."},
                         **_ABSENT})
 def resume(run_id: str) -> Any:
     """Re-launch a stopped or died run on the human channel its launch recorded."""
@@ -223,10 +239,8 @@ def resume(run_id: str) -> Any:
             run_access.resume(run_id)
     except run_access.ResumeRefusedError as exc:
         return _reason(409, exc.reason)
-    except RuntimeError as exc:
-        if not _died(exc):
-            raise
-        return _reason(500, str(exc))
+    except run_access.LaunchFailed as exc:
+        return _reason(500, exc.reason)
     return Launched(run_id=run_id)
 
 

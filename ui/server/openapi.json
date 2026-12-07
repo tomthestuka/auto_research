@@ -282,6 +282,15 @@
         "title": "ConversationEntry",
         "type": "object"
       },
+      "DesignSchemas": {
+        "additionalProperties": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "description": "The JSON Schemas of a topology, a seat and a unit definition, by model name (``run_access.schemas``).",
+        "title": "DesignSchemas",
+        "type": "object"
+      },
       "Duplicate": {
         "additionalProperties": false,
         "description": "HTTP 409 on launch: the same run already exists. ``run_state`` is what the run reads as when it does\nnot run (stopped, died, failed, finished; ``None`` while it runs), so the browser can offer to resume or\nview it (main's ruling 8).",
@@ -323,6 +332,60 @@
           "run_id"
         ],
         "title": "Duplicate",
+        "type": "object"
+      },
+      "Grant": {
+        "additionalProperties": false,
+        "description": "A unit's allow-list (CLAUDE.md \u00a79.7 Grants; user rulings 2026-11-29): the definitions it\nmay spawn as child units, the toolkits it may author tools into through the coding pipeline\n(kind B), and run-wide caps lower than the run's for the spawns it and its descendants make. A\nstarting unit's comes from its template (edited at launch); a spawned unit's is the one its parent\nset at the spawn, within the parent's own. Empty lists hold nothing (least privilege).",
+        "properties": {
+          "author_tools": {
+            "default": [],
+            "description": "The toolkits (orchestration.yaml `toolkits:` names) the unit may brief the coding pipeline to author a tool into; [] authors none. One toolkit per unit today.",
+            "items": {
+              "pattern": "^[a-z][a-z0-9_]*$",
+              "type": "string"
+            },
+            "title": "Author Tools",
+            "type": "array"
+          },
+          "max_agents": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A lower cap on the run's unit count for the spawns this unit and its descendants make (every instance of the run counted, starting units included); null: the run's.",
+            "title": "Max Agents"
+          },
+          "max_depth": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A lower cap on the generation (starting units are 0) a spawn by this unit or its descendants may create; null: the run's.",
+            "title": "Max Depth"
+          },
+          "spawn": {
+            "default": [],
+            "description": "The definitions (config/units/<name>.yaml stems) the unit may spawn, by name; [] spawns none.",
+            "items": {
+              "pattern": "^[a-z][a-z0-9_]*$",
+              "type": "string"
+            },
+            "title": "Spawn",
+            "type": "array"
+          }
+        },
+        "title": "Grant",
         "type": "object"
       },
       "LaunchBody": {
@@ -392,6 +455,17 @@
         "title": "Launched",
         "type": "object"
       },
+      "Models": {
+        "additionalProperties": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "description": "Each model role and its members' names, in order (``run_access.models``).",
+        "title": "Models",
+        "type": "object"
+      },
       "PlainSegment": {
         "additionalProperties": false,
         "description": "Text as it reads, a \u27e6 or \u27e7 a writer typed printed as a bracket.",
@@ -451,6 +525,71 @@
         "title": "Problems",
         "type": "object"
       },
+      "ReachSpec": {
+        "additionalProperties": false,
+        "description": "Where a unit's processes may reach, by place NAME (``units.reach.PLACES``), resolved to folders per\ninstance (``units.reach.resolve_reach``); and which store role it holds in which store. A unit also\nreads its own toolkits' checkouts and holds a private ``/tmp`` and home, without naming them.",
+        "properties": {
+          "environments": {
+            "anyOf": [
+              {
+                "items": {
+                  "pattern": "^[a-z0-9][a-z0-9_\\-]{0,50}$",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "const": "all",
+                "type": "string"
+              }
+            ],
+            "description": "The software environments the unit may list, choose for its shell and run tools in, by name as list_env shows them, besides its own default one; all: every environment its toolkit's catalogue lists, as built during the run. An empty list: its default one only (a unit without execution holds none).",
+            "title": "Environments"
+          },
+          "network": {
+            "description": "Whether the unit's processes reach the network: its REPL and shell are jailed without it when false. Its agent runtime keeps its model API.",
+            "title": "Network",
+            "type": "boolean"
+          },
+          "read": {
+            "description": "The places the unit reads (bound read-only): run, runs, papers, toolkits, software.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Read",
+            "type": "array"
+          },
+          "stores": {
+            "additionalProperties": {
+              "enum": [
+                "reader",
+                "producer"
+              ]
+            },
+            "description": "The store the unit holds keys to, by its stores: name, with the role it holds there (reader: pinned reads; producer: also writes); at most one store, or none.",
+            "maxProperties": 1,
+            "title": "Stores",
+            "type": "object"
+          },
+          "write": {
+            "description": "The places the unit writes (bound writable): own, its instance's folder, or none.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Write",
+            "type": "array"
+          }
+        },
+        "required": [
+          "read",
+          "write",
+          "stores",
+          "network",
+          "environments"
+        ],
+        "title": "ReachSpec",
+        "type": "object"
+      },
       "Refused": {
         "additionalProperties": false,
         "description": "A refusal of ours, with its reason: 404 for a run that does not exist (every route), 409 for a resume\nthe run refused. A talk call the run itself answers passes the run's ``{ok, text}`` (``TalkReply``).",
@@ -464,6 +603,41 @@
           "reason"
         ],
         "title": "Refused",
+        "type": "object"
+      },
+      "ResearchRequest": {
+        "additionalProperties": false,
+        "description": "Human request entering the reviewer-led process loop.",
+        "properties": {
+          "constraints": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Constraints",
+            "type": "array"
+          },
+          "context": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Context"
+          },
+          "question": {
+            "minLength": 1,
+            "title": "Question",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "title": "ResearchRequest",
         "type": "object"
       },
       "RunSummary": {
@@ -598,6 +772,65 @@
           "cost_usd"
         ],
         "title": "RunUpdate",
+        "type": "object"
+      },
+      "SeatSpec": {
+        "additionalProperties": false,
+        "description": "One starting seat of a run: a unit instance the human spawns before launch.",
+        "properties": {
+          "brief": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The seat's first brief, written by the human before launch, as a parent briefs a child it spawns; null for none.",
+            "title": "Brief"
+          },
+          "definition": {
+            "description": "The definition the seat instantiates (config/units/<definition>.yaml), by name.",
+            "pattern": "^[a-z][a-z0-9_]*$",
+            "title": "Definition",
+            "type": "string"
+          },
+          "edits": {
+            "additionalProperties": true,
+            "description": "Field edits over the definition (field -> value), checked as a launch seat edit is.",
+            "title": "Edits",
+            "type": "object"
+          },
+          "human": {
+            "default": false,
+            "description": "Whether the seat holds the human edge: its reports go to the human, the human's reply starts its next turn. The root only.",
+            "title": "Human",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "The seat's instance name, unique in the run and its receipt source unless its definition names one: letters, digits and underscores, starting with a letter, at most 40 characters.",
+            "title": "Name",
+            "type": "string"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The seat this seat reports to, by name; null for the root (exactly one seat).",
+            "title": "Parent"
+          }
+        },
+        "required": [
+          "name",
+          "definition"
+        ],
+        "title": "SeatSpec",
         "type": "object"
       },
       "SessionEntry": {
@@ -868,6 +1101,217 @@
         "title": "TalkReply",
         "type": "object"
       },
+      "Templates": {
+        "additionalProperties": {
+          "$ref": "#/components/schemas/UnitDefinition"
+        },
+        "description": "Each definition a seat may instantiate, by name (``run_access.templates``).",
+        "title": "Templates",
+        "type": "object"
+      },
+      "Topology": {
+        "additionalProperties": false,
+        "description": "A run's starting team: seats in one tree under a root holding the human edge, and the run's caps.",
+        "properties": {
+          "caps": {
+            "$ref": "#/components/schemas/TopologyCaps",
+            "description": "The run's caps under this topology."
+          },
+          "name": {
+            "description": "The topology's name.",
+            "pattern": "^[a-z][a-z0-9_]*$",
+            "title": "Name",
+            "type": "string"
+          },
+          "schema_version": {
+            "const": 1,
+            "default": 1,
+            "description": "The version of this file's shape.",
+            "title": "Schema Version",
+            "type": "integer"
+          },
+          "seats": {
+            "description": "The starting seats; exactly one is the root (no parent).",
+            "items": {
+              "$ref": "#/components/schemas/SeatSpec"
+            },
+            "title": "Seats",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "seats"
+        ],
+        "title": "Topology",
+        "type": "object"
+      },
+      "TopologyCaps": {
+        "additionalProperties": false,
+        "description": "The run's caps under this topology, each at most the run's configured value (``orchestration.yaml``);\nnull: the run's.",
+        "properties": {
+          "max_agents": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Unit instances the run creates, starting seats included; null: the run's.",
+            "title": "Max Agents"
+          },
+          "max_briefs": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Briefs a parent hands one child: its spawn's and each rebrief; null: the run's.",
+            "title": "Max Briefs"
+          },
+          "max_depth": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Generations of spawned units below the starting seats (depth 0); null: the run's.",
+            "title": "Max Depth"
+          }
+        },
+        "title": "TopologyCaps",
+        "type": "object"
+      },
+      "UnitCaps": {
+        "additionalProperties": false,
+        "description": "The unit's caps that differ between roles, each named by its ``orchestration.yaml`` key.",
+        "properties": {
+          "react_loop": {
+            "description": "The orchestration.yaml key holding this unit's tool budget: the model turns that call a tool costing budget, per turn.",
+            "title": "React Loop",
+            "type": "string"
+          }
+        },
+        "required": [
+          "react_loop"
+        ],
+        "title": "UnitCaps",
+        "type": "object"
+      },
+      "UnitDefinition": {
+        "additionalProperties": false,
+        "description": "One unit definition (``config/units/<name>.yaml``).",
+        "properties": {
+          "caps": {
+            "$ref": "#/components/schemas/UnitCaps",
+            "description": "The unit's caps, each by its orchestration.yaml key."
+          },
+          "execution": {
+            "description": "Whether the unit has an execution backend: a persistent REPL and a shell, jailed; true for every unit of the team and the co-lead (only the overseer has none).",
+            "title": "Execution",
+            "type": "boolean"
+          },
+          "grant": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Grant"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The unit's allow-list: the definitions it may spawn, the toolkits it may author tools into, and optional lower caps; null: it spawns none and authors none."
+          },
+          "model": {
+            "description": "The model the unit runs on, from models.yaml: a role (its first member runs) or one member of it, `<role>/<member>`.",
+            "pattern": "^[^/\\s]+(/[^/\\s]+)?$",
+            "title": "Model",
+            "type": "string"
+          },
+          "name": {
+            "description": "The definition's name; the same as its file's stem.",
+            "pattern": "^[a-z][a-z0-9_]*$",
+            "title": "Name",
+            "type": "string"
+          },
+          "prompt": {
+            "description": "The unit's prompt file in prompts/; the shared conventions.md is loaded before it.",
+            "title": "Prompt",
+            "type": "string"
+          },
+          "reach": {
+            "$ref": "#/components/schemas/ReachSpec",
+            "description": "The places the unit reads and writes and the store role it holds."
+          },
+          "report": {
+            "description": "The report the unit files through turn_end: its type and the fields it may write.",
+            "title": "Report",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z][A-Za-z0-9_\\-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The prefix of the receipt handles the unit mints (`<source>:<letter><n>`); absent, it is the instance's name (e.g. spectral_fit).",
+            "title": "Source"
+          },
+          "summary": {
+            "description": "What the unit is for, in one plain line; shown to the units that may spawn it, to the overseer and in /help.",
+            "minLength": 1,
+            "pattern": "^[^\\r\\n]+$",
+            "title": "Summary",
+            "type": "string"
+          },
+          "tool_sets": {
+            "description": "The harness tool sets the unit declares, by name (report and channel tools come with every unit).",
+            "items": {
+              "type": "string"
+            },
+            "title": "Tool Sets",
+            "type": "array"
+          },
+          "toolkits": {
+            "description": "The toolkits (orchestration.yaml `toolkits:` names) whose tools the unit runs.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Toolkits",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "summary",
+          "model",
+          "prompt",
+          "report",
+          "tool_sets",
+          "execution",
+          "toolkits",
+          "grant",
+          "caps",
+          "reach"
+        ],
+        "title": "UnitDefinition",
+        "type": "object"
+      },
       "UnitUpdate": {
         "additionalProperties": false,
         "description": "One unit instance's box in the run's tree.",
@@ -1055,9 +1499,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Design Default Topology Api Design Default Topology Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/Topology"
                 }
               }
             },
@@ -1076,14 +1518,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": {
-                    "items": {
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  "title": "Response Design Models Api Design Models Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/Models"
                 }
               }
             },
@@ -1113,9 +1548,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Design Run Topology Api Design Runs  Run Id  Topology Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/Topology"
                 }
               }
             },
@@ -1130,6 +1563,16 @@
               }
             },
             "description": "No such run, or none recorded a topology."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refused"
+                }
+              }
+            },
+            "description": "The run recorded its topology in an older shape, which today's Topology does not read."
           },
           "422": {
             "content": {
@@ -1154,12 +1597,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": {
-                    "additionalProperties": true,
-                    "type": "object"
-                  },
-                  "title": "Response Design Schemas Api Design Schemas Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/DesignSchemas"
                 }
               }
             },
@@ -1199,12 +1637,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": {
-                    "additionalProperties": true,
-                    "type": "object"
-                  },
-                  "title": "Response Design Templates Api Design Templates Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/Templates"
                 }
               }
             },
@@ -1237,7 +1670,7 @@
         "summary": "List Runs"
       },
       "post": {
-        "description": "Check ``body`` (any problem: 422, nothing started), then start a detached run under ``run_id``,\na fresh id (``new_id``) or production's id for this request and topology. A refusal of the launch's own\n(``LaunchRefused``, or a request it cannot read) is a 422 at its path; a backend that died at its start\na 500 with why.",
+        "description": "Check ``body`` (any problem: 422, nothing started), then start a detached run under ``run_id``,\na fresh id (``new_id``) or production's id for this request and topology. A refusal of the launch's own\n(``LaunchRefused``, or a request it cannot read) is a 422 at its path; a backend that died at its start\na 500 with why (``run_access.LaunchFailed``).",
         "operationId": "launch_api_runs_post",
         "requestBody": {
           "content": {
@@ -1288,7 +1721,7 @@
                 }
               }
             },
-            "description": "The check did not run, or the run's backend died or held no run lock in time (its reason)."
+            "description": "The check did not run, or the run's backend did not start (run_access.LaunchFailed: its reason)."
           }
         },
         "summary": "Launch"
@@ -1611,7 +2044,7 @@
                 }
               }
             },
-            "description": "The run's backend died or held no run lock in time (its reason)."
+            "description": "The run's backend did not start (run_access.LaunchFailed: its reason)."
           }
         },
         "summary": "Resume"

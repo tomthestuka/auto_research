@@ -63,8 +63,11 @@ imports only `auto_research.schemas` and `auto_research.run_access` from the run
 - **Bundle behind the routes:** the bundle is the router's `default` (what runs when no route matched), so a
   later row's router is included anywhere in `create_app` and a method mismatch on a real route stays a 405.
 - **OpenAPI:** the routes `/docs`, `/redoc` and `/openapi.json` are off; `app.openapi()` still builds the
-  document, which documents every 422 as `Problems` and holds `StreamEvent` in its components (an SSE body no
-  response model states). `python -m ui.server --openapi` writes it (sorted keys, indent 2);
+  document, which documents every 422 as `Problems` and holds in its components `StreamEvent` (an SSE body no
+  response model states) and the runtime's `ResearchRequest` (the check and launch bodies take `request` and
+  `topology` as mappings, so the runtime's check answers at its JSON-pointer paths). The design routes declare
+  the runtime's own models (`auto_research.schemas`: `Topology`, `UnitDefinition` through `Templates`), so
+  every shape the web reads is a named component; the web's types are generated from this file alone. `python -m ui.server --openapi` writes it (sorted keys, indent 2);
   `tests/test_ui_server_boundary.py` fails while the committed copy differs.
 
 ## Interfaces / Contracts
@@ -184,19 +187,22 @@ duplicate (409 `Duplicate`).
   `run.report` line names the version; `run_access.report_folder` gives its folder), through
   `StaticFiles.get_response`, with the report CSP; 404 for no such run, an unpublished version (its folder may
   hold a draft), no such file, an unreadable file, or a path leaving the folder.
-- `GET /api/design/schemas|templates|models|default-topology|channels|seat-schema` -> `run_access`'s;
-  `GET /api/design/runs/{run_id}/topology` -> the recorded topology, 404 for no run or no topology.
+- `GET /api/design/schemas|templates|models|default-topology|channels|seat-schema` -> `run_access`'s, typed
+  `DesignSchemas`, `Templates`, `Models`, `Topology`, `list[Channel]` and a JSON Schema (FastAPI's
+  `response_model`; the JSON as `run_access` returns it); `GET /api/design/runs/{run_id}/topology` -> the recorded
+  topology as `Topology`, 404 for no run or no topology, 409 `{"reason"}` for one recorded in an older shape that
+  today's `Topology` does not read (main's ruling Q2, row E1 of ui_e2e).
 - `POST /api/design/check` (`CheckBody`) -> `list[Problem]`: `run_access.check(request, topology, channel or
   "ui")`, the channel's problem included (`/channel`); 500 `{"reason"}` when the check's process did not answer.
 - `POST /api/runs` (`LaunchBody`) -> the check's problems -> 422 `Problems`, nothing started; else
   `run_access.launch` (the request mapping as sent) under a process lock (`_ACTING`, shared with resume) -> 201
   `Launched`; `LaunchDuplicate` -> 409 `Duplicate`; `LaunchRefused` -> 422 `[{path, message}]` (`/run_id`,
   `/channel`); a `ValidationError` of `ResearchRequest` or `Topology` raised by the launch -> 422 at
-  `/request/...` or `/topology/...`; `RunDied` (the backend died, or held no run lock within
-  `run_launch_wait_s`; read by class name, since the UI imports only `run_access` and `schemas`) -> 500
-  `{"reason"}`.
+  `/request/...` or `/topology/...`; `run_access.LaunchFailed` (the backend did not start: its start helper
+  failed, exited non-zero or did not answer, or the backend died or held no run lock within `run_launch_wait_s`)
+  -> 500 `{"reason"}`.
 - `POST /api/runs/{run_id}/resume` -> 202 `Launched`; 404 for an absent run; `ResumeRefusedError` -> 409
-  `Refused`; `RunDied` -> 500 `Refused`.
+  `Refused`; `LaunchFailed` -> 500 `Refused`.
 
 **Talking to a run** (`talk.py`, row S3; contract C over A): `POST /api/runs/{run_id}/answer` (`AnswerBody`),
 `/steer` (`SteerBody`), `/status` (`StatusBody`; no body or `{}` means a plain status), `/stop` (no body). Each
@@ -229,7 +235,8 @@ A socket file is never read as a running run. Each call uses a fresh client and 
 - `app.NOT_BUILT` — the 503 reason when the bundle is missing.
 - `app._Bundle` — the router's default: 404 for `/api` and writes, the bundle's file or `index.html`, else 503.
 - `app._problems` — the `RequestValidationError` handler (422 `Problems`); `app._pointer` — RFC 6901 pointer.
-- `app._openapi` — the OpenAPI document with `StreamEvent` and `Problems` in its components, 422s as `Problems`.
+- `app._openapi` — the OpenAPI document with `StreamEvent`, `Problems` and `ResearchRequest` in its components,
+  422s as `Problems`.
 - `security.HOSTS`, `READS`, `SIGN_IN`, `SIGNED_IN` — allowed hosts, read methods, the sign-in path, the
   session key.
 - `security.APP_CSP`, `REPORT_CSP`, `csp_for(path)` — the policies (ruling 6, round 2's 2b) and the choice
@@ -252,7 +259,9 @@ A socket file is never read as a running run. Each call uses a fresh client and 
 - `routes.router` (the `/api` router); `routes._ACTING` (one launch or resume at a time in this server);
   `routes._problems(body)` (`run_access.check`, the channel included); `routes._report_folder(run_id,
   version)` (a published version's `run_access.report_folder`, else `None`); `routes._pointer`, `_READ_AS`,
-  `_refused`, `_died`; `routes._exists`, `_reason`, `_no_run`; `talk._unreachable(run_id)`.
+  `_refused`, `_first_problem`; `routes._exists`, `_reason`, `_no_run`; `talk._unreachable(run_id)`.
+- `models.Templates`, `Models`, `DesignSchemas` — `RootModel` names for the design routes' answers
+  (`dict[str, UnitDefinition]`, `dict[str, list[str]]`, `dict[str, dict]`), the runtime's models, never copies.
 - `__main__.DEFAULT_PORT` (8765), `DIST` (`ui/web/dist`), `OPENAPI`, `openapi_document()`, `main(argv)`.
 
 ## Changelog
@@ -312,3 +321,6 @@ A socket file is never read as a running run. Each call uses a fresh client and 
   `check`; the report folder from `report_folder`, still only a published version; `LaunchRefused` and a
   launch's `ValidationError` 422 at their paths; `RunDied` 500 on launch and resume); review
   (`logs/dev/reviews/ui_server_S4b.md`): the published-version gate kept (F1), residuals R1-R6 there.
+- 2026-12-07 — Row E1 of ui_e2e: the design routes typed with the runtime's models (`Topology`, `Templates`,
+  `Models`, `DesignSchemas`), `ResearchRequest` in the components; a recorded topology in an older shape 409;
+  `run_access.LaunchFailed` -> 500 on launch and resume (`_died`, the class-name match, deleted).

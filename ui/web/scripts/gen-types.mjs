@@ -1,7 +1,7 @@
 // Generates src/types/api.ts from the UI server's OpenAPI file (its model schemas only).
-// Usage: node scripts/gen-types.mjs [openapi.json]; default ../server/openapi.json, else the test fixture.
+// Usage: node scripts/gen-types.mjs; the one source is ../server/openapi.json (`python -m ui.server --openapi`).
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { compile } from 'json-schema-to-typescript'
@@ -9,17 +9,17 @@ import { compile } from 'json-schema-to-typescript'
 const here = dirname(fileURLToPath(import.meta.url))
 const web = resolve(here, '..')
 const ui = resolve(web, '..')
-const server = resolve(ui, 'server/openapi.json')
-const fixture = resolve(web, 'src/test/openapi.fixture.json')
-const source = process.argv[2] ? resolve(process.argv[2]) : existsSync(server) ? server : fixture
+const source = resolve(ui, 'server/openapi.json')
 const bytes = readFileSync(source)
 const doc = JSON.parse(bytes.toString('utf8'))
 const text = JSON.stringify(doc.components?.schemas ?? {}).replaceAll('#/components/schemas/', '#/$defs/')
 // Pydantic titles every field; a titled inner schema becomes its own exported alias (`Kind1`, even `Error`), so
-// only the named models keep their titles.
+// only the named models keep their titles. A field holding a model is `{$ref, description}`, which the compiler
+// would copy into a second type (`TopologyCaps1`): a `$ref` keeps only itself, so each model is one type.
 const untitled = (node) => {
   if (Array.isArray(node)) return node.map(untitled)
   if (node === null || typeof node !== 'object') return node
+  if (typeof node.$ref === 'string') return { $ref: node.$ref }
   return Object.fromEntries(Object.entries(node).filter(([k]) => k !== 'title').map(([k, v]) => [k, untitled(v)]))
 }
 const defs = Object.fromEntries(Object.entries(JSON.parse(text)).map(([name, schema]) => [name, { ...untitled(schema), title: name }]))

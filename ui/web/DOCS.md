@@ -42,7 +42,8 @@ ui/web/
                         tooltip), and sonner.tsx (shadcn's Toaster on the app's theme store, as the mockup)
     lib/utils.ts        cn (clsx + tailwind-merge), shadcn's helper
     types/api.ts        generated from the OpenAPI file; never edited by hand
-    types/view.ts       names for parts of it (Segment, BoxKind, UnitStatus, RunState, UnitKind) and isBox
+    types/view.ts       names for parts of it (Segment, BoxKind, UnitStatus, RunState, UnitKind, DesignCheck,
+                        DesignLaunch) and isBox
     design/  run/       rows D and R
     test/               Vitest helpers: MSW server and fixtures, a controllable event stream, renderAt
 ```
@@ -155,9 +156,14 @@ symlink is skipped). Both sides hash every file on disk, untracked ones included
 scans only that set (`src/index.css`: `source(none)`, then `src/` without its tests, and streamdown's classes), so
 an edit to this file or a test does not change the built CSS.
 
-**Types.** `npm run types` regenerates `src/types/api.ts` from `ui/server/openapi.json` (the hand-kept
-`src/test/openapi.fixture.json` until the server commits its file); its second line names the source and its
-SHA-256, which `tests/test_ui_web.py` checks.
+**Types.** `npm run types` regenerates `src/types/api.ts` from `ui/server/openapi.json`, its one source (write it
+first with `python -m ui.server --openapi`); its second line names the source and its SHA-256, which
+`tests/test_ui_web.py` checks. Each component schema is one exported type under its own name: the generator keeps a
+`$ref` alone (pydantic writes a field's description beside it, which the compiler would copy into `<Name>1`). The
+design routes answer the runtime's own models (`Topology`, `SeatSpec`, `TopologyCaps`, `UnitDefinition` in
+`Templates`, `Models`, `DesignSchemas`); the check and launch bodies take `request` and `topology` as mappings, so
+the design view sends them typed as `DesignCheck` / `DesignLaunch` (`types/view.ts`: `ResearchRequest` and
+`Topology` in their place).
 
 **Commands** (in `ui/web/`, Node 22 from `.nvmrc`): `npm ci` (install scripts off, `.npmrc`), `npm run build`
 (type check, then the bundle), `npx vitest run` (the suite), `npm run dev` (Vite's dev server),
@@ -170,13 +176,14 @@ is not used; revert any package it adds).
 out; `credentials: 'same-origin'`.
 - `RUNS_REFETCH_MS = 10_000`; `class ApiError {status, body}` (body parsed JSON, else the text);
   `apiUrl(path)`.
-- `listRuns()`, `getRun(runId)`, `getSession(runId, instance)`, `launchRun(LaunchBody)` (201 `Launched`;
+- `listRuns()`, `getRun(runId)`, `getSession(runId, instance)`, `launchRun(DesignLaunch)` (201 `Launched`;
   409 ApiError with a `Duplicate` body; 422 with `Problems`), `resumeRun(runId)` (202 `Launched`; a refusal 404
   or 409 `{reason}`), `answer(runId, AnswerBody)`, `steer(runId, SteerBody)`, `status(runId, StatusBody)`,
-  `stop(runId)` (each a `Reply`); design reads `designSchemas()` (`{Topology, SeatSpec, UnitDefinition}`),
+  `stop(runId)` (each a `TalkReply`); design reads `designSchemas()` (`{Topology, SeatSpec, UnitDefinition}`),
   `seatSchema()` (`/api/design/seat-schema`), `templates()` (keyed by name), `models()` (`{role: [members]}`),
   `channels()` (`[{name, available, why}]`), `defaultTopology()`, `runTopology(runId)`
-  (`/api/design/runs/{id}/topology`); `check(CheckBody)` (`Problem[]`).
+  (`/api/design/runs/{id}/topology`; 409 `{reason}` for a topology recorded in an older shape); `check(DesignCheck)`
+  (`Problem[]`).
 - Any non-2xx rejects with `ApiError`; any 401 also sets `useAuth.signedOut`.
 - `reportUrl(runId, version)` → `<origin>/api/runs/<id>/reports/<version>/report.html`.
 - `errorText(error)`: the body's `detail` (a string, or FastAPI's list of `{msg}` joined), `text` or `reason`;
@@ -383,7 +390,7 @@ Run-view names (plan §4b, as built): region "Team map", region "Overseer", regi
 | `useRuns` … `useDefaultTopology`, `useRun`, `useRunSummary`, `useSeatSchema`, `useModels` | api/queries.ts | react-query hooks; the open run's summary |
 | `createQueryClient` | app.tsx | the app's query client |
 | `useRunStream`, `reopenRunStream` | api/stream.ts | the open run's stream into the store; open it again |
-| `Segment`, `BoxKind`, `UnitStatus`, `RunState`, `UnitKind`, `isBox` | types/view.ts | names for parts of the contract types |
+| `Segment`, `BoxKind`, `UnitStatus`, `RunState`, `UnitKind`, `DesignCheck`, `DesignLaunch`, `isBox` | types/view.ts | names for parts of the contract types |
 | `useTheme`, `applyTheme`, `Theme` | store/theme.ts | light or dark |
 | `useRunView`, `RunViewState`, `RunViewStore`, `emptyRunView`, `resetRunViewStore` | store/runView.ts | live run views |
 | `useAuth` | store/auth.ts | signed-out flag |
@@ -461,3 +468,7 @@ Run-view names (plan §4b, as built): region "Team map", region "Overseer", regi
   none and a blank one is refused); the form keeps `''`, so its text box stays (`team.sendable`).
 - 2026-12-07 — Module close (coordinator): rows F, F2, F3, F4, D, R merged on `module-ui_web`; the tests'
   harness documented (Architecture, "Tests"); Vitest 127 passed, tsc and the build clean, pytest `test_ui_web` 5.
+- 2026-12-07 — Row E1 of ui_e2e: the types generated from `ui/server/openapi.json` alone (`openapi.fixture.json`
+  deleted), one type per component (a `$ref` kept alone); `Reply` -> `TalkReply`; the design routes' answers the
+  runtime's models; `DesignCheck` / `DesignLaunch`; a guard that each component is one generated type; Vitest 127
+  passed, tsc clean, the bundle rebuilt.

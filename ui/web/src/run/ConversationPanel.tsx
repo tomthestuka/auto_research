@@ -10,7 +10,7 @@ import { Segments } from '@/common/Segments'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
-import type { ConversationEntry, Reply, RunSummary } from '@/types/api'
+import type { ConversationEntry, RunSummary, TalkReply } from '@/types/api'
 import { clock, showError, showReply } from './notify'
 
 const SOURCE: Record<string, string> = { ui: 'via this page', telegram: 'via Telegram', cli: 'via the terminal' }
@@ -128,7 +128,7 @@ export function ConversationPanel({ run, entries, onStop }: { run: RunSummary; e
 
   /** Sends `request` and shows the reply. The box is emptied only when the server took the request (`ok`) and the box still holds the text
    *  sent (`sent`), so a refused text stays to be resent and words typed meanwhile are kept. */
-  const sending = async (request: () => Promise<Reply>, sent?: string) => {
+  const sending = async (request: () => Promise<TalkReply>, sent?: string) => {
     setBusy(true)
     try {
       const reply = await request()

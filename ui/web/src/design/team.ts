@@ -1,7 +1,7 @@
 // Pure reads and edits of a topology for the new-run page (row D). Nothing here decides what is valid: the server's
 // check does; these only draw the team and keep the tree whole while a person edits it.
 import type { MapEdge, MapNode } from '@/map/types'
-import type { Problem, ResearchRequest, SeatSpec, Templates, Topology } from '@/types/api'
+import type { Problem, ResearchRequest, SeatSpec, Templates, Topology, UnitDefinition } from '@/types/api'
 
 /** The request panel's fields as typed: constraints one per line. */
 export interface RequestDraft { question: string; context: string; constraints: string }
@@ -22,8 +22,8 @@ export function sendable(topology: Topology): Topology {
   return { ...topology, seats: topology.seats.map((s) => (s.brief === '' ? { ...s, brief: null } : s)) }
 }
 
-/** A template's field, as the server sent it (templates are plain dicts by definition name). */
-function templateField(templates: Templates | undefined, definition: string, field: string): unknown {
+/** A template's field, as the server sent it (the unit definitions by name). */
+function templateField(templates: Templates | undefined, definition: string, field: keyof UnitDefinition): unknown {
   return templates?.[definition]?.[field]
 }
 

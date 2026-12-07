@@ -16,6 +16,7 @@ from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.staticfiles import StaticFiles
 from starlette.types import Receive, Scope, Send
 
+from auto_research.schemas import ResearchRequest
 from ui.server import security
 from ui.server import stream
 from ui.server import talk
@@ -100,13 +101,15 @@ async def _problems(request: Request, exc: RequestValidationError) -> JSONRespon
 
 
 def _openapi(app: FastAPI) -> dict[str, Any]:
-    """The app's OpenAPI: every 422 documented as :class:`Problems` (what ``_problems`` sends), and the
-    event stream's :class:`StreamEvent` in the components (an SSE body no response model states)."""
+    """The app's OpenAPI: every 422 documented as :class:`Problems` (what ``_problems`` sends), and in the
+    components the event stream's :class:`StreamEvent` (an SSE body no response model states) and the
+    runtime's ``ResearchRequest`` (the check and launch bodies take it as a mapping, so the runtime's check
+    answers at its JSON-pointer paths; row E1 of ui_e2e)."""
     if app.openapi_schema is None:
         document = get_openapi(title=app.title, version=app.version, routes=app.routes)
         schemas = document.setdefault("components", {}).setdefault("schemas", {})
-        _, top = models_json_schema([(StreamEvent, "serialization"), (Problems, "serialization")],
-                                    ref_template=_REF + "{model}")
+        _, top = models_json_schema([(StreamEvent, "serialization"), (Problems, "serialization"),
+                                     (ResearchRequest, "validation")], ref_template=_REF + "{model}")
         for name, schema in top.get("$defs", {}).items():
             schemas.setdefault(name, schema)
         for operation in (op for item in document.get("paths", {}).values() for op in item.values()):

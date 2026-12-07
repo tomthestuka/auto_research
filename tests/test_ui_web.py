@@ -75,6 +75,15 @@ def test_the_types_come_from_the_ui_servers_openapi_file():
     assert not (WEB / "src" / "test" / "openapi.fixture.json").exists(), "the hand-kept fixture is retired"
 
 
+def test_each_contract_model_is_one_generated_type():
+    """Guard (row E1): `src/types/api.ts` exports exactly the OpenAPI's component schemas, each under its own name
+    (beside the generator's root `ApiSchemas`): a field holding a model refers to its type, never to a copy
+    (`TopologyCaps1`) the compiler makes of a `$ref` with a description beside it."""
+    exported = set(re.findall(r"^export (?:interface|type) (\w+)", (WEB / "src" / "types" / "api.ts").read_text(), re.M))
+    components = set(json.loads((UI / "server" / "openapi.json").read_text())["components"]["schemas"])
+    assert exported - {"ApiSchemas"} == components
+
+
 def test_the_packaging_is_reproducible_and_runs_no_install_scripts():
     """Guard: install scripts off, the lockfile committed, Node's major pinned once (`.nvmrc` = `engines`), and no
     package main ruled out."""
