@@ -172,6 +172,10 @@ def _rows(run_id: str) -> list[dict[str, Any]]:
     return list(read_rows(path, end=ledger_end(path)))
 
 
+#: The ``run.end`` statuses a run that ended reads as its state (``refused`` decides none).
+_ENDED = frozenset({"finished", "stopped", "failed"})
+
+
 def _state(rows: Sequence[Mapping[str, Any]], started: bool) -> tuple[str, str | None]:
     """Where a run that is not running stands, from its ledger ``rows`` (module docstring): its state and
     the error its deciding end names."""
@@ -181,7 +185,11 @@ def _state(rows: Sequence[Mapping[str, Any]], started: bool) -> tuple[str, str |
     decided = [end for end in ends if end.get("status") != _REFUSED]
     if decided:
         end = decided[-1]
-        return str(end.get("status") or "failed"), end.get("error")
+        status = end.get("status")
+        if status not in _ENDED:  # a status this runtime does not write reads failed, named (main's S1b b)
+            return "failed", f"the run's end line names an unknown status {status!r}" + (
+                f": {end['error']}" if end.get("error") else "")
+        return str(status), end.get("error")
     if started:
         return "died", None  # a started run whose every later attempt was refused never ended
     return "failed", ends[-1].get("error")
