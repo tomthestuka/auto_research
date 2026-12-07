@@ -125,17 +125,27 @@ and keys it reads are module constants.
   awaits a reply otherwise.
 
 **The event stream** (`stream.py`, row S2): `GET /api/runs/{run_id}/events` -> `text/event-stream`
-(`sse_starlette.EventSourceResponse`, pings every 15 s); no ledger file -> 404 `{"reason": "no run <id>"}`. Each
+(`sse_starlette.EventSourceResponse`, pings every 15 s); a ledger not yet written is waited for (polled every
+`LEDGER_POLL_S` 0.2 s, up to `LEDGER_WAIT_S` 30 s, ended early by the client's disconnect), then 404
+`{"reason": "no run <id>"}`. Each
 event: `event` = the update's type, `id` = its `seq`, `data` = the update's data JSON. A connection builds a
 `RunView` with liveness read first (`run_access.is_running`), then reads the ledger from byte 0
 (`run_access.rows_from`). Without `Last-Event-ID` (or one that is not an integer) it sends `snapshot()`; with
-`Last-Event-ID: n` it folds the rows up to `n` silently and sends the rest's updates. Then it follows:
+`Last-Event-ID: n` it folds the rows up to `n` silently and sends the rest's updates, then re-sends the run,
+every unit and every question and report at the view's `seq` (main's ruling 2: liveness may have changed while
+the browser was away; closed entries are included because a run not running shows every entry closed),
+dropping the updates the re-send repeats. Then it follows:
 `watchfiles.awatch(<ledger folder>, watch_filter=None, rust_timeout=LIVENESS_MS, yield_on_timeout=True,
 recursive=False)` wakes it at any change in the folder and at least every `LIVENESS_MS` (2000 ms). At each wake,
 in a worker thread: liveness, then the new complete lines, folded and sent, then `set_alive`'s updates (a
 process found gone wrote every row it ever will, so its end line is folded before `died` could be read).
 Receipts (`run_access.receipts`) load once per batch, after its rows. The client's disconnect and the server's
-shutdown set the watcher's stop event, which ends the follower at once.
+shutdown set the watcher's stop event, which ends the follower at once. It follows only while the run's process
+lives: a process not alive at the start or found gone at a wake is read once more (liveness, then rows), then
+gets one `end` (the run's final `RunUpdate`, id `view.seq`) and the stream closes; the client's disconnect or
+the server's shutdown sends no `end`. Any exception while reading the view is logged and sent as one `error
+{reason}` with `retry: ERROR_RETRY_MS` (600 000 ms) and no `id`, and the stream closes. `end` relies on
+ui_runtime row L's lock being held before the ledger's first line.
 
 - Contract C's stream events (`models.StreamEvent`): `run`, `unit`, `conversation`, `activity` from the
   fold; `end` (its data the run's final `RunUpdate`) closes the stream of a run that does not run; `error`
@@ -190,6 +200,8 @@ duplicate (409 `Duplicate`).
   outermost first.
 - `fold.RunView`; constants `HUMAN`, `ANSWER_PREFIX`, `QUESTION_CLOSERS`, `RUN_ENDS`, `REPORT_NOTICES`,
   `RUN_STOPPED`, `RUN_FAILED`, `RUN_ENDED`, `WAIT_TOOL`, `SOURCES`, `KINDS`.
+- `stream.LEDGER_WAIT_S`, `LEDGER_POLL_S`, `ERROR_RETRY_MS`; `_ledger(run_id, request)` (the bounded wait);
+  `_Follower.alive`, `_Follower.end()`; `_resent(updates, view)`; `_key(event)`; `_sse(event, *, retry, with_id)`.
 - `stream.router`; `stream.events` (the route); `stream.LIVENESS_MS`; `stream.open_streams()` (connections
   following now); `stream._Follower` (one connection's view, cursor and per-batch receipt lookup; `start(last)`,
   `step()`); `stream._follow`, `_last_id`, `_sse`.
@@ -230,3 +242,8 @@ duplicate (409 `Duplicate`).
   dropped-group residual (ruling 4) documented.
 - 2026-12-07 — Row S0c (main's round-3 ruling 1): `REPORT_CSP` ends `frame-ancestors 'none'`; the web opens a
   report in a tab of its own.
+- 2026-12-07 — Row S2b: the stream waits up to 30 s for a ledger, re-sends the run, units, questions and reports
+  after `Last-Event-ID`, ends a run whose process is gone with `end` and closes, and closes an unreadable view
+  with `error` and a long retry; review (`logs/dev/reviews/ui_server_S2b.md`): liveness re-read before `end`
+  (F1), no id on `error` (F6). Residuals: a mid-row drop loses a reply or notice (F4), a shutdown waits up to
+  30 s for a stream waiting for its ledger (F5), a watcher that cannot start reads as an unreadable view (F8).

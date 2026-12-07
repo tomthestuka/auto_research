@@ -158,7 +158,10 @@ def test_a_closed_connection_ends_its_follower(tmp_path, monkeypatch):
 def test_an_absent_run_has_no_stream(tmp_path, monkeypatch):
     import httpx
 
+    from ui.server import stream
+
     _ledger(tmp_path, monkeypatch)
+    monkeypatch.setattr(stream, "LEDGER_WAIT_S", 1)  # the wait for a ledger after a launch (row S2b)
     with served(_app) as base:
         with httpx.Client(base_url=base) as client:
             client.get(f"/auth?token={TOKEN}")
