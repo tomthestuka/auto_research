@@ -179,9 +179,9 @@ fabrication, no silent hang: with no handler wired `human` is not an address, an
   edge=None)`, HTTP over a Unix socket at `<ledger_dir>/ui.sock` (`run_access.socket_path`): a starlette app
   served by a `uvicorn.Server` subclass whose `capture_signals` installs nothing (the run's own SIGINT and
   SIGTERM handlers stay), as a task of the run's own loop, lifespan off, no access log, no logging configuration
-  (`log_config=None`; uvicorn's own loggers set to `warning`, process-wide, as the escalation server's). `start()` refuses a path over 107 bytes (`UiSocketError`, naming it) before making
-  anything, removes a stale file (the run holds its lock, so nothing else serves it), binds the socket
-  itself and makes it 0600 before it listens (uvicorn's own `uds` bind chmods it 0o666), then returns once
+  (`log_config=None`; uvicorn's own loggers set to `warning`, process-wide, as the escalation server's). `start()` removes a stale file (the run holds its lock, so nothing else serves it), binds the socket
+  itself through its folder's descriptor (`/proc/self/fd/<n>/ui.sock`, row L: a Unix socket address holds 107
+  bytes, a record folder may lie deeper; a client of a deep path connects the same way) and makes it 0600 before it listens (uvicorn's own `uds` bind chmods it 0o666), then returns once
   it serves (a second `start` on one object is refused); `aclose()` asks the server to exit, waits at most
   `ui_socket_close_timeout_s` (5 s; `env.RuntimeTimeouts.ui_socket_close_s`), then cancels the request tasks
   still running and the server (uvicorn cuts them only on its own graceful timeout), and removes the file only
@@ -430,3 +430,9 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
   the delivery, a blank UI answer refused. Residuals: a UI answer carries no files; the CLI's `input()`
   stays waiting after a UI answer (its line goes to the next question); a channel that raises fails the
   question even while the UI could still answer; a channel without `notify` (the CLI) hears no echo.
+- 2026-12-07 — Row L (module ui_runtime): `run_research` opens the run's socket on every run before the preflight (its
+  commands attached by `wire_seats(commands_to=)`) and closes it before `run.end`; the socket binds through its
+  folder's descriptor, so a record folder deeper than a Unix socket address's 107 bytes serves (the path refusal
+  retired; awaiting main's ruling). Residual (ruled): a UI answer carries no files; the terminal channel's `input()`
+  is left waiting when a UI answer wins. `coder.ask_human` (`sandbox.merge_flow`) records its query's `query_id`,
+  so the UI answers a coding agent's question by id.

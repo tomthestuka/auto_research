@@ -7,8 +7,7 @@ cost of each accepted evidence citation; the roots' subtrees (``roots``), the ov
 instance line: it reviews the team's spawns and is no root of its tree, row ON) and the spend outside every
 unit (``unattributed``) sum to the run's total. A verdict on work (:data:`VERDICT_CLASSES`) is no result
 report: it is counted in no report figure (main's ruling D1, row ON). :func:`run_metrics` is a pure function over ledger rows
-(``read_rows``); the run records it at its end as one ``run.metrics`` line (``graph.runtime``), the
-CLI writes it into ``result.json``, ``/status`` shows it, and ``python -m auto_research.monitor
+(``read_rows``); the run records it at its end as one ``run.metrics`` line (``graph.runtime``), ``/status`` shows it, and ``python -m auto_research.monitor
 metrics <ledger dir>`` computes it for any past ledger.
 """
 

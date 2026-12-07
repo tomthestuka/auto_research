@@ -29,11 +29,14 @@ the run, and prints the root's last report (whether it was accepted, and its rat
   `run_research(topology=…)`; default the default topology (the reviewer, the librarian and the
   coordinating analyst). A resume runs the topology its launch recorded: it may name that one
   (identical by canonical hash) and is refused another (`graph.router.launch_mismatch`).
-- `--run-id ID`, `--resume`: pin the run's id (its ledger and `result.json` beside it); resume that run
-  from its ledger (the question optional: a resume runs on the one its launch recorded). The terminal
-  marker `result.json`: `done`, `interrupted` (exit 130), `failed` (a crash, re-raised); a refused
-  resume (`graph.runtime.ResumeRefused`: the run's process still alive, an old-format ledger, a
-  finished run, a launch mismatch) writes none: a finished run stays `done`, a live run keeps going (R2h).
+- `--run-id ID`, `--resume`: pin the run's id (its ledger in its record folder); resume that run from its
+  ledger (the question optional: a resume runs on the one its launch recorded). With no `--run-id` the CLI
+  mints one (`run_access.new_run_id`). The CLI takes the run's lock (`graph.runtime.hold_run`, `run_lock`,
+  row L) before it builds its `RunMonitor` (which writes at construction): a run another process holds is
+  refused before anything is written (`run_lock.RunStillRunning`; on `--resume`, `ResumeRefused` "still
+  running"). How the run ended is its ledger's last line, `run.end {status}` (`finished`, `stopped`: exit
+  130, `failed`: a crash, re-raised, `refused`: a refused resume or launch, re-raised), written by
+  `run_research`; no `result.json` (retired, row L). Exit codes are unchanged.
 - `--human {auto,cli,none,slack,telegram,ui,whatsapp}` (default `auto`): the raise-to-human channel a
   blocked agent uses, passed as `run_research(human_channel=…)`. `auto` picks the terminal
   (stdin) when interactive, else the configured connector; `ui` takes answers from the agent map
@@ -41,8 +44,8 @@ the run, and prints the root's last report (whether it was accepted, and its rat
 
 ## Dependencies
 - External: `python-dotenv`.
-- Internal: `auto_research.graph`, `auto_research.monitor`,
-  `auto_research.schemas`.
+- Internal: `auto_research.graph` (`run_research`, `hold_run`, `ResumeRefused`), `auto_research.monitor`,
+  `auto_research.run_access` (`new_run_id`), `auto_research.schemas`.
 
 ## Dictionary-level reference
 - `build_parser() -> argparse.ArgumentParser` — constructs the command-line
@@ -53,7 +56,6 @@ the run, and prints the root's last report (whether it was accepted, and its rat
   — with live stderr progress, writes monitor artifacts, and prints the end-of-run summary block
   (`ResearchRun.summary()`: cost, wall clock, tools authored, report paths) followed by the final
   verdict fields.
-- `_result_path(run_id) -> Path` — the terminal `result.json`, beside the run's ledger; `_write_result`.
 - `auto_research.__main__` — module entry point for `python -m auto_research`.
 
 ## Changelog
@@ -84,3 +86,7 @@ the run, and prints the root's last report (whether it was accepted, and its rat
   checks as `[{path, message}]` (a JSON pointer into the file; `graph.runtime.check_launch`), exit 0 when none, 1
   otherwise; runs nothing and writes nothing (main's rulings Q2, Q3).
 - 2026-12-07 — Row H (module ui_runtime): `--human ui` (answers from the agent map only).
+- 2026-12-07 — Row L (module ui_runtime): the CLI holds the run's lock (`graph.runtime.hold_run`) before its monitor,
+  minting the run id when none is given; `result.json`, `_result_path` and `_write_result` retired: the ledger's last
+  line `run.end` is the end marker (`run.finish` carries the final state and report paths, `run.metrics` the
+  counters). Residual (ruled): the terminal channel's `input()` is left waiting when a UI answer wins.

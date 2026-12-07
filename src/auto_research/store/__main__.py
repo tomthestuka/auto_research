@@ -8,8 +8,8 @@ servers on this host; a store whose catalog holds live keys (a run may still be 
 catalog cannot be read, is left running unless ``--force``. Runs start the servers themselves (the launch step in
 ``graph.runtime.start_run_stores``); servers outlive the runs, so stopping is this command's job.
 ``revoke --run ID`` revokes every key run ``ID`` holds (its units' and its reconciler's); a run whose
-process still runs on this host is left alone unless ``--force``. A run's launch revokes the keys of
-dead runs of this host by itself; this is for a run of another host, or one with no record here.
+process holds its run lock (``run_lock.held``) is left alone unless ``--force``. A run's launch revokes the
+keys of runs known ended here by itself; this is for a run of another runtime dir, or one with no lock here.
 ``human-password --store NAME`` sets the password of the human's own catalog login
 (``catalog.HUMAN_ROLE``, in ``owner``, made without one by the store's first start), typed at a prompt
 or read from ``--password-file``; no ``.env`` and no runtime process holds it.
@@ -123,17 +123,11 @@ def _stop(store, force: bool) -> str:
 def _revoke(store, run: str, force: bool) -> str:
     import asyncio
 
-    import socket
-
-    from auto_research.graph.runtime import run_process_alive, run_process_record
+    from auto_research import run_lock
     from auto_research.store import keys
 
-    record = run_process_record(run)
-    if not force and run_process_alive(run):
-        raise SystemExit(f"run {run} still runs on this host (pid {record.get('pid')}); stop it, or pass --force")
-    if not force and record is not None and record.get("host") != socket.gethostname():
-        raise SystemExit(f"run {run} was recorded on host {record.get('host')} (pid {record.get('pid')}); "
-                         "check there that it has ended, then pass --force")
+    if not force and run_lock.held(run):
+        raise SystemExit(f"run {run} is still running (it holds its run lock); stop it, or pass --force")
     revoked = asyncio.run(keys.revoke_run(store, run))
     return f"store {store.name}: run {run}: " + (f"revoked {', '.join(revoked)}" if revoked else "no live keys")
 

@@ -332,16 +332,13 @@ def test_signal_handlers_route_sigint_to_the_interrupt_and_restore_cleanly():
 def test_detached_reconstruct_raises_interruption_not_run_died(tmp_path):
     """A human stop is not a death: the detached backend cleaned up and exited on purpose, so the
     notebook sees the same exception an in-process run raises."""
-    import json
-
     from auto_research.graph.detached import _record, reconstruct_run
+    from auto_research.monitor import RunMonitor
 
     run_directory = tmp_path / "runs" / "run-a"
     run_directory.mkdir(parents=True)
-    _record(run_directory, "result.json").write_text(
-        json.dumps({"status": "interrupted", "error": "run interrupted by human"}),
-        encoding="utf-8",
-    )
+    RunMonitor(run_id="run-a", jsonl_path=_record(run_directory, "monitor.jsonl")).record_now(
+        "run", "run.end", level=1, summary="ended", data={"status": "stopped", "error": "run interrupted by human"})
 
     with pytest.raises(UserInterruptionError) as caught:
         reconstruct_run("q", run_directory, "run-a")

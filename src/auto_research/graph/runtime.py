@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from auto_research import config_paths
+from auto_research import config_paths, run_lock
 from auto_research.preflight import PreflightError, run_preflight
 from auto_research.hitl import HumanHandler, resolve_handler
 from auto_research.agents.roles import UNIT_CLASSES, AnalystAgent, LibrarianIOAgent
@@ -230,67 +230,23 @@ def bound_stores() -> list[Any]:
     return list(stores()) if _STORE_RUNS else []
 
 
-#: The run's process record in its ledger folder: host, pid and the pid's start time.
-RUN_PROCESS_FILE = "runtime.json"
-
-
-def record_run_process(run_id: str) -> None:
-    """Record that this process runs ``run_id`` (``ledgers/<run>/runtime.json``: host, pid and the
-    pid's start time, so a recycled pid never reads as the run). A resumed run overwrites it."""
-    import socket
-
-    from auto_research.graph.detached import _proc_create_time
-
-    path = ledger_dir(run_id) / RUN_PROCESS_FILE
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{RUN_PROCESS_FILE}.{os.getpid()}")
-    temporary.write_text(json.dumps({"host": socket.gethostname(), "pid": os.getpid(),
-                                     "create_time": _proc_create_time(os.getpid())}))
-    os.replace(temporary, path)
-
-
-def run_process_record(run_id: str) -> dict | None:
-    """``run_id``'s process record (``{host, pid, create_time}``) in this runtime dir, or None when
-    there is none or it does not read as one."""
-    try:
-        record = json.loads((ledger_dir(run_id) / RUN_PROCESS_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return record if isinstance(record, dict) else None
-
-
-def run_process_alive(run_id: str) -> bool | None:
-    """Whether ``run_id``'s runtime process still runs: True or False only for a well-formed record of
-    this host (a string host, an integer pid and an integer start time); None whenever it cannot be
-    known here (no record, a malformed one, a run of another host), which nothing reads as dead."""
-    import socket
-
-    from auto_research.graph.detached import _proc_create_time
-
-    record = run_process_record(run_id) or {}
-    pid, created = record.get("pid"), record.get("create_time")
-    if (record.get("host") != socket.gethostname() or type(pid) is not int or type(created) is not int
-            or pid <= 0):
-        return None
-    return _proc_create_time(pid) == created
-
-
 async def sweep_dead_runs(store: Any, run_id: str, monitor: Any) -> list[str]:
-    """Revoke the keys every other run on this host holds in ``store`` whose runtime process is gone
-    (coordinator ruling: a run is dead when its process is); runs of another host, or with no record
-    here, are left alone. Recorded per run (``store.credentials.sweep``; a failed revoke at level 2,
+    """Revoke the keys every other run holds in ``store`` whose process is known gone here
+    (``run_lock.gone``: its lock file in this runtime dir, nobody holding it; coordinator ruling: a run is
+    dead when its process is); a run with no lock here (another runtime dir sharing the store, or a run
+    from before the lock) is left alone. Recorded per run (``store.credentials.sweep``; a failed revoke at level 2,
     the run goes on: its own keys are not affected). Returns the runs revoked."""
     from auto_research.store import keys
 
     swept = []
     for run, principals in (await keys.live_runs(store)).items():
-        if run == run_id or run_process_alive(run) is not False:
+        if run == run_id or not run_lock.gone(run):
             continue
         try:
             for name in principals:
-                # Again before each: a resume of the run (same principals) writes its record before it
+                # Again before each: a resume of the run (same principals) holds its lock before it
                 # issues anything, so it is seen here and its fresh keys stay.
-                if run_process_alive(run) is not False:
+                if not run_lock.gone(run):
                     break
                 await keys.revoke_principal(store, name)
         except Exception as exc:  # noqa: BLE001 - recorded; the next launch tries again
@@ -373,7 +329,8 @@ class RunLaunch:
     starts before its preflight, and what it gives back when it ends, for ``run_research`` and for
     anything that drives roles outside the graph (a live cell), so neither restates the order.
 
-    ``start()`` records the run's process (:func:`record_run_process`), reads the configuration once,
+    ``start()`` holds the run's lock (``run_lock.hold``, re-entrant; ``release()`` lets go of it), reads
+    the configuration once,
     binds the toolkit contract and the stores to the run (:func:`bind_run_contract`,
     :func:`bind_run_stores`) and takes :func:`start_run_stores` with the run's keys (``keys``, a
     ``store.keys.RunKeys``); it returns the configuration. ``hold(control)`` hands the keys to the
@@ -390,9 +347,13 @@ class RunLaunch:
         self.run_id, self.monitor = run_id, monitor
         self.keys = RunKeys(run_id)
         self.orch: dict[str, Any] | None = None
+        self._lock = contextlib.ExitStack()
 
     async def start(self) -> dict[str, Any]:
-        record_run_process(self.run_id)  # its keys are swept by a later launch once this process is gone
+        # The run's lock (row L, re-entrant: run_research holds it already): a caller driving units outside
+        # run_research (a live cell, the oracle's drivers) holds it too, so a later launch's sweep and prunes
+        # read its run as ended once its process is gone (``run_lock.gone``), however it ended.
+        self._lock.enter_context(run_lock.hold(self.run_id))
         self.orch = config_paths.load_orchestration_config()
         bind_run_contract(self.orch, self.run_id)
         bind_run_stores(self.orch, self.run_id)
@@ -412,6 +373,7 @@ class RunLaunch:
         from auto_research.agents import report_jobs
 
         report_jobs.release(self.run_id)
+        self._lock.close()
 
     async def end(self) -> None:
         try:
@@ -669,13 +631,13 @@ async def wire_seat_files(
 
 
 def _prune_dead_sessions(run_id: str) -> list[tuple[str, Any]]:
-    """Row K2: every declared toolkit's coding sessions whose run is no longer running removed at
-    launch (``merge_queue.prune_dead_sessions``; this run's own when it resumes: its process is new).
+    """Row K2: every declared toolkit's coding sessions whose run is known ended (``run_lock.gone``) removed
+    at launch (``merge_queue.prune_dead_sessions``; this run's own when it resumes: its process is new).
     ``[(toolkit, Pruned | error text)]``, recorded once the monitor exists."""
     from auto_research.sandbox.merge_queue import prune_dead_sessions
 
     def dead(run: str) -> bool:
-        return run == run_id or run_process_alive(run) is False
+        return run == run_id or run_lock.gone(run)
 
     found: list[tuple[str, Any]] = []
     try:
@@ -697,7 +659,7 @@ def _prune_dead_views(run_id: str) -> list[Any] | str:
     from auto_research.sandbox.toolkit_view import prune_views
 
     try:
-        return prune_views(lambda run: run == run_id or run_process_alive(run) is False)
+        return prune_views(lambda run: run == run_id or run_lock.gone(run))
     except Exception as exc:  # noqa: BLE001 — recorded; the launch goes on
         return f"{type(exc).__name__}: {exc}"
 
@@ -1353,7 +1315,111 @@ async def run_research(
     coroutine, runs the deterministic cleanup below, and raises
     :class:`~auto_research.run_control.UserInterruptionError`. No report is composed and no model
     is called on that path — see :func:`_interrupt_cleanup`.
+
+    The run's process holds its lock (``run_lock``, step 6b row L) from entry to exit, taken here before
+    any ledger read or write unless the caller holds it (the CLI does, before its monitor): a resume of a
+    run another process holds is refused (:class:`ResumeRefused` "still running"), writing nothing. Every
+    exit of a run that held the lock ends its ledger with one ``run.end {status, error?}`` line, its last
+    (``monitor.events.RUN_END``): ``finished``, ``stopped`` (a stop), ``failed`` (after ``run.start``) or
+    ``refused`` (before it: a refused resume, topology, preflight, store or UI socket). The run's UI socket
+    (``hitl.ui.RunSocket``, contract A) serves from before the preflight to just before ``run.end``.
     """
+    from auto_research.run_access import new_run_id
+
+    run_id = run_id or new_run_id()
+    with hold_run(run_id, resume=resume):
+        ending = _RunEnd(monitor=monitor)
+        status, error = "failed", None
+        try:
+            run = await _run_research(
+                request, topology=topology, retrieval=retrieval, chatter=chatter, monitor=monitor,
+                monitor_jsonl=monitor_jsonl, report_formats=report_formats, human_handler=human_handler,
+                human_channel=human_channel, run_id=run_id, resume=resume,
+                install_signal_handlers=install_signal_handlers, ending=ending,
+            )
+            status = "finished"
+            return run
+        except UserInterruptionError as exc:
+            status, error = "stopped", str(exc)
+            raise
+        except BaseException as exc:
+            status = "failed" if ending.started else "refused"
+            error = (str(exc) or type(exc).__name__) if status == "refused" else f"{type(exc).__name__}: {exc}"
+            raise
+        finally:
+            await _end_ledger(ending, run_id, monitor_jsonl, status, error)
+
+
+@dataclass
+class _RunEnd:
+    """What :func:`run_research`'s end reads of its body: the ledger's monitor once built, the run's UI
+    socket once it serves, and whether ``run.start`` was recorded (a failure after it is ``failed``, before
+    it ``refused``)."""
+
+    monitor: Any = None
+    socket: Any = None
+    started: bool = False
+
+
+@contextlib.contextmanager
+def hold_run(run_id: str, *, resume: bool = False):
+    """Hold ``run_id``'s lock (``run_lock.hold``, re-entrant in this process) for the block: the run's one
+    liveness fact. Another process holding it raises ``run_lock.RunStillRunning``, or for a ``resume``
+    :class:`ResumeRefused` naming the run as still running; nothing is written either way."""
+    with contextlib.ExitStack() as stack:
+        try:
+            stack.enter_context(run_lock.hold(run_id))
+        except run_lock.RunStillRunning as exc:
+            if resume:
+                raise ResumeRefused(f"Resume refused: run {run_id} is still running; stop it, or wait for "
+                                    "it to end, before resuming it") from exc
+            raise
+        yield
+
+
+async def _end_ledger(ending: _RunEnd, run_id: str, monitor_jsonl: Any, status: str, error: str | None) -> None:
+    """The run's last steps (row L): its UI socket closed (a call answered after ``run.end`` would make the
+    run read died), then one ``run.end`` line, the ledger's last. Never raises but a cancel landing in the
+    socket's close, re-raised once ``run.end`` is written."""
+    from auto_research.monitor.events import RUN_END
+
+    cancelled = False
+    if ending.socket is not None:
+        try:
+            await ending.socket.aclose()
+        except asyncio.CancelledError:
+            cancelled = True
+        except Exception as exc:  # noqa: BLE001 — recorded below; the run's end stands
+            error = error or f"the UI socket did not close: {exc!r}"
+    monitor = ending.monitor
+    if monitor is None and monitor_jsonl is not None:
+        with contextlib.suppress(Exception):
+            monitor = RunMonitor(jsonl_path=monitor_jsonl, run_id=run_id)
+    if monitor is not None:
+        with contextlib.suppress(Exception):  # a ledger that cannot take the line ends the run as it was
+            monitor.record_now("run", RUN_END, level=1, summary=f"Research run ended: {status}",
+                               data={"status": status, **({"error": error} if error else {})})
+    if cancelled:
+        raise asyncio.CancelledError
+
+
+async def _run_research(
+    request: ResearchRequest | str | None,
+    *,
+    topology: Any,
+    retrieval: RetrievalBackend | None,
+    chatter: int,
+    monitor: RunMonitor | None,
+    monitor_jsonl: str | Path | None,
+    report_formats: str | list[str] | None,
+    human_handler: HumanHandler | None,
+    human_channel: str | None,
+    run_id: str,
+    resume: bool,
+    install_signal_handlers: bool,
+    ending: _RunEnd,
+) -> ResearchRun:
+    """:func:`run_research`'s body, inside the run's lock; ``ending`` takes what its end reads."""
     # Resolve the human-in-the-loop channel (explicit handler → channel → auto-detect).
     human_handler = resolve_handler(human_handler, human_channel)
 
@@ -1380,14 +1446,8 @@ async def run_research(
     if resume:
         ledger = monitor.jsonl_path if monitor is not None else monitor_jsonl
         rows = list(read_rows(ledger)) if ledger is not None else []
-        # A run whose process still runs is not resumed beside it (R2h): every launch records its
-        # process (`RunLaunch.start` → `record_run_process`), whatever started it (CLI, detached
-        # backend, a notebook), so this sees each; this process's own earlier record is its own.
-        # Refused before anything is written: the live run's ledger is its own.
-        running = (run_process_record(run_id) or {}).get("pid")
-        if run_process_alive(run_id) and running != os.getpid():
-            raise ResumeRefused(f"Resume refused: run {run_id} is still running (pid {running}); stop "
-                                "it, or wait for it to end, before resuming it")
+        # A run whose process still runs is not resumed beside it (R2h): refused from its lock, before
+        # anything is read or written (``hold_run``, run_research's entry).
         refusal = resume_refusal(rows, run_id)
         if refusal is None:
             launched = recorded_launch(rows)
@@ -1443,6 +1503,7 @@ async def run_research(
     # this, `RunMonitor` minted an unrelated uuid4 and nothing tied a log line to its run).
     run_monitor = monitor or RunMonitor(chatter=chatter, jsonl_path=monitor_jsonl, run_id=run_id)
     run_monitor.run_id = run_id  # a caller-supplied monitor (the CLI's) gets the same guarantee
+    ending.monitor = run_monitor  # the ledger run_research's end writes ``run.end`` to
     _bind_edge(human_handler, monitor=run_monitor)  # the human edge's notices on the run's ledger (row H)
     # Cost accounting: one meter per run, installed BEFORE any model client exists so every call
     # (ours and the coder's Agent-SDK sessions) accumulates in one place, and every monitor event
@@ -1457,6 +1518,21 @@ async def run_research(
         run_monitor.cost_meter = cost_meter
     if refusal is not None:
         await _refuse_resume(run_id, run_monitor, refusal, human_handler)
+    # The run's UI socket (step 6b contract A), on every run, attended or not, before the preflight: the
+    # preflight's ping of `--human ui` is answered through it. Its commands attach once the seats are
+    # wired (`wire_seats(commands_to=)`); run_research's end closes it, just before `run.end`.
+    from auto_research.hitl.ui import RunSocket, UiSocketError
+
+    ui_socket = RunSocket(run_id, monitor=run_monitor, edge=human_handler)
+    try:
+        await ui_socket.start()
+    except UiSocketError as exc:
+        await run_monitor.record("run", "run.ui_socket.error", level=1,
+                                 summary=f"Launch refused: the run's UI socket did not open: {exc}",
+                                 data={"error": str(exc)})
+        await _close_connector(human_handler, run_monitor)
+        raise
+    ending.socket = ui_socket
     for toolkit_name, entry in pruned:  # row K2: what the launch removed, or why it could not
         if isinstance(entry, str):
             await run_monitor.record("run", "pipeline.session.prune_error", level=2,
@@ -1552,6 +1628,7 @@ async def run_research(
             run_control=run_control, sandbox_settings=sandbox_settings,
             closing=setup, human_handler=human_handler, retrieval=retrieval, resume=resume,
             overseer=overseer, stopped=frozenset(stopped_set(rows)) if resume else frozenset(),
+            commands_to=(ui_socket,),
         )
 
         await run_monitor.record(
@@ -1589,7 +1666,7 @@ async def run_research(
                 **_recorded_prices(),
             },
         )
-        started = True
+        started = ending.started = True
         if env_error is not None:
             await run_monitor.record(
                 "run", "env.fingerprint.error", level=3,
@@ -1757,6 +1834,8 @@ async def run_research(
         await close_unit_instances(run_monitor, "the run ended", wired.spawner)  # idempotent: what is still open
 
     verdict = final_state["verdict"]
+    from auto_research.graph.detached import jsonable
+
     await run_monitor.record(
         "run",
         "run.finish",
@@ -1768,6 +1847,11 @@ async def run_research(
             "human_rounds": final_state.get("human_rounds", 0),
             "route_end": final_state.get("route_end"),
             "cost_usd": cost_meter.total_usd,
+            # What a reader rebuilds the run from (``graph.detached.reconstruct_run``; row L: the ledger is
+            # the run's one end record): the final state as JSON, and the report files.
+            "final_state": json.loads(json.dumps(final_state, default=jsonable)),
+            **{name: str(final_state[name]) if final_state.get(name) else None
+               for name in ("report_jsonl", "report_latex", "report_pdf", "report_html")},
         },
     )
     await _record_run_summary(run_monitor)
@@ -1785,9 +1869,10 @@ async def run_research(
 
 
 class ResumeRefused(PreflightError):
-    """A refused resume (``graph.router.resume_refusal``, ``launch_mismatch``, a toolkit the run's
-    receipts name that its contract no longer declares), raised before anything of the run is healed,
-    wired or run: its earlier records stand (the CLI keeps a finished run's ``result.json``)."""
+    """A refused resume (the run's lock held by another process, ``graph.router.resume_refusal``,
+    ``launch_mismatch``, a toolkit the run's receipts name that its contract no longer declares), raised
+    before anything of the run is healed, wired or run: its earlier records stand, and its ledger ends with
+    ``run.end`` refused (none for a run still running: its ledger is its process's)."""
 
 
 async def _record_torn_receipts(run_id: str, monitor: Any) -> None:

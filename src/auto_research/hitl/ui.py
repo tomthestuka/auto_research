@@ -33,14 +33,12 @@ from starlette.routing import Route
 from auto_research import env
 from auto_research.run_access import socket_path
 
-#: The bytes a Unix socket's path may hold (``sun_path`` is 108 bytes, one for the terminating NUL).
-_PATH_MAX = 107
 #: Where every command the socket passes on came from.
 SOURCE = "ui"
 
 
 class UiSocketError(RuntimeError):
-    """The run's UI socket could not open (its path too long, its bind or its server failed)."""
+    """The run's UI socket could not open (its bind or its server failed)."""
 
 
 class _Body(BaseModel):
@@ -103,13 +101,17 @@ class RunSocket:
         if self._task is not None:
             raise UiSocketError(f"the run's UI socket already serves for run {self.run_id}")
         path = socket_path(self.run_id)
-        if len(os.fsencode(path)) > _PATH_MAX:
-            raise UiSocketError(f"the run's UI socket path is over {_PATH_MAX} bytes, the kernel's limit: {path}")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.unlink(missing_ok=True)
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
-            sock.bind(str(path))
+            # Bound through its folder's descriptor (row L): a Unix socket's address holds at most 107
+            # bytes, and a run's record folder may lie deeper (a test's temporary runtime dir does).
+            folder = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+            try:
+                sock.bind(f"/proc/self/fd/{folder}/{path.name}")
+            finally:
+                os.close(folder)
             os.chmod(path, 0o600)  # before it listens (uvicorn's own uds bind makes it 0o666)
             found = os.stat(path)
             self._bound = (found.st_dev, found.st_ino)
