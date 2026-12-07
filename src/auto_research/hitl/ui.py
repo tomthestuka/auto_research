@@ -30,7 +30,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from auto_research.env import runtime_timeouts
+from auto_research import env
 from auto_research.run_access import socket_path
 
 #: The bytes a Unix socket's path may hold (``sun_path`` is 108 bytes, one for the terminating NUL).
@@ -89,6 +89,7 @@ class RunSocket:
         self.commands: Any = None
         self._server: _Server | None = None
         self._task: asyncio.Task | None = None
+        self._bound: tuple[int, int] | None = None  # (device, inode) of the file this socket bound
         self._app = Starlette(routes=[Route(f"/{name}", handler, methods=["POST"]) for name, handler in (
             ("steer", self._steer), ("status", self._status), ("stop", self._stop), ("answer", self._answer))])
 
@@ -99,6 +100,8 @@ class RunSocket:
     async def start(self) -> None:
         """Bind the socket owner-only (a stale file a dead run left removed first: the run holds its lock, so
         nothing else serves it) and serve it in this loop; returns once it serves."""
+        if self._task is not None:
+            raise UiSocketError(f"the run's UI socket already serves for run {self.run_id}")
         path = socket_path(self.run_id)
         if len(os.fsencode(path)) > _PATH_MAX:
             raise UiSocketError(f"the run's UI socket path is over {_PATH_MAX} bytes, the kernel's limit: {path}")
@@ -108,35 +111,53 @@ class RunSocket:
         try:
             sock.bind(str(path))
             os.chmod(path, 0o600)  # before it listens (uvicorn's own uds bind makes it 0o666)
+            found = os.stat(path)
+            self._bound = (found.st_dev, found.st_ino)
         except OSError as exc:
             sock.close()
             path.unlink(missing_ok=True)
             raise UiSocketError(f"the run's UI socket could not bind at {path}: {exc}") from exc
-        config = uvicorn.Config(self._app, lifespan="off", access_log=False, log_config=None, log_level="warning",
-                                timeout_graceful_shutdown=runtime_timeouts().ui_socket_close_s)
+        config = uvicorn.Config(self._app, lifespan="off", access_log=False, log_config=None, log_level="warning")
         self._server = server = _Server(config)
         self._task = task = asyncio.create_task(server.serve(sockets=[sock]), name=f"ui-socket:{self.run_id}")
         while not server.started:
             if task.done():
                 self._task = None
-                path.unlink(missing_ok=True)
+                sock.close()
+                self._unlink()
                 error = task.exception() if not task.cancelled() else None
                 raise UiSocketError(f"the run's UI socket did not start at {path}: {error!r}") from error
             await asyncio.sleep(0.01)
 
     async def aclose(self) -> None:
         """Stop serving, bounded by ``ui_socket_close_timeout_s`` (calls still running then cut), and remove
-        the socket file. Idempotent."""
-        task, self._task = self._task, None
-        if task is not None and self._server is not None:
-            self._server.should_exit = True
-            done, _ = await asyncio.wait({task}, timeout=runtime_timeouts().ui_socket_close_s)
-            if not done:
-                self._server.force_exit = True
-                task.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await task
-        socket_path(self.run_id).unlink(missing_ok=True)
+        the socket file this object bound (never another's). Idempotent."""
+        task, server = self._task, self._server
+        try:
+            if task is not None and server is not None:
+                server.should_exit = True
+                done, _ = await asyncio.wait({task}, timeout=env.runtime_timeouts().ui_socket_close_s)
+                if not done:
+                    # uvicorn cuts its request tasks only on its own graceful timeout: cut them here.
+                    server.force_exit = True
+                    cut = list(server.server_state.tasks)
+                    for running in (*cut, task):
+                        running.cancel()
+                    await asyncio.wait({*cut, task})
+                if not task.cancelled():
+                    task.exception()  # retrieved: a server fault at the close changes nothing now
+        finally:
+            self._task = None
+            self._unlink()
+
+    def _unlink(self) -> None:
+        """Remove the socket file if it is still the one this object bound."""
+        path = socket_path(self.run_id)
+        with contextlib.suppress(FileNotFoundError):
+            found = os.stat(path)
+            if (found.st_dev, found.st_ino) == self._bound:
+                path.unlink()
+        self._bound = None
 
     # -- endpoints ---------------------------------------------------------------------------------
 
@@ -164,19 +185,26 @@ class RunSocket:
             return body
         if self.commands is None:
             return _reply(False, "the run is starting: its commands are not wired yet")
-        reply = await run(body)
+        try:
+            reply = await run(body)
+        except Exception as exc:  # noqa: BLE001 — a fault of ours still answers {ok, text}
+            return _reply(False, f"the command failed: {type(exc).__name__}: {exc}", 500)
         return _reply(reply.accepted, str(reply))
 
     async def _answer(self, request: Request) -> JSONResponse:
         body = await _parsed(request, _Answer)
         if isinstance(body, JSONResponse):
             return body
+        status: int | None = None
         if self.edge is None:
             accepted, reason = False, "the run is unattended: no question waits for a human answer"
         elif not hasattr(self.edge, "answer"):
             accepted, reason = False, "this run's human channel takes no answer from the UI"
         else:
-            accepted, reason = self.edge.answer(body.query_id, body.text, source=SOURCE)
+            try:
+                accepted, reason = self.edge.answer(body.query_id, body.text, source=SOURCE)
+            except Exception as exc:  # noqa: BLE001 — a fault of ours still answers {ok, text}, recorded
+                accepted, reason, status = False, f"the answer failed: {type(exc).__name__}: {exc}", 500
         data = {"query_id": body.query_id, "accepted": accepted, "source": SOURCE}
         if not accepted:
             data["reason"] = reason
@@ -185,13 +213,13 @@ class RunSocket:
                 await self.monitor.record("run", "hitl.answer", level=2, actor="human", data=data,
                                           summary=f"human answered {body.query_id} from the UI"
                                                   + ("" if accepted else " (refused)"))
-        return _reply(accepted, "the answer was delivered" if accepted else reason)
+        return _reply(accepted, "the answer was delivered" if accepted else reason, status)
 
 
 async def _parsed(request: Request, model: type[_Body]) -> _Body | JSONResponse:
-    """The call's body as ``model``, or the 422 naming what is wrong with it."""
+    """The call's body as ``model`` (an empty body read as ``{}``), or the 422 naming what is wrong with it."""
     try:
-        return model.model_validate_json(await request.body())
+        return model.model_validate_json(await request.body() or b"{}")
     except ValidationError as exc:
         problems = "; ".join(f"{'.'.join(map(str, err['loc'])) or 'body'}: {err['msg']}" for err in exc.errors())
         return _reply(False, f"malformed call: {problems}", 422)

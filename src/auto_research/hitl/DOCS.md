@@ -162,12 +162,15 @@ fabrication, no silent hang: with no handler wired `human` is not an address, an
 - **`ui.py`** — the run's UI socket (step 6b, master plan contract A; row U): `RunSocket(run_id, *, monitor,
   edge=None)`, HTTP over a Unix socket at `<ledger_dir>/ui.sock` (`run_access.socket_path`): a starlette app
   served by a `uvicorn.Server` subclass whose `capture_signals` installs nothing (the run's own SIGINT and
-  SIGTERM handlers stay), as a task of the run's own loop, lifespan off, no access log, no logging
-  configuration. `start()` refuses a path over 107 bytes (`UiSocketError`, naming it) before making
+  SIGTERM handlers stay), as a task of the run's own loop, lifespan off, no access log, no logging configuration
+  (`log_config=None`; uvicorn's own loggers set to `warning`, process-wide, as the escalation server's). `start()` refuses a path over 107 bytes (`UiSocketError`, naming it) before making
   anything, removes a stale file (the run holds its lock, so nothing else serves it), binds the socket
   itself and makes it 0600 before it listens (uvicorn's own `uds` bind chmods it 0o666), then returns once
-  it serves; `aclose()` asks the server to exit, waits at most `ui_socket_close_timeout_s` (5 s;
-  `env.RuntimeTimeouts.ui_socket_close_s`), then cuts the calls still running, and removes the file.
+  it serves (a second `start` on one object is refused); `aclose()` asks the server to exit, waits at most
+  `ui_socket_close_timeout_s` (5 s; `env.RuntimeTimeouts.ui_socket_close_s`), then cancels the request tasks
+  still running and the server (uvicorn cuts them only on its own graceful timeout), and removes the file only
+  if it is the one this object bound (device and inode), so a refused second launch's close leaves a live
+  run's socket; idempotent, and it removes the file even when cancelled.
   Endpoints, each `POST`, each reply `{ok, text}`: `/steer {to, text}` → `steer_command`; `/status
   {question}` and `/stop {}` → `dispatch_command` without an ack (the reply is the monitor's answer, the
   stop's acknowledgement); `/answer {query_id, text}` → `edge.answer(query_id, text, source="ui") ->
@@ -175,7 +178,9 @@ fabrication, no silent hang: with no handler wired `human` is not an address, an
   line per call (`reason` only when refused). 200 when the call took effect; 409 when refused (a command
   before `attach_commands`, "the run is starting"; a refused command, production's reply; an answer with no
   edge, "the run is unattended", or an edge without `answer`; the edge's refusal); 422 `{ok: false, text}`
-  for a malformed body (bad JSON, a missing, mistyped or unknown field); 404 for another path.
+  for a malformed body (bad JSON, a missing, mistyped or unknown field; an empty body reads as `{}`); 500
+  `{ok: false, text}` naming a fault of ours (the dispatch or the edge raising; the `hitl.answer` line still
+  written); 404 for another path.
   `RunControl` itself lives in the leaf module `auto_research.run_control` (imported by agents,
   graph, and hitl without cycles); the agents' `_react` loop reads it (steer injection + stop-break)
   and the router and every unit's turn honor `/stop`.
@@ -386,3 +391,6 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
 - 2026-12-07 — Row U (module ui_runtime): `ui.py`, the run's UI socket (`RunSocket`, contract A); `steer_unit`, the
   one steer path, and `steer_command`; `dispatch_command(source=)` recording `source` and a steer's `to`; its reply a
   `CommandReply` with `accepted`. starlette, uvicorn and httpx pinned in `environment.yml`.
+- 2026-12-07 — Row U review (`logs/dev/reviews/ui_runtime_U.md`): the close cuts calls still running (U-1) and
+  removes only the file it bound (U-2); a fault answers 500 `{ok, text}`, its `hitl.answer` recorded (U-3); an
+  empty body reads as `{}` (U-8).
