@@ -257,7 +257,7 @@ so nothing of a draft outlives the page.
   (`@rjsf/shadcn`) over `useSeatSchema()` as sent (unions keep their branches); the uiSchema only orders fields
   (`name, definition, parent, human, brief, edits`; edits `model, summary, grant, …`), makes the brief's text branch
   a text area, keeps a cleared name, parent or brief as `''` (`ui:emptyValue`: RJSF's `undefined` would switch the
-  union to null mid-typing), shows template strings as placeholders and the template's `grant`, `reach`, `caps` as
+  union to null mid-typing; an emptied brief is sent and saved as `null`, `sendable`), shows template strings as placeholders and the template's `grant`, `reach`, `caps` as
   descriptions (an edited object replaces the template's whole object); `noValidate`, no live validation, no error
   list, no submit button; `emptyObjectFields: 'skipDefaults'`, so no default is written into a seat. **Add child**
   (a menu of the definitions the seat's effective spawn list names that have a template) adds `{name:
@@ -271,7 +271,8 @@ so nothing of a draft outlives the page.
   holds the old name) and held across its keystrokes (`renaming`), so a name typed on the way that another seat
   holds takes none of that seat's; any other edit ends the hold.
 - `team.ts` (pure): `toRequest`, `spawnOf`, `modelOf`, `problemSeat`, `teamMap`, `seatNodeId`, `freeName`,
-  `addChild`, `removeSeat`, `childrenOf`, `replaceSeat`.
+  `addChild`, `removeSeat`, `childrenOf`, `replaceSeat`, `sendable` (an emptied brief as `null`, for Check, Launch and
+  Save).
 - Check posts `{request, topology, channel}`; an answer to an older draft (the revision moved) is not shown. Launch:
   an empty question toasts "Write a question first." and sends nothing; else it checks; an edit during that check
   aborts ("The team or request changed while it was checked; press Launch again."); problems stop it; else it posts
@@ -393,7 +394,7 @@ Run-view names (plan §4b, as built): region "Team map", region "Overseer", regi
 | `NewRunPage` | design/NewRunPage.tsx | the new-run page, one draft per mount |
 | `RequestPanel`, `SeatPanel`, `DuplicateDialog` | design/*.tsx | the request, the open seat's form, the 409 dialog |
 | `createDesignStore`, `DesignContext`, `useDesign`, `useDesignStore`, `DesignState`, `CheckState` | design/store.ts | the page's draft |
-| `toRequest`, `RequestDraft`, `spawnOf`, `modelOf`, `problemSeat`, `teamMap`, `seatNodeId`, `freeName`, `addChild`, `removeSeat`, `childrenOf`, `replaceSeat` | design/team.ts | reads and edits of a topology |
+| `toRequest`, `RequestDraft`, `sendable`, `spawnOf`, `modelOf`, `problemSeat`, `teamMap`, `seatNodeId`, `freeName`, `addChild`, `removeSeat`, `childrenOf`, `replaceSeat` | design/team.ts | reads and edits of a topology |
 | `CfworkerValidator`, `seatValidator` | design/validator.ts | RJSF's validator over @cfworker/json-schema |
 | `RunPage`, `RunView` | run/RunPage.tsx | the run view, remounted per run |
 | `RunMap`, `treeOf` | run/RunMap.tsx | the instance tree, overseer card, legend, banner |
@@ -444,3 +445,5 @@ Run-view names (plan §4b, as built): region "Team map", region "Overseer", regi
   validator over @cfworker/json-schema. Review (`logs/dev/reviews/ui_web_D.md`) fixed: Launch posts exactly what was
   checked and stops when the draft changed during the check; stale answers dropped and tested; a cleared text stays
   text; object edits described against their template; undefined members absent in validation; seat files checked.
+- 2026-12-07 — Row D: an emptied brief is sent and saved as `null` (main's ruling: the brief's schema says null for
+  none and a blank one is refused); the form keeps `''`, so its text box stays (`team.sendable`).
