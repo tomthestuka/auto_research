@@ -25,7 +25,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from auto_research.monitor.events import RUN_END, ledger_end, read_rows
+from auto_research.monitor.events import END_STATUSES, RUN_END, ledger_end, read_rows
 from auto_research.sandbox.workspace import ledger_dir, resolve_record, run_dir
 from auto_research.schemas.run_view import (
     Channel,
@@ -173,7 +173,7 @@ def _rows(run_id: str) -> list[dict[str, Any]]:
 
 
 #: The ``run.end`` statuses a run that ended reads as its state (``refused`` decides none).
-_ENDED = frozenset({"finished", "stopped", "failed"})
+_ENDED = frozenset(END_STATUSES) - {_REFUSED}
 
 
 def _state(rows: Sequence[Mapping[str, Any]], started: bool) -> tuple[str, str | None]:
@@ -186,7 +186,7 @@ def _state(rows: Sequence[Mapping[str, Any]], started: bool) -> tuple[str, str |
     if decided:
         end = decided[-1]
         status = end.get("status")
-        if status not in _ENDED:  # a status this runtime does not write reads failed, named (main's S1b b)
+        if not isinstance(status, str) or status not in _ENDED:  # a status this runtime does not write reads failed, named (main's S1b b)
             return "failed", f"the run's end line names an unknown status {status!r}" + (
                 f": {end['error']}" if end.get("error") else "")
         return str(status), end.get("error")

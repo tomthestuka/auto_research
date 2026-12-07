@@ -512,6 +512,8 @@ def test_an_unknown_end_status_reads_failed_naming_it_never_a_raise(runtime):
     summary = run_access.run_summary("r_odd")
     assert summary.state == "failed" and "exploded" in (summary.error or "")
     assert "r_odd" in [s.id for s in run_access.runs()]
+    _record(monitor, "run.end", {"status": ["not", "a", "name"]})  # unhashable: still read, never raised (review T3 F1)
+    assert run_access.run_summary("r_odd").state == "failed"
 
 
 def test_a_request_given_as_its_mapping_is_launched_as_the_request(runtime, launched):
