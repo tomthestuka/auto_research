@@ -1,0 +1,64 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "../../theme/theme.css";
+
+@source "../node_modules/@rjsf/shadcn/lib";
+@source "../node_modules/streamdown/dist/*.js";
+
+/* React Flow on the theme: transparent pane, themed controls. */
+.react-flow {
+  --xy-background-color: transparent;
+  --xy-controls-button-background-color: var(--card);
+  --xy-controls-button-background-color-hover: var(--accent);
+  --xy-controls-button-color: var(--muted-foreground);
+  --xy-controls-button-border-color: var(--border);
+  --xy-controls-box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
+}
+.react-flow__controls {
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+.react-flow__node {
+  cursor: default;
+}
+
+/* Agent text: compact markdown. */
+.md :where(ul, ol) {
+  margin: 0.35rem 0 0.35rem 1.1rem;
+}
+.md :where(ul) {
+  list-style: disc;
+}
+.md :where(code):not(pre code) {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  background: var(--muted);
+  border-radius: 4px;
+  padding: 0.05em 0.3em;
+}
+
+/* The seat form (RJSF @rjsf/shadcn): the app's type scale and rhythm. */
+.seat-form .rjsf-field-object > .flex.flex-col.gap-2 > .flex.flex-col.gap-2 {
+  gap: 1.15rem;
+}
+.seat-form .rjsf-field .flex.flex-col.gap-2 {
+  gap: 0.4rem;
+}
+.seat-form label {
+  font-size: 13px;
+}
+.seat-form .p-0\.5 {
+  padding: 0;
+}
+.seat-form input,
+.seat-form textarea,
+.seat-form button[aria-haspopup="listbox"] {
+  font-size: 13px;
+  text-align: left;
+}
+.seat-form [id$="__description"] {
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.4;
+}
