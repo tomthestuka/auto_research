@@ -58,11 +58,6 @@ def test_the_app_takes_its_colours_from_the_theme():
     assert not (WEB / "src" / "theme-fallback.css").exists()
 
 
-#: Row E1 of module ui_e2e (``tmp_plan_module_ui_e2e.md``): the web's types come from the server's own OpenAPI.
-E1 = pytest.mark.xfail(strict=True, reason="row E1 (ui_e2e): the web's types from the server's OpenAPI file")
-
-
-@E1
 def test_the_types_come_from_the_ui_servers_openapi_file():
     """`src/types/api.ts` names the server's `ui/server/openapi.json` as its source and that file's hash; no
     hand-kept OpenAPI fixture remains beside it (one source of the contract's types)."""
