@@ -16,7 +16,6 @@ from auto_research.monitor.events import read_rows
 from auto_research.run_control import RunControl
 from auto_research.schemas import HumanQuery
 
-pytestmark = pytest.mark.xfail(strict=True, reason="rows U and H: the socket's /answer through the human edge")
 
 
 @pytest.fixture
