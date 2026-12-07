@@ -416,6 +416,9 @@ report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc
   together. `bindings.text_segments(prose, lookup, *, own_source=None) -> [Segment]` (step 6b): the sibling
   of `render_values` over the same parse and printer (`syntax.print_text`), its plain text escaped as an
   agent's is; the segments drawn back (`draw_box`) equal `render_values` character for character.
+  `bindings.drawn_segments(text) -> [Segment]` (row B2): a text a reader received, its boxes drawn, read back
+  by `DRAWN_BOX` (the format `draw_box` writes: a value box's handle is the last one before `⟧`, a quote holds
+  no `"`); for any text `render_values` printed, `drawn_segments(render_values(p)) == text_segments(p)`.
 
 ## Dependencies
 
@@ -627,3 +630,5 @@ Rulings in force:
   reached, read by `view_receipt`'s "Full provenance" (user ruling 2026-12-02).
 - 2026-12-07 — Row B (module ui_runtime): `bindings.boxed_parts` and `draw_box` factored out of
   `boxed_citation`; `bindings.text_segments`, the UI's segments over the same decision as `render_values`.
+- 2026-12-07 — Row B2 (module ui_runtime): `bindings.drawn_segments` and `DRAWN_BOX`, reading a drawn box back
+  in `draw_box`'s format (a round-trip test keeps the two from drifting).

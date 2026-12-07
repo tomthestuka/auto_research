@@ -223,6 +223,9 @@ uninstalled configuration rather than silently falling back here.
     ingest keeps 1: a retried completion is answered without its version id). Once they are spent,
     botocore's transport errors read as the store not answering and a 5xx as the store failing (both an
     outage, a run incident); a 4xx is its answer.
+  - `ui_check_timeout_s` (60) — the UI's launch check (`run_access.check`: `python -m auto_research --check`,
+    no model call) answers within this, or the check raises "did not answer" (a hung check never hangs a UI
+    request; main's approval, step 6b row B2).
 - `orchestration.yaml.model_silence_timeout_s` (120) and `model_attempt_timeout_s` (3600) — the
   two limits on one streamed model call attempt (`env.model_call_timeouts`, read per call; row M1,
   2026-12-01). Silence is the SDK client's timeout on every phase: a stream that sends no byte for
@@ -579,3 +582,5 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   at launch (preflight `harness_logins`, `models/DOCS.md`), so no session starts on a token near its end
   and no two sessions refresh one file at once.
 - 2026-12-05 — Row CAP: `anthropic.MAX_TOKENS` 21000 → 128000 (the documented maximum) and `model_attempt_timeout_s` 900 → 3600 (main's ruling R2: a whole 128000-token answer at 40 tokens/s is ~53 min; the 120 s silence limit still catches a stall).
+- 2026-12-07 — Row B2 (module ui_runtime): `ui_check_timeout_s` (60) in `orchestration.yaml.example`, read by
+  `env.runtime_timeouts` (`ui_check_s`).

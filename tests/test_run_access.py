@@ -31,7 +31,8 @@ def _record(monitor: RunMonitor, event: str, data: dict, *, actor: str | None = 
     asyncio.run(monitor.record(team, event, level=1, summary=event, actor=actor, data=data))
 
 
-def _started(run_id: str, question: str = "why is the sky blue", *, attended: bool = True) -> RunMonitor:
+def _started(run_id: str, question: str = "why is the sky blue", *, attended: bool = True,
+             handler: str = "TelegramHandler") -> RunMonitor:
     from auto_research.graph.runtime import launch_topology
     from auto_research.monitor.events import LEDGER_FORMAT
 
@@ -39,7 +40,7 @@ def _started(run_id: str, question: str = "why is the sky blue", *, attended: bo
     _record(monitor, "run.start", {
         "run_id": run_id, "request": ResearchRequest(question=question).model_dump(mode="json"),
         "topology": launch_topology().model_dump(mode="json"), "ledger_format": LEDGER_FORMAT,
-        "human_attended": attended, "human_channel": "TelegramHandler" if attended else None})
+        "human_attended": attended, "human_channel": handler if attended else None})
     return monitor
 
 
@@ -93,7 +94,7 @@ def test_a_finished_run_reads_finished_with_its_question_reports_and_cost(runtim
     summary = run_access.run_summary("r1")
     assert isinstance(summary, RunSummary)
     assert (summary.id, summary.question, summary.state) == ("r1", "why is the sky blue", "finished")
-    assert summary.attended is True and summary.channel == "TelegramHandler"
+    assert summary.attended is True and summary.channel == "telegram"  # the channel's name (B-14)
     assert summary.reports == [1] and summary.resumable is False and summary.started
     json.loads(summary.model_dump_json())  # JSON-ready
 
@@ -104,6 +105,19 @@ def test_a_run_ended_by_nothing_reads_died_and_resumable(runtime):
     _started("r2")
     summary = run_access.run_summary("r2")
     assert summary.state == "died" and summary.resumable is True
+
+
+@pytest.mark.parametrize(("handler", "channel", "resumable"), [
+    ("HumanEdge", "ui", True), ("TelegramHandler", "telegram", True), ("function", None, False)])
+def test_a_run_s_channel_is_its_name_and_resumable_only_where_resume_reopens_it(runtime, handler, channel, resumable):
+    """Review B-6, B-14: the channel a run's ``run.start`` recorded (its handler's class) reads as the channel's name
+    by the connector table (``HumanEdge`` is row H's ``ui``); a channel no detached resume reopens (the terminal's
+    function handler) is no channel name and the run is not resumable."""
+    from auto_research import run_access
+
+    _started("rc", handler=handler)
+    summary = run_access.run_summary("rc")
+    assert (summary.channel, summary.resumable, summary.state) == (channel, resumable, "died")
 
 
 def test_a_stopped_run_and_a_refused_resume_after_it(runtime):
@@ -202,10 +216,42 @@ def test_a_quote_and_a_paper_value_are_boxes_with_their_place(tmp_path):
     assert drawn == render_values(prose, store)
 
 
+def test_drawn_boxes_parse_back_to_the_segments_they_were_drawn_from(tmp_path):
+    """Review B-7: a text a reader received holds its boxes drawn (``render_values``); parsed back
+    (``bindings.drawn_segments``) it gives the segments ``text_segments`` gives for the text it was drawn from,
+    so the two views share one format and cannot drift."""
+    from auto_research.provenance import ReceiptStore, sha256_file
+    from auto_research.provenance.bindings import drawn_segments, render_values, text_segments
+    from tests.fixtures.store_records import store_read
+    from tests.fixtures.toolkit import RECORDED_COMMIT
+
+    store = ReceiptStore(tmp_path / "receipts")
+    pdf = tmp_path / "p.pdf"
+    pdf.write_bytes(b"%PDF-1.7\nPD = 4.0 plain ascii body")
+    paper = store.mint(source="lib", kind="paper", produced_by="read_paper", path=pdf, title="T",
+                       source_path=pdf, source_sha256=sha256_file(pdf))
+    fit = store.mint(source="analyst_worker_0", kind="result", produced_by="research_toolkit.demo_utils.fit",
+                     toolkit_commit=RECORDED_COMMIT, inputs=[store_read()],
+                     data='{"kT": 1.2345, "model": "tbabs * powerlaw x:r1#", "n": 3}')
+    printed = store.mint(source="analyst_worker_0", kind="result", produced_by="research_toolkit.xspec_utils.fit",
+                         toolkit_commit=RECORDED_COMMIT, data="slope = 1.27 over 3 bins", inputs=[store_read()])
+    texts = [
+        f"kT {{{{{fit.handle}#/kT}}}}, model {{{{{fit.handle}#/model}}}} n={{{{{fit.handle}#/n}}}} ⟦typed⟧",
+        f'PD {{{{{paper.handle} "4.0 ± 0.2 %" Table 2}}}}; slope {{{{{printed.handle} "slope = 1.27"}}}}.',
+        f"whole {{{{{fit.handle}}}}}, unknown {{{{nope:r9#/x}}}}, stray }}}} and [{fit.handle}#/kT]",
+        "no citation at all", "",
+    ]
+    for prose in texts:
+        assert drawn_segments(render_values(prose, store)) == text_segments(prose, store), prose
+    assert any(s.type == "box" and s.kind == "paper" and s.locator == "Table 2"
+               for s in drawn_segments(render_values(texts[1], store)))
+
+
 def test_a_session_is_the_ledger_rebuild_with_texts_as_segments(runtime, tmp_path):
     from auto_research import run_access
     from auto_research.models.types import ModelMessage, ModelResponse, ToolCall
     from auto_research.provenance import ReceiptStore
+    from auto_research.provenance.bindings import render_values
     from auto_research.run_control import RunControl
     from auto_research.sandbox.workspace import run_dir
     from auto_research.schemas.run_view import SessionView
@@ -222,7 +268,8 @@ def test_a_session_is_the_ledger_rebuild_with_texts_as_segments(runtime, tmp_pat
               ModelResponse(tool_calls=[ToolCall(id="c2", name="turn_end", arguments={})])]
     worker = _worker(_Recorder(script), monitor)
     worker.run_control = RunControl()
-    seed = [ModelMessage(role="system", content="you are a worker"), ModelMessage(role="user", content="the task")]
+    seed = [ModelMessage(role="system", content="you are a worker"),
+            ModelMessage(role="user", content="the task: " + render_values(f"{{{{{fit.handle}#/kT}}}}", store))]
     from tests.test_history_ledger import _figure, _png
     from auto_research.schemas import DocumentRef
     import hashlib
@@ -243,7 +290,20 @@ def test_a_session_is_the_ledger_rebuild_with_texts_as_segments(runtime, tmp_pat
     call = next(e for e in entries if e.kind == "tool_call" and e.name == "note")
     assert call.call_id == "c1" and call.arguments == {"text": "hi"}
     assert any(e.kind == "tool_result" and e.call_id == "c1" for e in entries)
+    task = next(e for e in entries if e.kind == "user")  # received: its drawn box parsed back (B-7)
+    assert [(s.kind, s.shown) for s in task.segments if s.type == "box"] == [("evidence", "1.23")]
     json.loads(view.model_dump_json())
+
+
+def test_a_unit_s_cost_is_production_s_per_instance_spend(runtime):
+    """Review B-8: a session's cost is ``monitor.metrics``'s spend for the instance, so a ledger from before
+    ``cost.call`` named its instance gives a role's spend to the one instance of that role."""
+    from auto_research import run_access
+
+    monitor = _started("r9")
+    _record(monitor, "unit.spawn", {"instance": "solo", "definition": "analyst", "parent": None}, actor="solo")
+    _record(monitor, "cost.call", {"role": "analyst", "total_cost_usd": 0.5}, team="observability")
+    assert run_access.session("r9", "solo").cost_usd == 0.5
 
 
 def test_design_reads_are_the_configuration_s(runtime):
@@ -260,19 +320,35 @@ def test_design_reads_are_the_configuration_s(runtime):
     assert "name" not in edits and "model" in edits
     assert set(run_access.models()) >= {"reviewer", "analyst"}
     member = next(iter(run_access.models()["analyst"]))
-    assert f"analyst/{member}" in json.dumps(edits["model"])  # the choices are the members
+    choices = set(edits["model"]["enum"])  # the unit-facing roles, each whole and by member (B-15)
+    assert {"analyst", f"analyst/{member}", "reviewer", "librarian_io"} <= choices
+    assert not any(c.split("/")[0] in {"coder", "status_monitor", "overseer", "analyst_colead"} for c in choices)
     assert set(json.dumps(seat["properties"]["definition"]).split('"')) >= set(templates)
     assert {"Topology", "SeatSpec", "UnitDefinition"} <= set(run_access.schemas())
 
 
-def test_channels_say_which_can_run_here(runtime, monkeypatch):
-    from auto_research import run_access
+def test_channels_say_which_can_run_here(runtime, monkeypatch, tmp_path):
+    """Review B-9: a connector's variables count when set in this process or in the ``.env`` the launch loads
+    (``env.env_names_set``, names only: nothing is set here, no value leaves it)."""
+    import os
 
-    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    from auto_research import env, run_access
+    from auto_research.hitl import SlackHandler
+
+    dotenv = tmp_path / ".env"
+    dotenv.write_text("SLACK_HUMAN_CHANNEL=c1\nSLACK_BOT_TOKEN=xb\nSLACK_APP_TOKEN=\n", encoding="utf-8")
+    monkeypatch.setattr(env, "_ENV_FILE", dotenv)
+    for var in ("TELEGRAM_BOT_TOKEN", *SlackHandler.ENV_VARS):
+        monkeypatch.delenv(var, raising=False)
     found = {c.name: c for c in run_access.channels()}
     assert found["ui"].available and found["none"].available
     assert not found["telegram"].available and "TELEGRAM_BOT_TOKEN" in found["telegram"].why
     assert not found["cli"].available  # a detached run has no terminal
+    assert not found["slack"].available and found["slack"].why == "unset: SLACK_APP_TOKEN"  # an empty value is unset
+    assert "xb" not in json.dumps([c.model_dump() for c in found.values()])
+    assert not any(var in os.environ for var in SlackHandler.ENV_VARS)
+    monkeypatch.setenv("SLACK_APP_TOKEN", "xa")
+    assert {c.name: c for c in run_access.channels()}["slack"].available
 
 
 @pytest.fixture
@@ -299,8 +375,20 @@ def test_a_launch_duplicate_of_a_finished_run_is_refused_naming_it(runtime, laun
     _record(monitor, "run.end", {"status": "finished"})
     with pytest.raises(run_access.LaunchDuplicate) as refused:
         run_access.launch(request, None, channel="ui")
-    assert (refused.value.state, refused.value.run_id) == ("finished", rid)
+    assert (refused.value.state, refused.value.run_state, refused.value.run_id) == ("finished", "finished", rid)
     assert launched == []
+
+
+def test_a_launch_duplicate_of_a_stopped_run_names_its_state(runtime, launched):
+    """Review B-13: a run that exists and is not running is ``finished`` to a launch, with its own state
+    (``run_state``) beside it, so the UI can offer to resume it."""
+    from auto_research import run_access
+
+    monitor = _started("r10")
+    _record(monitor, "run.end", {"status": "stopped"})
+    with pytest.raises(run_access.LaunchDuplicate) as refused:
+        run_access.launch(ResearchRequest(question="q"), None, run_id="r10")
+    assert (refused.value.state, refused.value.run_state) == ("finished", "stopped") and launched == []
 
 
 def test_a_resume_of_a_finished_run_is_refused_with_production_s_reason(runtime, launched):
@@ -377,8 +465,11 @@ def test_check_reads_the_entry_s_answer_and_never_a_crash_as_clean(monkeypatch, 
 
     from auto_research import run_access
 
+    from auto_research.env import runtime_timeouts
+
     def answer(argv, **kw):
         assert argv[1:4] == ["-m", "auto_research", "--check"]
+        assert kw["timeout"] == runtime_timeouts().ui_check_s  # orchestration.yaml ui_check_timeout_s
         return subprocess.CompletedProcess(argv, code, stdout=out, stderr="Traceback")
 
     monkeypatch.setattr(run_access.subprocess, "run", answer)
@@ -387,6 +478,19 @@ def test_check_reads_the_entry_s_answer_and_never_a_crash_as_clean(monkeypatch, 
             run_access.check("q", None, "none")
     else:
         assert [(p.path, p.message) for p in run_access.check("q", None, "none")] == problems
+
+
+def test_a_check_that_does_not_answer_in_time_raises(monkeypatch):
+    import subprocess
+
+    from auto_research import run_access
+
+    def hang(argv, **kw):
+        raise subprocess.TimeoutExpired(argv, kw["timeout"])
+
+    monkeypatch.setattr(run_access.subprocess, "run", hang)
+    with pytest.raises(RuntimeError, match="did not answer"):
+        run_access.check("q", None, "none")
 
 
 def test_run_access_imports_only_production():

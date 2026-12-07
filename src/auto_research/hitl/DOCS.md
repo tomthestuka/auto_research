@@ -257,7 +257,8 @@ protocol, §7).
 - Each chat connector names the environment variables it reads as class constants, the one list its reads
   and `run_access.channels` use: `TelegramHandler.ENV_VARS` (`TOKEN_ENV`, `CHAT_ENV`), `SlackHandler.ENV_VARS`
   (`CHANNEL_ENV`, `BOT_TOKEN_ENV`, `APP_TOKEN_ENV`), `WhatsAppHandler.ENV_VARS` (`FROM_ENV`, `TO_ENV`,
-  `ACCOUNT_ENV`, `KEY_SID_ENV`, `KEY_SECRET_ENV`).
+  `ACCOUNT_ENV`, `KEY_SID_ENV`, `KEY_SECRET_ENV`); `run_access.channels` asks `env.env_names_set` which are
+  set (this process or `.env`), so the list of names is the connector's alone.
 
 ## Dependencies
 
@@ -353,3 +354,5 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
   a helper's waits on a busy worker and lead returned at once); kept in-process only, a resumed run starts with none.
 - 2026-12-07 — Row B (module ui_runtime): each connector's environment variables named as class constants
   (`ENV_VARS`), read by the connector and `run_access.channels`.
+- 2026-12-07 — Row B2 (module ui_runtime): `run_access.channels` reads each connector's `ENV_VARS` through
+  `env.env_names_set` (`.env` included, names only).
