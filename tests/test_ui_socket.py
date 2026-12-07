@@ -22,8 +22,6 @@ from auto_research.monitor import RunMonitor
 from auto_research.monitor.events import read_rows
 from auto_research.run_control import RunControl
 
-pytestmark = pytest.mark.xfail(strict=True, reason="row U: the run's UI socket not built")
-
 
 @pytest.fixture
 def runtime(tmp_path_factory, monkeypatch):
