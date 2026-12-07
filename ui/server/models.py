@@ -19,7 +19,7 @@ from auto_research.schemas.run_view import BoxSegment, PlainSegment, Problem, Ru
 
 __all__ = ["Activity", "AnswerBody", "BoxSegment", "CheckBody", "ConversationEntry", "Duplicate", "LaunchBody",
            "Launched", "PlainSegment", "Problem", "Problems", "Refused", "RunState", "RunUpdate", "Segment",
-           "StatusBody", "SteerBody", "StreamEvent", "TalkReply", "UnitKind", "UnitStatus", "UnitUpdate"]
+           "StatusBody", "SteerBody", "StreamError", "StreamEvent", "TalkReply", "UnitKind", "UnitStatus", "UnitUpdate"]
 
 #: A unit's box colour (contract C): grey, blue pulse, amber, green, red, dark grey.
 UnitStatus = Literal["not_started", "working", "waiting", "filed", "failed", "stopped"]
@@ -82,12 +82,21 @@ class Activity(_Model):
     seq: int
 
 
-class StreamEvent(_Model):
-    """One server-sent event: ``type`` is the SSE event name, ``seq`` its id."""
+class StreamError(_Model):
+    """The stream's last event when the run's view cannot be read (main's ruling 5): why, shown to the
+    person; sent with a long ``retry``, then the stream closes."""
 
-    type: Literal["run", "unit", "conversation", "activity"]
+    reason: str
+
+
+class StreamEvent(_Model):
+    """One server-sent event: ``type`` is the SSE event name, ``seq`` its id. ``end`` (its data the run's
+    final ``RunUpdate``) closes the stream of a run that does not run; ``error`` (a :class:`StreamError`)
+    closes a stream whose view could not be read. The browser closes its ``EventSource`` on either."""
+
+    type: Literal["run", "unit", "conversation", "activity", "end", "error"]
     seq: int
-    data: RunUpdate | UnitUpdate | ConversationEntry | Activity
+    data: RunUpdate | UnitUpdate | ConversationEntry | Activity | StreamError
 
 
 class Problems(_Model):

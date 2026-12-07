@@ -714,9 +714,24 @@
         "title": "SessionView",
         "type": "object"
       },
+      "StreamError": {
+        "additionalProperties": false,
+        "description": "The stream's last event when the run's view cannot be read (main's ruling 5): why, shown to the\nperson; sent with a long ``retry``, then the stream closes.",
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "StreamError",
+        "type": "object"
+      },
       "StreamEvent": {
         "additionalProperties": false,
-        "description": "One server-sent event: ``type`` is the SSE event name, ``seq`` its id.",
+        "description": "One server-sent event: ``type`` is the SSE event name, ``seq`` its id. ``end`` (its data the run's\nfinal ``RunUpdate``) closes the stream of a run that does not run; ``error`` (a :class:`StreamError`)\ncloses a stream whose view could not be read. The browser closes its ``EventSource`` on either.",
         "properties": {
           "data": {
             "anyOf": [
@@ -731,6 +746,9 @@
               },
               {
                 "$ref": "#/components/schemas/Activity"
+              },
+              {
+                "$ref": "#/components/schemas/StreamError"
               }
             ],
             "title": "Data"
@@ -744,7 +762,9 @@
               "run",
               "unit",
               "conversation",
-              "activity"
+              "activity",
+              "end",
+              "error"
             ],
             "title": "Type",
             "type": "string"
