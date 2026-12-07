@@ -272,6 +272,38 @@ def test_a_report_reads_open_only_while_the_run_runs(tmp_path, monkeypatch):
     assert report(view.set_alive(True))[-1].open is True
 
 
+@pytest.mark.slow
+@pytest.mark.xfail(strict=True, reason="row S1d: a dead run's working units read stopped (main's ruling 3)")
+def test_a_dead_runs_working_units_read_stopped_until_it_lives_again(tmp_path, monkeypatch):
+    """A run whose process was killed writes no ``unit.end``: while it reads dead, a unit working or waiting
+    reads ``stopped`` by nobody; alive again (a resume), it reads as its rows left it."""
+    rows = _spawn_run(tmp_path, monkeypatch)
+    wait = next(i for i, r in enumerate(rows) if r["event"].endswith(".tool_call")
+                and r["actor"] == "reviewer" and r["data"].get("tool") == "wait_for_reply")
+    started = next(i for i, r in enumerate(rows) if r["event"] == "unit.turn.start" and r["actor"] == "band_worker")
+    view = _view()
+    view.apply(rows[: max(wait, started) + 1])
+    dead = _units(view.set_alive(False))
+    assert (dead["band_worker"].status, dead["band_worker"].stopped_by) == ("stopped", None)
+    assert dead["reviewer"].status == "stopped" and _units(view.snapshot())["band_worker"].status == "stopped"
+    alive = _units(view.set_alive(True))
+    assert alive["band_worker"].status == "working" and alive["reviewer"].status == "waiting"
+
+
+@pytest.mark.slow
+def test_the_runs_end_row_resends_the_report_it_leaves_unanswered_closed(tmp_path, monkeypatch):
+    """Guard (S0b1c review F3: a mutation passed every test): the ledger cut after the report was sent, then
+    the run's own end row (as when the run stopped before the human answered): the report's entry is sent
+    again in that batch, closed."""
+    rows = _human_run(tmp_path, monkeypatch)
+    sent = next(r for r in rows if r["event"] == "run.human.sent")
+    end = next(r for r in rows if r["event"] in ("run.end", "run.finish"))
+    view = _view(_segments(RUN_ID))
+    view.apply(rows[: rows.index(sent) + 1])
+    closing = [e.data for e in view.apply([end]) if e.type == "conversation" and e.data.kind == "report"]
+    assert closing and closing[-1].open is False and closing[-1].seq == sent["sequence"]
+
+
 def test_rows_the_fold_does_not_know_change_nothing():
     """Guard: a row of an event the fold does not read, or with no data, sends no update but moves ``seq``."""
     view = _view()

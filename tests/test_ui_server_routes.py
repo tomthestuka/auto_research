@@ -129,7 +129,8 @@ def test_a_reports_files_are_served_and_nothing_beside_them(tmp_path, monkeypatc
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="row S4, after ui_runtime rows C (the launch check) and L (the run lock)")
+@pytest.mark.xfail(strict=True, reason="row S4b, after ui_runtime rows C (the launch check), L (the run lock) "
+                                        "and B2 (`LaunchDuplicate.run_state`, main's ruling 8)")
 def test_a_launch_of_a_run_that_exists_is_a_duplicate(tmp_path, monkeypatch):
     from auto_research import run_access
 
@@ -139,7 +140,8 @@ def test_a_launch_of_a_run_that_exists_is_a_duplicate(tmp_path, monkeypatch):
     request = run_access.run_summary(RUN_ID).question
     answer = _app().post("/api/runs", headers=ORIGIN, json={
         "request": {"question": request}, "topology": topology, "channel": "none", "run_id": RUN_ID})
-    assert answer.status_code == 409 and answer.json() == {"duplicate": "finished", "run_id": RUN_ID}
+    assert answer.status_code == 409 and answer.json() == {"duplicate": "finished", "run_id": RUN_ID,
+                                                           "run_state": "finished"}, "ruling 8: what the run reads"
     assert not launches
 
 
@@ -225,3 +227,20 @@ def test_a_launch_on_a_channel_that_cannot_run_here_is_422_and_starts_nothing(tm
         refused = app.post("/api/runs", headers=ORIGIN, json=body)
         assert refused.status_code == 422 and refused.json() == {"problems": checked.json()}
     assert not launches
+
+
+@pytest.mark.slow
+@pytest.mark.xfail(strict=True, reason="row S4b, after ui_runtime rows C and B2 (`run_access.launch` validates a "
+                                        "run id, main's ruling 6)")
+@pytest.mark.parametrize("run_id", ["..", "2026/12/07", "a b"])
+def test_a_launch_under_an_id_that_names_no_run_folder_is_422_at_run_id(run_id, tmp_path, monkeypatch):
+    from auto_research import run_access
+    from auto_research.env import RUNTIME_DIR_ENV
+
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    launches = _launches(monkeypatch)
+    answer = _app().post("/api/runs", headers=ORIGIN, json={
+        "request": {"question": "What do the band ratios show?"}, "topology": run_access.default_topology(),
+        "channel": "ui", "run_id": run_id})
+    assert answer.status_code == 422 and [p["path"] for p in answer.json()["problems"]] == ["/run_id"]
+    assert not launches and not list((tmp_path / "runtime").rglob("backend.log"))

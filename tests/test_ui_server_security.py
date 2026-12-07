@@ -104,12 +104,14 @@ def test_every_response_carries_the_csp_refusals_included():
         assert answer.headers.get("content-security-policy") == APP_CSP, answer.status_code
 
 
-#: A report file's policy (main's ruling 2026-12-07, S0 finding 2 (b)): no sandbox, so the session cookie
-#: reaches the report's own figure links; its inline script runs and can neither connect nor submit.
+#: A report file's policy (main's rulings 2026-12-07: S0 finding 2 (b), no sandbox, so the session cookie
+#: reaches the report's own figure links; S0b1c finding 1, never framed, so its inline script reaches no
+#: parent page: the web opens a report in a tab of its own). Its script can neither connect nor submit.
 REPORT_CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; "
-              "connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'")
+              "connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'")
 
 
+@pytest.mark.xfail(strict=True, reason="row S0c: a report is never framed (main's ruling, S0b1c F1)")
 def test_a_report_file_gets_its_own_csp():
     from ui.server import security
     from ui.server.security import csp_for
@@ -193,6 +195,8 @@ def test_a_path_outside_the_bundle_is_never_served(tmp_path):
         assert "the secret" not in answer.text and answer.status_code in (200, 404), path
 
 
+@pytest.mark.xfail(strict=True, reason="row S0c: a report is never framed (main's ruling, S0b1c F1)")
+@pytest.mark.xfail(strict=True, reason="row S0c: a report is never framed (main's ruling, S0b1c F1)")
 def test_a_report_response_carries_the_report_csp():
     answer = _signed_in(_client()).get("/api/runs/r1/reports/1/report.html")
     assert answer.headers.get("content-security-policy") == REPORT_CSP
