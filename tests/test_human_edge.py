@@ -20,8 +20,6 @@ from auto_research.run_control import STOP_SENTINEL, RunControl
 from auto_research.schemas import HumanQuery
 from tests.doubles import ScriptedHuman
 
-pytestmark = pytest.mark.xfail(strict=True, reason="row H: the human edge on two front-ends not built")
-
 
 class _SilentPerson:
     """A channel whose person never answers (a Telegram chat nobody reads): its wait is cancelled when the UI
