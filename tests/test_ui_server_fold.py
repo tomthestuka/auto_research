@@ -407,6 +407,17 @@ def test_every_cut_of_a_ledger_reads_the_state_run_summary_reads(name, tmp_path,
         assert states[True] == ["running" if summary == "died" else summary], cut
 
 
+def test_the_folds_run_line_names_are_productions():
+    """Guard (row S1b review F5): the fold imports nothing from the runtime, so its copies of the run's line
+    names and deciding statuses are pinned here to production's."""
+    from auto_research.graph.router import RUN_START
+    from auto_research.monitor.events import END_STATUSES, RUN_END
+    from ui.server import fold
+
+    assert (fold.RUN_END, fold.RUN_START) == (RUN_END, RUN_START)
+    assert fold.END_STATES == set(END_STATUSES) - {"refused"}
+
+
 def test_rows_the_fold_does_not_know_change_nothing():
     """Guard: a row of an event the fold does not read, or with no data, sends no update but moves ``seq``."""
     view = _view()

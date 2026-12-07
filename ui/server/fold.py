@@ -41,7 +41,8 @@ RUN_END = "run.end"
 #: an attempt refused before it ran leaves the run as its last other end says).
 END_STATES = frozenset({"finished", "stopped", "failed"})
 #: The line a run's launch records first (``graph.router.RUN_START``): a run every end of which was
-#: refused reads ``died`` once it had started, ``failed`` (refused at launch) otherwise.
+#: refused reads as its process does (``running`` or ``died``) once it had started, ``failed`` (refused at
+#: launch) otherwise.
 RUN_START = "run.start"
 #: The lines that end the human's hold on a sent report without a reply to discuss (``graph.router``).
 REPORT_NOTICES = frozenset({"run.human.timeout", "run.human.unattended"})
@@ -69,9 +70,9 @@ class RunView:
     ``run_access.run_summary``'s, read from the rows: a ledger whose last row is a ``run.end`` reads as its
     last ``run.end`` not ``refused`` (``failed`` with none, before any ``run.start``); any other reads
     ``running`` while ``alive``, else ``died`` (a resume's rows, ``run.resume`` among them, read running
-    again). One difference, by design: a ledger ending on a deciding ``run.end`` reads that end even while
-    the process still holds its lock (between the line and its exit), where ``run_summary`` reads
-    ``running``."""
+    again). One difference, by design: a ledger whose last row is a ``run.end`` reads as its ends say
+    whenever a process holds the lock (the one that wrote it, before its exit, or a resume that has not yet
+    written), where ``run_summary`` reads ``running``."""
 
     def __init__(self, *, segments: Callable[[str], list[Segment]], alive: bool = True) -> None:
         self._segments = segments
@@ -194,7 +195,7 @@ class RunView:
                 touched.append(("unit", data["instance"]))
         elif event == RUN_END:
             status = data.get("status")
-            if status != "refused":  # run_access reads an unknown or missing status as failed
+            if status != "refused":  # run_access reads a missing status as failed; production writes no other
                 self._decided = status if isinstance(status, str) and status in END_STATES else "failed"
             touched.append(_RUN)
         else:

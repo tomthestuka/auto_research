@@ -187,6 +187,35 @@ def test_a_run_whose_process_dies_reads_died_with_no_new_row(tmp_path, monkeypat
             events.close()
 
 
+def test_a_run_end_written_while_the_process_lives_reads_its_end_then_ends_the_stream(tmp_path, monkeypatch):
+    """Guard (row S1b review F6, added after the code): the run's process writes ``run.end {stopped}`` (by
+    production's monitor, as ``_end_ledger`` does) while it still holds its lock: the stream reads ``stopped``
+    and its units unsteerable, and keeps following; the process gone, the ``end`` event reads ``stopped``."""
+    from auto_research.monitor import RunMonitor
+    from auto_research.monitor.events import RUN_END
+
+    path = _ledger(tmp_path, monkeypatch)
+    priced_ledger(path)
+    with run_process(RID) as process, served(_app) as base:
+        events = _Events(base)
+        try:
+            events.wait_for(lambda got: any(e == "unit" and d["can_steer"] for e, _, d in got), REACH_S)
+            before = len(events.got)
+            RunMonitor(run_id=RID, jsonl_path=path).record_now(
+                "run", RUN_END, level=1, summary="Research run ended: stopped", data={"status": "stopped"})
+            events.wait_for(lambda got: any(e == "run" and d["state"] == "stopped" for e, _, d in got[before:]),
+                            REACH_S)
+            assert all(not d["can_steer"] for e, _, d in events.got[before:] if e == "unit")
+            assert not events.ended.is_set(), "the stream follows while the process lives"
+            process.kill()
+            process.wait()
+            assert events.ended.wait(REACH_S + 3), "the server ended the stream"
+            assert events.got[-1][0] == "end" and events.got[-1][2]["state"] == "stopped"
+            assert not any(e == "run" and d["state"] == "died" for e, _, d in events.got[before:])
+        finally:
+            events.close()
+
+
 def test_a_run_not_running_gets_its_view_then_end_and_the_stream_closes(tmp_path, monkeypatch):
     path = _ledger(tmp_path, monkeypatch)
     rows = priced_ledger(path)  # no process holds it: it died

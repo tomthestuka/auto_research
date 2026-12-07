@@ -115,14 +115,22 @@ and keys it reads are module constants.
 - Run (row S1b, main's round-2 ruling 8): its state is `run_access.run_summary`'s, read from the rows alone.
   The run has an **end** when the last row read is a `run.end` (`monitor.events.RUN_END`, the line a run's
   process writes last): its state is then the last `run.end` whose `status` is not `refused` (`finished`,
-  `stopped`, `failed`; a missing or unknown status reads `failed`), or, when every end was refused, `failed`
+  `stopped`, `failed`; a missing status reads `failed`, as in `run_summary`; an unknown one, which production
+  never writes and `run_summary` cannot read, reads `failed` too), or, when every end was refused, `failed`
   before any `run.start` (a launch refused before it ran) and no end after one. With no end the run reads
   `running` while its process lives, else `died`: any row after a `run.end` (a resume's, `run.resume` among
   them, or a refused attempt's own rows before its `refused` end) reads running again, and a process killed
   before its `run.end` reads `died`. `run.finish`, `run.error` and `run.interrupted` decide nothing. One
-  difference from `run_summary`, by design: a ledger ending on a deciding `run.end` reads that end while the
-  process still holds its lock (between the line and its exit), where `run_summary` reads `running` (the
-  socket is closed by then, so nothing could be steered). Spend: the last row's `cost_usd_total`.
+  difference from `run_summary`, by design: a ledger whose last row is a `run.end` reads as its ends say
+  whenever a process holds the lock (the one that wrote it, before its exit, the CLI's lock spanning
+  `asyncio.run`'s shutdown; or a resume that has not yet written its first row), where `run_summary` reads
+  `running`; no UI socket serves in any of these windows, so nothing could be steered. Residuals (review
+  `logs/dev/reviews/ui_server_S1b.md`): the fold reads rows in sequence order and `run_summary` in file
+  order, so a ledger whose numbering does not increase in file order can read differently (production's
+  monitor numbers every line under one lock, F1); a refused resume reads `running` for the moment between
+  its `run.resume.refused` and its `run.end refused`, as `run_summary` does (F7); a line written after
+  `run.end` would read the run `died` in both readers (row L's contract: `run.end` is the last line, F8).
+  Spend: the last row's `cost_usd_total`.
 - Conversation: `channel.message` to `human` -> `question`, closed (re-sent) by `channel.reply*` or an
   `inbox.put` of `answer/<id>`; `channel.reply` -> `reply` (sender `human`, its `source`); the reply's
   timeout, error and unanswered lines -> `notice`; `run.report` -> `report` (closed, no text); `run.human.sent`
@@ -288,3 +296,6 @@ A socket file is never read as a running run. Each call uses a fresh client and 
   `run.interrupted` and the `run.resume` branch dropped (`RUN_ENDS` gone; `RUN_END`, `END_STATES`,
   `RUN_START`); a change of whether the run runs re-sends the run too. Residual: a deciding end reads as such
   while the process still holds its lock, where `run_summary` reads `running`.
+  Review (`logs/dev/reviews/ui_server_S1b.md`): no defect; wording of the unknown status and of the window
+  corrected (F2-F4); guards pinning the fold's line names to production's (F5) and a stream following a
+  `run.end` written while the process lives (F6); residuals F1, F7, F8.
