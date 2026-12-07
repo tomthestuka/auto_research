@@ -176,3 +176,81 @@ def run_process(run_id: str) -> Iterator[Any]:
     finally:
         process.kill()
         process.wait()
+
+
+class _SocketRun:
+    """The run side of a talk test (``socket_run``): production's question router, human edge and UI socket
+    on a loop of their own in a thread."""
+
+    def __init__(self, run_id: str) -> None:
+        import asyncio
+
+        self.run_id = run_id
+        self.loop = asyncio.new_event_loop()
+        self.thread = threading.Thread(target=self.loop.run_forever, daemon=True)
+        self.got: list[str] = []
+
+    def call(self, coroutine: Any, timeout: float = 20.0) -> Any:
+        import asyncio
+
+        return asyncio.run_coroutine_threadsafe(coroutine, self.loop).result(timeout)
+
+    def ask(self, query: Any) -> Any:
+        """Put ``query`` to the human through the router, as a seat's ``message(to="human")`` does; returns it
+        once the edge holds it open."""
+        import asyncio
+
+        async def deliver(text, handles, kind):
+            self.got.append(text)
+
+        async def put() -> None:
+            self.router.ask_human(query, deliver=deliver)
+            for _ in range(500):
+                if query.id in self.edge.open_ids():
+                    return
+                await asyncio.sleep(0.01)
+            raise AssertionError("the edge holds the question open")
+
+        self.call(put())
+        return query
+
+    def delivered(self, *, within: float) -> list[str]:
+        """The texts delivered to the asker, once at least one arrived (or ``within`` seconds passed)."""
+        deadline = time.monotonic() + within
+        while not self.got and time.monotonic() < deadline:
+            time.sleep(0.02)
+        return [text for text in self.got]
+
+
+@contextmanager
+def socket_run(run_id: str) -> Iterator[_SocketRun]:
+    """A run's talking side as production wires it for a UI-only run (``tests/test_ui_answer.py``): its
+    ledger (``RunMonitor`` at ``run_access.ledger_path``), run control, human edge with no channel, the
+    question router over it, and its UI socket (``hitl.ui.RunSocket``) serving at ``run_access.socket_path``;
+    commands not wired. Closed on exit."""
+    from auto_research import run_access
+    from auto_research.hitl.edge import HumanEdge
+    from auto_research.hitl.router import SeatRouter
+    from auto_research.hitl.ui import RunSocket
+    from auto_research.monitor import RunMonitor
+    from auto_research.run_control import RunControl
+
+    run = _SocketRun(run_id)
+    run.thread.start()
+
+    async def build() -> None:
+        run.monitor = RunMonitor(run_id=run_id, jsonl_path=run_access.ledger_path(run_id), chatter=10)
+        run.control = RunControl(ledger=run.monitor)
+        run.edge = HumanEdge(None, monitor=run.monitor, run_control=run.control)
+        run.router = SeatRouter(run.control, human_handler=run.edge, monitor=run.monitor)
+        run.socket = RunSocket(run_id, monitor=run.monitor, edge=run.edge)
+        await run.socket.start()
+
+    try:
+        run.call(build())
+        yield run
+    finally:
+        if getattr(run, "socket", None) is not None:
+            run.call(run.socket.aclose())
+        run.loop.call_soon_threadsafe(run.loop.stop)
+        run.thread.join(10)

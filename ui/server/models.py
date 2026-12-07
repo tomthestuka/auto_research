@@ -154,10 +154,13 @@ class Launched(_Model):
 
 
 class Duplicate(_Model):
-    """HTTP 409 on launch: the same run already exists."""
+    """HTTP 409 on launch: the same run already exists. ``run_state`` is what the run reads as when it does
+    not run (stopped, died, failed, finished; ``None`` while it runs), so the browser can offer to resume or
+    view it (main's ruling 8)."""
 
     duplicate: Literal["running", "finished"]
     run_id: str
+    run_state: RunState | None = None
 
 
 class Refused(_Model):

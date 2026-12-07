@@ -265,7 +265,7 @@
       },
       "Duplicate": {
         "additionalProperties": false,
-        "description": "HTTP 409 on launch: the same run already exists.",
+        "description": "HTTP 409 on launch: the same run already exists. ``run_state`` is what the run reads as when it does\nnot run (stopped, died, failed, finished; ``None`` while it runs), so the browser can offer to resume or\nview it (main's ruling 8).",
         "properties": {
           "duplicate": {
             "enum": [
@@ -278,6 +278,25 @@
           "run_id": {
             "title": "Run Id",
             "type": "string"
+          },
+          "run_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "running",
+                  "finished",
+                  "stopped",
+                  "failed",
+                  "died",
+                  "absent"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run State"
           }
         },
         "required": [
