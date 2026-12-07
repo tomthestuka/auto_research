@@ -15,9 +15,6 @@ import pytest
 from auto_research.monitor import RunMonitor
 from auto_research.monitor.events import read_rows
 
-pytestmark = pytest.mark.xfail(strict=True, reason="row T4: rulings 1, 3, 5 on T1 and T2")
-
-
 class _Broken:
     """A channel that cannot reach its person (a Telegram outage)."""
 
