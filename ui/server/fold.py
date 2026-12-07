@@ -1,0 +1,338 @@
+"""The run view folded from a run's ledger rows (step 6b, row S1; contract C).
+
+:class:`RunView` is the UI's only ledger logic: rows in (dicts as ``monitor.events.read_rows`` yields
+them), view updates out (:class:`~ui.server.models.StreamEvent`), the same for a live run read in
+batches and for a replay. It imports nothing from ``auto_research``: the event names and data keys it
+reads are production's ledger lines (``monitor/DOCS.md``), named here once.
+
+What it keeps per row: the unit tree (``unit.spawn`` opens an instance; its status from the turn,
+``wait_for_reply``, stop and end lines; its spend from ``cost.call``), the run (its state from the end
+line, its spend from the row's ``cost_usd_total``) and the conversation with the human (questions and
+their closers, reports, replies, notices). After each row every entity the row touched is rebuilt and
+sent only if it changed, stamped with that row's sequence, so any cut of the rows folds to the same
+snapshot."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping
+from typing import Any
+
+from ui.server.models import (
+    Activity,
+    ConversationEntry,
+    RunUpdate,
+    Segment,
+    StreamEvent,
+    TextSegment,
+    UnitUpdate,
+)
+
+#: The human's address on the channel (``hitl.router.HUMAN``).
+HUMAN = "human"
+#: The inbox id prefix of a question's answer, which closes it (``hitl.router.ANSWER_PREFIX``).
+ANSWER_PREFIX = "answer/"
+#: Lines that close a question to the human (``hitl.router.QUERY_CLOSED``).
+QUESTION_CLOSERS = frozenset({"channel.reply", "channel.reply.timeout", "channel.reply.error",
+                              "channel.reply.unanswered"})
+#: A run's end lines and the state each leaves (``graph.runtime``).
+RUN_ENDS = {"run.finish": "finished", "run.error": "failed", "run.interrupted": "stopped"}
+#: The lines that end the human's hold on a sent report without a reply to discuss (``graph.router``).
+REPORT_NOTICES = frozenset({"run.human.timeout", "run.human.unattended"})
+#: ``unit.end`` reasons the fold reads (``graph.runtime``).
+RUN_STOPPED, RUN_FAILED = "the run was stopped", "the run failed"
+#: The tool whose call holds a unit waiting.
+WAIT_TOOL = "wait_for_reply"
+#: The front-ends a reply or command names (contract A).
+SOURCES = frozenset({"ui", "telegram", "cli"})
+#: Definitions shown as their own kind of node (ruling 7); every other is a team unit.
+KINDS = {"overseer": "overseer", "colead": "colead"}
+
+_RUN = ("run", "")
+
+
+class RunView:
+    """One run's view, folded from its ledger rows.
+
+    ``segments`` turns a written text into its segments (production's citation parser and box code,
+    ``run_access.segments``); it is called once per text, when the entry holding it is made or given
+    new text. ``alive``: whether the run's process holds its lock; a run with no end line whose process
+    is gone reads ``died``."""
+
+    def __init__(self, *, segments: Callable[[str], list[Segment]], alive: bool = True) -> None:
+        self._segments = segments
+        self._alive = alive
+        self._ended: str | None = None  # the state the run's end line left
+        self._cost = 0.0
+        self._units: dict[str, dict[str, Any]] = {}  # in the order they opened
+        self._spend: dict[str, float] = {}
+        self._human_hold: str | None = None  # the root while the human holds its report
+        self._entries: dict[int, dict[str, Any]] = {}  # entry seq -> its fields
+        self._questions: dict[str, int] = {}  # query id -> entry seq
+        self._reports: dict[int, int] = {}  # version -> entry seq
+        self._shown: dict[tuple[str, Any], tuple[Any, int]] = {_RUN: (self._run(), 0)}
+        #: The sequence of the last row applied (0 before any).
+        self.seq = 0
+
+    # ── the API ──────────────────────────────────────────────────────────────────────────────
+
+    def apply(self, rows: Iterable[Mapping[str, Any]]) -> list[StreamEvent]:
+        """Fold one batch of rows; return the updates it made, in sequence order, then one
+        ``activity`` per unit that wrote a row in it. A row at or below :attr:`seq` was applied
+        already and is skipped."""
+        events: list[StreamEvent] = []
+        wrote: dict[str, int] = {}
+        for row in rows:
+            seq = row.get("sequence")
+            if type(seq) is not int or seq <= self.seq:
+                continue
+            self.seq = seq
+            running = self._running()
+            touched = self._fold(row)
+            if self._running() != running:
+                touched += [("unit", name) for name in self._units]  # can_steer follows the run
+            events += self._send(touched, seq)
+            actor = row.get("actor")
+            if isinstance(actor, str):
+                wrote[actor] = seq
+        events += [StreamEvent(type="activity", seq=seq, data=Activity(instance=name, seq=seq))
+                   for name, seq in wrote.items() if name in self._units]
+        events.sort(key=lambda event: event.seq)
+        return events
+
+    def set_alive(self, alive: bool) -> list[StreamEvent]:
+        """Whether the run's process is alive; the updates it made, at :attr:`seq`."""
+        running = self._running()
+        self._alive = alive
+        touched = [_RUN]
+        if self._running() != running:
+            touched += [("unit", name) for name in self._units]
+        return self._send(touched, self.seq)
+
+    def snapshot(self) -> list[StreamEvent]:
+        """The whole view: the run, every unit (parents before their children, siblings in the order
+        they opened), every conversation entry in ledger order; each at the row it last changed on."""
+        keys = [_RUN, *(("unit", name) for name in self._tree()),
+                *(("conversation", seq) for seq in sorted(self._entries))]
+        return [StreamEvent(type=key[0], seq=self._shown[key][1], data=self._shown[key][0]) for key in keys]
+
+    # ── folding one row ──────────────────────────────────────────────────────────────────────
+
+    def _fold(self, row: Mapping[str, Any]) -> list[tuple[str, Any]]:
+        """Fold ``row`` into the state; return the keys of what it may have changed."""
+        event = str(row.get("event") or "")
+        data = row.get("data") if isinstance(row.get("data"), Mapping) else {}
+        actor = row.get("actor") if isinstance(row.get("actor"), str) else None
+        touched: list[tuple[str, Any]] = []
+        total = row.get("cost_usd_total")
+        if isinstance(total, (int, float)) and not isinstance(total, bool):
+            self._cost = float(total)
+            touched.append(_RUN)
+        named = str(data.get("instance") or actor or "")
+        unit = self._units.get(named)
+
+        if event == "unit.spawn" and named:
+            self._open(named, data, row)
+            touched.append(("unit", named))
+        elif event == "spawn.failed" and named:
+            if unit is None and data.get("definition"):  # wired, then failed before it opened
+                unit = self._open(named, data, row)
+            if unit is not None:
+                self._settle(unit, "failed")
+                touched.append(("unit", named))
+        elif event in ("unit.turn.start", "unit.turn.end") and actor in self._units:
+            unit = self._units[actor]
+            outcome = "working" if event == "unit.turn.start" else (
+                "filed" if data.get("outcome") == "filed" else "failed")
+            self._settle(unit, outcome)
+            touched.append(("unit", actor))
+        elif event.endswith((".tool_call", ".tool_result")) and data.get("tool") == WAIT_TOOL \
+                and actor in self._units:
+            self._units[actor]["waiting"] = event.endswith(".tool_call")
+            touched.append(("unit", actor))
+        elif event == "unit.stop" and unit is not None:
+            unit.update(status="stopped", stopped_by=data.get("by"), final=True, waiting=False)
+            touched.append(("unit", named))
+        elif event == "unit.end" and unit is not None:
+            shown = self._status(named)
+            reason = data.get("reason")
+            if reason == RUN_STOPPED and shown not in ("filed", "failed", "stopped"):
+                unit.update(status="stopped", stopped_by=None, resumes=unit["status"])
+            elif reason == RUN_FAILED and shown in ("working", "waiting"):
+                unit.update(status="failed", resumes=unit["status"])
+            unit["waiting"] = False
+            if self._human_hold == named:
+                self._human_hold = None
+            touched.append(("unit", named))
+        elif event == "cost.call" and isinstance(data.get("instance"), str):
+            spent = data.get("total_cost_usd")
+            if isinstance(spent, (int, float)) and not isinstance(spent, bool):
+                self._spend[data["instance"]] = self._spend.get(data["instance"], 0.0) + float(spent)
+                touched.append(("unit", data["instance"]))
+        elif event in RUN_ENDS:
+            self._ended = RUN_ENDS[event]
+            touched.append(_RUN)
+        elif event == "run.resume":
+            self._ended = None
+            touched.append(_RUN)
+        else:
+            touched += self._converse(event, data, actor, row)
+        return [key for key in touched if key[0] != "unit" or key[1] in self._units]
+
+    def _converse(self, event: str, data: Mapping[str, Any], actor: str | None,
+                  row: Mapping[str, Any]) -> list[tuple[str, Any]]:
+        """Fold a conversation line; return the keys it changed."""
+        seq, query_id = row["sequence"], data.get("query_id")
+        query_id = str(query_id) if query_id else None
+        if event == "channel.message" and data.get("to") == HUMAN:
+            if query_id in self._questions:
+                return []
+            if query_id:
+                self._questions[query_id] = seq
+            return [self._entry(row, "question", sender=data.get("from") or actor, query_id=query_id,
+                                open=True if query_id else None, text=self._said(data.get("text")))]
+        if event in QUESTION_CLOSERS or (event == "inbox.put"
+                                         and str(data.get("msg_id") or "").startswith(ANSWER_PREFIX)):
+            if event == "inbox.put":
+                query_id = str(data["msg_id"])[len(ANSWER_PREFIX):]
+            touched = []
+            if query_id in self._questions:
+                self._entries[self._questions[query_id]]["open"] = False
+                touched.append(("conversation", self._questions[query_id]))
+            if event == "channel.reply":
+                touched.append(self._entry(row, "reply", sender=HUMAN, query_id=query_id,
+                                           source=_source(data), text=self._said(data.get("answer"))))
+            elif event in QUESTION_CLOSERS:
+                touched.append(self._entry(row, "notice", sender="run", query_id=query_id,
+                                           text=_plain(row.get("summary"))))
+            return touched
+        version = data.get("version")
+        if event == "run.report" and type(version) is int:
+            if version in self._reports:
+                return []
+            self._reports[version] = seq
+            return [self._entry(row, "report", version=version, open=False, text=[])]
+        if event == "run.human.sent" and type(version) is int:
+            query = data.get("query") if isinstance(data.get("query"), Mapping) else {}
+            sender = query.get("asked_by") or actor
+            touched = [("unit", name) for name in (self._human_hold, sender) if name]
+            self._human_hold = sender
+            fields = dict(sender=sender, query_id=str(query["id"]) if query.get("id") else None, open=True,
+                          text=self._said(query.get("message")))
+            if version in self._reports:
+                self._entries[self._reports[version]].update(fields)
+                return [*touched, ("conversation", self._reports[version])]
+            self._reports[version] = seq
+            return [*touched, self._entry(row, "report", version=version, **fields)]
+        if event in ("run.human.reply", "run.human.done", *REPORT_NOTICES):
+            touched = [("unit", self._human_hold)] if self._human_hold else []
+            self._human_hold = None
+            report = self._entries.get(self._reports.get(version)) if type(version) is int else None
+            if report is not None:
+                report["open"] = False
+                touched.append(("conversation", self._reports[version]))
+            answered = report.get("query_id") if report is not None else None
+            if event in REPORT_NOTICES:
+                touched.append(self._entry(row, "notice", sender="run", query_id=answered,
+                                           text=_plain(row.get("summary"))))
+            else:
+                answer = data.get("answer") if event == "run.human.reply" else "done"
+                touched.append(self._entry(row, "reply", sender=HUMAN, query_id=answered, source=_source(data),
+                                           text=self._said(answer)))
+            return touched
+        if event == "hitl.command":
+            return [self._entry(row, "notice", sender=HUMAN, source=_source(data), text=self._said(data.get("text")))]
+        if event == "hitl.command.reply" and data.get("reply"):
+            return [self._entry(row, "notice", sender="run", text=self._said(data.get("reply")))]
+        return []
+
+    # ── state helpers ────────────────────────────────────────────────────────────────────────
+
+    def _open(self, name: str, data: Mapping[str, Any], row: Mapping[str, Any]) -> dict[str, Any]:
+        """Open ``name``. A resumed run opens it again: its spend stands, and a status the run's stop or
+        failure set returns to what it was (a turn the run stopped in goes on with no new turn line)."""
+        definition = str(data.get("definition") or "")
+        unit = self._units.setdefault(name, {"status": "not_started", "stopped_by": None, "final": False,
+                                             "waiting": False, "model": None, "resumes": None})
+        if unit["resumes"] is not None and not unit["final"]:
+            unit.update(status=unit["resumes"], stopped_by=None)
+        unit["resumes"] = None
+        unit.update(definition=definition, kind=KINDS.get(definition, "unit"),
+                    parent=None if definition == "overseer" else data.get("parent"),
+                    model=data.get("model") or unit["model"])
+        return unit
+
+    @staticmethod
+    def _settle(unit: dict[str, Any], status: str) -> None:
+        """A turn began or ended: ``status``, unless a parent's stop ended the unit."""
+        if not unit["final"]:
+            unit.update(status=status, stopped_by=None, waiting=False, resumes=None)
+
+    def _status(self, name: str) -> str:
+        unit = self._units[name]
+        if unit["status"] != "stopped" and (unit["waiting"] or self._human_hold == name):
+            return "waiting"
+        return unit["status"]
+
+    def _run(self) -> RunUpdate:
+        return RunUpdate(state=self._ended or ("running" if self._alive else "died"), cost_usd=self._cost)
+
+    def _running(self) -> bool:
+        return self._ended is None and self._alive
+
+    def _entry(self, row: Mapping[str, Any], kind: str, **fields: Any) -> tuple[str, int]:
+        self._entries[row["sequence"]] = {"kind": kind, "at": str(row.get("created_at") or ""), **fields}
+        return ("conversation", row["sequence"])
+
+    def _said(self, text: Any) -> list[Segment]:
+        return list(self._segments(str(text))) if text else []
+
+    # ── sending ──────────────────────────────────────────────────────────────────────────────
+
+    def _model(self, key: tuple[str, Any]) -> Any:
+        kind, name = key
+        if kind == "run":
+            return self._run()
+        if kind == "conversation":
+            return ConversationEntry(seq=name, **self._entries[name])
+        unit, status = self._units[name], self._status(name)
+        return UnitUpdate(instance=name, parent=unit["parent"], definition=unit["definition"], kind=unit["kind"],
+                          model=unit["model"], status=status, cost_usd=self._spend.get(name, 0.0),
+                          stopped_by=unit["stopped_by"],
+                          can_steer=self._running() and unit["kind"] == "unit" and status != "stopped")
+
+    def _send(self, touched: list[tuple[str, Any]], seq: int) -> list[StreamEvent]:
+        """Rebuild each touched entity; send and keep those that changed, at ``seq``."""
+        sent = []
+        for key in dict.fromkeys(touched):
+            model = self._model(key)
+            if key not in self._shown or self._shown[key][0] != model:
+                self._shown[key] = (model, seq)
+                sent.append(StreamEvent(type=key[0], seq=seq, data=model))
+        return sent
+
+    def _tree(self) -> list[str]:
+        """Every unit, parents before children, siblings (and top nodes) in the order they opened."""
+        children: dict[str | None, list[str]] = {}
+        for name, unit in self._units.items():
+            parent = unit["parent"] if unit["parent"] in self._units and unit["parent"] != name else None
+            children.setdefault(parent, []).append(name)
+        order: list[str] = []
+        stack = list(reversed(children.get(None, [])))
+        while stack:
+            name = stack.pop()
+            if name not in order:
+                order.append(name)
+                stack += reversed(children.get(name, []))
+        return order + [name for name in self._units if name not in order]  # a parent cycle, still shown
+
+
+def _source(data: Mapping[str, Any]) -> str | None:
+    return data.get("source") if data.get("source") in SOURCES else None
+
+
+def _plain(text: Any) -> list[Segment]:
+    """The runtime's own words (a notice line's summary): no citation to read."""
+    return [TextSegment(text=str(text))] if text else []
+
+
+__all__ = ["RunView"]
