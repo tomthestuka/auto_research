@@ -245,7 +245,7 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   exited before its lock), else naming the log; bounded by `run_launch_wait_s`, past which it returns).
   `LaunchFailed {reason}` (a `RuntimeError`, `str` its reason; row E1 of ui_e2e): raised by `launch` and `resume`
   when the backend does not start, for every way the start fails: the launcher's `RunDied` (its own words: died
-  before its lock, or no lock within `run_launch_wait_s`; a resume whose log names a refused resume stays
+  before its lock, or no lock within `run_launch_wait_s`, when it may still be starting; a resume whose log names a refused resume stays
   `ResumeRefusedError`), an `OSError`, the start helper's `CalledProcessError` (its exit and stderr) or its 60 s
   `TimeoutExpired`; `LaunchDuplicate`, `LaunchRefused` and `ResumeRefusedError` unchanged.
   `report_folder(run_id, version)` the router's folder of that report version (`graph.router.version_path`,

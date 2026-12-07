@@ -376,10 +376,13 @@ def _spawn_errors() -> list:
 
 
 @E1
-@pytest.mark.parametrize("error", _spawn_errors(), ids=["oserror", "calledprocesserror", "timeout"])
-def test_a_launch_whose_start_fails_raises_launch_failed_with_why(tmp_path, monkeypatch, error):
+@pytest.mark.parametrize("error,why", list(zip(_spawn_errors(), ["No space left on device", "the spawner failed",
+                                                                 "60 s"])),
+                         ids=["oserror", "calledprocesserror", "timeout"])
+def test_a_launch_whose_start_fails_raises_launch_failed_with_why(tmp_path, monkeypatch, error, why):
     """Main's ruling (ui_server S4b review F2): every way the detached start fails is one typed
-    ``run_access.LaunchFailed`` carrying why, for launch and for resume alike."""
+    ``run_access.LaunchFailed`` carrying why (the error's own words, the helper's stderr, the timeout's seconds;
+    E1 review F1), for launch and for resume alike."""
     from auto_research import run_access
     from auto_research.env import RUNTIME_DIR_ENV
 
@@ -387,7 +390,7 @@ def test_a_launch_whose_start_fails_raises_launch_failed_with_why(tmp_path, monk
     _failing_spawn(monkeypatch, error)
     with pytest.raises(run_access.LaunchFailed) as raised:
         run_access.launch({"question": "What do the band ratios show?"}, run_access.default_topology(), new_id=True)
-    assert raised.value.reason and str(raised.value) == raised.value.reason
+    assert why in raised.value.reason and str(raised.value) == raised.value.reason
 
 
 @E1

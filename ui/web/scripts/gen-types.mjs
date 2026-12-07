@@ -15,7 +15,8 @@ const doc = JSON.parse(bytes.toString('utf8'))
 const text = JSON.stringify(doc.components?.schemas ?? {}).replaceAll('#/components/schemas/', '#/$defs/')
 // Pydantic titles every field; a titled inner schema becomes its own exported alias (`Kind1`, even `Error`), so
 // only the named models keep their titles. A field holding a model is `{$ref, description}`, which the compiler
-// would copy into a second type (`TopologyCaps1`): a `$ref` keeps only itself, so each model is one type.
+// would copy into a second type (`TopologyCaps1`): a `$ref` keeps only itself, so each model is one type (that
+// field's description is dropped on purpose; the model's own description stays on its type).
 const untitled = (node) => {
   if (Array.isArray(node)) return node.map(untitled)
   if (node === null || typeof node !== 'object') return node

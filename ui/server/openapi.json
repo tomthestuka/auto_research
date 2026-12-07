@@ -1721,7 +1721,7 @@
                 }
               }
             },
-            "description": "The check did not run, or the run's backend did not start (run_access.LaunchFailed: its reason)."
+            "description": "The check did not run, or the run's backend did not start or held no run lock in time, when it may still be starting (run_access.LaunchFailed: its reason)."
           }
         },
         "summary": "Launch"
@@ -2044,7 +2044,7 @@
                 }
               }
             },
-            "description": "The run's backend did not start (run_access.LaunchFailed: its reason)."
+            "description": "The run's backend did not start or held no run lock in time, when it may still be starting (run_access.LaunchFailed: its reason)."
           }
         },
         "summary": "Resume"

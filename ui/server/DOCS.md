@@ -199,8 +199,8 @@ duplicate (409 `Duplicate`).
   `Launched`; `LaunchDuplicate` -> 409 `Duplicate`; `LaunchRefused` -> 422 `[{path, message}]` (`/run_id`,
   `/channel`); a `ValidationError` of `ResearchRequest` or `Topology` raised by the launch -> 422 at
   `/request/...` or `/topology/...`; `run_access.LaunchFailed` (the backend did not start: its start helper
-  failed, exited non-zero or did not answer, or the backend died or held no run lock within `run_launch_wait_s`)
-  -> 500 `{"reason"}`.
+  failed, exited non-zero or did not answer, or the backend died; or it held no run lock within
+  `run_launch_wait_s`, when it may still be starting and the runs list will show it) -> 500 `{"reason"}`.
 - `POST /api/runs/{run_id}/resume` -> 202 `Launched`; 404 for an absent run; `ResumeRefusedError` -> 409
   `Refused`; `LaunchFailed` -> 500 `Refused`.
 

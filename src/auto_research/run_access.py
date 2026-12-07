@@ -80,11 +80,12 @@ class ResumeRefusedError(RuntimeError):
 
 
 class LaunchFailed(RuntimeError):
-    """A launch or resume whose detached backend did not start: the start helper failed (``OSError``), exited
-    non-zero (``subprocess.CalledProcessError``) or did not answer within its 60 s
-    (``subprocess.TimeoutExpired``), or the backend died before it held the run's lock or held none in time
-    (``graph.detached.RunDied``). ``reason`` says why; ``str(exc)`` is ``reason``. The one type for every way
-    the start fails (main's ruling, ui_server review S4b F2)."""
+    """A launch or resume whose detached backend was not seen taking the run up: the start helper failed
+    (``OSError``), exited non-zero (``subprocess.CalledProcessError``) or did not answer within its 60 s
+    (``subprocess.TimeoutExpired``), or the backend died before it held the run's lock, or held none within
+    ``run_launch_wait_s`` (``graph.detached.RunDied``; then it may still be starting, and the runs list will
+    show it). ``reason`` says why; ``str(exc)`` is ``reason``. The one type for every way the start fails
+    (main's ruling, ui_server review S4b F2)."""
 
     def __init__(self, reason: str) -> None:
         self.reason = reason

@@ -190,7 +190,8 @@ def design_check(body: CheckBody) -> Any:
              responses={409: {"model": Duplicate, "description": "A run already holds this id."},
                         422: {"model": Problems},
                         500: {"model": Refused, "description": "The check did not run, or the run's backend did not "
-                                                               "start (run_access.LaunchFailed: its reason)."}})
+                                                               "start or held no run lock in time, when it may still "
+                                                               "be starting (run_access.LaunchFailed: its reason)."}})
 def launch(body: LaunchBody) -> Any:
     """Check ``body`` (any problem: 422, nothing started), then start a detached run under ``run_id``,
     a fresh id (``new_id``) or production's id for this request and topology. A refusal of the launch's own
@@ -227,7 +228,8 @@ def _refused(problems: list[Problem]) -> JSONResponse:
 
 @router.post("/runs/{run_id}/resume", status_code=202, response_model=Launched,
              responses={409: {"model": Refused, "description": "The resume was refused, with its reason."},
-                        500: {"model": Refused, "description": "The run's backend did not start "
+                        500: {"model": Refused, "description": "The run's backend did not start or held no run "
+                                                               "lock in time, when it may still be starting "
                                                                "(run_access.LaunchFailed: its reason)."},
                         **_ABSENT})
 def resume(run_id: str) -> Any:

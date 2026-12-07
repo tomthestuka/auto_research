@@ -23,7 +23,8 @@ export function sendable(topology: Topology): Topology {
 }
 
 /** A template's field, as the server sent it (the unit definitions by name). */
-function templateField(templates: Templates | undefined, definition: string, field: keyof UnitDefinition): unknown {
+function templateField<K extends keyof UnitDefinition>(templates: Templates | undefined, definition: string,
+  field: K): UnitDefinition[K] | undefined {
   return templates?.[definition]?.[field]
 }
 
@@ -38,7 +39,7 @@ export function spawnOf(seat: SeatSpec, templates: Templates | undefined): strin
     const grant = edits.grant as { spawn?: unknown } | null | undefined
     return stringList(grant?.spawn)
   }
-  const grant = templateField(templates, seat.definition, 'grant') as { spawn?: unknown } | null | undefined
+  const grant = templateField(templates, seat.definition, 'grant')
   return stringList(grant?.spawn)
 }
 
