@@ -174,3 +174,28 @@ def test_a_stop_from_the_browser_stops_the_run(tmp_path, monkeypatch):
     assert reply.status_code == 200 and reply.json()["ok"] is True, reply.text
     assert isinstance(error, UserInterruptionError)
     assert run_access.run_summary(RUN_ID).state == "stopped"
+
+
+@pytest.fixture
+def deep_runtime(monkeypatch, tmp_path):
+    """A runtime dir deep enough that its socket's path passes 107 bytes, a Unix socket address's limit:
+    the run binds it through its folder (``hitl.ui.RunSocket``) and a client connects so too
+    (``run_access.connect``)."""
+    from auto_research import run_access
+    from auto_research.env import RUNTIME_DIR_ENV
+
+    root = tmp_path / ("deep_" * 20)
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(root))
+    assert len(str(run_access.socket_path(RID))) > 107, "premise"
+    return root
+
+
+@pytest.mark.xfail(strict=True, reason="row S4b: talk connects through run_access.connect (ui_runtime T2)")
+def test_an_answer_reaches_a_run_whose_socket_path_is_past_the_address_limit(deep_runtime):
+    from auto_research.schemas import HumanQuery
+
+    with socket_run(RID) as run:
+        query = run.ask(HumanQuery(kind="clarify_science", message="which band?", asked_by="analyst_a"))
+        answer = _app().post(f"/api/runs/{RID}/answer", headers=ORIGIN, json={"query_id": query.id, "text": "2-8 keV"})
+        assert answer.status_code == 200 and answer.json()["ok"] is True, answer.text
+        assert run.delivered(within=5.0) == ["2-8 keV"]

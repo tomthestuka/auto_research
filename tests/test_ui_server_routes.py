@@ -206,6 +206,7 @@ def test_a_resume_is_refused_with_productions_reason_or_relaunched(tmp_path, mon
 
 
 @pytest.mark.slow
+@pytest.mark.xfail(strict=True, reason="row S4b: the channel checked once, by run_access (main's ruling 7)")
 def test_a_launch_on_a_channel_that_cannot_run_here_is_422_and_starts_nothing(tmp_path, monkeypatch, launches):
     """Added after the code (row S4): a channel ``run_access.channels`` lists as unavailable here, or does
     not list, is a problem at ``/channel``, in the check and in the launch, which starts nothing."""
@@ -225,8 +226,7 @@ def test_a_launch_on_a_channel_that_cannot_run_here_is_422_and_starts_nothing(tm
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="row S4b, after ui_runtime rows C and B2 (`run_access.launch` validates a "
-                                        "run id, main's ruling 6)")
+@pytest.mark.xfail(strict=True, reason="row S4b: run_access's LaunchRefused answered 422 at its path")
 @pytest.mark.parametrize("run_id", ["..", "2026/12/07", "a b"])
 def test_a_launch_under_an_id_that_names_no_run_folder_is_422_at_run_id(run_id, tmp_path, monkeypatch, launches):
     from auto_research import run_access
@@ -238,3 +238,46 @@ def test_a_launch_under_an_id_that_names_no_run_folder_is_422_at_run_id(run_id, 
         "channel": "ui", "run_id": run_id})
     assert answer.status_code == 422 and [p["path"] for p in answer.json()["problems"]] == ["/run_id"]
     assert not launches and not list((tmp_path / "runtime").rglob("backend.log"))
+
+
+@pytest.fixture
+def dying_launches(monkeypatch):
+    """Stand in for a backend that dies at its start: the spawned process ends before it takes the run's lock."""
+    import subprocess
+
+    from auto_research.graph import detached
+
+    def spawn(argv, log_path, env=None):
+        ended = subprocess.Popen(["true"])
+        ended.wait()
+        return ended.pid
+
+    monkeypatch.setattr(detached, "_spawn_orphaned", spawn)
+
+
+@pytest.mark.slow
+@pytest.mark.xfail(strict=True, reason="row S4b: a backend that died at its start answers 500 {reason} (main's ruling)")
+def test_a_launch_whose_backend_dies_at_its_start_is_500_with_why(tmp_path, monkeypatch, dying_launches):
+    from auto_research import run_access
+    from auto_research.env import RUNTIME_DIR_ENV
+
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    answer = _app().post("/api/runs", headers=ORIGIN, json={
+        "request": {"question": "What do the band ratios show?"}, "topology": run_access.default_topology(),
+        "channel": "ui", "new_id": True})
+    assert answer.status_code == 500 and "died" in answer.json()["reason"], answer.text
+
+
+@pytest.mark.slow
+def test_a_request_that_does_not_read_is_422_at_its_path(tmp_path, monkeypatch, launches):
+    """Guard: a request mapping that is no ``ResearchRequest`` is refused with a problem under ``/request``,
+    whichever layer reads it first (the check, or the launch's own reading, ruled 422 too); nothing starts."""
+    from auto_research import run_access
+    from auto_research.env import RUNTIME_DIR_ENV
+
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    answer = _app().post("/api/runs", headers=ORIGIN, json={
+        "request": {"question": ""}, "topology": run_access.default_topology(), "channel": "ui"})
+    assert answer.status_code == 422, answer.text
+    assert all(p["path"].startswith("/request") for p in answer.json()["problems"]) and answer.json()["problems"]
+    assert not launches
