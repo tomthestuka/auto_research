@@ -179,26 +179,33 @@ duplicate (409 `Duplicate`).
 - `GET /api/runs` -> `list[RunSummary]`; `GET /api/runs/{run_id}` -> `RunSummary`, 404 for an absent run.
 - `GET /api/runs/{run_id}/units/{instance}/session` -> `SessionView` (no turns for an unknown instance); 404 for
   an absent run.
-- `GET /api/runs/{run_id}/reports/{version}/{path}` -> a file under the one folder the version's `run.report`
-  line names, through `StaticFiles.get_response`, with the report CSP; 404 for no such run, version or file, an
-  unreadable file, or a path leaving the folder.
+- `GET /api/runs/{run_id}/reports/{version}/{path}` -> a file under published report `version`'s folder (a
+  `run.report` line names the version; `run_access.report_folder` gives its folder), through
+  `StaticFiles.get_response`, with the report CSP; 404 for no such run, an unpublished version (its folder may
+  hold a draft), no such file, an unreadable file, or a path leaving the folder.
 - `GET /api/design/schemas|templates|models|default-topology|channels|seat-schema` -> `run_access`'s;
   `GET /api/design/runs/{run_id}/topology` -> the recorded topology, 404 for no run or no topology.
-- `POST /api/design/check` (`CheckBody`) -> `list[Problem]`: a channel `run_access.channels()` does not offer or
-  lists unavailable (`/channel`), then `run_access.check(request, topology, channel or "ui")`; 500 `{"reason"}`
-  when the check's process did not answer.
-- `POST /api/runs` (`LaunchBody`) -> the same problems -> 422 `Problems`, nothing started; else
-  `run_access.launch` under a process lock (`_ACTING`, shared with resume) -> 201 `Launched`, or
-  `LaunchDuplicate` -> 409 `Duplicate`.
-- `POST /api/runs/{run_id}/resume` -> 202 `Launched`; 404 for an absent run; `ResumeRefusedError` -> 409 `Refused`.
+- `POST /api/design/check` (`CheckBody`) -> `list[Problem]`: `run_access.check(request, topology, channel or
+  "ui")`, the channel's problem included (`/channel`); 500 `{"reason"}` when the check's process did not answer.
+- `POST /api/runs` (`LaunchBody`) -> the check's problems -> 422 `Problems`, nothing started; else
+  `run_access.launch` (the request mapping as sent) under a process lock (`_ACTING`, shared with resume) -> 201
+  `Launched`; `LaunchDuplicate` -> 409 `Duplicate`; `LaunchRefused` -> 422 `[{path, message}]` (`/run_id`,
+  `/channel`); a `ValidationError` of `ResearchRequest` or `Topology` raised by the launch -> 422 at
+  `/request/...` or `/topology/...`; `RunDied` (the backend died, or held no run lock within
+  `run_launch_wait_s`; read by class name, since the UI imports only `run_access` and `schemas`) -> 500
+  `{"reason"}`.
+- `POST /api/runs/{run_id}/resume` -> 202 `Launched`; 404 for an absent run; `ResumeRefusedError` -> 409
+  `Refused`; `RunDied` -> 500 `Refused`.
 
 **Talking to a run** (`talk.py`, row S3; contract C over A): `POST /api/runs/{run_id}/answer` (`AnswerBody`),
 `/steer` (`SteerBody`), `/status` (`StatusBody`; no body or `{}` means a plain status), `/stop` (no body). Each
 body is checked here first (our 422 `Problems`), then sent as ASCII JSON to the run's UI socket
-(`run_access.socket_path`, production's `hitl.ui.RunSocket`) by httpx over `uds=`. The run's reply `{ok, text}`
+(production's `hitl.ui.RunSocket`) through `run_access.connect`, an httpx client that reaches it through its record
+folder's descriptor (any depth of folder; the descriptor closed with the client). The run's reply `{ok, text}`
 passes through unchanged as `TalkReply` with its status: 200 took effect, 409 refused, 422 malformed, 500 its
 own fault. Whether the run answered is httpx's signal:
-- `ConnectError` (no socket file, or a stale one nobody listens on) -> 404 `Refused` when the run has no ledger;
+- `ConnectError` (no socket file, or a stale one nobody listens on), or an `OSError` opening `run_access.connect`
+  (no record folder) -> 404 `Refused` when the run has no ledger;
   else 409 `{ok: false}`, saying "runs, but its UI socket does not answer" while `run_access.is_running`, else
   "is not running".
 - `TimeoutException` past `TALK_TIMEOUT_S` (300 s per httpx step: connect, write, read) -> 504; a connect
@@ -242,8 +249,9 @@ A socket file is never read as a running run. Each call uses a fresh client and 
   `talk.TALK_TIMEOUT_S` (300 s; a `/status` runs the status monitor's model loop); `talk._RESPONSES` (the
   OpenAPI's 404/409/500/502/504).
 - `routes.router` (the `/api` router); `routes._ACTING` (one launch or resume at a time in this server);
-  `routes._problems(body)` (the channel problem, then `run_access.check`); `routes._report_folder(run_id,
-  version)`; `routes._exists`, `_reason`, `_no_run`.
+  `routes._problems(body)` (`run_access.check`, the channel included); `routes._report_folder(run_id,
+  version)` (a published version's `run_access.report_folder`, else `None`); `routes._pointer`, `_READ_AS`,
+  `_refused`, `_died`; `routes._exists`, `_reason`, `_no_run`; `talk._unreachable(run_id)`.
 - `__main__.DEFAULT_PORT` (8765), `DIST` (`ui/web/dist`), `OPENAPI`, `openapi_document()`, `main(argv)`.
 
 ## Changelog
@@ -299,3 +307,7 @@ A socket file is never read as a running run. Each call uses a fresh client and 
   Review (`logs/dev/reviews/ui_server_S1b.md`): no defect; wording of the unknown status and of the window
   corrected (F2-F4); guards pinning the fold's line names to production's (F5) and a stream following a
   `run.end` written while the process lives (F6); residuals F1, F7, F8.
+- 2026-12-07 — Row S4b: routes and talk adopt `run_access` (talk through `connect`; the channel checked once by
+  `check`; the report folder from `report_folder`, still only a published version; `LaunchRefused` and a
+  launch's `ValidationError` 422 at their paths; `RunDied` 500 on launch and resume); review
+  (`logs/dev/reviews/ui_server_S4b.md`): the published-version gate kept (F1), residuals R1-R6 there.

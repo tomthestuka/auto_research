@@ -123,6 +123,10 @@ def test_a_reports_files_are_served_and_nothing_beside_them(tmp_path, monkeypatc
     (html.parent / "figures" / "fig.png").parent.mkdir(exist_ok=True)
     (html.parent / "figures" / "fig.png").write_bytes(b"\x89PNG\r\n\x1a\n")
     assert app.get(f"/api/runs/{RUN_ID}/reports/{published['version']}/figures/fig.png").status_code == 200
+    # A version no run.report line published is no report, whatever its folder holds (S4b review F1).
+    draft = run_access.report_folder(RUN_ID, int(published["version"]) + 1)
+    draft.mkdir(parents=True, exist_ok=True)
+    (draft / html.name).write_text("<p>a draft</p>", encoding="utf-8")
     import os
 
     ledger = run_access.ledger_path(RUN_ID)
@@ -281,3 +285,19 @@ def test_a_request_that_does_not_read_is_422_at_its_path(tmp_path, monkeypatch, 
     assert answer.status_code == 422, answer.text
     assert all(p["path"].startswith("/request") for p in answer.json()["problems"]) and answer.json()["problems"]
     assert not launches
+
+
+@pytest.mark.slow
+def test_a_resume_whose_backend_dies_at_its_start_is_500_with_why(tmp_path, monkeypatch, dying_launches):
+    """Guard (S4b review F3): a resume whose backend ends before it takes the run's lock answers 500 with why."""
+    import json as _json_module
+
+    from auto_research import run_access
+
+    rows = spawn_run(tmp_path, monkeypatch, config={"run_launch_wait_s": 1})
+    end = next(i for i, r in enumerate(rows) if r["event"] in ("run.finish", "run.end"))
+    run_access.ledger_path(RUN_ID).write_text("".join(_json_module.dumps(r) + "\n" for r in rows[:end]),
+                                               encoding="utf-8")
+    answer = _app().post(f"/api/runs/{RUN_ID}/resume", headers=ORIGIN)
+    assert run_access.run_summary(RUN_ID).resumable, "premise: the cut run is resumable"
+    assert answer.status_code == 500 and "died" in answer.json()["reason"], answer.text

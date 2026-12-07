@@ -1,6 +1,6 @@
 """Talking to a run from the browser (step 6b, row S3; contract C's talk routes over contract A;
 ``tmp_plan_module_ui_server.md``): ``POST /api/runs/{run_id}/answer|steer|status|stop`` reach the run's UI
-socket (``run_access.socket_path``) with httpx over the Unix socket, and the run's reply passes through as it
+socket through ``run_access.connect`` (httpx over the Unix socket, by its record folder's descriptor), and the run's reply passes through as it
 came (``{ok, text}``, 200 / 409 / 422). The run side is production's own (main's ruling 10, never a stand-in):
 ``hitl.ui.RunSocket`` serving the run's human edge (``hitl.edge.HumanEdge``) and question router
 (``hitl.router.SeatRouter``) on a loop of its own (``tests/ui_server_runs.socket_run``), as
