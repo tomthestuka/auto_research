@@ -13,7 +13,7 @@ describe('row F — event stream', () => {
     conn.send('run', 1, f.runUpdate('r-live'))
     conn.send('unit', 2, f.units[0])
     conn.send('conversation', 3, f.conversation[0])
-    conn.send('activity', 4, { instance: 'a1' })
+    conn.send('activity', 4, { instance: 'a1', seq: 4 })
     await waitFor(() => expect(events).toHaveLength(4))
     expect(events.map((e) => [e.type, e.seq])).toEqual([['run', 1], ['unit', 2], ['conversation', 3], ['activity', 4]])
     expect(events[1].data).toEqual(f.units[0])

@@ -19,9 +19,9 @@ describe('row F — shell', () => {
     const links = await within(nav).findAllByRole('link')
     expect(links.map((l) => l.textContent?.trim())).toEqual([
       expect.stringContaining('New run'),
-      expect.stringContaining(f.runs[0].question),
-      expect.stringContaining(f.runs[1].question),
-      expect.stringContaining(f.runs[2].question),
+      expect.stringContaining(f.runs[0].question!),
+      expect.stringContaining(f.runs[1].question!),
+      expect.stringContaining(f.runs[2].question!),
     ])
     expect(within(links[1]).getByRole('img', { name: 'running' })).toBeInTheDocument()
     expect(within(links[2]).getByRole('img', { name: 'stopped' })).toBeInTheDocument()
@@ -36,7 +36,7 @@ describe('row F — shell', () => {
 
   xtest('F1 the open run is marked current', async () => {
     renderAt('/runs/r-done')
-    const link = await within(await runsNav()).findByRole('link', { name: new RegExp(f.runs[2].question) })
+    const link = await within(await runsNav()).findByRole('link', { name: new RegExp(f.runs[2].question!) })
     expect(link).toHaveAttribute('aria-current', 'page')
   })
 
@@ -58,7 +58,7 @@ describe('row F — shell', () => {
     const { user } = renderAt('/runs/r-live')
     await waitFor(() => expect(openConnections('r-live')).toHaveLength(1))
     const nav = await runsNav()
-    await user.click(within(nav).getByRole('link', { name: new RegExp(f.runs[2].question) }))
+    await user.click(within(nav).getByRole('link', { name: new RegExp(f.runs[2].question!) }))
     await waitFor(() => expect(openConnections('r-done')).toHaveLength(1))
     await waitFor(() => expect(openConnections()).toHaveLength(1))
     await user.click(within(nav).getByRole('link', { name: /New run/ }))

@@ -29,7 +29,7 @@ describe('row F — run view store', () => {
   test('F3 lastSeq is the highest seq applied; activity moves only lastSeq', () => {
     const s = useRunView.getState()
     s.apply('r-live', { type: 'unit', seq: 4, data: f.units[0] })
-    s.apply('r-live', { type: 'activity', seq: 6, data: { instance: 'a1' } })
+    s.apply('r-live', { type: 'activity', seq: 6, data: { instance: 'a1', seq: 6 } })
     expect(view().lastSeq).toBe(6)
     expect(Object.keys(view().units)).toEqual(['reviewer'])
   })
