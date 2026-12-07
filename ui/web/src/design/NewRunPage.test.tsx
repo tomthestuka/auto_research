@@ -86,6 +86,34 @@ describe('row D — new run', () => {
     expect(seats.find((s) => s.name === 'worker')!.brief).toBe('Fit the spectrum. Then plot it.')
   })
 
+  xtest('D3 Add child offers the definitions the parent\'s grant allows, proposes a unique name, opens the new seat', async () => {
+    const { user } = renderAt('/new')
+    await user.click(await seatNode('analyst_lead'))
+    await user.click(within(await screen.findByRole('region', { name: 'Seat analyst_lead' })).getByRole('button', { name: 'Add child' }))
+    const choices = await screen.findAllByRole('menuitem')
+    expect(choices.map((c) => c.textContent?.trim())).toEqual([expect.stringMatching(/^analyst/)])
+    await user.click(choices[0])
+    expect(await screen.findByRole('region', { name: 'Seat analyst_1' })).toBeInTheDocument()
+    expect(await seatNode('analyst_1')).toBeInTheDocument()
+    await user.click(await seatNode('analyst_lead'))
+    await user.click(within(await screen.findByRole('region', { name: 'Seat analyst_lead' })).getByRole('button', { name: 'Add child' }))
+    await user.click((await screen.findAllByRole('menuitem'))[0])
+    expect(await screen.findByRole('region', { name: 'Seat analyst_2' })).toBeInTheDocument()
+    await user.click(button('Check'))
+    await waitFor(() => expect(requestsTo('POST', '/api/design/check')).toHaveLength(1))
+    const seats = (posted('/api/design/check').topology as Topology).seats
+    expect(seats.filter((s) => s.parent === 'analyst_lead').map((s) => [s.name, s.definition])).toEqual([['analyst_1', 'analyst'], ['analyst_2', 'analyst']])
+    expect(seats.find((s) => s.name === 'analyst_1')).toEqual({ name: 'analyst_1', definition: 'analyst', parent: 'analyst_lead', human: false, brief: null, edits: {} })
+  })
+
+  xtest('D3 Add child under a seat on its template\'s grant offers each definition the template allows', async () => {
+    const { user } = renderAt('/new')
+    await user.click(await seatNode('reviewer'))
+    await user.click(within(await screen.findByRole('region', { name: 'Seat reviewer' })).getByRole('button', { name: 'Add child' }))
+    const choices = await screen.findAllByRole('menuitem')
+    expect(choices.map((c) => c.textContent?.trim().split(/\s/)[0])).toEqual(['analyst', 'librarian_io', 'reviewer'])
+  })
+
   xtest('D3 Remove seat removes it and hands its children to its parent; the root has none', async () => {
     const { user } = renderAt('/new')
     await user.click(await seatNode('librarian_io'))

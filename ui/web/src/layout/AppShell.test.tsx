@@ -150,3 +150,19 @@ describe('row F2 — the mockup\'s shell', () => {
     expect(document.documentElement).not.toHaveClass('dark')
   })
 })
+
+describe('row F2 — a finished run\'s stream', () => {
+  xtest('F2 a terminal `end` event closes the stream for good; the entry shows the end state', async () => {
+    renderAt('/runs/r-done')
+    await waitFor(() => expect(openConnections('r-done')).toHaveLength(1))
+    const conn = openConnections('r-done')[0]
+    conn.send('run', 1, { state: 'finished', cost_usd: 12 })
+    conn.send('end', 2, { state: 'finished', cost_usd: 12 })
+    conn.close()
+    const entry = within(await runsNav()).getByRole('link', { name: new RegExp(f.runById('r-done').question!) })
+    await waitFor(() => expect(within(entry).getByRole('img', { name: 'finished' })).toBeInTheDocument())
+    await new Promise((r) => setTimeout(r, 200))
+    expect(connections).toHaveLength(1)
+    expect(screen.queryByText(/Reconnecting|Disconnected/)).not.toBeInTheDocument()
+  })
+})

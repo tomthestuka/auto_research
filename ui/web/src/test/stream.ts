@@ -5,7 +5,9 @@ export interface StreamConnection {
   runId: string
   lastEventId: string | null
   closed: boolean
-  send(type: 'run' | 'unit' | 'conversation' | 'activity', seq: number, data: unknown): void
+  send(type: 'run' | 'unit' | 'conversation' | 'activity' | 'end', seq: number, data: unknown): void
+  /** Ends the stream as the server does after a finished run's terminal `end` event. */
+  close(): void
   /** Drops the connection with an error, as a server restart would; the EventSource then reconnects. */
   drop(): void
 }
@@ -22,6 +24,10 @@ export const streamHandler = sse('*/api/runs/:runId/events', ({ client, request,
     lastEventId: request.headers.get('last-event-id'),
     closed: false,
     send: (type, seq, data) => client.send({ event: type, id: String(seq), data: JSON.stringify(data) } as never),
+    close: () => {
+      conn.closed = true
+      client.close()
+    },
     drop: () => {
       conn.closed = true
       client.error()
