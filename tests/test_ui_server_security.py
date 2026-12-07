@@ -1,7 +1,7 @@
 """The UI server's walls (step 6b, row S0; CLAUDE.md §9.10 row 6b; ``tmp_plan_module_ui_server.md``): one
 test per refusal. The server binds 127.0.0.1 only; a per-start token is exchanged for a signed cookie
 (Starlette's ``SessionMiddleware``); a Host outside the allow-list is refused (``TrustedHostMiddleware``);
-a write needs our own Origin; every response carries a CSP, a report file its own sandboxed one (main's
+a write needs our own Origin; every response carries a CSP, a report file its own (main's
 ruling 5). Driven through ``ui.server.create_app``, the app ``python -m ui.server`` serves."""
 
 from __future__ import annotations
@@ -104,12 +104,31 @@ def test_every_response_carries_the_csp_refusals_included():
         assert answer.headers.get("content-security-policy") == APP_CSP, answer.status_code
 
 
-def test_a_report_file_gets_its_own_sandboxed_csp():
-    from ui.server.security import REPORT_CSP, csp_for
+#: A report file's policy (main's ruling 2026-12-07, S0 finding 2 (b)): no sandbox, so the session cookie
+#: reaches the report's own figure links; its inline script runs and can neither connect nor submit.
+REPORT_CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; "
+              "connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'")
 
-    assert csp_for("/api/runs/r1/reports/1/report.html") == REPORT_CSP
-    assert REPORT_CSP.startswith("sandbox allow-scripts")
-    assert "connect-src 'none'" in REPORT_CSP and "script-src 'unsafe-inline'" in REPORT_CSP
+
+@pytest.mark.xfail(strict=True, reason="row S0b: the report CSP without a sandbox (main's ruling 2 (b))")
+def test_a_report_file_gets_its_own_csp():
+    from ui.server import security
+    from ui.server.security import csp_for
+
+    assert csp_for("/api/runs/r1/reports/1/report.html") == security.REPORT_CSP == REPORT_CSP
+    assert csp_for("/api/runs/r1/events") == APP_CSP == csp_for("/")
+
+
+@pytest.mark.xfail(strict=True, reason="row S0b: nosniff and no-referrer on every response (main's ruling 1)")
+def test_every_response_says_nosniff_and_no_referrer(tmp_path):
+    client = _client(dist=_dist(tmp_path))
+    signed = _signed_in(_client(dist=_dist(tmp_path)))
+    for answer in (client.get("/api/anything"), client.get("/auth?token=guess"), signed.get("/"),
+                   signed.get("/assets/app.js"), signed.get("/api/anything"),
+                   client.get("/api/anything", headers={"host": "evil.example"}),
+                   signed.post("/api/anything", json={})):
+        assert answer.headers.get("x-content-type-options") == "nosniff", answer.status_code
+        assert answer.headers.get("referrer-policy") == "no-referrer", answer.status_code
     assert csp_for("/api/runs/r1/events") == APP_CSP == csp_for("/")
 
 
@@ -176,9 +195,8 @@ def test_a_path_outside_the_bundle_is_never_served(tmp_path):
         assert "the secret" not in answer.text and answer.status_code in (200, 404), path
 
 
-def test_a_report_response_carries_the_sandboxed_csp():
-    from ui.server.security import REPORT_CSP
-
+@pytest.mark.xfail(strict=True, reason="row S0b: the report CSP without a sandbox (main's ruling 2 (b))")
+def test_a_report_response_carries_the_report_csp():
     answer = _signed_in(_client()).get("/api/runs/r1/reports/1/report.html")
     assert answer.headers.get("content-security-policy") == REPORT_CSP
 

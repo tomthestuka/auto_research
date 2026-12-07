@@ -303,6 +303,56 @@ def test_a_question_reads_open_until_its_reply_and_the_reply_names_its_front_end
     assert reply.source in ("ui", "telegram", "cli") and json.dumps(reply.model_dump())
 
 
+@pytest.mark.slow
+@pytest.mark.xfail(strict=True, reason="row S1c: a unit working when the run ended reads stopped (main's ruling 4)")
+def test_a_unit_still_working_when_the_run_ends_reads_stopped(tmp_path, monkeypatch):
+    """The reviewer spawns a worker and files once the worker's model call runs, without waiting for it;
+    the unattended run ends while that call still runs (a cancelled turn writes no turn end): the worker reads ``stopped``, by nobody."""
+    from tests.invariants.drivers import CLAIM, report_content
+
+    reviewer_net, child_net, _product, run_id = _research_run(tmp_path, monkeypatch)
+    calling = asyncio.Event()
+
+    async def write(sent):  # the reviewer files only once the worker's model call runs (the premise)
+        await calling.wait()
+        return ("write_report", {"content": report_content("reviewer", claim=CLAIM)})
+
+    reviewer_net.load([
+        ("spawn", {"definition": "analyst", "name": "slow_worker", "brief": "Tabulate the band ratios."}),
+        write,
+        ("turn_end", {"summary": "filed"}),
+    ])
+
+    async def hold(sent):
+        calling.set()
+        await asyncio.Event().wait()
+
+    child_net.load([hold])
+    asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path), timeout=300))
+    rows = _ledger(tmp_path)
+    (end,) = [r["data"] for r in rows if r["event"] == "unit.end" and r["actor"] == "slow_worker"]
+    assert end["reason"] == "the run ended" and not [
+        r for r in rows if r["event"] == "unit.turn.end" and r["actor"] == "slow_worker"], "premise"
+    worker = _units(_folded(rows)[1])["slow_worker"]
+    assert (worker.status, worker.stopped_by) == ("stopped", None)
+
+
+@pytest.mark.slow
+@pytest.mark.xfail(strict=True, reason="row S1c: a question reads open only while the run runs (main's ruling 6)")
+def test_a_report_reads_open_only_while_the_run_runs(tmp_path, monkeypatch):
+    """Cut after the report was sent to the human: open while the process lives; once it is gone (no end
+    line), the entry is re-sent closed, and back open if the process lives again (a resume)."""
+    rows = _human_run(tmp_path, monkeypatch)
+    sent = next(r for r in rows if r["event"] == "run.human.sent")
+    view = _view(_segments("spawn-run"))
+    view.apply(rows[: rows.index(sent) + 1])
+    report = lambda events: [e.data for e in events if e.type == "conversation" and e.data.kind == "report"]
+    assert report(view.snapshot())[-1].open is True
+    closed = report(view.set_alive(False))
+    assert closed and closed[-1].open is False and report(view.snapshot())[-1].open is False
+    assert report(view.set_alive(True))[-1].open is True
+
+
 def test_rows_the_fold_does_not_know_change_nothing():
     """Guard: a row of an event the fold does not read, or with no data, sends no update but moves ``seq``."""
     view = _view()
