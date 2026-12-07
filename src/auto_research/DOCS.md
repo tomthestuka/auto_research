@@ -31,6 +31,8 @@ A src-layout package. Submodules (CLAUDE.md §8 is the tour; §9 the Phase 3 bui
 | `report` | P2 | The report renderers (LaTeX, HTML) and the publish step. |
 | `toolkit_contract.py` | P3 0a | The one seam through which the orchestration reads a toolkit (`toolkits:`). |
 | `run_control.py` | P2 | Run-wide control: per-seat inboxes, `/stop`, resumed seats, coding sessions, store keys. |
+| `run_lock.py` | P3 6b | The run's one liveness fact: a kernel lock its process holds, read without taking it. |
+| `run_access.py` | P3 6b | The one runtime module the UI server imports: a run's state, records and actions. |
 | `graph` | 10 | The run path: the topology of starting seats, each seat's wiring, the router (the root's turns and the human edge), instance identity, teardown, resume and detached runs. |
 | `sandbox` | 11 + Phase 2 | Persistent jailed REPLs and the shell server, the toolkit registry, environments, the jail, and the coding pipeline (author harness, CI pipeline, co-lead review, commit). |
 | `monitor` | 12 | Async-safe run monitor with 1-10 chatter, JSONL logs, and team-block Markdown reports. |
@@ -177,12 +179,23 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   (`check_resumed_toolkits`, called by `run_research` before the preflight). A name that is no identifier,
   or equals or prefixes a harness producer (`provenance.store.HARNESS_PRODUCERS`), is refused when
   the contract is built, so no configuration widens evidence to what a role only read (§2b).
+- `auto_research.run_lock` (row L, user ruling 2026-12-07 (a)) — the run's one liveness fact: its process holds an
+  exclusive Linux open-file-description lock (`fcntl.F_OFD_SETLK`) on `<ledger_dir>/run.lock` for its whole life,
+  released by the kernel when the process ends however it ends. `hold(run_id)` (a context manager, re-entrant in one
+  process through a process-wide table, released at the outermost exit; `RunStillRunning(run_id)` when another
+  process holds it); `held(run_id)` / `held_at(path)` ask without taking (`F_OFD_GETLK`), so a reader never makes a
+  starting run find its lock taken, and create nothing; `gone(run_id)` (its lock file here, nobody holding it: a run
+  with no lock here, of another runtime dir or from before the lock, is not known ended); `lock_path(run_id)`,
+  `lock_beside(run_dir)` (a run's lock from its workspace path, as `workspace.record_beside` derives a record), `LOCK`.
+  The descriptor is close-on-exec, so no process the run starts keeps the lock. Wheels checked: `filelock`,
+  `portalocker` (`flock`, no probe that takes nothing). Residual (ruled): on an NFS data dir mounted
+  `local_lock=flock|all` the lock is per host.
 - `auto_research.run_access` — the one runtime module the UI server imports (step 6b, contract B). It
   gathers production's functions and re-implements none; every return is a `schemas.run_view` model or
   JSON data. Paths and ids: `ledger_path(run_id)` (`workspace.resolve_record`), `socket_path(run_id)`
   (`ledger_dir/ui.sock`), `run_id_for(request, topology)` (`graph.detached.resolve_run_id`, `auto`),
   `new_run_id()` (uuid4 hex, 32 characters; the one function `run_research` mints an id with). State:
-  `is_running(run_id)` (`graph.runtime.run_process_alive` is True; row L swaps in its lock probe);
+  `is_running(run_id)` (`run_lock.held`: the run's process holds its lock, row L);
   `run_summary(run_id) -> RunSummary`: `running` while its process lives, else the last `run.end`
   (`monitor.events.RUN_END`) decides, a `refused` one skipped (`finished`, `stopped`, `failed`); a ledger
   whose last row is no `run.end` reads `died` (a ledger from before `run.end` too: a residual), one holding
@@ -195,7 +208,9 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   newest started first. Content: `rows_from(run_id, offset) -> (rows, next_offset)` (`read_rows` bounded at
   `ledger_end`: a follower reads only complete new lines); `open_questions(run_id)` (seat questions,
   `channel.message` to the human, open per `hitl.router.open_queries`; report questions, `run.human.sent`,
-  open until `route_replay` holds a reply or an end for the version); `session(run_id, instance) ->
+  open until `route_replay` holds a reply or an end for the version; a coding agent's, `coder.ask_human` with
+  its `query_id` (row L, main's F3 tail), asked by `coder`, open until a `hitl.router.QUERY_CLOSED` line or
+  `coder.ask_human.unattended` names the id); `session(run_id, instance) ->
   SessionView` (`agents.history.turns_for`; a model's text as segments, its citations boxed; a text the
   unit received, a user message or a tool result, its drawn boxes read back, `bindings.drawn_segments`; the
   system prompt as written; `cost_usd` the instance's spend by `monitor.metrics.run_metrics`); `run_topology`, `reports`; `receipts(run_id)` the run's whole store read-only (view
@@ -210,12 +225,11 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   with `[]`, exit 1 with at least one problem; any other answer, a crash's exit 1 with no list included, raises, as does no answer within
   `ui_check_timeout_s`, `env.runtime_timeouts().ui_check_s`);
   `launch(request, topology, *, channel="ui", run_id=None, new_id=False) -> run_id` (`LaunchDuplicate
-  {state running|finished, run_id, run_state}` (`run_state` the run's own state when it is not running) for an id whose ledger has a `run.start` or whose backend lives (its
-  process record, or the launcher's `backend.pid` before it: a launch's checks take minutes); else `graph.detached`'s
-  launcher, a topology given as data written by `detached.topology_file`); `resume(run_id)`
-  (`ResumeRefusedError {reason}`: a backend still alive, as for a launch; never started, `resume_refusal`'s reason; re-launched
-  under `--resume` on the channel `run.start` recorded, mapped back by the connector table, a stale `result.json` cleared
-  first as the detached relaunch clears it). Reads write nothing (the receipt store opened read-only at
+  {state running|finished, run_id, run_state}` (`run_state` the run's own state when it is not running) for an id whose ledger has a `run.start` or whose process holds its
+  lock (held before the launch's checks, which take minutes); else `graph.detached`'s launcher, which returns once the
+  backend holds its lock, a topology given as data written by `detached.topology_file`); `resume(run_id)`
+  (`ResumeRefusedError {reason}`: a run still holding its lock, as for a launch; never started, `resume_refusal`'s reason;
+  re-launched under `--resume` on the channel `run.start` recorded, mapped back by the connector table). Reads write nothing (the receipt store opened read-only at
   `ledger_dir/receipts`, no folder made).
 
 ## Dependencies
@@ -546,3 +560,8 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   choices the unit-facing roles; `check` bounded by `ui_check_timeout_s`.
 - 2026-12-07 — Row B2 review (`logs/dev/reviews/ui_runtime_B2.md`): `env.env_names_set` follows `load_dotenv`'s
   precedence (a variable this process holds, even empty, wins over the file).
+- 2026-12-07 — Row L (module ui_runtime): `run_lock` (the run's kernel lock, its one liveness fact); `run_access`'s
+  `is_running` and its launch and resume refusals read it (`backend.pid`, the process record and `result.json`
+  retired); `open_questions` lists a coding agent's questions by their `query_id`.
+- 2026-12-07 — Row L review: `run_summary` probes the lock before reading the ledger (L-4); a coding agent's question
+  closes with the process that asked it (a `run.end` after it, L-3).

@@ -178,11 +178,21 @@ def _kill_backend_tree(run_directory: Path) -> int:
     skips the in-process ``finally``, which is the point — it is what leaves a coding link open for
     B3 to reopen.
     """
-    from auto_research.graph.detached import _read_backend, is_run_alive
+    from auto_research.graph.detached import is_run_alive
+    from auto_research.run_lock import lock_beside
 
-    record = _read_backend(run_directory)
-    assert record, f"no backend.pid under {run_directory}"
-    pid = int(record["pid"])
+    # The backend is the process holding the run's lock open (step 6b row L; its descriptor, close-on-exec,
+    # is in no child): found by its open files, as ``store.launch.holders`` finds a store's servers.
+    lock = str(lock_beside(run_directory).resolve())
+    pids = []
+    for fd in Path("/proc").glob("[0-9]*/fd/*"):
+        try:
+            if os.readlink(fd) == lock:
+                pids.append(int(fd.parts[2]))
+        except OSError:
+            continue
+    assert pids, f"no process holds {lock}"
+    pid = pids[0]
     try:
         os.killpg(os.getpgid(pid), signal.SIGKILL)
     except ProcessLookupError:

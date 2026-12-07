@@ -228,6 +228,9 @@ uninstalled configuration rather than silently falling back here.
   - `ui_check_timeout_s` (60) — the UI's launch check (`run_access.check`: `python -m auto_research --check`,
     no model call) answers within this, or the check raises "did not answer" (a hung check never hangs a UI
     request; main's approval, step 6b row B2).
+  - `run_launch_wait_s` (120) — a detached launch (`graph.detached._default_launcher`, `run_access.launch`)
+    returns once its backend holds the run's lock (`run_lock`); a backend that exits first ends the wait at
+    once (`RunDied` naming its log), one holding no lock within this raises `RunDied` too (row L).
 - `orchestration.yaml.model_silence_timeout_s` (120) and `model_attempt_timeout_s` (3600) — the
   two limits on one streamed model call attempt (`env.model_call_timeouts`, read per call; row M1,
   2026-12-01). Silence is the SDK client's timeout on every phase: a stream that sends no byte for
@@ -587,3 +590,5 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-12-07 — Row B2 (module ui_runtime): `ui_check_timeout_s` (60) in `orchestration.yaml.example`, read by
   `env.runtime_timeouts` (`ui_check_s`).
 - 2026-12-07 — Row U (module ui_runtime): `ui_socket_close_timeout_s` (5), the run's UI socket's close wait (`env.RuntimeTimeouts.ui_socket_close_s`).
+- 2026-12-07 — Row L (module ui_runtime): `run_launch_wait_s` (120), a detached launch's wait for its backend to hold
+  the run's lock (`env.RuntimeTimeouts.run_launch_wait_s`; a backend that exits first ends the wait at once).

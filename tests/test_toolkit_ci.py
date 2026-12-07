@@ -254,7 +254,7 @@ def _resume_with(tmp_path, monkeypatch, toolkit_ci):
     from tests.fixtures.toolkit import repo_report_jobs
 
     monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
-    ledger, result = resolve_record("r1", "monitor.jsonl"), resolve_record("r1", "result.json")
+    ledger = resolve_record("r1", "monitor.jsonl")
     ledger.parent.mkdir(parents=True)
     start = {"run_id": "r1", "ledger_format": LEDGER_FORMAT, "request": {"question": QUESTION},
              "max_iterations": 3, "report_formats": ["jsonl"], "report_jobs": repo_report_jobs()}
@@ -263,8 +263,7 @@ def _resume_with(tmp_path, monkeypatch, toolkit_ci):
     rows = [{"event": "run.start", "data": start}, {"event": "run.interrupted", "data": {"run_id": "r1"}}]
     ledger.write_text("".join(json.dumps({"run_id": "r1", "sequence": i + 1, "team": "run", "level": 1,
                                           "summary": "s", **row}) + "\n" for i, row in enumerate(rows)))
-    result.write_text('{"status": "interrupted"}', encoding="utf-8")
-    return main, ledger, result
+    return main, ledger
 
 
 @pytest.mark.parametrize("recorded,said", [
@@ -272,13 +271,15 @@ def _resume_with(tmp_path, monkeypatch, toolkit_ci):
     (None, "recorded no toolkit CI declaration"),
 ])
 def test_a_run_whose_toolkit_ci_changed_is_refused_at_resume(tmp_path, monkeypatch, recorded, said):
-    """Through the CLI's resume: refused before anything is written, its result.json untouched."""
+    """Through the CLI's resume: refused before anything is written, its ledger ending with run.end refused
+    (row L)."""
     from auto_research.graph.runtime import ResumeRefused
 
-    main, ledger, result = _resume_with(tmp_path, monkeypatch, recorded)
+    main, ledger = _resume_with(tmp_path, monkeypatch, recorded)
     with pytest.raises(ResumeRefused, match=said.replace("(", r"\(").replace(")", r"\)")):
         main(["--run-id", "r1", "--resume", "--human", "none"])
-    assert result.read_text(encoding="utf-8") == '{"status": "interrupted"}'
+    last = json.loads(ledger.read_text().splitlines()[-1])
+    assert last["event"] == "run.end" and last["data"]["status"] == "refused"
     (refused,) = [json.loads(line) for line in ledger.read_text().splitlines()
                   if json.loads(line)["event"] == "run.resume.refused"]
     assert said in refused["data"]["error"]

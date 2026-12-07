@@ -659,7 +659,7 @@ def _metrics_ledger(path: Path) -> None:
 
 
 def test_the_run_metrics_say_what_a_subscription_was_billed(tmp_path):
-    """Main's ruling R9: ``run.metrics`` (and so ``result.json``) holds ``subscription_usd`` beside
+    """Main's ruling R9: ``run.metrics`` holds ``subscription_usd`` beside
     the total, and ``/status`` reads one line "of which billed to a subscription"."""
     from auto_research.hitl.commands import CommandContext, dispatch_command
     from auto_research.monitor.metrics import ledger_metrics

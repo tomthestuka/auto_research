@@ -458,7 +458,9 @@ def _make_ask_human_handler(
         await _emit(
             monitor, "coder.ask_human", level=3,
             summary=f"coder raised to the human ({query.kind}): {_cap_text(message, 80)}",
-            data={"kind": query.kind, "message": message},
+            # The query's id: the human edge answers it by id (the UI's ``POST /answer``), and
+            # ``run_access.open_questions`` lists it until a ``channel.reply*`` line names it.
+            data={"kind": query.kind, "message": message, "query_id": query.id},
         )
         router = getattr(lead, "channel", None) if lead is not None else None
         if router is None or router.human_handler is None:
@@ -474,7 +476,7 @@ def _make_ask_human_handler(
             if entry_kind == "reply":
                 await _emit(
                     monitor, "coder.ask_human.answer", level=3,
-                    summary="human answered the coder", data={"answer": text},
+                    summary="human answered the coder", data={"answer": text, "query_id": query.id},
                 )
             if session is not None and hasattr(session, "send"):
                 await session.send(f"{label} {text}", mid_turn=True)
@@ -485,7 +487,7 @@ def _make_ask_human_handler(
             await _emit(
                 monitor, "coder.ask_human.unattended", level=3,
                 summary="coder raised to a human on an unattended run; told to ground it itself",
-                data={"kind": query.kind, "headline": query.headline},
+                data={"kind": query.kind, "headline": query.headline, "query_id": query.id},
             )
             raise HumanInputRequired(UNATTENDED_GUIDANCE) from exc
         return (

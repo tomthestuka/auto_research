@@ -180,9 +180,9 @@ orchestration.yaml stores: ──► config.stores()  (bound once per process, l
 - **Run lifecycle** (coordinator rulings B, 1, 4). `graph.runtime.start_run_stores`, before the
   preflight, per store: starts it when local and `store_config` accepts it; requires it ready
   (`health.ready_problems`: servers, admin key, buckets and versioning, worded as the preflight items
-  word them); revokes the keys of dead runs of this host (`sweep_dead_runs`: a run is dead when its
-  runtime process, recorded in `ledgers/<run>/runtime.json` as host, pid and the pid's start time, is
-  gone; a run of another host or with no record here is never touched); then reconciles the store
+  word them); revokes the keys of dead runs (`sweep_dead_runs`: a run is dead when its lock file
+  `ledgers/<run>/run.lock` exists and no process holds it, `run_lock.gone`, step 6b row L; a run with no
+  lock here, of another runtime dir or from before the lock, is never touched); then reconciles the store
   (`reconcile.reconcile`) as the run's own reconciler login, its S3 key signing the pass. The
   preflight's `store_servers` only checks. Units' keys are issued as they are
   attached; the run's teardown revokes every key last before the channel (leaf to root), also on a
@@ -252,8 +252,8 @@ orchestration.yaml stores: ──► config.stores()  (bound once per process, l
   --store --recipe --flag --reason` clears a live flag (`catalog.clear_flag`); `move-current --store
   --bucket --kind --subject --recipe --reason` is a pointer override; `retire --store --recipe --reason` takes a
   product out of the store to free its space (`## Retiring a product` below). `revoke --run ID` revokes every key of run `ID`; without `--force` it refuses
-  a run whose process still runs on this host and a run recorded on another host (naming host and pid),
-  and goes ahead for a run with no record here.
+  a run whose process holds its run lock (`run_lock.held`), and goes ahead otherwise (row L: the lock is per
+  host on an NFS data dir mounted `local_lock`, so a run of another host reads as not running).
 - Issues and revokes of one principal take turns on a Postgres advisory lock of its name (two launches
   sweeping one dead run collided in `ALTER ROLE`); a key or catalog row another revoke removed first
   passes.
@@ -453,11 +453,12 @@ recipe (its object rows name deleted versions).
 - **A dead run's Postgres session that outlives `end_role`'s 5 s terminate is not revisited**: the login
   is NOLOGIN and its credential row revoked first, so the sweep no longer lists it (the jail's
   `--die-with-parent` normally ends the tool processes with their runtime).
-- **Keys of a run with no liveness record here are never swept**: a run of another host or runtime dir,
+- **Keys of a run with no lock file here are never swept**: a run of another runtime dir, one from before
+  the run lock (row L),
   a deleted ledger, the reconciler CLI's `cli-<pid>` logins (S6; those expire within the hour). S3 keys
   have no expiry; `status` lists them and `revoke --run` ends them.
 - **A sweep and a resume of the same run can overlap**: liveness is checked again before each
-  principal is revoked, and a resume records its process before it issues anything, so the window is
+  principal is revoked, and a resume holds its lock before it issues anything, so the window is
   the few milliseconds of one principal's revoke.
 - **VALID UNTIL binds only password authentication.** Under trust or peer authentication, `end_role` is the real expiry.
 - **An agent can change its own role's password and settings.** These are reset at the next issue.
@@ -1177,3 +1178,5 @@ current behaviour; this list keeps each one-line.
   (user ruling Q16: no server deny, it would block multipart on versitygw v1.11.0), copy of a pinned version
   refused by versitygw, abort of another's multipart upload, temporary tables and large objects.
 - 2026-12-04 — Row D1 (module unit_repl, user ruling 2026-12-04 3): `query.py` deleted with the `catalog_query` tool (the catalog is read by the toolkit's catalog tool); its tests deleted (`tests/test_store_query.py`, the liveness and recency cases), the retire test reads the product row; `tests/live_store.product_record` reads the catalog through `store.catalog`'s readers.
+- 2026-12-07 — Row L (module ui_runtime): a run is dead when its lock file exists and no process holds it
+  (`run_lock.gone`); `revoke --run` refuses only a run holding its lock (`run_lock.held`); `runtime.json` retired.

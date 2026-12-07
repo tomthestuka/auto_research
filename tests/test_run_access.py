@@ -432,41 +432,34 @@ def test_a_launch_hands_the_backend_its_channel_and_topology_file(runtime, launc
     assert yaml.safe_load(call["topology"].read_text(encoding="utf-8")) == topology
 
 
-def test_a_backend_alive_before_its_run_start_refuses_a_second_launch(runtime, launched):
-    """Review B-1: a backend the launcher recorded (``backend.pid``) is running though its ledger holds no
-    ``run.start`` yet (the launch's checks take minutes): a second launch at its id is refused."""
-    import os
-
+def test_a_run_holding_its_lock_before_its_run_start_refuses_a_second_launch(runtime, launched):
+    """Review B-1, row L: a backend holding the run's lock though its ledger holds no ``run.start`` yet (the
+    launch's checks take minutes) is running: a second launch or a resume at its id is refused."""
     from auto_research import run_access
-    from auto_research.graph.detached import _proc_create_time
-    from auto_research.graph.detached import _record as record_file
-    from auto_research.sandbox.workspace import run_dir
+    from tests.test_run_lock import _holder, _stop
 
-    record = record_file(run_dir("busy"), "backend.pid")
-    record.write_text(json.dumps({"pid": os.getpid(), "create_time": _proc_create_time(os.getpid())}), encoding="utf-8")
-    with pytest.raises(run_access.LaunchDuplicate) as refused:
-        run_access.launch(ResearchRequest(question="q"), None, run_id="busy")
-    assert refused.value.state == "running" and launched == []
-    with pytest.raises(run_access.ResumeRefusedError):
-        run_access.resume("busy")
+    proc = _holder("busy")
+    try:
+        with pytest.raises(run_access.LaunchDuplicate) as refused:
+            run_access.launch(ResearchRequest(question="q"), None, run_id="busy")
+        assert refused.value.state == "running" and launched == []
+        with pytest.raises(run_access.ResumeRefusedError):
+            run_access.resume("busy")
+    finally:
+        _stop(proc)
     assert launched == []
 
 
 @pytest.mark.parametrize(("attended", "channel"), [(True, "telegram"), (False, "none")])
 def test_a_resume_reopens_the_channel_its_launch_recorded(runtime, launched, attended, channel):
     """Review B-3, B-5: a stopped run resumes under ``--resume`` on the channel its ``run.start`` recorded
-    (its handler's class mapped back to its name), a stale ``result.json`` cleared first."""
+    (its handler's class mapped back to its name)."""
     from auto_research import run_access
-    from auto_research.graph.detached import _record as record_file
-    from auto_research.sandbox.workspace import run_dir
 
     monitor = _started("r8", attended=attended)
     _record(monitor, "run.end", {"status": "stopped"})
-    marker = record_file(run_dir("r8"), "result.json")
-    marker.write_text("{}", encoding="utf-8")
     run_access.resume("r8")
     assert [(c["run_id"], c["human_channel"], c["resume"]) for c in launched] == [("r8", channel, True)]
-    assert not marker.exists()
 
 
 @pytest.mark.parametrize(("code", "out", "problems"), [

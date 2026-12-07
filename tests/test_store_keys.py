@@ -942,39 +942,19 @@ def test_run_research_revokes_every_key_it_issued_however_it_ends(make_store, mo
 
 
 def test_the_launch_sweeps_the_keys_of_dead_runs_on_this_host_only(store, monkeypatch, tmp_path):
-    """A run is dead when its runtime process is gone (``ledgers/<run>/runtime.json``): the next
-    launch revokes its keys. A live run, a run of another host and a run with no record keep theirs;
-    ``revoke --run`` serves the human for those."""
-    import socket
-    import subprocess
-
+    """A run is dead when its lock file (``ledgers/<run>/run.lock``) exists and no process holds it
+    (``run_lock.gone``, step 6b row L): the next launch revokes its keys. A live run (holding its lock) and
+    a run with no lock here (another runtime dir, or from before the lock) keep theirs; ``revoke --run``
+    serves the human for those."""
+    from auto_research import run_lock
     from auto_research.graph import runtime
     from auto_research.monitor import RunMonitor
-    from auto_research.sandbox.workspace import ledger_dir
     from auto_research.store.__main__ import main
 
-    gone = subprocess.Popen(["true"])
-    gone.wait()
-
-    def record(run, **fields):
-        folder = ledger_dir(run)
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / runtime.RUN_PROCESS_FILE).write_text(json.dumps(fields))
-
-    import os
-
-    record("run-dead", host=socket.gethostname(), pid=gone.pid, create_time=12345)
-    # A pid now running something else (its start time differs): the run's process is gone.
-    record("run-recycled", host=socket.gethostname(), pid=os.getpid(), create_time=-1)
-    record("run-elsewhere", host="another-host", pid=gone.pid, create_time=12345)
-    # Records that do not say: unknown, never dead, and no launch is blocked by them.
-    record("run-nostart", host=socket.gethostname(), pid=gone.pid, create_time=None)
-    record("run-corrupt", host=socket.gethostname(), pid="abc", create_time=1)
-    (ledger_dir("run-list") / runtime.RUN_PROCESS_FILE).parent.mkdir(parents=True, exist_ok=True)
-    (ledger_dir("run-list") / runtime.RUN_PROCESS_FILE).write_text("[1, 2]")
-    runtime.record_run_process("run-alive")  # this process
-    kept = ("run-elsewhere", "run-alive", "run-unrecorded", "run-nostart", "run-corrupt", "run-list")
-    held = {run: keys.RunKeys(run) for run in ("run-dead", "run-recycled", *kept)}
+    with run_lock.hold("run-dead"):
+        pass  # its process held the lock and ended
+    kept = ("run-alive", "run-unrecorded")
+    held = {run: keys.RunKeys(run) for run in ("run-dead", *kept)}
     for run, run_keys in held.items():
         asyncio.run(run_keys.issue(store, "analyst_worker_0", "producer"))
     asyncio.run(held["run-dead"].issue(store, "librarian_io", "reader"))
@@ -984,32 +964,28 @@ def test_the_launch_sweeps_the_keys_of_dead_runs_on_this_host_only(store, monkey
     orch = {"stores": [store.model_dump(mode="json")]}
     current = keys.RunKeys("run-now")
     runtime.bind_run_stores(orch, "run-now")
-    try:
-        asyncio.run(runtime.start_run_stores("run-now", current, monitor))
-    finally:
-        asyncio.run(current.revoke_all())
-        runtime.release_run_stores("run-now")
-    live = {run for _, _, _, run in _live(store)}
-    assert live == set(kept), live
-    assert [runtime.run_process_alive(r) for r in ("run-dead", "run-recycled", "run-alive", "run-elsewhere",
-                                                    "run-nostart", "run-corrupt", "run-list", "run-unrecorded")] \
-        == [False, False, True, None, None, None, None, None]
-    for credentials in dead:
-        assert _code(lambda: _client(credentials).list_object_versions(Bucket="ixpe")) == "InvalidAccessKeyId"
-    events = [json.loads(line) for line in (tmp_path / "ledger" / "monitor.jsonl").read_text().splitlines()]
-    sweeps = {e["data"]["run"]: e["data"]["principals"] for e in events if e["event"] == "store.credentials.sweep"}
-    assert set(sweeps) == {"run-dead", "run-recycled"}
-    assert sorted(sweeps["run-dead"]) == sorted(c.principal for c in dead)
+    with run_lock.hold("run-alive"):  # this process runs it
+        try:
+            asyncio.run(runtime.start_run_stores("run-now", current, monitor))
+        finally:
+            asyncio.run(current.revoke_all())
+            runtime.release_run_stores("run-now")
+        live = {run for _, _, _, run in _live(store)}
+        assert live == set(kept), live
+        assert [run_lock.gone(r) for r in ("run-dead", "run-alive", "run-unrecorded")] == [True, False, False]
+        for credentials in dead:
+            assert _code(lambda: _client(credentials).list_object_versions(Bucket="ixpe")) == "InvalidAccessKeyId"
+        events = [json.loads(line) for line in (tmp_path / "ledger" / "monitor.jsonl").read_text().splitlines()]
+        sweeps = {e["data"]["run"]: e["data"]["principals"] for e in events
+                  if e["event"] == "store.credentials.sweep"}
+        assert set(sweeps) == {"run-dead"}
+        assert sorted(sweeps["run-dead"]) == sorted(c.principal for c in dead)
 
-    # The human revokes what the sweep leaves: a run still running only with --force.
-    with pytest.raises(SystemExit, match="still runs on this host"):
-        main(["revoke", "--run", "run-alive"])
-    with pytest.raises(SystemExit, match="recorded on host another-host"):
-        main(["revoke", "--run", "run-elsewhere"])
-    assert main(["revoke", "--run", "run-elsewhere", "--force"]) == 0
-    assert main(["revoke", "--run", "run-alive", "--force"]) == 0
-    for run in ("run-unrecorded", "run-nostart", "run-corrupt", "run-list"):
-        assert main(["revoke", "--run", run]) == 0
+        # The human revokes what the sweep leaves: a run still running only with --force.
+        with pytest.raises(SystemExit, match="still running"):
+            main(["revoke", "--run", "run-alive"])
+        assert main(["revoke", "--run", "run-alive", "--force"]) == 0
+    assert main(["revoke", "--run", "run-unrecorded"]) == 0
     assert _live(store) == []
     assert main(["revoke", "--run", "run-unrecorded"]) == 0  # nothing left: says so
 

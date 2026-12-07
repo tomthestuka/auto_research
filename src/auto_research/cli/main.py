@@ -10,8 +10,7 @@ import sys
 from typing import Sequence
 
 from auto_research.graph import run_research
-from auto_research.graph.detached import jsonable
-from auto_research.graph.runtime import ResumeRefused
+from auto_research.graph.runtime import ResumeRefused, hold_run
 from auto_research.monitor import RunMonitor, default_monitor_jsonl_path, validate_chatter
 from auto_research.run_control import UserInterruptionError
 from auto_research.sandbox.workspace import resolve_record, run_dir
@@ -85,8 +84,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--run-id",
         help=(
             "Pin the run_id so the workspace/report/JSONL land in a known, reconnectable dir "
-            "and a terminal result.json is written. Used by the detached run_research_nohup "
-            "backend; defaults to an auto-generated id."
+            "(the ledger's last line, run.end, marks how it ended). Used by the detached "
+            "run_research_nohup backend; defaults to an auto-generated id."
         ),
     )
     parser.add_argument(
@@ -124,32 +123,6 @@ def _check(path: Path) -> int:
     return 1 if found else 0
 
 
-def _result_path(run_id: str) -> Path:
-    """The detached run's terminal ``result.json``, beside its ledger."""
-    from auto_research.sandbox.workspace import record_beside
-
-    return record_beside(run_dir(run_id), "result.json")
-
-
-def _write_result(run_id: str, payload: dict, *, ledger: Path | None = None) -> None:
-    """Write the detached run's terminal ``result.json`` (the marker run_research_nohup
-    tails for). ``run_id`` is auto/path-safe by the time it reaches here. ``ledger``: the run's
-    ``monitor.jsonl`` (default: beside the marker), whose last ``run.metrics`` the marker carries."""
-    # Beside the ledger: the run folder is writable to the jailed shell (F22 review, 2026-10-06).
-    from auto_research.monitor.metrics import recorded_metrics
-
-    target = _result_path(run_id)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    # The run's counters as its ledger recorded them at the end (``run.metrics``; None: none recorded).
-    # A read that fails costs the counters, never the marker the detached client waits for.
-    try:
-        metrics = recorded_metrics(ledger or target.parent / "monitor.jsonl")
-    except Exception as exc:  # noqa: BLE001
-        metrics = {"error": f"the ledger's run.metrics could not be read: {exc!r}"}
-    payload = {**payload, "metrics": metrics}
-    target.write_text(json.dumps(payload, default=jsonable), encoding="utf-8")
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     """Run one research request from the command line."""
 
@@ -172,58 +145,40 @@ def main(argv: Sequence[str] | None = None) -> int:
     md_path = args.monitor_md or jsonl_path.with_suffix(".md")
     if args.request is None and not args.resume:
         parser.error("a research question is required (a --resume takes the run's own)")
-    monitor = RunMonitor(chatter=chatter, jsonl_path=jsonl_path, stream=sys.stderr)
     # A resume given no question runs on the one its ledger recorded (run_research reads it).
     request = None if args.request is None else ResearchRequest(
         question=args.request,
         context=args.context,
         constraints=args.constraint,
     )
+    from auto_research.run_access import new_run_id
 
-    try:
-        run = asyncio.run(
-            run_research(
-                request,
-                monitor=monitor,
-                report_formats=args.report_formats,
-                human_channel=args.human,
-                topology=args.topology,
-                run_id=args.run_id,
-                resume=args.resume,
-                # The CLI and the detached backend own their process, so Ctrl-C / SIGTERM route
-                # to the same interrupt `/stop` uses. A library caller never gets this.
-                install_signal_handlers=True,
+    run_id = args.run_id or new_run_id()
+    # The run's lock first (row L): the monitor writes at construction, and a run another process holds
+    # is refused before anything is written. run_research re-enters it and ends the ledger with run.end.
+    with hold_run(run_id, resume=args.resume):
+        monitor = RunMonitor(chatter=chatter, jsonl_path=jsonl_path, stream=sys.stderr)
+        try:
+            run = asyncio.run(
+                run_research(
+                    request,
+                    monitor=monitor,
+                    report_formats=args.report_formats,
+                    human_channel=args.human,
+                    topology=args.topology,
+                    run_id=run_id,
+                    resume=args.resume,
+                    # The CLI and the detached backend own their process, so Ctrl-C / SIGTERM route
+                    # to the same interrupt `/stop` uses. A library caller never gets this.
+                    install_signal_handlers=True,
+                )
             )
-        )
-    except UserInterruptionError as exc:
-        # A human stopped it. Not a crash: mark the run interrupted so a detached client reports
-        # it as such, and exit non-zero without a traceback (nothing failed; someone said stop).
-        if args.run_id:
-            _write_result(args.run_id, {"status": "interrupted", "error": str(exc)}, ledger=jsonl_path)
-        print(str(exc), file=sys.stderr)
-        return 130  # conventional shell status for terminated-by-Ctrl-C
-    except ResumeRefused:
-        # A refused resume touched nothing of the run (step 5 R2h), its terminal marker included: a
-        # finished run stays `done`, and a run still running keeps going with none.
-        raise
-    except Exception as exc:  # noqa: BLE001 — record an honest terminal marker, then re-raise
-        # A caught crash → a `failed` result.json so the detached client raises RunDied with
-        # the reason (a hard kill writes nothing → the client detects a dead process instead).
-        if args.run_id:
-            _write_result(args.run_id, {"status": "failed", "error": repr(exc)}, ledger=jsonl_path)
-        raise
+        except UserInterruptionError as exc:
+            # A human stopped it. Not a crash: exit non-zero without a traceback (nothing failed;
+            # someone said stop); the ledger's run.end says `stopped`.
+            print(str(exc), file=sys.stderr)
+            return 130  # conventional shell status for terminated-by-Ctrl-C
     run.monitor.write_markdown(md_path)
-
-    if args.run_id:
-        _write_result(args.run_id, {
-            "status": "done",
-            "verdict": run.verdict.model_dump(mode="json"),
-            "final_state": json.loads(json.dumps(run.final_state, default=jsonable)),
-            "report_jsonl": str(run.report_jsonl) if run.report_jsonl else None,
-            "report_latex": str(run.report_latex) if run.report_latex else None,
-            "report_pdf": str(run.report_pdf) if run.report_pdf else None,
-            "report_html": str(run.report_html) if run.report_html else None,
-        }, ledger=jsonl_path)
 
     if args.format == "json":
         out: dict = {
