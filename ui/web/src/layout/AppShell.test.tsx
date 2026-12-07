@@ -1,7 +1,6 @@
 // Row F: the shell — runs list, one stream per open run, connection state, sign-in, errors (F1–F4, F6).
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { xtest } from '@/test/xfail'
 import { renderAt } from '@/test/render'
 import { server } from '@/test/server'
 import { connections, openConnections } from '@/test/stream'
@@ -181,7 +180,7 @@ describe('row F2 — a stream the server cannot follow', () => {
 })
 
 describe('row F3 — a finished stream keeps watching (main\'s ruling, ui_server S2b F1)', () => {
-  xtest('F3 after `end`, a runs list that shows the run running again opens one fresh stream', async () => {
+  test('F3 after `end`, a runs list that shows the run running again opens one fresh stream', async () => {
     const { client } = renderAt('/runs/r-stopped')
     await waitFor(() => expect(openConnections('r-stopped')).toHaveLength(1))
     const conn = openConnections('r-stopped')[0]
