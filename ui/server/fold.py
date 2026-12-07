@@ -156,9 +156,9 @@ class RunView:
             shown = self._status(named)
             reason = data.get("reason")
             if reason == RUN_STOPPED and shown not in ("filed", "failed", "stopped"):
-                unit.update(status="stopped", stopped_by=None)
+                unit.update(status="stopped", stopped_by=None, resumes=unit["status"])
             elif reason == RUN_FAILED and shown in ("working", "waiting"):
-                unit["status"] = "failed"
+                unit.update(status="failed", resumes=unit["status"])
             unit["waiting"] = False
             if self._human_hold == named:
                 self._human_hold = None
@@ -248,10 +248,14 @@ class RunView:
     # ── state helpers ────────────────────────────────────────────────────────────────────────
 
     def _open(self, name: str, data: Mapping[str, Any], row: Mapping[str, Any]) -> dict[str, Any]:
-        """Open ``name`` (a resumed run opens it again: its status and spend stand)."""
+        """Open ``name``. A resumed run opens it again: its spend stands, and a status the run's stop or
+        failure set returns to what it was (a turn the run stopped in goes on with no new turn line)."""
         definition = str(data.get("definition") or "")
         unit = self._units.setdefault(name, {"status": "not_started", "stopped_by": None, "final": False,
-                                             "waiting": False, "model": None})
+                                             "waiting": False, "model": None, "resumes": None})
+        if unit["resumes"] is not None and not unit["final"]:
+            unit.update(status=unit["resumes"], stopped_by=None)
+        unit["resumes"] = None
         unit.update(definition=definition, kind=KINDS.get(definition, "unit"),
                     parent=None if definition == "overseer" else data.get("parent"),
                     model=data.get("model") or unit["model"])
@@ -261,7 +265,7 @@ class RunView:
     def _settle(unit: dict[str, Any], status: str) -> None:
         """A turn began or ended: ``status``, unless a parent's stop ended the unit."""
         if not unit["final"]:
-            unit.update(status=status, stopped_by=None, waiting=False)
+            unit.update(status=status, stopped_by=None, waiting=False, resumes=None)
 
     def _status(self, name: str) -> str:
         unit = self._units[name]
