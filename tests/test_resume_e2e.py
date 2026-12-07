@@ -825,7 +825,8 @@ def test_a_resume_of_a_run_whose_process_still_runs_is_refused_and_writes_nothin
     ledger = resolve_record("r1", "monitor.jsonl")
     ledger.parent.mkdir(parents=True)
     ledger.write_text(json.dumps({"run_id": "r1", "sequence": 1, "team": "run", "level": 1, "summary": "s",
-                                  "event": "run.start", "data": {"run_id": "r1", "ledger_format": 5}}) + "\n")
+                                  "event": "run.start", "data": {"run_id": "r1", "ledger_format": 5}}) + "\n"
+                      + '{"run_id": "r1", "sequ')  # the live run's line still being written: a monitor ends it
     before = ledger.read_bytes()
     live = _holder("r1")
     try:

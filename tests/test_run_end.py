@@ -172,3 +172,35 @@ def test_a_coders_question_is_open_until_its_reply_names_it(monkeypatch):
     (asked_line,) = [row for row in rows if row["event"] == "coder.ask_human"]
     (answered,) = [row for row in rows if row["event"] == "coder.ask_human.answer"]
     assert asked_line["data"]["query_id"] == answered["data"]["query_id"] == question.query_id
+
+
+def test_a_coders_question_closes_with_the_process_that_asked_it(monkeypatch):
+    """Review L-3: a coding agent's question asked before a ``run.end`` (its process stopped, ended or died
+    into a resume, which never asks it again) is no longer open."""
+    from auto_research import run_access
+    from auto_research.monitor import RunMonitor
+
+    monitor = RunMonitor(run_id="rc", jsonl_path=run_access.ledger_path("rc"), chatter=10)
+    monitor.record_now("run", "coder.ask_human", level=3, summary="asked",
+                       data={"kind": "blocked", "message": "which band?", "query_id": "q1"})
+    assert run_access.open_questions("rc")[0].open
+    monitor.record_now("run", RUN_END, level=1, summary="ended", data={"status": "stopped"})
+    assert not run_access.open_questions("rc")[0].open
+
+
+def test_a_cancel_landing_in_the_sockets_close_still_writes_run_end_then_is_raised(tmp_path):
+    """Review L-9: ``_end_ledger`` writes ``run.end`` even when a cancel lands in the socket's close, and
+    re-raises the cancel after it."""
+    from auto_research.graph.runtime import _end_ledger, _RunEnd
+    from auto_research.monitor import RunMonitor
+
+    class Socket:
+        async def aclose(self):
+            raise asyncio.CancelledError
+
+    monitor = RunMonitor(run_id="rx", jsonl_path=tmp_path / "monitor.jsonl", chatter=10)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(_end_ledger(_RunEnd(monitor=monitor, socket=Socket()), "rx", None, "stopped", "human /stop"))
+    rows = list(read_rows(tmp_path / "monitor.jsonl"))
+    assert rows[-1]["event"] == RUN_END and rows[-1]["data"] == {"status": "stopped", "error": "human /stop"}
+

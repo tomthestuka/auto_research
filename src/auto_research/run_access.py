@@ -131,9 +131,11 @@ def run_summary(run_id: str) -> RunSummary:
     path = ledger_path(run_id)
     if not path.is_file():
         return RunSummary(id=run_id, state="absent")
+    # The lock first (review L-4): a run that writes its run.end and exits between the two reads then reads
+    # as its end says, never as died.
+    running = is_running(run_id)
     rows = _rows(run_id)
     launched = recorded_launch(rows)
-    running = is_running(run_id)
     state, error = ("running", None) if running else _state(rows, launched is not None)
     start_row = next((row for row in rows if row.get("event") == "run.start"), rows[0] if rows else {})
     request = (launched or {}).get("request") or {}
@@ -200,7 +202,7 @@ def open_questions(run_id: str) -> list[OpenQuestion]:
     (``run.human.sent``; open until a reply, ``done``, a timeout or an unattended end recorded for its
     version, ``graph.router.route_replay``); and each coding agent's (``coder.ask_human`` with its
     ``query_id``, asked by ``coder``; open until a ``hitl.router.QUERY_CLOSED`` line, or the unattended
-    run's ``coder.ask_human.unattended``, names its id)."""
+    run's ``coder.ask_human.unattended``, names its id, or its process ended: a ``run.end`` after it)."""
     from auto_research.graph.router import HUMAN_SENT, route_replay
     from auto_research.hitl.router import HUMAN, QUERY_CLOSED, open_queries
 
@@ -208,10 +210,13 @@ def open_questions(run_id: str) -> list[OpenQuestion]:
     still = {query.query_id for query in open_queries(rows)}
     closed = {str(data["query_id"]) for row in rows if row.get("event") in (*QUERY_CLOSED, CODER_UNATTENDED)
               and isinstance(data := row.get("data"), Mapping) and data.get("query_id")}
+    # A coding agent's question lives as long as the process that asked it (review L-3): one asked before a
+    # ``run.end`` is closed by it (a stop, an end or a refused attempt; a resume never asks it again).
+    ended = [index for index, row in enumerate(rows) if row.get("event") == RUN_END]
     route = route_replay(rows)
     lookup = receipts(run_id)
     found: list[OpenQuestion] = []
-    for row in rows:
+    for index, row in enumerate(rows):
         event, data = row.get("event"), row.get("data") or {}
         if not isinstance(data, Mapping):
             continue
@@ -224,7 +229,8 @@ def open_questions(run_id: str) -> list[OpenQuestion]:
             found.append(OpenQuestion(
                 query_id=str(data["query_id"]), asked_by="coder",
                 text=segments(str(data.get("message") or ""), lookup), asked_at=row.get("created_at"),
-                kind="question", open=str(data["query_id"]) not in closed))
+                kind="question", open=str(data["query_id"]) not in closed
+                and not any(end > index for end in ended)))
         elif event == HUMAN_SENT and data.get("version") is not None:
             query = data.get("query") or {}
             version = int(data["version"])

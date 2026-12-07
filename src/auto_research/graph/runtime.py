@@ -329,7 +329,8 @@ class RunLaunch:
     starts before its preflight, and what it gives back when it ends, for ``run_research`` and for
     anything that drives roles outside the graph (a live cell), so neither restates the order.
 
-    ``start()`` reads the configuration once (the run's process holds its lock already, ``run_lock``),
+    ``start()`` holds the run's lock (``run_lock.hold``, re-entrant; ``release()`` lets go of it), reads
+    the configuration once,
     binds the toolkit contract and the stores to the run (:func:`bind_run_contract`,
     :func:`bind_run_stores`) and takes :func:`start_run_stores` with the run's keys (``keys``, a
     ``store.keys.RunKeys``); it returns the configuration. ``hold(control)`` hands the keys to the
@@ -346,8 +347,13 @@ class RunLaunch:
         self.run_id, self.monitor = run_id, monitor
         self.keys = RunKeys(run_id)
         self.orch: dict[str, Any] | None = None
+        self._lock = contextlib.ExitStack()
 
     async def start(self) -> dict[str, Any]:
+        # The run's lock (row L, re-entrant: run_research holds it already): a caller driving units outside
+        # run_research (a live cell, the oracle's drivers) holds it too, so a later launch's sweep and prunes
+        # read its run as ended once its process is gone (``run_lock.gone``), however it ended.
+        self._lock.enter_context(run_lock.hold(self.run_id))
         self.orch = config_paths.load_orchestration_config()
         bind_run_contract(self.orch, self.run_id)
         bind_run_stores(self.orch, self.run_id)
@@ -367,6 +373,7 @@ class RunLaunch:
         from auto_research.agents import report_jobs
 
         report_jobs.release(self.run_id)
+        self._lock.close()
 
     async def end(self) -> None:
         try:

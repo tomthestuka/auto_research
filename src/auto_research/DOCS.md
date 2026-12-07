@@ -563,3 +563,5 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-12-07 — Row L (module ui_runtime): `run_lock` (the run's kernel lock, its one liveness fact); `run_access`'s
   `is_running` and its launch and resume refusals read it (`backend.pid`, the process record and `result.json`
   retired); `open_questions` lists a coding agent's questions by their `query_id`.
+- 2026-12-07 — Row L review: `run_summary` probes the lock before reading the ledger (L-4); a coding agent's question
+  closes with the process that asked it (a `run.end` after it, L-3).

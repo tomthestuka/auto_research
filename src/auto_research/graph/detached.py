@@ -145,10 +145,22 @@ def run_status(run_directory: Path) -> str:
     is gone."""
     if is_run_alive(run_directory):
         return "alive"
-    rows = _ledger_rows(run_directory)
-    if _ended(rows):
-        return "done"
-    return "dead" if _record(run_directory, _MONITOR_JSONL).is_file() else "absent"
+    jsonl = _record(run_directory, _MONITOR_JSONL)
+    if not jsonl.is_file():
+        return "absent"
+    return "done" if _ends_with_run_end(jsonl) else "dead"
+
+
+#: How far back from the ledger's end a status read looks for its last line (a ``run.end`` line is short).
+_TAIL_BYTES = 65536
+
+
+def _ends_with_run_end(jsonl: Path) -> bool:
+    """Whether the ledger's last complete line is ``run.end``, reading only its tail (a long ledger is
+    polled every second): a line cut at the window's start is skipped, and a ``run.end`` line is far
+    shorter than the window."""
+    end = ledger_end(jsonl)
+    return _ended(list(read_rows(jsonl, start=max(0, end - _TAIL_BYTES), end=end)))
 
 
 def jsonable(value: Any) -> Any:
@@ -401,8 +413,8 @@ def await_backend_lock(run_id: str, run_directory: Path, pid: int, log_path: Pat
         if created is None or _proc_create_time(pid) != created:
             if (ledger_end(jsonl) if jsonl.is_file() else 0) > before and _ended(_ledger_rows(run_directory)):
                 return  # it held the lock between two reads and already ended (a refused resume): its ledger says how
-            raise RunDied(run_id, f"the backend (pid {pid}) exited before it held the run's lock",
-                          log_path=log_path)
+            raise RunDied(run_id, f"the backend (pid {pid}) exited before the launcher saw it hold the run's "
+                                  "lock, and its ledger records no end", log_path=log_path)
         if time.monotonic() > deadline:
             raise RunDied(run_id, f"the backend (pid {pid}) held no run lock within {limit:g} s "
                                   "(orchestration.yaml run_launch_wait_s)", log_path=log_path)
@@ -503,13 +515,29 @@ async def run_research_nohup(
         if stream is not None:
             offset = _drain_jsonl(jsonl, offset, chatter, stream)
 
-    def _relaunch_resume() -> None:
+    relaunched: int | None = None  # the ledger's end when this call re-launched the run under --resume
+
+    async def _relaunch_resume() -> None:
         """Re-launch a dead/failed backend under --resume to continue from its ledger;
         refuse if the run is somehow still alive."""
+        nonlocal relaunched
         if is_run_alive(rdir):
             raise RuntimeError(f"refusing to resume run {rid}: it is still running (it holds its run lock).")
-        _launcher(request, rid, rdir, chatter=chatter, report_formats=formats,
-                  human_channel=human_channel, resume=True)
+        relaunched = ledger_end(jsonl) if jsonl.is_file() else 0
+        # Off the event loop: the launcher waits for its backend to hold the run's lock (a second or more).
+        await asyncio.to_thread(_launcher, request, rid, rdir, chatter=chatter, report_formats=formats,
+                                human_channel=human_channel, resume=True)
+
+    def _refused_resume() -> None:
+        """A resume this call launched that its backend refused (its own ``run.end`` refused, the ledger's
+        last line past the relaunch) is told to the caller as such, never as the run's earlier end."""
+        if relaunched is None:
+            return
+        rows = list(read_rows(jsonl, start=relaunched, end=ledger_end(jsonl)))
+        if rows and rows[-1].get("event") == RUN_END and (rows[-1].get("data") or {}).get("status") == "refused":
+            partial, log = _partial(rdir)
+            raise RunDied(rid, f"the resume was refused: {(rows[-1].get('data') or {}).get('error')}",
+                          log_path=log, partial=partial)
 
     status = run_status(rdir)
     if status == "done":
@@ -521,18 +549,18 @@ async def run_research_nohup(
                 raise
             # A crashed run (`run.end` failed) or a stopped one (`run.end` stopped, CLAUDE.md §9.7: a
             # `/stop`ped run is resumable) + resume → continue from its ledger.
-            _relaunch_resume()
+            await _relaunch_resume()
     elif status == "dead":
         _pump()
         if not resume:
             partial, log = _partial(rdir)
             raise RunDied(rid, "process is gone and its ledger records no end",
                           log_path=log, partial=partial)
-        _relaunch_resume()
+        await _relaunch_resume()
     elif status == "absent":
         topology = topology_file(rdir, topology)
-        _launcher(request, rid, rdir, chatter=chatter, report_formats=formats,
-                  human_channel=human_channel, topology=topology, resume=resume)
+        await asyncio.to_thread(_launcher, request, rid, rdir, chatter=chatter, report_formats=formats,
+                                human_channel=human_channel, topology=topology, resume=resume)
 
     # Alive (a prior launch still running) or just launched → tail to a terminal state,
     # streaming new monitor events as they land. Follow faster than the status poll when
@@ -544,6 +572,7 @@ async def run_research_nohup(
         status = run_status(rdir)
         if status == "done":
             _pump()
+            _refused_resume()
             return reconstruct_run(request, rdir, rid)
         if status == "dead":
             _pump()

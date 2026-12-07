@@ -431,3 +431,8 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   existed reads died; on an NFS data dir mounted `local_lock` the lock is per host; a run from before the lock (no
   `run.lock`) is never judged dead by a sweep or prune; two launches of one id at once: the second's launcher can
   return the first's lock (the second backend exits refused).
+- 2026-12-07 — Row L review (`logs/dev/reviews/ui_runtime_L.md`): `RunLaunch.start` holds the run's lock (released by
+  `release()`), so a launch outside `run_research` (live cells, the oracle's drivers) is swept and pruned once its
+  process is gone (L-1); `run_research_nohup` raises `RunDied` "the resume was refused: …" when the resume it launched
+  ended `refused` (L-2), launches off the event loop (`asyncio.to_thread`, L-7); `run_status` reads only the ledger's
+  last 64 KiB (`_ends_with_run_end`, L-6); a backend gone without an end is named so (L-10).

@@ -77,3 +77,19 @@ def test_the_backend_argv_adds_the_resume_flag():
     argv = d._backend_argv("q", "rid_n", chatter=5, report_formats=None, human_channel="none",
                            topology=None, resume=False)
     assert "--resume" not in argv and "q" in argv
+
+
+def test_a_resume_its_backend_refuses_is_told_as_refused_not_as_the_earlier_end(rundir):
+    """Review L-2: a stopped run re-launched under --resume whose backend refuses the resume (its own
+    ``run.end`` refused, past the relaunch) raises ``RunDied`` naming the refusal, never the earlier stop."""
+    rid = resolve_run_id("q_refused"); rd = rundir(rid)
+    _line(rd, "run.end", {"status": "stopped", "error": "human /stop"})
+
+    def _fake_launch(request, run_id, run_directory, **kw):
+        _line(run_directory, "run.resume.refused", {"error": "the toolkit holds uncommitted edits"})
+        _line(run_directory, "run.end", {"status": "refused", "error": "Resume refused: uncommitted edits"})
+        return 7
+
+    with pytest.raises(RunDied, match="the resume was refused: Resume refused: uncommitted edits"):
+        asyncio.run(run_research_nohup("q_refused", resume=True, poll_s=0.01, _launcher=_fake_launch))
+

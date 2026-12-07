@@ -45,6 +45,7 @@ def test_a_launch_binds_starts_holds_and_ends(make_store, monkeypatch, tmp_path)
     """Entered: the contract and the stores are bound to the run, the
     store is reconciled under the run's reconciler login, and ``hold`` gives the stop channel the
     keys. Left: every key revoked, contract and stores released."""
+    from auto_research import run_lock
     from auto_research.monitor import RunMonitor
 
     monkeypatch.setenv("AUTO_RESEARCH_RUNTIME_DIR", str(tmp_path / "runtime"))
@@ -61,8 +62,10 @@ def test_a_launch_binds_starts_holds_and_ends(make_store, monkeypatch, tmp_path)
             seen["contract_bound"] = RUN in runtime._CONTRACT_RUNS
             seen["credentials"] = control.credentials is launch.keys
             seen["keys"] = launch.keys
+            seen["locked"] = run_lock.held(RUN)  # review L-1: a launch outside run_research holds the run's lock
 
     asyncio.run(go())
+    assert seen["locked"] and run_lock.gone(RUN)  # released at the end: a later sweep reads it ended
     assert seen["held"] == [(runtime.RECONCILER_UNIT, "reconciler")]
     assert seen["stores_bound"] and seen["contract_bound"] and seen["credentials"]
     assert not seen["keys"].pending()
