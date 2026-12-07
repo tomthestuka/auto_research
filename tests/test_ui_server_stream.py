@@ -268,3 +268,22 @@ def test_a_fold_that_fails_sends_an_error_with_a_long_retry_and_closes(tmp_path,
             assert events.retry == stream.ERROR_RETRY_MS >= 60_000
         finally:
             events.close()
+
+
+def test_a_resume_of_a_dead_run_sends_each_thing_once_then_end(tmp_path, monkeypatch):
+    """Guard (S2b review F2): reconnecting after the run's process died, with rows after the cut that change
+    units the re-send also carries, sends the run once (died), each unit once, then ``end``: the re-send
+    repeats nothing."""
+    path = _ledger(tmp_path, monkeypatch)
+    rows = priced_ledger(path)
+    with served(_app) as base:
+        events = _Events(base, last=rows[3]["sequence"])
+        try:
+            assert events.ended.wait(REACH_S), "the server ended the stream"
+            kinds = [e for e, _, _ in events.got]
+            assert kinds.count("run") == 1 and kinds[-1] == "end"
+            assert [d["state"] for e, _, d in events.got if e == "run"] == ["died"]
+            units = [d["instance"] for e, _, d in events.got if e == "unit"]
+            assert sorted(units) == ["overseer", "reviewer", "worker"], "each unit once"
+        finally:
+            events.close()
