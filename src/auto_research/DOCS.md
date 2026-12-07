@@ -243,6 +243,11 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `refused` raising with the error the backend wrote (review L-2), or its exit with neither, raising with the
   `ResumeRefused` line its `backend.log` printed (also when the launcher's `RunDied` names a backend that
   exited before its lock), else naming the log; bounded by `run_launch_wait_s`, past which it returns).
+  `LaunchFailed {reason}` (a `RuntimeError`, `str` its reason; row E1 of ui_e2e): raised by `launch` and `resume`
+  when the backend does not start, for every way the start fails: the launcher's `RunDied` (its own words: died
+  before its lock, or no lock within `run_launch_wait_s`, when it may still be starting; a resume whose log names a refused resume stays
+  `ResumeRefusedError`), an `OSError`, the start helper's `CalledProcessError` (its exit and stderr) or its 60 s
+  `TimeoutExpired`; `LaunchDuplicate`, `LaunchRefused` and `ResumeRefusedError` unchanged.
   `report_folder(run_id, version)` the router's folder of that report version (`graph.router.version_path`,
   creating nothing; an unsafe id a `ValueError`, `detached.check_run_id`); `connect(run_id)` an
   `httpx.AsyncClient` over the run's UI socket, its own async context manager, reaching it through its folder's
@@ -602,3 +607,5 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   `async with`'s exit too (F1); the run-id refusal reads only the id rule (F3); a delivery's recorded segment
   this runtime cannot read shows its text plain (F11); tests patch the launcher and pin the resume's
   decision branches, the printed text over odd shapes, the recipient filter and the restored segments.
+- 2026-12-07 — Row E1 (module ui_e2e): `run_access.LaunchFailed {reason}`, one type for every way a launch's or
+  resume's backend does not start (`RunDied`, `OSError`, `CalledProcessError`, `TimeoutExpired`).

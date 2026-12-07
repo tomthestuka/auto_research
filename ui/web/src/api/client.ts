@@ -1,9 +1,10 @@
 // Contract C, one typed call per endpoint (row F). URLs are absolute, built on window.location.origin.
 import { useAuth } from '@/store/auth'
 import type {
-  AnswerBody, Channel, CheckBody, DesignSchemas, LaunchBody, Launched, Models, Problem, Reply, RunSummary,
-  SessionView, SteerBody, StatusBody, Templates, Topology,
+  AnswerBody, Channel, DesignSchemas, Launched, Models, Problem, RunSummary, SessionView, SteerBody, StatusBody,
+  TalkReply, Templates, Topology,
 } from '@/types/api'
+import type { DesignCheck, DesignLaunch } from '@/types/view'
 
 /** How often the runs list is refetched (main's ruling 9; also on window focus). */
 export const RUNS_REFETCH_MS = 10_000
@@ -61,13 +62,13 @@ export async function getSession(runId: string, instance: string): Promise<Sessi
   return get(`/api/runs/${seg(runId)}/units/${seg(instance)}/session`)
 }
 /** 201 → {run_id}; 409 → ApiError whose body is a `Duplicate`; 422 → ApiError whose body is `Problems`. */
-export async function launchRun(body: LaunchBody): Promise<Launched> { return post('/api/runs', body) }
+export async function launchRun(body: DesignLaunch): Promise<Launched> { return post('/api/runs', body) }
 /** 202 → {run_id}; a refusal → ApiError (404 or 409) whose body is `{reason}`. */
 export async function resumeRun(runId: string): Promise<Launched> { return post(`/api/runs/${seg(runId)}/resume`) }
-export async function answer(runId: string, body: AnswerBody): Promise<Reply> { return post(`/api/runs/${seg(runId)}/answer`, body) }
-export async function steer(runId: string, body: SteerBody): Promise<Reply> { return post(`/api/runs/${seg(runId)}/steer`, body) }
-export async function status(runId: string, body: StatusBody): Promise<Reply> { return post(`/api/runs/${seg(runId)}/status`, body) }
-export async function stop(runId: string): Promise<Reply> { return post(`/api/runs/${seg(runId)}/stop`) }
+export async function answer(runId: string, body: AnswerBody): Promise<TalkReply> { return post(`/api/runs/${seg(runId)}/answer`, body) }
+export async function steer(runId: string, body: SteerBody): Promise<TalkReply> { return post(`/api/runs/${seg(runId)}/steer`, body) }
+export async function status(runId: string, body: StatusBody): Promise<TalkReply> { return post(`/api/runs/${seg(runId)}/status`, body) }
+export async function stop(runId: string): Promise<TalkReply> { return post(`/api/runs/${seg(runId)}/stop`) }
 /** The JSON Schemas of `Topology`, `SeatSpec` and `UnitDefinition`, by name. */
 export async function designSchemas(): Promise<DesignSchemas> { return get('/api/design/schemas') }
 /** The seat form's schema: the editable fields only, their choices filled (Q8). */
@@ -81,7 +82,7 @@ export async function channels(): Promise<Channel[]> { return get('/api/design/c
 export async function defaultTopology(): Promise<Topology> { return get('/api/design/default-topology') }
 /** The topology a past run was launched with. */
 export async function runTopology(runId: string): Promise<Topology> { return get(`/api/design/runs/${seg(runId)}/topology`) }
-export async function check(body: CheckBody): Promise<Problem[]> { return post('/api/design/check', body) }
+export async function check(body: DesignCheck): Promise<Problem[]> { return post('/api/design/check', body) }
 
 /** The report page of one version (`report.html`). */
 export function reportUrl(runId: string, version: number): string {

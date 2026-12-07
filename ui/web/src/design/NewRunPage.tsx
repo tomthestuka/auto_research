@@ -16,7 +16,8 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { AgentMap } from '@/map/AgentMap'
 import { cn } from '@/lib/utils'
-import type { Duplicate, LaunchBody, Problem, Problems, Topology } from '@/types/api'
+import type { Duplicate, Problem, Problems, Topology } from '@/types/api'
+import type { DesignLaunch } from '@/types/view'
 import { DuplicateDialog } from './DuplicateDialog'
 import { RequestPanel } from './RequestPanel'
 import { SeatPanel } from './SeatPanel'
@@ -62,17 +63,17 @@ function useCheckAndLaunch() {
   const store = useDesignStore()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const [dup, setDup] = useState<{ duplicate: Duplicate; body: LaunchBody } | null>(null)
+  const [dup, setDup] = useState<{ duplicate: Duplicate; body: DesignLaunch } | null>(null)
   const [busy, setBusy] = useState(false)
 
-  const body = useCallback((): LaunchBody | null => {
+  const body = useCallback((): DesignLaunch | null => {
     const s = store.getState()
     return s.topology ? { request: toRequest(s.request), topology: sendable(s.topology), channel: s.channel } : null
   }, [store])
 
   /** Posts the check: the problems it found, what was checked and whether the page still holds it (an answer to
    *  an older draft is not shown); null when it could not be asked (the reason shown). */
-  const runCheck = useCallback(async (): Promise<{ problems: Problem[]; sent: LaunchBody; current: boolean } | null> => {
+  const runCheck = useCallback(async (): Promise<{ problems: Problem[]; sent: DesignLaunch; current: boolean } | null> => {
     const sent = body()
     if (!sent) return null
     const revision = store.getState().revision
@@ -95,7 +96,7 @@ function useCheckAndLaunch() {
   }, [navigate, queryClient])
 
   /** Posts the launch; 409 opens the duplicate dialog, 422 lists the problems as the check's. */
-  const post = useCallback(async (launch: LaunchBody) => {
+  const post = useCallback(async (launch: DesignLaunch) => {
     const revision = store.getState().revision
     try {
       const launched = await launchRun(launch)

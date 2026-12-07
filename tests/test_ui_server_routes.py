@@ -61,10 +61,6 @@ def launches(monkeypatch):
         process.wait()
 
 
-#: Row E1 of module ui_e2e (``tmp_plan_module_ui_e2e.md``): the design routes typed, one launch failure.
-E1 = pytest.mark.xfail(strict=True, reason="row E1 (ui_e2e): typed design routes and run_access.LaunchFailed")
-
-
 # ── quick: the design routes and refusals that need no run ────────────────────────────────────
 
 
@@ -311,7 +307,6 @@ def _answer_schema(document: dict, path: str) -> dict:
     return document["paths"][path]["get"]["responses"]["200"]["content"]["application/json"]["schema"]
 
 
-@E1
 def test_the_openapi_documents_what_each_design_route_answers():
     """The web's types are generated from the server's OpenAPI alone, so every shape a design route answers
     or a body takes is a named component there, each the runtime's own model (``auto_research.schemas``)."""
@@ -332,7 +327,6 @@ def test_the_openapi_documents_what_each_design_route_answers():
         assert set(schemas[model.__name__]["properties"]) == set(model.model_json_schema()["properties"]), model
 
 
-@E1
 def test_a_recorded_topology_in_an_older_shape_is_409_with_why(tmp_path, monkeypatch):
     """Main's ruling Q2: a run whose ``run.start`` recorded a topology today's ``Topology`` does not read (a
     run from an older shape) answers 409 with why, never a 500 from the response's validation."""
@@ -375,11 +369,13 @@ def _spawn_errors() -> list:
             subprocess.TimeoutExpired(["python", "-c", "spawner"], 60)]
 
 
-@E1
-@pytest.mark.parametrize("error", _spawn_errors(), ids=["oserror", "calledprocesserror", "timeout"])
-def test_a_launch_whose_start_fails_raises_launch_failed_with_why(tmp_path, monkeypatch, error):
+@pytest.mark.parametrize("error,why", list(zip(_spawn_errors(), ["No space left on device", "the spawner failed",
+                                                                 "60 s"])),
+                         ids=["oserror", "calledprocesserror", "timeout"])
+def test_a_launch_whose_start_fails_raises_launch_failed_with_why(tmp_path, monkeypatch, error, why):
     """Main's ruling (ui_server S4b review F2): every way the detached start fails is one typed
-    ``run_access.LaunchFailed`` carrying why, for launch and for resume alike."""
+    ``run_access.LaunchFailed`` carrying why (the error's own words, the helper's stderr, the timeout's seconds;
+    E1 review F1), for launch and for resume alike."""
     from auto_research import run_access
     from auto_research.env import RUNTIME_DIR_ENV
 
@@ -387,10 +383,9 @@ def test_a_launch_whose_start_fails_raises_launch_failed_with_why(tmp_path, monk
     _failing_spawn(monkeypatch, error)
     with pytest.raises(run_access.LaunchFailed) as raised:
         run_access.launch({"question": "What do the band ratios show?"}, run_access.default_topology(), new_id=True)
-    assert raised.value.reason and str(raised.value) == raised.value.reason
+    assert why in raised.value.reason and str(raised.value) == raised.value.reason
 
 
-@E1
 def test_a_launch_whose_backend_dies_raises_launch_failed(tmp_path, monkeypatch, dying_launches):
     """The backend that exits before it holds the run's lock (the launcher's ``RunDied``) is the same typed
     failure, its reason naming the death."""
@@ -403,7 +398,6 @@ def test_a_launch_whose_backend_dies_raises_launch_failed(tmp_path, monkeypatch,
     assert "exited" in raised.value.reason
 
 
-@E1
 @pytest.mark.slow
 @pytest.mark.parametrize("error,why", list(zip(_spawn_errors()[:2], ["No space left on device", "spawner"])),
                          ids=["oserror", "calledprocesserror"])
@@ -420,7 +414,6 @@ def test_a_launch_whose_start_fails_is_500_with_why(tmp_path, monkeypatch, error
     assert answer.status_code == 500 and why in answer.json()["reason"], answer.text
 
 
-@E1
 @pytest.mark.slow
 def test_a_resume_whose_start_fails_is_500_with_why(tmp_path, monkeypatch):
     import json as _json_module

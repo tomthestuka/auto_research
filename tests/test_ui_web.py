@@ -58,11 +58,6 @@ def test_the_app_takes_its_colours_from_the_theme():
     assert not (WEB / "src" / "theme-fallback.css").exists()
 
 
-#: Row E1 of module ui_e2e (``tmp_plan_module_ui_e2e.md``): the web's types come from the server's own OpenAPI.
-E1 = pytest.mark.xfail(strict=True, reason="row E1 (ui_e2e): the web's types from the server's OpenAPI file")
-
-
-@E1
 def test_the_types_come_from_the_ui_servers_openapi_file():
     """`src/types/api.ts` names the server's `ui/server/openapi.json` as its source and that file's hash; no
     hand-kept OpenAPI fixture remains beside it (one source of the contract's types)."""
@@ -73,6 +68,15 @@ def test_the_types_come_from_the_ui_servers_openapi_file():
     assert match[1] == server.relative_to(UI).as_posix(), "regenerate: `npm run types` in ui/web"
     assert match[2] == hashlib.sha256(server.read_bytes()).hexdigest(), "regenerate: `npm run types` in ui/web"
     assert not (WEB / "src" / "test" / "openapi.fixture.json").exists(), "the hand-kept fixture is retired"
+
+
+def test_each_contract_model_is_one_generated_type():
+    """Guard (row E1): `src/types/api.ts` exports exactly the OpenAPI's component schemas, each under its own name
+    (beside the generator's root `ApiSchemas`): a field holding a model refers to its type, never to a copy
+    (`TopologyCaps1`) the compiler makes of a `$ref` with a description beside it."""
+    exported = set(re.findall(r"^export (?:interface|type) (\w+)", (WEB / "src" / "types" / "api.ts").read_text(), re.M))
+    components = set(json.loads((UI / "server" / "openapi.json").read_text())["components"]["schemas"])
+    assert exported - {"ApiSchemas"} == components
 
 
 def test_the_packaging_is_reproducible_and_runs_no_install_scripts():

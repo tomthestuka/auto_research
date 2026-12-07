@@ -1,10 +1,10 @@
 // The run view's notices (row R): a server reply or a refusal shown as a toast, and the local clock formats.
 import { toast } from 'sonner'
 import { apiUrl, errorText } from '@/api/client'
-import type { Reply } from '@/types/api'
+import type { TalkReply } from '@/types/api'
 
 /** The server's reply text: a notice, or an error notice when it says it did not act (`ok` false). */
-export function showReply(reply: Reply): void {
+export function showReply(reply: TalkReply): void {
   if (reply.ok) toast(reply.text)
   else toast.error(reply.text)
 }

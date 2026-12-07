@@ -11,7 +11,7 @@ import { useSeatSchema, useTemplates } from '@/api/queries'
 import { errorText } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import type { Problem, SeatSpec, Templates } from '@/types/api'
+import type { Problem, SeatSpec, Templates, UnitDefinition } from '@/types/api'
 import { useDesign, useDesignStore } from './store'
 import { addChild, problemSeat, removeSeat, spawnOf } from './team'
 import { seatValidator } from './validator'
@@ -23,7 +23,7 @@ const PLACEHOLDER_FIELDS = ['summary', 'model', 'prompt', 'report', 'source'] as
 const OBJECT_FIELDS = ['grant', 'reach', 'caps'] as const
 
 function seatUiSchema(seat: SeatSpec, templates: Templates | undefined): UiSchema {
-  const template = templates?.[seat.definition] ?? {}
+  const template: Partial<UnitDefinition> = templates?.[seat.definition] ?? {}
   const edits: UiSchema = {
     'ui:order': ['model', 'summary', 'grant', '*'],
     'ui:description': `Edits over the ${seat.definition} template: a field left empty keeps the template's value; an object field (grant, reach, caps) you edit replaces the template's whole object, its unset parts taking their defaults.`,
