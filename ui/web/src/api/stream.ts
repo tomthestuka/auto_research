@@ -46,7 +46,8 @@ export function useRunStream(runId: string | undefined): Connection {
   // way (Resume's reopenRunStream) is not doubled.
   const listed = useRuns()
   const fetched = useRun(runId)
-  const endedAt = useRef<number | null>(null)
+  // fetches counted at the end (react-query's per-query update counts: order by sequence, never the clock)
+  const endedAt = useRef<{ listed: number; fetched: number } | null>(null)
   useEffect(() => {
     if (runId === undefined) return
     const now = useRunView.getState().runs[runId]?.connection
@@ -54,20 +55,26 @@ export function useRunStream(runId: string | undefined): Connection {
       endedAt.current = null
       return
     }
-    endedAt.current ??= Date.now()
+    const count = {
+      listed: client.getQueryState(queryKeys.runs)?.dataUpdateCount ?? 0,
+      fetched: client.getQueryState(queryKeys.run(runId))?.dataUpdateCount ?? 0,
+    }
+    endedAt.current ??= count
     const since = endedAt.current
     const listedRun = listed.data?.find((r) => r.id === runId)
     const runningAgain =
-      (listed.dataUpdatedAt > since && listedRun?.state === 'running') ||
-      (fetched.dataUpdatedAt > since && fetched.data?.state === 'running')
+      (count.listed > since.listed && listedRun?.state === 'running') ||
+      (count.fetched > since.fetched && fetched.data?.state === 'running')
     if (runningAgain) reopenRunStream(runId)
-  }, [runId, connection, listed.data, listed.dataUpdatedAt, fetched.data, fetched.dataUpdatedAt])
+    // the update times only wake this effect; the order is read from the counts
+  }, [runId, client, connection, listed.data, listed.dataUpdatedAt, fetched.data, fetched.dataUpdatedAt])
 
   return connection
 }
 
 /** Opens the run's stream again from a fresh snapshot, if the shell has it open: after a resume (a stream that
- *  ended with `end` or `error` stays closed until then). */
+ *  ended with `end` or `error` stays closed until then). It replaces a stream already open (row R's contract: a
+ *  resume always reopens), so at most one stream is open at a time. */
 export function reopenRunStream(runId: string): void {
   useRunView.getState().reopen(runId)
 }

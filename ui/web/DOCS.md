@@ -78,8 +78,9 @@ channels, topologies) lives in react-query's cache. The open run's live view com
   `reopenRunStream(runId)` opens the open run's stream again from a fresh snapshot (row R calls it after a 202
   resume). A stream that `ended` keeps watching (ui_server S2b F1): once the runs list or the run's summary,
   fetched after the end, shows the run running again, one fresh stream opens with no Last-Event-ID; a "running"
-  fetched before the end does not count, so a stale list cannot reopen it in a loop, and a reopen already under
-  way is not doubled.
+  fetched before the end does not count (react-query's update counts at the end, by sequence, never the clock),
+  so a stale list cannot reopen it in a loop. `reopenRunStream` always reopens (row R's contract: a resume
+  reopens), replacing a stream already open: two streams are never open at once.
 - **A stream the browser gave up on** (a non-200 answer) reports `closed`; the shell then asks
   `GET /api/runs/{id}` once, so a 401 (the UI server restarted with a new cookie key) shows the sign-in page,
   and anything else shows "Disconnected" on the run's sidebar entry.
@@ -195,7 +196,7 @@ unmount or a run change. Called by `AppShell` only. `reopenRunStream(runId)`: op
 summary through `useRunSummary`), `units` (by instance), `conversation` (in seq order), `lastSeq`, `connection`, `streamError`}; `epochs`, `reopen(runId)`;
 `emptyRunView()`, `resetRunViewStore()` (tests). `apply`: `run` and `end` merge, `error` keeps its reason, `unit` upserts by instance,
 `conversation` upserts by entry `seq` in seq order, `activity` only moves `lastSeq` (the highest seq applied). **`store/auth.ts`** — `useAuth {signedOut, setSignedOut}`. **`store/theme.ts`** —
-`useTheme {theme: light | dark, setTheme}`, `applyTheme()`.
+`useTheme {theme: light | dark, setTheme}`, `applyTheme()`, `THEME_KEY` (the key `public/theme-init.js` reads).
 
 **`layout/`** — `AppShell({children?})` (the routed page through `<Outlet/>` when no children), `dayOf(iso)`;
 `SignInPage`; `ErrorBoundary({children, resetKey?})` (a new `resetKey` clears the error without a remount).
@@ -368,3 +369,6 @@ Run-view names (plan §4b, as built): region "Team map", region "Overseer", regi
 - 2026-12-07 — Rows F3 and F4: a stream that ended keeps watching and opens one fresh stream when a list fetched
   after the end shows the run running (ui_server S2b F1); the theme drawn before first paint by
   `public/theme-init.js` (main's ruling F2-b).
+- 2026-12-07 — Rows F3/F4 review (`logs/dev/reviews/ui_web_F3.md`): the watch orders by update counts, not the
+  clock; `THEME_KEY` shared with the head script (a
+  test); the system-theme listener falls back to `addListener` (Safari before 14).
