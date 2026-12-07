@@ -658,12 +658,16 @@ class ParentNotice(Hook):
                 f"{unit}'s turn ended on a fault in the runtime's own code {cause}. "
                 f"{unit} filed nothing this turn; weigh its work as missing."
             )
-        told = await _tell(self.role, parent, unit, text)
+        told, noticed = await _notice(self.role, parent, unit, text)
         fault.told = parent if told else None
+        fault.noticed = parent if noticed else None  # on the record: later readers send no second notice (row T4)
         return {"parent": parent, "parent_told": told}
 
 
-async def _tell(role: Any, parent: str, unit: str, text: str) -> bool:
+async def _notice(role: Any, parent: str, unit: str, text: str) -> tuple[bool, bool]:
+    """Send ``text`` to ``parent``: ``(told, noticed)``. ``told``: a person or a seat reads it (a channel posted
+    it, or the parent's inbox took it); ``noticed``: the notice is on the record, told or not (a human edge
+    whose channel posts nothing records it for the UI: noticed, nobody told; ruling 5, row T4)."""
     from auto_research.hitl.router import HUMAN
 
     if parent == HUMAN:
@@ -671,24 +675,24 @@ async def _tell(role: Any, parent: str, unit: str, text: str) -> bool:
         handler = getattr(router, "human_handler", None)
         notify = getattr(handler, "notify", None)
         if notify is None:
-            return False
+            return False, False
         try:
             result = notify(text)
             if hasattr(result, "__await__"):
                 await result
         except Exception:  # noqa: BLE001 — the fault is the news; a failed notice is recorded as untold
-            return False
+            return False, False
         from auto_research.hitl.edge import channel_notify
 
-        return channel_notify(handler) is not None  # a line only the UI shows tells nobody (ruling 5)
+        return channel_notify(handler) is not None, True  # a line only the UI shows tells nobody (ruling 5)
     # A notice reaches a seat on the run's channel only (as `SeatRouter._resume` checks), so
     # `parent_told` is true only when the parent's inbox is one a turn of it reads.
     router = getattr(role, "channel", None)
     control = getattr(role, "run_control", None)
     if router is None or control is None or parent not in router.directory(unit):
-        return False
+        return False, False
     control.add_steer(parent, text, sender=unit, kind="notice")
-    return True
+    return True, True
 
 
 def _interrupted_spawn(call: Any, rows: Sequence[Mapping[str, Any]]) -> str | None:

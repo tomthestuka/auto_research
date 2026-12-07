@@ -2,8 +2,8 @@
 
 Every model is built by ``run_access`` from production's own records (the run's ledger, its receipt store,
 the configuration); none holds a value of its own. A text is a list of :data:`Segment`: plain text, and each
-cited value in the box the runtime decided (``provenance.bindings.text_segments``, the sibling of the agent
-view's ``render_values``).
+cited value in the box the runtime decided (``provenance.bindings.text_segments``, the decision a model's
+text is printed from too: ``bindings.print_segments``).
 """
 
 from __future__ import annotations

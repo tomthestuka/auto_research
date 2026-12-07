@@ -121,6 +121,17 @@ def restart_refusal_text(failed: Any, window: int, above: str) -> str:
             f"your children could not do, or ask {who} how to go on with message(to=\"{above}\").")
 
 
+def alerted_notices(rows: Any) -> set[str]:
+    """The restart alerts a run already raised, by notice id, read from its refusal lines: delivered (``True``,
+    ``earlier``) or recorded for the UI on a channel that posts nothing (``recorded``; row T4), so a resume
+    raises none of them again."""
+    return {str(data.get("notice")) for row in rows
+            if row.get("event") in ("spawn.refused", REBRIEF_REFUSED, REGRANT_REFUSED)
+            and isinstance(data := row.get("data") or {}, Mapping) and data.get("rule") == RESTART
+            and (data.get("delivered") in (True, "earlier") or data.get("recorded"))
+            and data.get("notice")}
+
+
 def restart_alert_text(parent: str, tool: str, failed: Any, window: int, *, human: bool) -> str:
     """What ``parent``'s own parent reads when ``parent``'s ``tool`` call was refused by its restart
     intensity (row 6a A): a seat by an alert in its inbox, the human by the run's notify."""
@@ -1159,7 +1170,9 @@ class Spawner:
         """For a restart-intensity refusal of ``parent``'s ``tool`` call: its own parent told (an alert in
         a seat's inbox that wakes it; the human by the run's notify), once per newest failed turn (its id
         ``restart/<parent>/<child>/<key>``). Returns what the refusal line records: ``{told, notice,
-        delivered}`` (``delivered`` ``earlier`` for an alert sent before); ``{}`` for any other rule."""
+        delivered}`` (``delivered`` ``earlier`` for an alert sent before; on a human channel that posts nothing,
+        ``delivered`` false and ``recorded`` true, then ``earlier``: its ``hitl.notice`` is the one record, row T4);
+        ``{}`` for any other rule."""
         from auto_research.hitl.router import HUMAN
 
         failed = getattr(exc, "failed", None)
@@ -1169,14 +1182,17 @@ class Spawner:
         newest = failed[-1]
         msg_id = f"restart/{parent}/{newest.child}/{newest.key}"
         told: dict[str, Any] = {"told": above, "notice": msg_id}
-        if msg_id in self._alerted:
-            return {**told, "delivered": "earlier"}
-        text = restart_alert_text(parent, tool, failed, self.run.restart_window, human=above == HUMAN)
         router = getattr(self.context, "router", None)
-        if above == HUMAN:
-            from auto_research.hitl.edge import channel_notify
+        handler = getattr(router, "human_handler", None) if above == HUMAN else None
+        from auto_research.hitl.edge import channel_notify
 
-            handler = getattr(router, "human_handler", None)
+        # A human channel that posts nothing (a UI-only or terminal run) records the alert for the UI only:
+        # nobody is told (ruling 5), and it is recorded once (``recorded``; one record per fault, row T4).
+        record_only = above == HUMAN and channel_notify(handler) is None
+        if msg_id in self._alerted:
+            return {**told, "delivered": False, "recorded": "earlier"} if record_only else {**told, "delivered": "earlier"}
+        text = restart_alert_text(parent, tool, failed, self.run.restart_window, human=above == HUMAN)
+        if above == HUMAN:
             notify = getattr(handler, "notify", None)
             try:
                 if notify is None:
@@ -1184,10 +1200,11 @@ class Spawner:
                 result = notify(text)
                 if hasattr(result, "__await__"):
                     await result
-                if channel_notify(handler) is None:  # recorded for the UI only: nobody told (ruling 5)
-                    raise RuntimeError("the human channel posts no notice (recorded on the ledger for the UI)")
             except Exception as error:  # noqa: BLE001 — recorded on the refusal line, never the call's fault
                 return {**told, "delivered": False, "notice_error": repr(error)}
+            if record_only:
+                self._alerted.add(msg_id)
+                return {**told, "delivered": False, "recorded": True}
         else:
             control = self.context.run_control
             if control is None:
@@ -2186,10 +2203,7 @@ class Spawner:
         self._mark_restored_stops(rows, stopped)
         # Each parent's restart intensity (row 6a A): its child turns and the alerts already delivered.
         self.child_turns = child_turns(rows)
-        self._alerted = {str(data.get("notice")) for row in rows
-                         if row.get("event") in ("spawn.refused", REBRIEF_REFUSED, REGRANT_REFUSED)
-                         and isinstance(data := row.get("data") or {}, Mapping) and data.get("rule") == RESTART
-                         and data.get("delivered") in (True, "earlier") and data.get("notice")}
+        self._alerted = alerted_notices(rows)
         try:
             held = set(json.loads(record_path(run_id).read_text(encoding="utf-8")))
         except (OSError, ValueError):

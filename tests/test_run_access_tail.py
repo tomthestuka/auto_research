@@ -302,6 +302,22 @@ def test_a_report_s_segments_print_what_the_model_reads(tmp_path, document, with
     assert print_segments(_reader_segments(item, store)) == json.dumps(_for_reader(item, store),
                                                                        ensure_ascii=False, indent=1)
 
+    # Independent of every printer (review T4 #7): what the reader reads, built by hand. With a store each
+    # written ⟦ ⟧ reads as a bracket and the citation as its box; without one the document reads as dumped.
+    def by_hand(value):
+        if isinstance(value, str):
+            return value.replace("⟦", "[").replace("⟧", "]") if store is not None else value
+        if isinstance(value, list):
+            return [by_hand(v) for v in value]
+        if isinstance(value, dict):
+            return {k: by_hand(v) for k, v in value.items()}
+        return value
+
+    expected = by_hand(document)
+    if store is not None:
+        expected["cited"] = f"kT ⟦evidence 1.23 {fit}#/kT⟧ and more"
+    assert print_segments(_reader_segments(item, store)) == json.dumps(expected, ensure_ascii=False, indent=1)
+
 
 def _resume_ready(run_id: str) -> None:
     from tests.test_run_access import _record, _started
@@ -362,6 +378,7 @@ def test_a_resume_whose_backend_dies_before_its_lock_names_its_logged_refusal(ru
 
 
 @pytest.mark.slow
+@pytest.mark.real_backend  # production's launcher starts the backend, which refuses before any model call
 def test_a_resume_the_backend_refuses_raises_with_the_backend_s_own_reason(runtime):
     """Review L-2: a resume ``run_access`` lets go but the detached backend refuses (here: the run recorded
     report jobs this runtime cannot bind, which only the backend checks) raises ``ResumeRefusedError`` with

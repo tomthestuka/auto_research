@@ -37,6 +37,9 @@ the run, and prints the root's last report (whether it was accepted, and its rat
   running"). How the run ended is its ledger's last line, `run.end {status}` (`finished`, `stopped`: exit
   130, `failed`: a crash, re-raised, `refused`: a refused resume or launch, re-raised), written by
   `run_research`; no `result.json` (retired, row L). Exit codes are unchanged.
+- `--check FILE.json` (row C): the launch's no-model checks of `{request, topology, channel}`
+  (`graph.runtime.check_launch`), printed as `[{path, message}]` (a JSON pointer into the file); exit 0 when
+  none, 1 otherwise; runs nothing and writes nothing. `run_access.check` runs it as a subprocess.
 - `--human {auto,ui,none,cli,telegram,slack,whatsapp}` (default `auto`; the names of `hitl.resolve.CHANNELS`
   plus `auto`): the raise-to-human channel a blocked agent uses, passed as `run_research(human_channel=…)`. `auto` picks the terminal
   (stdin) when interactive, else the configured connector; `ui` takes answers from the agent map
@@ -93,3 +96,4 @@ the run, and prints the root's last report (whether it was accepted, and its rat
 - 2026-12-07 — Row T1 (module ui_runtime): `--human`'s choices are `auto` plus the names of the one channel table
   (`hitl.resolve.CHANNELS`); `--check` refuses at `/channel` `auto`, an unknown name, a channel a detached run cannot
   use (`cli`) and one whose variables are unset (`hitl.resolve.channel_problem`, the one implementation).
+- 2026-12-07 — Row T4 (module ui_runtime): docs: `--check` described under Interfaces (it was only in the changelog).

@@ -414,6 +414,23 @@ def test_a_failed_human_script_reaches_the_seat_as_a_channel_fault_and_fails_the
         asyncio.run(asyncio.wait_for(go(), timeout=120))
 
 
+def test_an_exhausted_human_script_fails_fast_on_the_drivers_own_window(tmp_path):
+    """Row T4 (main's ruling 2): the drivers' run config sets a short ``human_response_timeout_s``, so a query
+    past the human's script fails the turn within seconds, not the configured window (12 h on this machine)."""
+    import time
+
+    async def go():
+        async with open_run(tmp_path, human=[]) as run:
+            assert run.config["human_response_timeout_s"] <= 10
+            ask = ("message", {"to": "human", "text": "Which product should I tabulate?"})
+            await run.turn("worker", [ask, ("wait_for_reply", {}), *run.file_script("worker")])
+
+    started = time.monotonic()
+    with pytest.raises(ScriptError, match="past the end of the human's script"):
+        asyncio.run(asyncio.wait_for(go(), timeout=90))
+    assert time.monotonic() - started < 60
+
+
 def test_a_failed_coder_script_stops_the_coder_at_once_and_fails_the_turn(tmp_path):
     """The author process is driven from a background task: an edit past its script stops the coder
     at once (production's harness-error path), and the turn raises the script's error."""

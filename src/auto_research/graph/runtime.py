@@ -2108,12 +2108,15 @@ async def _tell_human_of_fault(exc: BaseException, human_handler: Any) -> bool |
     """Tell the human of a harness fault that ends the run untold (``HarnessFault.told`` unset:
     the reviewer's, whose parent is the human, §9.3.8). ``None`` for any other error; else whether
     a channel posted the notice (``hitl.edge.channel_notify``): a failed notice, or one only recorded for the
-    UI (a UI-only or terminal run; ruling 5), is recorded as untold."""
+    UI (a UI-only or terminal run; ruling 5), is recorded as untold. A fault whose notice is already on the
+    record for the UI (``HarnessFault.noticed``) gets no second one (one record per fault, row T4)."""
     from auto_research.harness.loop import HarnessFault, safe_str
     from auto_research.hitl.edge import channel_notify
 
     if not isinstance(exc, HarnessFault) or exc.told is not None:
         return None
+    if exc.noticed is not None:
+        return False
     notify = getattr(human_handler, "notify", None)
     if notify is None:
         return False
@@ -2128,6 +2131,7 @@ async def _tell_human_of_fault(exc: BaseException, human_handler: Any) -> bool |
             await result
     except Exception:  # noqa: BLE001 — the run's own error stands; the notice is recorded as untold
         return False
+    exc.noticed = "human"
     if channel_notify(human_handler) is None:
         return False
     exc.told = "human"

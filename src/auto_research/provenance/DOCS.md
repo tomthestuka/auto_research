@@ -16,7 +16,8 @@ report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc
                      │
                      ├ check_bindings / check_report_fields (bind + check each citation) ──► problems, each at line:col
                      ├ render_bindings (quote → text, cite → marker, value → display) for a page
-                     └ render_values ({{h#/k}} → "⟦evidence 2.72 h#/k⟧", box from boxes.box_of) for a model
+                     └ text_segments (each citation's box from boxes.box_of: plain | box segments) ──► print_segments
+                       ({{h#/k}} → "⟦evidence 2.72 h#/k⟧") for a model, as they are for the UI: one path
                        (each view prints from the tree through syntax.print_text, escaping its text)
 ```
 
@@ -306,9 +307,10 @@ report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc
   `syntax.Doc.at(offset) -> Position` (a problem's line:col);
   `bindings.display_value(value) -> str` (an int whole, a float to `DISPLAY_DIGITS` significant
   digits, `e` notation outside 1e-3..1e6); `bindings.referenced_value(lookup, binding)`;
-  `bindings.render_values(prose, lookup, *, own_source=None) -> str` — the agent view's printer, from
-  the parser's tree: each citation with a value in its box (`bindings.boxed_citation(lookup, binding)
-  -> str | None`: `⟦evidence 2.72 h#/k⟧`, `⟦choice 0.9 h#/$args/cl⟧`, `⟦fixed 2 h#/$args/band/0⟧`, a
+  `bindings.render_values(prose, lookup, *, own_source=None) -> str` — one text as a model reads it:
+  `print_segments(text_segments(prose, lookup))` (one path, row T4; production prints a delivered report
+  through `json_segments`, the same decision and printer, and tests and the oracle read through this): each citation with a value in its box
+  (`⟦evidence 2.72 h#/k⟧`, `⟦choice 0.9 h#/$args/cl⟧`, `⟦fixed 2 h#/$args/band/0⟧`, a
   quote `⟦evidence "kT = 1.23" h⟧`, a paper's value `⟦paper "1.10 ± 0.08" lib:p4 Table 2⟧`; the value
   from the receipt, a quote's span and the locator escaped; drawn only for a citation that stands, an
   evidence box only once its chain reaches a store object); a whole cite, a citation with no box and
@@ -412,17 +414,19 @@ report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc
   scope receipt that is missing, stale or flagged silently grounds nothing.
 - `bindings.boxed_parts(lookup, binding) -> (box, shown, handle, locator) | None` — the one box decision
   every reader's view prints from (the same `check_bindings`, `box_of` and store-end rule as before);
-  `bindings.draw_box(box, shown, handle, locator=None)` draws it for an agent; `boxed_citation` is the two
-  together. `bindings.text_segments(prose, lookup, *, own_source=None) -> [Segment]` (step 6b): the sibling
-  of `render_values` over the same parse and printer (`syntax.print_text`), its plain text escaped as an
-  agent's is; the segments drawn back (`draw_box`) equal `render_values` character for character.
+  `bindings.draw_box(box, shown, handle, locator=None)` draws it for an agent.
+  `bindings.text_segments(prose, lookup, *, own_source=None) -> [Segment]` (step 6b): the one decision of a
+  reader's text, over the parse (`syntax.print_text`), its plain text escaped as an agent's is: the UI shows
+  the segments as they are, and `print_segments` prints them as a model reads them (`render_values`,
+  `json_segments`; row T4, main's ruling 5: one printer, no second one beside it).
   `bindings.json_segments(document, lookup, *, indent=None) -> [dict]` (row T2, main's ruling 1): a JSON
-  document as its reader reads it (`json.dumps(…, ensure_ascii=False, indent=)` with each string printed by
-  `render_values`, as it is without a lookup), as recorded segments: the dicts of `schemas.run_view`'s
+  document as its reader reads it (`json.dumps(…, ensure_ascii=False, indent=)` with each string's
+  `text_segments`, as it is without a lookup), as recorded segments: the dicts of `schemas.run_view`'s
   segments, a box with `drawn` too, the characters the reader read for it (inside a JSON string, escaped as
   JSON escapes them), its `shown` the receipt's value unescaped; each string is marked with a nonce, the
   document dumped by `json`, each mark printed back from its string's segments. `bindings.print_segments(
-  segments) -> str` prints them back (plain text as it is, a box its `drawn`, else `draw_box`). A drawn box is
+  segments) -> str`, the one printer: `text_segments`' models or `json_segments`' dicts, plain text as it is,
+  a box its `drawn`, else `draw_box`. A drawn box is
   never read back from text: only a delivery's recorded segments are boxes (main's ruling 4; `drawn_segments`
   and `DRAWN_BOX` deleted).
 
@@ -640,3 +644,6 @@ Rulings in force:
   in `draw_box`'s format (a round-trip test keeps the two from drifting).
 - 2026-12-07 — Row T2 (module ui_runtime): `bindings.json_segments` and `print_segments` (a delivered JSON text
   as recorded segments, main's ruling 1); `drawn_segments` and `DRAWN_BOX` deleted (ruling 4).
+- 2026-12-07 — Row T4 (module ui_runtime, main's ruling 5: one printer): `render_values` is
+  `print_segments(text_segments(...))`, and `print_segments` takes `text_segments`' models as well as recorded
+  dicts, so a model's text, the oracle's and the UI's pass one path; `boxed_citation` (a second printer) deleted.

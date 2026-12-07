@@ -84,7 +84,9 @@ nothing re-spawns recursively.
   as `overseer: true`; a resume runs as its launch recorded (a run launched before row ON, holding no key,
   resumes without it). A `HarnessFault` that ends the run untold is sent to the human first
   (`_tell_human_of_fault`; `run.error` carries `human_told`, true only when a channel posted it:
-  `hitl.edge.channel_notify`, so a UI-only or terminal run records the human untold, ruling 5); the stop
+  `hitl.edge.channel_notify`, so a UI-only or terminal run records the human untold, ruling 5; a fault whose
+  notice is already on the record, `HarnessFault.noticed`, is not noticed again: one record per fault, row
+  T4); the stop
   checklist likewise is step `stop_checklist` only through a channel that posts (on a UI-only edge it is
   recorded for the UI as step `stop_checklist_recorded`, through the step's bounds; on a channel without
   `notify`, skipped); `run.summary` and `run.metrics` follow
@@ -293,6 +295,11 @@ nothing re-spawns recursively.
   the run's own reconciler login (`RECONCILER_UNIT`, `store.reconcile`); a failure recorded
   (`store.launch.error`) and raised. `StoreNotReady(RuntimeError)` — a store's servers are not running
   here, in the store's own words; the live cells skip on it and fail on a configuration defect.
+- `async check_launch(payload) -> list[{path, message}]` — the launch's model-free checks (the CLI's `--check`,
+  `run_access.check`; row C): `payload` `{request, topology, channel}`, each problem's `path` a JSON pointer into
+  it: the request as `ResearchRequest`, the topology by `launch_topology`, the channel by
+  `hitl.resolve.channel_problem` (`/channel`), then `check_seat_topology`'s first refusal (attended unless the
+  channel is missing or `none`) at `/topology/seats/<index>/<field>`. Writes nothing.
 - `hold_run(run_id, *, resume=False)` — a context manager holding the run's lock (`run_lock.hold`,
   re-entrant): `run_lock.RunStillRunning` when another process holds it, `ResumeRefused` "still running"
   for a resume. `async sweep_dead_runs(store, run_id, monitor)` (every other run with live keys whose
@@ -449,3 +456,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-07 — Row T2 (module ui_runtime): `router.version_path(run_id, version)`, the report version's folder
   created by nothing (`version_dir` makes it over it); `detached.check_run_id`, the path-safe rule
   `resolve_run_id` holds a named run to.
+- 2026-12-07 — Row T4 (module ui_runtime): `_tell_human_of_fault` notices a fault once (`HarnessFault.noticed`, main's ruling 3); docs: `check_launch` in the dictionary.

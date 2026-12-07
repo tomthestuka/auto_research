@@ -44,8 +44,6 @@ class HumanEdge:
         self.run_control = run_control
         self._open: dict[str, asyncio.Future] = {}
         self._echoes: set[asyncio.Task] = set()  # echoes in flight when no run control holds them
-        #: The channel's last error (ruling 7: the UI answered on), so a caller whose wait ended names its cause.
-        self.channel_error: BaseException | None = None
 
     def __getattr__(self, name: str) -> Any:
         inner = self.__dict__.get("_inner")
@@ -151,18 +149,16 @@ class HumanEdge:
         return _resolve.channel_of(self._inner)
 
     async def _channel_failed(self, query: HumanQuery, error: BaseException) -> None:
-        """Record the channel's failure and a notice the UI shows, worded ``The <channel> channel failed:
-        <symptom>; answer here``; keep it as :attr:`channel_error`."""
-        self.channel_error = error
+        """Record the channel's failure once (row T4, main's ruling 3: one record per fault), as the notice the
+        UI shows, worded ``The <channel> channel failed: <symptom>; answer here``, naming the channel and its
+        error (level 2, an alert)."""
         name = _resolve.channel_of(self._inner)
         label = f"The {name} channel" if name else "The human channel"
         symptom = str(error) or type(error).__name__
-        await self._record("hitl.channel_error", level=2,
-                           summary=f"the channel failed on {query.id}; the UI still answers: {error!r}",
-                           data={"query_id": query.id, "channel": name, "error": repr(error)})
         text = f"{label} failed: {symptom}; answer here"
-        await self._record("hitl.notice", level=3, summary=f"notice to the human: {text[:80]}",
-                           data={"text": text, "query_id": query.id})
+        await self._record("hitl.notice", level=2,
+                           summary=f"the channel failed on {query.id}; the UI still answers: {error!r}",
+                           data={"text": text, "query_id": query.id, "channel": name, "error": repr(error)})
 
     def _spawn_echo(self, text: str, source: str, dropped: bool) -> None:
         if getattr(self._inner, "notify", None) is None:
