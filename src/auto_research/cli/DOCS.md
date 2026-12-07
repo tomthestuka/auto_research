@@ -79,3 +79,6 @@ the run, and prints the root's last report (whether it was accepted, and its rat
 - 2026-12-01 — Row S review S3: `--topology` help names the configuration's `topology.yaml`; a resume may name its recorded topology (identical by canonical hash) and is refused another.
 - 2026-12-01 — Row 6a D (docs): the body agrees with the S3 review line (a resume may name its recorded topology).
 - 2026-12-05 — Row ON (user ruling): `--overseer` removed; every run holds the overseer, which reviews each spawn.
+- 2026-12-07 — Row C (module ui_runtime): `--check FILE.json` ({request, topology, channel}) prints the launch's no-model
+  checks as `[{path, message}]` (a JSON pointer into the file; `graph.runtime.check_launch`), exit 0 when none, 1
+  otherwise; runs nothing and writes nothing (main's rulings Q2, Q3).

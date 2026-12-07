@@ -547,7 +547,7 @@ async def check_seat_topology(
 
             raise SeatError(f"seat {root.name}: human: a human channel is given, and the root holds no human "
                             "edge, so no report would ever reach that human; set human: true on the root, or "
-                            "launch with no human channel (--human none)")
+                            "launch with no human channel (--human none)", seat=root.name, field="human")
         if resume and seats_dir(run_id).is_dir():
             read = read_seats(run_id, [*(seat.name for seat in topology.seats),
                                        *([OVERSEER] if overseer else [])])
@@ -563,13 +563,73 @@ async def check_seat_topology(
                 if seat.human and cls is not None and not hasattr(cls, "route_turn"):
                     raise SeatError(f"seat {seat.name}: human: the seat holding the human edge runs the "
                                     f"route's turns, which a {seat.definition} unit has not; give it to a "
-                                    "reviewer seat")
+                                    "reviewer seat", seat=seat.name, field="human")
     except Exception as exc:
         if monitor is not None:
             await monitor.record("run", "unit.seat.refused", level=1, summary=f"Seats refused: {exc}",
                                  data={"error": str(exc)})
         raise
     return definitions
+
+
+def _pointer(*parts: Any) -> str:
+    """A JSON pointer from ``parts`` (RFC 6901 escapes; an empty list is the whole document, ``""``)."""
+    return "".join("/" + str(part).replace("~", "~0").replace("/", "~1") for part in parts)
+
+
+def _pydantic_problems(prefix: str, exc: Any) -> list[dict[str, str]]:
+    return [{"path": _pointer(prefix, *error["loc"]), "message": error["msg"]} for error in exc.errors()]
+
+
+async def check_launch(payload: Any) -> list[dict[str, str]]:
+    """The launch's model-free checks of ``payload`` (``{request, topology, channel}``; ``python -m
+    auto_research --check``), as ``[{path, message}]``, ``path`` a JSON pointer into ``payload``: the request
+    validated as ``ResearchRequest``, the topology read by :func:`launch_topology` (every Pydantic error),
+    then, when it reads, :func:`check_seat_topology`'s first refusal (``resume=False``, no monitor,
+    attended when ``channel`` is not ``none``), a ``SeatError`` pointed by its ``seat`` and ``field``
+    (``/topology/seats/<index>/<field>``, a definition field under ``edits``). Nothing is written: a refusal
+    is recorded only on a monitor, and none is given. Empty: the launch would pass these checks."""
+    from pydantic import ValidationError
+
+    from auto_research.schemas import ResearchRequest
+    from auto_research.schemas.topology import SeatSpec
+    from auto_research.units.seats import SeatError
+
+    if not isinstance(payload, dict):
+        return [{"path": "", "message": "give an object holding request, topology and channel"}]
+    problems: list[dict[str, str]] = []
+    try:
+        ResearchRequest.model_validate(payload.get("request"))
+    except ValidationError as exc:
+        problems += _pydantic_problems("request", exc)
+    topology = None
+    try:
+        if isinstance(payload.get("topology"), (str, Path)):  # a path would read a file the sender never sent
+            raise ValueError("give the topology as an object, not a path")
+        topology = launch_topology(payload.get("topology"))
+    except ValidationError as exc:
+        problems += _pydantic_problems("topology", exc)
+    except Exception as exc:  # noqa: BLE001 — what production raises on this topology, said as it says it
+        problems.append({"path": "/topology", "message": str(exc)})
+    if topology is None:
+        return problems
+    attended = str(payload.get("channel") or "none").lower() != "none"
+    try:
+        await check_seat_topology("check", topology, resume=False, monitor=None, human_attended=attended)
+    except SeatError as exc:
+        names = [seat.name for seat in topology.seats]
+        if exc.seat not in names:
+            where = "/topology" + ("/caps/" + exc.field.partition(".")[2] if (exc.field or "").startswith("caps.")
+                                   else "")
+        else:
+            where = _pointer("topology", "seats", names.index(exc.seat))
+            if exc.field:
+                head, *rest = exc.field.split(".")
+                where += _pointer(*(() if head in SeatSpec.model_fields else ("edits",)), head, *rest)
+        problems.append({"path": where, "message": str(exc)})
+    except Exception as exc:  # noqa: BLE001 — a refusal of another class, said as production says it
+        problems.append({"path": "/topology", "message": str(exc)})
+    return problems
 
 
 async def wire_seat_files(

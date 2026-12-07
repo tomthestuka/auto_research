@@ -27,7 +27,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -46,7 +46,20 @@ SEAT_EVENT = "unit.seat"
 
 
 class SeatError(DefinitionError):
-    """A seat's configuration the launch refuses; the message names the seat and the field."""
+    """A seat's configuration the launch refuses; the message names the seat and the field. ``seat`` (the seat's
+    instance) and ``field`` (a dotted field of the seat's spec or its definition, ``caps.max_agents`` for the
+    topology's caps) say the same structurally, ``None`` where the refusal names none (the first problem's
+    when it names several): read by ``graph.runtime.check_launch`` to point into the file that was sent."""
+
+    def __init__(self, message: str, *, seat: str | None = None, field: str | None = None) -> None:
+        super().__init__(message)
+        self.seat, self.field = seat, field
+
+
+def _first_field(problems: Sequence[str]) -> str | None:
+    """The field a first ``field: why`` problem line names (``None`` when it names none)."""
+    head, sep, _ = problems[0].partition(": ") if problems else ("", "", "")
+    return head if sep and " " not in head else None
 
 
 @dataclass(frozen=True)
@@ -88,7 +101,7 @@ def seat_definitions(
     unknown = sorted(set(edits) - set(templates))
     if unknown:
         raise SeatError(f"seats: unknown seat(s) {', '.join(map(repr, unknown))} (this run's seats: "
-                        f"{', '.join(templates)})")
+                        f"{', '.join(templates)})", seat=unknown[0])
     fields = UnitDefinition.model_fields
     seats: dict[str, UnitDefinition] = {}
     for instance, template in templates.items():
@@ -97,7 +110,7 @@ def seat_definitions(
         if "name" in edit:
             problems.append("name: a seat instantiates its definition; its name stays the definition's")
         if problems:
-            raise SeatError(f"seat {instance}: " + "; ".join(problems))
+            raise SeatError(f"seat {instance}: " + "; ".join(problems), seat=instance, field=_first_field(problems))
         if not edit:
             seats[instance] = template
             continue
@@ -105,10 +118,11 @@ def seat_definitions(
             definition = UnitDefinition.model_validate({**template.model_dump(mode="json"), **edit})
         except ValidationError as exc:
             lines = [f"{'.'.join(str(p) for p in e['loc']) or '(seat)'}: {e['msg']}" for e in exc.errors()]
-            raise SeatError(f"seat {instance}: " + "; ".join(lines)) from exc
+            raise SeatError(f"seat {instance}: " + "; ".join(lines), seat=instance,
+                            field=".".join(str(p) for p in exc.errors()[0]["loc"]) or None) from exc
         problems = resolve_problems(definition)
         if problems:
-            raise SeatError(f"seat {instance}: " + "; ".join(problems))
+            raise SeatError(f"seat {instance}: " + "; ".join(problems), seat=instance, field=_first_field(problems))
         seats[instance] = definition
     _launch_problems(seats, classes or {}, members or {}, children or {})
     return seats
@@ -143,14 +157,15 @@ def topology_definitions(
         held, asked = getattr(base, key), getattr(topology.caps, key)
         if asked is not None and asked > held:
             raise SeatError(f"topology: caps.{key}: give at most the run's {held} (orchestration.yaml {key}), "
-                            f"or null for the run's; {asked} was given")
+                            f"or null for the run's; {asked} was given", field=f"caps.{key}")
         caps[key] = held if asked is None else asked
     known = load_definitions()
     team = sorted(set(known) - RUN_ONLY_DEFINITIONS)
     for seat in topology.seats:
         if seat.definition not in team:
             raise SeatError(f"seat {seat.name}: definition: name one of {', '.join(team)}; "
-                            f"{seat.definition} is not a team definition of {units_dir()}")
+                            f"{seat.definition} is not a team definition of {units_dir()}", seat=seat.name,
+                            field="definition")
     templates = {seat.name: known[seat.definition] for seat in topology.seats}
     children: dict[str, list[str]] = {}
     for seat in topology.seats:
@@ -162,17 +177,17 @@ def topology_definitions(
     for name, definition in seats.items():
         source = definition.source or name
         if source in RESERVED_NAMES:
-            raise SeatError(f"seat {name}: source: the run reserves {source}; give the seat another source")
+            raise SeatError(f"seat {name}: source: the run reserves {source}; give the seat another source", seat=name, field="source")
         if source in held_by:
             raise SeatError(f"seat {name}: source: {held_by[source]} mints receipts under {source} already; give "
-                            f"seat {name} a source of its own (edits: source: <name>)")
+                            f"seat {name} a source of its own (edits: source: <name>)", seat=name, field="source")
         held_by[source] = name
     run = dataclasses.replace(base, **caps)
     for name, definition in seats.items():
         try:
             run.start(definition, instance=name)
         except SpawnRefused as exc:
-            raise SeatError(f"seat {name}: {exc}") from exc
+            raise SeatError(f"seat {name}: {exc}", seat=name) from exc
     return seats
 
 
@@ -195,17 +210,23 @@ def _launch_problems(seats: Mapping[str, UnitDefinition], classes: Mapping[str, 
     from auto_research.units.reach import check_reach_excludes_repo
 
     problems: list[str] = []
+    first: list[tuple[str | None, str | None]] = []  # (seat, field) of each problem, in order
+
+    def refuse(seat: str | None, field: str | None, text: str) -> None:
+        problems.append(text)
+        first.append((seat, field))
+
     templates: dict[str, UnitDefinition] = {}
     for instance, definition in seats.items():
         cls = classes.get(instance)
         if cls is not None and (problem := cls.report_problem(definition)):
-            problems.append(f"seat {instance}: report: {problem}")
+            refuse(instance, "report", f"seat {instance}: report: {problem}")
         member = members.get(instance) or resolve(definition.model).handles[0].config
         if definition.execution:
             try:
                 unit_toolkits(definition)
             except ValueError as exc:
-                problems.append(f"seat {instance}: {exc}")
+                refuse(instance, "toolkits", f"seat {instance}: {exc}")
         target = definition.author_toolkit
         if target is None:
             continue
@@ -213,18 +234,18 @@ def _launch_problems(seats: Mapping[str, UnitDefinition], classes: Mapping[str, 
             templates.update(load_definitions())  # what a spawn instantiates, read once
         mine = [seats[child] for child in children.get(instance, ()) if child in seats]
         if (problem := pipeline_target_problem(definition, children=mine, templates=templates)) is not None:
-            problems.append(f"seat {instance}: {problem}")
+            refuse(instance, "grant.author_tools", f"seat {instance}: {problem}")
         try:
             select_pipeline_pair(getattr(member, "provider", None) or holder_provider(definition), holder=instance)
         except PipelineVendorRefused as exc:
-            problems.append(f"seat {instance}: grant.author_tools: {exc}")
+            refuse(instance, "grant.author_tools", f"seat {instance}: grant.author_tools: {exc}")
     for check in (check_reach_excludes_repo, check_unit_runtimes):
         try:
             check(seats)
         except (ValueError, RuntimeError) as exc:
-            problems.append(f"seats: {exc}")
+            refuse(None, None, f"seats: {exc}")
     if problems:
-        raise SeatError("; ".join(problems))
+        raise SeatError("; ".join(problems), seat=first[0][0], field=first[0][1])
 
 
 def _text(definition: UnitDefinition) -> str:
