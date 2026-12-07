@@ -12,7 +12,6 @@ import pytest
 
 from ui.server.models import AnswerBody  # a test route's body, resolved from this module
 
-pytestmark = pytest.mark.xfail(strict=True, reason="row S0: ui.server.create_app not built")
 
 PORT = 8765
 TOKEN = "per-start-token"

@@ -57,7 +57,6 @@ def runtime_import_problems(root: Path = RUNTIME) -> list[str]:
             if name == "ui" or name.startswith("ui.")]
 
 
-@pytest.mark.xfail(strict=True, reason="row S0: ui/server not built (no module imports run_access yet)")
 def test_the_ui_imports_only_the_schemas_and_run_access():
     assert (UI / "server" / "app.py").is_file(), "the app exists to be checked"
     assert ui_import_problems() == []
@@ -83,7 +82,6 @@ def test_the_runtime_never_imports_the_ui():
     assert runtime_import_problems() == []
 
 
-@pytest.mark.xfail(strict=True, reason="row S0: ui/server/openapi.json not generated")
 def test_the_committed_openapi_is_the_apps_own():
     from ui.server.__main__ import openapi_document
 

@@ -25,7 +25,6 @@ import pytest
 
 from tests.test_spawn import _launch, _ledger, _research_run
 
-pytestmark = pytest.mark.xfail(strict=True, reason="row S1: ui.server.fold not built")
 #: Tests whose conversation text goes through production's segments (``run_access``, contract B).
 NEEDS_B = pytest.mark.xfail(strict=True, reason="row S1, after run_access lands (segments, the reply's source)")
 
