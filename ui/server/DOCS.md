@@ -11,7 +11,8 @@ imports only `auto_research.schemas` and `auto_research.run_access` from the run
 
 ```
  browser ──HTTP/SSE──► uvicorn 127.0.0.1:<port>
-                         │ Csp                 every response: the app's policy, a report file its own
+                         │ PolicyHeaders       every response: the app's policy (a report file its own),
+                         │                     nosniff, no referrer
                          │ TrustedHostMiddleware   Host ∉ {127.0.0.1, localhost} → 400 (DNS rebinding)
                          │ OriginCheck         a write (not GET/HEAD/OPTIONS) without our Origin → 403
                          │ SessionMiddleware   the itsdangerous-signed cookie, key fresh per start
@@ -36,12 +37,22 @@ imports only `auto_research.schemas` and `auto_research.run_access` from the run
   cookies are not scoped by port, so two servers on one host keep their own.
 - **Walls, wheel first (CLAUDE.md §1):** Host and cookie are Starlette's (`TrustedHostMiddleware`,
   `SessionMiddleware`), the bundle lookup is `StaticFiles.get_response` (which keeps a path inside `dist`); the
-  Origin check and the CSP header are ours (rulings 5, 6). `SameSite=Strict` and `HttpOnly` keep the cookie
+  Origin check and the policy headers are ours (rulings 5, 6; round 2's 1, 2b). `SameSite=Strict` and `HttpOnly` keep the cookie
   from cross-site requests and scripts; the Origin check refuses a write another page sends; the Host check
   refuses a page reaching us under its own name. No websocket is served (the handshake is refused, 403).
   The cookie carries no age (`max_age=None`, a browser-session cookie): itsdangerous reads a signature's age
   from the clock, which steps back on this machine, and the fresh key already bounds it to one start. An empty
   token signs nobody in. uvicorn runs with `proxy_headers=False` (no client names its own address).
+- **Policy headers** (main's round-2 rulings 1, 2b): every response says `X-Content-Type-Options: nosniff`,
+  so a browser runs no agent bytes as script unless they are served as one (the app's `script-src 'self'`
+  admits any same-origin URL), and `Referrer-Policy: no-referrer`. A report file (`report.html` and its
+  figures) gets its own policy, with no sandbox: a sandbox gives the page an opaque origin, so the
+  session cookie would not reach the report's own figure links; instead its inline script runs and can
+  neither fetch (`connect-src 'none'`) nor submit (`form-action 'none'`), and it loads images only from
+  this server. Whether a report reads right under it is checked in a real browser (row E).
+- **Residuals:** the sign-in token stays reusable while the server runs (main's round-2 ruling 3), and
+  uvicorn's access log prints it with every sign-in (`GET /auth?token=… 303`), on the same terminal as the
+  printed URL; it dies at restart. The token URL stays in the browser's history.
 - **Bundle behind the routes:** the bundle is the router's `default` (what runs when no route matched), so a
   later row's router is included anywhere in `create_app` and a method mismatch on a real route stays a 405.
 - **OpenAPI:** the routes `/docs`, `/redoc` and `/openapi.json` are off; `app.openapi()` still builds the
@@ -56,7 +67,9 @@ imports only `auto_research.schemas` and `auto_research.run_access` from the run
 - Every other path without the signed session → 401 `{"reason"}`; a Host outside the allow-list → 400; a write
   whose `Origin` is not `http://127.0.0.1:<port>` or `http://localhost:<port>` → 403 `{"reason"}`.
 - Every response carries `Content-Security-Policy`: `security.APP_CSP`, or `security.REPORT_CSP` for
-  `/api/runs/<id>/reports/...` (`security.csp_for(path)`), refusals and an unhandled fault's 500 included.
+  `/api/runs/<id>/reports/...` (`security.csp_for(path)`), and `security.FIXED_HEADERS`
+  (`X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`), refusals and an unhandled fault's 500
+  included.
 - A request refused for what it holds → 422 `Problems`: each `path` a JSON pointer into the body (`""` for a
   body that is not JSON), `/query/<name>` or `/path/<name>` for a parameter.
 - Unknown `/api/...` path or a write no route takes → 404 `{"reason"}`; a read elsewhere → the bundle's file or
@@ -73,7 +86,9 @@ and keys it reads are module constants.
 - `.apply(rows) -> list[StreamEvent]`: one batch; the updates in sequence order, each stamped with the row it
   changed on, then one `activity {instance, seq}` per unit that wrote in the batch (its last row). A row at
   or below `.seq` is skipped (a ledger recreated under one run id needs a new view).
-- `.set_alive(alive)`: process liveness; with no end line, not alive reads `died`; stamped at `.seq`.
+- `.set_alive(alive)`: process liveness; with no end line, not alive reads `died`; stamped at `.seq`. When
+  whether the run runs changes (here or by an end or resume line), every unit is re-sent (`can_steer`) and
+  every question and report held open (`open`).
 - `.snapshot()`: the run, every unit (parents first, siblings in opening order), every conversation entry in
   ledger order. The stream sends it first, and the run again after each `set_alive`.
 - `.seq`: the last row applied (0 before any).
@@ -82,8 +97,10 @@ and keys it reads are module constants.
   `working` -> `unit.turn.end` `filed` | `failed`; `waiting` inside a `wait_for_reply` call, and for the root
   from `run.human.sent` to the human's reply, done, timeout or unattended line. A parent's `unit.stop`:
   `stopped`, `stopped_by` that parent, final. `unit.end` "the run was stopped" over a status not filed,
-  failed or stopped: `stopped`; "the run failed" over working or waiting: `failed`; a resume's `unit.spawn`
-  restores the status these replaced (a continuing turn writes no turn line). Spend: `cost.call`
+  failed or stopped: `stopped`; "the run failed" over working or waiting: `failed`; "the run ended" or "the
+  run's setup failed" over working or waiting: `stopped`, `stopped_by` None (a cancelled turn writes no turn
+  end; main's round-2 ruling 4); a resume's `unit.spawn` restores the status these replaced (a continuing
+  turn writes no turn line). Spend: `cost.call`
   `total_cost_usd` by `data.instance`. `can_steer`: the run runs, kind `unit`, not stopped.
 - Run: `running` -> `run.finish` `finished`, `run.error` `failed`, `run.interrupted` `stopped`; `run.resume`
   -> `running`; spend the last row's `cost_usd_total`.
@@ -93,7 +110,9 @@ and keys it reads are module constants.
   gives that version's report its message and query id, open (a new entry when no `run.report` came first);
   `run.human.reply`, `run.human.done` -> `reply`, report closed; `run.human.timeout`, `.unattended` ->
   `notice`, report closed; `hitl.command` -> `notice` (sender `human`); `hitl.command.reply` -> `notice`
-  (sender `run`).
+  (sender `run`). A question or report reads `open` only while the run runs (an end line or a dead process
+  closes it, a resume reopens it until its own rows close or re-send it; main's round-2 ruling 6): nothing
+  awaits a reply otherwise.
 
 ## Dependencies
 
@@ -112,12 +131,13 @@ and keys it reads are module constants.
 - `app._openapi` — the OpenAPI document with `StreamEvent` and `Problems` in its components, 422s as `Problems`.
 - `security.HOSTS`, `READS`, `SIGN_IN`, `SIGNED_IN` — allowed hosts, read methods, the sign-in path, the
   session key.
-- `security.APP_CSP`, `REPORT_CSP`, `csp_for(path)` — the policies (rulings 6, 5) and the choice by path.
+- `security.APP_CSP`, `REPORT_CSP`, `csp_for(path)` — the policies (ruling 6, round 2's 2b) and the choice
+  by path; `FIXED_HEADERS` — nosniff and no-referrer, on every response (round 2's 1).
 - `security.origins(port)`, `token_matches(given, token)`, `cookie_name(port)`.
-- `security.Csp`, `OriginCheck`, `SignedIn` — our ASGI walls; `security.walls(*, port)` — the middleware list,
+- `security.PolicyHeaders`, `OriginCheck`, `SignedIn` — our ASGI walls; `security.walls(*, port)` — the middleware list,
   outermost first.
 - `fold.RunView`; constants `HUMAN`, `ANSWER_PREFIX`, `QUESTION_CLOSERS`, `RUN_ENDS`, `REPORT_NOTICES`,
-  `RUN_STOPPED`, `RUN_FAILED`, `WAIT_TOOL`, `SOURCES`, `KINDS`.
+  `RUN_STOPPED`, `RUN_FAILED`, `RUN_ENDED`, `WAIT_TOOL`, `SOURCES`, `KINDS`.
 - `__main__.DEFAULT_PORT` (8765), `DIST` (`ui/web/dist`), `OPENAPI`, `openapi_document()`, `main(argv)`.
 
 ## Changelog
@@ -128,3 +148,9 @@ and keys it reads are module constants.
   signs nobody in, a missing asset is a 404, `index.html` is `no-cache`, uvicorn ignores proxy headers.
 - 2026-12-07 — Row S1: `fold.RunView`, the run view folded from ledger rows; review F1 fixed (a resumed
   unit returns to its status before the run's stop or failure; `logs/dev/reviews/ui_server_S1.md`).
+- 2026-12-07 — Row S0b (main's round-2 rulings 1, 2b, 3): `nosniff` and `no-referrer` on every response
+  (`Csp` renamed `PolicyHeaders`); the report policy without a sandbox; the reusable sign-in token and its
+  line in uvicorn's access log recorded as residuals.
+- 2026-12-07 — Row S1c (rulings 4, 6): a unit working or waiting at "the run ended" or "the run's setup
+  failed" reads `stopped` by nobody, restored at a resume; a question or report reads open only while the
+  run runs, re-sent with every unit when that changes.

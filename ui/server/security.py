@@ -1,7 +1,8 @@
-"""The UI server's walls (step 6b, row S0; ``ui/server/DOCS.md``): the CSP header, the Host allow-list,
-our Origin on writes, the signed session cookie and the sign-in check, as one middleware list,
+"""The UI server's walls (step 6b, rows S0, S0b; ``ui/server/DOCS.md``): the policy headers, the Host
+allow-list, our Origin on writes, the signed session cookie and the sign-in check, as one middleware list,
 outermost first. The Host check and the cookie are Starlette's (``TrustedHostMiddleware``,
-``SessionMiddleware``); the Origin check and the CSP are ours (main's rulings 5 and 6)."""
+``SessionMiddleware``); the Origin check and the policy headers are ours (main's rulings 5 and 6, and
+round 2's 1 and 2b)."""
 
 from __future__ import annotations
 
@@ -20,10 +21,13 @@ HOSTS = ("127.0.0.1", "localhost")
 #: The app's policy (main's ruling 6).
 APP_CSP = ("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
            "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
-#: A report file's policy (main's ruling 5): sandboxed, its own inline script and style only, no fetch.
-REPORT_CSP = ("sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; "
-              "style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; "
-              "frame-ancestors 'self'; base-uri 'none'; form-action 'none'")
+#: A report file's policy (main's round-2 ruling 2b): its own inline script and style only, no fetch, no
+#: form; no sandbox, so the session cookie reaches the report's own figure links.
+REPORT_CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; "
+              "connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'")
+#: Headers every response carries beside its policy (main's round-2 ruling 1): no MIME sniffing (a
+#: browser runs no bytes as script unless they are served as one), no referrer sent on.
+FIXED_HEADERS = {"x-content-type-options": "nosniff", "referrer-policy": "no-referrer"}
 #: The methods that read: every other one is a write and needs our Origin.
 READS = ("GET", "HEAD", "OPTIONS")
 #: The path the start token is exchanged at, the one path open without the cookie.
@@ -54,8 +58,9 @@ def cookie_name(port: int) -> str:
     return f"ar_ui_{port}"
 
 
-class Csp:
-    """Sets the policy on every response, a refusal by an inner wall or an unhandled fault's 500 too."""
+class PolicyHeaders:
+    """Sets the policy and :data:`FIXED_HEADERS` on every response, a refusal by an inner wall or an
+    unhandled fault's 500 too."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -66,18 +71,21 @@ class Csp:
             return
         policy, started = csp_for(scope["path"]), False
 
-        async def send_with_csp(message: Message) -> None:
+        async def send_with_policy(message: Message) -> None:
             nonlocal started
             if message["type"] == "http.response.start":
                 started = True
-                MutableHeaders(scope=message)["content-security-policy"] = policy
+                headers = MutableHeaders(scope=message)
+                headers["content-security-policy"] = policy
+                for name, value in FIXED_HEADERS.items():
+                    headers[name] = value
             await send(message)
 
         try:
-            await self.app(scope, receive, send_with_csp)
+            await self.app(scope, receive, send_with_policy)
         except Exception:
-            if not started:  # Starlette's outermost error middleware would answer without the policy
-                await PlainTextResponse("Internal Server Error", 500)(scope, receive, send_with_csp)
+            if not started:  # Starlette's outermost error middleware would answer without the headers
+                await PlainTextResponse("Internal Server Error", 500)(scope, receive, send_with_policy)
             raise
 
 
@@ -118,7 +126,7 @@ def walls(*, port: int) -> list[Middleware]:
     another start does not read, and it carries no age (a browser-session cookie): a signature's age is
     read from the clock, which can step back."""
     return [
-        Middleware(Csp),
+        Middleware(PolicyHeaders),
         Middleware(TrustedHostMiddleware, allowed_hosts=list(HOSTS)),
         Middleware(OriginCheck, port=port),
         Middleware(SessionMiddleware, secret_key=secrets.token_urlsafe(32), session_cookie=cookie_name(port),

@@ -1,4 +1,4 @@
-"""The run view folded from a run's ledger rows (step 6b, row S1; contract C).
+"""The run view folded from a run's ledger rows (step 6b, rows S1, S1c; contract C).
 
 :class:`RunView` is the UI's only ledger logic: rows in (dicts as ``monitor.events.read_rows`` yields
 them), view updates out (:class:`~ui.server.models.StreamEvent`), the same for a live run read in
@@ -40,6 +40,9 @@ RUN_ENDS = {"run.finish": "finished", "run.error": "failed", "run.interrupted": 
 REPORT_NOTICES = frozenset({"run.human.timeout", "run.human.unattended"})
 #: ``unit.end`` reasons the fold reads (``graph.runtime``).
 RUN_STOPPED, RUN_FAILED = "the run was stopped", "the run failed"
+#: ``unit.end`` reasons of a run that ended around its units: a turn still open (no turn end, a cancel
+#: writes none) reads stopped by nobody (main's round-2 ruling 4).
+RUN_ENDED = frozenset({"the run ended", "the run's setup failed"})
 #: The tool whose call holds a unit waiting.
 WAIT_TOOL = "wait_for_reply"
 #: The front-ends a reply or command names (contract A).
@@ -89,7 +92,7 @@ class RunView:
             running = self._running()
             touched = self._fold(row)
             if self._running() != running:
-                touched += [("unit", name) for name in self._units]  # can_steer follows the run
+                touched += self._following_the_run()
             events += self._send(touched, seq)
             actor = row.get("actor")
             if isinstance(actor, str):
@@ -100,12 +103,13 @@ class RunView:
         return events
 
     def set_alive(self, alive: bool) -> list[StreamEvent]:
-        """Whether the run's process is alive; the updates it made, at :attr:`seq`."""
+        """Whether the run's process is alive; the updates it made, at :attr:`seq`: the run, and when
+        whether it runs changed, every unit (``can_steer``) and every open question and report."""
         running = self._running()
         self._alive = alive
         touched = [_RUN]
         if self._running() != running:
-            touched += [("unit", name) for name in self._units]
+            touched += self._following_the_run()
         return self._send(touched, self.seq)
 
     def snapshot(self) -> list[StreamEvent]:
@@ -159,6 +163,8 @@ class RunView:
                 unit.update(status="stopped", stopped_by=None, resumes=unit["status"])
             elif reason == RUN_FAILED and shown in ("working", "waiting"):
                 unit.update(status="failed", resumes=unit["status"])
+            elif reason in RUN_ENDED and shown in ("working", "waiting"):
+                unit.update(status="stopped", stopped_by=None, resumes=unit["status"])
             unit["waiting"] = False
             if self._human_hold == named:
                 self._human_hold = None
@@ -279,6 +285,12 @@ class RunView:
     def _running(self) -> bool:
         return self._ended is None and self._alive
 
+    def _following_the_run(self) -> list[tuple[str, Any]]:
+        """What reads whether the run runs: every unit (``can_steer``), every question or report held
+        open (``open``, main's round-2 ruling 6)."""
+        return [*(("unit", name) for name in self._units),
+                *(("conversation", seq) for seq, entry in self._entries.items() if entry.get("open"))]
+
     def _entry(self, row: Mapping[str, Any], kind: str, **fields: Any) -> tuple[str, int]:
         self._entries[row["sequence"]] = {"kind": kind, "at": str(row.get("created_at") or ""), **fields}
         return ("conversation", row["sequence"])
@@ -293,7 +305,10 @@ class RunView:
         if kind == "run":
             return self._run()
         if kind == "conversation":
-            return ConversationEntry(seq=name, **self._entries[name])
+            entry = self._entries[name]
+            if entry.get("open"):  # open only while the run runs: nothing awaits a reply otherwise
+                entry = {**entry, "open": self._running()}
+            return ConversationEntry(seq=name, **entry)
         unit, status = self._units[name], self._status(name)
         return UnitUpdate(instance=name, parent=unit["parent"], definition=unit["definition"], kind=unit["kind"],
                           model=unit["model"], status=status, cost_usd=self._spend.get(name, 0.0),
