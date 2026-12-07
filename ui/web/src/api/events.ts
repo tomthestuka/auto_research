@@ -4,8 +4,11 @@ import { apiUrl } from './client'
 
 export type Connection = 'connecting' | 'live' | 'reconnecting' | 'closed'
 
+/** A `run` event's data: contract C's `{state, cost}` (the server's `RunUpdate`); a whole summary also fits. */
+export type RunUpdate = Pick<RunSummary, 'state' | 'cost_usd'> & Partial<RunSummary>
+
 export type RunEvent =
-  | { type: 'run'; seq: number; data: RunSummary }
+  | { type: 'run'; seq: number; data: RunUpdate }
   | { type: 'unit'; seq: number; data: UnitView }
   | { type: 'conversation'; seq: number; data: ConversationEntry }
   | { type: 'activity'; seq: number; data: ActivityUpdate }

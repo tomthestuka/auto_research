@@ -79,7 +79,8 @@ export function reportUrl(runId: string, version: number): string {
   return apiUrl(`/api/runs/${seg(runId)}/reports/${version}/report.html`)
 }
 
-/** The message an ApiError carries for a person: the body's `detail`, `text` or `reason`, else the status. */
+/** The message an ApiError carries for a person: the body's `detail`, `text` or `reason`, its `problems`
+ *  (path: message), else the status. */
 export function errorText(error: unknown): string {
   if (error instanceof ApiError) {
     const body = error.body
@@ -93,6 +94,11 @@ export function errorText(error: unknown): string {
           if (msgs.length) return msgs.join('; ')
         }
       }
+    }
+    // a refused body (422): the server's `Problems`
+    const problems = body && typeof body === 'object' ? (body as { problems?: unknown }).problems : undefined
+    if (Array.isArray(problems) && problems.length) {
+      return problems.map((p) => (p && typeof p === 'object' ? `${(p as { path?: string }).path ?? ''}: ${(p as { message?: string }).message ?? ''}` : String(p))).join('; ')
     }
     if (typeof body === 'string' && body && body.length <= 200 && !body.includes('<')) {
       return `the server answered ${error.status}: ${body}`

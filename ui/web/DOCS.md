@@ -60,18 +60,26 @@ channels, topologies) lives in react-query's cache. The open run's live view com
 - **Snapshot then live** (Q6). A new connection resets that run's view and the server sends its snapshot,
   then live updates. A dropped connection is retried by the browser's own EventSource, which sends
   `Last-Event-ID`, so the server resumes after the last seq; the topbar shows "Reconnecting…" meanwhile. A
-  conversation entry is identified by its own `seq`, so a replayed entry is not shown twice.
+  conversation entry is identified by its own `seq`: the server re-sends an entry under its seq when it changes
+  (a question closes, a report opens for the human's reply), so the store replaces it, and a replay after a
+  reconnect changes nothing. A `run` event carries only `state` and `cost_usd` (contract C); `useRunSummary`
+  draws them over the fetched summary (`GET /api/runs/{id}`, and the runs list's newer copy).
 - **A stream the browser gave up on** (a non-200 answer) reports `closed`; the shell then asks
   `GET /api/runs/{id}` once, so a 401 (the UI server restarted with a new cookie key) shows the sign-in page,
   and anything else shows "Disconnected" in the topbar.
 - **Errors are shown, never blank** (F6): an API error shows its server message (`errorText`); a page that
-  throws while drawing shows the error in the shell (`ErrorBoundary`, reset on navigation). A 4xx answer is not
-  retried by react-query (it would not change); a 5xx or a dropped connection is retried twice.
+  throws while drawing shows the error in the shell (`ErrorBoundary`, cleared on navigation), and one around the
+  whole shell catches the shell's own. A 4xx answer is not retried by react-query (it would not change); a 5xx or
+  a dropped connection is retried twice (`createQueryClient`, used by `main.tsx`).
 - **Boxes are drawn only from segments.** `Segments` renders the text segments as markdown (streamdown) and
-  each box segment as a `ValueBox`: the segments are joined into one markdown text in which each box is a link to
-  `#ar-box-<nonce>-<index>`, and the link renderer swaps that link for the box. The nonce is random per mount,
-  so a link a model wrote cannot pose as a box; raw HTML in a text passes streamdown's sanitiser, which drops
-  `data-*` attributes (`Segments.forgery.test.tsx`).
+  each box segment as a `ValueBox`: the segments are joined into one markdown text in which each box is a token
+  `U+E000 <nonce>:<index> U+E001` (private-use characters, which markdown gives no meaning, so a token survives in
+  prose, emphasis, a code span, a code block or after `!`); a rehype step after streamdown's sanitiser turns each
+  token into an `arbox` element, drawn as the box. The nonce is random per mount, so text a model wrote cannot pose
+  as a box; raw HTML in a text passes the sanitiser, which drops `data-*` attributes
+  (`Segments.forgery.test.tsx`). Code blocks are drawn as plain `<pre><code>` (streamdown's own block keeps only
+  its text). Any segment that is not a box is text, whatever its `type` is called (the server's file names it
+  `plain`).
 - **The map** (`AgentMap`) lays nodes out with dagre, top to bottom, from the nodes and edges alone (no stored
   positions, ruling round 3 (d)); nodes are not draggable, the view fits the graph and refits when nodes come or
   go. A node is a `StatusNode`: a shadcn `Card` with `role="button"`, its own click and Enter/Space handling,
@@ -97,7 +105,8 @@ from; `tests/test_ui_web.py` recomputes it without Node and fails when a source 
 set: every file under `ui/web/` except the top-level `dist/` and `node_modules/`, any `DOCS.md` or
 `vitest.config.ts`, `src/test/` and `*.test.ts(x)`; plus every `.css` under `ui/theme/`. Each file is the line
 `<path from ui/>\0<sha256 of its bytes>\n`, sorted by path; the hash is `sha256:` + SHA-256 of the lines
-(`sourceHash` in `vite.config.ts`). After any source change: `npm run build` and commit `dist/`. Tailwind
+(`sourceHash` in `vite.config.ts`; as Python's `rglob`, a symlinked directory is not entered and a dangling
+symlink is skipped). Both sides hash every file on disk, untracked ones included: build in a clean tree. After any source change: `npm run build` and commit `dist/`. Tailwind
 scans only that set (`src/index.css`: `source(none)`, then `src/` without its tests, and streamdown's classes), so
 an edit to this file or a test does not change the built CSS.
 
@@ -125,14 +134,16 @@ out; `credentials: 'same-origin'`.
 - `errorText(error)`: the body's `detail` (a string, or FastAPI's list of `{msg}` joined), `text` or `reason`;
   else "the server answered <status>" (with a short plain-text body appended); a plain `Error`'s message.
 
-**`api/events.ts`** — `connectRunEvents(runId, {onEvent, onConnection}) → close()`; `eventsUrl(runId)`.
-Named events `run` (`RunSummary`), `unit` (`UnitView`), `conversation` (`ConversationEntry`), `activity`
+**`api/events.ts`** — `connectRunEvents(runId, {onEvent, onConnection}) → close()`; `eventsUrl(runId)`;
+`RunUpdate` (`{state, cost_usd}` and optionally more of a `RunSummary`). Named events `run` (`RunUpdate`), `unit` (`UnitView`), `conversation` (`ConversationEntry`), `activity`
 (`ActivityUpdate`), each with `seq` = the SSE id. `Connection`: `connecting` (at open), `live` (open),
 `reconnecting` (a dropped connection the browser retries), `closed` (by `close()`, or refused by the server).
 An event whose data is not JSON is logged to the console and skipped.
 
 **`api/queries.ts`** — `queryKeys` (`runs`, `run(id)`, `session(id, instance)`, `design(what)`,
-`runTopology(id)`); `useRuns()` (refetch every `RUNS_REFETCH_MS` and on focus), `useSession(runId, instance |
+`runTopology(id)`; all run keys sit under `['runs']`, so invalidate `queryKeys.runs` with `exact: true` to refetch
+only the list); `useRuns()` (refetch every `RUNS_REFETCH_MS` and on focus), `useRun(runId?)`,
+`useRunSummary(runId?) → RunSummary | null` (fetched, then listed, then the stream's update), `useSession(runId, instance |
 null)` (idle for null), `useDesignSchemas()`, `useTemplates()`, `useChannels()`, `useDefaultTopology()` (never
 stale).
 
@@ -141,27 +152,29 @@ every event to the store, invalidates `queryKeys.session(runId, instance)` (exac
 unmount or a run change. Called by `AppShell` only.
 
 **`store/runView.ts`** — `useRunView` {`runs: Record<runId, RunViewState>`, `apply(runId, event)`,
-`setConnection(runId, c)`, `reset(runId)`}; `RunViewState` {`run`, `units` (by instance), `conversation` (in seq
-order), `lastSeq`, `connection`}; `emptyRunView()`, `resetRunViewStore()` (tests). `apply`: `run` replaces, `unit`
-upserts by instance, `conversation` inserts once per entry `seq` in seq order, `activity` only moves `lastSeq`
-(the highest seq applied). **`store/auth.ts`** — `useAuth {signedOut, setSignedOut}`.
+`setConnection(runId, c)`, `reset(runId)`}; `RunViewState` {`run` (the stream's `RunUpdate`; read the whole
+summary through `useRunSummary`), `units` (by instance), `conversation` (in seq order), `lastSeq`, `connection`};
+`emptyRunView()`, `resetRunViewStore()` (tests). `apply`: `run` merges, `unit` upserts by instance,
+`conversation` upserts by entry `seq` in seq order, `activity` only moves `lastSeq` (the highest seq applied). **`store/auth.ts`** — `useAuth {signedOut, setSignedOut}`.
 
 **`layout/`** — `AppShell({children?})` (the routed page through `<Outlet/>` when no children);
-`SignInPage`; `ErrorBoundary`.
+`SignInPage`; `ErrorBoundary({children, resetKey?})` (a new `resetKey` clears the error without a remount).
 
 **`map/`** — `AgentMap({nodes, edges, selected?, onSelect(id), label})`; `MapNode {id, label, sublabel?,
 status?, costUsd?, stoppedBy?, ghost?, problems?}`; `MapEdge {from, to, kind: solid | dashed}`; `StatusNode`;
 `nodeName(node)`; `layoutGraph(nodes, edges) → Placed[] {id, x, y (top-left), width, height}`; `NODE_SIZE`,
 `GHOST_SIZE`. An edge naming an unknown node is not drawn (the node lays out as a root until its parent
-arrives).
+arrives). A ghost is named after the one seat whose dashed edge reaches it, so give each (seat, definition) its
+own ghost id; edge ids are `<from>-><to>:<kind>`. Siblings are placed in the order of `nodes`.
 
-**`common/`** — `Segments({segments, className?})`, `ValueBox({box})`, `segmentsMarkdown(segments, nonce)`;
+**`common/`** — `Segments({segments, className?})`, `ValueBox({box})`, `segmentsMarkdown(segments, nonce)` (the
+markdown with box tokens);
 `StatusDot({value, className?})` (a run state takes its status's colour: running → working, finished → filed,
 died → failed), `statusWords(value)`; `Cost({usd, className?})`, `formatCost(usd)` ("$1.23", "<$0.01" under a
 cent, "$0.00"); `ConfirmPopover({open, title, children?, confirmLabel, onConfirm, onCancel})` (the caller owns
 `open`; confirm calls only `onConfirm`, Cancel and Escape only `onCancel`).
 
-**`app.tsx`** — `AppProviders({client, children})`, `AppRoutes()`: `/` → `/new`, `/new` → `NewRunPage`,
+**`app.tsx`** — `createQueryClient()` (production's retry rules), `AppProviders({client, children})`, `AppRoutes()`: `/` → `/new`, `/new` → `NewRunPage`,
 `/runs/:runId` → `RunPage`, anything else → `/new`, all inside `AppShell`; while signed out, `SignInPage` only.
 
 **Stable accessible names** (module plan §4b; the Vitest tests and the later Playwright module rely on them):
@@ -208,7 +221,9 @@ buttons `confirmLabel` and "Cancel". Rows D and R add theirs (plan §4b).
 | `StreamHandlers` | api/events.ts | `onEvent`, `onConnection` |
 | `eventsUrl`, `connectRunEvents` | api/events.ts | the stream's URL; open it, get `close` |
 | `queryKeys` | api/queries.ts | react-query keys |
-| `useRuns` … `useDefaultTopology` | api/queries.ts | react-query hooks |
+| `useRuns` … `useDefaultTopology`, `useRun`, `useRunSummary` | api/queries.ts | react-query hooks; the open run's summary |
+| `RunUpdate` | api/events.ts | a `run` event's data |
+| `createQueryClient` | app.tsx | the app's query client |
 | `useRunStream` | api/stream.ts | the open run's stream into the store |
 | `useRunView`, `RunViewState`, `RunViewStore`, `emptyRunView`, `resetRunViewStore` | store/runView.ts | live run views |
 | `useAuth` | store/auth.ts | signed-out flag |
@@ -233,3 +248,9 @@ buttons `confirmLabel` and "Cancel". Rows D and R add theirs (plan §4b).
   contract-C client, the SSE stream with its connection states, react-query hooks, the run-view store, the
   shell (runs list, topbar, sign-in, error boundary), the React Flow map with dagre layout and status nodes,
   segments with server-drawn boxes, status dot, cost, confirmation popover; the bundle built into `dist/`.
+- 2026-12-07 — Row F review (`logs/dev/reviews/ui_web_F.md`) fixed: a conversation entry re-sent under its seq
+  replaces the one held; a `run` event (`{state, cost_usd}`) merges, the summary read through `useRunSummary`;
+  boxes drawn by private-use tokens and a rehype step, so a box survives code spans, code blocks and `!`; any
+  non-box segment is text; `errorText` reads `Problems`; an error boundary around the shell; `createQueryClient`;
+  edge ids carry their kind; the source walk skips dangling symlinks and prunes `dist`/`node_modules`; a bundle
+  CSP test.

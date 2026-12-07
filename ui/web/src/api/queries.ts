@@ -1,5 +1,6 @@
 // react-query hooks and keys (row F).
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
+import { useRunView } from '@/store/runView'
 import type { Channel, DesignSchemas, RunSummary, SessionView, Template, Topology } from '@/types/api'
 import * as api from './client'
 
@@ -19,6 +20,21 @@ export function useRuns(): UseQueryResult<RunSummary[]> {
     refetchInterval: api.RUNS_REFETCH_MS,
     refetchOnWindowFocus: true,
   })
+}
+
+/** One run's summary as fetched (`GET /api/runs/{id}`); idle without a run. */
+export function useRun(runId: string | undefined): UseQueryResult<RunSummary> {
+  return useQuery({ queryKey: queryKeys.run(runId ?? ''), queryFn: () => api.getRun(runId as string), enabled: runId !== undefined })
+}
+
+/** The open run's summary: the fetched one, the runs list's newer copy over it, and the stream's `state` and
+ *  `cost_usd` over both (a `run` event carries only those, contract C). Null until a summary has been fetched. */
+export function useRunSummary(runId: string | undefined): RunSummary | null {
+  const fetched = useRun(runId).data
+  const listed = useRuns().data?.find((r) => r.run_id === runId)
+  const streamed = useRunView((s) => (runId === undefined ? null : (s.runs[runId]?.run ?? null)))
+  const base = listed ?? fetched
+  return base ? { ...fetched, ...base, ...streamed } : null
 }
 
 /** One unit's session; idle while no unit is chosen. The stream's `activity` for that unit invalidates it. */

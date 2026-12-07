@@ -14,11 +14,21 @@ const ui = join(web, '..')
  *  *.test.ts(x); plus every .css under ui/theme/. */
 function bundleSources(): string[] {
   const files: string[] = []
+  // As Python's rglob: real directories are entered (a symlinked one is not), a file counts when it, or the
+  // file a symlink points at, is a regular file (a dangling symlink, e.g. an editor's lock link, is skipped).
+  const isFile = (path: string) => {
+    try {
+      return statSync(path).isFile()
+    } catch {
+      return false
+    }
+  }
   const walk = (dir: string, keep: (rel: string, name: string) => boolean) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const path = join(dir, entry.name)
+      if (dir === web && (entry.name === 'dist' || entry.name === 'node_modules')) continue
       if (entry.isDirectory()) walk(path, keep)
-      else if (statSync(path).isFile() && keep(relative(web, path).split(sep).join('/'), entry.name)) files.push(path)
+      else if (isFile(path) && keep(relative(web, path).split(sep).join('/'), entry.name)) files.push(path)
     }
   }
   walk(web, (rel, name) => {

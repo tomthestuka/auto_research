@@ -1,12 +1,17 @@
-// A page that throws while drawing shows the error, never a blank screen (F6). It resets on navigation.
+// A drawing error shows the error, never a blank screen (F6). With `resetKey`, a new key (the page's path)
+// clears the error without remounting what it wraps.
 import { Component, type ReactNode } from 'react'
-import { useLocation } from 'react-router'
 import { errorText } from '@/api/client'
 
-class Boundary extends Component<{ children?: ReactNode }, { error: unknown }> {
-  state = { error: undefined as unknown }
+interface Props { children?: ReactNode; resetKey?: string }
+
+export class ErrorBoundary extends Component<Props, { error: unknown; key?: string }> {
+  state: { error: unknown; key?: string } = { error: undefined, key: this.props.resetKey }
   static getDerivedStateFromError(error: unknown) {
     return { error }
+  }
+  static getDerivedStateFromProps(props: Props, state: { error: unknown; key?: string }) {
+    return props.resetKey !== state.key ? { error: undefined, key: props.resetKey } : null
   }
   render() {
     if (this.state.error === undefined) return this.props.children
@@ -17,9 +22,4 @@ class Boundary extends Component<{ children?: ReactNode }, { error: unknown }> {
       </div>
     )
   }
-}
-
-export function ErrorBoundary({ children }: { children?: ReactNode }) {
-  const location = useLocation()
-  return <Boundary key={location.pathname}>{children}</Boundary>
 }

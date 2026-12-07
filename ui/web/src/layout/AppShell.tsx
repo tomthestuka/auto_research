@@ -4,27 +4,27 @@
 // The shell opens the event stream of the run in the URL (useRunStream), so pages never open one.
 import { PlusIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { NavLink, Outlet, useMatch } from 'react-router'
+import { NavLink, Outlet, useLocation, useMatch } from 'react-router'
 import { errorText } from '@/api/client'
 import type { Connection } from '@/api/events'
-import { useRuns } from '@/api/queries'
+import { useRunSummary, useRuns } from '@/api/queries'
 import { useRunStream } from '@/api/stream'
 import { Cost } from '@/common/Cost'
 import { StatusDot } from '@/common/StatusDot'
 import { cn } from '@/lib/utils'
-import { useRunView } from '@/store/runView'
 import { ErrorBoundary } from './ErrorBoundary'
 
 export function AppShell({ children }: { children?: ReactNode }) {
   const runId = useMatch('/runs/:runId')?.params.runId
   const connection = useRunStream(runId)
+  const { pathname } = useLocation()
   return (
     <div className="flex h-svh w-full overflow-hidden bg-background text-foreground">
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar runId={runId} connection={connection} />
         <main className="min-h-0 flex-1 overflow-auto">
-          <ErrorBoundary>{children ?? <Outlet />}</ErrorBoundary>
+          <ErrorBoundary resetKey={pathname}>{children ?? <Outlet />}</ErrorBoundary>
         </main>
       </div>
     </div>
@@ -74,10 +74,7 @@ function Sidebar() {
 }
 
 function Topbar({ runId, connection }: { runId: string | undefined; connection: Connection }) {
-  const streamed = useRunView((s) => (runId === undefined ? null : (s.runs[runId]?.run ?? null)))
-  const listed = useRuns().data?.find((r) => r.run_id === runId)
-  // the stream's summary is newer than the list's; the list fills in until the stream has sent one
-  const run = streamed ?? listed ?? null
+  const run = useRunSummary(runId)
   return (
     <header className="flex h-12 shrink-0 items-center gap-3 border-b px-4">
       {runId === undefined ? (

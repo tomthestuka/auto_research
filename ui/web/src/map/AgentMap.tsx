@@ -126,7 +126,7 @@ export function AgentMap({ nodes, edges, selected = null, onSelect, label }: Age
     return edges
       .filter((e) => ids.has(e.from) && ids.has(e.to))
       .map((e) => ({
-        id: `${e.from}->${e.to}`,
+        id: `${e.from}->${e.to}:${e.kind}`,
         source: e.from,
         target: e.to,
         type: 'smoothstep',
