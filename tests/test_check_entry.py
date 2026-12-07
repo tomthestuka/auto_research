@@ -17,7 +17,6 @@ from pathlib import Path
 
 import pytest
 
-pytestmark = pytest.mark.xfail(strict=True, reason="row C: the no-model check entry not built")
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 
