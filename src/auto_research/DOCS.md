@@ -161,6 +161,10 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   resolved — `hitl.make_human_channel_check` (pings the channel, green only on a reply). `run_research()`
   resolves the handler then awaits this before any LLM; aggregates every failure into one
   `PreflightError`.
+- `auto_research.env.env_names_set(names) -> set[str]` — which of `names` a launch would find set: non-empty
+  in this process's environment or in the `.env` `check_required_env` loads (python-dotenv's
+  `dotenv_values`, the same file); names only, nothing set in `os.environ` (row B2, main's ruling).
+  `RuntimeTimeouts.ui_check_s` reads `ui_check_timeout_s` (60).
 - `auto_research.toolkit_contract` — the toolkit contract: every fact the orchestration relies on
   about a toolkit, read from the `toolkits:` block of `orchestration.yaml` (one or more toolkits, side
   by side: each unit runs the ones its definition names, an executing unit at least one, the first its default). Code reads the toolkit root, package glob, template package, authoring
@@ -183,25 +187,30 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   (`monitor.events.RUN_END`) decides, a `refused` one skipped (`finished`, `stopped`, `failed`); a ledger
   whose last row is no `run.end` reads `died` (a ledger from before `run.end` too: a residual), one holding
   only refused ends `failed` with that error, or `died` when it holds a `run.start` (a started run whose
-  later attempts were refused); no ledger `absent`; question, attendance and channel from `run.start`,
-  cost the last row's `cost_usd_total`, `resumable` = not running, not finished, a `run.start` and
+  later attempts were refused); no ledger `absent`; question and attendance from `run.start`, the channel
+  its name (`none` unattended; the recorded handler class mapped by the channel table, a handler's own
+  `channel_name` first; `ui` is row H's `hitl.edge.HumanEdge`), cost the last row's `cost_usd_total`,
+  `resumable` = not running, not finished, a `run.start`, a channel a detached resume reopens and
   `graph.router.resume_refusal` None, `reports` the `run.report` versions; `runs()` every run with a ledger,
   newest started first. Content: `rows_from(run_id, offset) -> (rows, next_offset)` (`read_rows` bounded at
   `ledger_end`: a follower reads only complete new lines); `open_questions(run_id)` (seat questions,
   `channel.message` to the human, open per `hitl.router.open_queries`; report questions, `run.human.sent`,
   open until `route_replay` holds a reply or an end for the version); `session(run_id, instance) ->
   SessionView` (`agents.history.turns_for`; a model's text as segments, its citations boxed; a text the
-  unit received one plain segment as it read it, its boxes already drawn; `cost_usd` the `cost.call` lines
-  naming the instance); `run_topology`, `reports`; `receipts(run_id)` the run's whole store read-only (view
+  unit received, a user message or a tool result, its drawn boxes read back, `bindings.drawn_segments`; the
+  system prompt as written; `cost_usd` the instance's spend by `monitor.metrics.run_metrics`); `run_topology`, `reports`; `receipts(run_id)` the run's whole store read-only (view
   is global). Design: `schemas()`, `seat_schema()` (`definition` an enum of the templates, `edits` every
-  definition field but `name`, `edits.model` an enum of the registry's `<role>/<member>`), `templates()`
+  definition field but `name`, `edits.model` an enum of the unit-facing roles, `units.spawn.choosable_members`, as `<role>` and
+  `<role>/<member>`), `templates()`
   (the configuration's definitions less `RUN_ONLY_DEFINITIONS`), `models()`, `default_topology()`,
   `channels()` (`ui`, `none`; `cli` never, "a detached run has no terminal"; a connector while every
-  variable its `ENV_VARS` names is set in this process, `why` naming those unset). Check and actions:
+  variable its `ENV_VARS` names is set where the launch finds it, `env.env_names_set`: this process or the
+  `.env` it loads, names only; `why` naming those unset). Check and actions:
   `check(request, topology, channel) -> [Problem]` (`python -m auto_research --check <file>`, row C: exit 0
-  with `[]`, exit 1 with at least one problem; any other answer, a crash's exit 1 with no list included, raises);
+  with `[]`, exit 1 with at least one problem; any other answer, a crash's exit 1 with no list included, raises, as does no answer within
+  `ui_check_timeout_s`, `env.runtime_timeouts().ui_check_s`);
   `launch(request, topology, *, channel="ui", run_id=None, new_id=False) -> run_id` (`LaunchDuplicate
-  {state running|finished, run_id}` for an id whose ledger has a `run.start` or whose backend lives (its
+  {state running|finished, run_id, run_state}` (`run_state` the run's own state when it is not running) for an id whose ledger has a `run.start` or whose backend lives (its
   process record, or the launcher's `backend.pid` before it: a launch's checks take minutes); else `graph.detached`'s
   launcher, a topology given as data written by `detached.topology_file`); `resume(run_id)`
   (`ResumeRefusedError {reason}`: a backend still alive, as for a launch; never started, `resume_refusal`'s reason; re-launched
@@ -531,3 +540,9 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-12-07 — Row B review (`logs/dev/reviews/ui_runtime_B.md`): a launch or resume refused while a backend
   lives (`backend.pid` included); a resume clears a stale `result.json`; `check` raises on a crash; reads make
   no record folder.
+- 2026-12-07 — Row B2 (module ui_runtime, main's rulings on the review): a run's channel by its name and
+  `resumable` only where a detached resume reopens it; received texts' drawn boxes read back; a unit's cost
+  from `monitor.metrics`; `env.env_names_set` for `channels()`; `LaunchDuplicate.run_state`; seat model
+  choices the unit-facing roles; `check` bounded by `ui_check_timeout_s`.
+- 2026-12-07 — Row B2 review (`logs/dev/reviews/ui_runtime_B2.md`): `env.env_names_set` follows `load_dotenv`'s
+  precedence (a variable this process holds, even empty, wins over the file).
