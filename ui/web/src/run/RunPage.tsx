@@ -109,8 +109,14 @@ function Header({ run, onStop, onResume }: { run: RunSummary; onStop(): void; on
   )
 }
 
+/** The page, remounted per run: typed words, a selection, an open confirmation or a request in flight never carry
+ *  over to another run. */
 export function RunPage() {
   const runId = useParams().runId as string
+  return <RunView key={runId} runId={runId} />
+}
+
+function RunView({ runId }: { runId: string }) {
   const [params, setParams] = useSearchParams()
   const selected = params.get('unit')
   const summary = useRunSummary(runId)
@@ -140,7 +146,7 @@ export function RunPage() {
       reopenRunStream(runId)
       void client.invalidateQueries({ queryKey: queryKeys.run(runId), exact: true })
       void client.invalidateQueries({ queryKey: queryKeys.runs, exact: true })
-      toast('Resumed from its ledger')
+      toast('Resume started', { description: 'The run restarts from its ledger.' })
     } catch (error) {
       showError(error)
     }
@@ -193,7 +199,7 @@ export function RunPage() {
             {selected === null ? (
               <ConversationPanel run={summary} entries={entries} onStop={() => setAsking('stop')} />
             ) : unit ? (
-              <SessionPanel runId={runId} unit={unit} running={running} />
+              <SessionPanel key={unit.instance} runId={runId} unit={unit} running={running} />
             ) : (
               <p className="px-4 py-3 text-[13px] text-muted-foreground">No unit named {selected} in this run yet.</p>
             )}

@@ -230,7 +230,7 @@ export function ConversationPanel({ run, entries, onStop }: { run: RunSummary; e
             <Button variant="ghost" size="xs" className="text-muted-foreground hover:text-destructive" disabled={!running} onClick={onStop}>
               <OctagonX /> Stop
             </Button>
-            <span className="ml-auto pr-1 text-[11px] text-muted-foreground">{running && open ? 'Enter to answer' : ''}</span>
+            <span className="ml-auto pr-1 text-[11px] text-muted-foreground">{running && open ? `Enter answers ${open.sender ?? 'the open question'}` : ''}</span>
             <Button size="icon-sm" className="rounded-lg" disabled={!running || busy || !text.trim()} onClick={send} aria-label="Send">
               <ArrowUp />
             </Button>
