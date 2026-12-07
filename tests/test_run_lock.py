@@ -131,8 +131,11 @@ def test_a_child_process_of_the_run_does_not_keep_its_lock(runtime):
     """The lock lives with the run's process alone: a tool, REPL or SDK process it started never inherits it."""
     from auto_research import run_lock
 
+    # close_fds=False: only the lock's own close-on-exec keeps it from the child (subprocess's default closes
+    # every descriptor, so the test could not fail on a descriptor left inheritable).
     proc = _holder("r4", then="import subprocess; child = subprocess.Popen([sys.executable, '-c', "
-                             "'import time; time.sleep(30)']); print(child.pid, flush=True); time.sleep(60)")
+                             "'import time; time.sleep(30)'], close_fds=False); print(child.pid, flush=True); "
+                             "time.sleep(60)")
     child = int(proc.stdout.readline())
     try:
         os.kill(proc.pid, signal.SIGKILL)
@@ -247,7 +250,10 @@ def test_a_backend_that_dies_before_its_lock_is_a_launch_failure_naming_its_log(
 
 def test_no_runtime_module_names_the_retired_records():
     """A guard: every reader moved to the lock and the ledger's end line."""
+    import re
+
+    # Whole names only: ``result.jsonl_path`` (a report's JSONL) is not ``result.json``.
     names = ("backend.pid", "runtime.json", "result.json", "run_process_alive", "record_run_process")
     found = [f"{path.relative_to(SRC)}: {name}" for path in SRC.rglob("*.py")
-             for name in names if name in path.read_text(encoding="utf-8")]
+             for name in names if re.search(rf"\b{re.escape(name)}\b", path.read_text(encoding="utf-8"))]
     assert found == []
