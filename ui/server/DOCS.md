@@ -5,7 +5,8 @@
 The HTTP server behind the agent map (CLAUDE.md §9.10 row 6b): it serves the built web bundle and contract C's
 API (`tmp_plan_master_6b.md` §5) to one browser on this machine. It **listens** to a run's ledger and **talks**
 to a run only through the run's UI socket; it sits outside the runtime, which imports none of it, and it
-imports only `auto_research.schemas` and `auto_research.run_access` from the runtime (contract B).
+imports only `auto_research.schemas` and `auto_research.run_access` from the runtime (contract B). Start it with
+`python -m ui.server [--port N]` from the repository root; it prints the one URL that signs a browser in.
 
 ## Architecture
 
@@ -18,7 +19,7 @@ imports only `auto_research.schemas` and `auto_research.run_access` from the run
                          │ SessionMiddleware   the itsdangerous-signed cookie, key fresh per start
                          │ SignedIn            no signed session → 401 (but /auth)
                          ▼
-                       routes: /auth · the later rows' routers (stream, talk, runs and design)
+                       routes: /auth · stream (events) · talk (answer, steer, status, stop) · runs and design
                          │ no route matched
                          ▼
                        _Bundle: /api/... → 404 JSON; a write → 404; a read → the file under dist,
