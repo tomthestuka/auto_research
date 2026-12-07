@@ -6,13 +6,16 @@ The run's socket is production's (``hitl.ui.RunSocket``): HTTP over a Unix socke
 with 200 (took effect), 409 (refused), 422 (malformed) or 500 (its own fault), each passed through unchanged
 as :class:`~ui.server.models.TalkReply`. The wheel carries it (CLAUDE.md §1): httpx over ``uds=``; whether the
 run answered is httpx's signal: a connection refused or a missing socket file (``httpx.ConnectError``) is a
-run not running, 409 (a 404 when the run has no ledger either); no answer within :data:`TALK_TIMEOUT_S`
-(``httpx.TimeoutException``) a 504; any other transport failure, or a reply that is no ``{ok, text}``, a 502.
-A socket file is never read as a running run: only a connection that answers is. A body is checked here
-first (our own 422 :class:`~ui.server.models.Problems`), so the socket sees only well-formed calls."""
+409, its words saying whether the run's process lives (``run_access.is_running``; a 404 when the run has no
+ledger either); no connection or no answer within :data:`TALK_TIMEOUT_S` (``httpx.TimeoutException``) a
+504; any other transport failure, or a reply that is no ``{ok, text}``, a 502. A socket file is never
+read as a running run: only a connection that answers is. A body is checked here first (our own 422
+:class:`~ui.server.models.Problems`), so the socket sees only well-formed calls; one the run still refuses
+(a lone surrogate, sent escaped) comes back as its own 422 ``{ok, text}``."""
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import httpx
@@ -50,10 +53,17 @@ async def _talk(run_id: str, call: str, body: BaseModel | None) -> JSONResponse:
     transport = httpx.AsyncHTTPTransport(uds=str(run_access.socket_path(run_id)))
     try:
         async with httpx.AsyncClient(transport=transport, base_url="http://run", timeout=TALK_TIMEOUT_S) as client:
-            answer = await client.post(f"/{call}", json=body.model_dump() if body is not None else {})
+            # ASCII JSON: a lone surrogate the browser escaped stays an escape (httpx's ``json=`` cannot encode it).
+            answer = await client.post(f"/{call}", content=json.dumps(body.model_dump() if body else {}),
+                                       headers={"content-type": "application/json"})
+    except httpx.ConnectTimeout:
+        return _said(504, False, f"run {run_id} did not take /{call} within {TALK_TIMEOUT_S:g} s; nothing was sent")
     except httpx.ConnectError:
         if not run_access.ledger_path(run_id).is_file():
             return JSONResponse(Refused(reason=f"no run {run_id}").model_dump(), 404)
+        if run_access.is_running(run_id):
+            return _said(409, False, f"run {run_id} runs, but its UI socket does not answer (not open yet, "
+                                     "or it could not open)")
         return _said(409, False, f"run {run_id} is not running: its UI socket does not answer")
     except httpx.TimeoutException:
         return _said(504, False, f"run {run_id} did not answer /{call} within {TALK_TIMEOUT_S:g} s; "
