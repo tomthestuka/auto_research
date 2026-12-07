@@ -555,13 +555,18 @@ def launch(request: Any, topology: Any, *, channel: str = "ui", run_id: str | No
     given (``graph.detached.resolve_run_id``'s rule: path-safe, ``auto`` the request's own), else a fresh
     one (``new_id``), else :func:`run_id_for`. Raises :class:`LaunchRefused` for an unsafe ``run_id``
     (``/run_id``) or a channel a detached run cannot be attended on (``/channel``, ``hitl.resolve.channel_problem``), and :class:`LaunchDuplicate` when a run already
-    holds that id (its ledger has a ``run.start``, or its process holds the lock)."""
+    holds that id (its ledger has a ``run.start``, or its process holds the lock). A request given as its
+    mapping is read as ``ResearchRequest`` first (a mapping that does not read raises pydantic's error)."""
     from auto_research.graph.detached import _default_launcher, check_run_id, resolve_run_id, topology_file
     from auto_research.graph.router import recorded_launch
     from auto_research.hitl.resolve import channel_problem
 
     if (why := channel_problem(channel)) is not None:  # the launch check's own rule (row T1)
         raise LaunchRefused("/channel", f"channel {channel}: {why}")
+    if isinstance(request, Mapping):  # the UI's JSON: read as the request the launcher takes (row T5)
+        from auto_research.schemas import ResearchRequest
+
+        request = ResearchRequest.model_validate(request)
     if run_id is not None and run_id != "auto":
         try:
             rid = check_run_id(run_id)  # resolve_run_id's rule for a named run
