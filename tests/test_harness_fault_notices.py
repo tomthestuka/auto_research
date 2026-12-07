@@ -194,6 +194,7 @@ def test_a_resumed_reviewers_untold_fault_reaches_the_human():
     router.register("reviewer", _RoleSeat(fault, "reviewer"))
     asyncio.run(router._resume(LEAD, "reviewer", router.seat("reviewer"), notify=[LEAD]))
     assert len(human.sent) == 1 and "reviewer's resumed turn failed" in human.sent[0]
+    assert fault.told == "human" and fault.noticed == "human"  # a channel posted it (review T4 #4)
 
 
 def test_the_run_failure_tells_the_human_of_an_untold_reviewer_fault_once():

@@ -121,6 +121,17 @@ def restart_refusal_text(failed: Any, window: int, above: str) -> str:
             f"your children could not do, or ask {who} how to go on with message(to=\"{above}\").")
 
 
+def alerted_notices(rows: Any) -> set[str]:
+    """The restart alerts a run already raised, by notice id, read from its refusal lines: delivered (``True``,
+    ``earlier``) or recorded for the UI on a channel that posts nothing (``recorded``; row T4), so a resume
+    raises none of them again."""
+    return {str(data.get("notice")) for row in rows
+            if row.get("event") in ("spawn.refused", REBRIEF_REFUSED, REGRANT_REFUSED)
+            and isinstance(data := row.get("data") or {}, Mapping) and data.get("rule") == RESTART
+            and (data.get("delivered") in (True, "earlier") or data.get("recorded"))
+            and data.get("notice")}
+
+
 def restart_alert_text(parent: str, tool: str, failed: Any, window: int, *, human: bool) -> str:
     """What ``parent``'s own parent reads when ``parent``'s ``tool`` call was refused by its restart
     intensity (row 6a A): a seat by an alert in its inbox, the human by the run's notify."""
@@ -2192,11 +2203,7 @@ class Spawner:
         self._mark_restored_stops(rows, stopped)
         # Each parent's restart intensity (row 6a A): its child turns and the alerts already delivered.
         self.child_turns = child_turns(rows)
-        self._alerted = {str(data.get("notice")) for row in rows
-                         if row.get("event") in ("spawn.refused", REBRIEF_REFUSED, REGRANT_REFUSED)
-                         and isinstance(data := row.get("data") or {}, Mapping) and data.get("rule") == RESTART
-                         and (data.get("delivered") in (True, "earlier") or data.get("recorded"))
-                         and data.get("notice")}
+        self._alerted = alerted_notices(rows)
         try:
             held = set(json.loads(record_path(run_id).read_text(encoding="utf-8")))
         except (OSError, ValueError):

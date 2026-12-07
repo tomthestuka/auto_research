@@ -34,9 +34,10 @@ restate, so a family cannot drift from the run path:
 ## Interfaces / Contracts
 
 - **No real backend by accident** (module ui_runtime row T4, main's ruling 4): `conftest.py`'s autouse
-  `_no_real_backend` makes `graph.detached`'s spawn of `python -m auto_research` fail at once unless the test
-  carries `@pytest.mark.real_backend` (a real backend runs the launch preflight, which calls model providers);
-  a spawn of anything else passes. The marked tests are listed in `test_backend_guard.py` (`MARKED`).
+  `_no_real_backend` makes `graph.detached`'s spawn, and any `subprocess.Popen` (`subprocess.run`, asyncio's), of
+  `python -m auto_research` (anywhere in the argv; `--check` excepted) fail at once unless the test carries
+  `@pytest.mark.real_backend` (a real backend runs the launch preflight, which calls model providers); a spawn
+  of anything else passes. The files naming the marker are listed with why in `test_backend_guard.py` (`MARKED`).
 - The oracle's drivers set `human_response_timeout_s` to 5 s (`drivers._DEFAULT_CONFIG`; row T4, ruling 2), so a
   query past the human's script fails its turn in seconds.
 - A live cell writes its ledger and record under `logs/dev/<area>/` before it asserts; a cell that
@@ -174,3 +175,4 @@ lock another session holds; its backend terminated while it waits). `test_store_
   into `test_a_fresh_turn_closes_the_session_the_last_filed_turn_kept`), each docstring naming what it
   absorbed; `test_store_records.py` [unclosed] sets `store_catalog_retry_s` to 3.
 - 2026-12-07 — Row T4 (module ui_runtime): the `real_backend` marker and `_no_real_backend` (no test launches a real backend unmarked; `test_backend_guard.py`); the drivers' 5 s human window.
+- 2026-12-07 — Row T4 review (`logs/dev/reviews/ui_runtime_T4.md`): the guard also wraps `subprocess.Popen` and matches `-m auto_research` anywhere; the CLI-resume tests in `test_run_lock.py` and `test_resume_e2e.py` marked; the guard's own tests start nothing if it breaks.

@@ -557,7 +557,11 @@ class SeatRouter:
                 self.run_control.add_steer(recipient, outcome, sender=key, kind="notice")
             elif recipient == HUMAN and isinstance(failure, HarnessFault):
                 if await self._notify_human(outcome):
+                    from auto_research.hitl.edge import channel_notify
+
                     failure.noticed = HUMAN
+                    if failure.told is None and channel_notify(self.human_handler) is not None:
+                        failure.told = HUMAN  # a channel posted it: the human was told
         # A text that reached the seat as this resume filed, or after its loop ended, is read now.
         self._resume_waiting(key)
 

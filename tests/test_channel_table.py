@@ -167,7 +167,7 @@ def _notices(monitor) -> list[str]:
 
 
 def test_every_told_reader_counts_only_a_channel_s_post(tmp_path):
-    """Ruling 5, each reader of "was the human told": a parent's fault notice (``guard.channel._tell``),
+    """Ruling 5, each reader of "was the human told": a parent's fault notice (``guard.channel._notice``),
     the restart alert (``Spawner``), a resumed seat's notice (``SeatRouter``) and the stop checklist read
     told only through a channel that posts; a UI-only edge records the line for the UI and reads untold."""
     from auto_research.graph.runtime import _interrupt_cleanup
@@ -183,11 +183,11 @@ def test_every_told_reader_counts_only_a_channel_s_post(tmp_path):
         posting = _Posting()
         return HumanEdge(None, monitor=monitor), HumanEdge(posting, monitor=monitor), posting, monitor
 
-    # guard.channel._tell: a fault notice to the human parent.
+    # guard.channel._notice: a fault notice to the human parent.
     ui_only, chat, posting, monitor = edges("tell")
     for edge, told in ((ui_only, False), (chat, True)):
         role = SimpleNamespace(channel=SimpleNamespace(human_handler=edge), run_control=None)
-        assert asyncio.run(guard_channel._tell(role, HUMAN, "reviewer", "fault")) is told
+        assert asyncio.run(guard_channel._notice(role, HUMAN, "reviewer", "fault"))[0] is told
     assert posting.posted == ["fault"] and _notices(monitor) == ["fault", "fault"]
 
     # The restart alert to the human (the refusal line's ``delivered``).
@@ -353,3 +353,19 @@ def test_a_terminal_that_fails_is_one_notice_line_naming_its_error(tmp_path, mon
     assert asyncio.run(go()).answer == "from the UI"
     ((event, data),) = _hitl_lines(monitor)
     assert event == "hitl.notice" and "stdin closed" in data["text"] and "EOFError" in data["error"]
+
+
+def test_a_resumed_run_reads_a_restart_alert_recorded_for_the_ui_as_raised(tmp_path):
+    """Row T4 (review T4 #3): a resume rebuilds the alerts already raised from the refusal lines, a ``recorded``
+    one (a channel that posts nothing) included, so the resumed run writes no second ``hitl.notice`` for it; a
+    failed notice (``notice_error``) is raised again."""
+    from auto_research.units.spawn import RESTART, alerted_notices
+
+    def line(notice, **data):
+        return {"event": "spawn.refused", "data": {"rule": RESTART, "notice": notice, "told": "human", **data}}
+
+    rows = [line("restart/a/x/brief/1", delivered=False, recorded=True),
+            line("restart/a/y/brief/1", delivered=False, recorded="earlier"),
+            line("restart/a/z/brief/1", delivered=True),
+            line("restart/a/w/brief/1", delivered=False, notice_error="RuntimeError('down')")]
+    assert alerted_notices(rows) == {"restart/a/x/brief/1", "restart/a/y/brief/1", "restart/a/z/brief/1"}

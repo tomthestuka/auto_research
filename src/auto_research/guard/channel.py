@@ -664,11 +664,6 @@ class ParentNotice(Hook):
         return {"parent": parent, "parent_told": told}
 
 
-async def _tell(role: Any, parent: str, unit: str, text: str) -> bool:
-    """Whether ``parent`` was told ``text`` (:func:`_notice`)."""
-    return (await _notice(role, parent, unit, text))[0]
-
-
 async def _notice(role: Any, parent: str, unit: str, text: str) -> tuple[bool, bool]:
     """Send ``text`` to ``parent``: ``(told, noticed)``. ``told``: a person or a seat reads it (a channel posted
     it, or the parent's inbox took it); ``noticed``: the notice is on the record, told or not (a human edge

@@ -314,10 +314,10 @@ def test_a_notice_to_a_parent_off_the_channel_is_recorded_as_untold():
     router = SeatRouter(control)
     router.register("analyst_worker_0", SimpleNamespace())
     role = SimpleNamespace(channel=router, run_control=control)
-    assert not asyncio.run(guard_channel._tell(role, "analyst_lead", "analyst_worker_0", "x"))
+    assert not asyncio.run(guard_channel._notice(role, "analyst_lead", "analyst_worker_0", "x"))[0]
     assert control.peek_inbox("analyst_lead") == []
     router.register("analyst_lead", SimpleNamespace())
-    assert asyncio.run(guard_channel._tell(role, "analyst_lead", "analyst_worker_0", "x"))
+    assert asyncio.run(guard_channel._notice(role, "analyst_lead", "analyst_worker_0", "x"))[0]
 
 
 def test_a_seat_without_a_spawn_right_is_told_of_no_child_unit():

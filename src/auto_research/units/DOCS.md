@@ -258,7 +258,7 @@ further (`units.seats`).
   to its report starts its count afresh.", a failed notify recorded `delivered: false` with `notice_error`; on a
   human channel that posts nothing (a UI-only or terminal run) the alert is its `hitl.notice` line alone,
   recorded once: `delivered: false, recorded: true`, then `recorded: "earlier"` (read as alerted at a resume; one
-  record per fault, row T4).
+  record per fault, row T4; read back at a resume by `alerted_notices(rows)`).
   A `regrant` that widens a child's `spawn` list is refused under the same rule (`regrant.refused`; main's
   ruling D2: the child would spawn in the parent's stead); a narrowing stays open; `ask` stays open (user
   ruling: ask anywhere to anywhere).
@@ -2273,3 +2273,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   text from its segments (`agents.roles._reader_segments`, then `bindings.print_segments`; the text unchanged)
   and put them with it (`add_steer(segments=)`, recorded on `inbox.put`) for the run's view.
 - 2026-12-07 — Row T4 (module ui_runtime, main's ruling 3): the restart alert on a human channel that posts nothing is recorded once (`recorded` on the refusal line, read as alerted at a resume).
+- 2026-12-07 — Row T4 review: `alerted_notices(rows)` factored out of the restore (a `recorded` alert read as raised, tested).

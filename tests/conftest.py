@@ -337,28 +337,51 @@ class RealBackendRefused(AssertionError):
     """A test reached a real backend spawn without the ``real_backend`` marker."""
 
 
+def launches_backend(argv: object) -> bool:
+    """Whether ``argv`` starts a real backend: ``-m auto_research`` anywhere in it, unless it is the launch
+    check (``--check``, no model call)."""
+    if isinstance(argv, (str, bytes)) or not isinstance(argv, (list, tuple)):
+        return False
+    args = [str(arg) for arg in argv]
+    return any(args[i:i + 2] == ["-m", "auto_research"] for i in range(len(args) - 1)) and "--check" not in args
+
+
 @pytest.fixture(autouse=True)
 def _no_real_backend(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
-    """No test launches a real backend by accident (row T4, main's ruling 4): ``graph.detached``'s spawn of
-    ``python -m auto_research`` fails loudly unless the test carries ``@pytest.mark.real_backend``. A real
-    backend runs the launch preflight, which calls model providers (T2's spend incident: a mutation that
-    removed ``run_access.launch``'s run-id refusal launched real backends). A spawn of anything else (a
-    stand-in backend, a sleeping child) passes to the real spawn, as do tests that replace the launcher."""
+    """No test launches a real backend by accident (row T4, main's ruling 4): ``graph.detached``'s spawn and
+    any ``subprocess.Popen`` (``subprocess.run`` and asyncio's subprocesses included) of ``python -m
+    auto_research`` fail loudly unless the test carries ``@pytest.mark.real_backend``. A real backend runs the
+    launch preflight, which calls model providers (T2's spend incident: a mutation that removed
+    ``run_access.launch``'s run-id refusal launched real backends). A spawn of anything else (a stand-in
+    backend, a sleeping child, the ``--check`` entry) passes, as do tests that replace the launcher."""
     if request.node.get_closest_marker(REAL_BACKEND):
         return
+    import subprocess
+
     from auto_research.graph import detached
+
+    def refused(argv: object) -> RealBackendRefused:
+        shown = " ".join(map(str, list(argv)[:4])) if isinstance(argv, (list, tuple)) else str(argv)
+        return RealBackendRefused(
+            f"{request.node.nodeid} reached a real backend spawn ({shown} …) without "
+            f"@pytest.mark.{REAL_BACKEND}: patch graph.detached._default_launcher, or mark the test")
 
     real = detached._spawn_orphaned
 
     def refuse(argv: list[str], log_path: Path, env: dict[str, str] | None = None) -> int:
-        if list(argv[1:3]) == ["-m", "auto_research"]:
-            raise RealBackendRefused(
-                f"{request.node.nodeid} reached a real backend spawn ({' '.join(map(str, argv[:4]))} …) without "
-                f"@pytest.mark.{REAL_BACKEND}: patch graph.detached._default_launcher, or mark the test")
+        if launches_backend(argv):
+            raise refused(argv)
         return real(argv, log_path, env)
+
+    class GuardedPopen(subprocess.Popen):  # type: ignore[type-arg]
+        def __init__(self, args, *rest, **kwargs):  # noqa: ANN001 — Popen's own signature
+            if launches_backend(args):
+                raise refused(args)
+            super().__init__(args, *rest, **kwargs)
 
     refuse.refuses_real_backend = True  # type: ignore[attr-defined]
     monkeypatch.setattr(detached, "_spawn_orphaned", refuse)
+    monkeypatch.setattr(subprocess, "Popen", GuardedPopen)
 
 
 @pytest.fixture(autouse=True)

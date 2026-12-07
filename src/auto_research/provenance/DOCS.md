@@ -307,8 +307,9 @@ report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc
   `syntax.Doc.at(offset) -> Position` (a problem's line:col);
   `bindings.display_value(value) -> str` (an int whole, a float to `DISPLAY_DIGITS` significant
   digits, `e` notation outside 1e-3..1e6); `bindings.referenced_value(lookup, binding)`;
-  `bindings.render_values(prose, lookup, *, own_source=None) -> str` — the text a model reads:
-  `print_segments(text_segments(prose, lookup))` (one path, row T4): each citation with a value in its box
+  `bindings.render_values(prose, lookup, *, own_source=None) -> str` — one text as a model reads it:
+  `print_segments(text_segments(prose, lookup))` (one path, row T4; production prints a delivered report
+  through `json_segments`, the same decision and printer, and tests and the oracle read through this): each citation with a value in its box
   (`⟦evidence 2.72 h#/k⟧`, `⟦choice 0.9 h#/$args/cl⟧`, `⟦fixed 2 h#/$args/band/0⟧`, a
   quote `⟦evidence "kT = 1.23" h⟧`, a paper's value `⟦paper "1.10 ± 0.08" lib:p4 Table 2⟧`; the value
   from the receipt, a quote's span and the locator escaped; drawn only for a citation that stands, an

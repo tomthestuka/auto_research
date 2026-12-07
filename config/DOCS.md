@@ -348,7 +348,7 @@ uninstalled configuration rather than silently falling back here.
   channel ping waits for a reply before failing the run (green only when a reply arrives; a channel error fails
   it at once, the channel pinged itself, never the UI in its stead, row T4).
 - `orchestration.yaml.human_response_timeout_s` — the mid-run window a human question waits (every channel, and
-  the UI beside it on the run's human edge, `hitl.edge.HumanEdge`) before it fails; the oracle's drivers set 5 s.
+  the UI beside it on the run's human edge, `hitl.edge.HumanEdge`) before it fails.
 - `code_gate.yaml.hard_fail_vocabulary` — explicit fabrication phrases that, in a
   comment/docstring/string literal of an added line, fail the gate (`example data`,
   `fake data`, `in operational mode this would`, `placeholder`, `TODO`, …). Whole-word/phrase

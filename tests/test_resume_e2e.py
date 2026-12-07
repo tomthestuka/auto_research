@@ -214,6 +214,7 @@ def _counts(run: _Run, leg: int) -> dict[str, int]:
 
 
 @pytest.mark.slow  # four detached backends on the fixture toolkit (a jailed REPL and shell each)
+@pytest.mark.real_backend  # its last step: the CLI's refused resume of the finished run
 def test_a_coordinated_analysis_killed_mid_batch_after_its_acceptance_and_in_round_two_resumes_and_finishes(
         tmp_path, monkeypatch):
     """The reviewer briefs the coordinator, which spawns a worker and re-briefs it once (round 2); the run
