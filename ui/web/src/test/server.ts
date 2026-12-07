@@ -20,9 +20,6 @@ const record = async (request: Request) => {
 
 export const handlers = [
   streamHandler,
-  http.all('*', async ({ request }) => {
-    await record(request)
-  }),
   http.get('*/api/runs', () => HttpResponse.json(f.runs)),
   http.get('*/api/runs/:runId', ({ params }) => {
     const run = f.runs.find((r) => r.id === params.runId)
@@ -47,3 +44,8 @@ export const handlers = [
 ]
 
 export const server = setupServer(...handlers)
+// Recorded from the life-cycle event, not a catch-all handler: a `server.use` override sits in front of every
+// handler, so a catch-all would miss the requests it answers.
+server.events.on('request:start', ({ request }) => {
+  void record(request)
+})

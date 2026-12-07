@@ -70,7 +70,14 @@ function sourceHashFile(): Plugin {
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), sourceHashFile()],
-  resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
+  resolve: {
+    alias: {
+      '@': fileURLToPath(new URL('./src', import.meta.url)),
+      // @rjsf/core's index imports Ajv for a test helper; Ajv compiles with `new Function`, which the CSP forbids.
+      // The forms pass their own validator (src/design/validator.ts), so the import resolves to an empty stub.
+      '@rjsf/validator-ajv8': fileURLToPath(new URL('./src/lib/rjsf-no-ajv.ts', import.meta.url)),
+    },
+  },
   server: { fs: { allow: ['..'] } },
   build: { outDir: 'dist', emptyOutDir: true },
 })

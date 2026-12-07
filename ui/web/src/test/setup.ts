@@ -1,5 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { cleanup } from '@testing-library/react'
+import { toast } from 'sonner'
 import { afterAll, afterEach, beforeAll } from 'vitest'
 import { server, resetRecorded } from './server'
 import { resetStreams } from './stream'
@@ -8,6 +9,8 @@ import { useAuth } from '@/store/auth'
 
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }))
 afterEach(() => {
+  // sonner keeps its toasts module-wide and hands every active one to the next Toaster that mounts
+  toast.dismiss()
   cleanup()
   server.resetHandlers()
   resetRecorded()

@@ -28,3 +28,8 @@ Object.defineProperties(HTMLElement.prototype, {
 })
 ;(SVGElement.prototype as unknown as { getBBox(): object }).getBBox = () => ({ x: 0, y: 0, width: 0, height: 0 })
 
+
+// Radix (Select, menus) calls pointer capture and scrollIntoView, which jsdom lacks.
+Element.prototype.hasPointerCapture ??= () => false
+Element.prototype.releasePointerCapture ??= () => {}
+Element.prototype.scrollIntoView ??= () => {}

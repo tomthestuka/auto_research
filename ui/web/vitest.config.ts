@@ -10,6 +10,8 @@ export default mergeConfig(
       setupFiles: ['./src/test/polyfills.ts', './src/test/setup.ts'],
       css: false,
       restoreMocks: true,
+      // the Ajv alias applies inside @rjsf's own files too
+      server: { deps: { inline: [/@rjsf\//] } },
     },
   }),
 )

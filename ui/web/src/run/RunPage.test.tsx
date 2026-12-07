@@ -209,3 +209,48 @@ describe('row R — run view', () => {
     expect(await screen.findByRole('button', { name: /Report/ })).toBeDisabled()
   })
 })
+
+describe('row R — added after the code (review ui_web_R.md)', () => {
+  test('R5 words typed for one run never reach another run\'s question', async () => {
+    const B = { ...f.runById('r-live'), id: 'r-b', question: 'Second running run' }
+    server.use(
+      http.get('*/api/runs', () => HttpResponse.json([...f.runs, B])),
+      http.get('*/api/runs/r-b', () => HttpResponse.json(B)),
+    )
+    const { user } = await open('/runs/r-live')
+    await user.type(await message(), 'Use 2-8 keV for A.')
+    await user.click(await screen.findByRole('link', { name: /Second running run/ }))
+    await waitFor(() => expect(openConnections('r-b')).toHaveLength(1))
+    const b = openConnections('r-b')[0]
+    b.send('run', 1, { state: 'running', cost_usd: 1 })
+    b.send('conversation', 5, { ...f.conversation[0], seq: 5, query_id: 'qB' })
+    await within(await conversation()).findByText(/Which energy band/)
+    expect(await message()).toHaveValue('')
+    expect(requestsTo('POST', /\/answer$/)).toHaveLength(0)
+  })
+
+  test('R5 a refused answer keeps its words in the box', async () => {
+    server.use(http.post('*/api/runs/:runId/answer', () => HttpResponse.json({ reason: 'the question is no longer open' }, { status: 409 })))
+    const { user } = await open('/runs/r-live')
+    await user.type(await message(), 'late{Enter}')
+    await screen.findByText('the question is no longer open')
+    expect(await message()).toHaveValue('late')
+  })
+
+  test('R4 steering follows the server\'s can_steer, whatever the status', async () => {
+    const { conn } = await open('/runs/r-live?unit=a1')
+    const panel = await screen.findByRole('region', { name: 'Session a1' })
+    await waitFor(() => expect(within(panel).getByRole('textbox', { name: 'Steer a1' })).toBeEnabled())
+    conn.send('unit', 70, { ...f.unitById('a1'), status: 'working', can_steer: false })
+    await waitFor(() => expect(within(panel).getByRole('textbox', { name: 'Steer a1' })).toBeDisabled())
+  })
+
+  test('R7 a resume reopens the run\'s stream', async () => {
+    const { user, conn } = await open('/runs/r-stopped')
+    await user.click(await screen.findByRole('button', { name: 'Resume' }))
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Resume' }))
+    await waitFor(() => expect(requestsTo('POST', '/api/runs/r-stopped/resume')).toHaveLength(1))
+    await waitFor(() => expect(conn.closed).toBe(true))
+    await waitFor(() => expect(openConnections('r-stopped')).toHaveLength(1))
+  })
+})

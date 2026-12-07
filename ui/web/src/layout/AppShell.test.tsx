@@ -1,6 +1,7 @@
 // Row F: the shell — runs list, one stream per open run, connection state, sign-in, errors (F1–F4, F6).
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
+import { xtest } from '@/test/xfail'
 import { renderAt } from '@/test/render'
 import { server } from '@/test/server'
 import { connections, openConnections } from '@/test/stream'
@@ -176,5 +177,27 @@ describe('row F2 — a stream the server cannot follow', () => {
     expect(await screen.findByText('the ledger cannot be read')).toBeInTheDocument()
     await new Promise((r) => setTimeout(r, 200))
     expect(connections).toHaveLength(1)
+  })
+})
+
+describe('row F3 — a finished stream keeps watching (main\'s ruling, ui_server S2b F1)', () => {
+  xtest('F3 after `end`, a runs list that shows the run running again opens one fresh stream', async () => {
+    const { client } = renderAt('/runs/r-stopped')
+    await waitFor(() => expect(openConnections('r-stopped')).toHaveLength(1))
+    const conn = openConnections('r-stopped')[0]
+    conn.send('run', 1, { state: 'stopped', cost_usd: 3.5 })
+    conn.send('end', 2, { state: 'stopped', cost_usd: 3.5 })
+    conn.close()
+    await new Promise((r) => setTimeout(r, 100))
+    expect(connections).toHaveLength(1)
+    const running = { ...f.runById('r-stopped'), state: 'running' as const, resumable: false }
+    server.use(
+      http.get('*/api/runs', () => HttpResponse.json(f.runs.map((r) => (r.id === 'r-stopped' ? running : r)))),
+      http.get('*/api/runs/r-stopped', () => HttpResponse.json(running)),
+    )
+    await act(async () => { await client.invalidateQueries({ queryKey: queryKeys.runs }) })
+    await waitFor(() => expect(openConnections('r-stopped')).toHaveLength(1))
+    expect(connections).toHaveLength(2)
+    expect(connections[1].lastEventId).toBeNull()
   })
 })
