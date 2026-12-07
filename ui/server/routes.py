@@ -183,7 +183,8 @@ def launch(body: LaunchBody) -> Any:
             run_id = run_access.launch(request, body.topology, channel=body.channel or "ui", run_id=body.run_id,
                                        new_id=body.new_id)
     except run_access.LaunchDuplicate as exc:
-        return JSONResponse(Duplicate(duplicate=exc.state, run_id=exc.run_id).model_dump(), 409)  # type: ignore[arg-type]
+        duplicate = Duplicate(duplicate=exc.state, run_id=exc.run_id, run_state=exc.run_state)  # type: ignore[arg-type]
+        return JSONResponse(duplicate.model_dump(), 409)
     return Launched(run_id=run_id)
 
 

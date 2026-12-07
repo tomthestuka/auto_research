@@ -18,6 +18,7 @@ from starlette.types import Receive, Scope, Send
 
 from ui.server import security
 from ui.server import stream
+from ui.server import talk
 from ui.server.models import Problem, Problems, StreamEvent
 from ui.server.routes import router as routes_router
 
@@ -43,6 +44,7 @@ def create_app(*, token: str, port: int, dist: Path) -> FastAPI:
     # The later rows' routers are included here (S2 stream, S3 talk, S4 routes).
     app.include_router(routes_router)
     app.include_router(stream.router)
+    app.include_router(talk.router)
     app.router.default = _Bundle(dist)
     app.openapi = lambda: _openapi(app)  # type: ignore[method-assign]
     return app

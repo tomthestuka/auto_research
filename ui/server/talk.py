@@ -1,0 +1,96 @@
+"""Talking to a run (step 6b, row S3; contract C's talk routes over contract A): ``POST
+/api/runs/{run_id}/answer|steer|status|stop`` pass the call to the run's UI socket
+(``run_access.socket_path``) and hand its reply back as it came.
+
+The run's socket is production's (``hitl.ui.RunSocket``): HTTP over a Unix socket, every reply ``{ok, text}``
+with 200 (took effect), 409 (refused), 422 (malformed) or 500 (its own fault), each passed through unchanged
+as :class:`~ui.server.models.TalkReply`. The wheel carries it (CLAUDE.md §1): httpx over ``uds=``; whether the
+run answered is httpx's signal: a connection refused or a missing socket file (``httpx.ConnectError``) is a
+run not running, 409 (a 404 when the run has no ledger either); no answer within :data:`TALK_TIMEOUT_S`
+(``httpx.TimeoutException``) a 504; any other transport failure, or a reply that is no ``{ok, text}``, a 502.
+A socket file is never read as a running run: only a connection that answers is. A body is checked here
+first (our own 422 :class:`~ui.server.models.Problems`), so the socket sees only well-formed calls."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import httpx
+from fastapi import APIRouter
+from pydantic import BaseModel, ValidationError
+from starlette.responses import JSONResponse
+
+from auto_research import run_access
+from ui.server.models import AnswerBody, Refused, StatusBody, SteerBody, TalkReply
+
+#: The longest the server waits on the run's socket for each step of a call (s; httpx's connect, write and
+#: read timeouts): a ``/status`` runs the status monitor, a model loop over the ledger, before it answers.
+TALK_TIMEOUT_S = 300.0
+
+router = APIRouter(prefix="/api/runs/{run_id}")
+
+_TALK = {"model": TalkReply}
+_RESPONSES: dict[int | str, dict[str, Any]] = {
+    200: {"description": "The run took the call; its words."},
+    404: {"model": Refused, "description": "No such run (no ledger under this id)."},
+    409: {**_TALK, "description": "The run refused the call, or it is not running; its words or ours."},
+    500: {**_TALK, "description": "The run's own fault while taking the call; its words."},
+    502: {**_TALK, "description": "The run's socket broke off or answered with no {ok, text}."},
+    504: {**_TALK, "description": f"The run did not answer within {TALK_TIMEOUT_S:g} s; it may still act."},
+}
+
+
+def _said(status: int, ok: bool, text: str) -> JSONResponse:
+    return JSONResponse(TalkReply(ok=ok, text=text).model_dump(), status)
+
+
+async def _talk(run_id: str, call: str, body: BaseModel | None) -> JSONResponse:
+    """Send ``body`` (``{}`` for none) to the run's ``/<call>`` and return its reply, status and words as they
+    came; our own words for a run absent, not running, silent or answering out of contract."""
+    transport = httpx.AsyncHTTPTransport(uds=str(run_access.socket_path(run_id)))
+    try:
+        async with httpx.AsyncClient(transport=transport, base_url="http://run", timeout=TALK_TIMEOUT_S) as client:
+            answer = await client.post(f"/{call}", json=body.model_dump() if body is not None else {})
+    except httpx.ConnectError:
+        if not run_access.ledger_path(run_id).is_file():
+            return JSONResponse(Refused(reason=f"no run {run_id}").model_dump(), 404)
+        return _said(409, False, f"run {run_id} is not running: its UI socket does not answer")
+    except httpx.TimeoutException:
+        return _said(504, False, f"run {run_id} did not answer /{call} within {TALK_TIMEOUT_S:g} s; "
+                                 "it may still act on it")
+    except httpx.TransportError as exc:
+        return _said(502, False, f"run {run_id} broke off /{call} before answering ({type(exc).__name__}); "
+                                 "it may have acted on it")
+    try:
+        reply = TalkReply.model_validate_json(answer.content)
+    except ValidationError:
+        return _said(502, False, f"run {run_id} answered /{call} with HTTP {answer.status_code} and no "
+                                 "{ok, text}")
+    return JSONResponse(reply.model_dump(), answer.status_code)
+
+
+@router.post("/answer", response_model=TalkReply, responses=_RESPONSES)
+async def answer(run_id: str, body: AnswerBody) -> JSONResponse:
+    """The human's answer to the run's open question ``query_id`` (the first answer from any front-end wins)."""
+    return await _talk(run_id, "answer", body)
+
+
+@router.post("/steer", response_model=TalkReply, responses=_RESPONSES)
+async def steer(run_id: str, body: SteerBody) -> JSONResponse:
+    """A steer to the unit instance ``to`` (production's ``/steer``)."""
+    return await _talk(run_id, "steer", body)
+
+
+@router.post("/status", response_model=TalkReply, responses=_RESPONSES)
+async def status(run_id: str, body: StatusBody | None = None) -> JSONResponse:
+    """The run's status, answering ``question`` (empty or no body: a plain status)."""
+    return await _talk(run_id, "status", body or StatusBody())
+
+
+@router.post("/stop", response_model=TalkReply, responses=_RESPONSES)
+async def stop(run_id: str) -> JSONResponse:
+    """Stop the run (production's ``/stop``); answers once the run acknowledged it."""
+    return await _talk(run_id, "stop", None)
+
+
+__all__ = ["TALK_TIMEOUT_S", "router"]

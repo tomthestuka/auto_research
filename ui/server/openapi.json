@@ -21,6 +21,25 @@
         "title": "Activity",
         "type": "object"
       },
+      "AnswerBody": {
+        "additionalProperties": false,
+        "properties": {
+          "query_id": {
+            "title": "Query Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query_id",
+          "text"
+        ],
+        "title": "AnswerBody",
+        "type": "object"
+      },
       "BoxSegment": {
         "additionalProperties": false,
         "description": "One cited value in its box: drawn for an agent as ``\u27e6<kind> <shown> <handle>[ <locator>]\u27e7``.",
@@ -733,6 +752,38 @@
         "title": "SessionView",
         "type": "object"
       },
+      "StatusBody": {
+        "additionalProperties": false,
+        "properties": {
+          "question": {
+            "default": "",
+            "title": "Question",
+            "type": "string"
+          }
+        },
+        "title": "StatusBody",
+        "type": "object"
+      },
+      "SteerBody": {
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "to": {
+            "description": "The unit instance to steer.",
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "to",
+          "text"
+        ],
+        "title": "SteerBody",
+        "type": "object"
+      },
       "StreamError": {
         "additionalProperties": false,
         "description": "The stream's last event when the run's view cannot be read (main's ruling 5): why, shown to the\nperson; sent with a long ``retry``, then the stream closes.",
@@ -795,6 +846,26 @@
           "data"
         ],
         "title": "StreamEvent",
+        "type": "object"
+      },
+      "TalkReply": {
+        "additionalProperties": false,
+        "description": "The run's answer to a talk call (contract A).",
+        "properties": {
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "text"
+        ],
+        "title": "TalkReply",
         "type": "object"
       },
       "UnitUpdate": {
@@ -1272,6 +1343,106 @@
         "summary": "Run Summary"
       }
     },
+    "/api/runs/{run_id}/answer": {
+      "post": {
+        "description": "The human's answer to the run's open question ``query_id`` (the first answer from any front-end wins).",
+        "operationId": "answer_api_runs__run_id__answer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run took the call; its words."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refused"
+                }
+              }
+            },
+            "description": "No such run (no ledger under this id)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run refused the call, or it is not running; its words or ours."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problems"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run's own fault while taking the call; its words."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run's socket broke off or answered with no {ok, text}."
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run did not answer within 300 s; it may still act."
+          }
+        },
+        "summary": "Answer"
+      }
+    },
     "/api/runs/{run_id}/events": {
       "get": {
         "description": "The run's view, then each change, as server-sent events (resumed after ``Last-Event-ID``).",
@@ -1434,6 +1605,303 @@
           }
         },
         "summary": "Resume"
+      }
+    },
+    "/api/runs/{run_id}/status": {
+      "post": {
+        "description": "The run's status, answering ``question`` (empty or no body: a plain status).",
+        "operationId": "status_api_runs__run_id__status_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/StatusBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run took the call; its words."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refused"
+                }
+              }
+            },
+            "description": "No such run (no ledger under this id)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run refused the call, or it is not running; its words or ours."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problems"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run's own fault while taking the call; its words."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run's socket broke off or answered with no {ok, text}."
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run did not answer within 300 s; it may still act."
+          }
+        },
+        "summary": "Status"
+      }
+    },
+    "/api/runs/{run_id}/steer": {
+      "post": {
+        "description": "A steer to the unit instance ``to`` (production's ``/steer``).",
+        "operationId": "steer_api_runs__run_id__steer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SteerBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run took the call; its words."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refused"
+                }
+              }
+            },
+            "description": "No such run (no ledger under this id)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run refused the call, or it is not running; its words or ours."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problems"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run's own fault while taking the call; its words."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run's socket broke off or answered with no {ok, text}."
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run did not answer within 300 s; it may still act."
+          }
+        },
+        "summary": "Steer"
+      }
+    },
+    "/api/runs/{run_id}/stop": {
+      "post": {
+        "description": "Stop the run (production's ``/stop``); answers once the run acknowledged it.",
+        "operationId": "stop_api_runs__run_id__stop_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run took the call; its words."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refused"
+                }
+              }
+            },
+            "description": "No such run (no ledger under this id)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run refused the call, or it is not running; its words or ours."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problems"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run's own fault while taking the call; its words."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run's socket broke off or answered with no {ok, text}."
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run did not answer within 300 s; it may still act."
+          }
+        },
+        "summary": "Stop"
       }
     },
     "/api/runs/{run_id}/units/{instance}/session": {
