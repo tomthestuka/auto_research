@@ -56,6 +56,7 @@ dependencies:
   - pytest>=8
   - pytest-xdist>=3.8    # parallel runs: `pytest tests -m "not live" -n 4` (step 4a)
   - moto>=5.2            # fast S3/IAM client tests (no enforcement: versitygw is the oracle)
+  - playwright>=1.65     # the UI's browser tests (tests/ui_e2e.py); its Chromium: `python -m playwright install chromium`
   # openai-codex is not on conda-forge.
   - pip:
       - -e .

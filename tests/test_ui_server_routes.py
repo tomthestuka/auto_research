@@ -61,6 +61,10 @@ def launches(monkeypatch):
         process.wait()
 
 
+#: Row E1 of module ui_e2e (``tmp_plan_module_ui_e2e.md``): the design routes typed, one launch failure.
+E1 = pytest.mark.xfail(strict=True, reason="row E1 (ui_e2e): typed design routes and run_access.LaunchFailed")
+
+
 # ── quick: the design routes and refusals that need no run ────────────────────────────────────
 
 
@@ -298,3 +302,136 @@ def test_a_resume_whose_backend_dies_at_its_start_is_500_with_why(tmp_path, monk
     answer = _app().post(f"/api/runs/{RUN_ID}/resume", headers=ORIGIN)
     assert run_access.run_summary(RUN_ID).resumable, "premise: the cut run is resumable"
     assert answer.status_code == 500 and "died" in answer.json()["reason"], answer.text
+
+
+# ── row E1 (ui_e2e): the design routes' types in the OpenAPI, one launch failure ─────────────────
+
+
+def _answer_schema(document: dict, path: str) -> dict:
+    return document["paths"][path]["get"]["responses"]["200"]["content"]["application/json"]["schema"]
+
+
+@E1
+def test_the_openapi_documents_what_each_design_route_answers():
+    """The web's types are generated from the server's OpenAPI alone, so every shape a design route answers
+    or a body takes is a named component there, each the runtime's own model (``auto_research.schemas``)."""
+    from auto_research.schemas import ResearchRequest, SeatSpec, Topology, UnitDefinition
+    from ui.server.__main__ import openapi_document
+
+    document = openapi_document()
+    schemas = document["components"]["schemas"]
+    ref = "#/components/schemas/"
+    assert {"Topology", "SeatSpec", "TopologyCaps", "ResearchRequest", "UnitDefinition", "Templates", "Models",
+            "DesignSchemas", "TalkReply"} <= set(schemas)
+    assert _answer_schema(document, "/api/design/default-topology") == {"$ref": ref + "Topology"}
+    assert _answer_schema(document, "/api/design/runs/{run_id}/topology") == {"$ref": ref + "Topology"}
+    for path, name in (("templates", "Templates"), ("models", "Models"), ("schemas", "DesignSchemas")):
+        assert _answer_schema(document, f"/api/design/{path}") == {"$ref": ref + name}, path
+    assert schemas["Templates"]["additionalProperties"] == {"$ref": ref + "UnitDefinition"}
+    for model in (ResearchRequest, SeatSpec, Topology, UnitDefinition):  # the runtime's model, not a copy
+        assert set(schemas[model.__name__]["properties"]) == set(model.model_json_schema()["properties"]), model
+
+
+@E1
+def test_a_recorded_topology_in_an_older_shape_is_409_with_why(tmp_path, monkeypatch):
+    """Main's ruling Q2: a run whose ``run.start`` recorded a topology today's ``Topology`` does not read (a
+    run from an older shape) answers 409 with why, never a 500 from the response's validation."""
+    import asyncio
+
+    from auto_research import run_access
+    from auto_research.env import RUNTIME_DIR_ENV
+    from auto_research.monitor import RunMonitor
+
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    path = run_access.ledger_path("older-run")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    older = {**run_access.default_topology(), "retired_field": True}
+
+    async def write() -> None:
+        await RunMonitor(run_id="older-run", jsonl_path=path).record(
+            "run", "run.start", level=1, summary="Research run started",
+            data={"run_id": "older-run", "request": {"question": "Q?"}, "topology": older})
+
+    asyncio.run(write())
+    answer = _app().get("/api/design/runs/older-run/topology")
+    assert answer.status_code == 409, answer.text
+    assert "older" in answer.json()["reason"]
+
+
+def _failing_spawn(monkeypatch, error: BaseException) -> None:
+    from auto_research.graph import detached
+
+    def spawn(argv, log_path, env=None):
+        raise error
+
+    monkeypatch.setattr(detached, "_spawn_orphaned", spawn)
+
+
+def _spawn_errors() -> list:
+    import subprocess
+
+    return [OSError(28, "No space left on device"),
+            subprocess.CalledProcessError(1, ["python", "-c", "spawner"], stderr="the spawner failed"),
+            subprocess.TimeoutExpired(["python", "-c", "spawner"], 60)]
+
+
+@E1
+@pytest.mark.parametrize("error", _spawn_errors(), ids=["oserror", "calledprocesserror", "timeout"])
+def test_a_launch_whose_start_fails_raises_launch_failed_with_why(tmp_path, monkeypatch, error):
+    """Main's ruling (ui_server S4b review F2): every way the detached start fails is one typed
+    ``run_access.LaunchFailed`` carrying why, for launch and for resume alike."""
+    from auto_research import run_access
+    from auto_research.env import RUNTIME_DIR_ENV
+
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    _failing_spawn(monkeypatch, error)
+    with pytest.raises(run_access.LaunchFailed) as raised:
+        run_access.launch({"question": "What do the band ratios show?"}, run_access.default_topology(), new_id=True)
+    assert raised.value.reason and str(raised.value) == raised.value.reason
+
+
+@E1
+def test_a_launch_whose_backend_dies_raises_launch_failed(tmp_path, monkeypatch, dying_launches):
+    """The backend that exits before it holds the run's lock (the launcher's ``RunDied``) is the same typed
+    failure, its reason naming the death."""
+    from auto_research import run_access
+    from auto_research.env import RUNTIME_DIR_ENV
+
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    with pytest.raises(run_access.LaunchFailed) as raised:
+        run_access.launch({"question": "What do the band ratios show?"}, run_access.default_topology(), new_id=True)
+    assert "exited" in raised.value.reason
+
+
+@E1
+@pytest.mark.slow
+@pytest.mark.parametrize("error,why", list(zip(_spawn_errors()[:2], ["No space left on device", "spawner"])),
+                         ids=["oserror", "calledprocesserror"])
+def test_a_launch_whose_start_fails_is_500_with_why(tmp_path, monkeypatch, error, why):
+    """The route answers ``LaunchFailed`` as 500 with its reason, whatever failed underneath."""
+    from auto_research import run_access
+    from auto_research.env import RUNTIME_DIR_ENV
+
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    _failing_spawn(monkeypatch, error)
+    answer = _app().post("/api/runs", headers=ORIGIN, json={
+        "request": {"question": "What do the band ratios show?"}, "topology": run_access.default_topology(),
+        "channel": "ui", "new_id": True})
+    assert answer.status_code == 500 and why in answer.json()["reason"], answer.text
+
+
+@E1
+@pytest.mark.slow
+def test_a_resume_whose_start_fails_is_500_with_why(tmp_path, monkeypatch):
+    import json as _json_module
+
+    from auto_research import run_access
+
+    rows = spawn_run(tmp_path, monkeypatch, config={"run_launch_wait_s": 1})
+    end = next(i for i, r in enumerate(rows) if r["event"] in ("run.finish", "run.end"))
+    run_access.ledger_path(RUN_ID).write_text("".join(_json_module.dumps(r) + "\n" for r in rows[:end]),
+                                               encoding="utf-8")
+    assert run_access.run_summary(RUN_ID).resumable, "premise: the cut run is resumable"
+    _failing_spawn(monkeypatch, OSError(28, "No space left on device"))
+    answer = _app().post(f"/api/runs/{RUN_ID}/resume", headers=ORIGIN)
+    assert answer.status_code == 500 and "No space left on device" in answer.json()["reason"], answer.text
