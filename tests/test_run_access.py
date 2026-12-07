@@ -14,9 +14,6 @@ import pytest
 from auto_research.monitor import RunMonitor
 from auto_research.schemas import HumanQuery, ResearchRequest
 
-pytestmark = pytest.mark.xfail(strict=True, reason="row B: run_access and schemas.run_view not built")
-
-
 @pytest.fixture
 def runtime(tmp_path, monkeypatch):
     """A runtime dir of the test's own (``AUTO_RESEARCH_RUNTIME_DIR``, read per call)."""
