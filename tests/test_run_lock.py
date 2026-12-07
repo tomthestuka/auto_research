@@ -25,7 +25,6 @@ from auto_research.monitor import RunMonitor
 from auto_research.schemas import ResearchRequest
 from auto_research.schemas.review import ReviewerReport
 
-pytestmark = pytest.mark.xfail(strict=True, reason="row L: run lock and run.end not built")
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 
