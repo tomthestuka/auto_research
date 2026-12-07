@@ -6,17 +6,17 @@ status. A route that blocks is a plain ``def`` (FastAPI runs it in its threadpoo
 from __future__ import annotations
 
 import threading
-from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Request
+from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse, Response
 from starlette.staticfiles import StaticFiles
 
 from auto_research import run_access
-from auto_research.schemas import ResearchRequest
+from auto_research.schemas import ResearchRequest, Topology
 from auto_research.schemas.run_view import Channel, Problem, RunSummary, SessionView
 from ui.server.models import CheckBody, Duplicate, LaunchBody, Launched, Problems, Refused
 
@@ -25,8 +25,6 @@ router = APIRouter(prefix="/api")
 #: A launch or resume decides "is there a run under this id" and starts one: held by one request at a time,
 #: so two requests from this server never start two backends on one ledger.
 _ACTING = threading.Lock()
-#: The keys of a ``run.report`` line naming a published file; the report's folder holds them all.
-_REPORT_FILES = ("jsonl", "tex", "pdf", "html")
 _ABSENT = {404: {"model": Refused, "description": "No such run (no ledger under this id)."}}
 
 
@@ -64,26 +62,16 @@ def session(run_id: str, instance: str) -> Any:
     return run_access.session(run_id, instance) if _exists(run_id) else _no_run(run_id)
 
 
-def _report_folder(run_id: str, version: int) -> Path | None:
-    """The folder of report ``version``'s files, as its ``run.report`` line names them; ``None`` when
-    the run, the version or a single folder is not there."""
-    if not _exists(run_id):
-        return None
-    for data in run_access.reports(run_id):
-        if data.get("version") == version:
-            folders = {Path(data[key]).parent for key in _REPORT_FILES if data.get(key)}
-            return folders.pop() if len(folders) == 1 else None
-    return None
-
-
 @router.get("/runs/{run_id}/reports/{version}/{path:path}", response_class=Response,
             responses={200: {"description": "The report's file."}, **_ABSENT})
 async def report_file(run_id: str, version: int, path: str, request: Request) -> Response:
-    """A file under report ``version``'s folder (``StaticFiles``' lookup keeps the path inside it); its
-    CSP is the report's own (``security.csp_for``)."""
-    folder = await run_in_threadpool(_report_folder, run_id, version)
-    if folder is None:
-        return _reason(404, f"no report {version} in run {run_id}")
+    """A file under report ``version``'s folder (``run_access.report_folder``; ``StaticFiles``' lookup keeps
+    the path inside it, and finds nothing for a run or version with no folder); its CSP is the report's own
+    (``security.csp_for``)."""
+    try:
+        folder = await run_in_threadpool(run_access.report_folder, run_id, version)
+    except ValueError:  # an id that names no run folder (``run_access.report_folder``)
+        return _no_run(run_id)
     try:
         return await StaticFiles(directory=folder, check_dir=False).get_response(path, request.scope)
     except HTTPException:  # not found, or unreadable (Starlette says 401, which the web reads as signed out)
@@ -140,16 +128,18 @@ def design_run_topology(run_id: str) -> Any:
 
 
 def _problems(body: CheckBody) -> list[Problem]:
-    """The launch's problems with ``body``: a channel ``run_access.channels`` does not offer here, then
-    the launch's model-free checks (``run_access.check``), each path a pointer into the body."""
-    channel = body.channel or "ui"
-    offered = {c.name: c for c in run_access.channels()}
-    found = []
-    if channel not in offered:
-        found.append(Problem(path="/channel", message=f"no channel {channel}; one of {', '.join(offered)}"))
-    elif not offered[channel].available:
-        found.append(Problem(path="/channel", message=f"channel {channel} cannot run here: {offered[channel].why}"))
-    return found + run_access.check(body.request, body.topology, channel)
+    """The launch's model-free problems with ``body`` (``run_access.check``, the channel included), each
+    path a pointer into the body."""
+    return run_access.check(body.request, body.topology, body.channel or "ui")
+
+
+def _pointer(prefix: str, parts: tuple[Any, ...] | list[Any]) -> str:
+    """``prefix`` followed by a JSON pointer (RFC 6901) of ``parts`` (``app._pointer``'s rule)."""
+    return prefix + "".join("/" + str(p).replace("~", "~0").replace("/", "~1") for p in parts)
+
+
+#: The body field a model the launch reads stands for, by the model's name (pydantic's ``ValidationError.title``).
+_READ_AS = {ResearchRequest.__name__: "/request", Topology.__name__: "/topology"}
 
 
 @router.post("/design/check", response_model=list[Problem],
@@ -167,29 +157,54 @@ def design_check(body: CheckBody) -> Any:
 
 @router.post("/runs", status_code=201, response_model=Launched,
              responses={409: {"model": Duplicate, "description": "A run already holds this id."},
-                        422: {"model": Problems}, 500: {"model": Refused, "description": "The check did not run."}})
+                        422: {"model": Problems},
+                        500: {"model": Refused, "description": "The check did not run, or the run's backend died "
+                                                               "before it took the run."}})
 def launch(body: LaunchBody) -> Any:
     """Check ``body`` (any problem: 422, nothing started), then start a detached run under ``run_id``,
-    a fresh id (``new_id``) or production's id for this request and topology."""
+    a fresh id (``new_id``) or production's id for this request and topology. A refusal of the launch's own
+    (``LaunchRefused``, or a request it cannot read) is a 422 at its path; a backend that died at its start
+    a 500 with why."""
     try:
         problems = _problems(body)
     except RuntimeError as exc:
         return _reason(500, str(exc))
     if problems:
-        return JSONResponse(Problems(problems=problems).model_dump(), 422)
-    request = ResearchRequest.model_validate(body.request)
+        return _refused(problems)
     try:
         with _ACTING:
-            run_id = run_access.launch(request, body.topology, channel=body.channel or "ui", run_id=body.run_id,
-                                       new_id=body.new_id)
+            run_id = run_access.launch(body.request, body.topology, channel=body.channel or "ui",
+                                       run_id=body.run_id, new_id=body.new_id)
     except run_access.LaunchDuplicate as exc:
         duplicate = Duplicate(duplicate=exc.state, run_id=exc.run_id, run_state=exc.run_state)  # type: ignore[arg-type]
         return JSONResponse(duplicate.model_dump(), 409)
+    except run_access.LaunchRefused as exc:
+        return _refused([Problem(path=exc.path, message=exc.message)])
+    except ValidationError as exc:  # the launch reading the request (or topology) mapping
+        if exc.title not in _READ_AS:
+            raise
+        return _refused([Problem(path=_pointer(_READ_AS[exc.title], error["loc"]), message=error["msg"])
+                         for error in exc.errors()])
+    except RuntimeError as exc:  # ``graph.detached.RunDied``: the backend died before it took the run
+        if not _died(exc):
+            raise
+        return _reason(500, str(exc))
     return Launched(run_id=run_id)
+
+
+def _refused(problems: list[Problem]) -> JSONResponse:
+    return JSONResponse(Problems(problems=problems).model_dump(), 422)
+
+
+def _died(exc: BaseException) -> bool:
+    """Whether ``exc`` is the launcher's ``RunDied``, read by its class name: the UI imports only
+    ``run_access`` and ``schemas`` from the runtime, and ``run_access`` passes ``RunDied`` through."""
+    return any(cls.__name__ == "RunDied" for cls in type(exc).__mro__)
 
 
 @router.post("/runs/{run_id}/resume", status_code=202, response_model=Launched,
              responses={409: {"model": Refused, "description": "The resume was refused, with its reason."},
+                        500: {"model": Refused, "description": "The run's backend died before it took the run."},
                         **_ABSENT})
 def resume(run_id: str) -> Any:
     """Re-launch a stopped or died run on the human channel its launch recorded."""
@@ -200,6 +215,10 @@ def resume(run_id: str) -> Any:
             run_access.resume(run_id)
     except run_access.ResumeRefusedError as exc:
         return _reason(409, exc.reason)
+    except RuntimeError as exc:
+        if not _died(exc):
+            raise
+        return _reason(500, str(exc))
     return Launched(run_id=run_id)
 
 

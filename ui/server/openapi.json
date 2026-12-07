@@ -1237,7 +1237,7 @@
         "summary": "List Runs"
       },
       "post": {
-        "description": "Check ``body`` (any problem: 422, nothing started), then start a detached run under ``run_id``,\na fresh id (``new_id``) or production's id for this request and topology.",
+        "description": "Check ``body`` (any problem: 422, nothing started), then start a detached run under ``run_id``,\na fresh id (``new_id``) or production's id for this request and topology. A refusal of the launch's own\n(``LaunchRefused``, or a request it cannot read) is a 422 at its path; a backend that died at its start\na 500 with why.",
         "operationId": "launch_api_runs_post",
         "requestBody": {
           "content": {
@@ -1288,7 +1288,7 @@
                 }
               }
             },
-            "description": "The check did not run."
+            "description": "The check did not run, or the run's backend died before it took the run."
           }
         },
         "summary": "Launch"
@@ -1488,7 +1488,7 @@
     },
     "/api/runs/{run_id}/reports/{version}/{path}": {
       "get": {
-        "description": "A file under report ``version``'s folder (``StaticFiles``' lookup keeps the path inside it); its\nCSP is the report's own (``security.csp_for``).",
+        "description": "A file under report ``version``'s folder (``run_access.report_folder``; ``StaticFiles``' lookup keeps\nthe path inside it, and finds nothing for a run or version with no folder); its CSP is the report's own\n(``security.csp_for``).",
         "operationId": "report_file_api_runs__run_id__reports__version___path__get",
         "parameters": [
           {
@@ -1602,6 +1602,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refused"
+                }
+              }
+            },
+            "description": "The run's backend died before it took the run."
           }
         },
         "summary": "Resume"

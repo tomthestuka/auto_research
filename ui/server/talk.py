@@ -1,13 +1,14 @@
 """Talking to a run (step 6b, row S3; contract C's talk routes over contract A): ``POST
 /api/runs/{run_id}/answer|steer|status|stop`` pass the call to the run's UI socket
-(``run_access.socket_path``) and hand its reply back as it came.
+(``run_access.connect``, which reaches it through its folder, so any depth of record folder works) and hand
+its reply back as it came.
 
 The run's socket is production's (``hitl.ui.RunSocket``): HTTP over a Unix socket, every reply ``{ok, text}``
 with 200 (took effect), 409 (refused), 422 (malformed) or 500 (its own fault), each passed through unchanged
 as :class:`~ui.server.models.TalkReply`. The wheel carries it (CLAUDE.md §1): httpx over ``uds=``; whether the
-run answered is httpx's signal: a connection refused or a missing socket file (``httpx.ConnectError``) is a
-409, its words saying whether the run's process lives (``run_access.is_running``; a 404 when the run has no
-ledger either); no connection or no answer within :data:`TALK_TIMEOUT_S` (``httpx.TimeoutException``) a
+run answered is httpx's signal: a connection refused or a missing socket file (``httpx.ConnectError``),
+or no record folder to reach it through (``OSError`` opening ``run_access.connect``), is a 409, its words
+saying whether the run's process lives (``run_access.is_running``; a 404 when the run has no ledger either); no connection or no answer within :data:`TALK_TIMEOUT_S` (``httpx.TimeoutException``) a
 504; any other transport failure, or a reply that is no ``{ok, text}``, a 502. A socket file is never
 read as a running run: only a connection that answers is. A body is checked here first (our own 422
 :class:`~ui.server.models.Problems`), so the socket sees only well-formed calls; one the run still refuses
@@ -50,21 +51,19 @@ def _said(status: int, ok: bool, text: str) -> JSONResponse:
 async def _talk(run_id: str, call: str, body: BaseModel | None) -> JSONResponse:
     """Send ``body`` (``{}`` for none) to the run's ``/<call>`` and return its reply, status and words as they
     came; our own words for a run absent, not running, silent or answering out of contract."""
-    transport = httpx.AsyncHTTPTransport(uds=str(run_access.socket_path(run_id)))
     try:
-        async with httpx.AsyncClient(transport=transport, base_url="http://run", timeout=TALK_TIMEOUT_S) as client:
+        client = run_access.connect(run_id)
+    except OSError:  # no record folder to reach the socket through
+        return _unreachable(run_id)
+    try:
+        async with client:
             # ASCII JSON: a lone surrogate the browser escaped stays an escape (httpx's ``json=`` cannot encode it).
             answer = await client.post(f"/{call}", content=json.dumps(body.model_dump() if body else {}),
-                                       headers={"content-type": "application/json"})
+                                       headers={"content-type": "application/json"}, timeout=TALK_TIMEOUT_S)
     except httpx.ConnectTimeout:
         return _said(504, False, f"run {run_id} did not take /{call} within {TALK_TIMEOUT_S:g} s; nothing was sent")
     except httpx.ConnectError:
-        if not run_access.ledger_path(run_id).is_file():
-            return JSONResponse(Refused(reason=f"no run {run_id}").model_dump(), 404)
-        if run_access.is_running(run_id):
-            return _said(409, False, f"run {run_id} runs, but its UI socket does not answer (not open yet, "
-                                     "or it could not open)")
-        return _said(409, False, f"run {run_id} is not running: its UI socket does not answer")
+        return _unreachable(run_id)
     except httpx.TimeoutException:
         return _said(504, False, f"run {run_id} did not answer /{call} within {TALK_TIMEOUT_S:g} s; "
                                  "it may still act on it")
@@ -77,6 +76,16 @@ async def _talk(run_id: str, call: str, body: BaseModel | None) -> JSONResponse:
         return _said(502, False, f"run {run_id} answered /{call} with HTTP {answer.status_code} and no "
                                  "{ok, text}")
     return JSONResponse(reply.model_dump(), answer.status_code)
+
+
+def _unreachable(run_id: str) -> JSONResponse:
+    """No socket answered: 404 for a run with no ledger, else 409 saying whether its process lives."""
+    if not run_access.ledger_path(run_id).is_file():
+        return JSONResponse(Refused(reason=f"no run {run_id}").model_dump(), 404)
+    if run_access.is_running(run_id):
+        return _said(409, False, f"run {run_id} runs, but its UI socket does not answer (not open yet, "
+                                 "or it could not open)")
+    return _said(409, False, f"run {run_id} is not running: its UI socket does not answer")
 
 
 @router.post("/answer", response_model=TalkReply, responses=_RESPONSES)
