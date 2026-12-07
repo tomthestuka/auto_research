@@ -512,3 +512,14 @@ def test_an_unknown_end_status_reads_failed_naming_it_never_a_raise(runtime):
     summary = run_access.run_summary("r_odd")
     assert summary.state == "failed" and "exploded" in (summary.error or "")
     assert "r_odd" in [s.id for s in run_access.runs()]
+
+
+@pytest.mark.xfail(strict=True, reason="row T5: a request given as its mapping reaches the launcher raw")
+def test_a_request_given_as_its_mapping_is_launched_as_the_request(runtime, launched):
+    """The UI sends JSON: ``launch`` reads a request mapping as ``ResearchRequest`` before anything else, so the
+    launcher (``detached._backend_argv``) is handed the model it takes."""
+    from auto_research import run_access
+
+    rid = run_access.launch({"question": "why?", "constraints": ["c1"]}, None, channel="ui", new_id=True)
+    assert launched[0]["run_id"] == rid
+    assert launched[0]["request"] == ResearchRequest(question="why?", constraints=["c1"])
