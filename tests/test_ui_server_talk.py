@@ -13,7 +13,6 @@ import pytest
 from tests.test_ui_server_security import BASE, _client, _signed_in
 from tests.ui_server_runs import socket_run
 
-pytestmark = pytest.mark.xfail(strict=True, reason="row S3: ui/server/talk.py not built")
 
 ORIGIN = {"origin": BASE}
 RID = "talk"
