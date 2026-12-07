@@ -271,3 +271,14 @@ def test_a_human_channel_for_a_root_without_the_human_edge_is_refused():
     with pytest.raises(SeatError, match="the root holds no human edge"):
         asyncio.run(check_seat_topology("r1", lone, resume=False, monitor=None, human_attended=True))
     asyncio.run(check_seat_topology("r1", lone, resume=False, monitor=None, human_attended=False))
+
+
+def test_the_route_reply_names_where_the_human_answered(tmp_path, monkeypatch):
+    """``run.human.reply`` carries the answer's ``source`` (step 6b row H): through the run's human edge, the
+    channel's own name when its connector names none."""
+    from auto_research.hitl.edge import HumanEdge
+
+    root = _Root()
+    router, monitor = _router(tmp_path, monkeypatch, root, handler=HumanEdge(_Human(["Go on.", END_REPLY])))
+    asyncio.run(router.run())
+    assert [e.data["source"] for e in monitor.events if e.event == "run.human.reply"] == ["_Human"]

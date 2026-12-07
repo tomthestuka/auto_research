@@ -42,6 +42,7 @@ class HumanEdge:
         self.monitor = monitor
         self.run_control = run_control
         self._open: dict[str, asyncio.Future] = {}
+        self._echoes: set[asyncio.Task] = set()  # echoes in flight when no run control holds them
 
     def __getattr__(self, name: str) -> Any:
         inner = self.__dict__.get("_inner")
@@ -75,6 +76,8 @@ class HumanEdge:
         fut = self._open.get(query_id)
         if fut is None or fut.done():
             return False, f"the question {query_id} is not open (answered, timed out, or never asked)"
+        if not text.strip():
+            return False, "the answer is empty; write the answer's text"
         fut.set_result((text, source))
         return True, ""
 
@@ -109,10 +112,18 @@ class HumanEdge:
                     response = response.model_copy(update={"source": self._derived_source()})
                 return response
             # The UI answered first (an answer it was told was taken wins a tie with the channel).
+            dropped = _answer_of(channel)
             channel.cancel()
             await asyncio.gather(channel, return_exceptions=True)
             text, source = ui.result()
-            await self._echo(text, source)
+            if dropped is not None:  # the channel answered in the same moment: its words are kept here
+                await self._record("hitl.answer_dropped", level=2,
+                                   summary=f"the channel's answer to {query.id} came with the UI's; the UI's taken",
+                                   data={"query_id": query.id, "source": dropped.source or self._derived_source(),
+                                         "text": dropped.answer})
+            # The echo runs beside the answer's delivery: a slow channel neither delays it nor, if the run
+            # stops meanwhile, loses an answer the UI was told was taken.
+            self._spawn_echo(text, source, dropped is not None)
             return HumanResponse(query_id=query.id, answer=text, source=source)
         finally:
             self._open.pop(query.id, None)
@@ -125,19 +136,37 @@ class HumanEdge:
         """The channel's name for an answer whose connector names no source of its own."""
         return getattr(self._inner, "__name__", None) or type(self._inner).__name__
 
-    async def _echo(self, text: str, source: str) -> None:
-        """Tell the channel a UI answer closed its question; a failed echo is recorded, the answer stands."""
-        notify = getattr(self._inner, "notify", None)
-        if notify is None:
+    def _spawn_echo(self, text: str, source: str, dropped: bool) -> None:
+        if getattr(self._inner, "notify", None) is None:
             return
+        task = asyncio.ensure_future(self._echo(text, source, dropped))
+        if self.run_control is not None:
+            self.run_control.register_background(task)  # a stop cancels it with the run's other waits
+        else:
+            self._echoes.add(task)
+            task.add_done_callback(self._echoes.discard)
+
+    async def _echo(self, text: str, source: str, dropped: bool) -> None:
+        """Tell the channel a UI answer closed its question; a failed echo is recorded, the answer stands."""
         where = "the UI" if source == UI else source
+        note = " (your reply here came at the same moment and was not taken)" if dropped else ""
         try:
-            await notify(f"Answered from {where}: {text}")
+            await self._inner.notify(f"Answered from {where}{note}: {text}")
         except Exception as exc:  # noqa: BLE001 — the answer was taken; the channel's copy is a courtesy
-            if self.monitor is not None:
-                await self.monitor.record("channel", "hitl.echo_error", level=2, actor="human",
-                                          summary=f"the UI's answer was not echoed to the channel: {exc!r}",
-                                          data={"error": repr(exc)})
+            await self._record("hitl.echo_error", level=2,
+                               summary=f"the UI's answer was not echoed to the channel: {exc!r}",
+                               data={"error": repr(exc)})
+
+    async def _record(self, event: str, *, level: int, summary: str, data: dict) -> None:
+        if self.monitor is not None:
+            await self.monitor.record("channel", event, level=level, actor="human", summary=summary, data=data)
+
+
+def _answer_of(channel: asyncio.Future) -> HumanResponse | None:
+    """The channel's answer when its call finished with one, else ``None``."""
+    if not channel.done() or channel.cancelled() or channel.exception() is not None:
+        return None
+    return channel.result()
 
 
 async def _wait_ui(ui: asyncio.Future, run_control: Any) -> Any:

@@ -11,6 +11,7 @@ plain text on a non-tty (captured streams, tests), so it never garbles a redirec
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import sys
 import threading
 
@@ -31,6 +32,31 @@ def _render(query: HumanQuery) -> None:
     print("> ", end="", file=sys.stderr, flush=True)
 
 
+#: The one read of the terminal in flight, shared by every question (step 6b row H review, finding 3): a
+#: question the UI answered leaves its read waiting, and the next question takes that read's line instead
+#: of starting a second reader that would lose the person's next answer to the first.
+_line_read: concurrent.futures.Future | None = None
+_line_lock = threading.Lock()
+
+
+def _stdin_read() -> concurrent.futures.Future:
+    """The read in flight, or a new one: ``input()`` on a daemon thread, its line (or error) on the future."""
+    global _line_read
+    with _line_lock:
+        if _line_read is None or _line_read.done():
+            read: concurrent.futures.Future = concurrent.futures.Future()
+
+            def _read() -> None:
+                try:
+                    read.set_result(input())
+                except BaseException as exc:  # noqa: BLE001 — handed to whoever waits on the read
+                    read.set_exception(exc)
+
+            threading.Thread(target=_read, name="hitl-stdin", daemon=True).start()
+            _line_read = read
+        return _line_read
+
+
 async def _read_stdin_line() -> str:
     """Read one line from the terminal on a thread the interpreter will abandon at exit.
 
@@ -45,33 +71,31 @@ async def _read_stdin_line() -> str:
     ``dup2`` does not touch a reader already inside ``read()``, and PEP 475 retries a signalled
     syscall. So this does not try to reach the thread — it stops depending on it. A daemon thread
     is abandoned at exit rather than joined, so an unanswered prompt costs nothing after the
-    timeout returns.
+    timeout returns. A read a timed-out or UI-answered question left waiting serves the next
+    question (:func:`_stdin_read`); a line typed while no question waits is dropped.
     """
     loop = asyncio.get_running_loop()
     answered: asyncio.Future[str] = loop.create_future()
 
-    def _settle(value: str | BaseException) -> None:
-        # The timeout cancels this future while the thread is still blocked, so a human who types
-        # an answer afterwards must land on a no-op rather than an InvalidStateError.
+    def _settle(read: concurrent.futures.Future) -> None:
+        # The timeout (or the UI's answer) cancels this future while the read is still waiting, so a
+        # line arriving afterwards must land on a no-op rather than an InvalidStateError.
         if answered.done():
             return
-        if isinstance(value, BaseException):
-            answered.set_exception(value)
+        exc = read.exception()
+        if exc is not None:
+            answered.set_exception(exc)
         else:
-            answered.set_result(value)
+            answered.set_result(read.result())
 
-    def _read() -> None:
+    def _hand_over(read: concurrent.futures.Future) -> None:
         try:
-            value: str | BaseException = input()
-        except BaseException as exc:  # noqa: BLE001 — re-raised in the awaiting task
-            value = exc
-        try:
-            loop.call_soon_threadsafe(_settle, value)
+            loop.call_soon_threadsafe(_settle, read)
         except RuntimeError:
             # The loop is gone (the run ended while this prompt was unanswered). Nothing to tell.
             return
 
-    threading.Thread(target=_read, name="hitl-stdin", daemon=True).start()
+    _stdin_read().add_done_callback(_hand_over)
     return await answered
 
 

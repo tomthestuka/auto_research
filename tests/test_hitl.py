@@ -99,6 +99,7 @@ def test_providers_declare_no_human_tool(tmp_path):
 
 def test_cli_stdin_handler_reads_input(monkeypatch):
     monkeypatch.setattr(builtins, "input", lambda *a, **k: "  use IXPE-first load order  ")
+    monkeypatch.setattr("auto_research.hitl.cli._line_read", None)  # no read another test left waiting
     resp = asyncio.run(cli_stdin_handler(_query()))
     assert resp.answer == "use IXPE-first load order"
 
@@ -894,3 +895,40 @@ def test_a_telegram_start_that_fails_in_initialize_closes_the_bots_clients():
 
     asyncio.run(scenario())
     assert calls == ["bot.shutdown"]
+
+
+def test_a_terminal_answer_after_a_ui_answer_reaches_the_next_question(monkeypatch):
+    """Row H review, finding 3: the UI answering a question leaves the terminal's read waiting; the next
+    question takes that read's line, so the person's next terminal answer is not lost to it."""
+    import queue
+
+    import auto_research.hitl.cli as cli_mod
+
+    lines: queue.Queue = queue.Queue()
+    monkeypatch.setattr("builtins.input", lambda: lines.get(timeout=20))
+    monkeypatch.setattr(cli_mod, "_line_read", None)
+    monkeypatch.setattr(cli_mod, "response_timeout_s", lambda: 5)
+    edge = HumanEdge(cli_stdin_handler)
+
+    async def opened(query):
+        for _ in range(200):
+            if query.id in edge.open_ids():
+                return
+            await asyncio.sleep(0.01)
+        raise AssertionError("never opened")
+
+    async def go():
+        first = HumanQuery(kind="clarify_science", message="which band?", asked_by="analyst_a")
+        waiting = asyncio.create_task(edge(first))
+        await opened(first)
+        assert edge.answer(first.id, "2-8 keV")[0]
+        assert (await waiting).source == "ui"
+        second = HumanQuery(kind="clarify_science", message="which model?", asked_by="analyst_a")
+        waiting = asyncio.create_task(edge(second))
+        await opened(second)
+        await asyncio.sleep(0.05)
+        lines.put("an absorbed power law")
+        return await asyncio.wait_for(waiting, 10)
+
+    response = asyncio.run(go())
+    assert (response.answer, response.source) == ("an absorbed power law", "cli")

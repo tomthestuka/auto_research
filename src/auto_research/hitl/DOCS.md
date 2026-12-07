@@ -114,9 +114,12 @@ fabrication, no silent hang: with no handler wired `human` is not an address, an
 - **`edge.py`** — the human edge on two front-ends (step 6b row H, user ruling 2026-12-07):
   `HumanEdge(inner, *, monitor=None, run_control=None)` is every attended run's handler. Its call registers
   the question open and waits on the channel's own call (`inner`) and on an answer from the UI at once; the
-  first answer wins and the other wait is cancelled (an answer the UI was told was taken wins a tie). A UI
-  answer is echoed to the channel through its `notify` ("Answered from the UI: …"; a failed echo is
-  recorded `hitl.echo_error`, the answer stands). With no inner (`--human ui`) the wait is
+  first answer wins and the other wait is cancelled (an answer the UI was told was taken wins a tie; a
+  channel answer that finished in the same moment is recorded `hitl.answer_dropped {query_id, source,
+  text}`). A blank UI answer is refused. A UI answer is echoed to the channel through its `notify`
+  ("Answered from the UI: …") in a task beside the answer's delivery (the run control's background
+  tasks once bound), so a slow channel delays nothing; a failed echo is recorded `hitl.echo_error`, the
+  answer stands. With no inner (`--human ui`) the wait is
   `commands.wait_reply_or_stop`, bounded by `resolve.response_timeout_s()`: a stop returns
   `STOP_SENTINEL`, the window's end raises `TimeoutError`. Every other attribute is the channel's
   (`attach_commands`, `in_flight_commands`, `start`, `aclose`, …), so the edge offers what its channel
@@ -298,6 +301,8 @@ protocol, §7).
   `notify`); `bind(*, monitor=None, run_control=None)` (`run_research` gives each once it exists);
   `channel_name` (the channel's class name, as `run.start` recorded it before row H, `ui` for none);
   `inner`. `answer` and `open_ids` run on the run's event loop. `UI = "ui"`.
+- `cli._stdin_read()` — the one terminal read in flight, shared by every question: a read a timed-out or
+  UI-answered question left waiting serves the next question (a line typed while none waits is dropped).
 - `ping_timeout_s()` — preflight ping timeout from `orchestration.yaml`.
 - `response_timeout_s()` — the shared mid-run human-response window from `orchestration.yaml`
   (`human_response_timeout_s`, default 3600s/1h); every channel (CLI/Slack/WhatsApp) waits at
@@ -376,6 +381,8 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
 - 2026-12-07 — Row H (module ui_runtime): `edge.HumanEdge`, the human edge on two front-ends (a channel and
   the UI; first answer wins, a UI answer echoed to the channel, `hitl.notice` lines); `resolve_handler`
   wraps every attended handler in one; `build_human_handler("ui")`; `channel.reply` data gains `source`;
-  the Telegram and CLI connectors name theirs (`telegram`, `cli`). Residuals: a UI answer carries no files;
-  the CLI's `input()` stays waiting after a UI answer; a channel that raises fails the question even
-  while the UI could still answer; a channel without `notify` (the CLI) hears no echo.
+  the Telegram and CLI connectors name theirs (`telegram`, `cli`); the terminal's read shared across
+  questions. Review (`logs/dev/reviews/ui_runtime_H.md`): a tie's channel answer recorded, the echo beside
+  the delivery, a blank UI answer refused. Residuals: a UI answer carries no files; the CLI's `input()`
+  stays waiting after a UI answer (its line goes to the next question); a channel that raises fails the
+  question even while the UI could still answer; a channel without `notify` (the CLI) hears no echo.
