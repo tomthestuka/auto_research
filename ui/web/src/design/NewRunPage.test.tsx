@@ -5,7 +5,6 @@
 // server mocked at the network edge with production's own design payloads (`src/test/design.fixture.json`).
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { xtest } from '@/test/xfail'
 import { renderAt } from '@/test/render'
 import { requestsTo, server } from '@/test/server'
 import * as f from '@/test/fixtures'
@@ -24,14 +23,14 @@ async function typeQuestion(user: ReturnType<typeof renderAt>['user'], text = 'I
 }
 
 describe('row D — new run', () => {
-  xtest('D1 opens on the default team with an empty question', async () => {
+  test('D1 opens on the default team with an empty question', async () => {
     renderAt('/new')
     for (const seat of ['reviewer', 'librarian_io', 'analyst_lead']) expect(await seatNode(seat)).toBeInTheDocument()
     expect(await screen.findByRole('textbox', { name: 'Question' })).toHaveValue('')
     expect(screen.getByRole('combobox', { name: 'Human channel' })).toHaveTextContent(/this page/i)
   })
 
-  xtest('D1 Launch without a question says so and sends nothing', async () => {
+  test('D1 Launch without a question says so and sends nothing', async () => {
     const { user } = renderAt('/new')
     await seatNode('reviewer')
     await user.click(button('Launch'))
@@ -39,7 +38,7 @@ describe('row D — new run', () => {
     expect(requestsTo('POST', '/api/runs')).toHaveLength(0)
   })
 
-  xtest('D1 one dashed "may spawn" box per seat, its edits over its template', async () => {
+  test('D1 one dashed "may spawn" box per seat, its edits over its template', async () => {
     renderAt('/new')
     const m = await map()
     expect(await within(m).findByRole('note', { name: 'analyst_lead may spawn analyst' })).toBeInTheDocument()
@@ -47,7 +46,7 @@ describe('row D — new run', () => {
     expect(within(m).getAllByRole('note')).toHaveLength(3)
   })
 
-  xtest('D1 a channel that cannot run here is offered disabled with why', async () => {
+  test('D1 a channel that cannot run here is offered disabled with why', async () => {
     const { user } = renderAt('/new')
     await user.click(await screen.findByRole('combobox', { name: 'Human channel' }))
     const telegram = await screen.findByRole('option', { name: /telegram/i })
@@ -55,7 +54,7 @@ describe('row D — new run', () => {
     expect(telegram).toHaveTextContent('unset: TELEGRAM_BOT_TOKEN')
   })
 
-  xtest('D2 a seat opens its form in the side panel; an edit clears the last check', async () => {
+  test('D2 a seat opens its form in the side panel; an edit clears the last check', async () => {
     server.use(http.post('*/api/design/check', () => HttpResponse.json([{ path: '/topology/seats/1/edits/model', message: 'unknown member' }])))
     const { user } = renderAt('/new')
     await user.click(await seatNode('analyst_lead'))
@@ -70,7 +69,7 @@ describe('row D — new run', () => {
     expect(await screen.findByRole('textbox', { name: 'Question' })).toBeInTheDocument()
   })
 
-  xtest('D2 a union field keeps its branch: environments "all" round-trips through the seat form', async () => {
+  test('D2 a union field keeps its branch: environments "all" round-trips through the seat form', async () => {
     const { user } = renderAt('/new')
     await seatNode('reviewer')
     await user.click(button(/Load/))
@@ -86,7 +85,7 @@ describe('row D — new run', () => {
     expect(seats.find((s) => s.name === 'worker')!.brief).toBe('Fit the spectrum. Then plot it.')
   })
 
-  xtest('D3 Add child offers the definitions the parent\'s grant allows, proposes a unique name, opens the new seat', async () => {
+  test('D3 Add child offers the definitions the parent\'s grant allows, proposes a unique name, opens the new seat', async () => {
     const { user } = renderAt('/new')
     await user.click(await seatNode('analyst_lead'))
     await user.click(within(await screen.findByRole('region', { name: 'Seat analyst_lead' })).getByRole('button', { name: 'Add child' }))
@@ -106,7 +105,7 @@ describe('row D — new run', () => {
     expect(seats.find((s) => s.name === 'analyst_1')).toEqual({ name: 'analyst_1', definition: 'analyst', parent: 'analyst_lead', human: false, brief: null, edits: {} })
   })
 
-  xtest('D3 Add child under a seat on its template\'s grant offers each definition the template allows', async () => {
+  test('D3 Add child under a seat on its template\'s grant offers each definition the template allows', async () => {
     const { user } = renderAt('/new')
     await user.click(await seatNode('reviewer'))
     await user.click(within(await screen.findByRole('region', { name: 'Seat reviewer' })).getByRole('button', { name: 'Add child' }))
@@ -114,7 +113,7 @@ describe('row D — new run', () => {
     expect(choices.map((c) => c.textContent?.trim().split(/\s/)[0])).toEqual(['analyst', 'librarian_io', 'reviewer'])
   })
 
-  xtest('D3 Remove seat removes it and hands its children to its parent; the root has none', async () => {
+  test('D3 Remove seat removes it and hands its children to its parent; the root has none', async () => {
     const { user } = renderAt('/new')
     await user.click(await seatNode('librarian_io'))
     await user.click(within(await screen.findByRole('region', { name: 'Seat librarian_io' })).getByRole('button', { name: 'Remove seat' }))
@@ -123,7 +122,7 @@ describe('row D — new run', () => {
     expect(within(await screen.findByRole('region', { name: 'Seat reviewer' })).queryByRole('button', { name: 'Remove seat' })).not.toBeInTheDocument()
   })
 
-  xtest('D4 Check posts request, topology and channel; a problem is listed, badged and opens its seat', async () => {
+  test('D4 Check posts request, topology and channel; a problem is listed, badged and opens its seat', async () => {
     server.use(http.post('*/api/design/check', () => HttpResponse.json([{ path: '/topology/seats/2/edits/model', message: 'unknown member' }])))
     const { user } = renderAt('/new')
     await typeQuestion(user)
@@ -142,7 +141,7 @@ describe('row D — new run', () => {
     expect(await screen.findByRole('region', { name: 'Seat analyst_lead' })).toBeInTheDocument()
   })
 
-  xtest('D4 the request\'s context and constraints are sent as the request model holds them', async () => {
+  test('D4 the request\'s context and constraints are sent as the request model holds them', async () => {
     const { user } = renderAt('/new')
     await typeQuestion(user)
     await user.type(screen.getByRole('textbox', { name: 'Context' }), 'Use the 2024 data.')
@@ -154,14 +153,14 @@ describe('row D — new run', () => {
     })
   })
 
-  xtest('D4 a clean check says so', async () => {
+  test('D4 a clean check says so', async () => {
     const { user } = renderAt('/new')
     await seatNode('reviewer')
     await user.click(button('Check'))
     expect(await screen.findByText('No problems found')).toBeInTheDocument()
   })
 
-  xtest('D5 Load from a past run takes its team and question', async () => {
+  test('D5 Load from a past run takes its team and question', async () => {
     const { user } = renderAt('/new')
     await seatNode('analyst_lead')
     await user.click(button(/Load/))
@@ -173,7 +172,7 @@ describe('row D — new run', () => {
     expect(screen.getByRole('textbox', { name: 'Question' })).toHaveValue(f.runById('r-done').question)
   })
 
-  xtest('D5 Load the default team back', async () => {
+  test('D5 Load the default team back', async () => {
     const { user } = renderAt('/new')
     await seatNode('reviewer')
     await user.click(button(/Load/))
@@ -185,7 +184,7 @@ describe('row D — new run', () => {
     expect(await seatNode('analyst_lead')).toBeInTheDocument()
   })
 
-  xtest('D5 Load from a file: a valid file loads; bad JSON and an unknown schema_version are refused', async () => {
+  test('D5 Load from a file: a valid file loads; bad JSON and an unknown schema_version are refused', async () => {
     const { user } = renderAt('/new')
     await seatNode('analyst_lead')
     const input = () => screen.getByLabelText('Topology file')
@@ -199,7 +198,7 @@ describe('row D — new run', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  xtest('D6 Save downloads the topology as JSON, what Load reads back', async () => {
+  test('D6 Save downloads the topology as JSON, what Load reads back', async () => {
     const blobs: Blob[] = []
     URL.createObjectURL = vi.fn((b: Blob) => { blobs.push(b); return 'blob:topology' }) as typeof URL.createObjectURL
     URL.revokeObjectURL = vi.fn()
@@ -210,7 +209,7 @@ describe('row D — new run', () => {
     expect(JSON.parse(await blobs[0].text())).toEqual(f.defaultTopology)
   })
 
-  xtest('D7 Launch checks, then posts the run and opens it', async () => {
+  test('D7 Launch checks, then posts the run and opens it', async () => {
     const { user } = renderAt('/new')
     await typeQuestion(user)
     await user.click(button('Launch'))
@@ -221,7 +220,7 @@ describe('row D — new run', () => {
     })
   })
 
-  xtest('D7 a check with problems stops the launch', async () => {
+  test('D7 a check with problems stops the launch', async () => {
     server.use(http.post('*/api/design/check', () => HttpResponse.json([{ path: '/request/question', message: 'too short' }])))
     const { user } = renderAt('/new')
     await typeQuestion(user, 'q')
@@ -231,7 +230,7 @@ describe('row D — new run', () => {
     expect(location()).toBe('/new')
   })
 
-  xtest('D7 a running duplicate blocks with "Open it"', async () => {
+  test('D7 a running duplicate blocks with "Open it"', async () => {
     server.use(http.post('*/api/runs', () => HttpResponse.json({ duplicate: 'running', run_id: 'r-live', run_state: 'running' }, { status: 409 })))
     const { user } = renderAt('/new')
     await typeQuestion(user)
@@ -242,7 +241,7 @@ describe('row D — new run', () => {
     await waitFor(() => expect(location()).toBe('/runs/r-live'))
   })
 
-  xtest('D7 "Launch as new run" posts again with new_id', async () => {
+  test('D7 "Launch as new run" posts again with new_id', async () => {
     let calls = 0
     server.use(http.post('*/api/runs', () => (++calls === 1
       ? HttpResponse.json({ duplicate: 'finished', run_id: 'r-done', run_state: 'finished' }, { status: 409 })
@@ -257,7 +256,7 @@ describe('row D — new run', () => {
     expect(posted('/api/runs', 1)).toMatchObject({ new_id: true })
   })
 
-  xtest('D7 a duplicate whose run_state is stopped, failed or died offers "Resume it"', async () => {
+  test('D7 a duplicate whose run_state is stopped, failed or died offers "Resume it"', async () => {
     server.use(http.post('*/api/runs', () => HttpResponse.json({ duplicate: 'finished', run_id: 'r-stopped', run_state: 'stopped' }, { status: 409 })))
     const { user } = renderAt('/new')
     await typeQuestion(user)
@@ -267,7 +266,7 @@ describe('row D — new run', () => {
     await waitFor(() => expect(location()).toBe('/runs/r-stopped'))
   })
 
-  xtest('D7 Cancel closes the duplicate popover and stays', async () => {
+  test('D7 Cancel closes the duplicate popover and stays', async () => {
     server.use(http.post('*/api/runs', () => HttpResponse.json({ duplicate: 'running', run_id: 'r-live', run_state: 'running' }, { status: 409 })))
     const { user } = renderAt('/new')
     await typeQuestion(user)
@@ -277,7 +276,7 @@ describe('row D — new run', () => {
     expect(location()).toBe('/new')
   })
 
-  xtest('D7 a refused launch lists its problems as Check does', async () => {
+  test('D7 a refused launch lists its problems as Check does', async () => {
     server.use(http.post('*/api/runs', () => HttpResponse.json({ problems: [{ path: '/topology/seats/0', message: 'refused at launch' }] }, { status: 422 })))
     const { user } = renderAt('/new')
     await typeQuestion(user)
@@ -288,7 +287,7 @@ describe('row D — new run', () => {
 })
 
 describe('row D — main\'s ruling D3: a rename carries its children', () => {
-  xtest('D3 renaming a seat renames its children\'s parent', async () => {
+  test('D3 renaming a seat renames its children\'s parent', async () => {
     const { user } = renderAt('/new')
     await user.click(await seatNode('reviewer'))
     const form = await screen.findByRole('region', { name: 'Seat reviewer' })
