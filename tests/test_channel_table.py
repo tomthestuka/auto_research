@@ -21,8 +21,6 @@ from auto_research.monitor import RunMonitor
 from auto_research.monitor.events import read_rows
 from auto_research.schemas import HumanQuery
 
-pytestmark = pytest.mark.xfail(strict=True, reason="row T1: one channel table, sources by name, [F31]")
-
 SRC = Path(__file__).resolve().parents[1] / "src"
 
 
