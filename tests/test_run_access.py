@@ -247,6 +247,16 @@ def test_drawn_boxes_parse_back_to_the_segments_they_were_drawn_from(tmp_path):
                for s in drawn_segments(render_values(texts[1], store)))
 
 
+class _Script:
+    """The worker's model in this file's session test: answers each call with its script's next response."""
+
+    def __init__(self, script):
+        self.script = list(script)
+
+    async def call(self, messages, **kwargs):
+        return self.script.pop(0)
+
+
 def test_a_session_is_the_ledger_rebuild_with_texts_as_segments(runtime, tmp_path):
     from auto_research import run_access
     from auto_research.models.types import ModelMessage, ModelResponse, ToolCall
@@ -257,7 +267,7 @@ def test_a_session_is_the_ledger_rebuild_with_texts_as_segments(runtime, tmp_pat
     from auto_research.schemas.run_view import SessionView
     from tests.fixtures.store_records import store_read
     from tests.fixtures.toolkit import RECORDED_COMMIT
-    from tests.test_history_ledger import _Recorder, _Tools, _worker
+    from tests.test_history_ledger import _Tools, _worker
 
     store = ReceiptStore.for_run(run_dir("r6"))
     fit = store.mint(source="analyst_worker_0", kind="result", produced_by="research_toolkit.demo_utils.fit",
@@ -266,7 +276,7 @@ def test_a_session_is_the_ledger_rebuild_with_texts_as_segments(runtime, tmp_pat
     script = [ModelResponse(content=f"kT is {{{{{fit.handle}#/kT}}}}.",
                             tool_calls=[ToolCall(id="c1", name="note", arguments={"text": "hi"})], stop="tool_use"),
               ModelResponse(tool_calls=[ToolCall(id="c2", name="turn_end", arguments={})])]
-    worker = _worker(_Recorder(script), monitor)
+    worker = _worker(_Script(script), monitor)
     worker.run_control = RunControl()
     seed = [ModelMessage(role="system", content="you are a worker"),
             ModelMessage(role="user", content="the task: " + render_values(f"{{{{{fit.handle}#/kT}}}}", store))]

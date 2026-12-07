@@ -408,7 +408,7 @@ def _channel_of(launched: Mapping[str, Any]) -> str | None:
         return "none"
     for name, (_, cls) in _HANDLERS.items():
         if recorded in (cls, name):
-            return getattr(_handler(name), "channel_name", name)
+            return name
     return None
 
 
