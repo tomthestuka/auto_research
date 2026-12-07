@@ -42,7 +42,7 @@ from typing import Any
 from auto_research.monitor.events import LEDGER_FORMAT
 from auto_research.provenance.store import INPUT_SOURCE
 from auto_research.sandbox.workspace import ledger_dir as _ledger_dir
-from auto_research.sandbox.workspace import report_path
+from auto_research.sandbox.workspace import report_path as _report_dir  # the folder, made by nothing
 
 #: The router's lines (team ``run``).
 ROUTE_TURN = "route.turn"
@@ -361,7 +361,7 @@ class Router:
 
 def version_path(run_id: str, version: int) -> Path:
     """The folder of the ``version``-th report to the human, created by nothing here (a reader's path)."""
-    return report_path(run_id) / f"v{version}"
+    return _report_dir(run_id) / f"v{version}"
 
 
 def version_dir(run_id: str, version: int) -> Path:
