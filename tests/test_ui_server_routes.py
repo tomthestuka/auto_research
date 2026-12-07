@@ -210,7 +210,6 @@ def test_a_resume_is_refused_with_productions_reason_or_relaunched(tmp_path, mon
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="row S4b: the channel checked once, by run_access (main's ruling 7)")
 def test_a_launch_on_a_channel_that_cannot_run_here_is_422_and_starts_nothing(tmp_path, monkeypatch, launches):
     """Added after the code (row S4): a channel ``run_access.channels`` lists as unavailable here, or does
     not list, is a problem at ``/channel``, in the check and in the launch, which starts nothing."""
@@ -230,7 +229,6 @@ def test_a_launch_on_a_channel_that_cannot_run_here_is_422_and_starts_nothing(tm
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="row S4b: run_access's LaunchRefused answered 422 at its path")
 @pytest.mark.parametrize("run_id", ["..", "2026/12/07", "a b"])
 def test_a_launch_under_an_id_that_names_no_run_folder_is_422_at_run_id(run_id, tmp_path, monkeypatch, launches):
     from auto_research import run_access
@@ -260,7 +258,6 @@ def dying_launches(monkeypatch):
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="row S4b: a backend that died at its start answers 500 {reason} (main's ruling)")
 def test_a_launch_whose_backend_dies_at_its_start_is_500_with_why(tmp_path, monkeypatch, dying_launches):
     from auto_research import run_access
     from auto_research.env import RUNTIME_DIR_ENV

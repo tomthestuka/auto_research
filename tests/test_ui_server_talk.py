@@ -190,7 +190,6 @@ def deep_runtime(monkeypatch, tmp_path):
     return root
 
 
-@pytest.mark.xfail(strict=True, reason="row S4b: talk connects through run_access.connect (ui_runtime T2)")
 def test_an_answer_reaches_a_run_whose_socket_path_is_past_the_address_limit(deep_runtime):
     from auto_research.schemas import HumanQuery
 
