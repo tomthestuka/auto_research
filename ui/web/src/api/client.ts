@@ -1,4 +1,5 @@
 // Contract C, one typed call per endpoint (row F). URLs are absolute, built on window.location.origin.
+import { useAuth } from '@/store/auth'
 import type {
   AnswerBody, Channel, CheckBody, DesignSchemas, LaunchBody, LaunchCreated, Problem, Reply, RunSummary,
   SessionView, SteerBody, StatusBody, Template, Topology,
@@ -13,33 +14,91 @@ export class ApiError extends Error {
   readonly body: unknown
   constructor(status: number, body: unknown, message: string) {
     super(message)
+    this.name = 'ApiError'
     this.status = status
     this.body = body
   }
 }
 
-const todo = (): never => {
-  throw new Error('not implemented (row F)')
+/** `path` (starting with `/`) on the page's own origin. */
+export function apiUrl(path: string): string {
+  return new URL(path, window.location.origin).toString()
 }
 
-export function apiUrl(path: string): string { return todo() }
-export async function listRuns(): Promise<RunSummary[]> { return todo() }
-export async function getRun(runId: string): Promise<RunSummary> { return todo() }
-export async function getSession(runId: string, instance: string): Promise<SessionView> { return todo() }
+const seg = encodeURIComponent
+
+async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+  const response = await fetch(apiUrl(path), {
+    method,
+    credentials: 'same-origin',
+    headers: body === undefined ? { Accept: 'application/json' } : { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  const text = await response.text()
+  let parsed: unknown = text
+  if (text) {
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      parsed = text
+    }
+  }
+  if (!response.ok) {
+    if (response.status === 401) useAuth.getState().setSignedOut(true)
+    const error = new ApiError(response.status, parsed, '')
+    error.message = `${method} ${path}: ${errorText(error)}`
+    throw error
+  }
+  return parsed as T
+}
+
+const get = <T>(path: string) => call<T>('GET', path)
+const post = <T>(path: string, body: unknown = {}) => call<T>('POST', path, body)
+
+export async function listRuns(): Promise<RunSummary[]> { return get('/api/runs') }
+export async function getRun(runId: string): Promise<RunSummary> { return get(`/api/runs/${seg(runId)}`) }
+export async function getSession(runId: string, instance: string): Promise<SessionView> {
+  return get(`/api/runs/${seg(runId)}/units/${seg(instance)}/session`)
+}
 /** 201 → {run_id}; 409 → ApiError whose body is a `Duplicate`; 422 → ApiError whose body is `Problems`. */
-export async function launchRun(body: LaunchBody): Promise<LaunchCreated> { return todo() }
-export async function resumeRun(runId: string): Promise<Reply> { return todo() }
-export async function answer(runId: string, body: AnswerBody): Promise<Reply> { return todo() }
-export async function steer(runId: string, body: SteerBody): Promise<Reply> { return todo() }
-export async function status(runId: string, body: StatusBody): Promise<Reply> { return todo() }
-export async function stop(runId: string): Promise<Reply> { return todo() }
-export async function designSchemas(): Promise<DesignSchemas> { return todo() }
-export async function templates(): Promise<Template[]> { return todo() }
-export async function channels(): Promise<Channel[]> { return todo() }
-export async function defaultTopology(): Promise<Topology> { return todo() }
-export async function runTopology(runId: string): Promise<Topology> { return todo() }
-export async function check(body: CheckBody): Promise<Problem[]> { return todo() }
+export async function launchRun(body: LaunchBody): Promise<LaunchCreated> { return post('/api/runs', body) }
+export async function resumeRun(runId: string): Promise<Reply> { return post(`/api/runs/${seg(runId)}/resume`) }
+export async function answer(runId: string, body: AnswerBody): Promise<Reply> { return post(`/api/runs/${seg(runId)}/answer`, body) }
+export async function steer(runId: string, body: SteerBody): Promise<Reply> { return post(`/api/runs/${seg(runId)}/steer`, body) }
+export async function status(runId: string, body: StatusBody): Promise<Reply> { return post(`/api/runs/${seg(runId)}/status`, body) }
+export async function stop(runId: string): Promise<Reply> { return post(`/api/runs/${seg(runId)}/stop`) }
+export async function designSchemas(): Promise<DesignSchemas> { return get('/api/design/schemas') }
+export async function templates(): Promise<Template[]> { return get('/api/design/templates') }
+export async function channels(): Promise<Channel[]> { return get('/api/design/channels') }
+export async function defaultTopology(): Promise<Topology> { return get('/api/design/default-topology') }
+export async function runTopology(runId: string): Promise<Topology> { return get(`/api/runs/${seg(runId)}/topology`) }
+export async function check(body: CheckBody): Promise<Problem[]> { return post('/api/design/check', body) }
+
 /** The report page of one version (`report.html`). */
-export function reportUrl(runId: string, version: number): string { return todo() }
+export function reportUrl(runId: string, version: number): string {
+  return apiUrl(`/api/runs/${seg(runId)}/reports/${version}/report.html`)
+}
+
 /** The message an ApiError carries for a person: the body's `detail`, `text` or `reason`, else the status. */
-export function errorText(error: unknown): string { return todo() }
+export function errorText(error: unknown): string {
+  if (error instanceof ApiError) {
+    const body = error.body
+    if (body && typeof body === 'object') {
+      for (const key of ['detail', 'text', 'reason'] as const) {
+        const value = (body as Record<string, unknown>)[key]
+        if (typeof value === 'string' && value) return value
+        // FastAPI's request validation: `detail` is a list of {msg, loc}
+        if (key === 'detail' && Array.isArray(value)) {
+          const msgs = value.map((d) => (d && typeof d === 'object' ? (d as { msg?: unknown }).msg : d)).filter((m) => typeof m === 'string')
+          if (msgs.length) return msgs.join('; ')
+        }
+      }
+    }
+    if (typeof body === 'string' && body && body.length <= 200 && !body.includes('<')) {
+      return `the server answered ${error.status}: ${body}`
+    }
+    return `the server answered ${error.status}`
+  }
+  if (error instanceof Error) return error.message || String(error)
+  return String(error)
+}
