@@ -1337,7 +1337,7 @@ async def run_research(
             raise
         except BaseException as exc:
             status = "failed" if ending.started else "refused"
-            error = str(exc) if status == "refused" else f"{type(exc).__name__}: {exc}"
+            error = (str(exc) or type(exc).__name__) if status == "refused" else f"{type(exc).__name__}: {exc}"
             raise
         finally:
             await _end_ledger(ending, run_id, monitor_jsonl, status, error)

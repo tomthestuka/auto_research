@@ -355,3 +355,22 @@ def test_the_auto_run_id_keys_on_the_request_and_the_topology():
     assert configured == resolve_run_id("q", topology=None)
     assert resolve_run_id("q", topology=reviewer_only()) == resolve_run_id("q", topology=reviewer_only())
     assert resolve_run_id("q", topology=reviewer_only()) != configured
+
+
+def test_a_backend_that_ends_before_the_launcher_reads_its_lock_is_launched(rundir, monkeypatch):
+    """Row L: a backend that held the run's lock and already ended (a quick refusal: its ledger grew and ends
+    with ``run.end``) between two of the launcher's reads is launched, its end read from the ledger; never a
+    ``RunDied`` "exited before it held the run's lock"."""
+    rd = rundir("quick")
+    src = str(Path(d.__file__).resolve().parents[2])
+    code = ("from auto_research import run_lock\n"
+            "from auto_research.monitor import RunMonitor\n"
+            "from auto_research.sandbox.workspace import ledger_dir\n"
+            "with run_lock.hold('quick'):\n"
+            "    RunMonitor(run_id='quick', jsonl_path=ledger_dir('quick') / 'monitor.jsonl').record_now(\n"
+            "        'run', 'run.end', level=1, summary='end', data={'status': 'refused', 'error': 'no'})\n")
+    monkeypatch.setattr(d, "_backend_argv", lambda *a, **k: [sys.executable, "-c", code])
+    monkeypatch.setenv("PYTHONPATH", src)
+    monkeypatch.setattr(d, "_LAUNCH_POLL_S", 5.0)  # the launcher reads again only after the backend ended
+    pid = d._default_launcher("q", "quick", rd, chatter=10, report_formats=None, human_channel="none")
+    assert pid > 0 and run_status(rd) == "done"

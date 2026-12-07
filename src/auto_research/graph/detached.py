@@ -382,8 +382,9 @@ def _default_launcher(
 
 
 def await_backend_lock(run_id: str, run_directory: Path, pid: int, log_path: Path | None) -> None:
-    """Return once the run's lock is held (``run_lock.held_at``) after spawning backend ``pid``; raise
-    `RunDied` naming ``log_path`` at once when ``pid`` exits first (its start time no longer reads), or when
+    """Return once the run's lock is held (``run_lock.held_at``) after spawning backend ``pid``, or once it
+    exited having held it (its ledger grew and ends with ``run.end``: a quick refusal); raise `RunDied`
+    naming ``log_path`` at once when ``pid`` exits first without (its start time no longer reads), or when
     no lock is held within ``run_launch_wait_s`` (``orchestration.yaml``, ``env.RuntimeTimeouts``)."""
     import time
 
@@ -392,10 +393,14 @@ def await_backend_lock(run_id: str, run_directory: Path, pid: int, log_path: Pat
 
     created = _proc_create_time(pid)
     lock = run_lock.lock_beside(run_directory)
+    jsonl = _record(run_directory, _MONITOR_JSONL)
+    before = ledger_end(jsonl) if jsonl.is_file() else 0
     limit = runtime_timeouts().run_launch_wait_s
     deadline = time.monotonic() + limit
     while not run_lock.held_at(lock):
         if created is None or _proc_create_time(pid) != created:
+            if (ledger_end(jsonl) if jsonl.is_file() else 0) > before and _ended(_ledger_rows(run_directory)):
+                return  # it held the lock between two reads and already ended (a refused resume): its ledger says how
             raise RunDied(run_id, f"the backend (pid {pid}) exited before it held the run's lock",
                           log_path=log_path)
         if time.monotonic() > deadline:

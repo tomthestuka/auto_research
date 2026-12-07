@@ -152,7 +152,9 @@ def test_stop_tears_down_leaf_to_root_in_the_run_task(tmp_path, monkeypatch):
     ]
     names = [e["event"] for e in events]
     assert names.index("run.interrupted") < names.index("run.summary")
-    assert names[-1] == "run.interrupt.step" and events[-1]["data"]["step"] == "hitl_shutdown"
+    # The connector's close is the stop's last step; the ledger's last line is the run's end (row L).
+    assert names[-2] == "run.interrupt.step" and events[-2]["data"]["step"] == "hitl_shutdown"
+    assert names[-1] == "run.end" and events[-1]["data"]["status"] == "stopped"
 
     # The human saw the ack at once, then the checklist, in teardown order.
     texts = [m["text"] for m in handler.app.bot.sent]
