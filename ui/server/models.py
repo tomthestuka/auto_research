@@ -9,43 +9,27 @@ the JSON of ``data``."""
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-#: A run's state (contract B ``run_summary``): ``died`` is a run whose process is gone with no end line.
-RunState = Literal["running", "finished", "stopped", "failed", "died"]
+# A text as segments, a run's state and a refusal's problem are contract B's (``schemas.run_view``,
+# main's ruling 2): one model each, the same in the run views and the stream.
+from auto_research.schemas.run_view import BoxSegment, PlainSegment, Problem, RunState, Segment
+
+__all__ = ["Activity", "AnswerBody", "BoxSegment", "CheckBody", "ConversationEntry", "Duplicate", "LaunchBody",
+           "Launched", "PlainSegment", "Problem", "Problems", "Refused", "RunState", "RunUpdate", "Segment",
+           "StatusBody", "SteerBody", "StreamEvent", "TalkReply", "UnitKind", "UnitStatus", "UnitUpdate"]
+
 #: A unit's box colour (contract C): grey, blue pulse, amber, green, red, dark grey.
 UnitStatus = Literal["not_started", "working", "waiting", "filed", "failed", "stopped"]
 #: What kind of node a unit is in the tree (ruling 7): a team unit, the run's overseer (its own top node),
 #: a coding link's co-lead (under its holder).
 UnitKind = Literal["unit", "overseer", "colead"]
-#: A value box (CLAUDE.md §7, value boxes).
-BoxKind = Literal["evidence", "choice", "fixed", "paper"]
 
 
 class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
-
-
-class TextSegment(_Model):
-    """Written text, shown as written."""
-
-    kind: Literal["text"] = "text"
-    text: str
-
-
-class BoxSegment(_Model):
-    """A cited value in the box the runtime draws for it, decided by production's citation parser and
-    box code (``provenance``, through ``run_access``), never re-parsed here."""
-
-    kind: Literal["box"] = "box"
-    box: BoxKind
-    shown: str = Field(description="The value as the box shows it.")
-    handle: str = Field(description="The receipt handle (with its pointer) the value is read from.")
-
-
-Segment = Annotated[TextSegment | BoxSegment, Field(discriminator="kind")]
 
 
 class RunUpdate(_Model):
@@ -104,13 +88,6 @@ class StreamEvent(_Model):
     type: Literal["run", "unit", "conversation", "activity"]
     seq: int
     data: RunUpdate | UnitUpdate | ConversationEntry | Activity
-
-
-class Problem(_Model):
-    """One refusal: ``path`` is a JSON pointer into what was sent (``""`` for the whole)."""
-
-    path: str
-    message: str
 
 
 class Problems(_Model):

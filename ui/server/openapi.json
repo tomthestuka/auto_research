@@ -23,37 +23,50 @@
       },
       "BoxSegment": {
         "additionalProperties": false,
-        "description": "A cited value in the box the runtime draws for it, decided by production's citation parser and\nbox code (``provenance``, through ``run_access``), never re-parsed here.",
+        "description": "One cited value in its box: drawn for an agent as ``\u27e6<kind> <shown> <handle>[ <locator>]\u27e7``.",
         "properties": {
-          "box": {
+          "handle": {
+            "description": "The receipt cited, with its JSON pointer for a value (h#/k).",
+            "title": "Handle",
+            "type": "string"
+          },
+          "kind": {
             "enum": [
               "evidence",
               "choice",
               "fixed",
               "paper"
             ],
-            "title": "Box",
-            "type": "string"
-          },
-          "handle": {
-            "description": "The receipt handle (with its pointer) the value is read from.",
-            "title": "Handle",
-            "type": "string"
-          },
-          "kind": {
-            "const": "box",
-            "default": "box",
             "title": "Kind",
             "type": "string"
           },
+          "locator": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "A paper value's place (Table 2), else null.",
+            "title": "Locator"
+          },
           "shown": {
-            "description": "The value as the box shows it.",
+            "description": "The value as shown (3 significant digits), or a quote in its quote marks.",
             "title": "Shown",
+            "type": "string"
+          },
+          "type": {
+            "const": "box",
+            "default": "box",
+            "title": "Type",
             "type": "string"
           }
         },
         "required": [
-          "box",
+          "kind",
           "shown",
           "handle"
         ],
@@ -145,13 +158,13 @@
               "discriminator": {
                 "mapping": {
                   "box": "#/components/schemas/BoxSegment",
-                  "text": "#/components/schemas/TextSegment"
+                  "plain": "#/components/schemas/PlainSegment"
                 },
-                "propertyName": "kind"
+                "propertyName": "type"
               },
               "oneOf": [
                 {
-                  "$ref": "#/components/schemas/TextSegment"
+                  "$ref": "#/components/schemas/PlainSegment"
                 },
                 {
                   "$ref": "#/components/schemas/BoxSegment"
@@ -184,9 +197,30 @@
         "title": "ConversationEntry",
         "type": "object"
       },
+      "PlainSegment": {
+        "additionalProperties": false,
+        "description": "Text as it reads, a \u27e6 or \u27e7 a writer typed printed as a bracket.",
+        "properties": {
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "type": {
+            "const": "plain",
+            "default": "plain",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "PlainSegment",
+        "type": "object"
+      },
       "Problem": {
         "additionalProperties": false,
-        "description": "One refusal: ``path`` is a JSON pointer into what was sent (``\"\"`` for the whole).",
+        "description": "One problem the launch check found: where (a JSON pointer into {request, topology, channel}) and what.",
         "properties": {
           "message": {
             "title": "Message",
@@ -236,7 +270,8 @@
               "finished",
               "stopped",
               "failed",
-              "died"
+              "died",
+              "absent"
             ],
             "title": "State",
             "type": "string"
@@ -291,27 +326,6 @@
           "data"
         ],
         "title": "StreamEvent",
-        "type": "object"
-      },
-      "TextSegment": {
-        "additionalProperties": false,
-        "description": "Written text, shown as written.",
-        "properties": {
-          "kind": {
-            "const": "text",
-            "default": "text",
-            "title": "Kind",
-            "type": "string"
-          },
-          "text": {
-            "title": "Text",
-            "type": "string"
-          }
-        },
-        "required": [
-          "text"
-        ],
-        "title": "TextSegment",
         "type": "object"
       },
       "UnitUpdate": {

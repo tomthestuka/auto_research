@@ -39,10 +39,12 @@ def _view(segments=_no_text):
     return RunView(segments=segments)
 
 
-def _segments():
+def _segments(run_id: str):
+    """Production's text-to-segments over the run's receipt store (``run_access``), as the stream binds it."""
     from auto_research import run_access
 
-    return run_access.segments
+    lookup = run_access.receipts(run_id)
+    return lambda text: run_access.segments(text, lookup)
 
 
 def _units(events) -> dict[str, Any]:
@@ -263,15 +265,15 @@ def _human_run(tmp_path, monkeypatch) -> list[dict]:
 @pytest.mark.slow
 @NEEDS_B
 def test_the_humans_conversation_holds_the_question_the_report_and_the_replies(tmp_path, monkeypatch):
-    segments = _segments()
     rows = _human_run(tmp_path, monkeypatch)
+    segments = _segments("spawn-run")
     asked = next(r for r in rows if r["event"] == "channel.message" and r["data"].get("to") == "human")
     sent = next(r for r in rows if r["event"] == "run.human.sent")
     query_id = asked["data"]["query_id"]
     entries = {e.data.seq: e.data for e in _folded(rows, segments)[1] if e.type == "conversation"}
     question = entries[asked["sequence"]]
     assert (question.kind, question.sender, question.query_id, question.open) == ("question", "reviewer", query_id, False)
-    assert "".join(s.text for s in question.text if s.kind == "text") == asked["data"]["text"]
+    assert "".join(s.text for s in question.text if s.type == "plain") == asked["data"]["text"]
     replies = [e for e in entries.values() if e.kind == "reply"]
     assert [(r.query_id, r.sender) for r in replies][0] == (query_id, "human")
     report = next(e for e in entries.values() if e.kind == "report")
@@ -287,8 +289,8 @@ def test_the_humans_conversation_holds_the_question_the_report_and_the_replies(t
 @pytest.mark.slow
 @NEEDS_B
 def test_a_question_reads_open_until_its_reply_and_the_reply_names_its_front_end(tmp_path, monkeypatch):
-    segments = _segments()
     rows = _human_run(tmp_path, monkeypatch)
+    segments = _segments("spawn-run")
     asked = next(r for r in rows if r["event"] == "channel.message" and r["data"].get("to") == "human")
     answered = next(r for r in rows if r["event"] == "channel.reply")
     view = _view(segments)

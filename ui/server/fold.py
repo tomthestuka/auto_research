@@ -23,7 +23,7 @@ from ui.server.models import (
     RunUpdate,
     Segment,
     StreamEvent,
-    TextSegment,
+    PlainSegment,
     UnitUpdate,
 )
 
@@ -332,7 +332,7 @@ def _source(data: Mapping[str, Any]) -> str | None:
 
 def _plain(text: Any) -> list[Segment]:
     """The runtime's own words (a notice line's summary): no citation to read."""
-    return [TextSegment(text=str(text))] if text else []
+    return [PlainSegment(text=str(text))] if text else []
 
 
 __all__ = ["RunView"]
