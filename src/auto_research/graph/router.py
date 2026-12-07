@@ -17,7 +17,7 @@ No unit routes by turns (user ruling 2): every edge but the human's is inside a 
   ``rev:dN`` receipts, the JSONL; ``run.report {version, ...}``), sends it through the human channel
   (``run.human.sent``) and reads the reply: ``done`` (trimmed, any case, with no file), an unattended
   run (no handler) and a handler ``TimeoutError`` end the run (``run.human.done`` / ``.unattended`` /
-  ``.timeout``); any other reply is recorded (``run.human.reply {version, answer, files, notes}``, its
+  ``.timeout``); any other reply is recorded (``run.human.reply {version, answer, files, notes, source}``, its
   files minted by ``hitl.attachments.mint_reply_attachments``) and starts the root's next turn.
 - **A root without the human edge** runs one turn from its brief (``Unit.run_brief``, keyed
   ``route@0``; its brief the seat's, else the request); its filed report is the run's result.
@@ -346,7 +346,8 @@ class Router:
 
             files = [r.handle for r in mint_reply_attachments(self.receipts, source=INPUT_SOURCE,
                                                                response=response, parent=None)]
-        data = {"version": version, "answer": response.answer, "files": files, "notes": list(response.notes)}
+        data = {"version": version, "answer": response.answer, "files": files, "notes": list(response.notes),
+                "source": response.source}
         await self._record(HUMAN_REPLY, level=1, actor="human", data=data,
                            summary=f"The human replied; {_actor(self.root)} takes it up")
         state.replies[version] = data

@@ -401,8 +401,10 @@ carried by **reference** (`FigureRef`), never embedded
   "")` — one file by reference. Outbound: `handle` names the receipt, `path` the runtime's copy of
   its bytes. Inbound: `handle` is `None` until `mint_reply_attachments` mints it.
 - `HumanResponse(query_id: str, answer: str, attachments: list[HumanAttachment] = [], notes:
-  list[str] = [], created_at)` — the human's reply. `answer` holds only the human's words; `notes`
-  are the connector's own (an attachment too large to send or download). Both are the typed
+  list[str] = [], source: str | None = None, created_at)` — the human's reply. `answer` holds only the
+  human's words; `notes` are the connector's own (an attachment too large to send or download); `source`
+  where the answer came from (`ui`, or the channel's name: `telegram`, `cli`; `None` from a handler naming
+  none, which `hitl.edge.HumanEdge` fills). Both are the typed
   contract behind the injectable `human_handler`.
 - `LiteratureFinding(claim: str, support: list[str] = [])` — one claim and the handles of the
   documents behind it. Every number in `claim` sits inside a quote binding.
@@ -519,3 +521,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   names at least one toolkit unless its reach reads `submission` (whose code it runs as navigation only);
   `execution`'s description names the co-lead.
 - 2026-12-07 — Row B (module ui_runtime): `schemas.run_view`, exported from `auto_research.schemas`.
+- 2026-12-07 — Row H (module ui_runtime): `HumanResponse.source` (where the answer came from).

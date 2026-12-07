@@ -16,7 +16,6 @@ attempt's skipped; a ledger whose last row is no ``run.end`` reads ``died``.
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -47,12 +46,14 @@ _REFUSED = "refused"
 
 
 class LaunchDuplicate(RuntimeError):
-    """A launch at an id a run already holds (its ledger has a ``run.start``): ``state`` ``running`` while
-    its process lives, else ``finished`` (it exists and is not running)."""
+    """A launch at an id a run already holds (its ledger has a ``run.start``, or a backend for it lives):
+    ``state`` ``running`` while it runs, else ``finished`` (it exists and is not running); ``run_state`` what
+    :func:`run_summary` reads it as when it is not running (``stopped``, ``died``, ``failed``, ``finished``;
+    review B-13), so a caller can offer to resume it; ``None`` while it runs."""
 
-    def __init__(self, state: str, run_id: str) -> None:
-        self.state, self.run_id = state, run_id
-        super().__init__(f"run {run_id} already exists ({state})")
+    def __init__(self, state: str, run_id: str, run_state: str | None = None) -> None:
+        self.state, self.run_id, self.run_state = state, run_id, run_state
+        super().__init__(f"run {run_id} already exists ({run_state or state})")
 
 
 class ResumeRefusedError(RuntimeError):
@@ -147,11 +148,11 @@ def run_summary(run_id: str) -> RunSummary:
         started=start_row.get("created_at"),
         state=state,  # type: ignore[arg-type]
         attended=(launched or {}).get("human_attended") if launched is not None else None,
-        channel=(launched or {}).get("human_channel"),
+        channel=_channel_of(launched) if launched is not None else None,
         cost_usd=rows[-1].get("cost_usd_total") if rows else None,
         error=error,
         resumable=(not running and state != "finished" and launched is not None
-                   and resume_refusal(rows, run_id) is None),
+                   and _channel_of(launched) is not None and resume_refusal(rows, run_id) is None),
         reports=[int(row["data"]["version"]) for row in rows
                  if row.get("event") == REPORT_EVENT and (row.get("data") or {}).get("version") is not None],
     )
@@ -232,8 +233,10 @@ def open_questions(run_id: str) -> list[OpenQuestion]:
 
 
 def _entries(message: Any, lookup: Any) -> list[SessionEntry]:
-    """One rebuilt message as entries: a model's text as segments (written: its citations boxed), a text
-    the unit received as it read it (already printed, its boxes drawn), each call and each result."""
+    """One rebuilt message as entries: a model's text as segments (written: its citations boxed); a text the
+    unit received (a user message, a tool result) as it read it, its drawn boxes read back as segments
+    (``bindings.drawn_segments``, review B-7); the system prompt as written (configuration, whose examples of
+    a box are text); each call and each result."""
     from auto_research.models.types import ModelMessage, ModelResponse, ToolResultMessage
 
     if isinstance(message, ModelResponse):
@@ -241,31 +244,35 @@ def _entries(message: Any, lookup: Any) -> list[SessionEntry]:
         return said + [SessionEntry(kind="tool_call", name=call.name, call_id=call.id, arguments=dict(call.arguments))
                        for call in message.tool_calls]
     if isinstance(message, ToolResultMessage):
-        return [SessionEntry(kind="tool_result", segments=_read(part.content), name=part.name,
+        return [SessionEntry(kind="tool_result", segments=_received(part.content), name=part.name,
                              call_id=part.tool_call_id, is_error=part.is_error) for part in message.results]
     if isinstance(message, ModelMessage):
-        written = message.role == "assistant"
-        return [SessionEntry(kind=message.role,
-                             segments=segments(message.content, lookup) if written else _read(message.content))]
+        if message.role == "assistant":
+            return [SessionEntry(kind="assistant", segments=segments(message.content, lookup))]
+        if message.role == "user":
+            return [SessionEntry(kind="user", segments=_received(message.content))]
+        return [SessionEntry(kind=message.role, segments=[PlainSegment(text=message.content)])]
     return []
 
 
-def _read(text: str) -> list:
-    """A text a unit received, as it read it: one plain segment (the runtime printed it, boxes drawn)."""
-    return [PlainSegment(text=text)] if text else []
+def _received(text: str) -> list:
+    """A text a unit received, as it read it (the runtime printed it, its boxes drawn), its boxes read back."""
+    from auto_research.provenance.bindings import drawn_segments
+
+    return drawn_segments(text)
 
 
 def session(run_id: str, instance: str) -> SessionView:
     """A unit's whole conversation, turn by turn (``agents.history.turns_for`` over the run's ledger),
-    its texts as segments, and the cost of the ``cost.call`` lines naming the instance."""
+    its texts as segments, and its spend as ``monitor.metrics.run_metrics`` attributes it (review B-8)."""
     from auto_research.agents.history import turns_for
+    from auto_research.monitor.metrics import run_metrics
 
     path = ledger_path(run_id)
     lookup = receipts(run_id)
     turns = turns_for(path, instance) if path.is_file() else {}
-    cost = sum(float((row.get("data") or {}).get("total_cost_usd") or 0.0)
-               for row in read_rows(path, end=ledger_end(path), needles=('"cost.call"',))
-               if row.get("event") == "cost.call" and (row.get("data") or {}).get("instance") == instance)
+    spent = run_metrics(_rows(run_id))["instances"].get(instance) or {}
+    cost = float(spent.get("cost_usd") or 0.0)
     return SessionView(run_id=run_id, instance=instance, cost_usd=cost, turns=[
         SessionTurn(id=turn.id, event=turn.event, task_receipt=turn.task_receipt,
                     entries=[entry for message in turn.messages for entry in _entries(message, lookup)])
@@ -316,13 +323,17 @@ def models() -> dict[str, list[str]]:
 def seat_schema() -> dict[str, Any]:
     """A seat's JSON Schema restricted to what a seat may edit: ``definition`` one of :func:`templates`;
     ``edits`` any unit definition field but ``name`` (``units.seats.seat_definitions`` refuses it), none
-    required, ``edits.model`` one of the registry's ``<role>/<member>``."""
+    required, ``edits.model`` a unit-facing role (``units.spawn.choosable_members``, the models a parent may
+    choose at spawn) whole or by member, ``<role>`` and ``<role>/<member>`` (review B-15)."""
+    from auto_research.models import model_role
     from auto_research.schemas import SeatSpec, UnitDefinition
+    from auto_research.units.spawn import choosable_members
 
     seat = SeatSpec.model_json_schema()
     unit = UnitDefinition.model_json_schema()
     fields = {name: dict(spec) for name, spec in unit["properties"].items() if name != "name"}
-    choices = [f"{role}/{member}" for role, members in models().items() for member in members]
+    members = [name for name, _ in choosable_members()]
+    choices = [*dict.fromkeys(model_role(name) for name in members), *members]
     fields["model"] = {**{k: v for k, v in fields["model"].items() if k != "pattern"}, "enum": choices}
     seat["properties"]["definition"] = {**{k: v for k, v in seat["properties"]["definition"].items()
                                            if k != "pattern"}, "enum": sorted(templates())}
@@ -340,11 +351,31 @@ def default_topology() -> dict[str, Any]:
     return launch_topology(configured_topology()).model_dump(mode="json")
 
 
-def _connectors() -> dict[str, type]:
-    """The chat connectors by channel name (``hitl``), each naming the environment it reads (``ENV_VARS``)."""
-    from auto_research.hitl import SlackHandler, TelegramHandler, WhatsAppHandler
+#: The human channels a detached run reopens, by name: each handler's module and class (``run.start`` records a
+#: run's handler by its class, ``human_channel``). ``ui`` is row H's ``hitl.edge.HumanEdge``.
+_HANDLERS = {
+    "ui": ("auto_research.hitl.edge", "HumanEdge"),
+    "telegram": ("auto_research.hitl.telegram", "TelegramHandler"),
+    "slack": ("auto_research.hitl.slack", "SlackHandler"),
+    "whatsapp": ("auto_research.hitl.whatsapp", "WhatsAppHandler"),
+}
 
-    return {"telegram": TelegramHandler, "slack": SlackHandler, "whatsapp": WhatsAppHandler}
+
+def _handler(name: str) -> type | None:
+    """The handler class of channel ``name``, or ``None`` where this runtime holds none."""
+    import importlib
+
+    module, cls = _HANDLERS[name]
+    try:
+        return getattr(importlib.import_module(module), cls)
+    except (ImportError, AttributeError):
+        return None
+
+
+def _connectors() -> dict[str, type]:
+    """The chat connectors by channel name, each naming the environment variables it reads (``ENV_VARS``)."""
+    return {name: handler for name in _HANDLERS if (handler := _handler(name)) is not None
+            and hasattr(handler, "ENV_VARS")}
 
 
 #: Why a detached run cannot use the terminal channel.
@@ -353,27 +384,32 @@ _NO_TERMINAL = "a detached run has no terminal"
 
 def channels() -> list[Channel]:
     """The human channels a detached run may be launched with, and whether each can run here: ``ui`` and
-    ``none`` always; ``cli`` never (:data:`_NO_TERMINAL`); a connector while every variable it reads is
-    set in this process's environment (``why`` names those unset, never a value)."""
+    ``none`` always; ``cli`` never (:data:`_NO_TERMINAL`); a connector while every variable it reads is set
+    where the launch finds it (``env.env_names_set``: this process or the ``.env`` it loads; review B-9;
+    ``why`` names those unset, never a value)."""
+    from auto_research.env import env_names_set
+
     found = [Channel(name="ui", available=True), Channel(name="none", available=True),
              Channel(name="cli", available=False, why=_NO_TERMINAL)]
     for name, connector in _connectors().items():
-        unset = [var for var in connector.ENV_VARS if not os.environ.get(var)]
+        present = env_names_set(connector.ENV_VARS)
+        unset = [var for var in connector.ENV_VARS if var not in present]
         found.append(Channel(name=name, available=not unset,
                              why=f"unset: {', '.join(unset)}" if unset else None))
     return found
 
 
-def _channel_of(recorded: str | None, attended: bool) -> str:
-    """The channel name a run's ``run.start`` recorded (its handler's class, ``human_channel``), by the
-    connector table; ``none`` when nobody attended."""
-    if not attended or recorded is None:
+def _channel_of(launched: Mapping[str, Any]) -> str | None:
+    """The name of the channel a run's ``run.start`` recorded (``human_channel``, its handler's class): ``none``
+    when nobody attended; by :data:`_HANDLERS`, the handler's own ``channel_name`` where it has one; ``None``
+    for a channel no detached resume reopens (the terminal's), so the run is not resumable (review B-6, B-14)."""
+    recorded = launched.get("human_channel")
+    if not launched.get("human_attended") or recorded is None:
         return "none"
-    for name, connector in _connectors().items():
-        if connector.__name__ == recorded:
+    for name, (_, cls) in _HANDLERS.items():
+        if recorded in (cls, name):
             return name
-    raise ResumeRefusedError(f"the run was launched on the human channel {recorded}, which a detached resume "
-                             "cannot reopen")
+    return None
 
 
 # -- check and actions -----------------------------------------------------------------------------
@@ -386,6 +422,8 @@ def _json(value: Any) -> Any:
 def check(request: Any, topology: Any, channel: str) -> list[Problem]:
     """The launch's model-free checks of ``{request, topology, channel}`` (``python -m auto_research
     --check <file>``, row C, in a process of its own): each problem with a JSON pointer into that object."""
+    from auto_research.env import runtime_timeouts
+
     if isinstance(request, str):
         from auto_research.schemas import ResearchRequest
 
@@ -394,8 +432,13 @@ def check(request: Any, topology: Any, channel: str) -> list[Problem]:
     with tempfile.TemporaryDirectory(prefix="ar-check-") as folder:
         path = Path(folder) / "launch.json"
         path.write_text(json.dumps(payload), encoding="utf-8")
-        done = subprocess.run([sys.executable, "-m", "auto_research", "--check", str(path)],
-                              capture_output=True, text=True, check=False)
+        limit = runtime_timeouts().ui_check_s
+        try:
+            done = subprocess.run([sys.executable, "-m", "auto_research", "--check", str(path)],
+                                  capture_output=True, text=True, check=False, timeout=limit)
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(f"the launch check did not answer within {limit:g} s "
+                               "(orchestration.yaml ui_check_timeout_s)") from exc
     try:
         found = json.loads(done.stdout)
         problems = [Problem.model_validate(problem) for problem in found]
@@ -419,9 +462,10 @@ def launch(request: Any, topology: Any, *, channel: str = "ui", run_id: str | No
     if channel == "cli":
         raise ValueError(f"channel cli: {_NO_TERMINAL}")
     rid = run_id or (new_run_id() if new_id else run_id_for(request, topology))
-    running = _backend_alive(rid)
-    if running or recorded_launch(_rows(rid)) is not None:
-        raise LaunchDuplicate("running" if running else "finished", rid)
+    if _backend_alive(rid):
+        raise LaunchDuplicate("running", rid)
+    if recorded_launch(_rows(rid)) is not None:
+        raise LaunchDuplicate("finished", rid, run_summary(rid).state)
     directory = run_dir(rid)
     _default_launcher(request, rid, directory, chatter=10, report_formats=None, human_channel=channel,
                       topology=topology_file(directory, topology))
@@ -445,7 +489,10 @@ def resume(run_id: str) -> None:
     reason = resume_refusal(rows, run_id)
     if reason is not None:
         raise ResumeRefusedError(reason)
-    channel = _channel_of(launched.get("human_channel"), bool(launched.get("human_attended")))
+    channel = _channel_of(launched)
+    if channel is None:
+        raise ResumeRefusedError(f"the run was launched on the human channel {launched.get('human_channel')}, "
+                                 "which a detached resume cannot reopen")
     _record(run_dir(run_id), _RESULT_FILE).unlink(missing_ok=True)  # a stale terminal marker, as detached's relaunch clears it (review B-3)
     _default_launcher(ResearchRequest.model_validate(launched.get("request") or {}), run_id, run_dir(run_id),
                       chatter=10, report_formats=None, human_channel=channel, resume=True)

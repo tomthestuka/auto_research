@@ -35,7 +35,7 @@ brief to it (Q1).
   the PDF through `hitl.attachments.resolve_attachments`) and reads the reply: `done` (trimmed, any
   case, no file), an unattended run (no handler) and a handler `TimeoutError` end the run
   (`run.human.done` / `.unattended` / `.timeout`); any other reply is recorded (`run.human.reply
-  {version, answer, files, notes}`, its files minted by `hitl.attachments.mint_reply_attachments`) and
+  {version, answer, files, notes, source}`, `source` where the answer came from, its files minted by `hitl.attachments.mint_reply_attachments`) and
   starts the root's next turn. A root without the human edge runs one turn from its brief
   (`Unit.run_brief`, keyed `route@0`; its brief the seat's, else the request). A failure of the root's
   turn ends the run (its parent is the human); a child's failure is told to its parent
@@ -217,7 +217,10 @@ nothing re-spawns recursively.
 - `RunSeats` — `topology`, `units` (each starting seat's unit by instance), `root`, `retrieval`,
   `registry`, `mcp_client`, `sandboxes`, `router`, `spawner`, `overseer`; `all` its units.
 - `async wire_seats(seats, *, topology, run_id, orch, keys, monitor, run_control, sandbox_settings,
-  closing, human_handler=None, retrieval=None, resume=False, overseer=True, stopped=frozenset()) -> RunSeats`
+  closing, human_handler=None, retrieval=None, resume=False, overseer=True, stopped=frozenset(),
+  commands_to=()) -> RunSeats`
+  (`commands_to`, row U: objects that also take the run's `CommandContext` through `attach_commands`, the
+  run's UI socket `hitl.ui.RunSocket`, so a headless run takes commands; one context for the handler and them)
   (`overseer`: the overseer's seat, gate and file, in every run; False only for a resumed run launched
   without it)
   (`stopped`, row S5: the seats a parent's stop ended, never built, wired, keyed or opened again) — the one
@@ -383,3 +386,14 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   an absent key (a run launched before row ON) resuming without the overseer; no `LEDGER_FORMAT` bump.
 - 2026-12-07 — Row B (module ui_runtime): `detached.topology_file` factored out of `run_research_nohup`;
   `run_research` mints its id with `run_access.new_run_id`.
+- 2026-12-07 — Row C (module ui_runtime): `async check_launch(payload) -> [{path, message}]` (the `--check` entry:
+  request validation, `launch_topology`, then `check_seat_topology` with `human_attended` from the channel; a
+  `SeatError` pointed at `/topology/seats/<index>/<field>`, a definition field under `edits`); `check_seat_topology`
+  takes `human_attended`.
+- 2026-12-07 — Row U (module ui_runtime): `wire_seats(commands_to=)`: the run's command context built once for a
+  command-capable handler and each object named (the run's UI socket), which takes it unguarded.
+- 2026-12-07 — Row H (module ui_runtime): `run.human.reply` data gains `source`; `run_research` binds the
+  human edge (`hitl.edge.HumanEdge`) to the run's monitor and run control once each exists
+  (`runtime._bind_edge`); `_channel_name` reads an edge's `channel_name` (its channel's class, as recorded
+  before row H, so a resume's attendance check of an earlier run matches; `ui` for a UI-only run); the CLI's
+  `--human` and the detached client take `ui`.

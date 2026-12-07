@@ -547,7 +547,7 @@ async def check_seat_topology(
 
             raise SeatError(f"seat {root.name}: human: a human channel is given, and the root holds no human "
                             "edge, so no report would ever reach that human; set human: true on the root, or "
-                            "launch with no human channel (--human none)")
+                            "launch with no human channel (--human none)", seat=root.name, field="human")
         if resume and seats_dir(run_id).is_dir():
             read = read_seats(run_id, [*(seat.name for seat in topology.seats),
                                        *([OVERSEER] if overseer else [])])
@@ -563,13 +563,73 @@ async def check_seat_topology(
                 if seat.human and cls is not None and not hasattr(cls, "route_turn"):
                     raise SeatError(f"seat {seat.name}: human: the seat holding the human edge runs the "
                                     f"route's turns, which a {seat.definition} unit has not; give it to a "
-                                    "reviewer seat")
+                                    "reviewer seat", seat=seat.name, field="human")
     except Exception as exc:
         if monitor is not None:
             await monitor.record("run", "unit.seat.refused", level=1, summary=f"Seats refused: {exc}",
                                  data={"error": str(exc)})
         raise
     return definitions
+
+
+def _pointer(*parts: Any) -> str:
+    """A JSON pointer from ``parts`` (RFC 6901 escapes; an empty list is the whole document, ``""``)."""
+    return "".join("/" + str(part).replace("~", "~0").replace("/", "~1") for part in parts)
+
+
+def _pydantic_problems(prefix: str, exc: Any) -> list[dict[str, str]]:
+    return [{"path": _pointer(prefix, *error["loc"]), "message": error["msg"]} for error in exc.errors()]
+
+
+async def check_launch(payload: Any) -> list[dict[str, str]]:
+    """The launch's model-free checks of ``payload`` (``{request, topology, channel}``; ``python -m
+    auto_research --check``), as ``[{path, message}]``, ``path`` a JSON pointer into ``payload``: the request
+    validated as ``ResearchRequest``, the topology read by :func:`launch_topology` (every Pydantic error),
+    then, when it reads, :func:`check_seat_topology`'s first refusal (``resume=False``, no monitor,
+    attended when ``channel`` is not ``none``), a ``SeatError`` pointed by its ``seat`` and ``field``
+    (``/topology/seats/<index>/<field>``, a definition field under ``edits``). Nothing is written: a refusal
+    is recorded only on a monitor, and none is given. Empty: the launch would pass these checks."""
+    from pydantic import ValidationError
+
+    from auto_research.schemas import ResearchRequest
+    from auto_research.schemas.topology import SeatSpec
+    from auto_research.units.seats import SeatError
+
+    if not isinstance(payload, dict):
+        return [{"path": "", "message": "give an object holding request, topology and channel"}]
+    problems: list[dict[str, str]] = []
+    try:
+        ResearchRequest.model_validate(payload.get("request"))
+    except ValidationError as exc:
+        problems += _pydantic_problems("request", exc)
+    topology = None
+    try:
+        if isinstance(payload.get("topology"), (str, Path)):  # a path would read a file the sender never sent
+            raise ValueError("give the topology as an object, not a path")
+        topology = launch_topology(payload.get("topology"))
+    except ValidationError as exc:
+        problems += _pydantic_problems("topology", exc)
+    except Exception as exc:  # noqa: BLE001 — what production raises on this topology, said as it says it
+        problems.append({"path": "/topology", "message": str(exc)})
+    if topology is None:
+        return problems
+    attended = str(payload.get("channel") or "none").lower() != "none"
+    try:
+        await check_seat_topology("check", topology, resume=False, monitor=None, human_attended=attended)
+    except SeatError as exc:
+        names = [seat.name for seat in topology.seats]
+        if exc.seat not in names:
+            where = "/topology" + ("/caps/" + exc.field.partition(".")[2] if (exc.field or "").startswith("caps.")
+                                   else "")
+        else:
+            where = _pointer("topology", "seats", names.index(exc.seat))
+            if exc.field:
+                head, *rest = exc.field.split(".")
+                where += _pointer(*(() if head in SeatSpec.model_fields else ("edits",)), head, *rest)
+        problems.append({"path": where, "message": str(exc)})
+    except Exception as exc:  # noqa: BLE001 — a refusal of another class, said as production says it
+        problems.append({"path": "/topology", "message": str(exc)})
+    return problems
 
 
 async def wire_seat_files(
@@ -871,6 +931,7 @@ async def wire_seats(
     resume: bool = False,
     overseer: bool = True,
     stopped: Collection[str] = frozenset(),
+    commands_to: Sequence[Any] = (),
 ) -> RunSeats:
     """Wire the run's starting seats (``topology``) as ``run_research`` runs them, into ``seats``: one
     function for the run path and for anything driving the seats (``tests/invariants``), so neither
@@ -884,7 +945,9 @@ async def wire_seats(
     processes, store keys and bound stores, configuration, prepared environment settings, knowledge base,
     web source, quick channel, and the run's table under the topology's caps); each seat wired by
     ``units.wiring.wire_unit`` in the topology's order, its parent pointer set first; the human's
-    commands (:func:`command_context`) on a connector that takes them; the run's registry over every
+    commands (:func:`command_context`) on a connector that takes them and on each of ``commands_to`` (the
+    run's UI socket, ``hitl.ui.RunSocket``, so a headless run takes commands too; one context for all); the
+    run's registry over every
     declared toolkit, loaded with the shells' tools; each starting unit opened on the ledger
     (:func:`open_unit_instances`, its parent named); the spawn registry, the root a starting unit and
     every other seat its parent's child (``Spawner.seat``: idle until its parent briefs it).
@@ -954,16 +1017,21 @@ async def wire_seats(
     for name, unit in seats.units.items():
         await wire_unit(unit, name, run)
 
-    # HITL slash-commands (Telegram/Slack): a command-capable connector gets the run-scoped context,
-    # its roster every unit the spawn registry holds as it is read.
-    if hasattr(human_handler, "attach_commands"):
+    # HITL slash-commands (Telegram/Slack) and the run's UI socket: one run-scoped context, its roster
+    # every unit the spawn registry holds as it is read, for a command-capable connector and each of
+    # ``commands_to``.
+    takes = hasattr(human_handler, "attach_commands")
+    if takes or commands_to:
         context = command_context(
             run_control, units=lambda: dict(getattr(seats.spawner, "units", None) or seats.units),
             monitor=monitor, run_id=run_id, spawner=lambda: seats.spawner)
-        try:
-            human_handler.attach_commands(context)
-        except Exception:  # noqa: BLE001 — commands are optional; never block the run
-            pass
+        for target in commands_to:
+            target.attach_commands(context)
+        if takes:
+            try:
+                human_handler.attach_commands(context)
+            except Exception:  # noqa: BLE001 — commands are optional; never block the run
+                pass
 
     # The run's registry over every declared toolkit, with the shells' tools; each executing unit holds
     # its own toolkit's (``wire_unit``).
@@ -1375,6 +1443,7 @@ async def run_research(
     # this, `RunMonitor` minted an unrelated uuid4 and nothing tied a log line to its run).
     run_monitor = monitor or RunMonitor(chatter=chatter, jsonl_path=monitor_jsonl, run_id=run_id)
     run_monitor.run_id = run_id  # a caller-supplied monitor (the CLI's) gets the same guarantee
+    _bind_edge(human_handler, monitor=run_monitor)  # the human edge's notices on the run's ledger (row H)
     # Cost accounting: one meter per run, installed BEFORE any model client exists so every call
     # (ours and the coder's Agent-SDK sessions) accumulates in one place, and every monitor event
     # — the preflight checklist included — carries the running total. The monitor ledger is the
@@ -1470,6 +1539,7 @@ async def run_research(
         # cancels the task registered here, so it needs no cooperation from anything. Its inbox is
         # recorded on the run's ledger (step 5 R2c: the ledger is the run's checkpoint).
         run_control = RunControl(ledger=run_monitor)
+        _bind_edge(human_handler, run_control=run_control)  # a stop unblocks a UI-only question (row H)
         launch.hold(run_control)  # the keys, revoked by the stop's cleanup too (leaf to root)
         run_control.register_run_task(asyncio.current_task())
         cleaned = False  # set once a stop's (or a channel failure's) cleanup has torn the run down
@@ -1756,8 +1826,21 @@ async def _refuse_resume(run_id: str, monitor: Any, refusal: str, human_handler:
 
 
 def _channel_name(handler: Any) -> str | None:
-    """The human channel a handler is, as a refusal names it (its class), or ``None`` (nobody attends)."""
-    return type(handler).__name__ if handler is not None else None
+    """The human channel a handler is, as ``run.start`` and a refusal name it (its class; through a
+    ``hitl.edge.HumanEdge``, its channel's class, ``ui`` for a UI-only run), or ``None`` (nobody attends)."""
+    if handler is None:
+        return None
+    from auto_research.hitl.edge import HumanEdge
+
+    return handler.channel_name if isinstance(handler, HumanEdge) else type(handler).__name__
+
+
+def _bind_edge(handler: Any, **bound: Any) -> None:
+    """Give the run's human edge (``hitl.edge.HumanEdge``) what the run has built for it, once it exists."""
+    from auto_research.hitl.edge import HumanEdge
+
+    if isinstance(handler, HumanEdge):
+        handler.bind(**bound)
 
 
 def _attendance_refusal(launched: Mapping[str, Any], handler: Any) -> str | None:

@@ -675,7 +675,7 @@ class TelegramHandler:
             reply = _Reply(str(reply))
         return HumanResponse(
             query_id=query.id, answer=reply.text, attachments=reply.attachments,
-            notes=notes + reply.notes,
+            notes=notes + reply.notes, source="telegram",
         )
 
 
