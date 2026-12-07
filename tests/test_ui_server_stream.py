@@ -176,7 +176,7 @@ def test_a_run_whose_process_dies_reads_died_with_no_new_row(tmp_path, monkeypat
         events = _Events(base)
         try:
             events.wait_for(lambda got: any(e == "run" and d["state"] == "running" for e, _, d in got), REACH_S)
-            assert any(e == "unit" and d["can_steer"] for e, _, d in events.got), "a running run's unit is steerable"
+            events.wait_for(lambda got: any(e == "unit" and d["can_steer"] for e, _, d in got), REACH_S)  # steerable
             before = len(events.got)
             process.kill()
             process.wait()
