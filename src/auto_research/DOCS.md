@@ -228,7 +228,8 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `ui_check_timeout_s`, `env.runtime_timeouts().ui_check_s`);
   `launch(request, topology, *, channel="ui", run_id=None, new_id=False) -> run_id` (`LaunchRefused {path,
   message}`, a `ValueError`, the one refusal of a launch problem naming a path (the UI's 422): `/run_id` for an
-  id `graph.detached.resolve_run_id` refuses (path-safe `[A-Za-z0-9_-]+`, `auto` the request's own), `/channel`
+  id `graph.detached.check_run_id` refuses (path-safe `[A-Za-z0-9_-]+`; `auto` the request's own through
+  `resolve_run_id`, a topology that does not read raising its own error), `/channel`
   for `cli`; `LaunchDuplicate
   {state running|finished, run_id, run_state}` (`run_state` the run's own state when it is not running) for an id whose ledger has a `run.start` or whose process holds its
   lock (held before the launch's checks, which take minutes); else `graph.detached`'s launcher, which returns once the
@@ -242,7 +243,8 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `report_folder(run_id, version)` the router's folder of that report version (`graph.router.version_path`,
   creating nothing; an unsafe id a `ValueError`, `detached.check_run_id`); `connect(run_id)` an
   `httpx.AsyncClient` over the run's UI socket, its own async context manager, reaching it through its folder's
-  descriptor as the run binds it (any depth; the descriptor closed with the client). Reads write nothing (the receipt store opened read-only at
+  descriptor as the run binds it (any depth; the descriptor closed at `aclose()` and at the `async with`'s
+  exit). Reads write nothing (the receipt store opened read-only at
   `ledger_dir/receipts`, no folder made).
 
 ## Dependencies
@@ -585,3 +587,7 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   `inbox.put` recorded (`RunControl.add_steer(segments=)`), every other received text plain (rulings 1, 4);
   `LaunchRefused` (`/run_id` by `resolve_run_id`'s rule, `/channel`); `report_folder`; `connect`; `resume` waits
   for the backend's decision and raises its own refusal (review L-2).
+- 2026-12-07 — Row T2 review (`logs/dev/reviews/ui_runtime_T2.md`): `connect`'s descriptor closed at the
+  `async with`'s exit too (F1); the run-id refusal reads only the id rule (F3); a delivery's recorded segment
+  this runtime cannot read shows its text plain (F11); tests patch the launcher and pin the resume's
+  decision branches, the printed text over odd shapes, the recipient filter and the restored segments.

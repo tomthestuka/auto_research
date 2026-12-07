@@ -128,9 +128,18 @@ def connect(run_id: str) -> Any:
             try:
                 await super().aclose()
             finally:
-                if self._folder is not None:
-                    os.close(self._folder)
-                    self._folder = None
+                self._release()
+
+        async def __aexit__(self, *exc: Any) -> None:  # httpx's own exit closes its transport, not aclose()
+            try:
+                await super().__aexit__(*exc)
+            finally:
+                self._release()
+
+        def _release(self) -> None:
+            if self._folder is not None:
+                os.close(self._folder)
+                self._folder = None
 
     return _RunClient()
 
@@ -324,6 +333,7 @@ def _delivered(rows: Sequence[Mapping[str, Any]], instance: str) -> dict[str, li
     (``bindings.print_segments`` of the segments its ``inbox.put`` recorded; main's ruling 1)."""
     from auto_research.provenance.bindings import print_segments
     from auto_research.run_control import INBOX_PUT
+    from auto_research.schemas.run_view import BoxSegment
 
     found: dict[str, list] = {}
     for row in rows:
@@ -331,8 +341,11 @@ def _delivered(rows: Sequence[Mapping[str, Any]], instance: str) -> dict[str, li
         if row.get("event") == INBOX_PUT and isinstance(data, Mapping) and data.get("to") == instance \
                 and data.get("segments"):
             try:
-                found.setdefault(print_segments(data["segments"]), list(data["segments"]))
-            except (KeyError, TypeError):  # a line this runtime cannot read shows its text plain
+                parts = [part if part.get("type") == "plain" else
+                         BoxSegment.model_validate({k: v for k, v in part.items() if k != "drawn"})
+                         for part in data["segments"]]
+                found.setdefault(print_segments(data["segments"]), parts)
+            except (AttributeError, KeyError, TypeError, ValueError):  # a line this runtime cannot read: plain
                 continue
     return {text: parts for text, parts in found.items() if text}
 
@@ -364,10 +377,10 @@ def _received(text: str, delivered: Mapping[str, list]) -> list:
             continue  # inside a delivered text already shown
         plain(text[at:start])
         for part in parts:
-            if part.get("type") == "plain":
-                plain(str(part.get("text") or ""))
+            if isinstance(part, BoxSegment):
+                out.append(part)
             else:
-                out.append(BoxSegment.model_validate({k: v for k, v in part.items() if k != "drawn"}))
+                plain(str(part.get("text") or ""))
         at = end
     plain(text[at:])
     return out
@@ -572,16 +585,18 @@ def launch(request: Any, topology: Any, *, channel: str = "ui", run_id: str | No
     one (``new_id``), else :func:`run_id_for`. Raises :class:`LaunchRefused` for an unsafe ``run_id``
     (``/run_id``) or the terminal's channel (``/channel``), and :class:`LaunchDuplicate` when a run already
     holds that id (its ledger has a ``run.start``, or its process holds the lock)."""
-    from auto_research.graph.detached import _default_launcher, resolve_run_id, topology_file
+    from auto_research.graph.detached import _default_launcher, check_run_id, resolve_run_id, topology_file
     from auto_research.graph.router import recorded_launch
 
     if channel == "cli":
         raise LaunchRefused("/channel", _NO_TERMINAL)
-    if run_id is not None:
+    if run_id is not None and run_id != "auto":
         try:
-            rid = resolve_run_id(request, run_id, topology=topology)
+            rid = check_run_id(run_id)  # resolve_run_id's rule for a named run
         except ValueError as exc:
             raise LaunchRefused("/run_id", str(exc)) from exc
+    elif run_id == "auto":
+        rid = resolve_run_id(request, run_id, topology=topology)  # a topology that does not read raises its own
     else:
         rid = new_run_id() if new_id else run_id_for(request, topology)
     if is_running(rid):
