@@ -85,4 +85,4 @@ async def cli_stdin_handler(query: HumanQuery) -> HumanResponse:
     """
     _render(query)
     answer = await asyncio.wait_for(_read_stdin_line(), timeout=response_timeout_s())
-    return HumanResponse(query_id=query.id, answer=answer.strip())
+    return HumanResponse(query_id=query.id, answer=answer.strip(), source="cli")

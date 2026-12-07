@@ -1375,6 +1375,7 @@ async def run_research(
     # this, `RunMonitor` minted an unrelated uuid4 and nothing tied a log line to its run).
     run_monitor = monitor or RunMonitor(chatter=chatter, jsonl_path=monitor_jsonl, run_id=run_id)
     run_monitor.run_id = run_id  # a caller-supplied monitor (the CLI's) gets the same guarantee
+    _bind_edge(human_handler, monitor=run_monitor)  # the human edge's notices on the run's ledger (row H)
     # Cost accounting: one meter per run, installed BEFORE any model client exists so every call
     # (ours and the coder's Agent-SDK sessions) accumulates in one place, and every monitor event
     # — the preflight checklist included — carries the running total. The monitor ledger is the
@@ -1470,6 +1471,7 @@ async def run_research(
         # cancels the task registered here, so it needs no cooperation from anything. Its inbox is
         # recorded on the run's ledger (step 5 R2c: the ledger is the run's checkpoint).
         run_control = RunControl(ledger=run_monitor)
+        _bind_edge(human_handler, run_control=run_control)  # a stop unblocks a UI-only question (row H)
         launch.hold(run_control)  # the keys, revoked by the stop's cleanup too (leaf to root)
         run_control.register_run_task(asyncio.current_task())
         cleaned = False  # set once a stop's (or a channel failure's) cleanup has torn the run down
@@ -1756,8 +1758,21 @@ async def _refuse_resume(run_id: str, monitor: Any, refusal: str, human_handler:
 
 
 def _channel_name(handler: Any) -> str | None:
-    """The human channel a handler is, as a refusal names it (its class), or ``None`` (nobody attends)."""
-    return type(handler).__name__ if handler is not None else None
+    """The human channel a handler is, as ``run.start`` and a refusal name it (its class; through a
+    ``hitl.edge.HumanEdge``, its channel's class, ``ui`` for a UI-only run), or ``None`` (nobody attends)."""
+    if handler is None:
+        return None
+    from auto_research.hitl.edge import HumanEdge
+
+    return handler.channel_name if isinstance(handler, HumanEdge) else type(handler).__name__
+
+
+def _bind_edge(handler: Any, **bound: Any) -> None:
+    """Give the run's human edge (``hitl.edge.HumanEdge``) what the run has built for it, once it exists."""
+    from auto_research.hitl.edge import HumanEdge
+
+    if isinstance(handler, HumanEdge):
+        handler.bind(**bound)
 
 
 def _attendance_refusal(launched: Mapping[str, Any], handler: Any) -> str | None:

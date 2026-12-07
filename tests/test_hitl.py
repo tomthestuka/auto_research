@@ -18,6 +18,7 @@ from auto_research.hitl import (
     resolve_handler,
     resolve_human,
 )
+from auto_research.hitl.edge import HumanEdge
 from auto_research.hitl.slack import SlackHandler
 from auto_research.hitl.telegram import TelegramHandler
 from auto_research.hitl.whatsapp import WhatsAppHandler
@@ -174,7 +175,8 @@ def test_cli_stdin_handler_times_out(monkeypatch):
 
 def test_resolve_handler_explicit_handler_wins():
     sentinel = lambda q: "x"  # noqa: E731
-    assert resolve_handler(sentinel, "whatsapp") is sentinel
+    edge = resolve_handler(sentinel, "whatsapp")  # every attended handler is a human edge (row H)
+    assert isinstance(edge, HumanEdge) and edge.inner is sentinel
 
 
 def test_resolve_handler_explicit_channel_none_is_headless():
@@ -183,7 +185,7 @@ def test_resolve_handler_explicit_channel_none_is_headless():
 
 def test_resolve_handler_auto_tty_is_cli(monkeypatch):
     monkeypatch.setattr("sys.stdin", SimpleNamespace(isatty=lambda: True))
-    assert resolve_handler(None, "auto") is cli_stdin_handler
+    assert resolve_handler(None, "auto").inner is cli_stdin_handler
 
 
 def test_resolve_handler_auto_non_tty_uses_config_default(monkeypatch):

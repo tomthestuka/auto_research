@@ -34,9 +34,10 @@ the run, and prints the root's last report (whether it was accepted, and its rat
   marker `result.json`: `done`, `interrupted` (exit 130), `failed` (a crash, re-raised); a refused
   resume (`graph.runtime.ResumeRefused`: the run's process still alive, an old-format ledger, a
   finished run, a launch mismatch) writes none: a finished run stays `done`, a live run keeps going (R2h).
-- `--human {auto,cli,none,slack,whatsapp}` (default `auto`): the raise-to-human channel a
+- `--human {auto,cli,none,slack,telegram,ui,whatsapp}` (default `auto`): the raise-to-human channel a
   blocked agent uses, passed as `run_research(human_channel=…)`. `auto` picks the terminal
-  (stdin) when interactive, else the configured connector; `none` runs headless.
+  (stdin) when interactive, else the configured connector; `ui` takes answers from the agent map
+  only; `none` runs headless.
 
 ## Dependencies
 - External: `python-dotenv`.
@@ -79,3 +80,4 @@ the run, and prints the root's last report (whether it was accepted, and its rat
 - 2026-12-01 — Row S review S3: `--topology` help names the configuration's `topology.yaml`; a resume may name its recorded topology (identical by canonical hash) and is refused another.
 - 2026-12-01 — Row 6a D (docs): the body agrees with the S3 review line (a resume may name its recorded topology).
 - 2026-12-05 — Row ON (user ruling): `--overseer` removed; every run holds the overseer, which reviews each spawn.
+- 2026-12-07 — Row H (module ui_runtime): `--human ui` (answers from the agent map only).
