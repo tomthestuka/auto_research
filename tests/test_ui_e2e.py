@@ -1,0 +1,272 @@
+"""The agent map's checkpoint (CLAUDE.md §9.10 row 6b), driven in a real browser (row E2 of module ui_e2e,
+``tmp_plan_module_ui_e2e.md``): a run configured, launched, watched, steered, answered, stopped and resumed
+from the browser; closing the browser or restarting the UI server leaves it running; spawned units under
+their parents; reports in a new tab under their own CSP.
+
+Slow. Every run is production's detached backend (``graph.detached``'s launcher, ``python -m
+auto_research``'s CLI) on the fixture toolkit through ``tests/resume_backend.py``, which fakes only the
+run's outside (the provider network answered from a scenario's script, the literature and web networks,
+the paid and networked launch checks); the human channel is production's ``ui`` channel, so the browser is
+the person. The UI server is production's app (``ui.server.create_app``) on loopback, in this process so
+the launcher's spawn (the one stand-in: the backend's module name) holds for a Launch clicked in the page.
+The browser is Playwright's Chromium (``tests/ui_e2e.py``), skipped, naming why, without it.
+
+Accessible names are the web's own (``ui/web/DOCS.md``); a run link's name is its question, its state and
+its cost, matched by pattern."""
+
+from __future__ import annotations
+
+import re
+
+import pytest
+
+from tests.ui_e2e import browser  # noqa: F401 (the fixture)
+
+pytestmark = [pytest.mark.slow,
+              pytest.mark.xfail(strict=True, reason="row E2 (ui_e2e): the browser scaffold tests/ui_e2e.py")]
+
+QUESTION = "Tabulate the band ratios of the reduced product and state what they show."
+
+
+def _expect():
+    from playwright.sync_api import expect
+
+    return expect
+
+
+def _node(page, instance: str):
+    """The unit's box on the map (a button whose name starts with its instance)."""
+    return page.get_by_role("region", name="Team map").get_by_role("button", name=re.compile(rf"^{instance}\b"))
+
+
+def _edge(page, parent: str, child: str):
+    """React Flow's edge from ``parent`` to ``child`` (``map/AgentMap.tsx``: id ``<from>-><to>:<kind>``)."""
+    return page.locator(f'[data-testid="rf__edge-{parent}->{child}:solid"]')
+
+
+def _run_link(page, state: str):
+    """The sidebar's link to the run: its question, its state in words, its cost."""
+    return page.get_by_role("navigation", name="Runs").get_by_role(
+        "link", name=re.compile(rf"{re.escape(QUESTION[:40])}.*{state}.*\$\s?\d", re.S))
+
+
+# ── configure, check, launch, duplicate ─────────────────────────────────────────────────────
+
+
+def test_a_run_is_configured_checked_and_launched_from_the_design_view_and_a_duplicate_is_offered(
+        tmp_path, monkeypatch, browser):
+    """E2-1, E2-7: the default team loads; an edited seat field the launch check refuses is shown on its seat;
+    fixed, Check finds no problem; Launch opens the run's page; the same launch again opens the blocking
+    duplicate popover, whose "Open it" goes to the running run."""
+    from tests.ui_e2e import site, team
+
+    expect = _expect()
+    crew = team(tmp_path, monkeypatch, "ui_hold")
+    with site(crew) as ui:
+        page = ui.open(browser, "/new")
+        page.get_by_role("textbox", name="Question").fill(QUESTION)
+        expect(_node(page, "analyst_lead")).to_be_visible()
+        _node(page, "analyst_lead").click()
+        seat = page.get_by_role("region", name="Seat analyst_lead")
+        crew.refuse_in_seat(seat)  # a field the launch check refuses (a toolkit the run's contract lacks)
+        page.get_by_role("button", name="Check").click()
+        problems = page.get_by_role("region", name="Problems")
+        expect(problems.get_by_role("button")).not_to_have_count(0)
+        expect(_node(page, "analyst_lead")).to_have_accessible_name(re.compile(r"\d+ problems?"))
+        crew.restore_seat(page.get_by_role("region", name="Seat analyst_lead"))
+        page.get_by_role("button", name="Check").click()
+        expect(page.get_by_text("No problems found")).to_be_visible()
+        page.get_by_role("button", name="Launch").click()
+        page.wait_for_url(re.compile(r"/runs/[^/?]+"), timeout=120_000)
+        run_id = re.search(r"/runs/([^/?]+)", page.url)[1]
+        expect(_run_link(page, "running")).to_be_visible(timeout=60_000)
+        assert crew.running(run_id), "the launched run holds its run lock"
+
+        page.get_by_role("navigation", name="Runs").get_by_role("link", name=re.compile("New run")).click()
+        page.get_by_role("textbox", name="Question").fill(QUESTION)
+        page.get_by_role("button", name="Launch").click()
+        dialog = page.get_by_role("alertdialog")
+        expect(dialog).to_be_visible(timeout=60_000)
+        dialog.get_by_role("button", name="Open it").click()
+        page.wait_for_url(re.compile(rf"/runs/{re.escape(run_id)}"))
+        assert len(crew.run_ids()) == 1, "the duplicate started nothing"
+
+
+# ── watch, steer, answer ────────────────────────────────────────────────────────────────────
+
+
+def test_a_run_is_watched_steered_and_answered_from_the_run_view(tmp_path, monkeypatch, browser):
+    """E2-2, E2-3, E2-4, E2-10 on one run (``ui_watch``): the root spawns ``ui_worker``, which holds its model
+    call until it is steered; the root then asks the human and files once answered; the human ends the run."""
+    from tests.ui_e2e import site, team
+
+    expect = _expect()
+    crew = team(tmp_path, monkeypatch, "ui_watch")
+    run_id = crew.launch(QUESTION)
+    with site(crew) as ui:
+        page = ui.open(browser, f"/runs/{run_id}")
+
+        # E2-10: the run link reads its question, state and cost.
+        expect(_run_link(page, "running")).to_be_visible(timeout=60_000)
+
+        # E2-2: a spawned unit appears under its parent; boxes take the run's status colours.
+        expect(_node(page, "ui_worker")).to_be_visible(timeout=60_000)
+        expect(_edge(page, "reviewer", "ui_worker")).to_have_count(1)
+        expect(_node(page, "ui_worker")).to_have_attribute("data-status", "working", timeout=60_000)
+        expect(_node(page, "reviewer")).to_have_attribute("data-status", re.compile("working|waiting"))
+
+        # E2-2: a unit's session opens and shows its turns.
+        _node(page, "ui_worker").click()
+        session = page.get_by_role("region", name="Session ui_worker")
+        expect(session).to_be_visible()
+        expect(session.get_by_role("button", name=re.compile("spawn|band_pa_summary|turn", re.I))).not_to_have_count(0)
+
+        # E2-3: a steer reaches the unit's next model call, recorded with its source.
+        steer = "Use the 2-8 keV band for every ratio."
+        session.get_by_role("textbox", name="Steer ui_worker").fill(steer)
+        session.get_by_role("button", name="Steer ui_worker").click()
+        crew.wait_for(run_id, "hitl.command", text="steer")
+        assert any(steer in call["text"] for call in crew.calls_of("w0")), "the worker's next call held the steer"
+        assert [(r["data"]["command"], r["data"].get("source")) for r in crew.ledger(run_id)
+                if r["event"] == "hitl.command"] == [("steer", "ui")]
+        expect(_node(page, "ui_worker")).to_have_attribute("data-status", "filed", timeout=60_000)
+
+        # E2-4: the root's question reaches the page; the answer reaches the root.
+        conversation = page.get_by_role("region", name="Conversation")
+        expect(conversation.get_by_text(re.compile("Which energy band"))).to_be_visible(timeout=60_000)
+        answer = "Use 2-8 keV and report the ratio."
+        conversation.get_by_role("textbox", name="Message").fill(answer)
+        conversation.get_by_role("button", name="Send").click()
+        reply = crew.wait_for(run_id, "channel.reply")
+        assert reply["data"].get("source") == "ui"
+        crew.wait_for(run_id, "model_turn", actor="reviewer", text=answer)
+        assert any(answer in call["text"] for call in crew.calls_of("rev")), "the root's next call held the answer"
+
+        # The root files; its report reaches the page; "done" ends the run.
+        expect(_node(page, "reviewer")).to_have_attribute("data-status", re.compile("filed|waiting"), timeout=60_000)
+        expect(conversation.get_by_text(re.compile("band ratio", re.I)).first).to_be_visible(timeout=60_000)
+        conversation.get_by_role("textbox", name="Message").fill("done")
+        conversation.get_by_role("button", name="Send").click()
+        expect(_run_link(page, "finished")).to_be_visible(timeout=120_000)
+
+
+# ── stop, resume ────────────────────────────────────────────────────────────────────────────
+
+
+def test_a_run_is_stopped_and_resumed_from_the_browser(tmp_path, monkeypatch, browser):
+    """E2-5, E2-6 (``ui_hold``): leg 1's root holds its model call; Stop behind its popover stops the run and
+    its units; Resume behind its popover runs leg 2, whose root files; "done" finishes it."""
+    from tests.ui_e2e import site, team
+
+    expect = _expect()
+    crew = team(tmp_path, monkeypatch, "ui_hold")
+    run_id = crew.launch(QUESTION)
+    with site(crew) as ui:
+        page = ui.open(browser, f"/runs/{run_id}")
+        expect(_node(page, "reviewer")).to_have_attribute("data-status", "working", timeout=60_000)
+
+        page.get_by_role("button", name="Stop").first.click()
+        page.get_by_role("alertdialog").get_by_role("button", name="Stop run").click()
+        expect(_run_link(page, "stopped")).to_be_visible(timeout=120_000)
+        assert not crew.running(run_id), "the stopped run released its run lock"
+        expect(_node(page, "reviewer")).to_have_attribute("data-status", "stopped")
+
+        crew.leg(2)
+        page.get_by_role("button", name="Resume").click()
+        page.get_by_role("alertdialog").get_by_role("button", name="Resume").click()
+        expect(_run_link(page, "running")).to_be_visible(timeout=120_000)
+        conversation = page.get_by_role("region", name="Conversation")
+        expect(conversation.get_by_role("textbox", name="Message")).to_be_enabled(timeout=120_000)
+        crew.wait_for(run_id, "run.human.sent")
+        conversation.get_by_role("textbox", name="Message").fill("done")
+        conversation.get_by_role("button", name="Send").click()
+        expect(_run_link(page, "finished")).to_be_visible(timeout=120_000)
+
+
+def test_a_resume_of_a_run_recorded_in_an_older_shape_is_refused_with_why(tmp_path, monkeypatch):
+    """Main's ruling F9 (E1 review): a stopped run whose recorded request today's ``ResearchRequest`` does not
+    read is refused 409 with why ("recorded in an older shape"), never a raw 500; nothing starts."""
+    from tests.ui_e2e import older_request_run, site, team
+
+    crew = team(tmp_path, monkeypatch, "ui_hold")
+    run_id = older_request_run(crew)
+    with site(crew) as ui:
+        answer = ui.post(f"/api/runs/{run_id}/resume")
+    assert answer.status_code == 409 and "older shape" in answer.json()["reason"], answer.text
+    assert not crew.running(run_id)
+
+
+def test_a_launch_that_fails_refreshes_the_runs_list(tmp_path, monkeypatch, browser):
+    """Main's ruling F2 (E1 review): a launch answered 500 (a backend past ``run_launch_wait_s`` may still
+    start) shows its reason and refetches the runs list at once, so a run that did start appears without a
+    second launch."""
+    from tests.ui_e2e import late_backend, site, team
+
+    expect = _expect()
+    crew = team(tmp_path, monkeypatch, "ui_hold")
+    late_backend(crew, monkeypatch)  # the backend takes its lock only after the launcher's wait gave up
+    with site(crew) as ui:
+        page = ui.open(browser, "/new")
+        page.get_by_role("textbox", name="Question").fill(QUESTION)
+        page.get_by_role("button", name="Launch").click()
+        expect(page.get_by_text(re.compile("held no run lock|may still be starting"))).to_be_visible(timeout=120_000)
+        expect(_run_link(page, "running")).to_be_visible(timeout=60_000)
+
+
+# ── the browser and the UI server come and go; the run does not ────────────────────────────
+
+
+def test_closing_the_browser_and_restarting_the_ui_server_leave_the_run_running(tmp_path, monkeypatch, browser):
+    """E2-8 (``ui_hold``): with the page closed and the UI server restarted (a new sign-in token), the run
+    keeps its lock and goes on (released, its root spawns ``ui_worker``); a new page catches up."""
+    from tests.ui_e2e import site, team
+
+    expect = _expect()
+    crew = team(tmp_path, monkeypatch, "ui_hold")
+    run_id = crew.launch(QUESTION)
+    with site(crew) as ui:
+        page = ui.open(browser, f"/runs/{run_id}")
+        expect(_node(page, "reviewer")).to_have_attribute("data-status", "working", timeout=60_000)
+        page.context.close()
+        ui.restart()
+        assert crew.running(run_id), "the run outlived the page and the UI server"
+        crew.release(run_id)  # the root goes on while nobody watches
+        crew.wait_for(run_id, "unit.spawn", text="ui_worker")
+        page = ui.open(browser, f"/runs/{run_id}")
+        expect(_node(page, "ui_worker")).to_be_visible(timeout=60_000)
+        expect(_edge(page, "reviewer", "ui_worker")).to_have_count(1)
+        expect(_run_link(page, "running")).to_be_visible()
+
+
+# ── reports ─────────────────────────────────────────────────────────────────────────────────
+
+
+def test_a_report_opens_in_a_new_tab_with_its_boxes_popovers_and_figure_under_its_csp(tmp_path, monkeypatch, browser):
+    """E2-9 (``ui_report``): the root's report cites the worker's toolkit value and shows its figure; Report
+    opens ``report.html`` in a new tab, never framed; its value box is drawn, its popover opens, its figure
+    loads, and the page logs no CSP violation (ui_server's ruling (b): the report's own CSP)."""
+    from tests.ui_e2e import csp_violations, site, team
+
+    expect = _expect()
+    crew = team(tmp_path, monkeypatch, "ui_report")
+    run_id = crew.launch(QUESTION)
+    with site(crew) as ui:
+        page = ui.open(browser, f"/runs/{run_id}")
+        crew.wait_for(run_id, "run.report")
+        expect(page.get_by_role("link", name=re.compile("Report"))).to_be_visible(timeout=60_000)
+        with page.context.expect_page() as opened:
+            page.get_by_role("link", name=re.compile("Report")).first.click()
+        report = opened.value
+        violations = csp_violations(report)
+        report.wait_for_load_state("load")
+        assert re.search(rf"/api/runs/{re.escape(run_id)}/reports/\d+/report\.html$", report.url), report.url
+        assert report.evaluate("window.opener") is None, "opened with noopener"
+        box = report.locator("[data-box]").first
+        expect(box).to_be_visible()
+        box.click()
+        expect(report.get_by_role("dialog").or_(report.locator("[popover]:popover-open"))).to_be_visible()
+        figure = report.locator("img").first
+        expect(figure).to_be_visible()
+        assert report.evaluate("(img) => img.complete && img.naturalWidth > 0", figure.element_handle()), \
+            "the figure loaded"
+        assert violations == [], violations
