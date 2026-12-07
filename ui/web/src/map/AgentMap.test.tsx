@@ -2,7 +2,6 @@
 // a ghost node (the target of a dashed edge) is role="note" named "<from label> may spawn <label>".
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { xtest } from '@/test/xfail'
 import { AgentMap } from './AgentMap'
 import type { MapEdge, MapNode } from './types'
 
@@ -19,7 +18,7 @@ const edges: MapEdge[] = [
 ]
 
 describe('row F — AgentMap', () => {
-  xtest('F5 a node shows its name, status, cost and who stopped it', () => {
+  test('F5 a node shows its name, status, cost and who stopped it', () => {
     render(<div style={{ width: 800, height: 600 }}><AgentMap label="Team map" nodes={nodes} edges={edges} onSelect={() => {}} /></div>)
     expect(screen.getByRole('region', { name: 'Team map' })).toBeInTheDocument()
     const lead = screen.getByRole('button', { name: 'analyst_lead, working' })
@@ -31,7 +30,7 @@ describe('row F — AgentMap', () => {
     expect(screen.getByRole('note', { name: 'analyst_lead may spawn reviewer' })).toBeInTheDocument()
   })
 
-  xtest('F5 click and Enter select a node; the selected one is pressed', async () => {
+  test('F5 click and Enter select a node; the selected one is pressed', async () => {
     const onSelect = vi.fn()
     const user = userEvent.setup()
     const { rerender } = render(<AgentMap label="Team map" nodes={nodes} edges={edges} onSelect={onSelect} />)
