@@ -7,7 +7,6 @@ import contextlib
 import json
 import os
 import signal
-import uuid
 from collections.abc import Collection, Mapping, Sequence
 import dataclasses
 from dataclasses import dataclass, field
@@ -1295,7 +1294,9 @@ async def run_research(
 
     # A caller (e.g. the detached `run_research_nohup` backend) may pin the run_id so its
     # workspace/report/JSONL land in a known, reconnectable dir; else auto-generate.
-    run_id = run_id or uuid.uuid4().hex
+    from auto_research.run_access import new_run_id
+
+    run_id = run_id or new_run_id()
 
     # A resume's first check (step 5 R2f): a ledger recorded before it became the run's checkpoint,
     # or a finished run, is refused before anything is healed, launched or wired.

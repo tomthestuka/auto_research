@@ -59,6 +59,13 @@ def _install_socket_rotation_log_downgrade() -> None:
 class SlackHandler:
     """A ``HumanHandler`` that asks in a Slack channel and awaits a threaded reply."""
 
+    #: The environment variables the connector reads (the channel it asks in, its bot and app tokens):
+    #: the one list its reads and ``run_access.channels`` name.
+    CHANNEL_ENV = "SLACK_HUMAN_CHANNEL"
+    BOT_TOKEN_ENV = "SLACK_BOT_TOKEN"
+    APP_TOKEN_ENV = "SLACK_APP_TOKEN"
+    ENV_VARS = (CHANNEL_ENV, BOT_TOKEN_ENV, APP_TOKEN_ENV)
+
     def __init__(
         self,
         *,
@@ -67,9 +74,9 @@ class SlackHandler:
         channel: str | None = None,
         timeout_s: float | None = None,
     ) -> None:
-        self.channel = channel or os.environ.get("SLACK_HUMAN_CHANNEL")
+        self.channel = channel or os.environ.get(self.CHANNEL_ENV)
         if not self.channel:
-            raise RuntimeError("Slack connector needs SLACK_HUMAN_CHANNEL.")
+            raise RuntimeError(f"Slack connector needs {self.CHANNEL_ENV}.")
         # Default to the shared cross-channel human-response window (orchestration.yaml).
         self.timeout_s = timeout_s if timeout_s is not None else response_timeout_s()
         self._started = False
@@ -289,10 +296,10 @@ def _build_slack_app() -> tuple[Any, Any]:
     from slack_bolt.adapter.socket_mode.async_handler import AsyncSocketModeHandler
     from slack_bolt.async_app import AsyncApp
 
-    bot_token = os.environ.get("SLACK_BOT_TOKEN")
-    app_token = os.environ.get("SLACK_APP_TOKEN")
+    bot_token = os.environ.get(SlackHandler.BOT_TOKEN_ENV)
+    app_token = os.environ.get(SlackHandler.APP_TOKEN_ENV)
     if not bot_token or not app_token:
-        raise RuntimeError("Slack connector needs SLACK_BOT_TOKEN and SLACK_APP_TOKEN.")
+        raise RuntimeError(f"Slack connector needs {SlackHandler.BOT_TOKEN_ENV} and {SlackHandler.APP_TOKEN_ENV}.")
     app = AsyncApp(token=bot_token)
     socket = AsyncSocketModeHandler(app, app_token)
     return app, socket

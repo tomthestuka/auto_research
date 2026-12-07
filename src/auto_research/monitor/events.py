@@ -47,6 +47,12 @@ TEAM_LABELS = {
 #: names the toolkit whose view moved, one line per toolkit.
 LEDGER_FORMAT = 7
 
+#: The line a run's process writes as it ends (step 6b, row L): ``{"status": <one of END_STATUSES>, "error"?}``.
+#: ``refused``: a launch or resume refused before it ran; the run's state stays what its last other end says
+#: (``run_access.run_summary``).
+RUN_END = "run.end"
+END_STATUSES = ("finished", "stopped", "failed", "refused")
+
 #: The event recording the torn lines a reopened ledger (or receipt store) skipped:
 #: ``{"file": <name>, "lines": [{"offset", "bytes", "after"}]}``, each line once.
 TORN_EVENT = "run.resume.torn"

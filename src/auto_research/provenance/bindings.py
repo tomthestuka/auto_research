@@ -908,18 +908,22 @@ def _written(binding: Binding) -> str:
     return f'{{{{{binding.handle} "{binding.quote}"{place}}}}}'
 
 
-def boxed_citation(lookup: ReceiptLookup, binding: Binding, *, _resolved: "_Resolved | None" = None) -> str | None:
-    """One citation as a model reads it, in the box the runtime decided (``provenance.boxes.box_of``):
-    ``⟦evidence 2.72 h#/k⟧``, ``⟦choice 0.9 h#/$args/cl⟧``, ``⟦fixed 2 h#/$args/band/0⟧``, a quote
-    ``⟦evidence "kT = 1.23" h⟧``, a paper's value ``⟦paper "1.10 ± 0.08" lib:p4 Table 2⟧``. A box is
-    drawn only for a citation that stands, the same :func:`check_bindings` a report's ``turn_end``
-    runs, against ``lookup`` (the reader's scope): a brief's citation, checked for its handle only,
-    gets no box for a quote its receipt does not hold (review F1). An evidence box is drawn only for
-    a value whose chain reaches a store object (``boxes.store_end``; row 6 review F5); a value a tool
-    computed only from chosen inputs is drawn ``⟦choice …⟧`` (``boxes.lineage``, ruling 6). ``None`` for a
-    citation with no box (a whole receipt, one that does not stand, a receipt that grounds nothing,
-    evidence whose chain reaches no store object): it reads as written. The value comes from the
-    receipt, never from the writer."""
+def boxed_parts(lookup: ReceiptLookup, binding: Binding, *,
+                _resolved: "_Resolved | None" = None) -> tuple[str, str, str, str | None] | None:
+    """The box one citation is drawn in, as its parts ``(box, shown, handle, locator)``: the one
+    decision every reader's view prints from (:func:`boxed_citation` for an agent,
+    :func:`text_segments` for the UI). ``shown`` is the value at the pointer (:func:`display_value`)
+    or a quote in its quote marks, a ⟦ or ⟧ in it printed as a bracket; ``handle`` carries the
+    pointer (``h#/k``); ``locator`` a paper value's place, else ``None``.
+
+    A box is drawn only for a citation that stands, the same :func:`check_bindings` a report's
+    ``turn_end`` runs, against ``lookup`` (the reader's scope): a brief's citation, checked for its
+    handle only, gets no box for a quote its receipt does not hold (review F1). An evidence box is
+    drawn only for a value whose chain reaches a store object (``boxes.store_end``; row 6 review F5);
+    a value a tool computed only from chosen inputs is a choice (``boxes.lineage``, ruling 6).
+    ``None`` for a citation with no box (a whole receipt, one that does not stand, a receipt that
+    grounds nothing, evidence whose chain reaches no store object): it reads as written. The value
+    comes from the receipt, never from the writer."""
     from auto_research.provenance.boxes import box_of
     from auto_research.provenance.refs import RefError
 
@@ -936,11 +940,25 @@ def boxed_citation(lookup: ReceiptLookup, binding: Binding, *, _resolved: "_Reso
             return None  # evidence only once its chain reaches the store (row 6 review F5; the lineage job's rule)
         if binding.pointer is not None:
             value = display_value(referenced_value(resolved, binding))
-            return f"⟦{boxed.box} {escape_reserved(value)} {binding.handle}#{binding.pointer}⟧"
+            return boxed.box, escape_reserved(value), f"{binding.handle}#{binding.pointer}", None
     except (RefError, ValueError, OSError):  # a read the check already named reads as written
         return None
-    place = f" {escape_reserved(binding.locator)}" if binding.locator else ""
-    return f'⟦{boxed.box} "{escape_reserved(binding.quote or "")}" {binding.handle}{place}⟧'
+    locator = escape_reserved(binding.locator) if binding.locator else None
+    return boxed.box, f'"{escape_reserved(binding.quote or "")}"', binding.handle, locator
+
+
+def draw_box(box: str, shown: str, handle: str, locator: str | None = None) -> str:
+    """A box as an agent reads it: ``⟦<box> <shown> <handle>[ <locator>]⟧``."""
+    return f"⟦{box} {shown} {handle}{f' {locator}' if locator else ''}⟧"
+
+
+def boxed_citation(lookup: ReceiptLookup, binding: Binding, *, _resolved: "_Resolved | None" = None) -> str | None:
+    """One citation as a model reads it, in the box the runtime decided (:func:`boxed_parts`):
+    ``⟦evidence 2.72 h#/k⟧``, ``⟦choice 0.9 h#/$args/cl⟧``, ``⟦fixed 2 h#/$args/band/0⟧``, a quote
+    ``⟦evidence "kT = 1.23" h⟧``, a paper's value ``⟦paper "1.10 ± 0.08" lib:p4 Table 2⟧``; ``None``
+    for a citation with no box (it reads as written)."""
+    parts = boxed_parts(lookup, binding, _resolved=_resolved)
+    return draw_box(*parts) if parts is not None else None
 
 
 def render_values(prose: str, lookup: ReceiptLookup, *, own_source: str | None = None) -> str:
@@ -954,6 +972,43 @@ def render_values(prose: str, lookup: ReceiptLookup, *, own_source: str | None =
     resolved = _Resolved(lookup)
     return print_text(parse(prose), lambda c: boxed_citation(lookup, bind_cite(c, own_source), _resolved=resolved),
                       escape_reserved)
+
+
+def text_segments(prose: str, lookup: ReceiptLookup, *, own_source: str | None = None) -> list:
+    """The text a reader reads, as segments (``schemas.run_view``): plain text, and each citation the
+    runtime boxes as a ``BoxSegment`` (the UI's view; step 6b). The sibling of :func:`render_values`
+    over the same parse and the same printer (``syntax.print_text``) and the same decision
+    (:func:`boxed_parts`): the segments drawn back (a box as :func:`draw_box`) are its text, character
+    for character, so a ⟦ or ⟧ a writer typed reads as a bracket and a citation with no box as
+    written."""
+    from auto_research.schemas.run_view import BoxSegment, PlainSegment
+
+    out: list = []
+
+    def plain(text: str) -> str:
+        text = escape_reserved(text)
+        if text:
+            if out and isinstance(out[-1], PlainSegment):
+                out[-1] = PlainSegment(text=out[-1].text + text)
+            else:
+                out.append(PlainSegment(text=text))
+        return text
+
+    if "{{" not in prose and not any(mark in prose for mark in RESERVED):
+        plain(prose)
+        return out
+    resolved = _Resolved(lookup)
+
+    def cite(c: Cite) -> str | None:
+        parts = boxed_parts(lookup, bind_cite(c, own_source), _resolved=resolved)
+        if parts is None:
+            return None  # printed as written, through ``plain``
+        box, shown, handle, locator = parts
+        out.append(BoxSegment(kind=box, shown=shown, handle=handle, locator=locator))
+        return draw_box(*parts)
+
+    print_text(parse(prose), cite, plain)
+    return out
 
 
 def paper_attributions(

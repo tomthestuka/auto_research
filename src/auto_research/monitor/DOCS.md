@@ -233,6 +233,9 @@ JSONL line is unchanged.
   (`time.monotonic`), a display clock only (a parent's "last step N ago"); lines whose actor is the unit a thing was done to (`inbox.put`, `inbox.cleared`, `spawn.task`, `unit.regrant`, `unit.seat`, `unit.spawn`, `unit.stop`, `unit.end`) are not its steps; ledger order stays by `sequence`.
 - Instance identity residuals (C3): the starting units' `unit.spawn` lines precede `run.start`;
   the unstamped classes above.
+- `events.RUN_END = "run.end"`, `events.END_STATUSES = ("finished", "stopped", "failed", "refused")`: the
+  line a run's process writes as it ends (row L writes it); `refused` marks an attempt refused before it ran,
+  which leaves the run's state as its last other end says (`run_access.run_summary`).
 
 ## Dependencies
 - External: `pydantic`.
@@ -319,3 +322,4 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
   `verdict`) is counted in no report figure (`reports`, `report_status`, `cost_per_result_report`); the overseer,
   in every run now, is an instance with its own spend and no root (`OVERSEER_DEFINITION`): roots, its spend and
   the unattributed spend sum to the run's total.
+- 2026-12-07 — Row B (module ui_runtime): `events.RUN_END` and `END_STATUSES` named (the writer is row L's).

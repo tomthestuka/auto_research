@@ -67,13 +67,21 @@ def test_rows_from_reads_only_complete_new_lines(runtime):
     rows, offset = run_access.rows_from("r1", 0)
     assert [row["event"] for row in rows] == ["run.start", "run.note"]
     path = run_access.ledger_path("r1")
+    line = json.dumps({"event": "run.partial", "data": {}}) + "\n"
     with path.open("a", encoding="utf-8") as out:
-        out.write('{"event": "half')  # a line still being written
+        out.write(line[:10])  # a line still being written
     assert run_access.rows_from("r1", offset) == ([], offset)
-    _record(monitor, "run.note", {"n": 2})  # the monitor's writer ends the torn line, then writes its own
-    rows, later = run_access.rows_from("r1", offset)
+    with path.open("a", encoding="utf-8") as out:
+        out.write(line[10:] + line[:10])  # its writer finishes it and starts another
+    rows, mid = run_access.rows_from("r1", offset)
+    assert [row.get("event") for row in rows] == ["run.partial"] and mid == offset + len(line)
+    with path.open("a", encoding="utf-8") as out:
+        out.write(line[10:])  # the monitor's open file ends no other writer's line
+    _record(monitor, "run.note", {"n": 2})
+    rows, later = run_access.rows_from("r1", mid)
+    assert [row.get("event") for row in rows] == ["run.partial", "run.note"]
     assert [row.get("data", {}).get("n") for row in rows if row.get("event") == "run.note"] == [2]
-    assert later > offset
+    assert later > mid
     assert run_access.rows_from("absent", 0) == ([], 0)
 
 
@@ -169,6 +177,31 @@ def test_segments_are_the_boxes_production_draws_for_a_reader(tmp_path):
     boxes = [s for s in segments if s.type == "box"]
     assert [(b.kind, b.shown, b.handle) for b in boxes] == [("evidence", "1.23", f"{fit.handle}#/kT")]
     drawn = "".join(s.text if s.type == "plain" else f"⟦{s.kind} {s.shown} {s.handle}⟧" for s in segments)
+    assert drawn == render_values(prose, store)
+
+
+def test_a_quote_and_a_paper_value_are_boxes_with_their_place(tmp_path):
+    """A quote's box shows it in its quote marks; a paper value's carries its place (``locator``), drawn
+    back after the handle as ``render_values`` prints it."""
+    from auto_research.provenance import ReceiptStore, sha256_file
+    from auto_research.provenance.bindings import render_values, text_segments
+    from tests.fixtures.store_records import store_read
+    from tests.fixtures.toolkit import RECORDED_COMMIT
+
+    store = ReceiptStore(tmp_path / "receipts")
+    pdf = tmp_path / "p.pdf"
+    pdf.write_bytes(b"%PDF-1.7\nPD = 4.0 plain ascii body")
+    paper = store.mint(source="lib", kind="paper", produced_by="read_paper", path=pdf, title="T",
+                       source_path=pdf, source_sha256=sha256_file(pdf))
+    printed = store.mint(source="analyst_worker_0", kind="result", produced_by="research_toolkit.xspec_utils.fit",
+                         toolkit_commit=RECORDED_COMMIT, data="slope = 1.27 over 3 bins", inputs=[store_read()])
+    prose = f'PD {{{{{paper.handle} "4.0 ± 0.2 %" Table 2}}}}; slope {{{{{printed.handle} "slope = 1.27"}}}}.'
+    segments = text_segments(prose, store)
+    boxes = [(s.kind, s.shown, s.handle, s.locator) for s in segments if s.type == "box"]
+    assert boxes == [("paper", '"4.0 ± 0.2 %"', paper.handle, "Table 2"),
+                     ("evidence", '"slope = 1.27"', printed.handle, None)]
+    drawn = "".join(s.text if s.type == "plain" else
+                    f"⟦{s.kind} {s.shown} {s.handle}{f' {s.locator}' if s.locator else ''}⟧" for s in segments)
     assert drawn == render_values(prose, store)
 
 

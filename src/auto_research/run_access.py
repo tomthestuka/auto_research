@@ -1,0 +1,441 @@
+"""The one runtime module the UI server imports (step 6b, contract B): a run's state, records and actions.
+
+It **gathers** production's own functions and re-implements none: paths from ``sandbox.workspace``, the
+ledger through ``monitor.events.read_rows``, a run's launch and resume refusal from ``graph.router``, a
+unit's conversation from ``agents.history``, open questions from ``hitl.router.open_queries`` and the
+router's fold (``graph.router.route_replay``), cited values in their boxes from
+``provenance.bindings.text_segments``, the design forms from the schemas and the configuration, and a
+launch or resume through ``graph.detached``'s launcher (a detached ``python -m auto_research``). Every
+return is a JSON-ready model of ``schemas.run_view`` or plain JSON data.
+
+A run's state (:func:`run_summary`) is read from its process and its ledger alone: ``running`` while its
+process lives (:func:`is_running`), else the last ``run.end`` line (``monitor.events.RUN_END``), a refused
+attempt's skipped; a ledger whose last row is no ``run.end`` reads ``died``.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import uuid
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+from auto_research.monitor.events import RUN_END, ledger_end, read_rows
+from auto_research.sandbox.workspace import ledger_dir, resolve_record, run_dir
+from auto_research.schemas.run_view import (
+    Channel,
+    OpenQuestion,
+    PlainSegment,
+    Problem,
+    RunSummary,
+    SessionEntry,
+    SessionTurn,
+    SessionView,
+)
+
+#: The ledger's file name under the run's record folder.
+LEDGER = "monitor.jsonl"
+#: The UI socket's file name under the run's record folder (row U serves it).
+SOCKET = "ui.sock"
+#: The ``run.end`` status of an attempt refused before it ran: it leaves the run as its last other end says.
+_REFUSED = "refused"
+
+
+class LaunchDuplicate(RuntimeError):
+    """A launch at an id a run already holds (its ledger has a ``run.start``): ``state`` ``running`` while
+    its process lives, else ``finished`` (it exists and is not running)."""
+
+    def __init__(self, state: str, run_id: str) -> None:
+        self.state, self.run_id = state, run_id
+        super().__init__(f"run {run_id} already exists ({state})")
+
+
+class ResumeRefusedError(RuntimeError):
+    """A resume refused before anything ran: ``reason`` says why (production's own words where it has them)."""
+
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
+        super().__init__(reason)
+
+
+# -- paths and identity ----------------------------------------------------------------------------
+
+
+def ledger_path(run_id: str) -> Path:
+    """The run's ledger (``monitor.jsonl``), where production reads it (``workspace.resolve_record``)."""
+    return resolve_record(run_id, LEDGER)
+
+
+def socket_path(run_id: str) -> Path:
+    """The run's UI socket (``ui.sock`` in its record folder)."""
+    return ledger_dir(run_id) / SOCKET
+
+
+def run_id_for(request: Any, topology: Any) -> str:
+    """The id a detached launch of ``request`` on ``topology`` takes (``graph.detached.resolve_run_id``,
+    ``auto``): the same request and team reconnect to the same run."""
+    from auto_research.graph.detached import resolve_run_id
+
+    return resolve_run_id(request, "auto", topology=topology)
+
+
+def new_run_id() -> str:
+    """A fresh run id (32 hex characters): the one function a run's id is minted with (``run_research``)."""
+    return uuid.uuid4().hex
+
+
+# -- state -----------------------------------------------------------------------------------------
+
+
+def is_running(run_id: str) -> bool:
+    """Whether the run's process lives (``graph.runtime.run_process_alive``; unknown reads as not)."""
+    from auto_research.graph.runtime import run_process_alive
+
+    return run_process_alive(run_id) is True
+
+
+def _rows(run_id: str) -> list[dict[str, Any]]:
+    path = ledger_path(run_id)
+    return list(read_rows(path, end=ledger_end(path)))
+
+
+def _state(rows: Sequence[Mapping[str, Any]], started: bool) -> tuple[str, str | None]:
+    """Where a run that is not running stands, from its ledger ``rows`` (module docstring): its state and
+    the error its deciding end names."""
+    if not rows or rows[-1].get("event") != RUN_END:
+        return "died", None
+    ends = [row.get("data") or {} for row in rows if row.get("event") == RUN_END]
+    decided = [end for end in ends if end.get("status") != _REFUSED]
+    if decided:
+        end = decided[-1]
+        return str(end.get("status") or "failed"), end.get("error")
+    if started:
+        return "died", None  # a started run whose every later attempt was refused never ended
+    return "failed", ends[-1].get("error")
+
+
+def run_summary(run_id: str) -> RunSummary:
+    """One run as its process and ledger say (module docstring); ``absent`` with no ledger."""
+    from auto_research.graph.router import REPORT_EVENT, recorded_launch, resume_refusal
+
+    path = ledger_path(run_id)
+    if not path.is_file():
+        return RunSummary(id=run_id, state="absent")
+    rows = _rows(run_id)
+    launched = recorded_launch(rows)
+    running = is_running(run_id)
+    state, error = ("running", None) if running else _state(rows, launched is not None)
+    start_row = next((row for row in rows if row.get("event") == "run.start"), rows[0] if rows else {})
+    request = (launched or {}).get("request") or {}
+    return RunSummary(
+        id=run_id,
+        question=request.get("question"),
+        started=start_row.get("created_at"),
+        state=state,  # type: ignore[arg-type]
+        attended=(launched or {}).get("human_attended") if launched is not None else None,
+        channel=(launched or {}).get("human_channel"),
+        cost_usd=rows[-1].get("cost_usd_total") if rows else None,
+        error=error,
+        resumable=(not running and state != "finished" and launched is not None
+                   and resume_refusal(rows, run_id) is None),
+        reports=[int(row["data"]["version"]) for row in rows
+                 if row.get("event") == REPORT_EVENT and (row.get("data") or {}).get("version") is not None],
+    )
+
+
+def runs() -> list[RunSummary]:
+    """Every run with a ledger under the runtime dir (its record folder, or a run folder of the layout
+    before 2026-09-14), newest started first."""
+    from auto_research.env import runtime_data_dir
+
+    root = runtime_data_dir()
+    ids = {path.parent.name for folder in ("ledgers", "runs") for path in (root / folder).glob(f"*/{LEDGER}")}
+    summaries = [run_summary(run_id) for run_id in ids]
+    return sorted(summaries, key=lambda s: s.started or "", reverse=True)
+
+
+# -- content ---------------------------------------------------------------------------------------
+
+
+def rows_from(run_id: str, offset: int) -> tuple[list[dict[str, Any]], int]:
+    """The ledger's complete lines from byte ``offset`` (``read_rows`` bounded at ``ledger_end``) and the
+    offset to read from next: a follower reads each line once, and never a line still being written."""
+    path = ledger_path(run_id)
+    end = ledger_end(path)
+    if end <= offset:
+        return [], offset
+    return list(read_rows(path, start=offset, end=end)), end
+
+
+def receipts(run_id: str) -> Any:
+    """The run's whole receipt store, as a reader in another process holds it (view is global): read-only,
+    writing nothing (``ReceiptStore.at``; the run's own instance when this process holds it)."""
+    from auto_research.provenance import ReceiptStore
+    from auto_research.sandbox.workspace import record_beside
+
+    return ReceiptStore.at(record_beside(run_dir(run_id), "receipts", legacy_ok=False), read_only=True)
+
+
+def segments(text: str, lookup: Any) -> list:
+    """A writer's text as a reader reads it (``provenance.bindings.text_segments``)."""
+    from auto_research.provenance.bindings import text_segments
+
+    return text_segments(text, lookup)
+
+
+def open_questions(run_id: str) -> list[OpenQuestion]:
+    """Every question to the human the ledger holds, oldest first: each seat's (``channel.message`` to the
+    human; open while ``hitl.router.open_queries`` holds it) and each published report's
+    (``run.human.sent``; open until a reply, ``done``, a timeout or an unattended end recorded for its
+    version, ``graph.router.route_replay``)."""
+    from auto_research.graph.router import HUMAN_SENT, route_replay
+    from auto_research.hitl.router import HUMAN, open_queries
+
+    rows = _rows(run_id)
+    still = {query.query_id for query in open_queries(rows)}
+    route = route_replay(rows)
+    lookup = receipts(run_id)
+    found: list[OpenQuestion] = []
+    for row in rows:
+        event, data = row.get("event"), row.get("data") or {}
+        if not isinstance(data, Mapping):
+            continue
+        if event == "channel.message" and data.get("to") == HUMAN and data.get("query_id"):
+            found.append(OpenQuestion(
+                query_id=str(data["query_id"]), asked_by=str(data.get("from") or row.get("actor") or ""),
+                text=segments(str(data.get("text") or ""), lookup), asked_at=row.get("created_at"),
+                kind="question", open=str(data["query_id"]) in still))
+        elif event == HUMAN_SENT and data.get("version") is not None:
+            query = data.get("query") or {}
+            version = int(data["version"])
+            found.append(OpenQuestion(
+                query_id=str(query.get("id") or f"report-v{version}"),
+                asked_by=str(query.get("asked_by") or row.get("actor") or ""),
+                text=segments(str(query.get("message") or ""), lookup), asked_at=row.get("created_at"),
+                kind="report", open=version not in route.replies and version not in route.human_end))
+    return found
+
+
+def _entries(message: Any, lookup: Any) -> list[SessionEntry]:
+    """One rebuilt message as entries: a model's text as segments (written: its citations boxed), a text
+    the unit received as it read it (already printed, its boxes drawn), each call and each result."""
+    from auto_research.models.types import ModelMessage, ModelResponse, ToolResultMessage
+
+    if isinstance(message, ModelResponse):
+        said = [SessionEntry(kind="assistant", segments=segments(message.content, lookup))] if message.content else []
+        return said + [SessionEntry(kind="tool_call", name=call.name, call_id=call.id, arguments=dict(call.arguments))
+                       for call in message.tool_calls]
+    if isinstance(message, ToolResultMessage):
+        return [SessionEntry(kind="tool_result", segments=_read(part.content), name=part.name,
+                             call_id=part.tool_call_id, is_error=part.is_error) for part in message.results]
+    if isinstance(message, ModelMessage):
+        written = message.role == "assistant"
+        return [SessionEntry(kind=message.role,
+                             segments=segments(message.content, lookup) if written else _read(message.content))]
+    return []
+
+
+def _read(text: str) -> list:
+    """A text a unit received, as it read it: one plain segment (the runtime printed it, boxes drawn)."""
+    return [PlainSegment(text=text)] if text else []
+
+
+def session(run_id: str, instance: str) -> SessionView:
+    """A unit's whole conversation, turn by turn (``agents.history.turns_for`` over the run's ledger),
+    its texts as segments, and the cost of the ``cost.call`` lines naming the instance."""
+    from auto_research.agents.history import turns_for
+
+    path = ledger_path(run_id)
+    lookup = receipts(run_id)
+    turns = turns_for(path, instance) if path.is_file() else {}
+    cost = sum(float((row.get("data") or {}).get("total_cost_usd") or 0.0)
+               for row in read_rows(path, end=ledger_end(path), needles=('"cost.call"',))
+               if row.get("event") == "cost.call" and (row.get("data") or {}).get("instance") == instance)
+    return SessionView(run_id=run_id, instance=instance, cost_usd=cost, turns=[
+        SessionTurn(id=turn.id, event=turn.event, task_receipt=turn.task_receipt,
+                    entries=[entry for message in turn.messages for entry in _entries(message, lookup)])
+        for turn in turns.values()])
+
+
+def run_topology(run_id: str) -> dict[str, Any] | None:
+    """The topology the run's ``run.start`` recorded (``graph.router.recorded_launch``), or ``None``."""
+    from auto_research.graph.router import recorded_launch
+
+    return (recorded_launch(_rows(run_id)) or {}).get("topology")
+
+
+def reports(run_id: str) -> list[dict[str, Any]]:
+    """Each published report version's ``run.report`` data, in order."""
+    from auto_research.graph.router import REPORT_EVENT
+
+    return [dict(row.get("data") or {}) for row in _rows(run_id) if row.get("event") == REPORT_EVENT]
+
+
+# -- design ----------------------------------------------------------------------------------------
+
+
+def schemas() -> dict[str, dict[str, Any]]:
+    """The JSON Schemas of a topology, a seat and a unit definition."""
+    from auto_research.schemas import SeatSpec, Topology, UnitDefinition
+
+    return {model.__name__: model.model_json_schema() for model in (Topology, SeatSpec, UnitDefinition)}
+
+
+def templates() -> dict[str, dict[str, Any]]:
+    """Each definition a seat may instantiate (the configuration's ``units/`` less the run's own units,
+    ``units.definitions.RUN_ONLY_DEFINITIONS``), by name, as JSON."""
+    from auto_research.units.definitions import RUN_ONLY_DEFINITIONS, load_definitions
+
+    return {name: definition.model_dump(mode="json") for name, definition in load_definitions().items()
+            if name not in RUN_ONLY_DEFINITIONS}
+
+
+def models() -> dict[str, list[str]]:
+    """Each model role of the registry (``models.yaml``) and its members' names, in order."""
+    from auto_research.models import load_registry
+
+    return {role: [member.name for member in group.members]
+            for role, group in load_registry().config.roles.items()}
+
+
+def seat_schema() -> dict[str, Any]:
+    """A seat's JSON Schema restricted to what a seat may edit: ``definition`` one of :func:`templates`;
+    ``edits`` any unit definition field but ``name`` (``units.seats.seat_definitions`` refuses it), none
+    required, ``edits.model`` one of the registry's ``<role>/<member>``."""
+    from auto_research.schemas import SeatSpec, UnitDefinition
+
+    seat = SeatSpec.model_json_schema()
+    unit = UnitDefinition.model_json_schema()
+    fields = {name: dict(spec) for name, spec in unit["properties"].items() if name != "name"}
+    choices = [f"{role}/{member}" for role, members in models().items() for member in members]
+    fields["model"] = {**{k: v for k, v in fields["model"].items() if k != "pattern"}, "enum": choices}
+    seat["properties"]["definition"] = {**{k: v for k, v in seat["properties"]["definition"].items()
+                                           if k != "pattern"}, "enum": sorted(templates())}
+    seat["properties"]["edits"] = {**seat["properties"]["edits"], "properties": fields, "additionalProperties": False}
+    if unit.get("$defs"):
+        seat["$defs"] = {**seat.get("$defs", {}), **unit["$defs"]}
+    return seat
+
+
+def default_topology() -> dict[str, Any]:
+    """The team a launch with no topology runs (``graph.runtime.configured_topology``), each seat naming
+    its member (``launch_topology``), as JSON."""
+    from auto_research.graph.runtime import configured_topology, launch_topology
+
+    return launch_topology(configured_topology()).model_dump(mode="json")
+
+
+def _connectors() -> dict[str, type]:
+    """The chat connectors by channel name (``hitl``), each naming the environment it reads (``ENV_VARS``)."""
+    from auto_research.hitl import SlackHandler, TelegramHandler, WhatsAppHandler
+
+    return {"telegram": TelegramHandler, "slack": SlackHandler, "whatsapp": WhatsAppHandler}
+
+
+#: Why a detached run cannot use the terminal channel.
+_NO_TERMINAL = "a detached run has no terminal"
+
+
+def channels() -> list[Channel]:
+    """The human channels a detached run may be launched with, and whether each can run here: ``ui`` and
+    ``none`` always; ``cli`` never (:data:`_NO_TERMINAL`); a connector while every variable it reads is
+    set in this process's environment (``why`` names those unset, never a value)."""
+    found = [Channel(name="ui", available=True), Channel(name="none", available=True),
+             Channel(name="cli", available=False, why=_NO_TERMINAL)]
+    for name, connector in _connectors().items():
+        unset = [var for var in connector.ENV_VARS if not os.environ.get(var)]
+        found.append(Channel(name=name, available=not unset,
+                             why=f"unset: {', '.join(unset)}" if unset else None))
+    return found
+
+
+def _channel_of(recorded: str | None, attended: bool) -> str:
+    """The channel name a run's ``run.start`` recorded (its handler's class, ``human_channel``), by the
+    connector table; ``none`` when nobody attended."""
+    if not attended or recorded is None:
+        return "none"
+    for name, connector in _connectors().items():
+        if connector.__name__ == recorded:
+            return name
+    raise ResumeRefusedError(f"the run was launched on the human channel {recorded}, which a detached resume "
+                             "cannot reopen")
+
+
+# -- check and actions -----------------------------------------------------------------------------
+
+
+def _json(value: Any) -> Any:
+    return value.model_dump(mode="json") if hasattr(value, "model_dump") else value
+
+
+def check(request: Any, topology: Any, channel: str) -> list[Problem]:
+    """The launch's model-free checks of ``{request, topology, channel}`` (``python -m auto_research
+    --check <file>``, row C, in a process of its own): each problem with a JSON pointer into that object."""
+    if isinstance(request, str):
+        from auto_research.schemas import ResearchRequest
+
+        request = ResearchRequest(question=request)
+    payload = {"request": _json(request), "topology": _json(topology), "channel": channel}
+    with tempfile.TemporaryDirectory(prefix="ar-check-") as folder:
+        path = Path(folder) / "launch.json"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        done = subprocess.run([sys.executable, "-m", "auto_research", "--check", str(path)],
+                              capture_output=True, text=True, check=False)
+    if done.returncode not in (0, 1):
+        raise RuntimeError(f"the launch check did not run (exit {done.returncode}): {done.stderr.strip()[-2000:]}")
+    return [Problem.model_validate(problem) for problem in json.loads(done.stdout or "[]")]
+
+
+def launch(request: Any, topology: Any, *, channel: str = "ui", run_id: str | None = None,
+           new_id: bool = False) -> str:
+    """Start a detached run of ``request`` on ``topology`` (``graph.detached``'s launcher, a topology given
+    as data written beside the run's records) attended on ``channel``, and return its id: ``run_id`` when
+    given, else a fresh one (``new_id``), else :func:`run_id_for`. Raises :class:`LaunchDuplicate` when a
+    run already holds that id (its ledger has a ``run.start``)."""
+    from auto_research.graph.detached import _default_launcher, topology_file
+    from auto_research.graph.router import recorded_launch
+
+    if channel == "cli":
+        raise ValueError(f"channel cli: {_NO_TERMINAL}")
+    rid = run_id or (new_run_id() if new_id else run_id_for(request, topology))
+    if recorded_launch(_rows(rid)) is not None:
+        raise LaunchDuplicate("running" if is_running(rid) else "finished", rid)
+    directory = run_dir(rid)
+    _default_launcher(request, rid, directory, chatter=10, report_formats=None, human_channel=channel,
+                      topology=topology_file(directory, topology))
+    return rid
+
+
+def resume(run_id: str) -> None:
+    """Re-launch a stopped or died run under ``--resume`` on the human channel its launch recorded. Raises
+    :class:`ResumeRefusedError` while it runs, for a run that never started, and with production's reason
+    (``graph.router.resume_refusal``: a finished run, another ledger format)."""
+    from auto_research.graph.detached import _default_launcher
+    from auto_research.graph.router import recorded_launch, resume_refusal
+    from auto_research.schemas import ResearchRequest
+
+    if is_running(run_id):
+        raise ResumeRefusedError(f"run {run_id} is still running")
+    rows = _rows(run_id)
+    launched = recorded_launch(rows)
+    if launched is None:
+        raise ResumeRefusedError(f"run {run_id} never started; there is nothing to resume")
+    reason = resume_refusal(rows, run_id)
+    if reason is not None:
+        raise ResumeRefusedError(reason)
+    channel = _channel_of(launched.get("human_channel"), bool(launched.get("human_attended")))
+    _default_launcher(ResearchRequest.model_validate(launched.get("request") or {}), run_id, run_dir(run_id),
+                      chatter=10, report_formats=None, human_channel=channel, resume=True)
+
+
+__all__ = [
+    "LaunchDuplicate", "ResumeRefusedError", "channels", "check", "default_topology", "is_running", "launch",
+    "ledger_path", "models", "new_run_id", "open_questions", "receipts", "reports", "resume", "rows_from",
+    "run_id_for", "run_summary", "run_topology", "runs", "schemas", "seat_schema", "segments", "session",
+    "socket_path", "templates",
+]
