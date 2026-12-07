@@ -186,3 +186,23 @@ def test_a_resume_is_refused_with_productions_reason_or_relaunched(tmp_path, mon
     resumed = app.post(f"/api/runs/{RUN_ID}/resume", headers=ORIGIN)
     assert resumed.status_code == 202 and resumed.json() == {"run_id": RUN_ID}
     assert launches and launches[0]["run_id"] == RUN_ID and launches[0]["resume"] is True
+
+
+@pytest.mark.slow
+def test_a_launch_on_a_channel_that_cannot_run_here_is_422_and_starts_nothing(tmp_path, monkeypatch):
+    """Added after the code (row S4): a channel ``run_access.channels`` lists as unavailable here, or does
+    not list, is a problem at ``/channel``, in the check and in the launch, which starts nothing."""
+    from auto_research import run_access
+    from auto_research.env import RUNTIME_DIR_ENV
+
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    launches = _launches(monkeypatch)
+    app = _app()
+    for channel in ("cli", "pigeon"):
+        body = {"request": {"question": "What do the band ratios show?"}, "topology": run_access.default_topology(),
+                "channel": channel}
+        checked = app.post("/api/design/check", headers=ORIGIN, json=body)
+        assert checked.status_code == 200 and [p["path"] for p in checked.json()] == ["/channel"], checked.text
+        refused = app.post("/api/runs", headers=ORIGIN, json=body)
+        assert refused.status_code == 422 and refused.json() == {"problems": checked.json()}
+    assert not launches
