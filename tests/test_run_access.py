@@ -514,7 +514,6 @@ def test_an_unknown_end_status_reads_failed_naming_it_never_a_raise(runtime):
     assert "r_odd" in [s.id for s in run_access.runs()]
 
 
-@pytest.mark.xfail(strict=True, reason="row T5: a request given as its mapping reaches the launcher raw")
 def test_a_request_given_as_its_mapping_is_launched_as_the_request(runtime, launched):
     """The UI sends JSON: ``launch`` reads a request mapping as ``ResearchRequest`` before anything else, so the
     launcher (``detached._backend_argv``) is handed the model it takes."""
