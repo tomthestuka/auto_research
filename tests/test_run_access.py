@@ -500,3 +500,16 @@ def test_reading_a_run_writes_nothing(runtime):
     run_access.open_questions("nobody")
     assert run_access.run_summary("nobody").state == "absent"
     assert not ledger_dir("nobody").exists()
+
+
+@pytest.mark.xfail(strict=True, reason="row T3: an unknown run.end status raises")
+def test_an_unknown_end_status_reads_failed_naming_it_never_a_raise(runtime):
+    """Main's S1b (b): a ``run.end`` status this runtime does not know (a newer writer, a torn edit) reads
+    ``failed`` with the status named, so one odd ledger never breaks the whole runs list."""
+    from auto_research import run_access
+
+    monitor = _started("r_odd")
+    _record(monitor, "run.end", {"status": "exploded"})
+    summary = run_access.run_summary("r_odd")
+    assert summary.state == "failed" and "exploded" in (summary.error or "")
+    assert "r_odd" in [s.id for s in run_access.runs()]
