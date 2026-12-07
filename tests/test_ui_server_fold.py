@@ -331,7 +331,6 @@ def test_the_runs_end_row_resends_the_report_it_leaves_unanswered_closed(tmp_pat
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="row S1b: the run's state from its run.end line (main's ruling 8)")
 def test_the_run_end_line_decides_the_state_and_a_refused_attempt_changes_nothing(tmp_path, monkeypatch):
     """A finished run's last line is ``run.end {status: finished}``; a resume of it is refused and writes
     ``run.end {status: refused}``, which leaves the run as its last other end says (``run_access.run_summary``
