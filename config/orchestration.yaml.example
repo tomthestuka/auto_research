@@ -61,6 +61,7 @@ door_media_margin_s: 600          # added to Codex's MCP tool timeout for the do
 door_call_id_wait_s: 10           # the door's wait for a runtime's own call id before it mints one
 store_confirm_timeout_s: 60       # the store's time to name or confirm a record's version before the call is refused
 child_close_timeout_s: 30         # teardown's wait for one child to close
+ui_socket_close_timeout_s: 5      # the run's UI socket: close wait at teardown
 shell_start_timeout_s: 120        # a unit's shell server start and tool listing
 store_ready_timeout_s: 30         # a local store's servers' time to serve at a launch or after a start
 store_stop_timeout_s: 60          # a local store's servers' time to exit on a stop (Postgres's shutdown checkpoint)

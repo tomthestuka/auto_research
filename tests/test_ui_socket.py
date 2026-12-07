@@ -22,8 +22,6 @@ from auto_research.monitor import RunMonitor
 from auto_research.monitor.events import read_rows
 from auto_research.run_control import RunControl
 
-pytestmark = pytest.mark.xfail(strict=True, reason="row U: the run's UI socket not built")
-
 
 @pytest.fixture
 def runtime(tmp_path_factory, monkeypatch):
@@ -234,10 +232,12 @@ def test_a_socket_path_over_the_kernel_s_limit_is_refused_naming_it(tmp_path, mo
             await sock.start()
 
     asyncio.run(go())
+    assert not run_access.socket_path("r8").parent.exists()  # refused before binding: nothing made
 
 
-def test_the_steer_command_and_the_socket_share_one_steer_path():
-    """``/steer <id> <text>`` from a connector and the socket's steer by name are one function."""
+def test_the_steer_command_and_the_socket_share_one_steer_path(monkeypatch):
+    """``/steer <id> <text>`` from a connector and the socket's steer by name are one function (review U-5:
+    both driven, each seen calling ``steer_unit``)."""
     from auto_research.hitl import commands
 
     control = RunControl()
@@ -246,3 +246,98 @@ def test_the_steer_command_and_the_socket_share_one_steer_path():
     assert accepted and [e.text for e in control.peek_inbox("analyst_a")] == ["hi"]
     reply, accepted = commands.steer_unit(context, "ghost", "hi")
     assert not accepted and "ghost" in reply
+
+    seen: list[tuple[str, str]] = []
+    real = commands.steer_unit
+
+    def spy(ctx, key, text):
+        seen.append((key, text))
+        return real(ctx, key, text)
+
+    monkeypatch.setattr(commands, "steer_unit", spy)
+    asyncio.run(commands.dispatch_command("/steer 1 from a phone", context, source="telegram"))
+    asyncio.run(commands.steer_command(context, "analyst_a", "from the UI", source="ui"))
+    assert seen == [("analyst_a", "from a phone"), ("analyst_a", "from the UI")]
+
+
+def test_a_close_cuts_a_call_still_running_within_its_bound(runtime, monkeypatch):
+    """Review U-1: past ``ui_socket_close_timeout_s`` the close cuts a call in flight (a slow /status) and
+    returns; the cut call writes nothing after the close."""
+    from auto_research import env
+    from auto_research.hitl.ui import RunSocket
+
+    waits = env.runtime_timeouts()._replace(ui_socket_close_s=0.3)
+    monkeypatch.setattr(env, "runtime_timeouts", lambda: waits)
+
+    async def go() -> float:
+        monitor = _monitor("r9")
+        control = RunControl(ledger=monitor)
+        context = _context("r9", monitor, control, [])
+
+        async def slow(question: str) -> str:
+            await asyncio.sleep(30)
+            return "late"
+
+        context.status_answer = slow
+        sock = RunSocket("r9", monitor=monitor)
+        await sock.start()
+        sock.attach_commands(context)
+        client = _client("r9")
+        call = asyncio.create_task(client.post("/status", json={"question": "?"}))
+        for _ in range(200):
+            if _lines(monitor, "hitl.command"):
+                break
+            await asyncio.sleep(0.01)
+        started = asyncio.get_running_loop().time()
+        await sock.aclose()
+        elapsed = asyncio.get_running_loop().time() - started
+        await asyncio.sleep(0.2)
+        call.cancel()
+        await asyncio.gather(call, return_exceptions=True)
+        await client.aclose()
+        assert _lines(monitor, "hitl.command.reply") == []
+        return elapsed
+
+    assert asyncio.run(go()) < 3
+
+
+def test_a_close_removes_only_the_socket_it_bound(runtime):
+    """Review U-2: a socket object that never served (a refused second launch's) leaves the live run's file."""
+    from auto_research import run_access
+    from auto_research.hitl.ui import RunSocket
+
+    async def go() -> None:
+        live = RunSocket("r10", monitor=_monitor("r10"))
+        await live.start()
+        try:
+            await RunSocket("r10", monitor=None).aclose()
+            assert run_access.socket_path("r10").exists()
+        finally:
+            await live.aclose()
+        assert not run_access.socket_path("r10").exists()
+
+    asyncio.run(go())
+
+
+def test_an_edge_that_raises_is_answered_and_recorded(runtime):
+    """Review U-3: a fault in the edge's answer still replies ``{ok, text}`` and leaves its ``hitl.answer`` line."""
+    from auto_research.hitl.ui import RunSocket
+
+    class Broken:
+        def answer(self, query_id, text, *, source):
+            raise RuntimeError("edge fault")
+
+    async def go():
+        monitor = _monitor("r11")
+        sock = RunSocket("r11", monitor=monitor, edge=Broken())
+        await sock.start()
+        try:
+            async with _client("r11") as client:
+                reply = await client.post("/answer", json={"query_id": "q1", "text": "yes"})
+        finally:
+            await sock.aclose()
+        return monitor, reply
+
+    monitor, reply = asyncio.run(go())
+    assert reply.status_code == 500 and reply.json()["ok"] is False and "edge fault" in reply.json()["text"]
+    assert [(a["query_id"], a["accepted"]) for a in _lines(monitor, "hitl.answer")] == [("q1", False)]

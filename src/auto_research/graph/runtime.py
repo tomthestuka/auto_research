@@ -931,6 +931,7 @@ async def wire_seats(
     resume: bool = False,
     overseer: bool = True,
     stopped: Collection[str] = frozenset(),
+    commands_to: Sequence[Any] = (),
 ) -> RunSeats:
     """Wire the run's starting seats (``topology``) as ``run_research`` runs them, into ``seats``: one
     function for the run path and for anything driving the seats (``tests/invariants``), so neither
@@ -944,7 +945,9 @@ async def wire_seats(
     processes, store keys and bound stores, configuration, prepared environment settings, knowledge base,
     web source, quick channel, and the run's table under the topology's caps); each seat wired by
     ``units.wiring.wire_unit`` in the topology's order, its parent pointer set first; the human's
-    commands (:func:`command_context`) on a connector that takes them; the run's registry over every
+    commands (:func:`command_context`) on a connector that takes them and on each of ``commands_to`` (the
+    run's UI socket, ``hitl.ui.RunSocket``, so a headless run takes commands too; one context for all); the
+    run's registry over every
     declared toolkit, loaded with the shells' tools; each starting unit opened on the ledger
     (:func:`open_unit_instances`, its parent named); the spawn registry, the root a starting unit and
     every other seat its parent's child (``Spawner.seat``: idle until its parent briefs it).
@@ -1014,16 +1017,21 @@ async def wire_seats(
     for name, unit in seats.units.items():
         await wire_unit(unit, name, run)
 
-    # HITL slash-commands (Telegram/Slack): a command-capable connector gets the run-scoped context,
-    # its roster every unit the spawn registry holds as it is read.
-    if hasattr(human_handler, "attach_commands"):
+    # HITL slash-commands (Telegram/Slack) and the run's UI socket: one run-scoped context, its roster
+    # every unit the spawn registry holds as it is read, for a command-capable connector and each of
+    # ``commands_to``.
+    takes = hasattr(human_handler, "attach_commands")
+    if takes or commands_to:
         context = command_context(
             run_control, units=lambda: dict(getattr(seats.spawner, "units", None) or seats.units),
             monitor=monitor, run_id=run_id, spawner=lambda: seats.spawner)
-        try:
-            human_handler.attach_commands(context)
-        except Exception:  # noqa: BLE001 — commands are optional; never block the run
-            pass
+        for target in commands_to:
+            target.attach_commands(context)
+        if takes:
+            try:
+                human_handler.attach_commands(context)
+            except Exception:  # noqa: BLE001 — commands are optional; never block the run
+                pass
 
     # The run's registry over every declared toolkit, with the shells' tools; each executing unit holds
     # its own toolkit's (``wire_unit``).

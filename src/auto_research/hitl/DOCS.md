@@ -151,6 +151,36 @@ fabrication, no silent hang: with no handler wired `human` is not an address, an
   shared reply-wait so `/stop` releases a connector awaiting a human reply (returns
   `run_control.STOP_SENTINEL`). **Command-capable connectors are Telegram + Slack** (always
   listening); CLI/WhatsApp have no background listener so commands don't fit cleanly there (§13).
+  **One steer path** (row U): `steer_unit(ctx, key, text) -> (reply, accepted)` queues a steer for a unit by
+  its instance name (refused, nothing queued: a name the roster lacks, an empty text, a unit a parent's stop
+  ended); `/steer <id>` resolves the roster id and calls it, `/steer all` calls it per live unit, and the
+  run's UI socket calls it by name through `steer_command(ctx, to, text, *, source)`, which records the
+  same `hitl.command` / `hitl.command.reply` lines `dispatch_command` does. `dispatch_command(…, source=None)`
+  records `source` on every `hitl.command` line (the socket passes `"ui"`; the connectors leave it None)
+  and `to` (the instance the id names, `all`, or the target as typed) on a `/steer`; its reply is a
+  `CommandReply` whose `accepted` says whether the command took effect.
+- **`ui.py`** — the run's UI socket (step 6b, master plan contract A; row U): `RunSocket(run_id, *, monitor,
+  edge=None)`, HTTP over a Unix socket at `<ledger_dir>/ui.sock` (`run_access.socket_path`): a starlette app
+  served by a `uvicorn.Server` subclass whose `capture_signals` installs nothing (the run's own SIGINT and
+  SIGTERM handlers stay), as a task of the run's own loop, lifespan off, no access log, no logging configuration
+  (`log_config=None`; uvicorn's own loggers set to `warning`, process-wide, as the escalation server's). `start()` refuses a path over 107 bytes (`UiSocketError`, naming it) before making
+  anything, removes a stale file (the run holds its lock, so nothing else serves it), binds the socket
+  itself and makes it 0600 before it listens (uvicorn's own `uds` bind chmods it 0o666), then returns once
+  it serves (a second `start` on one object is refused); `aclose()` asks the server to exit, waits at most
+  `ui_socket_close_timeout_s` (5 s; `env.RuntimeTimeouts.ui_socket_close_s`), then cancels the request tasks
+  still running and the server (uvicorn cuts them only on its own graceful timeout), and removes the file only
+  if it is the one this object bound (device and inode), so a refused second launch's close leaves a live
+  run's socket; idempotent, and it removes the file even when cancelled.
+  Endpoints, each `POST`, each reply `{ok, text}`: `/steer {to, text}` → `steer_command`; `/status
+  {question}` and `/stop {}` → `dispatch_command` without an ack (the reply is the monitor's answer, the
+  stop's acknowledgement); `/answer {query_id, text}` → `edge.answer(query_id, text, source="ui") ->
+  (accepted, reason)` (row H's human edge), one `hitl.answer {query_id, accepted, source: "ui", reason?}`
+  line per call (`reason` only when refused). 200 when the call took effect; 409 when refused (a command
+  before `attach_commands`, "the run is starting"; a refused command, production's reply; an answer with no
+  edge, "the run is unattended", or an edge without `answer`; the edge's refusal); 422 `{ok: false, text}`
+  for a malformed body (bad JSON, a missing, mistyped or unknown field; an empty body reads as `{}`); 500
+  `{ok: false, text}` naming a fault of ours (the dispatch or the edge raising; the `hitl.answer` line still
+  written); 404 for another path.
   `RunControl` itself lives in the leaf module `auto_research.run_control` (imported by agents,
   graph, and hitl without cycles); the agents' `_react` loop reads it (steer injection + stop-break)
   and the router and every unit's turn honor `/stop`.
@@ -268,6 +298,8 @@ protocol, §7).
   `auto_research.guard.channel` (`Channel.message` → `SeatRouter.send`), `auto_research.sandbox.merge_flow`
   (the coder's `message`). `router.py` imports `auto_research.hitl.attachments` and, lazily,
   `auto_research.schemas`.
+- External: `starlette` and `uvicorn` (the run's UI socket, `ui.py`; `httpx` its client in tests and the UI
+  server), pinned in `environment.yml`.
 - External: `rich` (CLI Markdown rendering — a hard dep, in `environment.yml`). Optional, lazy:
   `python-telegram-bot` (Telegram — the recommended channel), `slack_bolt` (Slack), `twilio`
   (WhatsApp — deprecated).
@@ -300,6 +332,9 @@ protocol, §7).
 - `OpenQuery(query_id, asked_by, text, asked_at)`, `open_queries(rows)`, `QUERY_CLOSED`,
   `SeatRouter.tell_unanswered(queries)` — a resumed run's open questions to the human (step 5 R2c).
 - `SeatRouter.restart(key)` — a resumed run's start for one seat (step 5 R2h; above).
+- `steer_unit(ctx, key, text) -> (str, bool)`, `steer_command(ctx, to, text, *, source=None) -> CommandReply`,
+  `CommandReply.accepted` — the one steer path and its recorded form (row U; above).
+- `RunSocket`, `UiSocketError`, `SOURCE` (`"ui"`) — the run's UI socket (`ui.py`, above).
 - `TelegramHandler.handle_media(update)` — answer an open question with a photo/document/album.
 - `TelegramHandler.notify(text)` — post Markdown as a read-only notice (`disable_notification`, rich
   then HTML); registers no pending question, so a reply to it answers nothing. Called by E12's seat
@@ -356,3 +391,9 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
   (`ENV_VARS`), read by the connector and `run_access.channels`.
 - 2026-12-07 — Row B2 (module ui_runtime): `run_access.channels` reads each connector's `ENV_VARS` through
   `env.env_names_set` (`.env` included, names only).
+- 2026-12-07 — Row U (module ui_runtime): `ui.py`, the run's UI socket (`RunSocket`, contract A); `steer_unit`, the
+  one steer path, and `steer_command`; `dispatch_command(source=)` recording `source` and a steer's `to`; its reply a
+  `CommandReply` with `accepted`. starlette, uvicorn and httpx pinned in `environment.yml`.
+- 2026-12-07 — Row U review (`logs/dev/reviews/ui_runtime_U.md`): the close cuts calls still running (U-1) and
+  removes only the file it bound (U-2); a fault answers 500 `{ok, text}`, its `hitl.answer` recorded (U-3); an
+  empty body reads as `{}` (U-8).
