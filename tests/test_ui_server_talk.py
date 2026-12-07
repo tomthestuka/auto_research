@@ -101,3 +101,76 @@ def test_each_command_reaches_its_own_command_in_the_run(short_runtime):
     rows = list(read_rows(run_access.ledger_path(RID)))
     sent = [(r["data"]["command"], r["data"].get("source")) for r in rows if r["event"] == "hitl.command"]
     assert sent == [("steer", "ui"), ("stop", "ui")]
+
+
+def _live_run(tmp_path, monkeypatch, then):
+    """A scripted ``run_research`` (``tests/test_spawn.py``'s scaffold) in a thread of its own, whose root
+    holds its first model call until the test has talked to it through the UI server (``then(app)``, the
+    run's own socket behind it); returns ``(what the root read next, the run's error or None, the reply)``."""
+    import asyncio
+    import threading
+    import time
+
+    from tests.invariants.drivers import CLAIM, report_content
+    from tests.test_spawn import _launch, _research_run
+    from tests.ui_server_runs import RUN_ID, _ledger_options
+
+    reviewer_net, _child, _product, run_id = _research_run(tmp_path, monkeypatch)
+    ready, talked = threading.Event(), threading.Event()
+    seen: list[str] = []
+
+    async def hold(sent):
+        ready.set()
+        while not talked.is_set():
+            await asyncio.sleep(0.05)
+        return ("write_report", {"content": report_content("reviewer", claim=CLAIM)})
+
+    reviewer_net.load([hold, lambda sent: seen.append(sent.user_text()) or ("turn_end", {"summary": "filed"})])
+    outcome: dict = {}
+
+    def run() -> None:
+        try:
+            asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path, **_ledger_options()), timeout=300))
+        except BaseException as exc:  # noqa: BLE001 - the test reads how the run ended
+            outcome["error"] = exc
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    assert ready.wait(120), "the root is in its first model call"
+    deadline = time.monotonic() + 20
+    from auto_research import run_access
+
+    while not run_access.socket_path(RUN_ID).exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    reply = then(_app())
+    talked.set()
+    thread.join(120)
+    return seen, outcome.get("error"), reply
+
+
+@pytest.mark.slow
+def test_a_steer_from_the_browser_reaches_the_runs_root(tmp_path, monkeypatch):
+    from auto_research import run_access
+    from auto_research.monitor.events import read_rows
+    from tests.ui_server_runs import RUN_ID
+
+    seen, error, reply = _live_run(tmp_path, monkeypatch, lambda app: app.post(
+        f"/api/runs/{RUN_ID}/steer", headers=ORIGIN, json={"to": "reviewer", "text": "Use the 2-8 keV band."}))
+    assert reply.status_code == 200 and reply.json()["ok"] is True, reply.text
+    assert error is None and seen and "Use the 2-8 keV band." in seen[0]
+    rows = list(read_rows(run_access.ledger_path(RUN_ID)))
+    assert [(r["data"]["command"], r["data"]["source"]) for r in rows if r["event"] == "hitl.command"] == [
+        ("steer", "ui")]
+
+
+@pytest.mark.slow
+def test_a_stop_from_the_browser_stops_the_run(tmp_path, monkeypatch):
+    from auto_research import run_access
+    from auto_research.run_control import UserInterruptionError
+    from tests.ui_server_runs import RUN_ID
+
+    _seen, error, reply = _live_run(tmp_path, monkeypatch, lambda app: app.post(
+        f"/api/runs/{RUN_ID}/stop", headers=ORIGIN, json={}))
+    assert reply.status_code == 200 and reply.json()["ok"] is True, reply.text
+    assert isinstance(error, UserInterruptionError)
+    assert run_access.run_summary(RUN_ID).state == "stopped"

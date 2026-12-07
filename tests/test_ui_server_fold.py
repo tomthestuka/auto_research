@@ -330,6 +330,37 @@ def test_the_runs_end_row_resends_the_report_it_leaves_unanswered_closed(tmp_pat
     assert closing and closing[-1].open is False and closing[-1].seq == sent["sequence"]
 
 
+@pytest.mark.slow
+@pytest.mark.xfail(strict=True, reason="row S1b: the run's state from its run.end line (main's ruling 8)")
+def test_the_run_end_line_decides_the_state_and_a_refused_attempt_changes_nothing(tmp_path, monkeypatch):
+    """A finished run's last line is ``run.end {status: finished}``; a resume of it is refused and writes
+    ``run.end {status: refused}``, which leaves the run as its last other end says (``run_access.run_summary``
+    reads it so too); the ledger cut before its ``run.end`` is a run whose process holds it (running) or that
+    died, whatever earlier lines (``run.finish``) it holds."""
+    from auto_research import run_access
+    from auto_research.graph.runtime import ResumeRefused
+    from auto_research.monitor.events import read_rows
+    from tests.ui_server_runs import _ledger_options
+
+    rows = _spawn_run(tmp_path, monkeypatch)
+    assert rows[-1]["event"] == "run.end" and rows[-1]["data"]["status"] == "finished", "premise"
+    with pytest.raises(ResumeRefused):
+        asyncio.run(_launch(None, RUN_ID, tmp_path, resume=True, **_ledger_options()))
+    rows = list(read_rows(run_access.ledger_path(RUN_ID)))
+    assert [r["data"]["status"] for r in rows if r["event"] == "run.end"] == ["finished", "refused"], "premise"
+    view, snapshot = _folded(rows)
+    view.set_alive(False)
+    (run,) = [e.data for e in view.snapshot() if e.type == "run"]
+    assert run.state == "finished" == run_access.run_summary(RUN_ID).state
+    end = max(i for i, r in enumerate(rows) if r["event"] == "run.end" and r["data"]["status"] == "finished")
+    cut = rows[:end]
+    assert any(r["event"] == "run.finish" for r in cut), "premise: the cut keeps the run's finish line"
+    view = _view()
+    view.apply(cut)
+    assert [e.data.state for e in view.snapshot() if e.type == "run"] == ["running"]
+    assert [e.data.state for e in view.set_alive(False) if e.type == "run"] == ["died"]
+
+
 def test_rows_the_fold_does_not_know_change_nothing():
     """Guard: a row of an event the fold does not read, or with no data, sends no update but moves ``seq``."""
     view = _view()
