@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from ui.server.models import AnswerBody  # a test route's body, resolved from this module
+
 pytestmark = pytest.mark.xfail(strict=True, reason="row S0: ui.server.create_app not built")
 
 PORT = 8765
@@ -131,3 +133,45 @@ def test_no_documentation_route_is_served():
     for path in ("/docs", "/redoc", "/openapi.json"):
         answer = client.get(path)
         assert answer.status_code in (404, 503) and "swagger" not in answer.text.lower(), path
+
+
+def _app_with(tmp_path: Path):
+    """The production app plus two test routes: a body to validate and a fault."""
+    from fastapi.testclient import TestClient
+
+    from ui.server import create_app
+
+    app = create_app(token=TOKEN, port=PORT, dist=_dist(tmp_path))
+
+    @app.post("/api/test-body")
+    async def body(answer: AnswerBody) -> dict:
+        return {}
+
+    @app.get("/api/test-fault")
+    async def fault() -> dict:
+        raise RuntimeError("a fault")
+
+    client = TestClient(app, base_url=BASE, follow_redirects=False, raise_server_exceptions=False)
+    return _signed_in(client)
+
+
+def test_a_malformed_body_is_refused_as_problems_with_pointers(tmp_path):
+    client = _app_with(tmp_path)
+    ours = {"origin": BASE, "content-type": "application/json"}
+    broken = client.post("/api/test-body", content=b"{not json", headers=ours)
+    assert broken.status_code == 422 and [p["path"] for p in broken.json()["problems"]] == [""]
+    missing = client.post("/api/test-body", json={"text": "hi"}, headers={"origin": BASE})
+    assert missing.status_code == 422 and [p["path"] for p in missing.json()["problems"]] == ["/query_id"]
+
+
+def test_a_fault_answer_carries_the_csp(tmp_path):
+    answer = _app_with(tmp_path).get("/api/test-fault")
+    assert answer.status_code == 500 and answer.headers.get("content-security-policy") == APP_CSP
+
+
+def test_a_path_outside_the_bundle_is_never_served(tmp_path):
+    (tmp_path / "secret.txt").write_text("the secret", encoding="utf-8")
+    client = _signed_in(_client(dist=_dist(tmp_path)))
+    for path in ("/assets/..%2F..%2Fsecret.txt", "/..%2Fsecret.txt", "/%2E%2E/secret.txt"):
+        answer = client.get(path)
+        assert "the secret" not in answer.text and "agent map" in answer.text, path
