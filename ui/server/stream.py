@@ -3,11 +3,12 @@ whose ``id`` is the ledger sequence, each a view update the run's :class:`~ui.se
 
 A connection folds the ledger from its start: with no ``Last-Event-ID`` it sends the view
 (``RunView.snapshot``); with ``Last-Event-ID: n`` it folds the rows up to ``n`` silently and sends the
-updates of the rest. Then it follows: ``watchfiles`` wakes it when the ledger changes, and at least every
-:data:`LIVENESS_MS`; at each wake it reads whether the run's process lives, then the ledger's new complete
-lines from its byte cursor (``run_access.rows_from``), folds and sends them, then the liveness change. The
-wheels hold the rest (CLAUDE.md §1): ``sse_starlette`` the framing, the pings and the client's
-disconnect, which stops the watcher at once; ``watchfiles`` the file events."""
+updates of the rest. Then it follows: ``watchfiles`` wakes it when the ledger's folder changes, and at
+least every :data:`LIVENESS_MS`; at each wake it reads whether the run's process lives, then the ledger's
+new complete lines from its byte cursor (``run_access.rows_from``), folds and sends them, then the
+liveness change. The wheels hold the rest (CLAUDE.md §1): ``sse_starlette`` the framing, the pings, the
+client's disconnect and the server's shutdown, which stop the watcher at once; ``watchfiles`` the file
+events."""
 
 from __future__ import annotations
 
@@ -49,13 +50,13 @@ async def events(run_id: str, request: Request) -> Response:
     ledger = run_access.ledger_path(run_id)
     if not ledger.is_file():
         return JSONResponse({"reason": f"no run {run_id}"}, 404)
-    stop = anyio.Event()
+    stop = anyio.Event()  # set at the client's disconnect or the server's shutdown: the watcher returns
 
     async def closed(_message: Any) -> None:
         stop.set()
 
     return EventSourceResponse(_follow(run_id, ledger, _last_id(request), stop),
-                               client_close_handler_callable=closed)
+                               client_close_handler_callable=closed, shutdown_event=stop)
 
 
 def _last_id(request: Request) -> int | None:
@@ -114,9 +115,9 @@ async def _follow(run_id: str, ledger: Path, last: int | None, stop: anyio.Event
         follower = await anyio.to_thread.run_sync(_Follower, run_id)
         for event in await anyio.to_thread.run_sync(follower.start, last):
             yield _sse(event)
-        name = ledger.name
-        watch = awatch(ledger.parent, watch_filter=lambda _change, path: Path(path).name == name,
-                       stop_event=stop, rust_timeout=LIVENESS_MS, yield_on_timeout=True, recursive=False)
+        # Every change in the folder wakes it, unfiltered: a change a filter dropped would still restart the
+        # timeout (``backend.log`` beside the ledger), so liveness would not be read while it grows.
+        watch = awatch(ledger.parent, watch_filter=None, stop_event=stop, rust_timeout=LIVENESS_MS, yield_on_timeout=True, recursive=False)
         async with aclosing(watch) as wakes:
             async for _changes in wakes:
                 for event in await anyio.to_thread.run_sync(follower.step):
