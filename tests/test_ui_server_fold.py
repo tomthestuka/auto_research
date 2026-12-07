@@ -25,8 +25,8 @@ import pytest
 
 from tests.test_spawn import _launch, _ledger, _research_run
 
-#: Tests whose conversation text goes through production's segments (``run_access``, contract B).
-NEEDS_B = pytest.mark.xfail(strict=True, reason="row S1, after run_access lands (segments, the reply's source)")
+#: A test reading a reply's front-end, which the ledger names once contract A's socket records it.
+NEEDS_A = pytest.mark.xfail(strict=True, reason="row S1, after contract A records a reply's source (ui_runtime rows U/H)")
 
 
 def _no_text(text: str):
@@ -263,7 +263,6 @@ def _human_run(tmp_path, monkeypatch) -> list[dict]:
 
 
 @pytest.mark.slow
-@NEEDS_B
 def test_the_humans_conversation_holds_the_question_the_report_and_the_replies(tmp_path, monkeypatch):
     rows = _human_run(tmp_path, monkeypatch)
     segments = _segments("spawn-run")
@@ -287,7 +286,7 @@ def test_the_humans_conversation_holds_the_question_the_report_and_the_replies(t
 
 
 @pytest.mark.slow
-@NEEDS_B
+@NEEDS_A
 def test_a_question_reads_open_until_its_reply_and_the_reply_names_its_front_end(tmp_path, monkeypatch):
     rows = _human_run(tmp_path, monkeypatch)
     segments = _segments("spawn-run")
