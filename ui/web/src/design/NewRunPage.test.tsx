@@ -1,78 +1,107 @@
-// Row D: the new-run page (D1–D7). Driven through the app at /new; the server mocked at the network edge.
+// Row D: the new-run page (D1–D7), on the mockup's layout (ui/mockup, approved 2026-12-07): the team map top-down
+// with one dashed "may spawn" box per seat; the side panel shows the request (Question, Context, Constraints,
+// Human channel, Caps) or, once a seat is clicked, that seat's form (RJSF over the server's seat schema, never
+// rewritten in the browser); Load / Save / Check / Launch in the header. Driven through the app at /new; the
+// server mocked at the network edge with production's own design payloads (`src/test/design.fixture.json`).
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { xtest } from '@/test/xfail'
 import { renderAt } from '@/test/render'
 import { requestsTo, server } from '@/test/server'
 import * as f from '@/test/fixtures'
+import type { Topology } from '@/types/api'
 
 const map = () => screen.findByRole('region', { name: 'Team map' })
 const seatNode = async (name: string) => within(await map()).findByRole('button', { name: new RegExp(`^${name}\\b`) })
-const launch = () => screen.getByRole('button', { name: 'Launch' })
+const noSeat = async (name: string) =>
+  waitFor(async () => expect(within(await map()).queryByRole('button', { name: new RegExp(`^${name}\\b`) })).not.toBeInTheDocument())
+const button = (name: string | RegExp) => screen.getByRole('button', { name })
 const location = () => screen.getByTestId('location').textContent
+const posted = (path: string, i = 0) => requestsTo('POST', path)[i]?.body as Record<string, unknown>
 
 async function typeQuestion(user: ReturnType<typeof renderAt>['user'], text = 'Is the line broadened?') {
-  await user.type(await screen.findByRole('textbox', { name: /question/i }), text)
+  await user.type(await screen.findByRole('textbox', { name: 'Question' }), text)
 }
 
 describe('row D — new run', () => {
-  xtest('D1 opens on the default team with an empty question; Launch waits for a question', async () => {
-    const { user } = renderAt('/new')
+  xtest('D1 opens on the default team with an empty question', async () => {
+    renderAt('/new')
     for (const seat of ['reviewer', 'librarian_io', 'analyst_lead']) expect(await seatNode(seat)).toBeInTheDocument()
-    expect(await screen.findByRole('textbox', { name: /question/i })).toHaveValue('')
-    expect(launch()).toBeDisabled()
-    await typeQuestion(user)
-    expect(launch()).toBeEnabled()
+    expect(await screen.findByRole('textbox', { name: 'Question' })).toHaveValue('')
+    expect(screen.getByRole('combobox', { name: 'Human channel' })).toHaveTextContent(/this page/i)
   })
 
-  xtest('D1 dashed "may spawn" from each seat\'s grant, the seat\'s edits over its template', async () => {
+  xtest('D1 Launch without a question says so and sends nothing', async () => {
+    const { user } = renderAt('/new')
+    await seatNode('reviewer')
+    await user.click(button('Launch'))
+    expect(await screen.findByText('Write a question first.')).toBeInTheDocument()
+    expect(requestsTo('POST', '/api/runs')).toHaveLength(0)
+  })
+
+  xtest('D1 one dashed "may spawn" box per seat, its edits over its template', async () => {
     renderAt('/new')
     const m = await map()
     expect(await within(m).findByRole('note', { name: 'analyst_lead may spawn analyst' })).toBeInTheDocument()
-    expect(within(m).queryByRole('note', { name: 'analyst_lead may spawn reviewer' })).not.toBeInTheDocument()
-    expect(within(m).getByRole('note', { name: 'librarian_io may spawn reviewer' })).toBeInTheDocument()
+    expect(within(m).getByRole('note', { name: 'reviewer may spawn analyst, librarian_io, reviewer' })).toBeInTheDocument()
+    expect(within(m).getAllByRole('note')).toHaveLength(3)
   })
 
-  xtest('D2 a seat opens its form; an edit clears the last check', async () => {
+  xtest('D1 a channel that cannot run here is offered disabled with why', async () => {
+    const { user } = renderAt('/new')
+    await user.click(await screen.findByRole('combobox', { name: 'Human channel' }))
+    const telegram = await screen.findByRole('option', { name: /telegram/i })
+    expect(telegram).toHaveAttribute('aria-disabled', 'true')
+    expect(telegram).toHaveTextContent('unset: TELEGRAM_BOT_TOKEN')
+  })
+
+  xtest('D2 a seat opens its form in the side panel; an edit clears the last check', async () => {
     server.use(http.post('*/api/design/check', () => HttpResponse.json([{ path: '/topology/seats/1/edits/model', message: 'unknown member' }])))
     const { user } = renderAt('/new')
     await user.click(await seatNode('analyst_lead'))
     const form = await screen.findByRole('region', { name: 'Seat analyst_lead' })
     const brief = within(form).getByRole('textbox', { name: /brief/i })
-    expect(brief).toHaveValue('You coordinate the analysis.')
-    await user.click(screen.getByRole('button', { name: 'Check' }))
+    expect(brief).toHaveValue(f.defaultTopology.seats[2].brief)
+    await user.click(button('Check'))
     expect(await screen.findByText('unknown member')).toBeInTheDocument()
     await user.type(brief, ' Be brief.')
     await waitFor(() => expect(screen.queryByText('unknown member')).not.toBeInTheDocument())
+    await user.click(within(form).getByRole('button', { name: 'Close seat' }))
+    expect(await screen.findByRole('textbox', { name: 'Question' })).toBeInTheDocument()
   })
 
-  xtest('D3 Add child puts a new seat under the selected one; the posted topology holds it', async () => {
+  xtest('D2 a union field keeps its branch: environments "all" round-trips through the seat form', async () => {
     const { user } = renderAt('/new')
-    await user.click(await seatNode('analyst_lead'))
-    await user.click(screen.getByRole('button', { name: 'Add child' }))
-    expect(await seatNode('analyst_1')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Check' }))
+    await seatNode('reviewer')
+    await user.click(button(/Load/))
+    await user.click(await screen.findByRole('menuitem', { name: /from a past run/i }))
+    await user.click(await screen.findByRole('menuitem', { name: new RegExp(f.runById('r-done').question!) }))
+    await user.click(await seatNode('worker'))
+    const form = await screen.findByRole('region', { name: 'Seat worker' })
+    await user.type(within(form).getByRole('textbox', { name: /brief/i }), ' Then plot it.')
+    await user.click(button('Check'))
     await waitFor(() => expect(requestsTo('POST', '/api/design/check')).toHaveLength(1))
-    const seats = (requestsTo('POST', '/api/design/check')[0].body as { topology: typeof f.defaultTopology }).topology.seats
-    expect(seats.find((s) => s.name === 'analyst_1')).toMatchObject({ definition: 'analyst', parent: 'analyst_lead' })
+    const seats = (posted('/api/design/check').topology as Topology).seats
+    expect(seats.find((s) => s.name === 'worker')!.edits).toEqual(f.pastTopology.seats[1].edits)
+    expect(seats.find((s) => s.name === 'worker')!.brief).toBe('Fit the spectrum. Then plot it.')
   })
 
-  xtest('D3 Remove seat removes it; the root cannot be removed', async () => {
+  xtest('D3 Remove seat removes it and hands its children to its parent; the root has none', async () => {
     const { user } = renderAt('/new')
     await user.click(await seatNode('librarian_io'))
-    await user.click(screen.getByRole('button', { name: 'Remove seat' }))
-    await waitFor(async () => expect(within(await map()).queryByRole('button', { name: /^librarian_io\b/ })).not.toBeInTheDocument())
+    await user.click(within(await screen.findByRole('region', { name: 'Seat librarian_io' })).getByRole('button', { name: 'Remove seat' }))
+    await noSeat('librarian_io')
     await user.click(await seatNode('reviewer'))
-    expect(screen.getByRole('button', { name: 'Remove seat' })).toBeDisabled()
+    expect(within(await screen.findByRole('region', { name: 'Seat reviewer' })).queryByRole('button', { name: 'Remove seat' })).not.toBeInTheDocument()
   })
 
-  xtest('D4 Check posts request, topology and channel; a problem is listed, badged and selects its seat', async () => {
+  xtest('D4 Check posts request, topology and channel; a problem is listed, badged and opens its seat', async () => {
     server.use(http.post('*/api/design/check', () => HttpResponse.json([{ path: '/topology/seats/2/edits/model', message: 'unknown member' }])))
     const { user } = renderAt('/new')
     await typeQuestion(user)
-    await user.click(screen.getByRole('button', { name: 'Check' }))
+    await user.click(button('Check'))
     await waitFor(() => expect(requestsTo('POST', '/api/design/check')).toHaveLength(1))
-    expect(requestsTo('POST', '/api/design/check')[0].body).toEqual({
+    expect(posted('/api/design/check')).toEqual({
       request: { question: 'Is the line broadened?', context: null, constraints: [] },
       topology: f.defaultTopology,
       channel: 'ui',
@@ -85,21 +114,47 @@ describe('row D — new run', () => {
     expect(await screen.findByRole('region', { name: 'Seat analyst_lead' })).toBeInTheDocument()
   })
 
+  xtest('D4 the request\'s context and constraints are sent as the request model holds them', async () => {
+    const { user } = renderAt('/new')
+    await typeQuestion(user)
+    await user.type(screen.getByRole('textbox', { name: 'Context' }), 'Use the 2024 data.')
+    await user.type(screen.getByRole('textbox', { name: 'Constraints' }), 'IXPE only{Enter}Under $20')
+    await user.click(button('Check'))
+    await waitFor(() => expect(requestsTo('POST', '/api/design/check')).toHaveLength(1))
+    expect(posted('/api/design/check').request).toEqual({
+      question: 'Is the line broadened?', context: 'Use the 2024 data.', constraints: ['IXPE only', 'Under $20'],
+    })
+  })
+
   xtest('D4 a clean check says so', async () => {
     const { user } = renderAt('/new')
-    await user.click(await screen.findByRole('button', { name: 'Check' }))
+    await seatNode('reviewer')
+    await user.click(button('Check'))
     expect(await screen.findByText('No problems found')).toBeInTheDocument()
   })
 
-  xtest('D5 Load from a past run replaces the team', async () => {
+  xtest('D5 Load from a past run takes its team and question', async () => {
     const { user } = renderAt('/new')
     await seatNode('analyst_lead')
-    await user.click(screen.getByRole('button', { name: 'Load' }))
-    await user.click(await screen.findByRole('menuitem', { name: /past run/i }))
-    await user.click(await screen.findByRole('option', { name: new RegExp(f.runs[2].question) }))
-    await waitFor(() => expect(requestsTo('GET', '/api/runs/r-done/topology')).toHaveLength(1))
-    await waitFor(async () => expect(within(await map()).queryByRole('button', { name: /^analyst_lead\b/ })).not.toBeInTheDocument())
-    expect(await seatNode('reviewer')).toBeInTheDocument()
+    await user.click(button(/Load/))
+    await user.click(await screen.findByRole('menuitem', { name: /from a past run/i }))
+    await user.click(await screen.findByRole('menuitem', { name: new RegExp(f.runById('r-done').question!) }))
+    await waitFor(() => expect(requestsTo('GET', '/api/design/runs/r-done/topology')).toHaveLength(1))
+    await noSeat('analyst_lead')
+    expect(await seatNode('worker')).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Question' })).toHaveValue(f.runById('r-done').question)
+  })
+
+  xtest('D5 Load the default team back', async () => {
+    const { user } = renderAt('/new')
+    await seatNode('reviewer')
+    await user.click(button(/Load/))
+    await user.click(await screen.findByRole('menuitem', { name: /from a past run/i }))
+    await user.click(await screen.findByRole('menuitem', { name: new RegExp(f.runById('r-done').question!) }))
+    await seatNode('worker')
+    await user.click(button(/Load/))
+    await user.click(await screen.findByRole('menuitem', { name: /default team/i }))
+    expect(await seatNode('analyst_lead')).toBeInTheDocument()
   })
 
   xtest('D5 Load from a file: a valid file loads; bad JSON and an unknown schema_version are refused', async () => {
@@ -111,7 +166,8 @@ describe('row D — new run', () => {
     await user.upload(input(), new File([JSON.stringify({ ...f.pastTopology, schema_version: 2 })], 't.json', { type: 'application/json' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(/schema_version 2/)
     await user.upload(input(), new File([JSON.stringify(f.pastTopology)], 't.json', { type: 'application/json' }))
-    await waitFor(async () => expect(within(await map()).queryByRole('button', { name: /^analyst_lead\b/ })).not.toBeInTheDocument())
+    await noSeat('analyst_lead')
+    expect(await seatNode('worker')).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
@@ -121,62 +177,82 @@ describe('row D — new run', () => {
     URL.revokeObjectURL = vi.fn()
     const { user } = renderAt('/new')
     await seatNode('analyst_lead')
-    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await user.click(button(/Save/))
     await waitFor(() => expect(blobs).toHaveLength(1))
     expect(JSON.parse(await blobs[0].text())).toEqual(f.defaultTopology)
   })
 
-  xtest('D7 Launch posts the run and opens it', async () => {
+  xtest('D7 Launch checks, then posts the run and opens it', async () => {
     const { user } = renderAt('/new')
     await typeQuestion(user)
-    await user.click(launch())
+    await user.click(button('Launch'))
     await waitFor(() => expect(location()).toBe('/runs/r-new'))
-    expect(requestsTo('POST', '/api/runs')[0].body).toMatchObject({
+    expect(requestsTo('POST', '/api/design/check')).toHaveLength(1)
+    expect(posted('/api/runs')).toMatchObject({
       request: { question: 'Is the line broadened?' }, topology: f.defaultTopology, channel: 'ui',
     })
+  })
+
+  xtest('D7 a check with problems stops the launch', async () => {
+    server.use(http.post('*/api/design/check', () => HttpResponse.json([{ path: '/request/question', message: 'too short' }])))
+    const { user } = renderAt('/new')
+    await typeQuestion(user, 'q')
+    await user.click(button('Launch'))
+    expect(await within(await screen.findByRole('region', { name: 'Problems' })).findByText('too short')).toBeInTheDocument()
+    expect(requestsTo('POST', '/api/runs')).toHaveLength(0)
+    expect(location()).toBe('/new')
   })
 
   xtest('D7 a running duplicate blocks with "Open it"', async () => {
     server.use(http.post('*/api/runs', () => HttpResponse.json({ duplicate: 'running', run_id: 'r-live' }, { status: 409 })))
     const { user } = renderAt('/new')
     await typeQuestion(user)
-    await user.click(launch())
+    await user.click(button('Launch'))
     const dialog = await screen.findByRole('alertdialog')
-    expect(within(dialog).queryByRole('button', { name: 'Launch a new run' })).not.toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: 'Resume it' })).not.toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: 'Open it' }))
     await waitFor(() => expect(location()).toBe('/runs/r-live'))
   })
 
-  xtest('D7 a finished duplicate offers a new run, posted with new_id', async () => {
+  xtest('D7 "Launch as new run" posts again with new_id', async () => {
     let calls = 0
     server.use(http.post('*/api/runs', () => (++calls === 1
       ? HttpResponse.json({ duplicate: 'finished', run_id: 'r-done' }, { status: 409 })
       : HttpResponse.json({ run_id: 'r-new2' }, { status: 201 }))))
     const { user } = renderAt('/new')
     await typeQuestion(user)
-    await user.click(launch())
-    const dialog = await screen.findByRole('alertdialog')
-    await user.click(within(dialog).getByRole('button', { name: 'Launch a new run' }))
+    await user.click(button('Launch'))
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Launch as new run' }))
     await waitFor(() => expect(location()).toBe('/runs/r-new2'))
-    expect(requestsTo('POST', '/api/runs')[1].body).toMatchObject({ new_id: true })
+    expect(posted('/api/runs', 1)).toMatchObject({ new_id: true })
+  })
+
+  xtest('D7 a resumable duplicate offers "Resume it"', async () => {
+    server.use(http.post('*/api/runs', () => HttpResponse.json({ duplicate: 'finished', run_id: 'r-stopped' }, { status: 409 })))
+    const { user } = renderAt('/new')
+    await typeQuestion(user)
+    await user.click(button('Launch'))
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Resume it' }))
+    await waitFor(() => expect(requestsTo('POST', '/api/runs/r-stopped/resume')).toHaveLength(1))
+    await waitFor(() => expect(location()).toBe('/runs/r-stopped'))
   })
 
   xtest('D7 Cancel closes the duplicate popover and stays', async () => {
     server.use(http.post('*/api/runs', () => HttpResponse.json({ duplicate: 'running', run_id: 'r-live' }, { status: 409 })))
     const { user } = renderAt('/new')
     await typeQuestion(user)
-    await user.click(launch())
+    await user.click(button('Launch'))
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     expect(location()).toBe('/new')
   })
 
   xtest('D7 a refused launch lists its problems as Check does', async () => {
-    server.use(http.post('*/api/runs', () => HttpResponse.json({ problems: [{ path: '/request/question', message: 'too short' }] }, { status: 422 })))
+    server.use(http.post('*/api/runs', () => HttpResponse.json({ problems: [{ path: '/topology/seats/0', message: 'refused at launch' }] }, { status: 422 })))
     const { user } = renderAt('/new')
-    await typeQuestion(user, 'q')
-    await user.click(launch())
-    expect(await within(await screen.findByRole('region', { name: 'Problems' })).findByText('too short')).toBeInTheDocument()
+    await typeQuestion(user)
+    await user.click(button('Launch'))
+    expect(await within(await screen.findByRole('region', { name: 'Problems' })).findByText('refused at launch')).toBeInTheDocument()
     expect(location()).toBe('/new')
   })
 })

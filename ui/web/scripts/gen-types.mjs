@@ -15,7 +15,15 @@ const source = process.argv[2] ? resolve(process.argv[2]) : existsSync(server) ?
 const bytes = readFileSync(source)
 const doc = JSON.parse(bytes.toString('utf8'))
 const text = JSON.stringify(doc.components?.schemas ?? {}).replaceAll('#/components/schemas/', '#/$defs/')
-const root = { title: 'ApiSchemas', type: 'object', additionalProperties: false, properties: {}, $defs: JSON.parse(text) }
+// Pydantic titles every field; a titled inner schema becomes its own exported alias (`Kind1`, even `Error`), so
+// only the named models keep their titles.
+const untitled = (node) => {
+  if (Array.isArray(node)) return node.map(untitled)
+  if (node === null || typeof node !== 'object') return node
+  return Object.fromEntries(Object.entries(node).filter(([k]) => k !== 'title').map(([k, v]) => [k, untitled(v)]))
+}
+const defs = Object.fromEntries(Object.entries(JSON.parse(text)).map(([name, schema]) => [name, { ...untitled(schema), title: name }]))
+const root = { title: 'ApiSchemas', type: 'object', additionalProperties: false, properties: {}, $defs: defs }
 const ts = await compile(root, 'ApiSchemas', {
   bannerComment: '',
   unreachableDefinitions: true,

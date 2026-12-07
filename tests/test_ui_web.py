@@ -51,6 +51,14 @@ def test_the_committed_bundle_is_built_from_the_current_sources():
     assert (WEB / "dist" / "index.html").is_file()
 
 
+@pytest.mark.xfail(strict=True, reason="row F2: the app imports ui/theme/theme.css (contract D)")
+def test_the_app_takes_its_colours_from_the_theme():
+    """The theme is the only source of colour: the app's stylesheet imports `ui/theme/theme.css` and the
+    stand-in it used before the theme landed is gone."""
+    assert '@import "../../theme/theme.css"' in (WEB / "src" / "index.css").read_text()
+    assert not (WEB / "src" / "theme-fallback.css").exists()
+
+
 def test_the_types_come_from_the_ui_servers_openapi_file():
     """Guard: `src/types/api.ts` names the OpenAPI file it was generated from and that file's hash; the server's
     `ui/server/openapi.json` once it exists, the hand-kept fixture until then."""

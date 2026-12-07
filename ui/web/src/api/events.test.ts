@@ -10,7 +10,7 @@ describe('row F — event stream', () => {
     const close = connectRunEvents('r-live', { onEvent: (e) => events.push(e), onConnection: () => {} })
     await waitFor(() => expect(openConnections('r-live')).toHaveLength(1))
     const conn = openConnections('r-live')[0]
-    conn.send('run', 1, f.runs[0])
+    conn.send('run', 1, f.runUpdate('r-live'))
     conn.send('unit', 2, f.units[0])
     conn.send('conversation', 3, f.conversation[0])
     conn.send('activity', 4, { instance: 'a1' })

@@ -1,5 +1,6 @@
 // Row F: the typed client over contract C.
 import { http, HttpResponse } from 'msw'
+import { xtest } from '@/test/xfail'
 import { server, requestsTo } from '@/test/server'
 import * as f from '@/test/fixtures'
 import { useAuth } from '@/store/auth'
@@ -46,5 +47,21 @@ describe('row F — client', () => {
     expect(formatCost(1.234)).toBe('$1.23')
     expect(formatCost(0)).toBe('$0.00')
     expect(formatCost(0.004)).toBe('<$0.01')
+  })
+})
+
+describe('row F2 — client on the synced contract', () => {
+  xtest('F2 a run\'s recorded topology is read under /api/design/runs', async () => {
+    const client = await import('./client')
+    expect(await client.runTopology('r-done')).toEqual(f.pastTopology)
+    expect(requestsTo('GET', '/api/design/runs/r-done/topology')).toHaveLength(1)
+  })
+
+  xtest('F2 the seat schema, templates and models are their own reads', async () => {
+    const client = (await import('./client')) as unknown as Record<string, () => Promise<unknown>>
+    expect(await client.seatSchema()).toEqual(f.seatSchema)
+    expect(await client.templates()).toEqual(f.templates)
+    expect(await client.models()).toEqual(f.models)
+    expect(requestsTo('GET', '/api/design/seat-schema')).toHaveLength(1)
   })
 })

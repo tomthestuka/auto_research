@@ -25,21 +25,24 @@ export const handlers = [
   }),
   http.get('*/api/runs', () => HttpResponse.json(f.runs)),
   http.get('*/api/runs/:runId', ({ params }) => {
-    const run = f.runs.find((r) => r.run_id === params.runId)
-    return run ? HttpResponse.json(run) : HttpResponse.json({ detail: 'no such run' }, { status: 404 })
+    const run = f.runs.find((r) => r.id === params.runId)
+    return run ? HttpResponse.json(run) : HttpResponse.json({ reason: `no run ${String(params.runId)}` }, { status: 404 })
   }),
-  http.get('*/api/runs/:runId/units/:instance/session', () => HttpResponse.json(f.session)),
-  http.get('*/api/runs/:runId/topology', () => HttpResponse.json(f.pastTopology)),
+  http.get('*/api/runs/:runId/units/:instance/session', ({ params }) =>
+    HttpResponse.json({ ...f.session, run_id: String(params.runId), instance: String(params.instance) })),
   http.post('*/api/runs', () => HttpResponse.json({ run_id: 'r-new' }, { status: 201 })),
-  http.post('*/api/runs/:runId/resume', () => HttpResponse.json({ ok: true, text: 'resuming' })),
+  http.post('*/api/runs/:runId/resume', ({ params }) => HttpResponse.json({ run_id: String(params.runId) }, { status: 202 })),
   http.post('*/api/runs/:runId/answer', () => HttpResponse.json({ ok: true, text: 'answer delivered' })),
   http.post('*/api/runs/:runId/steer', () => HttpResponse.json({ ok: true, text: 'steer delivered' })),
   http.post('*/api/runs/:runId/status', () => HttpResponse.json({ ok: true, text: 'All units working.' })),
   http.post('*/api/runs/:runId/stop', () => HttpResponse.json({ ok: true, text: 'stop acknowledged' })),
   http.get('*/api/design/schemas', () => HttpResponse.json(f.designSchemas)),
+  http.get('*/api/design/seat-schema', () => HttpResponse.json(f.seatSchema)),
   http.get('*/api/design/templates', () => HttpResponse.json(f.templates)),
+  http.get('*/api/design/models', () => HttpResponse.json(f.models)),
   http.get('*/api/design/channels', () => HttpResponse.json(f.channels)),
   http.get('*/api/design/default-topology', () => HttpResponse.json(f.defaultTopology)),
+  http.get('*/api/design/runs/:runId/topology', () => HttpResponse.json(f.pastTopology)),
   http.post('*/api/design/check', () => HttpResponse.json([])),
 ]
 

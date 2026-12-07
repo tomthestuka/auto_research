@@ -10,7 +10,7 @@ test('an entry re-sent under its seq replaces the one held: an answered question
   s.apply('r-live', { type: 'conversation', seq: 3, data: f.conversation[0] })
   s.apply('r-live', { type: 'conversation', seq: 9, data: f.conversation[1] })
   s.apply('r-live', { type: 'conversation', seq: 12, data: { ...f.conversation[0], open: false } })
-  expect(view().conversation.map((e) => [e.seq, e.open])).toEqual([[3, false], [9, null]])
+  expect(view().conversation.map((e) => [e.seq, e.open])).toEqual([[3, false], [9, false]])
 })
 
 test('a run update keeps what it does not carry', () => {

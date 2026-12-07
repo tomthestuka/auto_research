@@ -1,4 +1,5 @@
 // Row F: auto-layout (F5).
+import { xtest } from '@/test/xfail'
 import { layoutGraph } from './layout'
 import type { MapEdge, MapNode } from './types'
 
@@ -21,5 +22,15 @@ describe('row F — layout', () => {
 
   test('F5 the same input gives the same layout', () => {
     expect(layoutGraph(nodes, edges)).toEqual(layoutGraph([...nodes], [...edges]))
+  })
+})
+
+describe('row F2 — layout direction', () => {
+  xtest('F2 left to right: children lie right of their parents, siblings in one column', () => {
+    const lr = layoutGraph as unknown as (n: MapNode[], e: MapEdge[], direction: 'TB' | 'LR') => ReturnType<typeof layoutGraph>
+    const placed = Object.fromEntries(lr(nodes, edges, 'LR').map((p) => [p.id, p]))
+    for (const e of edges) expect(placed[e.to].x).toBeGreaterThan(placed[e.from].x)
+    expect(placed.a1.x).toBe(placed.a2.x)
+    expect(placed.a1.y).not.toBe(placed.a2.y)
   })
 })

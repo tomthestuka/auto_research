@@ -1,252 +1,52 @@
 {
  "openapi": "3.1.0",
  "info": {
-  "title": "auto_research UI (hand-kept fixture; replaced by ui/server/openapi.json)",
+  "title": "auto_research UI: hand-kept fixture (components from ui/server/openapi.json at 86859ac + auto_research.schemas.run_view; route bodies by hand until S4 lands)",
   "version": "0"
  },
  "paths": {},
  "components": {
   "schemas": {
-   "RunState": {
-    "type": "string",
-    "enum": [
-     "running",
-     "finished",
-     "stopped",
-     "failed",
-     "died"
-    ]
-   },
-   "UnitStatus": {
-    "type": "string",
-    "enum": [
-     "not_started",
-     "working",
-     "waiting",
-     "filed",
-     "failed",
-     "stopped"
-    ]
-   },
-   "BoxKind": {
-    "type": "string",
-    "enum": [
-     "evidence",
-     "choice",
-     "fixed",
-     "paper"
-    ]
-   },
-   "TextSegment": {
-    "type": "object",
-    "properties": {
-     "type": {
-      "const": "text",
-      "type": "string"
-     },
-     "text": {
-      "type": "string"
-     }
-    },
-    "required": [
-     "type",
-     "text"
-    ],
-    "additionalProperties": false
-   },
-   "BoxSegment": {
-    "type": "object",
-    "properties": {
-     "type": {
-      "const": "box",
-      "type": "string"
-     },
-     "kind": {
-      "$ref": "#/components/schemas/BoxKind"
-     },
-     "shown": {
-      "type": "string"
-     },
-     "handle": {
-      "type": "string"
-     }
-    },
-    "required": [
-     "type",
-     "kind",
-     "shown",
-     "handle"
-    ],
-    "additionalProperties": false
-   },
-   "Segment": {
-    "oneOf": [
-     {
-      "$ref": "#/components/schemas/TextSegment"
-     },
-     {
-      "$ref": "#/components/schemas/BoxSegment"
-     }
-    ],
-    "discriminator": {
-     "propertyName": "type"
-    }
-   },
-   "RunSummary": {
-    "type": "object",
-    "properties": {
-     "run_id": {
-      "type": "string"
-     },
-     "question": {
-      "type": "string"
-     },
-     "started": {
-      "type": "string"
-     },
-     "state": {
-      "$ref": "#/components/schemas/RunState"
-     },
-     "attended": {
-      "type": "boolean"
-     },
-     "channel": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ]
-     },
-     "cost_usd": {
-      "type": "number"
-     },
-     "resumable": {
-      "type": "boolean"
-     },
-     "reports": {
-      "type": "array",
-      "items": {
-       "type": "integer"
-      }
-     }
-    },
-    "required": [
-     "run_id",
-     "question",
-     "started",
-     "state",
-     "attended",
-     "channel",
-     "cost_usd",
-     "resumable",
-     "reports"
-    ],
-    "additionalProperties": false
-   },
-   "UnitView": {
-    "type": "object",
+   "Activity": {
+    "additionalProperties": false,
+    "description": "Something happened in a unit's session: a session panel showing it refetches.",
     "properties": {
      "instance": {
+      "title": "Instance",
       "type": "string"
      },
-     "parent": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ]
-     },
-     "definition": {
-      "type": "string"
-     },
-     "model": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ]
-     },
-     "status": {
-      "$ref": "#/components/schemas/UnitStatus"
-     },
-     "cost_usd": {
-      "type": "number"
-     },
-     "stopped_by": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ]
-     },
-     "can_steer": {
-      "type": "boolean"
+     "seq": {
+      "title": "Seq",
+      "type": "integer"
      }
     },
     "required": [
      "instance",
-     "parent",
-     "definition",
-     "model",
-     "status",
-     "cost_usd",
-     "stopped_by",
-     "can_steer"
+     "seq"
     ],
-    "additionalProperties": false
+    "title": "Activity",
+    "type": "object"
    },
-   "ConversationKind": {
-    "type": "string",
-    "enum": [
-     "question",
-     "report",
-     "reply",
-     "answer",
-     "notice"
-    ]
-   },
-   "ReplySource": {
-    "type": "string",
-    "enum": [
-     "ui",
-     "telegram",
-     "cli"
-    ]
-   },
-   "ConversationEntry": {
-    "type": "object",
+   "BoxSegment": {
+    "additionalProperties": false,
+    "description": "One cited value in its box: drawn for an agent as ``\u27e6<kind> <shown> <handle>[ <locator>]\u27e7``.",
     "properties": {
-     "seq": {
-      "type": "integer"
+     "handle": {
+      "description": "The receipt cited, with its JSON pointer for a value (h#/k).",
+      "title": "Handle",
+      "type": "string"
      },
      "kind": {
-      "$ref": "#/components/schemas/ConversationKind"
-     },
-     "sender": {
+      "enum": [
+       "evidence",
+       "choice",
+       "fixed",
+       "paper"
+      ],
+      "title": "Kind",
       "type": "string"
      },
-     "at": {
-      "type": "string"
-     },
-     "segments": {
-      "type": "array",
-      "items": {
-       "$ref": "#/components/schemas/Segment"
-      }
-     },
-     "query_id": {
+     "locator": {
       "anyOf": [
        {
         "type": "string"
@@ -254,7 +54,49 @@
        {
         "type": "null"
        }
-      ]
+      ],
+      "default": null,
+      "description": "A paper value's place (Table 2), else null.",
+      "title": "Locator"
+     },
+     "shown": {
+      "description": "The value as shown (3 significant digits), or a quote in its quote marks.",
+      "title": "Shown",
+      "type": "string"
+     },
+     "type": {
+      "const": "box",
+      "default": "box",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "kind",
+     "shown",
+     "handle"
+    ],
+    "title": "BoxSegment",
+    "type": "object"
+   },
+   "ConversationEntry": {
+    "additionalProperties": false,
+    "description": "One entry of the run's conversation with the human. ``seq`` is stable: the ledger sequence of\nthe line it was read from, so a refolded stream yields the same entries.",
+    "properties": {
+     "at": {
+      "description": "When the line was written (the ledger's time, ISO 8601).",
+      "title": "At",
+      "type": "string"
+     },
+     "kind": {
+      "enum": [
+       "question",
+       "report",
+       "reply",
+       "notice"
+      ],
+      "title": "Kind",
+      "type": "string"
      },
      "open": {
       "anyOf": [
@@ -264,17 +106,79 @@
        {
         "type": "null"
        }
-      ]
+      ],
+      "default": null,
+      "description": "A question or report: still awaiting the human's reply.",
+      "title": "Open"
      },
-     "source": {
+     "query_id": {
       "anyOf": [
        {
-        "$ref": "#/components/schemas/ReplySource"
+        "type": "string"
        },
        {
         "type": "null"
        }
-      ]
+      ],
+      "default": null,
+      "description": "A question's or report's query id (answer it by this id); a reply's: the query it answers.",
+      "title": "Query Id"
+     },
+     "sender": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "The asking or reporting instance; `human` for a reply.",
+      "title": "Sender"
+     },
+     "seq": {
+      "title": "Seq",
+      "type": "integer"
+     },
+     "source": {
+      "anyOf": [
+       {
+        "enum": [
+         "ui",
+         "telegram",
+         "cli"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "A reply: the front-end it came from.",
+      "title": "Source"
+     },
+     "text": {
+      "items": {
+       "discriminator": {
+        "mapping": {
+         "box": "#/components/schemas/BoxSegment",
+         "plain": "#/components/schemas/PlainSegment"
+        },
+        "propertyName": "type"
+       },
+       "oneOf": [
+        {
+         "$ref": "#/components/schemas/PlainSegment"
+        },
+        {
+         "$ref": "#/components/schemas/BoxSegment"
+        }
+       ]
+      },
+      "title": "Text",
+      "type": "array"
      },
      "version": {
       "anyOf": [
@@ -284,273 +188,181 @@
        {
         "type": "null"
        }
-      ]
+      ],
+      "default": null,
+      "description": "A report: its version (its files under `/api/runs/{id}/reports/{version}/`).",
+      "title": "Version"
      }
     },
     "required": [
      "seq",
      "kind",
-     "sender",
      "at",
-     "segments",
-     "query_id",
-     "open",
-     "source",
-     "version"
+     "text"
     ],
-    "additionalProperties": false
+    "title": "ConversationEntry",
+    "type": "object"
    },
-   "ActivityUpdate": {
-    "type": "object",
+   "PlainSegment": {
+    "additionalProperties": false,
+    "description": "Text as it reads, a \u27e6 or \u27e7 a writer typed printed as a bracket.",
     "properties": {
-     "instance": {
+     "text": {
+      "title": "Text",
       "type": "string"
-     }
-    },
-    "required": [
-     "instance"
-    ],
-    "additionalProperties": false
-   },
-   "ModelTextItem": {
-    "type": "object",
-    "properties": {
+     },
      "type": {
-      "const": "model_text",
+      "const": "plain",
+      "default": "plain",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "title": "PlainSegment",
+    "type": "object"
+   },
+   "Problem": {
+    "additionalProperties": false,
+    "description": "One problem the launch check found: where (a JSON pointer into {request, topology, channel}) and what.",
+    "properties": {
+     "message": {
+      "title": "Message",
       "type": "string"
      },
-     "segments": {
-      "type": "array",
+     "path": {
+      "title": "Path",
+      "type": "string"
+     }
+    },
+    "required": [
+     "path",
+     "message"
+    ],
+    "title": "Problem",
+    "type": "object"
+   },
+   "Problems": {
+    "additionalProperties": false,
+    "description": "A request refused for what it holds (HTTP 422).",
+    "properties": {
+     "problems": {
       "items": {
-       "$ref": "#/components/schemas/Segment"
-      }
+       "$ref": "#/components/schemas/Problem"
+      },
+      "title": "Problems",
+      "type": "array"
      }
     },
     "required": [
-     "type",
-     "segments"
+     "problems"
     ],
-    "additionalProperties": false
+    "title": "Problems",
+    "type": "object"
    },
-   "ToolResult": {
-    "type": "object",
+   "RunUpdate": {
+    "additionalProperties": false,
+    "description": "The run's state and accumulated spend.",
     "properties": {
-     "segments": {
-      "type": "array",
-      "items": {
-       "$ref": "#/components/schemas/Segment"
-      }
-     },
-     "is_error": {
-      "type": "boolean"
-     }
-    },
-    "required": [
-     "segments",
-     "is_error"
-    ],
-    "additionalProperties": false
-   },
-   "ToolCallItem": {
-    "type": "object",
-    "properties": {
-     "type": {
-      "const": "tool_call",
-      "type": "string"
-     },
-     "call_id": {
-      "type": "string"
-     },
-     "tool": {
-      "type": "string"
-     },
-     "arguments": {
-      "type": "object",
-      "additionalProperties": true
-     },
-     "result": {
-      "anyOf": [
-       {
-        "$ref": "#/components/schemas/ToolResult"
-       },
-       {
-        "type": "null"
-       }
-      ]
-     }
-    },
-    "required": [
-     "type",
-     "call_id",
-     "tool",
-     "arguments",
-     "result"
-    ],
-    "additionalProperties": false
-   },
-   "MessageItem": {
-    "type": "object",
-    "properties": {
-     "type": {
-      "const": "message",
-      "type": "string"
-     },
-     "sender": {
-      "type": "string"
-     },
-     "to": {
-      "type": "string"
-     },
-     "segments": {
-      "type": "array",
-      "items": {
-       "$ref": "#/components/schemas/Segment"
-      }
-     }
-    },
-    "required": [
-     "type",
-     "sender",
-     "to",
-     "segments"
-    ],
-    "additionalProperties": false
-   },
-   "BriefItem": {
-    "type": "object",
-    "properties": {
-     "type": {
-      "const": "brief",
-      "type": "string"
-     },
-     "sender": {
-      "type": "string"
-     },
-     "to": {
-      "type": "string"
-     },
-     "segments": {
-      "type": "array",
-      "items": {
-       "$ref": "#/components/schemas/Segment"
-      }
-     }
-    },
-    "required": [
-     "type",
-     "sender",
-     "to",
-     "segments"
-    ],
-    "additionalProperties": false
-   },
-   "ReportItem": {
-    "type": "object",
-    "properties": {
-     "type": {
-      "const": "report",
-      "type": "string"
-     },
-     "report_kind": {
-      "type": "string"
-     },
-     "status": {
-      "type": "string"
-     },
-     "segments": {
-      "type": "array",
-      "items": {
-       "$ref": "#/components/schemas/Segment"
-      }
-     }
-    },
-    "required": [
-     "type",
-     "report_kind",
-     "status",
-     "segments"
-    ],
-    "additionalProperties": false
-   },
-   "CompactionItem": {
-    "type": "object",
-    "properties": {
-     "type": {
-      "const": "compaction",
-      "type": "string"
-     },
-     "segments": {
-      "type": "array",
-      "items": {
-       "$ref": "#/components/schemas/Segment"
-      }
-     }
-    },
-    "required": [
-     "type",
-     "segments"
-    ],
-    "additionalProperties": false
-   },
-   "SessionItem": {
-    "oneOf": [
-     {
-      "$ref": "#/components/schemas/ModelTextItem"
-     },
-     {
-      "$ref": "#/components/schemas/ToolCallItem"
-     },
-     {
-      "$ref": "#/components/schemas/MessageItem"
-     },
-     {
-      "$ref": "#/components/schemas/BriefItem"
-     },
-     {
-      "$ref": "#/components/schemas/ReportItem"
-     },
-     {
-      "$ref": "#/components/schemas/CompactionItem"
-     }
-    ],
-    "discriminator": {
-     "propertyName": "type"
-    }
-   },
-   "SessionTurn": {
-    "type": "object",
-    "properties": {
-     "key": {
-      "type": "string"
-     },
-     "started": {
-      "type": "string"
-     },
      "cost_usd": {
+      "title": "Cost Usd",
       "type": "number"
      },
-     "items": {
-      "type": "array",
-      "items": {
-       "$ref": "#/components/schemas/SessionItem"
-      }
+     "state": {
+      "enum": [
+       "running",
+       "finished",
+       "stopped",
+       "failed",
+       "died",
+       "absent"
+      ],
+      "title": "State",
+      "type": "string"
      }
     },
     "required": [
-     "key",
-     "started",
-     "cost_usd",
-     "items"
+     "state",
+     "cost_usd"
     ],
-    "additionalProperties": false
+    "title": "RunUpdate",
+    "type": "object"
    },
-   "SessionView": {
-    "type": "object",
+   "StreamEvent": {
+    "additionalProperties": false,
+    "description": "One server-sent event: ``type`` is the SSE event name, ``seq`` its id.",
     "properties": {
-     "instance": {
+     "data": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RunUpdate"
+       },
+       {
+        "$ref": "#/components/schemas/UnitUpdate"
+       },
+       {
+        "$ref": "#/components/schemas/ConversationEntry"
+       },
+       {
+        "$ref": "#/components/schemas/Activity"
+       }
+      ],
+      "title": "Data"
+     },
+     "seq": {
+      "title": "Seq",
+      "type": "integer"
+     },
+     "type": {
+      "enum": [
+       "run",
+       "unit",
+       "conversation",
+       "activity"
+      ],
+      "title": "Type",
       "type": "string"
+     }
+    },
+    "required": [
+     "type",
+     "seq",
+     "data"
+    ],
+    "title": "StreamEvent",
+    "type": "object"
+   },
+   "UnitUpdate": {
+    "additionalProperties": false,
+    "description": "One unit instance's box in the run's tree.",
+    "properties": {
+     "can_steer": {
+      "description": "A steer to it can be sent now: the run runs and it is a team unit not stopped.",
+      "title": "Can Steer",
+      "type": "boolean"
+     },
+     "cost_usd": {
+      "description": "The spend booked to its turns (`cost.call` by instance).",
+      "title": "Cost Usd",
+      "type": "number"
      },
      "definition": {
+      "title": "Definition",
+      "type": "string"
+     },
+     "instance": {
+      "title": "Instance",
+      "type": "string"
+     },
+     "kind": {
+      "enum": [
+       "unit",
+       "overseer",
+       "colead"
+      ],
+      "title": "Kind",
       "type": "string"
      },
      "model": {
@@ -561,31 +373,100 @@
        {
         "type": "null"
        }
-      ]
+      ],
+      "default": null,
+      "description": "Its model member, as its spawn or seat recorded it.",
+      "title": "Model"
      },
-     "cost_usd": {
-      "type": "number"
+     "parent": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The instance it reports to; None for a top node.",
+      "title": "Parent"
      },
-     "turns": {
-      "type": "array",
-      "items": {
-       "$ref": "#/components/schemas/SessionTurn"
-      }
+     "status": {
+      "enum": [
+       "not_started",
+       "working",
+       "waiting",
+       "filed",
+       "failed",
+       "stopped"
+      ],
+      "title": "Status",
+      "type": "string"
+     },
+     "stopped_by": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "The parent whose stop ended it; None otherwise.",
+      "title": "Stopped By"
      }
     },
     "required": [
      "instance",
+     "parent",
      "definition",
-     "model",
+     "kind",
+     "status",
      "cost_usd",
-     "turns"
+     "can_steer"
     ],
-    "additionalProperties": false
+    "title": "UnitUpdate",
+    "type": "object"
+   },
+   "Channel": {
+    "additionalProperties": false,
+    "description": "A human channel a detached run may be launched with, and why it cannot run here when it cannot.",
+    "properties": {
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "available": {
+      "title": "Available",
+      "type": "boolean"
+     },
+     "why": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Why"
+     }
+    },
+    "required": [
+     "name",
+     "available"
+    ],
+    "title": "Channel",
+    "type": "object"
    },
    "ResearchRequest": {
-    "type": "object",
+    "additionalProperties": false,
+    "description": "Human request entering the reviewer-led process loop.",
     "properties": {
      "question": {
+      "minLength": 1,
+      "title": "Question",
       "type": "string"
      },
      "context": {
@@ -596,46 +477,149 @@
        {
         "type": "null"
        }
-      ]
+      ],
+      "default": null,
+      "title": "Context"
      },
      "constraints": {
-      "type": "array",
       "items": {
        "type": "string"
-      }
+      },
+      "title": "Constraints",
+      "type": "array"
      }
     },
     "required": [
      "question"
     ],
-    "additionalProperties": false
+    "title": "ResearchRequest",
+    "type": "object"
    },
-   "Grant": {
-    "type": "object",
+   "RunSummary": {
+    "additionalProperties": false,
+    "description": "One run: its question, where it stands, who attends it, what it spent and the report versions it published.",
     "properties": {
-     "spawn": {
-      "type": "array",
-      "items": {
-       "type": "string"
-      }
+     "id": {
+      "title": "Id",
+      "type": "string"
      },
-     "author_tools": {
-      "type": "array",
+     "question": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Question"
+     },
+     "started": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Started"
+     },
+     "state": {
+      "enum": [
+       "running",
+       "finished",
+       "stopped",
+       "failed",
+       "died",
+       "absent"
+      ],
+      "title": "State",
+      "type": "string"
+     },
+     "attended": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Attended"
+     },
+     "channel": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Channel"
+     },
+     "cost_usd": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Cost Usd"
+     },
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Error"
+     },
+     "resumable": {
+      "default": false,
+      "title": "Resumable",
+      "type": "boolean"
+     },
+     "reports": {
       "items": {
-       "type": "string"
-      }
+       "type": "integer"
+      },
+      "title": "Reports",
+      "type": "array"
      }
     },
-    "required": [],
-    "additionalProperties": false
+    "required": [
+     "id",
+     "state"
+    ],
+    "title": "RunSummary",
+    "type": "object"
    },
    "SeatSpec": {
-    "type": "object",
+    "additionalProperties": false,
+    "description": "One starting seat of a run: a unit instance the human spawns before launch.",
     "properties": {
      "name": {
+      "description": "The seat's instance name, unique in the run and its receipt source unless its definition names one: letters, digits and underscores, starting with a letter, at most 40 characters.",
+      "title": "Name",
       "type": "string"
      },
      "definition": {
+      "description": "The definition the seat instantiates (config/units/<definition>.yaml), by name.",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "title": "Definition",
       "type": "string"
      },
      "parent": {
@@ -646,9 +630,15 @@
        {
         "type": "null"
        }
-      ]
+      ],
+      "default": null,
+      "description": "The seat this seat reports to, by name; null for the root (exactly one seat).",
+      "title": "Parent"
      },
      "human": {
+      "default": false,
+      "description": "Whether the seat holds the human edge: its reports go to the human, the human's reply starts its next turn. The root only.",
+      "title": "Human",
       "type": "boolean"
      },
      "brief": {
@@ -659,176 +649,267 @@
        {
         "type": "null"
        }
-      ]
+      ],
+      "default": null,
+      "description": "The seat's first brief, written by the human before launch, as a parent briefs a child it spawns; null for none.",
+      "title": "Brief"
      },
      "edits": {
-      "type": "object",
-      "additionalProperties": true
+      "additionalProperties": true,
+      "description": "Field edits over the definition (field -> value), checked as a launch seat edit is.",
+      "title": "Edits",
+      "type": "object"
      }
     },
     "required": [
      "name",
      "definition"
     ],
-    "additionalProperties": false
+    "title": "SeatSpec",
+    "type": "object"
    },
-   "TopologyCaps": {
-    "type": "object",
+   "SessionEntry": {
+    "additionalProperties": false,
+    "description": "One item of a unit's conversation: a message (its text as segments), a tool call or a tool result.",
     "properties": {
-     "max_agents": {
-      "anyOf": [
-       {
-        "type": "integer"
-       },
-       {
-        "type": "null"
-       }
-      ]
+     "kind": {
+      "enum": [
+       "system",
+       "user",
+       "assistant",
+       "tool_call",
+       "tool_result"
+      ],
+      "title": "Kind",
+      "type": "string"
      },
-     "max_depth": {
-      "anyOf": [
-       {
-        "type": "integer"
+     "segments": {
+      "items": {
+       "discriminator": {
+        "mapping": {
+         "box": "#/components/schemas/BoxSegment",
+         "plain": "#/components/schemas/PlainSegment"
+        },
+        "propertyName": "type"
        },
-       {
-        "type": "null"
-       }
-      ]
+       "oneOf": [
+        {
+         "$ref": "#/components/schemas/PlainSegment"
+        },
+        {
+         "$ref": "#/components/schemas/BoxSegment"
+        }
+       ]
+      },
+      "title": "Segments",
+      "type": "array"
      },
-     "max_briefs": {
+     "name": {
       "anyOf": [
        {
-        "type": "integer"
+        "type": "string"
        },
        {
         "type": "null"
        }
-      ]
+      ],
+      "default": null,
+      "title": "Name"
+     },
+     "call_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Call Id"
+     },
+     "arguments": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Arguments"
+     },
+     "is_error": {
+      "default": false,
+      "title": "Is Error",
+      "type": "boolean"
      }
     },
-    "required": [],
-    "additionalProperties": false
+    "required": [
+     "kind"
+    ],
+    "title": "SessionEntry",
+    "type": "object"
+   },
+   "SessionTurn": {
+    "additionalProperties": false,
+    "description": "One turn of a unit, rebuilt from the ledger (``agents.history.turns_for``).",
+    "properties": {
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "event": {
+      "title": "Event",
+      "type": "string"
+     },
+     "task_receipt": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Task Receipt"
+     },
+     "entries": {
+      "items": {
+       "$ref": "#/components/schemas/SessionEntry"
+      },
+      "title": "Entries",
+      "type": "array"
+     }
+    },
+    "required": [
+     "id",
+     "event"
+    ],
+    "title": "SessionTurn",
+    "type": "object"
+   },
+   "SessionView": {
+    "additionalProperties": false,
+    "description": "A unit's whole recorded conversation in a run, turn by turn, and what its model calls cost.",
+    "properties": {
+     "run_id": {
+      "title": "Run Id",
+      "type": "string"
+     },
+     "instance": {
+      "title": "Instance",
+      "type": "string"
+     },
+     "cost_usd": {
+      "default": 0.0,
+      "title": "Cost Usd",
+      "type": "number"
+     },
+     "turns": {
+      "items": {
+       "$ref": "#/components/schemas/SessionTurn"
+      },
+      "title": "Turns",
+      "type": "array"
+     }
+    },
+    "required": [
+     "run_id",
+     "instance"
+    ],
+    "title": "SessionView",
+    "type": "object"
    },
    "Topology": {
-    "type": "object",
+    "additionalProperties": false,
+    "description": "A run's starting team: seats in one tree under a root holding the human edge, and the run's caps.",
     "properties": {
      "schema_version": {
       "const": 1,
+      "default": 1,
+      "description": "The version of this file's shape.",
+      "title": "Schema Version",
       "type": "integer"
      },
      "name": {
+      "description": "The topology's name.",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "title": "Name",
       "type": "string"
      },
      "seats": {
-      "type": "array",
+      "description": "The starting seats; exactly one is the root (no parent).",
       "items": {
        "$ref": "#/components/schemas/SeatSpec"
-      }
+      },
+      "title": "Seats",
+      "type": "array"
      },
      "caps": {
-      "$ref": "#/components/schemas/TopologyCaps"
+      "$ref": "#/components/schemas/TopologyCaps",
+      "description": "The run's caps under this topology."
      }
     },
     "required": [
      "name",
      "seats"
     ],
-    "additionalProperties": false
+    "title": "Topology",
+    "type": "object"
    },
-   "DesignSchemas": {
-    "type": "object",
+   "TopologyCaps": {
+    "additionalProperties": false,
+    "description": "The run's caps under this topology, each at most the run's configured value (``orchestration.yaml``);\nnull: the run's.",
     "properties": {
-     "request": {
-      "type": "object",
-      "additionalProperties": true
+     "max_agents": {
+      "anyOf": [
+       {
+        "minimum": 1,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Unit instances the run creates, starting seats included; null: the run's.",
+      "title": "Max Agents"
      },
-     "seat": {
-      "type": "object",
-      "additionalProperties": true
+     "max_depth": {
+      "anyOf": [
+       {
+        "minimum": 0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Generations of spawned units below the starting seats (depth 0); null: the run's.",
+      "title": "Max Depth"
      },
-     "caps": {
-      "type": "object",
-      "additionalProperties": true
-     },
-     "topology": {
-      "type": "object",
-      "additionalProperties": true
+     "max_briefs": {
+      "anyOf": [
+       {
+        "minimum": 1,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Briefs a parent hands one child: its spawn's and each rebrief; null: the run's.",
+      "title": "Max Briefs"
      }
     },
-    "required": [
-     "request",
-     "seat",
-     "caps",
-     "topology"
-    ],
-    "additionalProperties": false
-   },
-   "Template": {
-    "type": "object",
-    "properties": {
-     "name": {
-      "type": "string"
-     },
-     "summary": {
-      "type": "string"
-     },
-     "grant": {
-      "$ref": "#/components/schemas/Grant"
-     }
-    },
-    "required": [
-     "name",
-     "summary",
-     "grant"
-    ],
-    "additionalProperties": false
-   },
-   "Channel": {
-    "type": "object",
-    "properties": {
-     "name": {
-      "type": "string"
-     },
-     "attended": {
-      "type": "boolean"
-     }
-    },
-    "required": [
-     "name",
-     "attended"
-    ],
-    "additionalProperties": false
-   },
-   "Problem": {
-    "type": "object",
-    "properties": {
-     "path": {
-      "type": "string"
-     },
-     "message": {
-      "type": "string"
-     }
-    },
-    "required": [
-     "path",
-     "message"
-    ],
-    "additionalProperties": false
-   },
-   "Problems": {
-    "type": "object",
-    "properties": {
-     "problems": {
-      "type": "array",
-      "items": {
-       "$ref": "#/components/schemas/Problem"
-      }
-     }
-    },
-    "required": [
-     "problems"
-    ],
-    "additionalProperties": false
+    "title": "TopologyCaps",
+    "type": "object"
    },
    "CheckBody": {
     "type": "object",
@@ -847,13 +928,13 @@
        {
         "type": "null"
        }
-      ]
+      ],
+      "default": null
      }
     },
     "required": [
      "request",
-     "topology",
-     "channel"
+     "topology"
     ],
     "additionalProperties": false
    },
@@ -874,20 +955,32 @@
        {
         "type": "null"
        }
-      ]
+      ],
+      "default": null
+     },
+     "run_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
      },
      "new_id": {
-      "type": "boolean"
+      "type": "boolean",
+      "default": false
      }
     },
     "required": [
      "request",
-     "topology",
-     "channel"
+     "topology"
     ],
     "additionalProperties": false
    },
-   "LaunchCreated": {
+   "Launched": {
     "type": "object",
     "properties": {
      "run_id": {
@@ -916,6 +1009,18 @@
     "required": [
      "duplicate",
      "run_id"
+    ],
+    "additionalProperties": false
+   },
+   "Refused": {
+    "type": "object",
+    "properties": {
+     "reason": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "reason"
     ],
     "additionalProperties": false
    },
@@ -979,17 +1084,28 @@
     ],
     "additionalProperties": false
    },
-   "ErrorBody": {
+   "Templates": {
     "type": "object",
-    "properties": {
-     "detail": {
+    "additionalProperties": {
+     "type": "object",
+     "additionalProperties": true
+    }
+   },
+   "DesignSchemas": {
+    "type": "object",
+    "additionalProperties": {
+     "type": "object",
+     "additionalProperties": true
+    }
+   },
+   "Models": {
+    "type": "object",
+    "additionalProperties": {
+     "type": "array",
+     "items": {
       "type": "string"
      }
-    },
-    "required": [
-     "detail"
-    ],
-    "additionalProperties": false
+    }
    }
   }
  }

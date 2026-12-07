@@ -6,15 +6,15 @@ const view = () => useRunView.getState().runs['r-live']
 
 describe('row F — run view store', () => {
   test('F3 unit upserts by instance', () => {
-    useRunView.getState().apply('r-live', { type: 'unit', seq: 1, data: f.units[3] })
-    useRunView.getState().apply('r-live', { type: 'unit', seq: 2, data: { ...f.units[3], status: 'filed' } })
+    useRunView.getState().apply('r-live', { type: 'unit', seq: 1, data: f.unitById('a1') })
+    useRunView.getState().apply('r-live', { type: 'unit', seq: 2, data: { ...f.unitById('a1'), status: 'filed' } })
     expect(Object.keys(view().units)).toEqual(['a1'])
     expect(view().units.a1.status).toBe('filed')
   })
 
   test('F3 run replaces the summary', () => {
-    useRunView.getState().apply('r-live', { type: 'run', seq: 1, data: f.runs[0] })
-    useRunView.getState().apply('r-live', { type: 'run', seq: 2, data: { ...f.runs[0], state: 'stopped' } })
+    useRunView.getState().apply('r-live', { type: 'run', seq: 1, data: f.runUpdate('r-live') })
+    useRunView.getState().apply('r-live', { type: 'run', seq: 2, data: { ...f.runUpdate('r-live'), state: 'stopped' } })
     expect(view().run?.state).toBe('stopped')
   })
 
@@ -37,7 +37,7 @@ describe('row F — run view store', () => {
   test('F3 runs are kept apart; reset empties one', () => {
     const s = useRunView.getState()
     s.apply('r-live', { type: 'unit', seq: 1, data: f.units[0] })
-    s.apply('r-done', { type: 'unit', seq: 1, data: f.units[1] })
+    s.apply('r-done', { type: 'unit', seq: 1, data: f.unitById('librarian_io') })
     s.reset('r-live')
     expect(Object.keys(useRunView.getState().runs['r-done'].units)).toEqual(['librarian_io'])
     expect(useRunView.getState().runs['r-live']?.units ?? {}).toEqual({})

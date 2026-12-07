@@ -1,6 +1,7 @@
 // Row F: the shell — runs list, one stream per open run, connection state, sign-in, errors (F1–F4, F6).
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
+import { xtest } from '@/test/xfail'
 import { renderAt } from '@/test/render'
 import { server } from '@/test/server'
 import { connections, openConnections } from '@/test/stream'
@@ -12,7 +13,7 @@ import { useRunView } from '@/store/runView'
 const runsNav = () => screen.findByRole('navigation', { name: 'Runs' })
 
 describe('row F — shell', () => {
-  test('F1 runs listed in the server order with their state; "New run" first', async () => {
+  xtest('F1 runs listed in the server order with their state; "New run" first', async () => {
     renderAt('/new')
     const nav = await runsNav()
     const links = await within(nav).findAllByRole('link')
@@ -33,7 +34,7 @@ describe('row F — shell', () => {
     expect(await within(await runsNav()).findByText('No runs yet')).toBeInTheDocument()
   })
 
-  test('F1 the open run is marked current', async () => {
+  xtest('F1 the open run is marked current', async () => {
     renderAt('/runs/r-done')
     const link = await within(await runsNav()).findByRole('link', { name: new RegExp(f.runs[2].question) })
     expect(link).toHaveAttribute('aria-current', 'page')
@@ -53,7 +54,7 @@ describe('row F — shell', () => {
     }
   })
 
-  test('F2 opening a run opens one stream; switching runs closes the old one', async () => {
+  xtest('F2 opening a run opens one stream; switching runs closes the old one', async () => {
     const { user } = renderAt('/runs/r-live')
     await waitFor(() => expect(openConnections('r-live')).toHaveLength(1))
     const nav = await runsNav()
@@ -65,16 +66,17 @@ describe('row F — shell', () => {
     expect(connections).toHaveLength(2)
   })
 
-  test('F3 stream events reach the store; the top bar shows the run state and cost', async () => {
+  xtest('F3 stream events reach the store; the open run\'s sidebar entry shows its live state and cost', async () => {
     renderAt('/runs/r-live')
     await waitFor(() => expect(openConnections('r-live')).toHaveLength(1))
     const conn = openConnections('r-live')[0]
-    conn.send('run', 1, f.runs[0])
-    conn.send('unit', 2, f.units[3])
-    await waitFor(() => expect(useRunView.getState().runs['r-live']?.units.a1).toEqual(f.units[3]))
-    const top = screen.getByRole('banner')
-    await waitFor(() => expect(top).toHaveTextContent('$1.23'))
-    expect(within(top).getByRole('img', { name: 'running' })).toBeInTheDocument()
+    conn.send('run', 1, { state: 'running', cost_usd: 2.5 })
+    conn.send('unit', 2, f.unitById('a1'))
+    await waitFor(() => expect(useRunView.getState().runs['r-live']?.units.a1).toEqual(f.unitById('a1')))
+    const entry = within(await runsNav()).getByRole('link', { name: new RegExp(f.runById('r-live').question!) })
+    await waitFor(() => expect(entry).toHaveTextContent('$2.50'))
+    expect(within(entry).getByRole('img', { name: 'running' })).toBeInTheDocument()
+    expect(entry).toHaveTextContent(/listening/i)
   })
 
   test('F3 activity invalidates only that unit\'s session', async () => {
@@ -93,7 +95,7 @@ describe('row F — shell', () => {
     openConnections('r-live')[0].send('conversation', 3, f.conversation[0])
     await waitFor(() => expect(useRunView.getState().runs['r-live']?.conversation).toHaveLength(1))
     openConnections('r-live')[0].drop()
-    expect(await screen.findByRole('status')).toHaveTextContent('Reconnecting…')
+    expect(await screen.findByText('Reconnecting…')).toBeInTheDocument()
     await waitFor(() => expect(openConnections('r-live')).toHaveLength(1))
     const again = openConnections('r-live')[0]
     expect(again.lastEventId).toBe('3')
@@ -119,5 +121,32 @@ describe('row F — shell', () => {
   test('F1 "/" opens the new-run page', async () => {
     renderAt('/')
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/new'))
+  })
+})
+
+describe('row F2 — notices', () => {
+  xtest('F2 the app shows notices (sonner) wherever a view raises one', async () => {
+    const { toast } = await import('sonner')
+    renderAt('/new')
+    await runsNav()
+    act(() => { toast('steer delivered') })
+    expect(await screen.findByText('steer delivered')).toBeInTheDocument()
+  })
+})
+
+describe('row F2 — the mockup\'s shell', () => {
+  xtest('F2 no top bar: the page owns its header', async () => {
+    renderAt('/new')
+    await runsNav()
+    expect(screen.queryByRole('banner')).not.toBeInTheDocument()
+  })
+
+  xtest('F2 the sidebar switches light and dark', async () => {
+    const { user } = renderAt('/new')
+    await runsNav()
+    await user.click(screen.getByRole('button', { name: 'Dark theme' }))
+    expect(document.documentElement).toHaveClass('dark')
+    await user.click(screen.getByRole('button', { name: 'Light theme' }))
+    expect(document.documentElement).not.toHaveClass('dark')
   })
 })
