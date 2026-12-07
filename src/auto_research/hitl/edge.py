@@ -3,7 +3,8 @@
 Every human question of a run reaches one :class:`HumanEdge`: it waits on the run's channel (Telegram, the
 terminal, …, or none for ``--human ui``) and on an answer from the UI at once. The first answer wins and the
 other wait is cancelled; a UI answer is echoed to the channel. ``HumanResponse.source`` names where the answer
-came from (``ui``, or the channel's own name), so the reply lines can carry it.
+came from (``ui``, or the channel's name in ``hitl.resolve.CHANNELS``), so the reply lines can carry it. A channel
+that fails (an error, not its timeout) leaves the UI answering for the rest of the response window (row T1).
 
 ```
  question ─► HumanEdge ─┬─ channel(query)        (inner; absent for --human ui)
@@ -37,7 +38,7 @@ class HumanEdge:
     so the edge offers exactly what its channel offers (``attach_commands``, ``start``, ``aclose``, …).
     """
 
-    def __init__(self, inner: HumanHandler | None, *, monitor: Any = None, run_control: Any = None) -> None:
+    def __init__(self, inner: HumanHandler | None = None, *, monitor: Any = None, run_control: Any = None) -> None:
         self._inner = inner
         self.monitor = monitor
         self.run_control = run_control
@@ -82,7 +83,8 @@ class HumanEdge:
         return True, ""
 
     async def notify(self, text: str) -> None:
-        """A notice to the human: recorded on the run's ledger (``hitl.notice``), then sent to the channel."""
+        """A notice to the human: recorded on the run's ledger (``hitl.notice``, which the UI shows), then sent
+        to the channel. Only the channel's post tells a person (:func:`channel_notify`); the line alone does not."""
         if self.monitor is not None:
             await self.monitor.record("channel", "hitl.notice", level=3, actor="human",
                                       summary=f"notice to the human: {text[:80]}", data={"text": text})
@@ -96,21 +98,29 @@ class HumanEdge:
         ui: asyncio.Future = asyncio.get_running_loop().create_future()
         self._open[query.id] = ui
         channel: asyncio.Future | None = None
+        loop = asyncio.get_running_loop()
+        window, asked = _resolve.response_timeout_s(), loop.time()
         try:
             if self._inner is None:
-                got = await _wait_ui(ui, self.run_control)
-                if got == STOP_SENTINEL:
-                    return HumanResponse(query_id=query.id, answer=STOP_SENTINEL, source=UI)
-                text, source = got
-                return HumanResponse(query_id=query.id, answer=text, source=source)
+                return _from_ui(query, await _wait_ui(ui, self.run_control, window))
             channel = asyncio.ensure_future(resolve_human(self._inner, query))
             await asyncio.wait({channel, ui}, return_when=asyncio.FIRST_COMPLETED)
             if not ui.done():  # the channel answered (or failed) first
-                ui.cancel()
-                response = channel.result()
-                if response.source is None:
-                    response = response.model_copy(update={"source": self._derived_source()})
-                return response
+                error = _error_of(channel)
+                if error is None:
+                    ui.cancel()
+                    response = channel.result()
+                    if response.source is None:
+                        response = response.model_copy(update={"source": self._derived_source()})
+                    return response
+                # The channel failed (ruling 7): said where the UI reads it; the UI answers for the rest of
+                # the window, and when it does not, the channel's error is the caller's, as before.
+                await self._channel_failed(query, error)
+                try:
+                    got = await _wait_ui(ui, self.run_control, max(0.0, window - (loop.time() - asked)))
+                except TimeoutError:
+                    raise error from None
+                return _from_ui(query, got)
             # The UI answered first (an answer it was told was taken wins a tie with the channel).
             dropped = _answer_of(channel)
             channel.cancel()
@@ -132,9 +142,24 @@ class HumanEdge:
             if channel is not None and not channel.done():
                 channel.cancel()
 
-    def _derived_source(self) -> str:
-        """The channel's name for an answer whose connector names no source of its own."""
-        return getattr(self._inner, "__name__", None) or type(self._inner).__name__
+    def _derived_source(self) -> str | None:
+        """The channel's name (``hitl.resolve.CHANNELS``) for an answer whose connector names no source of its
+        own: a stand-in's is the connector it stands in for (``stands_in_for``); ``None`` for a handler the
+        table does not hold (a class name is never a source)."""
+        return _resolve.channel_of(self._inner)
+
+    async def _channel_failed(self, query: HumanQuery, error: BaseException) -> None:
+        """Record the channel's failure and a notice the UI shows, worded ``<Channel> failed: <symptom>;
+        answer here``."""
+        name = _resolve.channel_of(self._inner)
+        label = name.capitalize() if name else "The human channel"
+        symptom = str(error) or type(error).__name__
+        await self._record("hitl.channel_error", level=2,
+                           summary=f"the channel failed on {query.id}; the UI still answers: {error!r}",
+                           data={"query_id": query.id, "channel": name, "error": repr(error)})
+        text = f"{label} failed: {symptom}; answer here"
+        await self._record("hitl.notice", level=3, summary=f"notice to the human: {text[:80]}",
+                           data={"text": text, "query_id": query.id})
 
     def _spawn_echo(self, text: str, source: str, dropped: bool) -> None:
         if getattr(self._inner, "notify", None) is None:
@@ -162,6 +187,31 @@ class HumanEdge:
             await self.monitor.record("channel", event, level=level, actor="human", summary=summary, data=data)
 
 
+def channel_notify(handler: Any) -> Any:
+    """The ``notify`` that posts to a person on ``handler``'s channel, or ``None`` where none does: through a
+    :class:`HumanEdge`, its channel's (a UI-only edge's ``None``: a ``hitl.notice`` line alone tells nobody;
+    ruling 5); any other handler, its own. A caller asking "was the human told?" reads this."""
+    if isinstance(handler, HumanEdge):
+        return getattr(handler.inner, "notify", None)
+    return getattr(handler, "notify", None)
+
+
+def _from_ui(query: HumanQuery, got: Any) -> HumanResponse:
+    """The response to ``query`` from a UI wait's result (``(text, source)``, or the stop's sentinel)."""
+    if got == STOP_SENTINEL:
+        return HumanResponse(query_id=query.id, answer=STOP_SENTINEL, source=UI)
+    text, source = got
+    return HumanResponse(query_id=query.id, answer=text, source=source)
+
+
+def _error_of(channel: asyncio.Future) -> BaseException | None:
+    """The channel's error when its call failed (not its own timeout, which ends the question), else ``None``."""
+    if channel.cancelled():
+        return None
+    error = channel.exception()
+    return None if error is None or isinstance(error, TimeoutError) else error
+
+
 def _answer_of(channel: asyncio.Future) -> HumanResponse | None:
     """The channel's answer when its call finished with one, else ``None``."""
     if not channel.done() or channel.cancelled() or channel.exception() is not None:
@@ -169,11 +219,10 @@ def _answer_of(channel: asyncio.Future) -> HumanResponse | None:
     return channel.result()
 
 
-async def _wait_ui(ui: asyncio.Future, run_control: Any) -> Any:
+async def _wait_ui(ui: asyncio.Future, run_control: Any, window: float) -> Any:
     from auto_research.hitl.commands import wait_reply_or_stop
 
-    # Read through the module attribute, so the response window is the configured one (and a test's).
-    return await wait_reply_or_stop(ui, run_control, _resolve.response_timeout_s())
+    return await wait_reply_or_stop(ui, run_control, window)
 
 
-__all__ = ["HumanEdge", "UI"]
+__all__ = ["HumanEdge", "UI", "channel_notify"]

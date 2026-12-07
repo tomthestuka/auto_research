@@ -937,7 +937,8 @@ class Run:
     ``provider``: the vendor every seat's member names (its capability-table stand-in ``fake``).
     ``human``: the person at the human channel, a :class:`ScriptedHuman` or its list of replies;
     wired as ``run_research`` wires a ``human_handler``, so ``human`` is a channel address. ``None``: no
-    human attends.
+    human attends. ``human_handler`` is what the run is given: the person inside the run's human edge
+    (``hitl.edge.HumanEdge``), wrapped at the channel as ``run_research`` wraps it (``resolve_handler``).
     ``pipeline``: the coding pipeline as production runs it for its holder (the coder, the gate, the
     co-lead's review, the commit); a turn scripts its faked actors with ``Run.turn``'s ``coder``,
     ``colead`` and ``compactor``. The toolkit then holds no store tool, so the gate judges a change
@@ -996,6 +997,11 @@ class Run:
         self.overseer_model: ScriptedProvider | None = None
         self.worker_count = workers
         self.human = human if human is None or isinstance(human, ScriptedHuman) else ScriptedHuman(human)
+        #: The run's human handler: the person at the channel inside the edge, as ``run_research`` resolves
+        #: a given handler (``hitl.resolve.resolve_handler``; ruling 6); ``None`` when no human attends.
+        from auto_research.hitl.resolve import resolve_handler
+
+        self.human_handler = None if self.human is None else resolve_handler(self.human, None)
         self.pipeline = pipeline
         #: The role whose seat holds the coding pipeline grant (``pipeline``), on a ``deepseek`` member.
         self.holder = _check(holder)
@@ -1110,7 +1116,8 @@ class Run:
         from auto_research.env import RUNTIME_DIR_ENV
         from auto_research.graph.router import RouteState, Router
         from auto_research.graph.runtime import (
-            RunLaunch, RunSeats, end_run, launch_topology, prepare_run_environments, report_formats_for, wire_seats,
+            RunLaunch, RunSeats, _bind_edge, end_run, launch_topology, prepare_run_environments, report_formats_for,
+            wire_seats,
         )
         from auto_research.models import registry
         from auto_research.monitor import RunMonitor
@@ -1199,6 +1206,9 @@ class Run:
             raise env_error  # production runs on with receipts unstamped; a freeze run needs them stamped
         control = RunControl(ledger=monitor)  # the inbox recorded on the run's ledger, as run_research binds it
         launch.hold(control)
+        # The human edge's notices on the run's ledger and a stop's unblock of its questions, as
+        # run_research binds them.
+        _bind_edge(self.human_handler, monitor=monitor, run_control=control)
         control.register_run_task(asyncio.current_task())
         stack.callback(control.register_run_task, None)
         self.control = control
@@ -1211,7 +1221,7 @@ class Run:
             await wire_seats(
                 seats, topology=launch_topology(self._topology()), run_id=self.run_id, orch=orch,
                 keys=launch.keys, monitor=monitor, run_control=control, sandbox_settings=settings,
-                closing=setup, human_handler=self.human,
+                closing=setup, human_handler=self.human_handler,
             )
         except BaseException:
             await setup.aclose()
@@ -1221,7 +1231,7 @@ class Run:
         setup.pop_all()
         stack.push_async_callback(
             end_run, control, sandboxes=seats.sandboxes, mcp_client=seats.mcp_client, launch=launch,
-            human_handler=self.human, monitor=monitor, spawner=seats.spawner,
+            human_handler=self.human_handler, monitor=monitor, spawner=seats.spawner,
         )
         # Before the teardown, as run_research's (graph.runtime: "nothing may cancel this task from
         # here on"): a stop's cancel sent once its steps end never lands in end_run (row TT, item 2).
@@ -1242,7 +1252,7 @@ class Run:
         self.receipts = ReceiptStore.for_run(run_dir(self.run_id))
         self.route_router = Router(
             root=seats.root, request=ResearchRequest(question=QUESTION), human=True, brief=None,
-            human_handler=self.human, monitor=monitor, receipts=self.receipts, run_id=self.run_id,
+            human_handler=self.human_handler, monitor=monitor, receipts=self.receipts, run_id=self.run_id,
             formats=report_formats_for(orch))
         self.route = RouteState()
         # The worker's data: a reduced product inside the run's workspace, which its jail reaches.

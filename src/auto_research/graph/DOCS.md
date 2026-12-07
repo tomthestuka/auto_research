@@ -83,7 +83,9 @@ nothing re-spawns recursively.
   and runs the router. Every run holds the overseer (row ON; `units.overseer`), recorded on `run.start`
   as `overseer: true`; a resume runs as its launch recorded (a run launched before row ON, holding no key,
   resumes without it). A `HarnessFault` that ends the run untold is sent to the human first
-  (`_tell_human_of_fault`; `run.error` carries `human_told`); `run.summary` and `run.metrics` follow
+  (`_tell_human_of_fault`; `run.error` carries `human_told`, true only when a channel posted it:
+  `hitl.edge.channel_notify`, so a UI-only or terminal run records the human untold, ruling 5); the stop
+  checklist likewise reads `sent` only through a channel that posts (else skipped, recorded for the UI); `run.summary` and `run.metrics` follow
   `run.finish` or `run.error`. `run.finish` carries `final_state` (as JSON) and the report paths
   (`report_jsonl`, `report_latex`, `report_pdf`, `report_html`), what a reader rebuilds the run from.
   **The run's lock and end marker** (row L): `run_research` holds the run's lock (`hold_run`, `run_lock`)
@@ -436,3 +438,7 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   process is gone (L-1); `run_research_nohup` raises `RunDied` "the resume was refused: …" when the resume it launched
   ended `refused` (L-2), launches off the event loop (`asyncio.to_thread`, L-7); `run_status` reads only the ledger's
   last 64 KiB (`_ends_with_run_end`, L-6); a backend gone without an end is named so (L-10).
+- 2026-12-07 — Row T1 (module ui_runtime): `_run_research` loads `.env` (`env.load_env_file`) before it builds the
+  human handler ([F31]); `check_launch` refuses the channel at `/channel` by `hitl.resolve.channel_problem` (an
+  unknown name, `auto`, `cli`, unset variables) and reads attendance as `channel != "none"`; `_tell_human_of_fault`
+  and the stop checklist count the human told only through a channel's own `notify` (ruling 5).

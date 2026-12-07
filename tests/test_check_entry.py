@@ -67,7 +67,7 @@ def test_a_channel_given_to_a_root_without_the_human_edge_is_refused_there(runti
     topology = _default()
     root = next(i for i, seat in enumerate(topology["seats"]) if seat.get("parent") is None)
     topology["seats"][root]["human"] = False
-    code, problems = _check(tmp_path, {"request": {"question": "q"}, "topology": topology, "channel": "telegram"})
+    code, problems = _check(tmp_path, {"request": {"question": "q"}, "topology": topology, "channel": "ui"})
     assert code == 1 and problems[0]["path"] == f"/topology/seats/{root}/human"
     assert _check(tmp_path, {"request": {"question": "q"}, "topology": topology, "channel": "none"}) == (0, [])
 

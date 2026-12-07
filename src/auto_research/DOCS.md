@@ -75,7 +75,8 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   the live configuration *from* the tracked `.example` templates, which live in the repository
   whatever a run is configured with. Secrets likewise stay at the repository root — an API key is a
   property of the machine, not of the experiment.
-- `auto_research.env.check_required_env()` loads the repo-root `.env` with
+- `auto_research.env.check_required_env()` loads the repo-root `.env` (`env.load_env_file`, the one load,
+  which `run_research` also makes before it builds the human handler, [F31]) with
   `override=False` and validates required keys before SDK clients are constructed. The source keys
   (ADS, Tavily) are fixed; the **model keys are derived from `config/models.yaml`** — a provider a
   role names implies its SDK's variable (`provider_key_aliases`, which derives the standard name
@@ -218,9 +219,10 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   definition field but `name`, `edits.model` an enum of the unit-facing roles, `units.spawn.choosable_members`, as `<role>` and
   `<role>/<member>`), `templates()`
   (the configuration's definitions less `RUN_ONLY_DEFINITIONS`), `models()`, `default_topology()`,
-  `channels()` (`ui`, `none`; `cli` never, "a detached run has no terminal"; a connector while every
-  variable its `ENV_VARS` names is set where the launch finds it, `env.env_names_set`: this process or the
-  `.env` it loads, names only; `why` naming those unset). Check and actions:
+  `channels()` (every name of the one channel table, `hitl.resolve.CHANNELS`, available when
+  `hitl.resolve.channel_problem` finds nothing, its words in `why`: `cli` never, a connector while every variable
+  its entry names is set where the launch finds it, `env.env_names_set`, names only); `_channel_of` maps
+  `run.start`'s recorded class name through the table (`channel_named`), `None` for one a detached run cannot use. Check and actions:
   `check(request, topology, channel) -> [Problem]` (`python -m auto_research --check <file>`, row C: exit 0
   with `[]`, exit 1 with at least one problem; any other answer, a crash's exit 1 with no list included, raises, as does no answer within
   `ui_check_timeout_s`, `env.runtime_timeouts().ui_check_s`);
@@ -330,6 +332,8 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
 
 - `RunMonitor` — async-safe event collector and renderer from
   `auto_research.monitor`.
+- `load_env_file()` — loads the repository's `.env` into the process (python-dotenv, `override=False`); the
+  one load, called by `check_required_env` and by `run_research` before the human handler is built ([F31]).
 - `check_required_env()` — loads `.env` without overriding existing process
   environment variables, then raises a clear error if any required key group is absent. A member on
   its own vendor's official harness (row AUTH) is also satisfied by its login: the group gains
@@ -565,3 +569,7 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   retired); `open_questions` lists a coding agent's questions by their `query_id`.
 - 2026-12-07 — Row L review: `run_summary` probes the lock before reading the ledger (L-4); a coding agent's question
   closes with the process that asked it (a `run.end` after it, L-3).
+- 2026-12-07 — Row T1 (module ui_runtime): `run_access` reads the one channel table (`hitl.resolve.CHANNELS`;
+  `_HANDLERS` and `_connectors` retired): `channels`, `_channel_of`, `launch`'s refusal of a non-detached channel;
+  `check` refuses the channel at `/channel` through the `--check` entry; `env.load_env_file()` factored out of
+  `check_required_env` and called by `run_research` before the handler is built ([F31]).

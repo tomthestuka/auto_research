@@ -401,11 +401,12 @@ def test_a_key_scoped_error_rotates_only_the_runs_own_keys(tmp_path, monkeypatch
 
 
 def test_a_failed_human_script_reaches_the_seat_as_a_channel_fault_and_fails_the_turn(tmp_path):
-    """The human is called from the channel's task: a query past its script is a channel fault the
-    seat hears at once, and the turn raises the script's error."""
+    """The human is called from the channel's task: a query past its script is a channel fault, which leaves
+    the UI answering for the rest of the response window (row T1, ruling 7); the seat hears the fault when the
+    window ends (a short one here), and the turn raises the script's error."""
 
     async def go():
-        async with open_run(tmp_path, human=[]) as run:
+        async with open_run(tmp_path, human=[], config={"human_response_timeout_s": 1}) as run:
             ask = ("message", {"to": "human", "text": "Which product should I tabulate?"})
             await run.turn("worker", [ask, ("wait_for_reply", {}), *run.file_script("worker")])
 

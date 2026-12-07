@@ -11,6 +11,7 @@ from typing import Sequence
 
 from auto_research.graph import run_research
 from auto_research.graph.runtime import ResumeRefused, hold_run
+from auto_research.hitl.resolve import CHANNELS
 from auto_research.monitor import RunMonitor, default_monitor_jsonl_path, validate_chatter
 from auto_research.run_control import UserInterruptionError
 from auto_research.sandbox.workspace import resolve_record, run_dir
@@ -54,7 +55,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--human",
-        choices=("auto", "cli", "none", "slack", "telegram", "ui", "whatsapp"),
+        choices=("auto", *CHANNELS),
         default="auto",
         help=(
             "Channel a blocked agent uses to reach you. 'auto' (default) picks the terminal "

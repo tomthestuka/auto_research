@@ -613,7 +613,10 @@ class SeatRouter:
     # ── plumbing ─────────────────────────────────────────────────────────────
     async def _notify_human(self, text: str) -> None:
         """A notice to the human on the connector (``notify``); a connector without one, or one
-        that raises, is recorded (``channel.notice.error``), never the resume's failure."""
+        that raises, is recorded (``channel.notice.error``), never the resume's failure. A human edge whose
+        channel posts nothing records the notice for the UI and reads as undelivered (ruling 5)."""
+        from auto_research.hitl.edge import channel_notify
+
         notify = getattr(self.human_handler, "notify", None)
         try:
             if notify is None:
@@ -621,6 +624,8 @@ class SeatRouter:
             result = notify(text)
             if asyncio.iscoroutine(result):
                 await result
+            if channel_notify(self.human_handler) is None:
+                raise RuntimeError("the channel cannot post a notice (recorded on the ledger for the UI)")
         except Exception as exc:  # noqa: BLE001 — the fault is the news; a failed notice is recorded
             await self._record(
                 "channel.notice.error", level=2, actor=HUMAN,
@@ -629,7 +634,11 @@ class SeatRouter:
             )
 
     async def _mirror(self, text: str) -> None:
-        notify = getattr(self.human_handler, "notify", None) if self.mirror else None
+        """A seat-to-seat text mirrored to the human's channel, straight to the channel's ``notify``: no
+        ``hitl.notice`` line (the UI shows ``channel.message``; ruling 5)."""
+        from auto_research.hitl.edge import channel_notify
+
+        notify = channel_notify(self.human_handler) if self.mirror else None
         if notify is None:
             return
 

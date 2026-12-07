@@ -351,12 +351,14 @@ def test_a_seat_without_a_spawn_right_is_told_of_no_child_unit():
 
 
 def test_a_message_to_the_human_is_kept_in_the_seats_exchange(tmp_path):
-    """The seat hands the channel its exchange with the human (C4); the channel never reaches into it."""
+    """The seat hands the channel its exchange with the human (C4); the channel never reaches into it. The seat
+    waits for the reply inside its turn, so it never arrives after the turn filed (which would resume the seat on
+    a model call no script holds: the human edge answers a few loop steps later than a bare handler, row T1)."""
 
     async def go():
         async with open_run(tmp_path, human=ScriptedHuman([lambda query: "noted"], optional=True)) as run:
             await run.turn("worker", [("message", {"to": "human", "text": "Which band do you want?"}),
-                                      *run.file_script("worker")])
+                                      ("wait_for_reply", {}), *run.file_script("worker")])
             return run._seat("worker").human_exchange
 
     assert ("to", "Which band do you want?") in _run(go())

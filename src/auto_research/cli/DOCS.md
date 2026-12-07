@@ -37,8 +37,8 @@ the run, and prints the root's last report (whether it was accepted, and its rat
   running"). How the run ended is its ledger's last line, `run.end {status}` (`finished`, `stopped`: exit
   130, `failed`: a crash, re-raised, `refused`: a refused resume or launch, re-raised), written by
   `run_research`; no `result.json` (retired, row L). Exit codes are unchanged.
-- `--human {auto,cli,none,slack,telegram,ui,whatsapp}` (default `auto`): the raise-to-human channel a
-  blocked agent uses, passed as `run_research(human_channel=…)`. `auto` picks the terminal
+- `--human {auto,ui,none,cli,telegram,slack,whatsapp}` (default `auto`; the names of `hitl.resolve.CHANNELS`
+  plus `auto`): the raise-to-human channel a blocked agent uses, passed as `run_research(human_channel=…)`. `auto` picks the terminal
   (stdin) when interactive, else the configured connector; `ui` takes answers from the agent map
   only; `none` runs headless.
 
@@ -90,3 +90,6 @@ the run, and prints the root's last report (whether it was accepted, and its rat
   minting the run id when none is given; `result.json`, `_result_path` and `_write_result` retired: the ledger's last
   line `run.end` is the end marker (`run.finish` carries the final state and report paths, `run.metrics` the
   counters). Residual (ruled): the terminal channel's `input()` is left waiting when a UI answer wins.
+- 2026-12-07 — Row T1 (module ui_runtime): `--human`'s choices are `auto` plus the names of the one channel table
+  (`hitl.resolve.CHANNELS`); `--check` refuses at `/channel` `auto`, an unknown name, a channel a detached run cannot
+  use (`cli`) and one whose variables are unset (`hitl.resolve.channel_problem`, the one implementation).

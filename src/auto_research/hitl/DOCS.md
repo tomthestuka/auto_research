@@ -108,7 +108,14 @@ fabrication, no silent hang: with no handler wired `human` is not an address, an
 - **`resolve.py`** — the auto-detection chokepoint (decision #4): `resolve_handler` picks a
   concrete handler by precedence (explicit handler → explicit channel → **auto**, where
   `sys.stdin.isatty()` → CLI else the `orchestration.yaml: human_channel` default).
-  `build_human_handler` is the name→connector factory. `make_human_channel_check` builds the
+  `CHANNELS` is the one table of human channels (row T1): name (`ui`, `none`, `cli`, `telegram`, `slack`,
+  `whatsapp`) → `ChannelEntry(handler, env_vars, detached)`, `handler` the `(module, attribute)` of its class or
+  function (`None` for `none`), `env_vars` the variable names its connector reads (each connector's `ENV_VARS`
+  is this tuple, the same object), `detached` whether a detached run may be attended on it (`cli` not). It is
+  read by `build_human_handler`, the CLI's `--human` choices (plus `auto`), `run_access` (`channels`,
+  `_channel_of`, `launch`) and the launch check (`channel_problem`, `/channel`). `channel_of(handler)` names a
+  handler by the table (a stand-in by the connector its `stands_in_for` names); `channel_named(recorded)`
+  maps `run.start`'s recorded class name (or a name) back. `make_human_channel_check` builds the
   launch-time preflight ping (decision #5). Every attended handler leaves `resolve_handler` wrapped in
   one `HumanEdge` (an edge is kept as it is; `None` stays `None`).
 - **`edge.py`** — the human edge on two front-ends (step 6b row H, user ruling 2026-12-07):
@@ -121,10 +128,20 @@ fabrication, no silent hang: with no handler wired `human` is not an address, an
   tasks once bound), so a slow channel delays nothing; a failed echo is recorded `hitl.echo_error`, the
   answer stands. With no inner (`--human ui`) the wait is
   `commands.wait_reply_or_stop`, bounded by `resolve.response_timeout_s()`: a stop returns
-  `STOP_SENTINEL`, the window's end raises `TimeoutError`. Every other attribute is the channel's
+  `STOP_SENTINEL`, the window's end raises `TimeoutError`. A channel that fails (an error, not its own
+  `TimeoutError`; ruling 7, row T1) leaves the UI answering for the rest of the window: recorded
+  `hitl.channel_error {query_id, channel, error}` and `hitl.notice` "<Channel> failed: <symptom>; answer here";
+  the window's end raises the channel's error, as it would have without the UI. Every other attribute is the channel's
   (`attach_commands`, `in_flight_commands`, `start`, `aclose`, …), so the edge offers what its channel
-  offers. `HumanResponse.source` is `ui` for a UI answer, else the connector's own (`telegram`, `cli`),
-  else a name derived from the channel. The preflight ping goes through the edge, so the UI answers it
+  offers. `HumanResponse.source` is `ui` for a UI answer, else the table's channel name: the connector's
+  own (`telegram`, `cli`, `slack`, `whatsapp` each set it), else `resolve.channel_of(inner)` (a stand-in by
+  the connector it stands in for), `None` for a handler the table does not hold; never a class name.
+  **Told** (ruling 5): only a channel's post tells a person. `channel_notify(handler)` is the `notify` that
+  posts (an edge's channel's, `None` for a UI-only edge or the terminal's); every "was the human told" reader
+  checks it (`graph.runtime._tell_human_of_fault`, the stop checklist, `SeatRouter._notify_human`,
+  `Spawner`'s restart alert, `guard.channel._tell`), so the edge's `hitl.notice` line alone records the human
+  untold; the seat-to-seat mirror calls it directly and writes no `hitl.notice` (the UI shows
+  `channel.message`). The preflight ping goes through the edge, so the UI answers it
   on a UI-only run.
 - **Connectors** (`cli.py`, `slack.py`, `telegram.py`, `whatsapp.py`) — each a `HumanHandler`.
   The Slack/Telegram/Twilio clients are injectable so the send/reply logic is unit-tested without
@@ -212,8 +229,8 @@ directly) so the preflight can import it without pulling the graph/LLM stack.
   `HumanInputRequired` when `handler is None`.
 - `resolve_handler(human_handler, human_channel) -> HumanHandler | None` — the CLI-vs-library
   decision; explicit handler/channel override the `isatty` auto-detect.
-- `build_human_handler(name, **cfg) -> HumanHandler | None` — `cli|slack|telegram|ui|whatsapp|none`
-  (`ui`: a `HumanEdge` with no channel);
+- `build_human_handler(name, **cfg) -> HumanHandler | None` — a name of `CHANNELS` (its class built with
+  `cfg`, the terminal's function as it is; `ui`: a `HumanEdge` with no channel);
   raises `ValueError` on an unknown name and a clear `RuntimeError` when a selected
   connector's env keys are missing.
 - `make_human_channel_check(handler, *, timeout_s=None) -> Callable[[], Awaitable[None]]` —
@@ -301,11 +318,12 @@ The schemas `HumanQuery` (`id`, `kind ∈ {clarify_science, clarify_code, blocke
 `message`, `asked_by`, `model`, `attachments`, `reply_dir`, `created_at`; `sender_label`/`headline`
 properties), `HumanAttachment`, and `HumanResponse` (`query_id`, `answer`, `attachments`, `notes`, `created_at`) live in `auto_research.schemas` (the
 protocol, §7).
-- Each chat connector names the environment variables it reads as class constants, the one list its reads
-  and `run_access.channels` use: `TelegramHandler.ENV_VARS` (`TOKEN_ENV`, `CHAT_ENV`), `SlackHandler.ENV_VARS`
-  (`CHANNEL_ENV`, `BOT_TOKEN_ENV`, `APP_TOKEN_ENV`), `WhatsAppHandler.ENV_VARS` (`FROM_ENV`, `TO_ENV`,
-  `ACCOUNT_ENV`, `KEY_SID_ENV`, `KEY_SECRET_ENV`); `run_access.channels` asks `env.env_names_set` which are
-  set (this process or `.env`), so the list of names is the connector's alone.
+- Each chat connector's `ENV_VARS` is its `CHANNELS` entry's `env_vars` (the same tuple), unpacked into the
+  constants its constructor reads: `TelegramHandler` (`TOKEN_ENV`, `CHAT_ENV`), `SlackHandler` (`CHANNEL_ENV`,
+  `BOT_TOKEN_ENV`, `APP_TOKEN_ENV`), `WhatsAppHandler` (`FROM_ENV`, `TO_ENV`, `ACCOUNT_ENV`, `KEY_SID_ENV`,
+  `KEY_SECRET_ENV`); `resolve.channel_problem` asks `env.env_names_set` which are set (this process or
+  `.env`), so the list of names is the table's alone. `run_research` loads `.env` (`env.load_env_file`)
+  before it builds the handler ([F31]), so a channel configured only there starts.
 
 ## Dependencies
 
@@ -327,8 +345,14 @@ protocol, §7).
 - `HumanInputRequired(RuntimeError)` — headless fail-safe.
 - `resolve_human(handler, query)` — call + normalize + fail-safe.
 - `resolve_handler(human_handler, human_channel)` — precedence resolver / auto-detect.
-- `build_human_handler(name, **cfg)` — name→connector factory.
-- `HumanEdge(inner, *, monitor=None, run_control=None)` (`edge.py`) — `__call__(query)`;
+- `build_human_handler(name, **cfg)` — name→connector factory, by `CHANNELS`.
+- `CHANNELS: Mapping[str, ChannelEntry]`, `ChannelEntry(handler, env_vars=(), detached=True)` — the one channel
+  table; `channel_target(name)` (the class or function, imported; `None` for `none`); `channel_of(handler) ->
+  str | None`; `channel_named(recorded) -> str | None`; `channel_problem(channel) -> str | None` (why a
+  detached launch cannot be attended on it: not a table name, `auto` included; not `detached`; its variables
+  unset, named, never a value).
+- `channel_notify(handler)` (`edge.py`) — the `notify` that posts to a person, or `None` (ruling 5).
+- `HumanEdge(inner=None, *, monitor=None, run_control=None)` (`edge.py`) — `__call__(query)`;
   `answer(query_id, text, *, source="ui") -> (accepted, reason)` (reason `""` when taken, else saying the
   question is not open); `open_ids()`; `notify(text)` (records `hitl.notice {text}`, then the channel's
   `notify`); `bind(*, monitor=None, run_control=None)` (`run_research` gives each once it exists);
@@ -436,3 +460,10 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
   retired; awaiting main's ruling). Residual (ruled): a UI answer carries no files; the terminal channel's `input()`
   is left waiting when a UI answer wins. `coder.ask_human` (`sandbox.merge_flow`) records its query's `query_id`,
   so the UI answers a coding agent's question by id.
+- 2026-12-07 — Row T1 (module ui_runtime, main's rulings 2, 3, 5, 7, 8): one channel table `resolve.CHANNELS`
+  (`ChannelEntry`; `channel_of`, `channel_named`, `channel_problem`, `channel_target`), read by
+  `build_human_handler`, the CLI's `--human`, `run_access` and the launch check; each connector's `ENV_VARS` is
+  its entry's tuple; a reply's `source` is the table's name (Slack and WhatsApp set theirs; a stand-in named by
+  `stands_in_for`); `edge.channel_notify` and the told readers (a `hitl.notice` alone tells nobody; the mirror
+  writes none); a failing channel leaves the UI answering (`hitl.channel_error`, the notice); `HumanEdge`'s
+  `inner` defaults to `None`; `.env` loaded before the handler is built ([F31]).

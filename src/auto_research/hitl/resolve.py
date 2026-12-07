@@ -12,11 +12,14 @@ directly) so the preflight can import it without pulling the graph stack.
 from __future__ import annotations
 
 import asyncio
+import importlib
 import inspect
 import sys
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 
@@ -44,39 +47,110 @@ def _orchestration_config() -> dict:
     return _load_orchestration(orchestration_yaml())
 
 
-def build_human_handler(name: str, **cfg: Any) -> HumanHandler | None:
-    """Construct a connector-backed handler by name (``cli|slack|telegram|ui|whatsapp|none``).
+@dataclass(frozen=True)
+class ChannelEntry:
+    """One human channel of :data:`CHANNELS`: ``handler`` its ``(module, attribute)``, a class built per run
+    (with no arguments: it reads ``env_vars`` itself) or a function used as it is, ``None`` for ``none``
+    (nobody attends); ``env_vars`` the environment variables its connector reads (names only); ``detached``
+    whether a detached run (``graph.detached``, the agent map's launch) may be attended on it."""
 
-    Reads credentials from the environment inside each connector; a selected connector with
-    missing keys raises a clear error. ``none`` returns ``None`` (headless); ``ui`` a
-    :class:`~auto_research.hitl.edge.HumanEdge` with no channel (answers come from the agent map).
+    handler: tuple[str, str] | None
+    env_vars: tuple[str, ...] = ()
+    detached: bool = True
+
+
+#: The human channels by name (step 6b row T1): the one table read by :func:`build_human_handler`, the CLI's
+#: ``--human`` choices, ``run_access`` and the launch check (:func:`channel_problem`). Each connector's
+#: ``ENV_VARS`` is its entry's tuple, the same object. ``run.start`` records a run's handler by its class
+#: name (``human_channel``); :func:`channel_named` maps a recorded value back to its name.
+CHANNELS: Mapping[str, ChannelEntry] = MappingProxyType({
+    "ui": ChannelEntry(("auto_research.hitl.edge", "HumanEdge")),
+    "none": ChannelEntry(None),
+    "cli": ChannelEntry(("auto_research.hitl.cli", "cli_stdin_handler"), detached=False),
+    "telegram": ChannelEntry(("auto_research.hitl.telegram", "TelegramHandler"),
+                             ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID")),
+    "slack": ChannelEntry(("auto_research.hitl.slack", "SlackHandler"),
+                          ("SLACK_HUMAN_CHANNEL", "SLACK_BOT_TOKEN", "SLACK_APP_TOKEN")),
+    "whatsapp": ChannelEntry(("auto_research.hitl.whatsapp", "WhatsAppHandler"),
+                             ("TWILIO_WHATSAPP_FROM", "WHATSAPP_TO", "TWILIO_ACCOUNT_SID", "TWILIO_API_KEY_SID",
+                              "TWILIO_API_KEY_SECRET")),
+})
+
+
+def channel_target(name: str) -> Any:
+    """The class or function channel ``name``'s entry names (imported), or ``None`` for ``none``."""
+    entry = CHANNELS[name]
+    if entry.handler is None:
+        return None
+    module, attribute = entry.handler
+    return getattr(importlib.import_module(module), attribute)
+
+
+def _identity(handler: Any) -> tuple[str, str] | None:
+    """``(module, attribute)`` of ``handler``: the connector a stand-in declares it stands in for
+    (``stands_in_for``, a dotted path), a function's own, else its class's."""
+    standing = getattr(type(handler), "stands_in_for", None)
+    if isinstance(standing, str) and "." in standing:
+        module, _, attribute = standing.rpartition(".")
+        return module, attribute
+    if inspect.isfunction(handler) or inspect.ismethod(handler):
+        return handler.__module__, handler.__name__
+    return type(handler).__module__, type(handler).__qualname__
+
+
+def channel_of(handler: Any) -> str | None:
+    """The table's name of the channel ``handler`` is (an instance of a connector, the terminal's function,
+    or a stand-in naming one by ``stands_in_for``), or ``None`` for a handler the table does not hold."""
+    if handler is None:
+        return "none"
+    identity = _identity(handler)
+    return next((name for name, entry in CHANNELS.items() if entry.handler == identity), None)
+
+
+def channel_named(recorded: str | None) -> str | None:
+    """The table's name for a channel as ``run.start`` records it (``human_channel``: a handler's class name,
+    ``ui`` for a UI-only run) or as a name; ``None`` when the table holds neither."""
+    if recorded is None:
+        return None
+    if recorded in CHANNELS:
+        return recorded
+    return next((name for name, entry in CHANNELS.items()
+                 if entry.handler is not None and entry.handler[1] == recorded), None)
+
+
+def channel_problem(channel: Any) -> str | None:
+    """Why a detached launch cannot be attended on ``channel`` (the launch check's ``/channel``), or ``None``:
+    a name the table does not hold (``auto`` included: a detached run has no terminal to detect), a channel
+    the table marks not ``detached``, or one whose variables are unset where the launch reads them
+    (``env.env_names_set``; the message names the variables, never a value)."""
+    from auto_research.env import env_names_set
+
+    names = ", ".join(CHANNELS)
+    if not isinstance(channel, str) or channel not in CHANNELS:
+        return f"{channel!r} is not a human channel a launch can name; name one of {names}"
+    entry = CHANNELS[channel]
+    if not entry.detached:
+        return f"a detached run cannot be attended on {channel}: it has no terminal"
+    present = env_names_set(entry.env_vars)
+    unset = [var for var in entry.env_vars if var not in present]
+    if unset:
+        return f"the {channel} channel needs {', '.join(unset)} set (in the environment or .env)"
+    return None
+
+
+def build_human_handler(name: str, **cfg: Any) -> HumanHandler | None:
+    """Construct the handler of channel ``name`` (:data:`CHANNELS`): its class built with ``cfg``, or its
+    function as it is (the terminal's). Each connector reads its credentials from the environment; a
+    selected connector with missing keys raises a clear error. ``none`` returns ``None`` (headless);
+    ``ui`` a :class:`~auto_research.hitl.edge.HumanEdge` with no channel (answers come from the agent map).
     """
     key = (name or "none").lower()
-    if key == "none":
+    if key not in CHANNELS:
+        raise ValueError(f"unknown human channel {name!r}; expected {'|'.join(CHANNELS)}")
+    target = channel_target(key)
+    if target is None:
         return None
-    if key == "ui":
-        from auto_research.hitl.edge import HumanEdge
-
-        return HumanEdge(None)
-    if key == "cli":
-        from auto_research.hitl.cli import cli_stdin_handler
-
-        return cli_stdin_handler
-    if key == "slack":
-        from auto_research.hitl.slack import SlackHandler
-
-        return SlackHandler(**cfg)
-    if key == "telegram":
-        from auto_research.hitl.telegram import TelegramHandler
-
-        return TelegramHandler(**cfg)
-    if key == "whatsapp":
-        from auto_research.hitl.whatsapp import WhatsAppHandler
-
-        return WhatsAppHandler(**cfg)
-    raise ValueError(
-        f"unknown human channel {name!r}; expected cli|slack|telegram|ui|whatsapp|none"
-    )
+    return target(**cfg) if isinstance(target, type) else target
 
 
 def resolve_handler(
