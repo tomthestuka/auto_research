@@ -1,0 +1,996 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "auto_research UI (hand-kept fixture; replaced by ui/server/openapi.json)",
+  "version": "0"
+ },
+ "paths": {},
+ "components": {
+  "schemas": {
+   "RunState": {
+    "type": "string",
+    "enum": [
+     "running",
+     "finished",
+     "stopped",
+     "failed",
+     "died"
+    ]
+   },
+   "UnitStatus": {
+    "type": "string",
+    "enum": [
+     "not_started",
+     "working",
+     "waiting",
+     "filed",
+     "failed",
+     "stopped"
+    ]
+   },
+   "BoxKind": {
+    "type": "string",
+    "enum": [
+     "evidence",
+     "choice",
+     "fixed",
+     "paper"
+    ]
+   },
+   "TextSegment": {
+    "type": "object",
+    "properties": {
+     "type": {
+      "const": "text",
+      "type": "string"
+     },
+     "text": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "type",
+     "text"
+    ],
+    "additionalProperties": false
+   },
+   "BoxSegment": {
+    "type": "object",
+    "properties": {
+     "type": {
+      "const": "box",
+      "type": "string"
+     },
+     "kind": {
+      "$ref": "#/components/schemas/BoxKind"
+     },
+     "shown": {
+      "type": "string"
+     },
+     "handle": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "type",
+     "kind",
+     "shown",
+     "handle"
+    ],
+    "additionalProperties": false
+   },
+   "Segment": {
+    "oneOf": [
+     {
+      "$ref": "#/components/schemas/TextSegment"
+     },
+     {
+      "$ref": "#/components/schemas/BoxSegment"
+     }
+    ],
+    "discriminator": {
+     "propertyName": "type"
+    }
+   },
+   "RunSummary": {
+    "type": "object",
+    "properties": {
+     "run_id": {
+      "type": "string"
+     },
+     "question": {
+      "type": "string"
+     },
+     "started": {
+      "type": "string"
+     },
+     "state": {
+      "$ref": "#/components/schemas/RunState"
+     },
+     "attended": {
+      "type": "boolean"
+     },
+     "channel": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "cost_usd": {
+      "type": "number"
+     },
+     "resumable": {
+      "type": "boolean"
+     },
+     "reports": {
+      "type": "array",
+      "items": {
+       "type": "integer"
+      }
+     }
+    },
+    "required": [
+     "run_id",
+     "question",
+     "started",
+     "state",
+     "attended",
+     "channel",
+     "cost_usd",
+     "resumable",
+     "reports"
+    ],
+    "additionalProperties": false
+   },
+   "UnitView": {
+    "type": "object",
+    "properties": {
+     "instance": {
+      "type": "string"
+     },
+     "parent": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "definition": {
+      "type": "string"
+     },
+     "model": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "status": {
+      "$ref": "#/components/schemas/UnitStatus"
+     },
+     "cost_usd": {
+      "type": "number"
+     },
+     "stopped_by": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "can_steer": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "instance",
+     "parent",
+     "definition",
+     "model",
+     "status",
+     "cost_usd",
+     "stopped_by",
+     "can_steer"
+    ],
+    "additionalProperties": false
+   },
+   "ConversationKind": {
+    "type": "string",
+    "enum": [
+     "question",
+     "report",
+     "reply",
+     "answer",
+     "notice"
+    ]
+   },
+   "ReplySource": {
+    "type": "string",
+    "enum": [
+     "ui",
+     "telegram",
+     "cli"
+    ]
+   },
+   "ConversationEntry": {
+    "type": "object",
+    "properties": {
+     "seq": {
+      "type": "integer"
+     },
+     "kind": {
+      "$ref": "#/components/schemas/ConversationKind"
+     },
+     "sender": {
+      "type": "string"
+     },
+     "at": {
+      "type": "string"
+     },
+     "segments": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Segment"
+      }
+     },
+     "query_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "open": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "source": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ReplySource"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "seq",
+     "kind",
+     "sender",
+     "at",
+     "segments",
+     "query_id",
+     "open",
+     "source",
+     "version"
+    ],
+    "additionalProperties": false
+   },
+   "ActivityUpdate": {
+    "type": "object",
+    "properties": {
+     "instance": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "instance"
+    ],
+    "additionalProperties": false
+   },
+   "ModelTextItem": {
+    "type": "object",
+    "properties": {
+     "type": {
+      "const": "model_text",
+      "type": "string"
+     },
+     "segments": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Segment"
+      }
+     }
+    },
+    "required": [
+     "type",
+     "segments"
+    ],
+    "additionalProperties": false
+   },
+   "ToolResult": {
+    "type": "object",
+    "properties": {
+     "segments": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Segment"
+      }
+     },
+     "is_error": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "segments",
+     "is_error"
+    ],
+    "additionalProperties": false
+   },
+   "ToolCallItem": {
+    "type": "object",
+    "properties": {
+     "type": {
+      "const": "tool_call",
+      "type": "string"
+     },
+     "call_id": {
+      "type": "string"
+     },
+     "tool": {
+      "type": "string"
+     },
+     "arguments": {
+      "type": "object",
+      "additionalProperties": true
+     },
+     "result": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ToolResult"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "type",
+     "call_id",
+     "tool",
+     "arguments",
+     "result"
+    ],
+    "additionalProperties": false
+   },
+   "MessageItem": {
+    "type": "object",
+    "properties": {
+     "type": {
+      "const": "message",
+      "type": "string"
+     },
+     "sender": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     },
+     "segments": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Segment"
+      }
+     }
+    },
+    "required": [
+     "type",
+     "sender",
+     "to",
+     "segments"
+    ],
+    "additionalProperties": false
+   },
+   "BriefItem": {
+    "type": "object",
+    "properties": {
+     "type": {
+      "const": "brief",
+      "type": "string"
+     },
+     "sender": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     },
+     "segments": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Segment"
+      }
+     }
+    },
+    "required": [
+     "type",
+     "sender",
+     "to",
+     "segments"
+    ],
+    "additionalProperties": false
+   },
+   "ReportItem": {
+    "type": "object",
+    "properties": {
+     "type": {
+      "const": "report",
+      "type": "string"
+     },
+     "report_kind": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string"
+     },
+     "segments": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Segment"
+      }
+     }
+    },
+    "required": [
+     "type",
+     "report_kind",
+     "status",
+     "segments"
+    ],
+    "additionalProperties": false
+   },
+   "CompactionItem": {
+    "type": "object",
+    "properties": {
+     "type": {
+      "const": "compaction",
+      "type": "string"
+     },
+     "segments": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Segment"
+      }
+     }
+    },
+    "required": [
+     "type",
+     "segments"
+    ],
+    "additionalProperties": false
+   },
+   "SessionItem": {
+    "oneOf": [
+     {
+      "$ref": "#/components/schemas/ModelTextItem"
+     },
+     {
+      "$ref": "#/components/schemas/ToolCallItem"
+     },
+     {
+      "$ref": "#/components/schemas/MessageItem"
+     },
+     {
+      "$ref": "#/components/schemas/BriefItem"
+     },
+     {
+      "$ref": "#/components/schemas/ReportItem"
+     },
+     {
+      "$ref": "#/components/schemas/CompactionItem"
+     }
+    ],
+    "discriminator": {
+     "propertyName": "type"
+    }
+   },
+   "SessionTurn": {
+    "type": "object",
+    "properties": {
+     "key": {
+      "type": "string"
+     },
+     "started": {
+      "type": "string"
+     },
+     "cost_usd": {
+      "type": "number"
+     },
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/SessionItem"
+      }
+     }
+    },
+    "required": [
+     "key",
+     "started",
+     "cost_usd",
+     "items"
+    ],
+    "additionalProperties": false
+   },
+   "SessionView": {
+    "type": "object",
+    "properties": {
+     "instance": {
+      "type": "string"
+     },
+     "definition": {
+      "type": "string"
+     },
+     "model": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "cost_usd": {
+      "type": "number"
+     },
+     "turns": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/SessionTurn"
+      }
+     }
+    },
+    "required": [
+     "instance",
+     "definition",
+     "model",
+     "cost_usd",
+     "turns"
+    ],
+    "additionalProperties": false
+   },
+   "ResearchRequest": {
+    "type": "object",
+    "properties": {
+     "question": {
+      "type": "string"
+     },
+     "context": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "constraints": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "question"
+    ],
+    "additionalProperties": false
+   },
+   "Grant": {
+    "type": "object",
+    "properties": {
+     "spawn": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "author_tools": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "SeatSpec": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "definition": {
+      "type": "string"
+     },
+     "parent": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "human": {
+      "type": "boolean"
+     },
+     "brief": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "edits": {
+      "type": "object",
+      "additionalProperties": true
+     }
+    },
+    "required": [
+     "name",
+     "definition"
+    ],
+    "additionalProperties": false
+   },
+   "TopologyCaps": {
+    "type": "object",
+    "properties": {
+     "max_agents": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "max_depth": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "max_briefs": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "Topology": {
+    "type": "object",
+    "properties": {
+     "schema_version": {
+      "const": 1,
+      "type": "integer"
+     },
+     "name": {
+      "type": "string"
+     },
+     "seats": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/SeatSpec"
+      }
+     },
+     "caps": {
+      "$ref": "#/components/schemas/TopologyCaps"
+     }
+    },
+    "required": [
+     "name",
+     "seats"
+    ],
+    "additionalProperties": false
+   },
+   "DesignSchemas": {
+    "type": "object",
+    "properties": {
+     "request": {
+      "type": "object",
+      "additionalProperties": true
+     },
+     "seat": {
+      "type": "object",
+      "additionalProperties": true
+     },
+     "caps": {
+      "type": "object",
+      "additionalProperties": true
+     },
+     "topology": {
+      "type": "object",
+      "additionalProperties": true
+     }
+    },
+    "required": [
+     "request",
+     "seat",
+     "caps",
+     "topology"
+    ],
+    "additionalProperties": false
+   },
+   "Template": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "summary": {
+      "type": "string"
+     },
+     "grant": {
+      "$ref": "#/components/schemas/Grant"
+     }
+    },
+    "required": [
+     "name",
+     "summary",
+     "grant"
+    ],
+    "additionalProperties": false
+   },
+   "Channel": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "attended": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "name",
+     "attended"
+    ],
+    "additionalProperties": false
+   },
+   "Problem": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string"
+     },
+     "message": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "path",
+     "message"
+    ],
+    "additionalProperties": false
+   },
+   "Problems": {
+    "type": "object",
+    "properties": {
+     "problems": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Problem"
+      }
+     }
+    },
+    "required": [
+     "problems"
+    ],
+    "additionalProperties": false
+   },
+   "CheckBody": {
+    "type": "object",
+    "properties": {
+     "request": {
+      "$ref": "#/components/schemas/ResearchRequest"
+     },
+     "topology": {
+      "$ref": "#/components/schemas/Topology"
+     },
+     "channel": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "request",
+     "topology",
+     "channel"
+    ],
+    "additionalProperties": false
+   },
+   "LaunchBody": {
+    "type": "object",
+    "properties": {
+     "request": {
+      "$ref": "#/components/schemas/ResearchRequest"
+     },
+     "topology": {
+      "$ref": "#/components/schemas/Topology"
+     },
+     "channel": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "new_id": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "request",
+     "topology",
+     "channel"
+    ],
+    "additionalProperties": false
+   },
+   "LaunchCreated": {
+    "type": "object",
+    "properties": {
+     "run_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "run_id"
+    ],
+    "additionalProperties": false
+   },
+   "Duplicate": {
+    "type": "object",
+    "properties": {
+     "duplicate": {
+      "type": "string",
+      "enum": [
+       "running",
+       "finished"
+      ]
+     },
+     "run_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "duplicate",
+     "run_id"
+    ],
+    "additionalProperties": false
+   },
+   "AnswerBody": {
+    "type": "object",
+    "properties": {
+     "query_id": {
+      "type": "string"
+     },
+     "text": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "query_id",
+     "text"
+    ],
+    "additionalProperties": false
+   },
+   "SteerBody": {
+    "type": "object",
+    "properties": {
+     "to": {
+      "type": "string"
+     },
+     "text": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "to",
+     "text"
+    ],
+    "additionalProperties": false
+   },
+   "StatusBody": {
+    "type": "object",
+    "properties": {
+     "question": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "question"
+    ],
+    "additionalProperties": false
+   },
+   "Reply": {
+    "type": "object",
+    "properties": {
+     "ok": {
+      "type": "boolean"
+     },
+     "text": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "ok",
+     "text"
+    ],
+    "additionalProperties": false
+   },
+   "ErrorBody": {
+    "type": "object",
+    "properties": {
+     "detail": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "detail"
+    ],
+    "additionalProperties": false
+   }
+  }
+ }
+}

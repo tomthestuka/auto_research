@@ -1,0 +1,30 @@
+// Loaded before setup.ts (MSW's sse() needs a global EventSource at import).
+import { EventSource } from 'eventsource'
+
+// jsdom has no EventSource; the app uses the global one (a browser's), so the polyfill stands in for it.
+globalThis.EventSource = EventSource as unknown as typeof globalThis.EventSource
+
+// React Flow measures nodes; jsdom has no layout (React Flow's documented jsdom setup).
+class ResizeObserverStub {
+  constructor(private cb: ResizeObserverCallback) {}
+  observe(target: Element) {
+    this.cb([{ target, contentRect: { width: 160, height: 60 } } as unknown as ResizeObserverEntry], this as never)
+  }
+  unobserve() {}
+  disconnect() {}
+}
+globalThis.ResizeObserver = ResizeObserverStub as unknown as typeof ResizeObserver
+class DOMMatrixReadOnlyStub {
+  m22: number
+  constructor(transform?: string) {
+    const scale = transform?.match(/scale\(([1-9.]+)\)/)?.[1]
+    this.m22 = scale !== undefined ? +scale : 1
+  }
+}
+globalThis.DOMMatrixReadOnly = DOMMatrixReadOnlyStub as unknown as typeof DOMMatrixReadOnly
+Object.defineProperties(HTMLElement.prototype, {
+  offsetHeight: { get() { return 60 } },
+  offsetWidth: { get() { return 160 } },
+})
+;(SVGElement.prototype as unknown as { getBBox(): object }).getBBox = () => ({ x: 0, y: 0, width: 0, height: 0 })
+

@@ -1,0 +1,91 @@
+"""The browser app `ui/web/` (step 6b): its committed bundle is current, its types come from the UI server's
+OpenAPI file, its packaging is reproducible, and its own Vitest suite passes.
+
+The bundle is committed so running the UI needs no Node (CLAUDE.md §9.10 6b). The build writes a hash of the
+sources into ``dist/source-hash.txt``; this file recomputes it without Node, so a source edit without a rebuild
+fails here. The hash, both here and in ``ui/web/vite.config.ts``: every file under ``ui/web/`` except ``dist/``,
+``node_modules/``, ``DOCS.md``, ``vitest.config.ts``, ``src/test/`` and ``*.test.ts(x)``, plus every ``.css``
+under ``ui/theme/``; each as ``<path from ui/>\\0<sha256 of its bytes>\\n``, sorted by path, the whole hashed
+with SHA-256 and written ``sha256:<hex>``."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+UI = Path(__file__).resolve().parents[1] / "ui"
+WEB = UI / "web"
+SKIP_DIRS = {"dist", "node_modules"}
+SKIP_NAMES = {"DOCS.md", "vitest.config.ts"}
+FORBIDDEN_PACKAGES = {"ai-elements", "dagre", "@xyflow/react-ui"}
+
+
+def _bundle_sources() -> list[Path]:
+    files = []
+    for path in WEB.rglob("*"):
+        rel = path.relative_to(WEB)
+        if not path.is_file() or rel.parts[0] in SKIP_DIRS or rel.name in SKIP_NAMES:
+            continue
+        if rel.parts[:2] == ("src", "test") or re.search(r"\.test\.tsx?$", rel.name):
+            continue
+        files.append(path)
+    files += [p for p in (UI / "theme").rglob("*.css") if p.is_file()]
+    return sorted(files, key=lambda p: p.relative_to(UI).as_posix())
+
+
+def source_hash() -> str:
+    lines = "".join(f"{p.relative_to(UI).as_posix()}\0{hashlib.sha256(p.read_bytes()).hexdigest()}\n"
+                    for p in _bundle_sources())
+    return "sha256:" + hashlib.sha256(lines.encode()).hexdigest()
+
+
+@pytest.mark.xfail(strict=True, reason="row F: the build writes dist/source-hash.txt")
+def test_the_committed_bundle_is_built_from_the_current_sources():
+    written = (WEB / "dist" / "source-hash.txt").read_text().strip()
+    assert written == source_hash(), "ui/web/dist is older than its sources: run `npm run build` in ui/web"
+    assert (WEB / "dist" / "index.html").is_file()
+
+
+def test_the_types_come_from_the_ui_servers_openapi_file():
+    """Guard: `src/types/api.ts` names the OpenAPI file it was generated from and that file's hash; the server's
+    `ui/server/openapi.json` once it exists, the hand-kept fixture until then."""
+    header = (WEB / "src" / "types" / "api.ts").read_text().splitlines()[1]
+    match = re.fullmatch(r"// source: (\S+) sha256:([0-9a-f]{64})", header)
+    assert match, header
+    server = UI / "server" / "openapi.json"
+    expected = server if server.is_file() else WEB / "src" / "test" / "openapi.fixture.json"
+    assert match[1] == expected.relative_to(UI).as_posix(), "regenerate: `npm run types` in ui/web"
+    assert match[2] == hashlib.sha256(expected.read_bytes()).hexdigest(), "regenerate: `npm run types` in ui/web"
+
+
+def test_the_packaging_is_reproducible_and_runs_no_install_scripts():
+    """Guard: install scripts off, the lockfile committed, Node's major pinned once (`.nvmrc` = `engines`), and no
+    package main ruled out."""
+    assert "ignore-scripts=true" in (WEB / ".npmrc").read_text().split()
+    assert (WEB / "package-lock.json").is_file()
+    package = json.loads((WEB / "package.json").read_text())
+    major = (WEB / ".nvmrc").read_text().strip()
+    assert package["engines"]["node"] == f">={major} <{int(major) + 1}"
+    lock = json.loads((WEB / "package-lock.json").read_text())
+    installed = {key.rsplit("node_modules/", 1)[-1] for key in lock["packages"] if key}
+    assert not FORBIDDEN_PACKAGES & installed
+
+
+@pytest.mark.slow
+def test_the_web_apps_own_suite_passes():
+    """Runs Vitest (jsdom, the server mocked at the network edge); skipped, naming why, without Node or the
+    installed packages."""
+    npx = shutil.which("npx")
+    if npx is None:
+        pytest.skip("Node is not on PATH (the UI's Vitest suite needs it; running the UI does not)")
+    if not (WEB / "node_modules").is_dir():
+        pytest.skip("ui/web/node_modules is absent: run `npm ci` in ui/web")
+    env = {k: v for k, v in os.environ.items() if k != "XFAIL_OFF"}
+    done = subprocess.run([npx, "vitest", "run"], cwd=WEB, env=env, capture_output=True, text=True, timeout=600)
+    assert done.returncode == 0, done.stdout[-4000:] + done.stderr[-4000:]
