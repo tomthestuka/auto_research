@@ -223,6 +223,66 @@ node is `role="note"` named "<from label> may spawn <label>"; a box is `[data-bo
 accessible description "<kind>, <handle>"; a `ConfirmPopover` is an `alertdialog` named by its title with
 buttons `confirmLabel` and "Cancel". Rows D and R add theirs (plan §4b).
 
+**`design/`** (row D, the new-run page, on the mockup's new-run page) — `NewRunPage()` (route `/new`) holds one
+draft store per mount (`createDesignStore`, shared through `DesignContext`; a fresh page opens on the default team),
+so nothing of a draft outlives the page.
+- Header: title and team line ("Team: <name> · <n> seats · from <source>"); **Load** (menu: "Default team"; "From a
+  file…" clicks the file input "Topology file"; "From a past run" opens the runs, by question, in the same menu with
+  a "Back" item, a drill-down rather than a flyout: a flyout submenu closes on its way to the pointer without
+  layout (jsdom); a run loads its recorded team, `runTopology`, and its question); **Save** (the topology as
+  `<name>.json`, what Load reads back); **Check**; **Launch**. The header is a `div` (no banner landmark, F2). A
+  file that is not JSON, holds no seats list, a seat that is not an object, or a `schema_version` other than 1 is
+  refused in a `role="alert"` bar (Dismiss); a missing `schema_version` loads (the server's default, 1).
+- The map: `AgentMap` top-down, region "Team map", a node per seat (id by position, so a renamed seat keeps its
+  place; sublabel definition · model, the edit's else the template's), solid parent→child edges, one dashed "may
+  spawn" box per seat whose spawn list is non-empty (`spawnOf`: when the seat's edits name `grant`, that grant's
+  `spawn`, a null grant or one without `spawn` none; else its template's), the legend and the overseer card as
+  overlays. A node's problem count is the problems whose pointer is `/topology/seats/<i>[/…]`.
+- Problems (under the map): "Checking…" (`role="status"`) while a check runs; region "Problems": "No problems
+  found", or one button per problem (path and message) opening the seat its pointer names, or the request panel.
+- Side panel: the "Request" tab or "Seat · <name>" with "Close seat"; a seat is region "Seat <name>" (tabs
+  included). `RequestPanel`: Question, Context, Constraints (one per line), Human channel (`useChannels`; an
+  unavailable channel disabled showing its `why`; default `ui`), Caps (Agents, Depth, Briefs per child into
+  `topology.caps`, empty = null). `toRequest` types the request from the generated `ResearchRequest`: context null
+  when blank, constraints the non-empty trimmed lines. `SeatPanel({index})`: the seat's problems, then RJSF
+  (`@rjsf/shadcn`) over `useSeatSchema()` as sent (unions keep their branches); the uiSchema only orders fields
+  (`name, definition, parent, human, brief, edits`; edits `model, summary, grant, …`), makes the brief's text branch
+  a text area, keeps a cleared name, parent or brief as `''` (`ui:emptyValue`: RJSF's `undefined` would switch the
+  union to null mid-typing), shows template strings as placeholders and the template's `grant`, `reach`, `caps` as
+  descriptions (an edited object replaces the template's whole object); `noValidate`, no live validation, no error
+  list, no submit button; `emptyObjectFields: 'skipDefaults'`, so no default is written into a seat. **Add child**
+  (a menu of the definitions the seat's effective spawn list names that have a template) adds `{name:
+  <definition>_<n> (first free n from 1), definition, parent, human: false, brief: null, edits: {}}` and opens it;
+  **Remove seat** (not on the root, `parent` null) hands its children to its parent.
+- `store.ts`: `DesignState {request, channel, topology, source, generation, revision, selected (seat index | null),
+  check: idle | checking | done{problems}, renaming, loadError}`; `editTopology(fn)`, `editSeat(index, seat)`,
+  `load(topology, source, question?)`, `setRequest`, `setChannel`, `select`, `setCheck`, `setLoadError`. Every
+  edit and load bumps `revision` and clears the check. `editSeat` carries a rename to the seat's children (main's
+  ruling D3): the children are taken once, by position, when a rename starts (`childrenOf`: none when another seat
+  holds the old name) and held across its keystrokes (`renaming`), so a name typed on the way that another seat
+  holds takes none of that seat's; any other edit ends the hold.
+- `team.ts` (pure): `toRequest`, `spawnOf`, `modelOf`, `problemSeat`, `teamMap`, `seatNodeId`, `freeName`,
+  `addChild`, `removeSeat`, `childrenOf`, `replaceSeat`.
+- Check posts `{request, topology, channel}`; an answer to an older draft (the revision moved) is not shown. Launch:
+  an empty question toasts "Write a question first." and sends nothing; else it checks; an edit during that check
+  aborts ("The team or request changed while it was checked; press Launch again."); problems stop it; else it posts
+  exactly the checked body: 201 navigates to `/runs/<id>` (the runs list refetched); 409 `Duplicate` opens
+  `DuplicateDialog` (alertdialog: "Open it", "Launch as new run" posting the same body with `new_id: true`, "Resume
+  it" only for `run_state` stopped, failed or died, then `resumeRun` and navigate, "Cancel"); 422 `Problems` listed
+  as Check's (unless the draft changed meanwhile). Load, Check and Launch are disabled while a check or launch runs.
+- `validator.ts`: `CfworkerValidator` implements RJSF's `ValidatorType` over @cfworker/json-schema (Ajv's code
+  generation is refused by the CSP): one cfworker `Validator` per (root, schema), built from deep copies (cfworker
+  marks the objects it reads), each `#…` reference resolved against the root registered under a fixed base URI,
+  draft 2020-12, all errors; object members holding `undefined` read as absent (as Ajv); `isValid` answers false for
+  no value or a schema it cannot read (warned); `validateFormData` maps errors to RJSF's property paths, with
+  `transformErrors` and `customValidate`. `seatValidator` is the form's. `@rjsf/core`'s import of
+  `@rjsf/validator-ajv8` (its test registry) is aliased to an empty stub (`src/lib/rjsf-no-ajv.ts`).
+New-run names (plan §4b, as built): region "Team map" (seat buttons, "may spawn" notes), textboxes "Question",
+"Context", "Constraints", combobox "Human channel", buttons "Load" (menuitems "Default team", "From a file…", "From a
+past run", runs by question, "Back"), file input "Topology file", "Save", "Check", "Launch", region "Problems" ("No
+problems found"), region "Seat <name>" with "Close seat", "Add child" (menuitems by definition), "Remove seat",
+alertdialog with "Open it", "Launch as new run", "Resume it", "Cancel".
+
 **`run/`** (row R, the run view, on the mockup's run page) — `RunPage()` (route `/runs/:runId`) renders
 `RunView` keyed by the run id, so typed words, the selection, an open confirmation or a request in flight never
 carry over to another run. It reads the store (`useRunView`: units, conversation) and `useRunSummary`; it opens
@@ -280,7 +340,7 @@ Run-view names (plan §4b, as built): region "Team map", region "Overseer", regi
   2.0.8, @fontsource-variable/inter and /jetbrains-mono 5.3.1; build:
   vite 8.4.1, @vitejs/plugin-react 6.3.1, tailwindcss and @tailwindcss/vite 4.3.5, tw-animate-css 1.4.0, shadcn
   4.24.1 (CLI, and its `tailwind.css` variants), typescript 7.0.2; tests: vitest 5.1.2, jsdom 31, msw 3.0.9,
-  eventsource 5.1.7, Testing Library; types: json-schema-to-typescript 16.0.0. @rjsf/* and @cfworker/json-schema are row D's.
+  eventsource 5.1.7, Testing Library; types: json-schema-to-typescript 16.0.0. @rjsf/core, @rjsf/shadcn, @rjsf/utils 6.11.1 and @cfworker/json-schema 4.1.8 (row D: the seat form and its validator).
 - **Dependants:** rows D and R import only F's exports; `ui/server` serves `dist/`; `tests/test_ui_web.py`.
 
 ## Dictionary-level reference
@@ -321,6 +381,11 @@ Run-view names (plan §4b, as built): region "Team map", region "Overseer", regi
 | `AppProviders`, `AppRoutes` | app.tsx | providers; routes |
 | `cn` | lib/utils.ts | class names, Tailwind conflicts resolved |
 | `sourceHash` | vite.config.ts | the bundle's source hash (Freshness) |
+| `NewRunPage` | design/NewRunPage.tsx | the new-run page, one draft per mount |
+| `RequestPanel`, `SeatPanel`, `DuplicateDialog` | design/*.tsx | the request, the open seat's form, the 409 dialog |
+| `createDesignStore`, `DesignContext`, `useDesign`, `useDesignStore`, `DesignState`, `CheckState` | design/store.ts | the page's draft |
+| `toRequest`, `RequestDraft`, `spawnOf`, `modelOf`, `problemSeat`, `teamMap`, `seatNodeId`, `freeName`, `addChild`, `removeSeat`, `childrenOf`, `replaceSeat` | design/team.ts | reads and edits of a topology |
+| `CfworkerValidator`, `seatValidator` | design/validator.ts | RJSF's validator over @cfworker/json-schema |
 | `RunPage`, `RunView` | run/RunPage.tsx | the run view, remounted per run |
 | `RunMap`, `treeOf` | run/RunMap.tsx | the instance tree, overseer card, legend, banner |
 | `SessionPanel` | run/SessionPanel.tsx | one unit's session and its steer box |
@@ -357,3 +422,10 @@ Run-view names (plan §4b, as built): region "Team map", region "Overseer", regi
   the latest open entry and the /status, /steer, /stop commands. Review (`logs/dev/reviews/ui_web_R.md`) fixed:
   the page remounted per run (typed words were sent to another run), the session keyed by unit, the resume toast
   says "Resume started", the answer's target named beside Send.
+- 2026-12-07 — Row D (the new-run page) built on the mockup's layout: Load (default, file, a past run's team and
+  question, drill-down), Save, Check, Launch with the duplicate dialog; the team map with one "may spawn" box per
+  seat; the request panel typed from `ResearchRequest`; the seat form RJSF over the server's seat schema, unwritten
+  defaults, a uiSchema only; Add child, Remove seat, a rename carrying its children (main's ruling D3); RJSF's
+  validator over @cfworker/json-schema. Review (`logs/dev/reviews/ui_web_D.md`) fixed: Launch posts exactly what was
+  checked and stops when the draft changed during the check; stale answers dropped and tested; a cleared text stays
+  text; object edits described against their template; undefined members absent in validation; seat files checked.
