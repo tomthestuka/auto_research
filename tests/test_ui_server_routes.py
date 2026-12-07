@@ -21,8 +21,6 @@ from tests.ui_server_runs import RUN_ID, spawn_run
 ORIGIN = {"origin": BASE}
 #: A scripted run finishes inside the test's own process, which its process record names, so it reads as
 #: running until the run holds a lock it releases at its end (ui_runtime row L).
-#: The launch check runs ``python -m auto_research --check`` (ui_runtime row C).
-NEEDS_C = pytest.mark.xfail(strict=True, reason="row S4, after ui_runtime row C (the launch check's entry)")
 NEEDS_L = pytest.mark.xfail(strict=True, reason="row S4, after ui_runtime row L (a finished in-process run reads "
                                                 "running until then)")
 
@@ -146,7 +144,6 @@ def test_a_launch_of_a_run_that_exists_is_a_duplicate(tmp_path, monkeypatch):
 
 
 @pytest.mark.slow
-@NEEDS_C
 def test_a_launch_is_checked_then_started_under_the_id_production_chooses(tmp_path, monkeypatch):
     from auto_research import run_access
     from auto_research.env import RUNTIME_DIR_ENV
@@ -170,7 +167,6 @@ def test_a_launch_is_checked_then_started_under_the_id_production_chooses(tmp_pa
 
 
 @pytest.mark.slow
-@NEEDS_C
 def test_a_launch_the_check_refuses_is_422_with_pointers_and_starts_nothing(tmp_path, monkeypatch):
     from auto_research import run_access
     from auto_research.env import RUNTIME_DIR_ENV
@@ -209,7 +205,6 @@ def test_a_resume_is_refused_with_productions_reason_or_relaunched(tmp_path, mon
 
 
 @pytest.mark.slow
-@NEEDS_C
 def test_a_launch_on_a_channel_that_cannot_run_here_is_422_and_starts_nothing(tmp_path, monkeypatch):
     """Added after the code (row S4): a channel ``run_access.channels`` lists as unavailable here, or does
     not list, is a problem at ``/channel``, in the check and in the launch, which starts nothing."""
