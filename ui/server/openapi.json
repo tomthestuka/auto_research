@@ -1,0 +1,1977 @@
+{
+  "components": {
+    "schemas": {
+      "Activity": {
+        "additionalProperties": false,
+        "description": "Something happened in a unit's session: a session panel showing it refetches.",
+        "properties": {
+          "instance": {
+            "title": "Instance",
+            "type": "string"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "instance",
+          "seq"
+        ],
+        "title": "Activity",
+        "type": "object"
+      },
+      "AnswerBody": {
+        "additionalProperties": false,
+        "properties": {
+          "query_id": {
+            "title": "Query Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query_id",
+          "text"
+        ],
+        "title": "AnswerBody",
+        "type": "object"
+      },
+      "BoxSegment": {
+        "additionalProperties": false,
+        "description": "One cited value in its box: drawn for an agent as ``\u27e6<kind> <shown> <handle>[ <locator>]\u27e7``.",
+        "properties": {
+          "handle": {
+            "description": "The receipt cited, with its JSON pointer for a value (h#/k).",
+            "title": "Handle",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "evidence",
+              "choice",
+              "fixed",
+              "paper"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "locator": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A paper value's place (Table 2), else null.",
+            "title": "Locator"
+          },
+          "shown": {
+            "description": "The value as shown (3 significant digits), or a quote in its quote marks.",
+            "title": "Shown",
+            "type": "string"
+          },
+          "type": {
+            "const": "box",
+            "default": "box",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "shown",
+          "handle"
+        ],
+        "title": "BoxSegment",
+        "type": "object"
+      },
+      "Channel": {
+        "additionalProperties": false,
+        "description": "A human channel a detached run may be launched with, and why it cannot run here when it cannot.",
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "why": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Why"
+          }
+        },
+        "required": [
+          "name",
+          "available"
+        ],
+        "title": "Channel",
+        "type": "object"
+      },
+      "CheckBody": {
+        "additionalProperties": false,
+        "description": "What the design view would launch. ``request`` and ``topology`` are taken as sent and checked by\nthe runtime (each problem's path a pointer into this body), so their shapes are documented by\n``GET /api/design/schemas``.",
+        "properties": {
+          "channel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The human channel (GET /api/design/channels); None: the browser only.",
+            "title": "Channel"
+          },
+          "request": {
+            "additionalProperties": true,
+            "description": "A ResearchRequest: question, context, constraints.",
+            "title": "Request",
+            "type": "object"
+          },
+          "topology": {
+            "additionalProperties": true,
+            "description": "A Topology (GET /api/design/schemas).",
+            "title": "Topology",
+            "type": "object"
+          }
+        },
+        "required": [
+          "request",
+          "topology"
+        ],
+        "title": "CheckBody",
+        "type": "object"
+      },
+      "ConversationEntry": {
+        "additionalProperties": false,
+        "description": "One entry of the run's conversation with the human. ``seq`` is stable: the ledger sequence of\nthe line it was read from, so a refolded stream yields the same entries.",
+        "properties": {
+          "at": {
+            "description": "When the line was written (the ledger's time, ISO 8601).",
+            "title": "At",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "question",
+              "report",
+              "reply",
+              "notice"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "open": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "A question or report: still awaiting the human's reply.",
+            "title": "Open"
+          },
+          "query_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "A question's or report's query id (answer it by this id); a reply's: the query it answers.",
+            "title": "Query Id"
+          },
+          "sender": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The asking or reporting instance; `human` for a reply.",
+            "title": "Sender"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ui",
+                  "telegram",
+                  "cli"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "A reply: the front-end it came from.",
+            "title": "Source"
+          },
+          "text": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "box": "#/components/schemas/BoxSegment",
+                  "plain": "#/components/schemas/PlainSegment"
+                },
+                "propertyName": "type"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/PlainSegment"
+                },
+                {
+                  "$ref": "#/components/schemas/BoxSegment"
+                }
+              ]
+            },
+            "title": "Text",
+            "type": "array"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "A report: its version (its files under `/api/runs/{id}/reports/{version}/`).",
+            "title": "Version"
+          }
+        },
+        "required": [
+          "seq",
+          "kind",
+          "at",
+          "text"
+        ],
+        "title": "ConversationEntry",
+        "type": "object"
+      },
+      "Duplicate": {
+        "additionalProperties": false,
+        "description": "HTTP 409 on launch: the same run already exists. ``run_state`` is what the run reads as when it does\nnot run (stopped, died, failed, finished; ``None`` while it runs), so the browser can offer to resume or\nview it (main's ruling 8).",
+        "properties": {
+          "duplicate": {
+            "enum": [
+              "running",
+              "finished"
+            ],
+            "title": "Duplicate",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "run_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "running",
+                  "finished",
+                  "stopped",
+                  "failed",
+                  "died",
+                  "absent"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run State"
+          }
+        },
+        "required": [
+          "duplicate",
+          "run_id"
+        ],
+        "title": "Duplicate",
+        "type": "object"
+      },
+      "LaunchBody": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The human channel (GET /api/design/channels); None: the browser only.",
+            "title": "Channel"
+          },
+          "new_id": {
+            "default": false,
+            "description": "Launch as a new run under an id production mints.",
+            "title": "New Id",
+            "type": "boolean"
+          },
+          "request": {
+            "additionalProperties": true,
+            "description": "A ResearchRequest: question, context, constraints.",
+            "title": "Request",
+            "type": "object"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An id to launch under; None: production's id for this request and topology.",
+            "title": "Run Id"
+          },
+          "topology": {
+            "additionalProperties": true,
+            "description": "A Topology (GET /api/design/schemas).",
+            "title": "Topology",
+            "type": "object"
+          }
+        },
+        "required": [
+          "request",
+          "topology"
+        ],
+        "title": "LaunchBody",
+        "type": "object"
+      },
+      "Launched": {
+        "additionalProperties": false,
+        "properties": {
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id"
+        ],
+        "title": "Launched",
+        "type": "object"
+      },
+      "PlainSegment": {
+        "additionalProperties": false,
+        "description": "Text as it reads, a \u27e6 or \u27e7 a writer typed printed as a bracket.",
+        "properties": {
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "type": {
+            "const": "plain",
+            "default": "plain",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "PlainSegment",
+        "type": "object"
+      },
+      "Problem": {
+        "additionalProperties": false,
+        "description": "One problem the launch check found: where (a JSON pointer into {request, topology, channel}) and what.",
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "message"
+        ],
+        "title": "Problem",
+        "type": "object"
+      },
+      "Problems": {
+        "additionalProperties": false,
+        "description": "A request refused for what it holds (HTTP 422).",
+        "properties": {
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "title": "Problems",
+            "type": "array"
+          }
+        },
+        "required": [
+          "problems"
+        ],
+        "title": "Problems",
+        "type": "object"
+      },
+      "Refused": {
+        "additionalProperties": false,
+        "description": "A refusal of ours, with its reason: 404 for a run that does not exist (every route), 409 for a resume\nthe run refused. A talk call the run itself answers passes the run's ``{ok, text}`` (``TalkReply``).",
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "Refused",
+        "type": "object"
+      },
+      "RunSummary": {
+        "additionalProperties": false,
+        "description": "One run: its question, where it stands, who attends it, what it spent and the report versions it published.",
+        "properties": {
+          "attended": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attended"
+          },
+          "channel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question"
+          },
+          "reports": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Reports",
+            "type": "array"
+          },
+          "resumable": {
+            "default": false,
+            "title": "Resumable",
+            "type": "boolean"
+          },
+          "started": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "finished",
+              "stopped",
+              "failed",
+              "died",
+              "absent"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state"
+        ],
+        "title": "RunSummary",
+        "type": "object"
+      },
+      "RunUpdate": {
+        "additionalProperties": false,
+        "description": "The run's state and accumulated spend.",
+        "properties": {
+          "cost_usd": {
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "finished",
+              "stopped",
+              "failed",
+              "died",
+              "absent"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "cost_usd"
+        ],
+        "title": "RunUpdate",
+        "type": "object"
+      },
+      "SessionEntry": {
+        "additionalProperties": false,
+        "description": "One item of a unit's conversation: a message (its text as segments), a tool call or a tool result.",
+        "properties": {
+          "arguments": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arguments"
+          },
+          "call_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Call Id"
+          },
+          "is_error": {
+            "default": false,
+            "title": "Is Error",
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "system",
+              "user",
+              "assistant",
+              "tool_call",
+              "tool_result"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "segments": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "box": "#/components/schemas/BoxSegment",
+                  "plain": "#/components/schemas/PlainSegment"
+                },
+                "propertyName": "type"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/PlainSegment"
+                },
+                {
+                  "$ref": "#/components/schemas/BoxSegment"
+                }
+              ]
+            },
+            "title": "Segments",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "SessionEntry",
+        "type": "object"
+      },
+      "SessionTurn": {
+        "additionalProperties": false,
+        "description": "One turn of a unit, rebuilt from the ledger (``agents.history.turns_for``).",
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/SessionEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "event": {
+            "title": "Event",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "task_receipt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Receipt"
+          }
+        },
+        "required": [
+          "id",
+          "event"
+        ],
+        "title": "SessionTurn",
+        "type": "object"
+      },
+      "SessionView": {
+        "additionalProperties": false,
+        "description": "A unit's whole recorded conversation in a run, turn by turn, and what its model calls cost.",
+        "properties": {
+          "cost_usd": {
+            "default": 0.0,
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "instance": {
+            "title": "Instance",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "turns": {
+            "items": {
+              "$ref": "#/components/schemas/SessionTurn"
+            },
+            "title": "Turns",
+            "type": "array"
+          }
+        },
+        "required": [
+          "run_id",
+          "instance"
+        ],
+        "title": "SessionView",
+        "type": "object"
+      },
+      "StatusBody": {
+        "additionalProperties": false,
+        "properties": {
+          "question": {
+            "default": "",
+            "title": "Question",
+            "type": "string"
+          }
+        },
+        "title": "StatusBody",
+        "type": "object"
+      },
+      "SteerBody": {
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "to": {
+            "description": "The unit instance to steer.",
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "to",
+          "text"
+        ],
+        "title": "SteerBody",
+        "type": "object"
+      },
+      "StreamError": {
+        "additionalProperties": false,
+        "description": "The stream's last event when the run's view cannot be read (main's ruling 5): why, shown to the\nperson; sent with a long ``retry``, then the stream closes.",
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "StreamError",
+        "type": "object"
+      },
+      "StreamEvent": {
+        "additionalProperties": false,
+        "description": "One server-sent event: ``type`` is the SSE event name, ``seq`` its id. ``end`` (its data the run's\nfinal ``RunUpdate``) closes the stream of a run that does not run; ``error`` (a :class:`StreamError`)\ncloses a stream whose view could not be read. The browser closes its ``EventSource`` on either.",
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunUpdate"
+              },
+              {
+                "$ref": "#/components/schemas/UnitUpdate"
+              },
+              {
+                "$ref": "#/components/schemas/ConversationEntry"
+              },
+              {
+                "$ref": "#/components/schemas/Activity"
+              },
+              {
+                "$ref": "#/components/schemas/StreamError"
+              }
+            ],
+            "title": "Data"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "type": {
+            "enum": [
+              "run",
+              "unit",
+              "conversation",
+              "activity",
+              "end",
+              "error"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "seq",
+          "data"
+        ],
+        "title": "StreamEvent",
+        "type": "object"
+      },
+      "TalkReply": {
+        "additionalProperties": false,
+        "description": "The run's answer to a talk call (contract A).",
+        "properties": {
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "text"
+        ],
+        "title": "TalkReply",
+        "type": "object"
+      },
+      "UnitUpdate": {
+        "additionalProperties": false,
+        "description": "One unit instance's box in the run's tree.",
+        "properties": {
+          "can_steer": {
+            "description": "A steer to it can be sent now: the run runs and it is a team unit not stopped.",
+            "title": "Can Steer",
+            "type": "boolean"
+          },
+          "cost_usd": {
+            "description": "The spend booked to its turns (`cost.call` by instance).",
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "definition": {
+            "title": "Definition",
+            "type": "string"
+          },
+          "instance": {
+            "title": "Instance",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "unit",
+              "overseer",
+              "colead"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Its model member, as its spawn or seat recorded it.",
+            "title": "Model"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The instance it reports to; None for a top node.",
+            "title": "Parent"
+          },
+          "status": {
+            "enum": [
+              "not_started",
+              "working",
+              "waiting",
+              "filed",
+              "failed",
+              "stopped"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "stopped_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The parent whose stop ended it; None otherwise.",
+            "title": "Stopped By"
+          }
+        },
+        "required": [
+          "instance",
+          "parent",
+          "definition",
+          "kind",
+          "status",
+          "cost_usd",
+          "can_steer"
+        ],
+        "title": "UnitUpdate",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "title": "agent map",
+    "version": "0.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/design/channels": {
+      "get": {
+        "description": "The human channels a run may be launched with, and whether each can run here.",
+        "operationId": "design_channels_api_design_channels_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Channel"
+                  },
+                  "title": "Response Design Channels Api Design Channels Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Design Channels"
+      }
+    },
+    "/api/design/check": {
+      "post": {
+        "description": "What the launch would refuse in ``body``; empty when it would pass the checks.",
+        "operationId": "design_check_api_design_check_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Problem"
+                  },
+                  "title": "Response Design Check Api Design Check Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problems"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refused"
+                }
+              }
+            },
+            "description": "The check did not run."
+          }
+        },
+        "summary": "Design Check"
+      }
+    },
+    "/api/design/default-topology": {
+      "get": {
+        "description": "The team a launch with no topology runs.",
+        "operationId": "design_default_topology_api_design_default_topology_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Design Default Topology Api Design Default Topology Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Design Default Topology"
+      }
+    },
+    "/api/design/models": {
+      "get": {
+        "description": "Each model role and its members' names, in order.",
+        "operationId": "design_models_api_design_models_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "title": "Response Design Models Api Design Models Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Design Models"
+      }
+    },
+    "/api/design/runs/{run_id}/topology": {
+      "get": {
+        "description": "The topology the run's launch recorded.",
+        "operationId": "design_run_topology_api_design_runs__run_id__topology_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Design Run Topology Api Design Runs  Run Id  Topology Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refused"
+                }
+              }
+            },
+            "description": "No such run, or none recorded a topology."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problems"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Design Run Topology"
+      }
+    },
+    "/api/design/schemas": {
+      "get": {
+        "description": "The JSON Schemas of a topology, a seat and a unit definition, by model name.",
+        "operationId": "design_schemas_api_design_schemas_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Design Schemas Api Design Schemas Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Design Schemas"
+      }
+    },
+    "/api/design/seat-schema": {
+      "get": {
+        "description": "A seat's JSON Schema restricted to what a seat may edit.",
+        "operationId": "design_seat_schema_api_design_seat_schema_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Design Seat Schema Api Design Seat Schema Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Design Seat Schema"
+      }
+    },
+    "/api/design/templates": {
+      "get": {
+        "description": "Each definition a seat may instantiate, by name.",
+        "operationId": "design_templates_api_design_templates_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Design Templates Api Design Templates Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Design Templates"
+      }
+    },
+    "/api/runs": {
+      "get": {
+        "description": "Every run with a ledger, newest started first.",
+        "operationId": "list_runs_api_runs_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RunSummary"
+                  },
+                  "title": "Response List Runs Api Runs Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Runs"
+      },
+      "post": {
+        "description": "Check ``body`` (any problem: 422, nothing started), then start a detached run under ``run_id``,\na fresh id (``new_id``) or production's id for this request and topology. A refusal of the launch's own\n(``LaunchRefused``, or a request it cannot read) is a 422 at its path; a backend that died at its start\na 500 with why.",
+        "operationId": "launch_api_runs_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LaunchBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Launched"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Duplicate"
+                }
+              }
+            },
+            "description": "A run already holds this id."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problems"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refused"
+                }
+              }
+            },
+            "description": "The check did not run, or the run's backend died or held no run lock in time (its reason)."
+          }
+        },
+        "summary": "Launch"
+      }
+    },
+    "/api/runs/{run_id}": {
+      "get": {
+        "operationId": "run_summary_api_runs__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refused"
+                }
+              }
+            },
+            "description": "No such run (no ledger under this id)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problems"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Summary"
+      }
+    },
+    "/api/runs/{run_id}/answer": {
+      "post": {
+        "description": "The human's answer to the run's open question ``query_id`` (the first answer from any front-end wins).",
+        "operationId": "answer_api_runs__run_id__answer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run took the call; its words."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refused"
+                }
+              }
+            },
+            "description": "No such run (no ledger under this id)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run refused the call, or it is not running; its words or ours."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problems"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run's own fault while taking the call; its words."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run's socket broke off or answered with no {ok, text}."
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run did not answer within 300 s; it may still act."
+          }
+        },
+        "summary": "Answer"
+      }
+    },
+    "/api/runs/{run_id}/events": {
+      "get": {
+        "description": "The run's view, then each change, as server-sent events (resumed after ``Last-Event-ID``).",
+        "operationId": "events_api_runs__run_id__events_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamEvent"
+                }
+              }
+            },
+            "description": "The run's view updates as server-sent events: `event` the update's type, `id` the ledger sequence, `data` its JSON. A run whose process does not live ends with one `end` (its final run update), a view that cannot be read with one `error`; the stream then closes."
+          },
+          "404": {
+            "description": "No such run: no ledger within the wait for one (a stream opened right after a launch waits for the run's first line)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problems"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Events"
+      }
+    },
+    "/api/runs/{run_id}/reports/{version}/{path}": {
+      "get": {
+        "description": "A file under published report ``version``'s folder (``StaticFiles``' lookup keeps the path inside\nit); its CSP is the report's own (``security.csp_for``).",
+        "operationId": "report_file_api_runs__run_id__reports__version___path__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "title": "Version",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The report's file."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refused"
+                }
+              }
+            },
+            "description": "No such run (no ledger under this id)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problems"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Report File"
+      }
+    },
+    "/api/runs/{run_id}/resume": {
+      "post": {
+        "description": "Re-launch a stopped or died run on the human channel its launch recorded.",
+        "operationId": "resume_api_runs__run_id__resume_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Launched"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refused"
+                }
+              }
+            },
+            "description": "No such run (no ledger under this id)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refused"
+                }
+              }
+            },
+            "description": "The resume was refused, with its reason."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problems"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refused"
+                }
+              }
+            },
+            "description": "The run's backend died or held no run lock in time (its reason)."
+          }
+        },
+        "summary": "Resume"
+      }
+    },
+    "/api/runs/{run_id}/status": {
+      "post": {
+        "description": "The run's status, answering ``question`` (empty or no body: a plain status).",
+        "operationId": "status_api_runs__run_id__status_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/StatusBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run took the call; its words."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refused"
+                }
+              }
+            },
+            "description": "No such run (no ledger under this id)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run refused the call, or it is not running; its words or ours."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problems"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run's own fault while taking the call; its words."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run's socket broke off or answered with no {ok, text}."
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run did not answer within 300 s; it may still act."
+          }
+        },
+        "summary": "Status"
+      }
+    },
+    "/api/runs/{run_id}/steer": {
+      "post": {
+        "description": "A steer to the unit instance ``to`` (production's ``/steer``).",
+        "operationId": "steer_api_runs__run_id__steer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SteerBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run took the call; its words."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refused"
+                }
+              }
+            },
+            "description": "No such run (no ledger under this id)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run refused the call, or it is not running; its words or ours."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problems"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run's own fault while taking the call; its words."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run's socket broke off or answered with no {ok, text}."
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run did not answer within 300 s; it may still act."
+          }
+        },
+        "summary": "Steer"
+      }
+    },
+    "/api/runs/{run_id}/stop": {
+      "post": {
+        "description": "Stop the run (production's ``/stop``); answers once the run acknowledged it.",
+        "operationId": "stop_api_runs__run_id__stop_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run took the call; its words."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refused"
+                }
+              }
+            },
+            "description": "No such run (no ledger under this id)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run refused the call, or it is not running; its words or ours."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problems"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run's own fault while taking the call; its words."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run's socket broke off or answered with no {ok, text}."
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run did not answer within 300 s; it may still act."
+          }
+        },
+        "summary": "Stop"
+      }
+    },
+    "/api/runs/{run_id}/units/{instance}/session": {
+      "get": {
+        "description": "A unit's whole recorded conversation, turn by turn (no turns for an instance the run never had).",
+        "operationId": "session_api_runs__run_id__units__instance__session_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "instance",
+            "required": true,
+            "schema": {
+              "title": "Instance",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refused"
+                }
+              }
+            },
+            "description": "No such run (no ledger under this id)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problems"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Session"
+      }
+    }
+  }
+}

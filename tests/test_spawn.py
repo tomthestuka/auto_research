@@ -185,7 +185,8 @@ async def _launch(reviewer_net, run_id, tmp_path, *, human=None, workers: int = 
     on ``reviewer_net``; the librarian never briefed; the coordinator on a model never called; and
     ``workers`` working analyst seats under the coordinator (``tests.seats.worker_topology``), briefed by
     nobody. Each seat names its template's model, so a unit stood in keeps its own
-    (``tests.seats.stand_in``)."""
+    (``tests.seats.stand_in``). ``monitor_jsonl`` and ``report_formats`` may be given (the UI server's tests:
+    the ledger where production keeps it, the report published as HTML)."""
     from auto_research import run_research
     from auto_research.agents.roles import ReviewerAgent
     from auto_research.models.types import ModelHandle, RoleModelConfig
@@ -203,8 +204,8 @@ async def _launch(reviewer_net, run_id, tmp_path, *, human=None, workers: int = 
             topology=None if options.get("resume") else (options.pop("topology", None)
                                                          or worker_topology(workers, keep_models=True)),
             retrieval=None,
-            chatter=10, run_id=run_id, monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[],
-            human_handler=human, **options,
+            chatter=10, run_id=run_id, monitor_jsonl=options.pop("monitor_jsonl", tmp_path / "monitor.jsonl"),
+            report_formats=options.pop("report_formats", []), human_handler=human, **options,
         )
     # The overseer's script failing turns a spawn into its honest failure answer, which a test could read
     # as the behaviour it pins: every overseer script error fails the run's test (review ON, finding 1).

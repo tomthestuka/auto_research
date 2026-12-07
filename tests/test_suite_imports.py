@@ -8,10 +8,11 @@ Every Python file under ``tests/`` is read as an AST (nothing is imported) and h
    ``monkeypatch.syspath_prepend``, no ``site.addsitedir``. Code that must import a module a test
    wrote runs in a fresh interpreter beside it (``tests/fresh_interpreter.py``).
 2. **Every module it imports is formal code**: the standard library, an installed distribution,
-   ``auto_research``, the repository's tracked first-party packages ``tests`` and ``benchmarks``, or a
+   ``auto_research``, the repository's tracked first-party packages ``tests``, ``benchmarks`` and ``ui``
+   (the agent map's UI server, outside the runtime; main's ruling 2026-12-07, step 6b), or a
    toolkit package as the toolkit contract names one (``ToolkitContract.package_glob``, its documented
    entry; a module inside a toolkit package is reached through that package). A top-level folder or
-   file of this repository other than ``tests`` and ``benchmarks`` (``scripts/``, a ``tmp_*`` scratch
+   file of this repository other than ``tests``, ``benchmarks`` and ``ui`` (``scripts/``, a ``tmp_*`` scratch
    file, ``lib/``) is never importable from a test, whatever an installed distribution calls itself.
    A literal ``importlib.import_module("…")`` or ``__import__("…")`` is held to the same rule; a
    relative import stays inside ``tests``.
@@ -35,7 +36,7 @@ REPO = Path(__file__).resolve().parents[1]
 TESTS = REPO / "tests"
 
 #: The repository's tracked first-party packages a test may import (``auto_research`` is installed).
-FIRST_PARTY = frozenset({"tests", "benchmarks"})
+FIRST_PARTY = frozenset({"tests", "benchmarks", "ui"})
 #: List methods that change a list in place.
 _MUTATORS = frozenset({"append", "extend", "insert", "remove", "pop", "clear", "reverse", "sort",
                        "__setitem__", "__delitem__", "__iadd__"})
@@ -70,7 +71,7 @@ def module_problem(name: str) -> str | None:
     if fnmatch.fnmatchcase(top, _toolkit_glob()):
         return None
     return f"{name!r} is neither the standard library, an installed distribution, auto_research, tests, " \
-           f"benchmarks nor a toolkit package"
+           f"benchmarks, ui nor a toolkit package"
 
 
 def _literal_module(node: ast.expr) -> str | None:

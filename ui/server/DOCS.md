@@ -1,0 +1,314 @@
+# `ui/server` — the agent map's UI server
+
+## Purpose
+
+The HTTP server behind the agent map (CLAUDE.md §9.10 row 6b): it serves the built web bundle and contract C's
+API (`tmp_plan_master_6b.md` §5) to one browser on this machine. It **listens** to a run's ledger and **talks**
+to a run only through the run's UI socket; it sits outside the runtime, which imports none of it, and it
+imports only `auto_research.schemas` and `auto_research.run_access` from the runtime (contract B). Start it with
+`python -m ui.server [--port N]` from the repository root; it prints the one URL that signs a browser in.
+
+## Architecture
+
+```
+ browser ──HTTP/SSE──► uvicorn 127.0.0.1:<port>
+                         │ PolicyHeaders       every response: the app's policy (a report file its own),
+                         │                     nosniff, no referrer
+                         │ TrustedHostMiddleware   Host ∉ {127.0.0.1, localhost} → 400 (DNS rebinding)
+                         │ OriginCheck         a write (not GET/HEAD/OPTIONS) without our Origin → 403
+                         │ SessionMiddleware   the itsdangerous-signed cookie, key fresh per start
+                         │ SignedIn            no signed session → 401 (but /auth)
+                         ▼
+                       routes: /auth · stream (events) · talk (answer, steer, status, stop) · runs and design
+                         │ no route matched
+                         ▼
+                       _Bundle: /api/... → 404 JSON; a write → 404; a read → the file under dist,
+                                else dist/index.html (the web's own routes); no index.html → 503
+```
+
+- **Layout** (module plan `tmp_plan_module_ui_server.md`): `__init__.py` re-exports `create_app`;
+  `__main__.py` the entry; `app.py` the app; `security.py` the walls; `models.py` contract C's shapes (the
+  coordinator's); `fold.py` ledger rows → view updates (S1); `stream.py` the SSE stream (S2); `talk.py` the
+  run's socket (S3); `routes.py` runs, sessions, reports, design, launch, resume (S4); `openapi.json` the
+  app's committed OpenAPI, the web's TypeScript source.
+- **Sign-in:** `python -m ui.server` mints a token per start and prints `http://127.0.0.1:<port>/auth?token=…`;
+  `GET /auth` compares in constant time and, on a match, sets the signed session and redirects (303) to `/`, so
+  the token leaves the address bar at once. The cookie holds signed state, never the token; its key is fresh at
+  each start (ruling 11), so a restart signs every browser out. The cookie is named per port (`ar_ui_<port>`):
+  cookies are not scoped by port, so two servers on one host keep their own.
+- **Walls, wheel first (CLAUDE.md §1):** Host and cookie are Starlette's (`TrustedHostMiddleware`,
+  `SessionMiddleware`), the bundle lookup is `StaticFiles.get_response` (which keeps a path inside `dist`); the
+  Origin check and the policy headers are ours (rulings 5, 6; round 2's 1, 2b). `SameSite=Strict` and `HttpOnly` keep the cookie
+  from cross-site requests and scripts; the Origin check refuses a write another page sends; the Host check
+  refuses a page reaching us under its own name. No websocket is served (the handshake is refused, 403).
+  The cookie carries no age (`max_age=None`, a browser-session cookie): itsdangerous reads a signature's age
+  from the clock, which steps back on this machine, and the fresh key already bounds it to one start. An empty
+  token signs nobody in. uvicorn runs with `proxy_headers=False` (no client names its own address).
+- **Policy headers** (main's round-2 rulings 1, 2b): every response says `X-Content-Type-Options: nosniff`,
+  so a browser runs no agent bytes as script unless they are served as one (the app's `script-src 'self'`
+  admits any same-origin URL), and `Referrer-Policy: no-referrer`. A report file (`report.html` and its
+  figures) gets its own policy, with no sandbox: a sandbox gives the page an opaque origin, so the
+  session cookie would not reach the report's own figure links; its inline script runs, cannot fetch
+  (`connect-src 'none'`) or submit (`form-action 'none'`) itself, and it loads images only from this
+  server. Without a sandbox it shares the app's origin, so a framed report's script would reach its
+  parent's `fetch`, which passes every wall (review S0b1c F1, probed in Chromium): a report is never framed
+  (`frame-ancestors 'none'`, main's round-3 ruling 1), and the web opens it in a tab of its own (`noopener`).
+  Whether a report reads right under it is checked in a real browser (row E). Residual (review S1d0c F3):
+  unframed, a report's script can still open the app in a new window (`window.open('/')`, a click being a
+  user gesture) and use its `fetch`; only pinning `script-src` to the hash of the renderer's script closes
+  that. Its only script today is the renderer's constant one, every written text escaped.
+- **Residuals:** the sign-in token stays reusable while the server runs (main's round-2 ruling 3), and
+  uvicorn's access log prints it with every sign-in (`GET /auth?token=… 303`), on the same terminal as the
+  printed URL; it dies at restart. The token URL stays in the browser's history.
+- **Bundle behind the routes:** the bundle is the router's `default` (what runs when no route matched), so a
+  later row's router is included anywhere in `create_app` and a method mismatch on a real route stays a 405.
+- **OpenAPI:** the routes `/docs`, `/redoc` and `/openapi.json` are off; `app.openapi()` still builds the
+  document, which documents every 422 as `Problems` and holds `StreamEvent` in its components (an SSE body no
+  response model states). `python -m ui.server --openapi` writes it (sorted keys, indent 2);
+  `tests/test_ui_server_boundary.py` fails while the committed copy differs.
+
+## Interfaces / Contracts
+
+- `create_app(*, token: str, port: int, dist: Path) -> FastAPI` (`ui.server.create_app`).
+- `GET /auth?token=<token>` → 303 `/` with the session cookie; any other token → 401 `{"reason"}`.
+- Every other path without the signed session → 401 `{"reason"}`; a Host outside the allow-list → 400; a write
+  whose `Origin` is not `http://127.0.0.1:<port>` or `http://localhost:<port>` → 403 `{"reason"}`.
+- Every response carries `Content-Security-Policy`: `security.APP_CSP`, or `security.REPORT_CSP` for
+  `/api/runs/<id>/reports/...` (`security.csp_for(path)`), and `security.FIXED_HEADERS`
+  (`X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`), refusals and an unhandled fault's 500
+  included.
+- A request refused for what it holds → 422 `Problems`: each `path` a JSON pointer into the body (`""` for a
+  body that is not JSON), `/query/<name>` or `/path/<name>` for a parameter.
+- Unknown `/api/...` path or a write no route takes → 404 `{"reason"}`; a read elsewhere → the bundle's file or
+  `index.html` (`Cache-Control: no-cache`; a missing `/assets/...` file is a 404); no `dist/index.html` → 503 `{"reason": "the web bundle is not built (build ui/web)"}`.
+- `python -m ui.server [--port N]` (default 8765): prints `sign in: http://127.0.0.1:<port>/auth?token=<token>`,
+  serves on 127.0.0.1 only; no host flag. `python -m ui.server --openapi` writes `ui/server/openapi.json`.
+
+**The run view** (`fold.py`, row S1): the UI's only ledger logic: a run's `monitor.jsonl` rows (dicts as
+`monitor.events.read_rows` yields them) in, contract C updates (`StreamEvent`) out; a live run read in batches
+and a replay of the whole ledger fold to the same view. It imports nothing from the runtime; the event names
+and keys it reads are module constants.
+- `RunView(*, segments: Callable[[str], list[Segment]], alive: bool = True)`: `segments` is production's
+  text-to-segments (`run_access.segments`), called once per written text; a runtime notice is plain text.
+- `.apply(rows) -> list[StreamEvent]`: one batch; the updates in sequence order, each stamped with the row it
+  changed on, then one `activity {instance, seq}` per unit that wrote in the batch (its last row). A row at
+  or below `.seq` is skipped (a ledger recreated under one run id needs a new view).
+- `.set_alive(alive)`: process liveness; with no end (below), not alive reads `died`; stamped at `.seq`.
+  When whether the run runs or reads dead changes (here or by a row: a `run.end`, or any row after one), the
+  run, every unit (`can_steer`, `status`) and every question and report held open (`open`) are re-sent.
+- `.snapshot()`: the run, every unit (parents first, siblings in opening order), every conversation entry in
+  ledger order. The stream sends it first, then each `set_alive`'s updates (stamped at `.seq`, so a
+  reconnect by `Last-Event-ID` that skips rows up to it would miss them: review S0b1c F2; main's round-3
+  ruling: a reconnect re-sends the whole view, row S2b).
+- `.seq`: the last row applied (0 before any).
+- Units: opened by `unit.spawn` (or a `spawn.failed` naming a `definition` for one never opened); kind
+  `overseer` (a top node), `colead` (under its holder) or `unit`. Status `not_started` -> `unit.turn.start`
+  `working` -> `unit.turn.end` `filed` | `failed`; `waiting` inside a `wait_for_reply` call, and for the root
+  from `run.human.sent` to the human's reply, done, timeout or unattended line. A parent's `unit.stop`:
+  `stopped`, `stopped_by` that parent, final. `unit.end` "the run was stopped" over a status not filed,
+  failed or stopped: `stopped`; "the run failed" over working or waiting: `failed`; "the run ended" or "the
+  run's setup failed" over working or waiting: `stopped`, `stopped_by` None (a cancelled turn writes no turn
+  end; main's round-2 ruling 4); a resume's `unit.spawn` restores the status these replaced (a continuing
+  turn writes no turn line). While the run reads dead (no end, its process gone: a kill writes no
+  `unit.end`), a unit working or waiting reads `stopped`, `stopped_by` None, and reads as its rows left it
+  once the process lives again (a resume; main's round-3 ruling 3); a parent's stop stays final. Spend: `cost.call`
+  `total_cost_usd` by `data.instance`. `can_steer`: the run runs, kind `unit`, not stopped.
+- Run (row S1b, main's round-2 ruling 8): its state is `run_access.run_summary`'s, read from the rows alone.
+  The run has an **end** when the last row read is a `run.end` (`monitor.events.RUN_END`, the line a run's
+  process writes last): its state is then the last `run.end` whose `status` is not `refused` (`finished`,
+  `stopped`, `failed`; a missing status reads `failed`, as in `run_summary`; an unknown one, which production
+  never writes and `run_summary` cannot read, reads `failed` too), or, when every end was refused, `failed`
+  before any `run.start` (a launch refused before it ran) and no end after one. With no end the run reads
+  `running` while its process lives, else `died`: any row after a `run.end` (a resume's, `run.resume` among
+  them, or a refused attempt's own rows before its `refused` end) reads running again, and a process killed
+  before its `run.end` reads `died`. `run.finish`, `run.error` and `run.interrupted` decide nothing. One
+  difference from `run_summary`, by design: a ledger whose last row is a `run.end` reads as its ends say
+  whenever a process holds the lock (the one that wrote it, before its exit, the CLI's lock spanning
+  `asyncio.run`'s shutdown; or a resume that has not yet written its first row), where `run_summary` reads
+  `running`; no UI socket serves in any of these windows, so nothing could be steered. Residuals (review
+  `logs/dev/reviews/ui_server_S1b.md`): the fold reads rows in sequence order and `run_summary` in file
+  order, so a ledger whose numbering does not increase in file order can read differently (production's
+  monitor numbers every line under one lock, F1); a refused resume reads `running` for the moment between
+  its `run.resume.refused` and its `run.end refused`, as `run_summary` does (F7); a line written after
+  `run.end` would read the run `died` in both readers (row L's contract: `run.end` is the last line, F8).
+  Spend: the last row's `cost_usd_total`.
+- Conversation: `channel.message` to `human` -> `question`, closed (re-sent) by `channel.reply*` or an
+  `inbox.put` of `answer/<id>`; `channel.reply` -> `reply` (sender `human`, its `source`); the reply's
+  timeout, error and unanswered lines -> `notice`; `run.report` -> `report` (closed, no text); `run.human.sent`
+  gives that version's report its message and query id, open (a new entry when no `run.report` came first);
+  `run.human.reply`, `run.human.done` -> `reply`, report closed; `run.human.timeout`, `.unattended` ->
+  `notice`, report closed; `hitl.command` -> `notice` (sender `human`); `hitl.command.reply` -> `notice`
+  (sender `run`). A question or report reads `open` only while the run runs (an end or a dead process
+  closes it, a resume reopens it until its own rows close or re-send it; main's round-2 ruling 6): nothing
+  awaits a reply otherwise.
+
+**The event stream** (`stream.py`, row S2): `GET /api/runs/{run_id}/events` -> `text/event-stream`
+(`sse_starlette.EventSourceResponse`, pings every 15 s); a ledger not yet written is waited for (polled every
+`LEDGER_POLL_S` 0.2 s, up to `LEDGER_WAIT_S` 30 s, ended early by the client's disconnect), then 404
+`{"reason": "no run <id>"}`. Each
+event: `event` = the update's type, `id` = its `seq`, `data` = the update's data JSON. A connection builds a
+`RunView` with liveness read first (`run_access.is_running`), then reads the ledger from byte 0
+(`run_access.rows_from`). Without `Last-Event-ID` (or one that is not an integer) it sends `snapshot()`; with
+`Last-Event-ID: n` it folds the rows up to `n` silently and sends the rest's updates, then re-sends the run,
+every unit and every question and report at the view's `seq` (main's ruling 2: liveness may have changed while
+the browser was away; closed entries are included because a run not running shows every entry closed),
+dropping the updates the re-send repeats. Then it follows:
+`watchfiles.awatch(<ledger folder>, watch_filter=None, rust_timeout=LIVENESS_MS, yield_on_timeout=True,
+recursive=False)` wakes it at any change in the folder and at least every `LIVENESS_MS` (2000 ms). At each wake,
+in a worker thread: liveness, then the new complete lines, folded and sent, then `set_alive`'s updates (a
+process found gone wrote every row it ever will, so its `run.end` is folded before `died` could be read).
+Receipts (`run_access.receipts`) load once per batch, after its rows. The client's disconnect and the server's
+shutdown set the watcher's stop event, which ends the follower at once. It follows only while the run's process
+lives: a process not alive at the start or found gone at a wake is read once more (liveness, then rows), then
+gets one `end` (the run's final `RunUpdate`, id `view.seq`) and the stream closes; the client's disconnect or
+the server's shutdown sends no `end`. Any exception while reading the view is logged and sent as one `error
+{reason}` with `retry: ERROR_RETRY_MS` (600 000 ms) and no `id`, and the stream closes. `end` relies on
+ui_runtime row L's lock being held before the ledger's first line.
+
+- Contract C's stream events (`models.StreamEvent`): `run`, `unit`, `conversation`, `activity` from the
+  fold; `end` (its data the run's final `RunUpdate`) closes the stream of a run that does not run; `error`
+  (`StreamError {reason}`, the person's text) closes a stream whose view could not be read; the browser
+  closes its `EventSource` on either (main's round-3 rulings, row S2b).
+- Residual (main's round-3 ruling 4): the events one row makes share its `seq` as their SSE id, and a
+  snapshot's ids follow the row each entity last changed on, not the order sent; a connection dropped inside
+  such a group or inside a snapshot resumes after the last id the browser saw and loses the rest of it.
+  Near implausible on loopback with the server alive.
+
+**Runs, design, launch** (`routes.py`, row S4): thin routes over `run_access`, blocking ones as `def` routes in
+FastAPI's threadpool. Every refusal is `{"reason"}` (`Refused`), but a check's problems (422 `Problems`) and a
+duplicate (409 `Duplicate`).
+- `GET /api/runs` -> `list[RunSummary]`; `GET /api/runs/{run_id}` -> `RunSummary`, 404 for an absent run.
+- `GET /api/runs/{run_id}/units/{instance}/session` -> `SessionView` (no turns for an unknown instance); 404 for
+  an absent run.
+- `GET /api/runs/{run_id}/reports/{version}/{path}` -> a file under published report `version`'s folder (a
+  `run.report` line names the version; `run_access.report_folder` gives its folder), through
+  `StaticFiles.get_response`, with the report CSP; 404 for no such run, an unpublished version (its folder may
+  hold a draft), no such file, an unreadable file, or a path leaving the folder.
+- `GET /api/design/schemas|templates|models|default-topology|channels|seat-schema` -> `run_access`'s;
+  `GET /api/design/runs/{run_id}/topology` -> the recorded topology, 404 for no run or no topology.
+- `POST /api/design/check` (`CheckBody`) -> `list[Problem]`: `run_access.check(request, topology, channel or
+  "ui")`, the channel's problem included (`/channel`); 500 `{"reason"}` when the check's process did not answer.
+- `POST /api/runs` (`LaunchBody`) -> the check's problems -> 422 `Problems`, nothing started; else
+  `run_access.launch` (the request mapping as sent) under a process lock (`_ACTING`, shared with resume) -> 201
+  `Launched`; `LaunchDuplicate` -> 409 `Duplicate`; `LaunchRefused` -> 422 `[{path, message}]` (`/run_id`,
+  `/channel`); a `ValidationError` of `ResearchRequest` or `Topology` raised by the launch -> 422 at
+  `/request/...` or `/topology/...`; `RunDied` (the backend died, or held no run lock within
+  `run_launch_wait_s`; read by class name, since the UI imports only `run_access` and `schemas`) -> 500
+  `{"reason"}`.
+- `POST /api/runs/{run_id}/resume` -> 202 `Launched`; 404 for an absent run; `ResumeRefusedError` -> 409
+  `Refused`; `RunDied` -> 500 `Refused`.
+
+**Talking to a run** (`talk.py`, row S3; contract C over A): `POST /api/runs/{run_id}/answer` (`AnswerBody`),
+`/steer` (`SteerBody`), `/status` (`StatusBody`; no body or `{}` means a plain status), `/stop` (no body). Each
+body is checked here first (our 422 `Problems`), then sent as ASCII JSON to the run's UI socket
+(production's `hitl.ui.RunSocket`) through `run_access.connect`, an httpx client that reaches it through its record
+folder's descriptor (any depth of folder; the descriptor closed with the client). The run's reply `{ok, text}`
+passes through unchanged as `TalkReply` with its status: 200 took effect, 409 refused, 422 malformed, 500 its
+own fault. Whether the run answered is httpx's signal:
+- `ConnectError` (no socket file, or a stale one nobody listens on), or an `OSError` opening `run_access.connect`
+  (no record folder) -> 404 `Refused` when the run has no ledger;
+  else 409 `{ok: false}`, saying "runs, but its UI socket does not answer" while `run_access.is_running`, else
+  "is not running".
+- `TimeoutException` past `TALK_TIMEOUT_S` (300 s per httpx step: connect, write, read) -> 504; a connect
+  timeout says nothing was sent, a later one that the run may still act.
+- Any other `TransportError`, or a reply that is not `{ok, text}` -> 502 ("it may have acted on it").
+A socket file is never read as a running run. Each call uses a fresh client and is never retried.
+
+## Dependencies
+
+- Imports: `fastapi` (core), `starlette`, `uvicorn`, `itsdangerous` (through `SessionMiddleware`), `pydantic`,
+  `sse-starlette`, `watchfiles`, `anyio`; `ui.server.models`. From the runtime: only `auto_research.schemas` and
+  `auto_research.run_access`,
+  pinned by `tests/test_ui_server_boundary.py`, which also fails on any runtime import of `ui`.
+- Dependants: the web bundle (`ui/web`, its TypeScript generated from `openapi.json`); tests
+  `tests/test_ui_server_*.py`.
+
+## Dictionary-level reference
+
+- `app.create_app` — the app: walls, `/auth`, the rows' routers, the bundle, the 422 handler, the OpenAPI hook.
+- `app.NOT_BUILT` — the 503 reason when the bundle is missing.
+- `app._Bundle` — the router's default: 404 for `/api` and writes, the bundle's file or `index.html`, else 503.
+- `app._problems` — the `RequestValidationError` handler (422 `Problems`); `app._pointer` — RFC 6901 pointer.
+- `app._openapi` — the OpenAPI document with `StreamEvent` and `Problems` in its components, 422s as `Problems`.
+- `security.HOSTS`, `READS`, `SIGN_IN`, `SIGNED_IN` — allowed hosts, read methods, the sign-in path, the
+  session key.
+- `security.APP_CSP`, `REPORT_CSP`, `csp_for(path)` — the policies (ruling 6, round 2's 2b) and the choice
+  by path; `FIXED_HEADERS` — nosniff and no-referrer, on every response (round 2's 1).
+- `security.origins(port)`, `token_matches(given, token)`, `cookie_name(port)`.
+- `security.PolicyHeaders`, `OriginCheck`, `SignedIn` — our ASGI walls; `security.walls(*, port)` — the middleware list,
+  outermost first.
+- `fold.RunView`; constants `HUMAN`, `ANSWER_PREFIX`, `QUESTION_CLOSERS`, `RUN_END`, `END_STATES`, `RUN_START`,
+  `REPORT_NOTICES`,
+  `RUN_STOPPED`, `RUN_FAILED`, `RUN_ENDED`, `WAIT_TOOL`, `SOURCES`, `KINDS`.
+- `stream.LEDGER_WAIT_S`, `LEDGER_POLL_S`, `ERROR_RETRY_MS`; `_ledger(run_id, request)` (the bounded wait);
+  `_Follower.alive`, `_Follower.end()`; `_resent(updates, view)`; `_key(event)`; `_sse(event, *, retry, with_id)`.
+- `stream.router`; `stream.events` (the route); `stream.LIVENESS_MS`; `stream.open_streams()` (connections
+  following now); `stream._Follower` (one connection's view, cursor and per-batch receipt lookup; `start(last)`,
+  `step()`); `stream._follow`, `_last_id`, `_sse`.
+- `talk.router` (prefix `/api/runs/{run_id}`); `talk.answer`, `steer`, `status`, `stop` (the routes);
+  `talk._talk(run_id, call, body)` (one call to the socket and its mapping); `talk._said(status, ok, text)`;
+  `talk.TALK_TIMEOUT_S` (300 s; a `/status` runs the status monitor's model loop); `talk._RESPONSES` (the
+  OpenAPI's 404/409/500/502/504).
+- `routes.router` (the `/api` router); `routes._ACTING` (one launch or resume at a time in this server);
+  `routes._problems(body)` (`run_access.check`, the channel included); `routes._report_folder(run_id,
+  version)` (a published version's `run_access.report_folder`, else `None`); `routes._pointer`, `_READ_AS`,
+  `_refused`, `_died`; `routes._exists`, `_reason`, `_no_run`; `talk._unreachable(run_id)`.
+- `__main__.DEFAULT_PORT` (8765), `DIST` (`ui/web/dist`), `OPENAPI`, `openapi_document()`, `main(argv)`.
+
+## Changelog
+
+- 2026-12-07 — Row S0: the app, the walls (CSP, Host, Origin, signed cookie, sign-in), the bundle behind the
+  routes, 422 as `Problems`, the entry and the committed OpenAPI.
+- 2026-12-07 — Row S0 review (`logs/dev/reviews/ui_server_S0.md`): the cookie carries no age, an empty token
+  signs nobody in, a missing asset is a 404, `index.html` is `no-cache`, uvicorn ignores proxy headers.
+- 2026-12-07 — Row S1: `fold.RunView`, the run view folded from ledger rows; review F1 fixed (a resumed
+  unit returns to its status before the run's stop or failure; `logs/dev/reviews/ui_server_S1.md`).
+- 2026-12-07 — Row S0b (main's round-2 rulings 1, 2b, 3): `nosniff` and `no-referrer` on every response
+  (`Csp` renamed `PolicyHeaders`); the report policy without a sandbox; the reusable sign-in token and its
+  line in uvicorn's access log recorded as residuals.
+- 2026-12-07 — Row S1c (rulings 4, 6): a unit working or waiting at "the run ended" or "the run's setup
+  failed" reads `stopped` by nobody, restored at a resume; a question or report reads open only while the
+  run runs, re-sent with every unit when that changes.
+- 2026-12-07 — Rows S0b, S1c review (`logs/dev/reviews/ui_server_S0b1c.md`): DOCS corrected on what a report's
+  script can reach (its parent's `fetch` when framed, F1) and on what the stream re-sends after `set_alive` (F2).
+- 2026-12-07 — Row S2: the run's event stream (`stream.py`): snapshot or `Last-Event-ID` resume, then follow by
+  watchfiles and byte cursor, liveness at least every `LIVENESS_MS`; review (`logs/dev/reviews/ui_server_S2.md`):
+  every change in the folder wakes the follower (F2), shutdown stops the watcher (F5), a liveness test (F3).
+  Residuals: each open stream holds one anyio worker-thread slot (default 40, shared with `def` routes); a new
+  connection folds the whole ledger in memory; a ledger rewritten shorter under one run id is not followed.
+- 2026-12-07 — Row S4: `routes.py`, the run, session, report-file, design, check, launch and resume routes over
+  `run_access`; an unavailable or unknown channel is a problem at `/channel`; review
+  (`logs/dev/reviews/ui_server_S4.md`): an unreadable report file is a 404 (F6), a run with no topology says so
+  (F7). Residuals: a `..` run id in a URL, the launch lock covering this server only, `/api/runs` reading every
+  ledger.
+- 2026-12-07 — Row S1d (main's round-3 ruling 3): a dead run's working or waiting units read `stopped` by
+  nobody until the process lives again; every unit and open entry is re-sent when the run starts or stops
+  reading dead (an end or resume row, `set_alive`). Contract C's stream `end` and `error` events and the
+  dropped-group residual (ruling 4) documented.
+- 2026-12-07 — Row S0c (main's round-3 ruling 1): `REPORT_CSP` ends `frame-ancestors 'none'`; the web opens a
+  report in a tab of its own.
+- 2026-12-07 — Row S2b: the stream waits up to 30 s for a ledger, re-sends the run, units, questions and reports
+  after `Last-Event-ID`, ends a run whose process is gone with `end` and closes, and closes an unreadable view
+  with `error` and a long retry; review (`logs/dev/reviews/ui_server_S2b.md`): liveness re-read before `end`
+  (F1), no id on `error` (F6). Residuals: a mid-row drop loses a reply or notice (F4), a shutdown waits up to
+  30 s for a stream waiting for its ledger (F5), a watcher that cannot start reads as an unreadable view (F8).
+- 2026-12-07 — Row S3: `talk.py`, the answer, steer, status and stop routes over the run's UI socket (httpx
+  `uds=`), its `{ok, text}` passed through; not running 409, absent 404, silent 504, broken 502; review
+  (`logs/dev/reviews/ui_server_S3.md`): ASCII JSON body (F2), a running run's silent socket said so (F3), a
+  connect timeout sends nothing (F4); a guard test that each command reaches its own (F1). Residuals: the
+  timeout bounds each httpx step, not the whole call (F5); the OpenAPI types every 422 as `Problems`, though a
+  run-side 422 passes through as `{ok, text}` (F6); a permission error on the socket reads as not running (one
+  user for UI and run). Row S4b (part): the 409 `Duplicate` carries `run_state`.
+- 2026-12-07 — Row S1b (main's round-2 ruling 8): the run's state from its `run.end` lines as
+  `run_access.run_summary` reads them (a `refused` attempt skipped; an end only while the last row is a
+  `run.end`; all refused: `failed` before `run.start`, no end after); `run.finish`, `run.error`,
+  `run.interrupted` and the `run.resume` branch dropped (`RUN_ENDS` gone; `RUN_END`, `END_STATES`,
+  `RUN_START`); a change of whether the run runs re-sends the run too. Residual: a deciding end reads as such
+  while the process still holds its lock, where `run_summary` reads `running`.
+  Review (`logs/dev/reviews/ui_server_S1b.md`): no defect; wording of the unknown status and of the window
+  corrected (F2-F4); guards pinning the fold's line names to production's (F5) and a stream following a
+  `run.end` written while the process lives (F6); residuals F1, F7, F8.
+- 2026-12-07 — Row S4b: routes and talk adopt `run_access` (talk through `connect`; the channel checked once by
+  `check`; the report folder from `report_folder`, still only a published version; `LaunchRefused` and a
+  launch's `ValidationError` 422 at their paths; `RunDied` 500 on launch and resume); review
+  (`logs/dev/reviews/ui_server_S4b.md`): the published-version gate kept (F1), residuals R1-R6 there.
