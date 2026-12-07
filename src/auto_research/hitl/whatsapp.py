@@ -35,6 +35,15 @@ def _wa(number: str) -> str:
 class WhatsAppHandler:
     """A ``HumanHandler`` that asks over WhatsApp and polls Twilio for the reply."""
 
+    #: The environment variables the connector reads (the numbers it sends from and to, the Twilio
+    #: account and API key): the one list its reads and ``run_access.channels`` name.
+    FROM_ENV = "TWILIO_WHATSAPP_FROM"
+    TO_ENV = "WHATSAPP_TO"
+    ACCOUNT_ENV = "TWILIO_ACCOUNT_SID"
+    KEY_SID_ENV = "TWILIO_API_KEY_SID"
+    KEY_SECRET_ENV = "TWILIO_API_KEY_SECRET"
+    ENV_VARS = (FROM_ENV, TO_ENV, ACCOUNT_ENV, KEY_SID_ENV, KEY_SECRET_ENV)
+
     def __init__(
         self,
         *,
@@ -44,12 +53,12 @@ class WhatsAppHandler:
         timeout_s: float | None = None,
         poll_interval_s: float = 5.0,
     ) -> None:
-        from_number = from_number or os.environ.get("TWILIO_WHATSAPP_FROM")
-        to_number = to_number or os.environ.get("WHATSAPP_TO")
+        from_number = from_number or os.environ.get(self.FROM_ENV)
+        to_number = to_number or os.environ.get(self.TO_ENV)
         if not from_number or not to_number:
             raise RuntimeError(
-                "WhatsApp connector needs TWILIO_WHATSAPP_FROM and WHATSAPP_TO "
-                "(and TWILIO_ACCOUNT_SID / TWILIO_API_KEY_SID / TWILIO_API_KEY_SECRET for the "
+                f"WhatsApp connector needs {self.FROM_ENV} and {self.TO_ENV} "
+                f"(and {self.ACCOUNT_ENV} / {self.KEY_SID_ENV} / {self.KEY_SECRET_ENV} for the "
                 "Twilio client — API-key auth, not the root Auth Token)."
             )
         warnings.warn(
@@ -135,12 +144,12 @@ def _build_twilio_client() -> Any:
 
     # API-key auth (preferred over the root Auth Token): a leaked key is revoked on its own
     # without rotating the account credential. The key still needs its owning Account SID.
-    account_sid = os.environ.get("TWILIO_ACCOUNT_SID")
-    key_sid = os.environ.get("TWILIO_API_KEY_SID")
-    key_secret = os.environ.get("TWILIO_API_KEY_SECRET")
+    account_sid = os.environ.get(WhatsAppHandler.ACCOUNT_ENV)
+    key_sid = os.environ.get(WhatsAppHandler.KEY_SID_ENV)
+    key_secret = os.environ.get(WhatsAppHandler.KEY_SECRET_ENV)
     if not account_sid or not key_sid or not key_secret:
         raise RuntimeError(
-            "WhatsApp connector needs TWILIO_ACCOUNT_SID, TWILIO_API_KEY_SID and "
-            "TWILIO_API_KEY_SECRET."
+            f"WhatsApp connector needs {WhatsAppHandler.ACCOUNT_ENV}, {WhatsAppHandler.KEY_SID_ENV} and "
+            f"{WhatsAppHandler.KEY_SECRET_ENV}."
         )
     return Client(key_sid, key_secret, account_sid)

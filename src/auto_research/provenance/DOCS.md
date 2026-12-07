@@ -410,6 +410,12 @@ report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc
 - Invariant: every problem string names what is wrong and what to do, because it is returned to
   the model as a `turn_end` refusal. Only a receipt the text itself cites produces a problem; a
   scope receipt that is missing, stale or flagged silently grounds nothing.
+- `bindings.boxed_parts(lookup, binding) -> (box, shown, handle, locator) | None` — the one box decision
+  every reader's view prints from (the same `check_bindings`, `box_of` and store-end rule as before);
+  `bindings.draw_box(box, shown, handle, locator=None)` draws it for an agent; `boxed_citation` is the two
+  together. `bindings.text_segments(prose, lookup, *, own_source=None) -> [Segment]` (step 6b): the sibling
+  of `render_values` over the same parse and printer (`syntax.print_text`), its plain text escaped as an
+  agent's is; the segments drawn back (`draw_box`) equal `render_values` character for character.
 
 ## Dependencies
 
@@ -619,3 +625,5 @@ Rulings in force:
   6a rows S and D (docs: a brief is an analyst's `tool_request` or a tool brief; a unit's claims, an executing unit's
   calls); `boxes.provenance` (`Step`, `Source`, `object_key`): every receipt a result rests on, then the store objects
   reached, read by `view_receipt`'s "Full provenance" (user ruling 2026-12-02).
+- 2026-12-07 — Row B (module ui_runtime): `bindings.boxed_parts` and `draw_box` factored out of
+  `boxed_citation`; `bindings.text_segments`, the UI's segments over the same decision as `render_values`.

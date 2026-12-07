@@ -34,6 +34,18 @@ from auto_research.schemas.review import (
     ReviewerSection,
     ReviewerTable,
 )
+from auto_research.schemas.run_view import (
+    BoxSegment,
+    Channel,
+    OpenQuestion,
+    PlainSegment,
+    Problem,
+    RunSummary,
+    Segment,
+    SessionEntry,
+    SessionTurn,
+    SessionView,
+)
 from auto_research.schemas.search import FullTextLink, SearchRequest, SearchResult, SearchSource
 from auto_research.schemas.tools import ToolCallRequest, ToolCallReview, ToolKind, ToolResult
 from auto_research.schemas.toolspec import (
@@ -50,6 +62,16 @@ from auto_research.schemas.topology import SeatSpec, Topology, TopologyCaps
 from auto_research.schemas.unit import ReachSpec, UnitCaps, UnitDefinition
 
 __all__ = [
+    "BoxSegment",
+    "Channel",
+    "OpenQuestion",
+    "PlainSegment",
+    "Problem",
+    "RunSummary",
+    "Segment",
+    "SessionEntry",
+    "SessionTurn",
+    "SessionView",
     "SeatSpec",
     "Topology",
     "TopologyCaps",

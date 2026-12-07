@@ -175,6 +175,15 @@ carried by **reference** (`FigureRef`), never embedded
   - Serialized form: the model's dump (`model_dump(mode="json")` as YAML or JSON, read back by
     `model_validate` / `model_validate_json`; `schema_version` 1 is written). JSON Schema:
     `Topology.model_json_schema()`. No builder: the constructor call is as short (`default_topology()`).
+- `schemas.run_view` (step 6b, contract B): what `run_access` returns, JSON-ready, frozen, `extra="forbid"`.
+  `Segment` = `PlainSegment {type "plain", text}` | `BoxSegment {type "box", kind evidence|choice|fixed|paper,
+  shown, handle, locator}`, discriminated by `type` (drawn for an agent as `⟦kind shown handle[ locator]⟧`:
+  `shown` the value or a quote in its quote marks, `handle` with its pointer, `locator` a paper value's
+  place); `RunSummary {id, question, started, state running|finished|stopped|failed|died|absent, attended,
+  channel, cost_usd, error, resumable, reports}`; `OpenQuestion {query_id, asked_by, text, asked_at, kind
+  question|report, open}`; `SessionView {run_id, instance, cost_usd, turns: [SessionTurn {id, event,
+  task_receipt, entries: [SessionEntry {kind system|user|assistant|tool_call|tool_result, segments, name,
+  call_id, arguments, is_error}]}]}`; `Channel {name, available, why}`; `Problem {path, message}`.
 
 ## Dependencies
 - External: `pydantic>=2`.
@@ -509,3 +518,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-12-04 — Row C1 (module unit_repl): `UnitDefinition`'s E1 rule keyed on the reach: an executing unit
   names at least one toolkit unless its reach reads `submission` (whose code it runs as navigation only);
   `execution`'s description names the co-lead.
+- 2026-12-07 — Row B (module ui_runtime): `schemas.run_view`, exported from `auto_research.schemas`.

@@ -165,6 +165,10 @@ nothing re-spawns recursively.
   (`run_research(topology=…)`; the reviewer-only topology too, `tests/test_live_blue_reviewer_only.py`).
 - No graph server: a run is watched on its ledger (`monitor.jsonl`, `scripts/run_monitor.py`) until the
   agent map (6b).
+- `detached.topology_file(run_directory, topology)`: a topology given as data (a `Topology` or its
+  mapping) written to `topology.yaml` beside the run's records and its path returned, a path or `None` as
+  given; read by `run_research_nohup` and `run_access.launch`. `run_research` mints a fresh run id through
+  `run_access.new_run_id`.
 
 ## Residuals
 - Outer-cancel teardown: a second cancel during the teardown still skips the rest of it; an
@@ -377,3 +381,5 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   `run_research_nohup(overseer=)`, the backend's `--overseer` and the resume refusal for it removed; the
   seat functions take `overseer: bool = True`; `run.start` records `overseer: true`; a resume reads it,
   an absent key (a run launched before row ON) resuming without the overseer; no `LEDGER_FORMAT` bump.
+- 2026-12-07 — Row B (module ui_runtime): `detached.topology_file` factored out of `run_research_nohup`;
+  `run_research` mints its id with `run_access.new_run_id`.
