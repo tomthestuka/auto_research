@@ -19,10 +19,6 @@ from tests.ui_server_runs import RUN_ID, spawn_run
 
 
 ORIGIN = {"origin": BASE}
-#: A scripted run finishes inside the test's own process, which its process record names, so it reads as
-#: running until the run holds a lock it releases at its end (ui_runtime row L).
-NEEDS_L = pytest.mark.xfail(strict=True, reason="row S4, after ui_runtime row L (a finished in-process run reads "
-                                                "running until then)")
 
 
 def _app():
@@ -104,7 +100,6 @@ def test_the_run_routes_answer_what_run_access_reads(tmp_path, monkeypatch):
 
 
 @pytest.mark.slow
-@NEEDS_L
 def test_a_finished_run_reads_finished(tmp_path, monkeypatch):
     spawn_run(tmp_path, monkeypatch)
     assert _app().get(f"/api/runs/{RUN_ID}").json()["state"] == "finished"
@@ -135,8 +130,6 @@ def test_a_reports_files_are_served_and_nothing_beside_them(tmp_path, monkeypatc
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="row S4b, after ui_runtime rows C (the launch check), L (the run lock) "
-                                        "and B2 (`LaunchDuplicate.run_state`, main's ruling 8)")
 def test_a_launch_of_a_run_that_exists_is_a_duplicate(tmp_path, monkeypatch, launches):
     from auto_research import run_access
 
@@ -190,7 +183,6 @@ def test_a_launch_the_check_refuses_is_422_with_pointers_and_starts_nothing(tmp_
 
 
 @pytest.mark.slow
-@NEEDS_L
 def test_a_resume_is_refused_with_productions_reason_or_relaunched(tmp_path, monkeypatch, launches):
     from auto_research import run_access
 
