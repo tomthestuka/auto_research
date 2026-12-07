@@ -6,6 +6,7 @@ status. A route that blocks is a plain ``def`` (FastAPI runs it in its threadpoo
 from __future__ import annotations
 
 import threading
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Request
@@ -62,16 +63,22 @@ def session(run_id: str, instance: str) -> Any:
     return run_access.session(run_id, instance) if _exists(run_id) else _no_run(run_id)
 
 
+def _report_folder(run_id: str, version: int) -> Path | None:
+    """Report ``version``'s folder (``run_access.report_folder``) once a ``run.report`` line published it;
+    ``None`` for a run with no ledger or a version not published (its folder may hold a draft's files)."""
+    if not _exists(run_id) or not any(data.get("version") == version for data in run_access.reports(run_id)):
+        return None
+    return run_access.report_folder(run_id, version)
+
+
 @router.get("/runs/{run_id}/reports/{version}/{path:path}", response_class=Response,
             responses={200: {"description": "The report's file."}, **_ABSENT})
 async def report_file(run_id: str, version: int, path: str, request: Request) -> Response:
-    """A file under report ``version``'s folder (``run_access.report_folder``; ``StaticFiles``' lookup keeps
-    the path inside it, and finds nothing for a run or version with no folder); its CSP is the report's own
-    (``security.csp_for``)."""
-    try:
-        folder = await run_in_threadpool(run_access.report_folder, run_id, version)
-    except ValueError:  # an id that names no run folder (``run_access.report_folder``)
-        return _no_run(run_id)
+    """A file under published report ``version``'s folder (``StaticFiles``' lookup keeps the path inside
+    it); its CSP is the report's own (``security.csp_for``)."""
+    folder = await run_in_threadpool(_report_folder, run_id, version)
+    if folder is None:
+        return _reason(404, f"no report {version} in run {run_id}")
     try:
         return await StaticFiles(directory=folder, check_dir=False).get_response(path, request.scope)
     except HTTPException:  # not found, or unreadable (Starlette says 401, which the web reads as signed out)
@@ -159,7 +166,7 @@ def design_check(body: CheckBody) -> Any:
              responses={409: {"model": Duplicate, "description": "A run already holds this id."},
                         422: {"model": Problems},
                         500: {"model": Refused, "description": "The check did not run, or the run's backend died "
-                                                               "before it took the run."}})
+                                                               "or held no run lock in time (its reason)."}})
 def launch(body: LaunchBody) -> Any:
     """Check ``body`` (any problem: 422, nothing started), then start a detached run under ``run_id``,
     a fresh id (``new_id``) or production's id for this request and topology. A refusal of the launch's own
@@ -185,7 +192,7 @@ def launch(body: LaunchBody) -> Any:
             raise
         return _refused([Problem(path=_pointer(_READ_AS[exc.title], error["loc"]), message=error["msg"])
                          for error in exc.errors()])
-    except RuntimeError as exc:  # ``graph.detached.RunDied``: the backend died before it took the run
+    except RuntimeError as exc:  # ``graph.detached.RunDied``: the backend died, or held no lock within the wait
         if not _died(exc):
             raise
         return _reason(500, str(exc))
@@ -204,7 +211,8 @@ def _died(exc: BaseException) -> bool:
 
 @router.post("/runs/{run_id}/resume", status_code=202, response_model=Launched,
              responses={409: {"model": Refused, "description": "The resume was refused, with its reason."},
-                        500: {"model": Refused, "description": "The run's backend died before it took the run."},
+                        500: {"model": Refused, "description": "The run's backend died or held no run lock in time "
+                                                               "(its reason)."},
                         **_ABSENT})
 def resume(run_id: str) -> Any:
     """Re-launch a stopped or died run on the human channel its launch recorded."""

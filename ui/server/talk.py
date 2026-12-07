@@ -8,8 +8,8 @@ with 200 (took effect), 409 (refused), 422 (malformed) or 500 (its own fault), e
 as :class:`~ui.server.models.TalkReply`. The wheel carries it (CLAUDE.md §1): httpx over ``uds=``; whether the
 run answered is httpx's signal: a connection refused or a missing socket file (``httpx.ConnectError``),
 or no record folder to reach it through (``OSError`` opening ``run_access.connect``), is a 409, its words
-saying whether the run's process lives (``run_access.is_running``; a 404 when the run has no ledger either); no connection or no answer within :data:`TALK_TIMEOUT_S` (``httpx.TimeoutException``) a
-504; any other transport failure, or a reply that is no ``{ok, text}``, a 502. A socket file is never
+saying whether the run's process lives (``run_access.is_running``; a 404 when the run has no ledger
+either); no connection or no answer within :data:`TALK_TIMEOUT_S` (``httpx.TimeoutException``) a 504; any other transport failure, or a reply that is no ``{ok, text}``, a 502. A socket file is never
 read as a running run: only a connection that answers is. A body is checked here first (our own 422
 :class:`~ui.server.models.Problems`), so the socket sees only well-formed calls; one the run still refuses
 (a lone surrogate, sent escaped) comes back as its own 422 ``{ok, text}``."""

@@ -1288,7 +1288,7 @@
                 }
               }
             },
-            "description": "The check did not run, or the run's backend died before it took the run."
+            "description": "The check did not run, or the run's backend died or held no run lock in time (its reason)."
           }
         },
         "summary": "Launch"
@@ -1488,7 +1488,7 @@
     },
     "/api/runs/{run_id}/reports/{version}/{path}": {
       "get": {
-        "description": "A file under report ``version``'s folder (``run_access.report_folder``; ``StaticFiles``' lookup keeps\nthe path inside it, and finds nothing for a run or version with no folder); its CSP is the report's own\n(``security.csp_for``).",
+        "description": "A file under published report ``version``'s folder (``StaticFiles``' lookup keeps the path inside\nit); its CSP is the report's own (``security.csp_for``).",
         "operationId": "report_file_api_runs__run_id__reports__version___path__get",
         "parameters": [
           {
@@ -1611,7 +1611,7 @@
                 }
               }
             },
-            "description": "The run's backend died before it took the run."
+            "description": "The run's backend died or held no run lock in time (its reason)."
           }
         },
         "summary": "Resume"
