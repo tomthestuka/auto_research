@@ -99,6 +99,15 @@ def is_running(run_id: str) -> bool:
     return run_process_alive(run_id) is True
 
 
+def _backend_alive(run_id: str) -> bool:
+    """Whether a backend this host spawned for the run lives (``is_running``, or the launcher's own
+    ``backend.pid``, ``graph.detached.is_run_alive``, which covers a backend before it records its process):
+    a launch or resume then would start a second backend on one ledger (review B-1, B-2)."""
+    from auto_research.graph.detached import is_run_alive
+
+    return is_running(run_id) or is_run_alive(run_dir(run_id))
+
+
 def _rows(run_id: str) -> list[dict[str, Any]]:
     path = ledger_path(run_id)
     return list(read_rows(path, end=ledger_end(path)))
@@ -176,9 +185,10 @@ def receipts(run_id: str) -> Any:
     """The run's whole receipt store, as a reader in another process holds it (view is global): read-only,
     writing nothing (``ReceiptStore.at``; the run's own instance when this process holds it)."""
     from auto_research.provenance import ReceiptStore
-    from auto_research.sandbox.workspace import record_beside
 
-    return ReceiptStore.at(record_beside(run_dir(run_id), "receipts", legacy_ok=False), read_only=True)
+    # ``ledger_dir/receipts`` is where ``ReceiptStore.for_run`` keeps it (``record_beside``, legacy_ok=False),
+    # named here without its mkdir: a reader creates no record folder (review B-12).
+    return ReceiptStore.at(ledger_dir(run_id) / "receipts", read_only=True)
 
 
 def segments(text: str, lookup: Any) -> list:
@@ -386,9 +396,15 @@ def check(request: Any, topology: Any, channel: str) -> list[Problem]:
         path.write_text(json.dumps(payload), encoding="utf-8")
         done = subprocess.run([sys.executable, "-m", "auto_research", "--check", str(path)],
                               capture_output=True, text=True, check=False)
-    if done.returncode not in (0, 1):
+    try:
+        found = json.loads(done.stdout)
+        problems = [Problem.model_validate(problem) for problem in found]
+    except (ValueError, TypeError):
+        problems = None
+    # exit 0 with no problem, exit 1 with at least one; anything else (a crash exits 1 too) did not check (review B-4)
+    if problems is None or done.returncode not in (0, 1) or bool(problems) != (done.returncode == 1):
         raise RuntimeError(f"the launch check did not run (exit {done.returncode}): {done.stderr.strip()[-2000:]}")
-    return [Problem.model_validate(problem) for problem in json.loads(done.stdout or "[]")]
+    return problems
 
 
 def launch(request: Any, topology: Any, *, channel: str = "ui", run_id: str | None = None,
@@ -396,15 +412,16 @@ def launch(request: Any, topology: Any, *, channel: str = "ui", run_id: str | No
     """Start a detached run of ``request`` on ``topology`` (``graph.detached``'s launcher, a topology given
     as data written beside the run's records) attended on ``channel``, and return its id: ``run_id`` when
     given, else a fresh one (``new_id``), else :func:`run_id_for`. Raises :class:`LaunchDuplicate` when a
-    run already holds that id (its ledger has a ``run.start``)."""
+    run already holds that id (its ledger has a ``run.start``, or a backend for it lives)."""
     from auto_research.graph.detached import _default_launcher, topology_file
     from auto_research.graph.router import recorded_launch
 
     if channel == "cli":
         raise ValueError(f"channel cli: {_NO_TERMINAL}")
     rid = run_id or (new_run_id() if new_id else run_id_for(request, topology))
-    if recorded_launch(_rows(rid)) is not None:
-        raise LaunchDuplicate("running" if is_running(rid) else "finished", rid)
+    running = _backend_alive(rid)
+    if running or recorded_launch(_rows(rid)) is not None:
+        raise LaunchDuplicate("running" if running else "finished", rid)
     directory = run_dir(rid)
     _default_launcher(request, rid, directory, chatter=10, report_formats=None, human_channel=channel,
                       topology=topology_file(directory, topology))
@@ -415,11 +432,11 @@ def resume(run_id: str) -> None:
     """Re-launch a stopped or died run under ``--resume`` on the human channel its launch recorded. Raises
     :class:`ResumeRefusedError` while it runs, for a run that never started, and with production's reason
     (``graph.router.resume_refusal``: a finished run, another ledger format)."""
-    from auto_research.graph.detached import _default_launcher
+    from auto_research.graph.detached import _RESULT_FILE, _default_launcher, _record
     from auto_research.graph.router import recorded_launch, resume_refusal
     from auto_research.schemas import ResearchRequest
 
-    if is_running(run_id):
+    if _backend_alive(run_id):
         raise ResumeRefusedError(f"run {run_id} is still running")
     rows = _rows(run_id)
     launched = recorded_launch(rows)
@@ -429,6 +446,7 @@ def resume(run_id: str) -> None:
     if reason is not None:
         raise ResumeRefusedError(reason)
     channel = _channel_of(launched.get("human_channel"), bool(launched.get("human_attended")))
+    _record(run_dir(run_id), _RESULT_FILE).unlink(missing_ok=True)  # a stale terminal marker, as detached's relaunch clears it (review B-3)
     _default_launcher(ResearchRequest.model_validate(launched.get("request") or {}), run_id, run_dir(run_id),
                       chatter=10, report_formats=None, human_channel=channel, resume=True)
 

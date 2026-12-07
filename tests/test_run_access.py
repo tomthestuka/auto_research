@@ -275,7 +275,21 @@ def test_channels_say_which_can_run_here(runtime, monkeypatch):
     assert not found["cli"].available  # a detached run has no terminal
 
 
-def test_a_launch_duplicate_of_a_finished_run_is_refused_naming_it(runtime):
+@pytest.fixture
+def launched(monkeypatch):
+    """Every backend ``run_access`` would spawn, recorded instead (``graph.detached._default_launcher``): a
+    test never starts a real run, and a refusal that regresses fails here rather than launching."""
+    calls: list[dict] = []
+
+    def record(request, run_id, run_directory, **kw):
+        calls.append({"request": request, "run_id": run_id, **kw})
+        return 0
+
+    monkeypatch.setattr("auto_research.graph.detached._default_launcher", record)
+    return calls
+
+
+def test_a_launch_duplicate_of_a_finished_run_is_refused_naming_it(runtime, launched):
     from auto_research import run_access
 
     request = ResearchRequest(question="dup")
@@ -286,9 +300,10 @@ def test_a_launch_duplicate_of_a_finished_run_is_refused_naming_it(runtime):
     with pytest.raises(run_access.LaunchDuplicate) as refused:
         run_access.launch(request, None, channel="ui")
     assert (refused.value.state, refused.value.run_id) == ("finished", rid)
+    assert launched == []
 
 
-def test_a_resume_of_a_finished_run_is_refused_with_production_s_reason(runtime):
+def test_a_resume_of_a_finished_run_is_refused_with_production_s_reason(runtime, launched):
     from auto_research import run_access
 
     monitor = _started("r7")
@@ -297,6 +312,81 @@ def test_a_resume_of_a_finished_run_is_refused_with_production_s_reason(runtime)
     with pytest.raises(run_access.ResumeRefusedError) as refused:
         run_access.resume("r7")
     assert "finished" in refused.value.reason
+    assert launched == []
+
+
+def test_a_launch_hands_the_backend_its_channel_and_topology_file(runtime, launched):
+    """Review B-5: a launch's own path, through the launcher: the channel as given, a topology given as data
+    written beside the run's records and passed as its path."""
+    import yaml
+
+    from auto_research import run_access
+
+    topology = run_access.default_topology()
+    rid = run_access.launch(ResearchRequest(question="q"), topology, channel="none", new_id=True)
+    assert len(rid) == 32 and len(launched) == 1
+    call = launched[0]
+    assert (call["run_id"], call["human_channel"], call.get("resume", False)) == (rid, "none", False)
+    assert yaml.safe_load(call["topology"].read_text(encoding="utf-8")) == topology
+
+
+def test_a_backend_alive_before_its_run_start_refuses_a_second_launch(runtime, launched):
+    """Review B-1: a backend the launcher recorded (``backend.pid``) is running though its ledger holds no
+    ``run.start`` yet (the launch's checks take minutes): a second launch at its id is refused."""
+    import os
+
+    from auto_research import run_access
+    from auto_research.graph.detached import _proc_create_time
+    from auto_research.graph.detached import _record as record_file
+    from auto_research.sandbox.workspace import run_dir
+
+    record = record_file(run_dir("busy"), "backend.pid")
+    record.write_text(json.dumps({"pid": os.getpid(), "create_time": _proc_create_time(os.getpid())}), encoding="utf-8")
+    with pytest.raises(run_access.LaunchDuplicate) as refused:
+        run_access.launch(ResearchRequest(question="q"), None, run_id="busy")
+    assert refused.value.state == "running" and launched == []
+    with pytest.raises(run_access.ResumeRefusedError):
+        run_access.resume("busy")
+    assert launched == []
+
+
+@pytest.mark.parametrize(("attended", "channel"), [(True, "telegram"), (False, "none")])
+def test_a_resume_reopens_the_channel_its_launch_recorded(runtime, launched, attended, channel):
+    """Review B-3, B-5: a stopped run resumes under ``--resume`` on the channel its ``run.start`` recorded
+    (its handler's class mapped back to its name), a stale ``result.json`` cleared first."""
+    from auto_research import run_access
+    from auto_research.graph.detached import _record as record_file
+    from auto_research.sandbox.workspace import run_dir
+
+    monitor = _started("r8", attended=attended)
+    _record(monitor, "run.end", {"status": "stopped"})
+    marker = record_file(run_dir("r8"), "result.json")
+    marker.write_text("{}", encoding="utf-8")
+    run_access.resume("r8")
+    assert [(c["run_id"], c["human_channel"], c["resume"]) for c in launched] == [("r8", channel, True)]
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize(("code", "out", "problems"), [
+    (0, "[]", []), (1, '[{"path": "/channel", "message": "unset"}]', [("/channel", "unset")]),
+    (1, "", None), (1, "[]", None), (0, '[{"path": "/x", "message": "m"}]', None), (2, "[]", None), (0, "oops", None)])
+def test_check_reads_the_entry_s_answer_and_never_a_crash_as_clean(monkeypatch, code, out, problems):
+    """Review B-4: exit 0 with no problem, exit 1 with at least one; anything else (a crash exits 1 with no
+    output) raises instead of reading as a clean check. The row C entry is outside this row: its process faked."""
+    import subprocess
+
+    from auto_research import run_access
+
+    def answer(argv, **kw):
+        assert argv[1:4] == ["-m", "auto_research", "--check"]
+        return subprocess.CompletedProcess(argv, code, stdout=out, stderr="Traceback")
+
+    monkeypatch.setattr(run_access.subprocess, "run", answer)
+    if problems is None:
+        with pytest.raises(RuntimeError, match="did not run"):
+            run_access.check("q", None, "none")
+    else:
+        assert [(p.path, p.message) for p in run_access.check("q", None, "none")] == problems
 
 
 def test_run_access_imports_only_production():
@@ -310,3 +400,14 @@ def test_run_access_imports_only_production():
     names = {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module}
     names |= {alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
     assert not any(name.startswith(("tests", "scripts", "benchmarks", "ui")) for name in names)
+
+
+def test_reading_a_run_writes_nothing(runtime):
+    """Review B-12: the UI's reads create no record folder for a run that has none."""
+    from auto_research import run_access
+    from auto_research.sandbox.workspace import ledger_dir
+
+    run_access.session("nobody", "analyst")
+    run_access.open_questions("nobody")
+    assert run_access.run_summary("nobody").state == "absent"
+    assert not ledger_dir("nobody").exists()

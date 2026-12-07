@@ -198,12 +198,16 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   (the configuration's definitions less `RUN_ONLY_DEFINITIONS`), `models()`, `default_topology()`,
   `channels()` (`ui`, `none`; `cli` never, "a detached run has no terminal"; a connector while every
   variable its `ENV_VARS` names is set in this process, `why` naming those unset). Check and actions:
-  `check(request, topology, channel) -> [Problem]` (`python -m auto_research --check <file>`, row C);
+  `check(request, topology, channel) -> [Problem]` (`python -m auto_research --check <file>`, row C: exit 0
+  with `[]`, exit 1 with at least one problem; any other answer, a crash's exit 1 with no list included, raises);
   `launch(request, topology, *, channel="ui", run_id=None, new_id=False) -> run_id` (`LaunchDuplicate
-  {state running|finished, run_id}` for an id whose ledger has a `run.start`; else `graph.detached`'s
+  {state running|finished, run_id}` for an id whose ledger has a `run.start` or whose backend lives (its
+  process record, or the launcher's `backend.pid` before it: a launch's checks take minutes); else `graph.detached`'s
   launcher, a topology given as data written by `detached.topology_file`); `resume(run_id)`
-  (`ResumeRefusedError {reason}`: still running, never started, `resume_refusal`'s reason; re-launched
-  under `--resume` on the channel `run.start` recorded, mapped back by the connector table).
+  (`ResumeRefusedError {reason}`: a backend still alive, as for a launch; never started, `resume_refusal`'s reason; re-launched
+  under `--resume` on the channel `run.start` recorded, mapped back by the connector table, a stale `result.json` cleared
+  first as the detached relaunch clears it). Reads write nothing (the receipt store opened read-only at
+  `ledger_dir/receipts`, no folder made).
 
 ## Dependencies
 - External: `pydantic`, `langsmith`, provider SDKs (`anthropic`,
@@ -524,3 +528,6 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   harness; preflight `harness_logins` after `api_key_fallbacks`.
 - 2026-12-07 — Row B (module ui_runtime, step 6b): `run_access`, the UI's one runtime module (contract B);
   `run_research` mints its id through `run_access.new_run_id`.
+- 2026-12-07 — Row B review (`logs/dev/reviews/ui_runtime_B.md`): a launch or resume refused while a backend
+  lives (`backend.pid` included); a resume clears a stale `result.json`; `check` raises on a crash; reads make
+  no record folder.
