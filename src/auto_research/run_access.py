@@ -428,14 +428,16 @@ def launch(request: Any, topology: Any, *, channel: str = "ui", run_id: str | No
     """Start a detached run of ``request`` on ``topology`` (``graph.detached``'s launcher, a topology given
     as data written beside the run's records) attended on ``channel``, and return its id: ``run_id`` when
     given, else a fresh one (``new_id``), else :func:`run_id_for`. Raises :class:`LaunchDuplicate` when a
-    run already holds that id (its ledger has a ``run.start``, or its process holds the lock)."""
+    run already holds that id (its ledger has a ``run.start``, or its process holds the lock), and
+    ``ValueError`` for a channel a detached run cannot be attended on (``hitl.resolve.channel_problem``, the
+    launch check's rule)."""
     from auto_research.graph.detached import _default_launcher, topology_file
     from auto_research.graph.router import recorded_launch
 
-    from auto_research.hitl.resolve import CHANNELS
+    from auto_research.hitl.resolve import channel_problem
 
-    if channel in CHANNELS and not CHANNELS[channel].detached:
-        raise ValueError(f"a detached run cannot be attended on {channel}: it has no terminal")
+    if (why := channel_problem(channel)) is not None:  # the launch check's own rule (row T1)
+        raise ValueError(f"channel {channel}: {why}")
     rid = run_id or (new_run_id() if new_id else run_id_for(request, topology))
     if is_running(rid):
         raise LaunchDuplicate("running", rid)

@@ -85,7 +85,9 @@ nothing re-spawns recursively.
   resumes without it). A `HarnessFault` that ends the run untold is sent to the human first
   (`_tell_human_of_fault`; `run.error` carries `human_told`, true only when a channel posted it:
   `hitl.edge.channel_notify`, so a UI-only or terminal run records the human untold, ruling 5); the stop
-  checklist likewise reads `sent` only through a channel that posts (else skipped, recorded for the UI); `run.summary` and `run.metrics` follow
+  checklist likewise is step `stop_checklist` only through a channel that posts (on a UI-only edge it is
+  recorded for the UI as step `stop_checklist_recorded`, through the step's bounds; on a channel without
+  `notify`, skipped); `run.summary` and `run.metrics` follow
   `run.finish` or `run.error`. `run.finish` carries `final_state` (as JSON) and the report paths
   (`report_jsonl`, `report_latex`, `report_pdf`, `report_html`), what a reader rebuilds the run from.
   **The run's lock and end marker** (row L): `run_research` holds the run's lock (`hold_run`, `run_lock`)
@@ -442,3 +444,5 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   human handler ([F31]); `check_launch` refuses the channel at `/channel` by `hitl.resolve.channel_problem` (an
   unknown name, `auto`, `cli`, unset variables) and reads attendance as `channel != "none"`; `_tell_human_of_fault`
   and the stop checklist count the human told only through a channel's own `notify` (ruling 5).
+- 2026-12-07 — Row T1 review: the stop checklist on a UI-only edge is step `stop_checklist_recorded` (bounded and
+  cancel-safe as every step); `check_launch` reads a missing channel as unattended (one `/channel` problem).

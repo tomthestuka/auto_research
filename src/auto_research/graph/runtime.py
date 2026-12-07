@@ -583,7 +583,7 @@ async def check_launch(payload: Any) -> list[dict[str, str]]:
         problems.append({"path": "/channel", "message": why})
     if topology is None:
         return problems
-    attended = channel != "none"
+    attended = channel is not None and channel != "none"  # a missing channel is refused above, not attended
     try:
         await check_seat_topology("check", topology, resume=False, monitor=None, human_attended=attended)
     except SeatError as exc:
@@ -2345,14 +2345,11 @@ async def _interrupt_cleanup(
     if notify is not None and channel_notify(human_handler) is not None:
         await _step("checklist sent", "stop_checklist",
                     notify(_stop_checklist(steps, fatal, cancelled)))
+    elif notify is not None:  # the line the UI shows, through the step's own bounds and cancel handling
+        await _step("checklist recorded for the UI (the channel posts no notice)", "stop_checklist_recorded",
+                    notify(_stop_checklist(steps, fatal, cancelled)))
     elif human_handler is not None:
-        recorded = ""
-        if notify is not None:
-            with contextlib.suppress(Exception):  # the line the UI shows; the run's stop goes on regardless
-                await asyncio.wait_for(notify(_stop_checklist(steps, fatal, cancelled)),
-                                       timeout=_INTERRUPT_STEP_TIMEOUT_S)
-            recorded = " (recorded on the ledger for the UI)"
-        await _skipped("checklist sent", "stop_checklist", f"the channel cannot post a notice{recorded}")
+        await _skipped("checklist sent", "stop_checklist", "the connector cannot post a notice")
 
     # 6 — the channel itself, last: nothing after it can reach the human.
     closer = (getattr(human_handler, "aclose", None) or getattr(human_handler, "shutdown", None)

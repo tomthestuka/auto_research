@@ -254,6 +254,13 @@ def make_human_channel_check(
         try:
             response = await asyncio.wait_for(resolve_human(handler, query), timeout=limit)
         except TimeoutError as exc:
+            failed = getattr(handler, "channel_error", None)  # a human edge's channel that failed (row T1)
+            if isinstance(failed, BaseException):
+                raise RuntimeError(
+                    f"the human-response channel ping failed: {failed} (and no answer came from the UI "
+                    f"within {limit:.0f}s; or set human_channel='none' for a headless run, 'cli' for an "
+                    "attended terminal)."
+                ) from failed
             raise RuntimeError(
                 f"the human-response channel did not reply within {limit:.0f}s. Confirm the "
                 "channel is reachable and someone replies to the launch ping; or set "

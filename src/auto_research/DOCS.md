@@ -573,3 +573,5 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   `_HANDLERS` and `_connectors` retired): `channels`, `_channel_of`, `launch`'s refusal of a non-detached channel;
   `check` refuses the channel at `/channel` through the `--check` entry; `env.load_env_file()` factored out of
   `check_required_env` and called by `run_research` before the handler is built ([F31]).
+- 2026-12-07 — Row T1 review: `run_access.launch` refuses a channel by `hitl.resolve.channel_problem` (the launch
+  check's rule: `auto`, unknown, `cli`, unset variables) with `ValueError`.

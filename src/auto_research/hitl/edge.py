@@ -44,6 +44,8 @@ class HumanEdge:
         self.run_control = run_control
         self._open: dict[str, asyncio.Future] = {}
         self._echoes: set[asyncio.Task] = set()  # echoes in flight when no run control holds them
+        #: The channel's last error (ruling 7: the UI answered on), so a caller whose wait ended names its cause.
+        self.channel_error: BaseException | None = None
 
     def __getattr__(self, name: str) -> Any:
         inner = self.__dict__.get("_inner")
@@ -149,10 +151,11 @@ class HumanEdge:
         return _resolve.channel_of(self._inner)
 
     async def _channel_failed(self, query: HumanQuery, error: BaseException) -> None:
-        """Record the channel's failure and a notice the UI shows, worded ``<Channel> failed: <symptom>;
-        answer here``."""
+        """Record the channel's failure and a notice the UI shows, worded ``The <channel> channel failed:
+        <symptom>; answer here``; keep it as :attr:`channel_error`."""
+        self.channel_error = error
         name = _resolve.channel_of(self._inner)
-        label = name.capitalize() if name else "The human channel"
+        label = f"The {name} channel" if name else "The human channel"
         symptom = str(error) or type(error).__name__
         await self._record("hitl.channel_error", level=2,
                            summary=f"the channel failed on {query.id}; the UI still answers: {error!r}",

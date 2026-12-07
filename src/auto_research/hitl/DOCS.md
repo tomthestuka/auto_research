@@ -130,8 +130,10 @@ fabrication, no silent hang: with no handler wired `human` is not an address, an
   `commands.wait_reply_or_stop`, bounded by `resolve.response_timeout_s()`: a stop returns
   `STOP_SENTINEL`, the window's end raises `TimeoutError`. A channel that fails (an error, not its own
   `TimeoutError`; ruling 7, row T1) leaves the UI answering for the rest of the window: recorded
-  `hitl.channel_error {query_id, channel, error}` and `hitl.notice` "<Channel> failed: <symptom>; answer here";
-  the window's end raises the channel's error, as it would have without the UI. Every other attribute is the channel's
+  `hitl.channel_error {query_id, channel, error}` and `hitl.notice` "The <channel> channel failed: <symptom>;
+  answer here", the error kept as `HumanEdge.channel_error`; the window's end raises the channel's error, as it
+  would have without the UI. The launch ping goes through the edge too, so a failing channel holds the ping
+  for its limit (the UI may answer it); a ping that then times out names the channel's error. Every other attribute is the channel's
   (`attach_commands`, `in_flight_commands`, `start`, `aclose`, …), so the edge offers what its channel
   offers. `HumanResponse.source` is `ui` for a UI answer, else the table's channel name: the connector's
   own (`telegram`, `cli`, `slack`, `whatsapp` each set it), else `resolve.channel_of(inner)` (a stand-in by
@@ -357,7 +359,7 @@ protocol, §7).
   question is not open); `open_ids()`; `notify(text)` (records `hitl.notice {text}`, then the channel's
   `notify`); `bind(*, monitor=None, run_control=None)` (`run_research` gives each once it exists);
   `channel_name` (the channel's class name, as `run.start` recorded it before row H, `ui` for none);
-  `inner`. `answer` and `open_ids` run on the run's event loop. `UI = "ui"`.
+  `inner`; `channel_error` (the channel's last error, row T1). `answer` and `open_ids` run on the run's event loop. `UI = "ui"`.
 - `cli._stdin_read()` — the one terminal read in flight, shared by every question: a read a timed-out or
   UI-answered question left waiting serves the next question (a line typed while none waits is dropped).
 - `ping_timeout_s()` — preflight ping timeout from `orchestration.yaml`.
@@ -467,3 +469,6 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
   `stands_in_for`); `edge.channel_notify` and the told readers (a `hitl.notice` alone tells nobody; the mirror
   writes none); a failing channel leaves the UI answering (`hitl.channel_error`, the notice); `HumanEdge`'s
   `inner` defaults to `None`; `.env` loaded before the handler is built ([F31]).
+- 2026-12-07 — Row T1 review (`logs/dev/reviews/ui_runtime_T1.md`): the launch ping names a failed channel's error
+  (`HumanEdge.channel_error`, #1); the failure notice reads "The <channel> channel failed: …" (#12); tests for every
+  told reader, the mirror, the window's rest and the ping (#4).
