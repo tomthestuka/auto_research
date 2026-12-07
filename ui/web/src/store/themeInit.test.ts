@@ -3,7 +3,6 @@
 // system's setting, with the same key the app's theme store keeps.
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { xtest } from '@/test/xfail'
 
 // Vitest runs in ui/web
 const web = process.cwd()
@@ -20,7 +19,7 @@ function runInit(saved: string | null, systemDark: boolean) {
 }
 
 describe('row F4 — theme before first paint', () => {
-  xtest('F4 index.html loads theme-init.js in <head>, before the app and any stylesheet, with no inline script', () => {
+  test('F4 index.html loads theme-init.js in <head>, before the app and any stylesheet, with no inline script', () => {
     const html = readFileSync(join(web, 'index.html'), 'utf8')
     const head = html.slice(0, html.indexOf('</head>'))
     expect(head).toMatch(/<script src="\/theme-init\.js"><\/script>/)
@@ -29,7 +28,7 @@ describe('row F4 — theme before first paint', () => {
     expect(existsSync(script)).toBe(true)
   })
 
-  xtest('F4 the saved choice wins; without one the system\'s setting holds', () => {
+  test('F4 the saved choice wins; without one the system\'s setting holds', () => {
     expect(runInit('dark', false)).toBe(true)
     expect(runInit('light', true)).toBe(false)
     expect(runInit(null, true)).toBe(true)
