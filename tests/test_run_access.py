@@ -216,37 +216,6 @@ def test_a_quote_and_a_paper_value_are_boxes_with_their_place(tmp_path):
     assert drawn == render_values(prose, store)
 
 
-def test_drawn_boxes_parse_back_to_the_segments_they_were_drawn_from(tmp_path):
-    """Review B-7: a text a reader received holds its boxes drawn (``render_values``); parsed back
-    (``bindings.drawn_segments``) it gives the segments ``text_segments`` gives for the text it was drawn from,
-    so the two views share one format and cannot drift."""
-    from auto_research.provenance import ReceiptStore, sha256_file
-    from auto_research.provenance.bindings import drawn_segments, render_values, text_segments
-    from tests.fixtures.store_records import store_read
-    from tests.fixtures.toolkit import RECORDED_COMMIT
-
-    store = ReceiptStore(tmp_path / "receipts")
-    pdf = tmp_path / "p.pdf"
-    pdf.write_bytes(b"%PDF-1.7\nPD = 4.0 plain ascii body")
-    paper = store.mint(source="lib", kind="paper", produced_by="read_paper", path=pdf, title="T",
-                       source_path=pdf, source_sha256=sha256_file(pdf))
-    fit = store.mint(source="analyst_worker_0", kind="result", produced_by="research_toolkit.demo_utils.fit",
-                     toolkit_commit=RECORDED_COMMIT, inputs=[store_read()],
-                     data='{"kT": 1.2345, "model": "tbabs * powerlaw x:r1#", "n": 3}')
-    printed = store.mint(source="analyst_worker_0", kind="result", produced_by="research_toolkit.xspec_utils.fit",
-                         toolkit_commit=RECORDED_COMMIT, data="slope = 1.27 over 3 bins", inputs=[store_read()])
-    texts = [
-        f"kT {{{{{fit.handle}#/kT}}}}, model {{{{{fit.handle}#/model}}}} n={{{{{fit.handle}#/n}}}} ⟦typed⟧",
-        f'PD {{{{{paper.handle} "4.0 ± 0.2 %" Table 2}}}}; slope {{{{{printed.handle} "slope = 1.27"}}}}.',
-        f"whole {{{{{fit.handle}}}}}, unknown {{{{nope:r9#/x}}}}, stray }}}} and [{fit.handle}#/kT]",
-        "no citation at all", "",
-    ]
-    for prose in texts:
-        assert drawn_segments(render_values(prose, store)) == text_segments(prose, store), prose
-    assert any(s.type == "box" and s.kind == "paper" and s.locator == "Table 2"
-               for s in drawn_segments(render_values(texts[1], store)))
-
-
 class _Script:
     """The worker's model in this file's session test: answers each call with its script's next response."""
 
@@ -300,8 +269,11 @@ def test_a_session_is_the_ledger_rebuild_with_texts_as_segments(runtime, tmp_pat
     call = next(e for e in entries if e.kind == "tool_call" and e.name == "note")
     assert call.call_id == "c1" and call.arguments == {"text": "hi"}
     assert any(e.kind == "tool_result" and e.call_id == "c1" for e in entries)
-    task = next(e for e in entries if e.kind == "user")  # received: its drawn box parsed back (B-7)
-    assert [(s.kind, s.shown) for s in task.segments if s.type == "box"] == [("evidence", "1.23")]
+    # Main's ruling 4 (row T2): a box is only what a delivery recorded; a user message no delivery recorded
+    # reads as the plain text it is, even holding a drawn-looking box (the delivered case:
+    # tests/test_run_access_tail.py).
+    task = next(e for e in entries if e.kind == "user")
+    assert all(s.type == "plain" for s in task.segments) and "⟦evidence 1.23" in task.segments[0].text
     json.loads(view.model_dump_json())
 
 
@@ -368,11 +340,15 @@ def test_channels_say_which_can_run_here(runtime, monkeypatch, tmp_path):
 @pytest.fixture
 def launched(monkeypatch):
     """Every backend ``run_access`` would spawn, recorded instead (``graph.detached._default_launcher``): a
-    test never starts a real run, and a refusal that regresses fails here rather than launching."""
+    test never starts a real run, and a refusal that regresses fails here rather than launching. A resumed
+    stand-in takes the run up as a backend does past its checks: its ``run.start`` on the ledger (row T2, L-2:
+    ``run_access.resume`` returns once the backend decided)."""
     calls: list[dict] = []
 
     def record(request, run_id, run_directory, **kw):
         calls.append({"request": request, "run_id": run_id, **kw})
+        if kw.get("resume"):
+            _record(_monitor(run_id), "run.start", {"run_id": run_id})
         return 0
 
     monkeypatch.setattr("auto_research.graph.detached._default_launcher", record)

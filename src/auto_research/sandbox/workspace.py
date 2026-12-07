@@ -108,13 +108,20 @@ def agent_dir(run_id: str, agent_key: str) -> Path:
     return run_dir(run_id) / agent_key
 
 
-def report_dir(run_id: str) -> Path:
-    """Return (and ensure parent + figures/ exist for) the reviewer's report directory.
+def report_path(run_id: str) -> Path:
+    """The reviewer's report directory, created by nothing here (a reader's path; :func:`report_dir`
+    makes it).
 
     Beside the ledger, outside every role's allow-list (human 2026-09-25): a role that could read
     a report back with ``read_file`` would mint its own typed numbers as a receipt of its own.
     """
-    d = ledger_dir(run_id) / "reports" / "reviewer" / "report"
+    return ledger_dir(run_id) / "reports" / "reviewer" / "report"
+
+
+def report_dir(run_id: str) -> Path:
+    """Return (and ensure parent + figures/ exist for) the reviewer's report directory
+    (:func:`report_path`)."""
+    d = report_path(run_id)
     (d / "figures").mkdir(parents=True, exist_ok=True)
     return d
 

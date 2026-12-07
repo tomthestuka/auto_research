@@ -1859,25 +1859,31 @@ class Spawner:
         on = f"your brief ({key}" + (f"; {_stamp_text(answers)}" if answers else "") + ")"
         handles: list[str] = []
         text = ""
+        segments: list[dict] = []
         if report is not None:
             try:
-                from auto_research.agents.roles import _for_reader, cited_receipts
+                from auto_research.agents.roles import _reader_segments, cited_receipts
+                from auto_research.provenance.bindings import print_segments
 
                 handles = [h for h in cited_receipts(report, store=store, own_source=child.source)
                            if store is None or store.get(h) is not None]
-                body = json.dumps(_for_reader(report, store), ensure_ascii=False, indent=1)
-                text = (f"{child.instance} ({child.definition}) filed its report on {on}, "
-                        f"status {getattr(report, 'status', None)}:\n{body}")
+                # The text as the segments it is printed from (the report in its reader's boxes, as JSON),
+                # recorded on the put for the run's view (step 6b, main's ruling 1).
+                segments = [{"type": "plain", "text": (f"{child.instance} ({child.definition}) filed its report "
+                                                       f"on {on}, status {getattr(report, 'status', None)}:\n")},
+                            *_reader_segments(report, store)]
                 receive = getattr(self.units.get(child.parent), "receive_child_report", None)
                 labels = receive(child.instance, report) if callable(receive) else []
                 if labels:
-                    text += ("\nThe figures its report placed, each with the label you place it by in your "
-                             "report:\n" + "\n".join(f"- {label}" for label in labels))
+                    segments.append({"type": "plain", "text": (
+                        "\nThe figures its report placed, each with the label you place it by in your "
+                        "report:\n" + "\n".join(f"- {label}" for label in labels))})
+                text = print_segments(segments)
             except Exception as exc:  # noqa: BLE001 — a delivery fault never vanishes
                 await self._record("spawn.failed", level=1, actor=child.instance,
                                    summary=f"{child.instance}'s report could not be delivered: {exc!r}",
                                    data={"instance": child.instance, "parent": child.parent, "error": repr(exc)})
-                report, failure, handles = None, exc, []
+                report, failure, handles, segments = None, exc, [], []
         if report is None:
             text = (f"{child.instance} ({child.definition}) ended without a report on {on}. The runtime's "
                     f"record of it:\n{json.dumps(failure_record(failure), ensure_ascii=False, indent=1)}\n"
@@ -1901,7 +1907,7 @@ class Spawner:
             # The figures its report placed travel with it: its parent is shown them as images
             # (``guard.channel.Inbox``), their labels in the text.
             control.add_steer(child.parent, text, sender=child.instance, kind="report",
-                              handles=tuple(handles), msg_id=msg_id,
+                              handles=tuple(handles), msg_id=msg_id, segments=tuple(segments),
                               figures=tuple(getattr(report, "figures", None) or ()) if report is not None else ())
         await self._record("spawn.report", level=3, actor=child.instance,
                            summary=(f"{child.instance} {'filed its report' if report is not None else 'failed'}"
@@ -2100,16 +2106,20 @@ class Spawner:
         answers = {"receipt": job.task_receipt, "sha256": job.sha256}
         on = f"job {job.id} ({_stamp_text(answers)})"
         handles: list[str] = []
+        segments: list[dict] = []
         if report is not None:
             try:
-                from auto_research.agents.roles import _for_reader, cited_receipts
+                from auto_research.agents.roles import _reader_segments, cited_receipts
+                from auto_research.provenance.bindings import print_segments
 
                 handles = [h for h in cited_receipts(report, store=store, own_source=getattr(unit, "source", None))
                            if store is None or store.get(h) is not None]
-                text = (f"{job.receiver} filed its answer to {on}, status {report.status}:\n"
-                        + json.dumps(_for_reader(report, store), ensure_ascii=False, indent=1))
+                # Recorded on the put as its segments, as a child's report is (main's ruling 1).
+                head = f"{job.receiver} filed its answer to {on}, status {report.status}:\n"
+                segments = [{"type": "plain", "text": head}, *_reader_segments(report, store)]
+                text = print_segments(segments)
             except Exception as exc:  # noqa: BLE001 — a delivery fault never vanishes
-                report, failure, handles = None, exc, []
+                report, failure, handles, segments = None, exc, [], []
         if report is None:
             if isinstance(failure, ReactBudgetExhausted):
                 text = out_of_turns(job.receiver, self.units.get(job.requester))
@@ -2121,7 +2131,7 @@ class Spawner:
         control = self.context.run_control
         if control is not None:
             control.add_steer(job.requester, text, sender=job.receiver, kind="answer", handles=tuple(handles),
-                              msg_id=msg_id)
+                              msg_id=msg_id, segments=tuple(segments))
         await self._record(JOB_ANSWER, level=3, actor=job.receiver,
                            summary=f"{job.receiver} {'answered' if report is not None else 'failed'} job {job.id}",
                            data={"job": job.id, "to": job.requester, "msg_id": msg_id, "filed": report is not None,

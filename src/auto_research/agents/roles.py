@@ -1522,6 +1522,16 @@ def _for_reader(item: Any, store: ReceiptStore | None) -> Any:
     return walk(dumped)
 
 
+def _reader_segments(item: Any, store: ReceiptStore | None) -> list[dict]:
+    """A report as another unit reads it delivered (``units.spawn``: a child's report, a job's answer):
+    ``json.dumps(_for_reader(item, store), ensure_ascii=False, indent=1)`` as the segments recorded on its
+    delivery (``provenance.bindings.json_segments``; step 6b, main's ruling 1), so the run's view shows
+    each box the reader read with its receipt's value (``bindings.print_segments`` gives the text back)."""
+    from auto_research.provenance.bindings import json_segments
+
+    return json_segments(item.model_dump(mode="json"), store, indent=1)
+
+
 def _image_viewers(seat: Any) -> dict[str, Any]:
     """``{"viewers": [...]}`` for a seat whose member takes no images, else ``{}`` (A2).
 

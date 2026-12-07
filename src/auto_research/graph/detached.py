@@ -89,7 +89,13 @@ def resolve_run_id(request: ResearchRequest | str, run_id: str = "auto", *, topo
 
         key = _normalize_request(request).model_dump_json() + "\n" + topology_sha256(launch_topology(topology))
         return hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]
-    if not _RUN_ID_RE.fullmatch(run_id):
+    return check_run_id(run_id)
+
+
+def check_run_id(run_id: str) -> str:
+    """``run_id`` when it is path-safe (``[A-Za-z0-9_-]+``: it becomes a directory name), else ``ValueError``
+    naming the rule: the rule :func:`resolve_run_id` holds a named run to."""
+    if not isinstance(run_id, str) or not _RUN_ID_RE.fullmatch(run_id):
         raise ValueError(f"run_id must be 'auto' or path-safe [A-Za-z0-9_-]+, got {run_id!r}")
     return run_id
 
@@ -581,5 +587,5 @@ async def run_research_nohup(
                           log_path=log, partial=partial)
 
 
-__all__ = ["run_research_nohup", "RunDied", "await_backend_lock", "is_run_alive", "resolve_run_id", "run_outcome",
-           "run_status", "topology_file"]
+__all__ = ["run_research_nohup", "RunDied", "await_backend_lock", "check_run_id", "is_run_alive", "resolve_run_id",
+           "run_outcome", "run_status", "topology_file"]

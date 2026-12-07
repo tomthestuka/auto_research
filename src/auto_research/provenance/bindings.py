@@ -37,11 +37,11 @@ import re
 import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Any, Protocol
 
 from auto_research.provenance.store import is_evidence, is_navigation, not_evidence_name
 from auto_research.provenance.syntax import NUMBER_RE, RESERVED, Cite, Doc, parse, print_text
-from auto_research.schemas.artifacts import HANDLE_PATTERN, PaperAttribution, Receipt
+from auto_research.schemas.artifacts import PaperAttribution, Receipt
 
 #: The citing syntax itself is the grammar ``citation.lark``, read by :mod:`.syntax` (rulings
 #: 2026-11-28; ``NUMBER_RE`` is the parser's second lexical pass); this module binds and checks what
@@ -948,19 +948,8 @@ def boxed_parts(lookup: ReceiptLookup, binding: Binding, *,
 
 
 def draw_box(box: str, shown: str, handle: str, locator: str | None = None) -> str:
-    """A box as an agent reads it: ``⟦<box> <shown> <handle>[ <locator>]⟧`` (read back by :data:`DRAWN_BOX`)."""
+    """A box as an agent reads it: ``⟦<box> <shown> <handle>[ <locator>]⟧``."""
     return f"⟦{box} {shown} {handle}{f' {locator}' if locator else ''}⟧"
-
-
-#: A box :func:`draw_box` drew, read back (:func:`drawn_segments`): a value's box, its shown value then its
-#: handle with the pointer (``⟦evidence 2.72 h#/k⟧``; the handle is the last one before ``⟧``, so a shown string
-#: holding a handle-like word reads whole; a pointer key holding `` <handle>#`` would not), or a quote's, its span in quote marks (a quote holds no ``"``, the grammar's
-#: ``QUOTE``), its handle and a paper value's place (``⟦paper "1.10" lib:p4 Table 2⟧``). Text a writer typed
-#: holds no ⟦ ⟧ (each printed as a bracket), so every ⟦ in a reader's text opens a box the runtime drew.
-_BOX_KINDS = "evidence|choice|fixed|paper"
-DRAWN_BOX = re.compile(
-    rf'⟦(?P<qbox>{_BOX_KINDS}) (?P<quote>"[^"\n]+") (?P<qhandle>{HANDLE_PATTERN})(?: (?P<locator>[^}}\n⟦⟧]+))?⟧'
-    rf"|⟦(?P<vbox>{_BOX_KINDS}) (?P<shown>[^⟦⟧]*) (?P<vhandle>{HANDLE_PATTERN}#[^{{}}\n⟦⟧]*)⟧")
 
 
 def boxed_citation(lookup: ReceiptLookup, binding: Binding, *, _resolved: "_Resolved | None" = None) -> str | None:
@@ -1022,27 +1011,74 @@ def text_segments(prose: str, lookup: ReceiptLookup, *, own_source: str | None =
     return out
 
 
-def drawn_segments(text: str) -> list:
-    """A text a reader received, its boxes already drawn (:func:`render_values`), as segments: each drawn box
-    read back (:data:`DRAWN_BOX`) as the ``BoxSegment`` it was drawn from, the text between as it reads. For a
-    text ``render_values`` printed, the same segments :func:`text_segments` gives for the text it printed
-    from (the UI's view of what a unit read; step 6b row B2)."""
-    from auto_research.schemas.run_view import BoxSegment, PlainSegment
+def json_segments(document: Any, lookup: ReceiptLookup | None, *, indent: int | None = None) -> list[dict]:
+    """A JSON document as its reader reads it, as recorded segments (step 6b, main's ruling 1): the text
+    ``json.dumps(document, ensure_ascii=False, indent=indent)`` prints with each string value printed for
+    its reader (:func:`render_values` over ``lookup``; as it is without one), split into plain text and the
+    boxes the runtime drew. Each segment is the dict of a ``schemas.run_view`` segment (``{"type":
+    "plain", "text"}``, ``{"type": "box", "kind", "shown", "handle", "locator"}``), a box with ``drawn``
+    too: the characters the reader read for it, inside a JSON string escaped as JSON escapes them
+    (``"``, ``\\``, a newline), while ``shown`` holds the value as the receipt does. So
+    :func:`print_segments` gives back the very text, and a reader of the record (the UI) shows the value,
+    never its escapes. Keys and the document's layout are ``json``'s own: each string is marked, the
+    document dumped, and each mark printed back from its string's segments (JSON escapes character by
+    character, so a string's escaped segments join to its escaped whole)."""
+    import json
+    import uuid
 
-    out: list = []
-    at = 0
-    for match in DRAWN_BOX.finditer(text):
-        if match.start() > at:
-            out.append(PlainSegment(text=text[at:match.start()]))
-        if match["qbox"]:
-            out.append(BoxSegment(kind=match["qbox"], shown=match["quote"], handle=match["qhandle"],
-                                  locator=match["locator"]))
+    nonce = uuid.uuid4().hex
+    strings: list[str] = []
+
+    def mark(value: Any) -> Any:
+        if isinstance(value, str):
+            strings.append(value)
+            return f"\ue000{nonce}{len(strings) - 1}\ue001"
+        if isinstance(value, list):
+            return [mark(item) for item in value]
+        if isinstance(value, dict):
+            return {key: mark(item) for key, item in value.items()}
+        return value
+
+    def escaped(text: str) -> str:
+        return json.dumps(text, ensure_ascii=False)[1:-1]
+
+    out: list[dict] = []
+
+    def plain(text: str) -> None:
+        if not text:
+            return
+        if out and out[-1]["type"] == "plain":
+            out[-1] = {"type": "plain", "text": out[-1]["text"] + text}
         else:
-            out.append(BoxSegment(kind=match["vbox"], shown=match["shown"], handle=match["vhandle"]))
-        at = match.end()
-    if at < len(text):
-        out.append(PlainSegment(text=text[at:]))
+            out.append({"type": "plain", "text": text})
+
+    dumped = json.dumps(mark(document), ensure_ascii=False, indent=indent)
+    at = 0
+    for found in re.finditer(f'"\ue000{nonce}(\\d+)\ue001"', dumped):
+        plain(dumped[at:found.start()] + '"')
+        value = strings[int(found[1])]
+        if lookup is None:
+            plain(escaped(value))
+        else:
+            for part in text_segments(value, lookup):
+                if part.type == "plain":
+                    plain(escaped(part.text))
+                else:
+                    out.append({**part.model_dump(mode="json"),
+                                "drawn": escaped(draw_box(part.kind, part.shown, part.handle, part.locator))})
+        plain('"')
+        at = found.end()
+    plain(dumped[at:])
     return out
+
+
+def print_segments(segments: Sequence[Mapping[str, Any]]) -> str:
+    """The text recorded ``segments`` (:func:`json_segments`) print: each plain text as it is, each box
+    as its reader read it (``drawn``, else :func:`draw_box` of its parts)."""
+    return "".join(
+        str(s["text"]) if s.get("type") == "plain"
+        else str(s.get("drawn") or draw_box(s["kind"], s["shown"], s["handle"], s.get("locator")))
+        for s in segments)
 
 
 def paper_attributions(
