@@ -217,7 +217,10 @@ nothing re-spawns recursively.
 - `RunSeats` — `topology`, `units` (each starting seat's unit by instance), `root`, `retrieval`,
   `registry`, `mcp_client`, `sandboxes`, `router`, `spawner`, `overseer`; `all` its units.
 - `async wire_seats(seats, *, topology, run_id, orch, keys, monitor, run_control, sandbox_settings,
-  closing, human_handler=None, retrieval=None, resume=False, overseer=True, stopped=frozenset()) -> RunSeats`
+  closing, human_handler=None, retrieval=None, resume=False, overseer=True, stopped=frozenset(),
+  commands_to=()) -> RunSeats`
+  (`commands_to`, row U: objects that also take the run's `CommandContext` through `attach_commands`, the
+  run's UI socket `hitl.ui.RunSocket`, so a headless run takes commands; one context for the handler and them)
   (`overseer`: the overseer's seat, gate and file, in every run; False only for a resumed run launched
   without it)
   (`stopped`, row S5: the seats a parent's stop ended, never built, wired, keyed or opened again) — the one
@@ -383,3 +386,5 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   an absent key (a run launched before row ON) resuming without the overseer; no `LEDGER_FORMAT` bump.
 - 2026-12-07 — Row B (module ui_runtime): `detached.topology_file` factored out of `run_research_nohup`;
   `run_research` mints its id with `run_access.new_run_id`.
+- 2026-12-07 — Row U (module ui_runtime): `wire_seats(commands_to=)`: the run's command context built once for a
+  command-capable handler and each object named (the run's UI socket), which takes it unguarded.

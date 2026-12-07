@@ -320,6 +320,7 @@ class RuntimeTimeouts(NamedTuple):
     store_connect_s: float = 5.0
     store_catalog_retry_s: float = 30.0
     store_s3_attempts: int = 3
+    ui_socket_close_s: float = 5.0
 
 
 _RUNTIME_TIMEOUT_KEYS = {
@@ -340,6 +341,7 @@ _RUNTIME_TIMEOUT_KEYS = {
     "store_connect_s": "store_connect_timeout_s",
     "store_catalog_retry_s": "store_catalog_retry_s",
     "store_s3_attempts": "store_s3_attempts",
+    "ui_socket_close_s": "ui_socket_close_timeout_s",
 }
 
 

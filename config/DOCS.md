@@ -204,6 +204,8 @@ uninstalled configuration rather than silently falling back here.
     confirm a named one before a toolkit call is refused, the model told to state the store fault.
   - `child_close_timeout_s` (30) — the spawn registry's teardown wait for each open job and each child to
     close (its REPL, shell and session); a timeout is recorded `spawn.close_timeout`.
+  - `ui_socket_close_timeout_s` (5) — the run's UI socket's close (`hitl.ui.RunSocket.aclose`): its wait for
+    the server to finish the calls in flight, then the calls still running are cut and the socket file removed.
   - `shell_start_timeout_s` (120) — a unit's shell server start and tool listing (the launch probe and each
     unit's lazy start); past it the start fails, as the unit's recorded failure.
   - `store_ready_timeout_s` (30) — a local store's servers' time to serve when a launch finds a set running
@@ -579,3 +581,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   at launch (preflight `harness_logins`, `models/DOCS.md`), so no session starts on a token near its end
   and no two sessions refresh one file at once.
 - 2026-12-05 — Row CAP: `anthropic.MAX_TOKENS` 21000 → 128000 (the documented maximum) and `model_attempt_timeout_s` 900 → 3600 (main's ruling R2: a whole 128000-token answer at 40 tokens/s is ~53 min; the 120 s silence limit still catches a stall).
+- 2026-12-07 — Row U (module ui_runtime): `ui_socket_close_timeout_s` (5), the run's UI socket's close wait (`env.RuntimeTimeouts.ui_socket_close_s`).

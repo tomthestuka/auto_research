@@ -234,6 +234,7 @@ def test_a_socket_path_over_the_kernel_s_limit_is_refused_naming_it(tmp_path, mo
             await sock.start()
 
     asyncio.run(go())
+    assert not run_access.socket_path("r8").parent.exists()  # refused before binding: nothing made
 
 
 def test_the_steer_command_and_the_socket_share_one_steer_path():

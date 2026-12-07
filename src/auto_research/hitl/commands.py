@@ -46,18 +46,22 @@ STATUS_ACK = "/status received, monitor agent investigating…"
 
 
 class CommandReply(str):
-    """A command's Markdown reply, optionally carrying buttons.
+    """A command's Markdown reply, optionally carrying buttons, and whether the command took effect.
 
     A ``str`` subclass on purpose: every connector already sends the reply as text, so buttons are
     additive — a connector that cannot render them (CLI, WhatsApp, or Slack until its interactivity
-    path is wired) keeps working untouched, and only Telegram reads ``.buttons``.
+    path is wired) keeps working untouched, and only Telegram reads ``.buttons``. ``accepted`` is
+    what ``hitl.command.reply`` records; the run's UI socket answers a refused command with 409.
     """
 
     buttons: tuple[tuple[str, str], ...] = ()   # (label, callback_data)
+    accepted: bool = True
 
-    def __new__(cls, text: str, buttons: tuple[tuple[str, str], ...] = ()) -> "CommandReply":
+    def __new__(cls, text: str, buttons: tuple[tuple[str, str], ...] = (), *,
+                accepted: bool = True) -> "CommandReply":
         reply = super().__new__(cls, text)
         reply.buttons = tuple(buttons)
+        reply.accepted = accepted
         return reply
 
 
@@ -111,8 +115,9 @@ def menu_commands() -> list[tuple[str, str]]:
 
 
 async def dispatch_command(
-    text: str, ctx: CommandContext, *, ack: Callable[[str], Awaitable[Any]] | None = None
-) -> str:
+    text: str, ctx: CommandContext, *, ack: Callable[[str], Awaitable[Any]] | None = None,
+    source: str | None = None,
+) -> CommandReply:
     """Parse and run a ``/command …`` line; return Markdown to send back to the human.
 
     Every outcome is immediate and deterministic: a command either takes effect or answers with
@@ -121,13 +126,19 @@ async def dispatch_command(
     ``ack`` (a connector's send) answers ``/stop`` and ``/status`` at once, before their work
     (ruling D8); ``/stop`` then returns an empty reply, since its outcome is the landing
     checklist the run posts. Without ``ack`` the acknowledgement is ``/stop``'s reply.
+
+    ``source``: where the command came from (``"ui"`` for the run's UI socket), recorded on its
+    ``hitl.command`` line; a ``/steer`` line also names its target unit (``to``). The reply is a
+    :class:`CommandReply` whose ``accepted`` says whether the command took effect.
     """
     text = (text or "").strip()
     parts = text.lstrip("/").split(maxsplit=1)
     name = parts[0].lower().split("@", 1)[0] if parts and parts[0] else ""
     arg = parts[1].strip() if len(parts) > 1 else ""
-    await _record_command(ctx, "hitl.command", level=2, summary=f"human sent /{name or 'help'}",
-                          data={"text": text, "command": name})
+    data: dict[str, Any] = {"text": text, "command": name, "source": source}
+    if name == "steer":
+        data["to"] = _steer_target(arg, ctx)
+    await _record_command(ctx, "hitl.command", level=2, summary=f"human sent /{name or 'help'}", data=data)
 
     if name in ("", "help"):
         reply, accepted = _help(ctx), True
@@ -161,12 +172,27 @@ async def dispatch_command(
     else:
         reply, accepted = f"{_REJECTED}Unknown command `/{name}`.\n\n{_help(ctx)}", False
 
+    return await _replied(ctx, name, reply, accepted)
+
+
+async def _replied(ctx: CommandContext, name: str, reply: str, accepted: bool) -> CommandReply:
+    """Record a command's outcome (``hitl.command.reply``) and return its reply."""
     await _record_command(
         ctx, "hitl.command.reply", level=3,
         summary=f"/{name or 'help'} {'accepted' if accepted else 'rejected'}",
         data={"command": name, "accepted": accepted, "reply": reply},
     )
-    return reply
+    return CommandReply(reply, getattr(reply, "buttons", ()), accepted=accepted)
+
+
+async def steer_command(ctx: CommandContext, to: str, text: str, *, source: str | None = None) -> CommandReply:
+    """A steer to the unit ``to`` by its instance name (the run's UI socket), through :func:`steer_unit`,
+    recorded as :func:`dispatch_command` records a ``/steer`` (``hitl.command`` with ``source`` and ``to``,
+    then ``hitl.command.reply``)."""
+    await _record_command(ctx, "hitl.command", level=2, summary=f"human sent /steer to {to}",
+                          data={"text": text, "command": "steer", "source": source, "to": to})
+    reply, accepted = steer_unit(ctx, to, text)
+    return await _replied(ctx, "steer", reply, accepted)
 
 
 #: How long an acknowledgement may hold up the command it acknowledges (a `/stop` waits for it).
@@ -258,6 +284,37 @@ def _stopped(ctx: CommandContext, key: str) -> str | None:
         return None
 
 
+def steer_unit(ctx: CommandContext, key: str, text: str) -> tuple[str, bool]:
+    """Queue ``text`` for the unit named ``key`` (an instance of the roster): the one steer path, used by
+    ``/steer`` once it resolved a roster id and by the run's UI socket by name. Returns ``(reply,
+    accepted)``; refused, queueing nothing: a name the roster does not hold, an empty text, a unit a
+    parent's stop ended (naming who stopped it)."""
+    text = (text or "").strip()
+    if key not in {row[2] for row in _roster_rows(ctx)}:
+        return f"{_REJECTED}No unit named `{key}` in this run.\n{_roster_listing(ctx)}", False
+    if not text:
+        return f"{_REJECTED}Nothing to send to `{key}`: the steer is empty.", False
+    by = _stopped(ctx, key)
+    if by is not None:
+        return (f"{_REJECTED}`{key}` was stopped by {by}: nothing of it runs to read a steer. "
+                f"Steer {by} or another role instead.", False)
+    ctx.run_control.add_steer(key, text)
+    return (f"📨 Steer **queued** for `{key}` — delivered at its next step (if it is inside a long tool "
+            "call, when that call returns).", True)
+
+
+def _steer_target(arg: str, ctx: CommandContext) -> str | None:
+    """The unit a ``/steer <id> …`` line addresses, for its ledger line: the roster id's instance name,
+    ``all``, else the target as typed (``None`` when none was)."""
+    bits = arg.split(maxsplit=1)
+    if not bits:
+        return None
+    target = bits[0]
+    if target.isdigit():
+        return next((key for i, _, key, _ in _roster_rows(ctx) if i == int(target)), target)
+    return "all" if target.lower() == "all" else target
+
+
 def _steer(arg: str, ctx: CommandContext) -> tuple[str, bool]:
     """Queue a steer for one roster id (or ``all``). Returns ``(reply, accepted)``.
 
@@ -281,7 +338,7 @@ def _steer(arg: str, ctx: CommandContext) -> tuple[str, bool]:
             return (f"{_REJECTED}Every role was stopped by its parent: nothing runs to read a steer.\n"
                     f"{_roster_listing(ctx)}", False)
         for key in live:
-            ctx.run_control.add_steer(key, message)
+            steer_unit(ctx, key, message)
         skipped = len(rows) - len(live)
         return (
             f"📨 Steer **queued** for all {len(live)} live role(s) — each is delivered at that role's "
@@ -306,14 +363,9 @@ def _steer(arg: str, ctx: CommandContext) -> tuple[str, bool]:
             False,
         )
     _, team, key, model = match[0]
-    by = _stopped(ctx, key)
-    if by is not None:
-        return (
-            f"{_REJECTED}`{key}` (id `{target}`) was stopped by {by}: nothing of it runs to read a steer. "
-            f"Steer {by} or another role instead.\n{_roster_listing(ctx)}",
-            False,
-        )
-    ctx.run_control.add_steer(key, message)
+    refusal, accepted = steer_unit(ctx, key, message)
+    if not accepted:
+        return f"{refusal}\n{_roster_listing(ctx)}", False
     return (
         CommandReply(
             f"📨 Steer **queued** for `{key}` (id `{target}`, {team} · {model}) — delivered at its "
@@ -469,7 +521,10 @@ async def wait_reply_or_stop(
 
 __all__ = [
     "CommandContext",
+    "CommandReply",
     "dispatch_command",
+    "steer_command",
+    "steer_unit",
     "wait_reply_or_stop",
     "make_status_answer",
     "RosterEntry",
