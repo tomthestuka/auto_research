@@ -45,7 +45,6 @@ def source_hash() -> str:
     return "sha256:" + hashlib.sha256(lines.encode()).hexdigest()
 
 
-@pytest.mark.xfail(strict=True, reason="row F: the build writes dist/source-hash.txt")
 def test_the_committed_bundle_is_built_from_the_current_sources():
     written = (WEB / "dist" / "source-hash.txt").read_text().strip()
     assert written == source_hash(), "ui/web/dist is older than its sources: run `npm run build` in ui/web"

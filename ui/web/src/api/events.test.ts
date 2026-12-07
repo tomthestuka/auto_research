@@ -1,12 +1,11 @@
 // Row F: the event stream (F2, F4).
 import { waitFor } from '@testing-library/react'
-import { xtest } from '@/test/xfail'
 import { connections, openConnections } from '@/test/stream'
 import * as f from '@/test/fixtures'
 import { connectRunEvents, type Connection, type RunEvent } from './events'
 
 describe('row F — event stream', () => {
-  xtest('F3 named events reach the handler with their seq', async () => {
+  test('F3 named events reach the handler with their seq', async () => {
     const events: RunEvent[] = []
     const close = connectRunEvents('r-live', { onEvent: (e) => events.push(e), onConnection: () => {} })
     await waitFor(() => expect(openConnections('r-live')).toHaveLength(1))
@@ -21,7 +20,7 @@ describe('row F — event stream', () => {
     close()
   })
 
-  xtest('F4 a dropped stream reports reconnecting, then resumes after the last seq', async () => {
+  test('F4 a dropped stream reports reconnecting, then resumes after the last seq', async () => {
     const states: Connection[] = []
     const close = connectRunEvents('r-live', { onEvent: () => {}, onConnection: (c) => states.push(c) })
     await waitFor(() => expect(openConnections('r-live')).toHaveLength(1))
@@ -36,7 +35,7 @@ describe('row F — event stream', () => {
     close()
   })
 
-  xtest('F2 close ends the connection and reports closed', async () => {
+  test('F2 close ends the connection and reports closed', async () => {
     const states: Connection[] = []
     const close = connectRunEvents('r-live', { onEvent: () => {}, onConnection: (c) => states.push(c) })
     await waitFor(() => expect(openConnections('r-live')).toHaveLength(1))

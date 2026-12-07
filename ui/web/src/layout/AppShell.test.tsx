@@ -1,7 +1,6 @@
 // Row F: the shell — runs list, one stream per open run, connection state, sign-in, errors (F1–F4, F6).
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { xtest } from '@/test/xfail'
 import { renderAt } from '@/test/render'
 import { server } from '@/test/server'
 import { connections, openConnections } from '@/test/stream'
@@ -13,7 +12,7 @@ import { useRunView } from '@/store/runView'
 const runsNav = () => screen.findByRole('navigation', { name: 'Runs' })
 
 describe('row F — shell', () => {
-  xtest('F1 runs listed in the server order with their state; "New run" first', async () => {
+  test('F1 runs listed in the server order with their state; "New run" first', async () => {
     renderAt('/new')
     const nav = await runsNav()
     const links = await within(nav).findAllByRole('link')
@@ -28,19 +27,19 @@ describe('row F — shell', () => {
     expect(links[1]).toHaveAttribute('href', '/runs/r-live')
   })
 
-  xtest('F1 no runs: "No runs yet"', async () => {
+  test('F1 no runs: "No runs yet"', async () => {
     server.use(http.get('*/api/runs', () => HttpResponse.json([])))
     renderAt('/new')
     expect(await within(await runsNav()).findByText('No runs yet')).toBeInTheDocument()
   })
 
-  xtest('F1 the open run is marked current', async () => {
+  test('F1 the open run is marked current', async () => {
     renderAt('/runs/r-done')
     const link = await within(await runsNav()).findByRole('link', { name: new RegExp(f.runs[2].question) })
     expect(link).toHaveAttribute('aria-current', 'page')
   })
 
-  xtest('F1 the runs list refetches on its interval', async () => {
+  test('F1 the runs list refetches on its interval', async () => {
     expect(RUNS_REFETCH_MS).toBe(10_000)
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
@@ -54,7 +53,7 @@ describe('row F — shell', () => {
     }
   })
 
-  xtest('F2 opening a run opens one stream; switching runs closes the old one', async () => {
+  test('F2 opening a run opens one stream; switching runs closes the old one', async () => {
     const { user } = renderAt('/runs/r-live')
     await waitFor(() => expect(openConnections('r-live')).toHaveLength(1))
     const nav = await runsNav()
@@ -66,7 +65,7 @@ describe('row F — shell', () => {
     expect(connections).toHaveLength(2)
   })
 
-  xtest('F3 stream events reach the store; the top bar shows the run state and cost', async () => {
+  test('F3 stream events reach the store; the top bar shows the run state and cost', async () => {
     renderAt('/runs/r-live')
     await waitFor(() => expect(openConnections('r-live')).toHaveLength(1))
     const conn = openConnections('r-live')[0]
@@ -78,7 +77,7 @@ describe('row F — shell', () => {
     expect(within(top).getByRole('img', { name: 'running' })).toBeInTheDocument()
   })
 
-  xtest('F3 activity invalidates only that unit\'s session', async () => {
+  test('F3 activity invalidates only that unit\'s session', async () => {
     const { client } = renderAt('/runs/r-live')
     client.setQueryData(queryKeys.session('r-live', 'a1'), f.session)
     client.setQueryData(queryKeys.session('r-live', 'a2'), { ...f.session, instance: 'a2' })
@@ -88,7 +87,7 @@ describe('row F — shell', () => {
     expect(client.getQueryState(queryKeys.session('r-live', 'a2'))?.isInvalidated).toBe(false)
   })
 
-  xtest('F4 a dropped stream shows "Reconnecting…" until it is back, with no duplicate entries', async () => {
+  test('F4 a dropped stream shows "Reconnecting…" until it is back, with no duplicate entries', async () => {
     renderAt('/runs/r-live')
     await waitFor(() => expect(openConnections('r-live')).toHaveLength(1))
     openConnections('r-live')[0].send('conversation', 3, f.conversation[0])
@@ -104,20 +103,20 @@ describe('row F — shell', () => {
     await waitFor(() => expect(screen.queryByText('Reconnecting…')).not.toBeInTheDocument())
   })
 
-  xtest('F4 a 401 shows the sign-in page', async () => {
+  test('F4 a 401 shows the sign-in page', async () => {
     server.use(http.get('*/api/runs', () => HttpResponse.json({ detail: 'sign in' }, { status: 401 })))
     renderAt('/new')
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
     expect(screen.getByText(/link the UI server printed/)).toBeInTheDocument()
   })
 
-  xtest('F6 a failed runs list shows the server message', async () => {
+  test('F6 a failed runs list shows the server message', async () => {
     server.use(http.get('*/api/runs', () => HttpResponse.json({ detail: 'ledger unreadable' }, { status: 500 })))
     renderAt('/new')
     expect(await within(await runsNav()).findByRole('alert')).toHaveTextContent('ledger unreadable')
   })
 
-  xtest('F1 "/" opens the new-run page', async () => {
+  test('F1 "/" opens the new-run page', async () => {
     renderAt('/')
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/new'))
   })

@@ -1,5 +1,4 @@
 // Row F: auto-layout (F5).
-import { xtest } from '@/test/xfail'
 import { layoutGraph } from './layout'
 import type { MapEdge, MapNode } from './types'
 
@@ -12,7 +11,7 @@ const edges: MapEdge[] = [
 ]
 
 describe('row F — layout', () => {
-  xtest('F5 every node is placed; children lie below their parents', () => {
+  test('F5 every node is placed; children lie below their parents', () => {
     const placed = Object.fromEntries(layoutGraph(nodes, edges).map((p) => [p.id, p]))
     expect(Object.keys(placed).sort()).toEqual(nodes.map((n) => n.id).sort())
     for (const e of edges) expect(placed[e.to].y).toBeGreaterThan(placed[e.from].y)
@@ -20,7 +19,7 @@ describe('row F — layout', () => {
     expect(placed.a1.x).not.toBe(placed.a2.x)
   })
 
-  xtest('F5 the same input gives the same layout', () => {
+  test('F5 the same input gives the same layout', () => {
     expect(layoutGraph(nodes, edges)).toEqual(layoutGraph([...nodes], [...edges]))
   })
 })
