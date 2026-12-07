@@ -83,3 +83,22 @@ def test_a_malformed_call_is_refused_here_as_problems(short_runtime):
     with socket_run(RID):
         answer = _app().post(f"/api/runs/{RID}/steer", headers=ORIGIN, json={"text": "no unit named"})
     assert answer.status_code == 422 and [p["path"] for p in answer.json()["problems"]] == ["/to"]
+
+
+def test_each_command_reaches_its_own_command_in_the_run(short_runtime):
+    """Guard (S3 review F1: a route calling another command passed every test): with the run's commands
+    wired, a steer reaches ``/steer`` (refused: no such unit) and a stop reaches ``/stop`` (the run's stop
+    requested); the ledger names each command and its source."""
+    from auto_research import run_access
+    from auto_research.monitor.events import read_rows
+
+    with socket_run(RID, commands=True) as run:
+        app = _app()
+        steer = app.post(f"/api/runs/{RID}/steer", headers=ORIGIN, json={"to": "nobody", "text": "use 2-8 keV"})
+        assert steer.status_code == 409 and steer.json()["ok"] is False and "nobody" in steer.json()["text"]
+        assert not run.control.stop_requested
+        stop = app.post(f"/api/runs/{RID}/stop", headers=ORIGIN, json={})
+        assert stop.status_code == 200 and stop.json()["ok"] is True and run.control.stop_requested
+    rows = list(read_rows(run_access.ledger_path(RID)))
+    sent = [(r["data"]["command"], r["data"].get("source")) for r in rows if r["event"] == "hitl.command"]
+    assert sent == [("steer", "ui"), ("stop", "ui")]

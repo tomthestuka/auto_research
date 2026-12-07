@@ -175,6 +175,20 @@ duplicate (409 `Duplicate`).
   `LaunchDuplicate` -> 409 `Duplicate`.
 - `POST /api/runs/{run_id}/resume` -> 202 `Launched`; 404 for an absent run; `ResumeRefusedError` -> 409 `Refused`.
 
+**Talking to a run** (`talk.py`, row S3; contract C over A): `POST /api/runs/{run_id}/answer` (`AnswerBody`),
+`/steer` (`SteerBody`), `/status` (`StatusBody`; no body or `{}` means a plain status), `/stop` (no body). Each
+body is checked here first (our 422 `Problems`), then sent as ASCII JSON to the run's UI socket
+(`run_access.socket_path`, production's `hitl.ui.RunSocket`) by httpx over `uds=`. The run's reply `{ok, text}`
+passes through unchanged as `TalkReply` with its status: 200 took effect, 409 refused, 422 malformed, 500 its
+own fault. Whether the run answered is httpx's signal:
+- `ConnectError` (no socket file, or a stale one nobody listens on) -> 404 `Refused` when the run has no ledger;
+  else 409 `{ok: false}`, saying "runs, but its UI socket does not answer" while `run_access.is_running`, else
+  "is not running".
+- `TimeoutException` past `TALK_TIMEOUT_S` (300 s per httpx step: connect, write, read) -> 504; a connect
+  timeout says nothing was sent, a later one that the run may still act.
+- Any other `TransportError`, or a reply that is not `{ok, text}` -> 502 ("it may have acted on it").
+A socket file is never read as a running run. Each call uses a fresh client and is never retried.
+
 ## Dependencies
 
 - Imports: `fastapi` (core), `starlette`, `uvicorn`, `itsdangerous` (through `SessionMiddleware`), `pydantic`,
@@ -205,6 +219,10 @@ duplicate (409 `Duplicate`).
 - `stream.router`; `stream.events` (the route); `stream.LIVENESS_MS`; `stream.open_streams()` (connections
   following now); `stream._Follower` (one connection's view, cursor and per-batch receipt lookup; `start(last)`,
   `step()`); `stream._follow`, `_last_id`, `_sse`.
+- `talk.router` (prefix `/api/runs/{run_id}`); `talk.answer`, `steer`, `status`, `stop` (the routes);
+  `talk._talk(run_id, call, body)` (one call to the socket and its mapping); `talk._said(status, ok, text)`;
+  `talk.TALK_TIMEOUT_S` (300 s; a `/status` runs the status monitor's model loop); `talk._RESPONSES` (the
+  OpenAPI's 404/409/500/502/504).
 - `routes.router` (the `/api` router); `routes._ACTING` (one launch or resume at a time in this server);
   `routes._problems(body)` (the channel problem, then `run_access.check`); `routes._report_folder(run_id,
   version)`; `routes._exists`, `_reason`, `_no_run`.
@@ -247,3 +265,10 @@ duplicate (409 `Duplicate`).
   with `error` and a long retry; review (`logs/dev/reviews/ui_server_S2b.md`): liveness re-read before `end`
   (F1), no id on `error` (F6). Residuals: a mid-row drop loses a reply or notice (F4), a shutdown waits up to
   30 s for a stream waiting for its ledger (F5), a watcher that cannot start reads as an unreadable view (F8).
+- 2026-12-07 — Row S3: `talk.py`, the answer, steer, status and stop routes over the run's UI socket (httpx
+  `uds=`), its `{ok, text}` passed through; not running 409, absent 404, silent 504, broken 502; review
+  (`logs/dev/reviews/ui_server_S3.md`): ASCII JSON body (F2), a running run's silent socket said so (F3), a
+  connect timeout sends nothing (F4); a guard test that each command reaches its own (F1). Residuals: the
+  timeout bounds each httpx step, not the whole call (F5); the OpenAPI types every 422 as `Problems`, though a
+  run-side 422 passes through as `{ok, text}` (F6); a permission error on the socket reads as not running (one
+  user for UI and run). Row S4b (part): the 409 `Duplicate` carries `run_state`.

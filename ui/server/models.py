@@ -164,6 +164,7 @@ class Duplicate(_Model):
 
 
 class Refused(_Model):
-    """HTTP 409 on a talk or resume call the run refused, with its reason."""
+    """A refusal of ours, with its reason: 404 for a run that does not exist (every route), 409 for a resume
+    the run refused. A talk call the run itself answers passes the run's ``{ok, text}`` (``TalkReply``)."""
 
     reason: str

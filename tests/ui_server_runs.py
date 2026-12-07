@@ -223,11 +223,12 @@ class _SocketRun:
 
 
 @contextmanager
-def socket_run(run_id: str) -> Iterator[_SocketRun]:
+def socket_run(run_id: str, *, commands: bool = False) -> Iterator[_SocketRun]:
     """A run's talking side as production wires it for a UI-only run (``tests/test_ui_answer.py``): its
     ledger (``RunMonitor`` at ``run_access.ledger_path``), run control, human edge with no channel, the
-    question router over it, and its UI socket (``hitl.ui.RunSocket``) serving at ``run_access.socket_path``;
-    commands not wired. Closed on exit."""
+    question router over it, and its UI socket (``hitl.ui.RunSocket``) serving at ``run_access.socket_path``.
+    ``commands``: the run's command context attached as ``wire_seats`` attaches it
+    (``graph.runtime.command_context``, an empty roster); else the run is still starting. Closed on exit."""
     from auto_research import run_access
     from auto_research.hitl.edge import HumanEdge
     from auto_research.hitl.router import SeatRouter
@@ -244,6 +245,11 @@ def socket_run(run_id: str) -> Iterator[_SocketRun]:
         run.edge = HumanEdge(None, monitor=run.monitor, run_control=run.control)
         run.router = SeatRouter(run.control, human_handler=run.edge, monitor=run.monitor)
         run.socket = RunSocket(run_id, monitor=run.monitor, edge=run.edge)
+        if commands:
+            from auto_research.graph.runtime import command_context
+
+            run.socket.attach_commands(command_context(run.control, units=lambda: {}, monitor=run.monitor,
+                                                      run_id=run_id))
         await run.socket.start()
 
     try:
