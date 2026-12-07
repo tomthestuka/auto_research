@@ -275,7 +275,6 @@ def test_a_report_reads_open_only_while_the_run_runs(tmp_path, monkeypatch):
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="row S1d: a dead run's working units read stopped (main's ruling 3)")
 def test_a_dead_runs_working_units_read_stopped_until_it_lives_again(tmp_path, monkeypatch):
     """A run whose process was killed writes no ``unit.end``: while it reads dead, a unit working or waiting
     reads ``stopped`` by nobody; alive again (a resume), it reads as its rows left it."""

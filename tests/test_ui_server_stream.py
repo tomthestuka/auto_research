@@ -116,8 +116,6 @@ def test_a_fresh_connection_gets_the_view_then_each_new_row(tmp_path, monkeypatc
             events.close()
 
 
-@pytest.mark.xfail(strict=True, reason="row S2b: a resume re-sends the run, every unit and every open entry "
-                                        "(main's ruling 2)")
 def test_last_event_id_resumes_after_that_row_and_resends_what_liveness_decides(tmp_path, monkeypatch):
     """With ``Last-Event-ID`` the view is not sent again; the rows after it are, and the run, every unit and
     every open entry are re-sent once (liveness may have changed while the browser was away: ruling 2)."""
@@ -189,7 +187,6 @@ def test_a_run_whose_process_dies_reads_died_with_no_new_row(tmp_path, monkeypat
             events.close()
 
 
-@pytest.mark.xfail(strict=True, reason="row S2b: a run not running ends its stream (main's ruling)")
 def test_a_run_not_running_gets_its_view_then_end_and_the_stream_closes(tmp_path, monkeypatch):
     path = _ledger(tmp_path, monkeypatch)
     rows = priced_ledger(path)  # no process holds it: it died
@@ -204,7 +201,6 @@ def test_a_run_not_running_gets_its_view_then_end_and_the_stream_closes(tmp_path
             events.close()
 
 
-@pytest.mark.xfail(strict=True, reason="row S2b: a run whose process ends ends its stream (main's ruling)")
 def test_a_live_run_whose_process_ends_sends_end_and_closes(tmp_path, monkeypatch):
     from ui.server import stream
 
@@ -222,7 +218,6 @@ def test_a_live_run_whose_process_ends_sends_end_and_closes(tmp_path, monkeypatc
             events.close()
 
 
-@pytest.mark.xfail(strict=True, reason="row S2b: a stream opened before its ledger waits for it (main's ruling)")
 def test_a_stream_opened_before_its_ledger_waits_for_it_within_a_bound(tmp_path, monkeypatch):
     """Opened right after a launch, before the run wrote its ledger: the stream waits and then follows; a
     ledger that never comes is a 404 after ``LEDGER_WAIT_S``."""
@@ -251,7 +246,6 @@ def test_a_stream_opened_before_its_ledger_waits_for_it_within_a_bound(tmp_path,
         assert answer.status_code == 404 and 1 <= time.monotonic() - start < 1 + REACH_S
 
 
-@pytest.mark.xfail(strict=True, reason="row S2b: a fold that fails ends with an error event (main's ruling 5)")
 def test_a_fold_that_fails_sends_an_error_with_a_long_retry_and_closes(tmp_path, monkeypatch):
     """A text production cannot segment (here ``run_access.segments`` raising, standing in for a receipt
     store of an older format that no longer loads) ends the stream with one ``error {reason}`` and a long
