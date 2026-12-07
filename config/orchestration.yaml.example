@@ -161,7 +161,7 @@ tool_author_cap: 12                   # author credits per toolkit per run (one 
 
 # ── Raise-to-human channel (§9.8) ──
 # human_channel: default connector for an UNATTENDED run (library/notebook/server) when none is passed
-#   — cli|slack|whatsapp|none. `none` ⇒ headless, never blocks. An interactive CLI auto-detects the
+#   — a name of hitl.resolve.CHANNELS (ui|none|cli|telegram|slack|whatsapp). `none` ⇒ headless, never blocks. An interactive CLI auto-detects the
 #   terminal regardless. Pass run_research(human_channel=...) to wire a library run.
 human_channel: none
 telegram_rich_messages: true         # Telegram: rich messages (tables/math); false = HTML subset

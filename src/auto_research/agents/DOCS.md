@@ -803,10 +803,11 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
     the `AnalystReport` it filed. An analyst without a sandbox and a registry raises `RuntimeError` before
     any model call (a wiring error, ruling Q3). Its `$ref`s
     resolve its own results only.
-  - What reaches the model passes `_for_reader`: every string through the agent view's printer
-    (`provenance.bindings.render_values`: each cited value in its box, `⟦evidence 2.72 h#/k⟧`, a typed
-    number as text, a written `⟦`/`⟧` as a bracket); a child's delivered report the same way, printed from
-    `_reader_segments` (`bindings.json_segments`), the segments recorded on its delivery (row T2).
+  - What another unit reads of a report: every string's segments (`provenance.bindings.text_segments`: each
+    cited value in its box, `⟦evidence 2.72 h#/k⟧`, a typed number as text, a written `⟦`/`⟧` as a bracket),
+    printed by the one printer (`bindings.print_segments`, row T4): a child's delivered report from
+    `_reader_segments` (`bindings.json_segments`), the segments recorded on its delivery (row T2); `_for_reader`
+    reads the same printed text back as data.
   - `last_tool_results` → `list[ToolResult]` — populated by the latest ReAct loop.
   - `_restore_received(rows)` (an `AnalystAgent` override): after the unit's own, every child report
     delivered to it (`inbox.put` kind `report` with `figures`) folded into the catalog again in put
@@ -1179,3 +1180,6 @@ Rulings in force (detail in the body where it states current behaviour):
 - 2026-12-07 — Row T2 (module ui_runtime): `roles._reader_segments(item, store)`, a report as its reader reads it
   delivered, as recorded segments (`bindings.json_segments(…, indent=1)`; prints to
   `json.dumps(_for_reader(item, store), ensure_ascii=False, indent=1)`).
+- 2026-12-07 — Row T4 (module ui_runtime, main's ruling 5): `roles._for_reader` reads back the text
+  `bindings.print_segments(json_segments(...))` prints, so it and a delivery share one path (its own walk over
+  `render_values` gone).

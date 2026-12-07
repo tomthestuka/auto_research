@@ -739,7 +739,9 @@ ports the guard to other agent SDKs (the step-1 harness plan).
   passes the loop's `TurnState`, DR2) that the report is discarded with the failed turn;
   otherwise that the unit filed nothing this turn. It prints the cause through
   `harness.loop.safe_str`. Its `parent_told` is true only when the notice reached a seat on the
-  run's channel (`router.directory`) or the human's `notify`.
+  run's channel (`router.directory`) or a channel that posts to the human (`hitl.edge.channel_notify`);
+  `_notice` returns `(told, noticed)` and the hook sets `HarnessFault.told` and `noticed` (a notice only
+  recorded for the UI is noticed, nobody told; row T4).
 
 ## Changelog
 Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git history.
@@ -831,3 +833,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-12-04 — Row TT: `guard/stop.py` (`StopGate`, `NOT_RUN`, `HELD_EVENT`); `Door(gate=)` answers a call
   arriving during the run's stop not run (the measured race: the root sent model requests between a /stop
   and the run task's cancel, which waits for the stop's steps).
+- 2026-12-07 — Row T4 (module ui_runtime): `channel._notice` returns `(told, noticed)` and `ParentNotice` sets `HarnessFault.noticed` too, so a notice recorded for the UI is not written again (main's ruling 3).

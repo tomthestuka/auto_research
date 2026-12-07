@@ -203,13 +203,14 @@ def test_every_told_reader_counts_only_a_channel_s_post(tmp_path):
     assert alert(ui_only)["delivered"] is False and alert(chat)["delivered"] is True
     assert len(posting.posted) == 1 and len(_notices(monitor)) == 2
 
-    # A resumed seat's notice to the human (SeatRouter): undelivered on a UI-only edge, recorded so.
+    # A resumed seat's notice to the human (SeatRouter): posted on a chat; on a UI-only edge its hitl.notice line
+    # alone, no error recorded (row T4, main's ruling 3: one record per fault).
     ui_only, chat, posting, monitor = edges("seat")
     for edge in (ui_only, chat):
         router = SeatRouter(RunControl(ledger=monitor), human_handler=edge, monitor=monitor)
         asyncio.run(router._notify_human("resumed"))
     errors = [r for r in read_rows(monitor.jsonl_path) if r["event"] == "channel.notice.error"]
-    assert len(errors) == 1 and posting.posted == ["resumed"]
+    assert errors == [] and posting.posted == ["resumed"] and _notices(monitor) == ["resumed", "resumed"]
 
     # The stop checklist: "sent" through a channel that posts; on a UI-only edge recorded for the UI only.
     for name, posts in (("stop_ui", False), ("stop_chat", True)):
@@ -274,7 +275,6 @@ def test_after_a_failing_channel_the_ui_waits_only_for_the_rest_of_the_window(tm
         asyncio.run(edge(HumanQuery(kind="blocked", message="m", asked_by="a")))
     elapsed = time.monotonic() - started
     assert 0.55 <= elapsed < 0.9, elapsed
-    assert isinstance(edge.channel_error, ConnectionError)
 
 
 def test_the_launch_ping_names_a_failed_channel_s_error(tmp_path):
@@ -290,3 +290,66 @@ def test_the_launch_ping_names_a_failed_channel_s_error(tmp_path):
     check = make_human_channel_check(HumanEdge(Broken()), timeout_s=0.3)
     with pytest.raises(RuntimeError, match="ping failed: Chat not found"):
         asyncio.run(check())
+
+
+def _hitl_lines(monitor) -> list[tuple[str, dict]]:
+    return [(r["event"], r["data"]) for r in read_rows(monitor.jsonl_path)
+            if r["event"].startswith(("hitl.", "channel.notice"))]
+
+
+def test_a_restart_alert_on_a_channel_that_posts_nothing_is_recorded_once(tmp_path):
+    """Row T4 (main's ruling 3, one record per fault): the restart alert a parent's refusals raise again for the
+    same failed turn is one ``hitl.notice`` on a UI-only run, as it is one post on a chat; the refusal line
+    says it was recorded, never that its notice failed."""
+    from auto_research.hitl.edge import HumanEdge
+    from auto_research.hitl.router import HUMAN
+    from auto_research.units.run import ChildTurn, SpawnRefused
+    from auto_research.units.spawn import RESTART, Spawner
+
+    for name, posts in (("ui", False), ("chat", True)):
+        monitor = RunMonitor(run_id=name, jsonl_path=tmp_path / f"{name}.jsonl", chatter=10)
+        posting = _Posting()
+        edge = HumanEdge(posting if posts else None, monitor=monitor)
+        spawner = SimpleNamespace(_above=lambda parent: HUMAN, _alerted=set(), run=SimpleNamespace(restart_window=5),
+                                  context=SimpleNamespace(router=SimpleNamespace(human_handler=edge)))
+        refused = SpawnRefused(RESTART, "3 of 5")
+        refused.failed = [ChildTurn(child="alpha", key="brief/1", failed=True)]
+        first = asyncio.run(Spawner._alert(spawner, "reviewer", "spawn", refused))
+        again = asyncio.run(Spawner._alert(spawner, "reviewer", "spawn", refused))
+        assert first["delivered"] is posts and "notice_error" not in first, name
+        if posts:
+            assert again["delivered"] == "earlier", name
+        else:
+            assert first["recorded"] is True and again["delivered"] is False and again["recorded"] == "earlier"
+            assert "notice_error" not in again
+        assert [event for event, _ in _hitl_lines(monitor)] == ["hitl.notice"], name
+        assert len(posting.posted) == int(posts), name
+
+
+def test_a_terminal_that_fails_is_one_notice_line_naming_its_error(tmp_path, monkeypatch):
+    """Row T4 (ruling 3): the channel's failure is recorded once, as the notice the UI shows (naming the channel
+    and its error), not as an error line beside a notice line."""
+    from auto_research.hitl import resolve
+    from auto_research.hitl.edge import HumanEdge
+
+    monkeypatch.setattr(resolve, "response_timeout_s", lambda: 5)
+
+    async def terminal(query):
+        raise EOFError("stdin closed")
+
+    monitor = RunMonitor(run_id="t", jsonl_path=tmp_path / "t.jsonl", chatter=10)
+    edge = HumanEdge(terminal, monitor=monitor)
+
+    async def go():
+        query = HumanQuery(kind="blocked", message="m", asked_by="a")
+        waiting = asyncio.create_task(edge(query))
+        for _ in range(200):
+            await asyncio.sleep(0.01)
+            if _hitl_lines(monitor):
+                break
+        assert edge.answer(query.id, "from the UI")[0]
+        return await waiting
+
+    assert asyncio.run(go()).answer == "from the UI"
+    ((event, data),) = _hitl_lines(monitor)
+    assert event == "hitl.notice" and "stdin closed" in data["text"] and "EOFError" in data["error"]

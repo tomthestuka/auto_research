@@ -151,7 +151,7 @@ class InboxEntry:
         receipts the text names (any seat may open any receipt, so the list grants nothing). A text
         someone wrote (a message, a reply, a steer, a brief) prints each ⟦ or ⟧ as [ or ], so only the
         runtime draws a value's box (main's call F2, 2026-11-28); a child's report and an answer
-        carry the boxes the runtime drew (``agents.roles._for_reader``)."""
+        carry the boxes the runtime drew (``bindings.print_segments`` of their segments)."""
         if self.kind not in ("report", "answer", "notice", "alert"):
             from auto_research.provenance.bindings import escape_reserved
 

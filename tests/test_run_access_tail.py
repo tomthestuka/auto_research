@@ -362,6 +362,7 @@ def test_a_resume_whose_backend_dies_before_its_lock_names_its_logged_refusal(ru
 
 
 @pytest.mark.slow
+@pytest.mark.real_backend  # production's launcher starts the backend, which refuses before any model call
 def test_a_resume_the_backend_refuses_raises_with_the_backend_s_own_reason(runtime):
     """Review L-2: a resume ``run_access`` lets go but the detached backend refuses (here: the run recorded
     report jobs this runtime cannot bind, which only the backend checks) raises ``ResumeRefusedError`` with

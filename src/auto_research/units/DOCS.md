@@ -244,7 +244,7 @@ further (`units.seats`).
   by a parent at least `Run.restart_failures` of whose last `Run.restart_window` child turns
   (`Spawner.child_turns`, its children's brief turns in ledger order) ended without a filed report is
   refused, rule `restart_intensity`, recorded on the tool's own refusal line (`spawn.refused`,
-  `rebrief.refused`) with `{told, notice, delivered[, notice_error]}`. Checked after the stop and
+  `rebrief.refused`) with `{told, notice, delivered[, recorded | notice_error]}`. Checked after the stop and
   withdrawal checks, before every other rule (and before the overseer). The parent reads "<tool> was
   refused: restart_intensity: <k> of your last <w> child turns ended without a report (<child> <key>, …).
   Work with what you have: file your report, saying what your children could not do, or ask your parent
@@ -255,7 +255,10 @@ further (`units.seats`).
   it has or ask you. message(to=\"<parent>\") gives it direction; its report reaches you when it files, and a
   new brief from you then (rebrief) starts its count afresh."; a starting unit's (parent `human`) through the
   run's notify (`router.human_handler.notify`), "… ; /steer <parent> <text> gives it direction, and your reply
-  to its report starts its count afresh.", a failed notify recorded `delivered: false` with `notice_error`.
+  to its report starts its count afresh.", a failed notify recorded `delivered: false` with `notice_error`; on a
+  human channel that posts nothing (a UI-only or terminal run) the alert is its `hitl.notice` line alone,
+  recorded once: `delivered: false, recorded: true`, then `recorded: "earlier"` (read as alerted at a resume; one
+  record per fault, row T4).
   A `regrant` that widens a child's `spawn` list is refused under the same rule (`regrant.refused`; main's
   ruling D2: the child would spawn in the parent's stead); a narrowing stays open; `ask` stays open (user
   ruling: ask anywhere to anywhere).
@@ -2269,3 +2272,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-07 — Row T2 (module ui_runtime): `Spawner._deliver` and `_answer` print a filed report's or answer's
   text from its segments (`agents.roles._reader_segments`, then `bindings.print_segments`; the text unchanged)
   and put them with it (`add_steer(segments=)`, recorded on `inbox.put`) for the run's view.
+- 2026-12-07 — Row T4 (module ui_runtime, main's ruling 3): the restart alert on a human channel that posts nothing is recorded once (`recorded` on the refusal line, read as alerted at a resume).

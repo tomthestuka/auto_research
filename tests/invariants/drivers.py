@@ -313,9 +313,12 @@ _PRODUCT_CSV = (
 #: under production's 20,000, so any growth of the tools every seat declares (row K6's spawn grant)
 #: flipped a code-only compaction into a fork, two model calls no cell scripts; the floor here keeps
 #: them headroom. No cell needs a turn-boundary fork; one that does sets its own config.
+#: ``human_response_timeout_s``: a query past the human's script is a channel failure the run's human edge
+#: answers on for the rest of this window (row T1, ruling 7); a short one fails the turn in seconds, not the
+#: configured window (row T4, main's ruling 2). No cell waits on a person longer.
 _DEFAULT_CONFIG = {"provider_retry_base_cooldown_s": 0, "provider_retry_max_cooldown_s": 0,
                    "compaction_cold_min_tokens": 30_000, "max_briefs": 100,
-                   "restart_intensity": {"failures": 100, "window": 100}}
+                   "restart_intensity": {"failures": 100, "window": 100}, "human_response_timeout_s": 5}
 
 #: The tool the coding pipeline's scripted coder adds to ``demo_utils`` (:func:`coder_edit`), and the
 #: store record a request for it names as validation data (``{store, bucket, key, version_id}``).

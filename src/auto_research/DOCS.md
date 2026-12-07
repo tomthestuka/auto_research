@@ -232,7 +232,8 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   message}`, a `ValueError`, the one refusal of a launch problem naming a path (the UI's 422): `/run_id` for an
   id `graph.detached.check_run_id` refuses (path-safe `[A-Za-z0-9_-]+`; `auto` the request's own through
   `resolve_run_id`, a topology that does not read raising its own error), `/channel`
-  for `cli`; `LaunchDuplicate
+  for a channel a detached run cannot be attended on (`hitl.resolve.channel_problem`: `auto`, an unknown name,
+  `cli`, one whose variables are unset); `LaunchDuplicate
   {state running|finished, run_id, run_state}` (`run_state` the run's own state when it is not running) for an id whose ledger has a `run.start` or whose process holds its
   lock (held before the launch's checks, which take minutes); else `graph.detached`'s launcher, which returns once the
   backend holds its lock, a topology given as data written by `detached.topology_file`); `resume(run_id)`

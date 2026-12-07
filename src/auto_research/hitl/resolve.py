@@ -214,8 +214,16 @@ def make_human_channel_check(
     Returns an async zero-arg check that pings ``handler`` and **passes only when a non-empty
     reply comes back** within ``timeout_s``; raises otherwise so the launch fails before any
     model spend. Registered by the preflight only when a handler is resolved (non-headless).
+
+    The ping tests the channel itself (row T4, main's ruling 1): through a human edge it pings the edge's
+    channel, so a channel error fails the launch at once, naming it, and the UI never stands in for the
+    channel's test; a UI-only edge (no channel) is pinged as it is, its answer coming from the UI.
     """
+    from auto_research.hitl.edge import HumanEdge
+
     limit = timeout_s if timeout_s is not None else ping_timeout_s()
+    if isinstance(handler, HumanEdge) and handler.inner is not None:
+        handler = handler.inner
 
     async def check() -> None:
         query = HumanQuery(
@@ -254,13 +262,6 @@ def make_human_channel_check(
         try:
             response = await asyncio.wait_for(resolve_human(handler, query), timeout=limit)
         except TimeoutError as exc:
-            failed = getattr(handler, "channel_error", None)  # a human edge's channel that failed (row T1)
-            if isinstance(failed, BaseException):
-                raise RuntimeError(
-                    f"the human-response channel ping failed: {failed} (and no answer came from the UI "
-                    f"within {limit:.0f}s; or set human_channel='none' for a headless run, 'cli' for an "
-                    "attended terminal)."
-                ) from failed
             raise RuntimeError(
                 f"the human-response channel did not reply within {limit:.0f}s. Confirm the "
                 "channel is reachable and someone replies to the launch ping; or set "
