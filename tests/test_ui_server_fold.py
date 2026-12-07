@@ -24,6 +24,7 @@ from typing import Any
 import pytest
 
 from tests.test_spawn import _launch, _ledger, _research_run
+from tests.ui_server_runs import RUN_ID, human_run as _human_run, spawn_run as _spawn_run
 
 #: A test reading a reply's front-end, which the ledger names once contract A's socket records it.
 NEEDS_A = pytest.mark.xfail(strict=True, reason="row S1, after contract A records a reply's source (ui_runtime rows U/H)")
@@ -56,42 +57,6 @@ def _folded(rows, segments=_no_text):
     view = _view(segments)
     view.apply(rows)
     return view, view.snapshot()
-
-
-def _spawn_run(tmp_path, monkeypatch) -> list[dict]:
-    """The reviewer spawns ``band_worker``, waits, and files; the worker runs a toolkit tool and files.
-    The worker's first call waits until the reviewer has asked for ``wait_for_reply``, so a cut at the
-    reviewer's wait finds the worker still working (by construction)."""
-    from tests.invariants.drivers import handles_in, handles_shown, report_content, tool_named
-    from tests.fixtures.store_records import RECORD as STORE_RECORD
-
-    reviewer_net, child_net, product, run_id = _research_run(tmp_path, monkeypatch)
-    brief = f"Run the band position-angle summary on {product} and report the band ratio it returns."
-    waiting = asyncio.Event()
-
-    def wait(sent):
-        waiting.set()
-        return ("wait_for_reply", {"timeout_s": 120})
-
-    async def run_tool(sent):
-        await waiting.wait()
-        return (tool_named(sent, "band_pa_summary"), {"csv_path": str(product), "src": dict(STORE_RECORD)})
-
-    reviewer_net.load([
-        ("spawn", {"definition": "analyst", "name": "band_worker", "brief": brief}),
-        wait,
-        lambda sent: ("write_report", {"content": report_content(
-            "reviewer", claim=f"The band ratio is {{{{{handles_in(sent.user_text(), 'band_worker', 'r')[0]}#/ratio}}}}.")}),
-        ("turn_end", {"summary": "filed"}),
-    ])
-    child_net.load([
-        run_tool,
-        lambda sent: ("write_report", {"content": report_content(
-            "worker", claim=f"The band ratio is {{{{{handles_shown(sent, 'band_worker', 'r')[0]}#/ratio}}}}.")}),
-        ("turn_end", {"summary": "filed"}),
-    ])
-    asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path), timeout=300))
-    return _ledger(tmp_path)
 
 
 @pytest.mark.slow
@@ -243,29 +208,10 @@ def test_a_childs_failure_and_a_parents_stop_show_on_its_box(tmp_path, monkeypat
     assert units["reviewer"].status == "filed"
 
 
-def _human_run(tmp_path, monkeypatch) -> list[dict]:
-    """The reviewer asks the human a question and waits for the reply; it files; the router sends its
-    report; the human ends the run."""
-    from tests.doubles import ScriptedHuman
-    from tests.invariants.drivers import CLAIM, report_content
-
-    reviewer_net, _child_net, _product, run_id = _research_run(tmp_path, monkeypatch)
-    reviewer_net.load([
-        ("message", {"to": "human", "text": "Which energy band should the ratio use?"}),
-        ("wait_for_reply", {"timeout_s": 120}),
-        ("write_report", {"content": report_content("reviewer", claim=CLAIM)}),
-        ("turn_end", {"summary": "filed"}),
-    ])
-    human = ScriptedHuman(["Use the 2-8 keV band.", "done"])
-    asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path, human=human), timeout=300))
-    assert not human.errors
-    return _ledger(tmp_path)
-
-
 @pytest.mark.slow
 def test_the_humans_conversation_holds_the_question_the_report_and_the_replies(tmp_path, monkeypatch):
     rows = _human_run(tmp_path, monkeypatch)
-    segments = _segments("spawn-run")
+    segments = _segments(RUN_ID)
     asked = next(r for r in rows if r["event"] == "channel.message" and r["data"].get("to") == "human")
     sent = next(r for r in rows if r["event"] == "run.human.sent")
     query_id = asked["data"]["query_id"]
@@ -289,7 +235,7 @@ def test_the_humans_conversation_holds_the_question_the_report_and_the_replies(t
 @NEEDS_A
 def test_a_question_reads_open_until_its_reply_and_the_reply_names_its_front_end(tmp_path, monkeypatch):
     rows = _human_run(tmp_path, monkeypatch)
-    segments = _segments("spawn-run")
+    segments = _segments(RUN_ID)
     asked = next(r for r in rows if r["event"] == "channel.message" and r["data"].get("to") == "human")
     answered = next(r for r in rows if r["event"] == "channel.reply")
     view = _view(segments)
@@ -344,7 +290,7 @@ def test_a_report_reads_open_only_while_the_run_runs(tmp_path, monkeypatch):
     line), the entry is re-sent closed, and back open if the process lives again (a resume)."""
     rows = _human_run(tmp_path, monkeypatch)
     sent = next(r for r in rows if r["event"] == "run.human.sent")
-    view = _view(_segments("spawn-run"))
+    view = _view(_segments(RUN_ID))
     view.apply(rows[: rows.index(sent) + 1])
     report = lambda events: [e.data for e in events if e.type == "conversation" and e.data.kind == "report"]
     assert report(view.snapshot())[-1].open is True
