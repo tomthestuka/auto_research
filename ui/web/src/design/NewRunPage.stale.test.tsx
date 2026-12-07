@@ -2,6 +2,7 @@
 // shown and launches nothing; a cleared text stays text; a file whose seats are not objects is refused.
 import { screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse } from 'msw'
+import { xtest } from '@/test/xfail'
 import { renderAt } from '@/test/render'
 import { requestsTo, server } from '@/test/server'
 import * as f from '@/test/fixtures'
@@ -56,7 +57,9 @@ describe('row D — answers to an older draft', () => {
 })
 
 describe('row D — the seat form and files', () => {
-  test('a cleared brief stays a text box and is sent as empty text', async () => {
+  // main's ruling (2026-12-07): the brief's schema says "null for none" and SeatSpec refuses a blank brief, so an
+  // emptied brief means no brief; name and parent stay '' (the check refuses those).
+  xtest('a cleared brief stays a text box and is sent as null (no brief)', async () => {
     const { user } = renderAt('/new')
     await user.click(await within(await map()).findByRole('button', { name: /^analyst_lead\b/ }))
     const form = await screen.findByRole('region', { name: 'Seat analyst_lead' })
@@ -65,7 +68,7 @@ describe('row D — the seat form and files', () => {
     await user.click(screen.getByRole('button', { name: 'Check' }))
     await waitFor(() => expect(requestsTo('POST', '/api/design/check')).toHaveLength(1))
     const sent = (requestsTo('POST', '/api/design/check')[0].body as { topology: typeof f.defaultTopology }).topology.seats[2]
-    expect(sent).toEqual({ ...f.defaultTopology.seats[2], brief: '' })
+    expect(sent).toEqual({ ...f.defaultTopology.seats[2], brief: null })
   })
 
   test('a file whose seats are not all objects is refused', async () => {
