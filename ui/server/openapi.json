@@ -1277,10 +1277,10 @@
                 }
               }
             },
-            "description": "The run's view updates as server-sent events: `event` the update's type, `id` the ledger sequence, `data` its JSON."
+            "description": "The run's view updates as server-sent events: `event` the update's type, `id` the ledger sequence, `data` its JSON. A run whose process does not live ends with one `end` (its final run update), a view that cannot be read with one `error`; the stream then closes."
           },
           "404": {
-            "description": "No such run."
+            "description": "No such run: no ledger within the wait for one (a stream opened right after a launch waits for the run's first line)."
           },
           "422": {
             "content": {
