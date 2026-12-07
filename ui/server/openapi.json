@@ -1233,6 +1233,49 @@
         "summary": "Run Summary"
       }
     },
+    "/api/runs/{run_id}/events": {
+      "get": {
+        "description": "The run's view, then each change, as server-sent events (resumed after ``Last-Event-ID``).",
+        "operationId": "events_api_runs__run_id__events_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamEvent"
+                }
+              }
+            },
+            "description": "The run's view updates as server-sent events: `event` the update's type, `id` the ledger sequence, `data` its JSON."
+          },
+          "404": {
+            "description": "No such run."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problems"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Events"
+      }
+    },
     "/api/runs/{run_id}/reports/{version}/{path}": {
       "get": {
         "description": "A file under report ``version``'s folder (``StaticFiles``' lookup keeps the path inside it); its\nCSP is the report's own (``security.csp_for``).",

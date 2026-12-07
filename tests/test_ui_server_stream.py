@@ -143,3 +143,35 @@ def test_an_absent_run_has_no_stream(tmp_path, monkeypatch):
             client.get(f"/auth?token={TOKEN}")
             answer = client.get("/api/runs/nobody/events")
             assert answer.status_code == 404 and "nobody" in answer.json()["reason"], "the run is named"
+
+
+def test_a_run_whose_process_dies_reads_died_with_no_new_row(tmp_path, monkeypatch):
+    """Liveness is read with no ledger change (review F3): a process that recorded itself as the run's
+    (production's ``record_run_process``) and is killed reads ``died`` within the follower's timeout."""
+    import subprocess
+    import sys
+
+    path = _ledger(tmp_path, monkeypatch)
+    priced_ledger(path)
+    process = subprocess.Popen([sys.executable, "-c",
+                                "import time; from auto_research.graph.runtime import record_run_process; "
+                                f"record_run_process({RID!r}); print('ready', flush=True); time.sleep(600)"],
+                               stdout=subprocess.PIPE, text=True)
+    try:
+        assert process.stdout.readline().strip() == "ready"
+        with served(_app) as base:
+            events = _Events(base)
+            try:
+                events.wait_for(lambda got: any(e == "run" and d["state"] == "running" for e, _, d in got), REACH_S)
+                assert any(e == "unit" and d["can_steer"] for e, _, d in events.got), "a running run's unit is steerable"
+                before = len(events.got)
+                process.kill()
+                process.wait()
+                events.wait_for(lambda got: any(e == "run" and d["state"] == "died" for e, _, d in got[before:]),
+                                REACH_S)
+                assert all(not d["can_steer"] for e, _, d in events.got[before:] if e == "unit")
+            finally:
+                events.close()
+    finally:
+        process.kill()
+        process.wait()
