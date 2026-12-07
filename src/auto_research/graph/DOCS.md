@@ -216,7 +216,7 @@ nothing re-spawns recursively.
   `RUN_FINISH`, `RAN_PREFIXES`, `END_REPLY = "done"`, `HUMAN_SENT`, `HUMAN_REPLY`, `HUMAN_ENDS`;
   `route_key(n)` (`route@<n>`); `RouteState` (`n`, `started`, `reply`, `files`, `replies`,
   `published`, `ended`, `sent`, `human_end`) and `route_replay(rows) -> RouteState`; `RouteResult`; `Router`;
-  `version_dir(run_id, k)` (`report/v<k>/` with `figures/`); `report_message(report, *, attached)`;
+  `version_dir(run_id, k)` (`report/v<k>/` with `figures/`; `version_path(run_id, k)` the same folder, made by nothing); `report_message(report, *, attached)`;
   `FORMAT_CHANGES`; `resume_refusal(rows, run_id)`; `recorded_launch(rows)`;
   `launch_mismatch(launched, *, request, topology, report_formats)`; `topology_sha256(topology)` (the
   canonical hash: the serialized mapping, keys sorted); `topology_difference(recorded, given) -> str |
@@ -436,3 +436,6 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   process is gone (L-1); `run_research_nohup` raises `RunDied` "the resume was refused: …" when the resume it launched
   ended `refused` (L-2), launches off the event loop (`asyncio.to_thread`, L-7); `run_status` reads only the ledger's
   last 64 KiB (`_ends_with_run_end`, L-6); a backend gone without an end is named so (L-10).
+- 2026-12-07 — Row T2 (module ui_runtime): `router.version_path(run_id, version)`, the report version's folder
+  created by nothing (`version_dir` makes it over it); `detached.check_run_id`, the path-safe rule
+  `resolve_run_id` holds a named run to.

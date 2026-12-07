@@ -416,11 +416,15 @@ report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc
   together. `bindings.text_segments(prose, lookup, *, own_source=None) -> [Segment]` (step 6b): the sibling
   of `render_values` over the same parse and printer (`syntax.print_text`), its plain text escaped as an
   agent's is; the segments drawn back (`draw_box`) equal `render_values` character for character.
-  `bindings.drawn_segments(text) -> [Segment]` (row B2): a text a reader received, its boxes drawn, read back
-  by `DRAWN_BOX` (the format `draw_box` writes: a value box's handle is the last one before `⟧`, a quote holds
-  no `"`); for a text `render_values` printed, `drawn_segments(render_values(p)) == text_segments(p)`, but
-  where a shown string value is itself shaped like a quote box's tail (`"fit" lib:p1 extra`) or a pointer key
-  holds ` <handle>#` (review B2 residuals), and only for the printed text itself, not one JSON-dumped after.
+  `bindings.json_segments(document, lookup, *, indent=None) -> [dict]` (row T2, main's ruling 1): a JSON
+  document as its reader reads it (`json.dumps(…, ensure_ascii=False, indent=)` with each string printed by
+  `render_values`, as it is without a lookup), as recorded segments: the dicts of `schemas.run_view`'s
+  segments, a box with `drawn` too, the characters the reader read for it (inside a JSON string, escaped as
+  JSON escapes them), its `shown` the receipt's value unescaped; each string is marked with a nonce, the
+  document dumped by `json`, each mark printed back from its string's segments. `bindings.print_segments(
+  segments) -> str` prints them back (plain text as it is, a box its `drawn`, else `draw_box`). A drawn box is
+  never read back from text: only a delivery's recorded segments are boxes (main's ruling 4; `drawn_segments`
+  and `DRAWN_BOX` deleted).
 
 ## Dependencies
 
@@ -634,3 +638,5 @@ Rulings in force:
   `boxed_citation`; `bindings.text_segments`, the UI's segments over the same decision as `render_values`.
 - 2026-12-07 — Row B2 (module ui_runtime): `bindings.drawn_segments` and `DRAWN_BOX`, reading a drawn box back
   in `draw_box`'s format (a round-trip test keeps the two from drifting).
+- 2026-12-07 — Row T2 (module ui_runtime): `bindings.json_segments` and `print_segments` (a delivered JSON text
+  as recorded segments, main's ruling 1); `drawn_segments` and `DRAWN_BOX` deleted (ruling 4).

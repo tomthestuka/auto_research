@@ -212,8 +212,10 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   its `query_id` (row L, main's F3 tail), asked by `coder`, open until a `hitl.router.QUERY_CLOSED` line or
   `coder.ask_human.unattended` names the id); `session(run_id, instance) ->
   SessionView` (`agents.history.turns_for`; a model's text as segments, its citations boxed; a text the
-  unit received, a user message or a tool result, its drawn boxes read back, `bindings.drawn_segments`; the
-  system prompt as written; `cost_usd` the instance's spend by `monitor.metrics.run_metrics`); `run_topology`, `reports`; `receipts(run_id)` the run's whole store read-only (view
+  unit received, a user message or a tool result, plain but where it holds a delivered text the runtime drew
+  boxes in, shown by the segments its `inbox.put` recorded (found by the text they print,
+  `bindings.print_segments`; main's rulings 1 and 4, row T2: a ⟦ ⟧ a model typed into a tool's output or the
+  compaction record reads as the plain text it is); the system prompt as written; `cost_usd` the instance's spend by `monitor.metrics.run_metrics`); `run_topology`, `reports`; `receipts(run_id)` the run's whole store read-only (view
   is global). Design: `schemas()`, `seat_schema()` (`definition` an enum of the templates, `edits` every
   definition field but `name`, `edits.model` an enum of the unit-facing roles, `units.spawn.choosable_members`, as `<role>` and
   `<role>/<member>`), `templates()`
@@ -224,12 +226,23 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `check(request, topology, channel) -> [Problem]` (`python -m auto_research --check <file>`, row C: exit 0
   with `[]`, exit 1 with at least one problem; any other answer, a crash's exit 1 with no list included, raises, as does no answer within
   `ui_check_timeout_s`, `env.runtime_timeouts().ui_check_s`);
-  `launch(request, topology, *, channel="ui", run_id=None, new_id=False) -> run_id` (`LaunchDuplicate
+  `launch(request, topology, *, channel="ui", run_id=None, new_id=False) -> run_id` (`LaunchRefused {path,
+  message}`, a `ValueError`, the one refusal of a launch problem naming a path (the UI's 422): `/run_id` for an
+  id `graph.detached.resolve_run_id` refuses (path-safe `[A-Za-z0-9_-]+`, `auto` the request's own), `/channel`
+  for `cli`; `LaunchDuplicate
   {state running|finished, run_id, run_state}` (`run_state` the run's own state when it is not running) for an id whose ledger has a `run.start` or whose process holds its
   lock (held before the launch's checks, which take minutes); else `graph.detached`'s launcher, which returns once the
   backend holds its lock, a topology given as data written by `detached.topology_file`); `resume(run_id)`
   (`ResumeRefusedError {reason}`: a run still holding its lock, as for a launch; never started, `resume_refusal`'s reason;
-  re-launched under `--resume` on the channel `run.start` recorded, mapped back by the connector table). Reads write nothing (the receipt store opened read-only at
+  re-launched under `--resume` on the channel `run.start` recorded, mapped back by the connector table; it returns
+  once the backend decided past the ledger's end at the call: its `run.start` (taken up), or its `run.end`,
+  `refused` raising with the error the backend wrote (review L-2), or its exit with neither, raising with the
+  `ResumeRefused` line its `backend.log` printed (also when the launcher's `RunDied` names a backend that
+  exited before its lock), else naming the log; bounded by `run_launch_wait_s`, past which it returns).
+  `report_folder(run_id, version)` the router's folder of that report version (`graph.router.version_path`,
+  creating nothing; an unsafe id a `ValueError`, `detached.check_run_id`); `connect(run_id)` an
+  `httpx.AsyncClient` over the run's UI socket, its own async context manager, reaching it through its folder's
+  descriptor as the run binds it (any depth; the descriptor closed with the client). Reads write nothing (the receipt store opened read-only at
   `ledger_dir/receipts`, no folder made).
 
 ## Dependencies
@@ -298,7 +311,10 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `bind_ledger(monitor)`, refusing a monitor without `RunMonitor.record_now` and a second, different
   one; a `SeatRouter` over a ledger refuses an unbound control; a unit run without a run binds its
   own in `Unit.ensure_run_control`), so every put is an `inbox.put` line (team
-  `channel`, actor the recipient, `{to, msg_id, from, kind, text, handles, noted}`), every batch the
+  `channel`, actor the recipient, `{to, msg_id, from, kind, text, handles, noted}`, with `figures` and, for a
+  text the runtime drew boxes in (a child's report, a job's answer; `add_steer(segments=)`,
+  `InboxEntry.segments`, kept on a requeue and a restore), `segments`, the text as recorded segments
+  printing back to `text`, step 6b row T2), every batch the
   `guard.channel.Inbox` hook shows its seat an `inbox.shown` line (`shown(key, entries, turn=)`,
   `{to, msg_ids, turn}`, after the conversation's `user` part: a crash between the two shows a text
   twice at the resume, never loses one) and every batch cleared unshown an `inbox.cleared` line
@@ -565,3 +581,7 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   retired); `open_questions` lists a coding agent's questions by their `query_id`.
 - 2026-12-07 — Row L review: `run_summary` probes the lock before reading the ledger (L-4); a coding agent's question
   closes with the process that asked it (a `run.end` after it, L-3).
+- 2026-12-07 — Row T2 (module ui_runtime): `run_access.session` shows a delivered text by the segments its
+  `inbox.put` recorded (`RunControl.add_steer(segments=)`), every other received text plain (rulings 1, 4);
+  `LaunchRefused` (`/run_id` by `resolve_run_id`'s rule, `/channel`); `report_folder`; `connect`; `resume` waits
+  for the backend's decision and raises its own refusal (review L-2).
