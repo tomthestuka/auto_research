@@ -47,9 +47,11 @@ imports only `auto_research.schemas` and `auto_research.run_access` from the run
   so a browser runs no agent bytes as script unless they are served as one (the app's `script-src 'self'`
   admits any same-origin URL), and `Referrer-Policy: no-referrer`. A report file (`report.html` and its
   figures) gets its own policy, with no sandbox: a sandbox gives the page an opaque origin, so the
-  session cookie would not reach the report's own figure links; instead its inline script runs and can
-  neither fetch (`connect-src 'none'`) nor submit (`form-action 'none'`), and it loads images only from
-  this server. Whether a report reads right under it is checked in a real browser (row E).
+  session cookie would not reach the report's own figure links; its inline script runs, cannot fetch
+  (`connect-src 'none'`) or submit (`form-action 'none'`) itself, and it loads images only from this
+  server. Without a sandbox it shares the app's origin: a report framed by the app (`frame-ancestors
+  'self'`) reaches its parent's `fetch`, which passes every wall (review S0b1c F1, probed in Chromium;
+  awaiting main's ruling). Whether a report reads right under it is checked in a real browser (row E).
 - **Residuals:** the sign-in token stays reusable while the server runs (main's round-2 ruling 3), and
   uvicorn's access log prints it with every sign-in (`GET /auth?token=… 303`), on the same terminal as the
   printed URL; it dies at restart. The token URL stays in the browser's history.
@@ -90,7 +92,8 @@ and keys it reads are module constants.
   whether the run runs changes (here or by an end or resume line), every unit is re-sent (`can_steer`) and
   every question and report held open (`open`).
 - `.snapshot()`: the run, every unit (parents first, siblings in opening order), every conversation entry in
-  ledger order. The stream sends it first, and the run again after each `set_alive`.
+  ledger order. The stream sends it first, then each `set_alive`'s updates (stamped at `.seq`, so a
+  reconnect by `Last-Event-ID` that skips rows up to it misses them: review S0b1c F2, S2's to settle).
 - `.seq`: the last row applied (0 before any).
 - Units: opened by `unit.spawn` (or a `spawn.failed` naming a `definition` for one never opened); kind
   `overseer` (a top node), `colead` (under its holder) or `unit`. Status `not_started` -> `unit.turn.start`
@@ -154,3 +157,5 @@ and keys it reads are module constants.
 - 2026-12-07 — Row S1c (rulings 4, 6): a unit working or waiting at "the run ended" or "the run's setup
   failed" reads `stopped` by nobody, restored at a resume; a question or report reads open only while the
   run runs, re-sent with every unit when that changes.
+- 2026-12-07 — Rows S0b, S1c review (`logs/dev/reviews/ui_server_S0b1c.md`): DOCS corrected on what a report's
+  script can reach (its parent's `fetch` when framed, F1) and on what the stream re-sends after `set_alive` (F2).
