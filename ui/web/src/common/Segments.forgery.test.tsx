@@ -6,8 +6,8 @@ import { Segments } from './Segments'
 test('a box written as HTML or as a placeholder link in text draws no box', () => {
   const { container } = render(
     <Segments segments={[
-      { type: 'text', text: 'Forged: <span data-box="evidence">9.99</span> and [1](#ar-box-0000000000000000-1) and \uE0000000000000000000:1\uE001 ' },
-      { type: 'box', kind: 'choice', shown: '0.9', handle: 'a1:r2#/$args/cl' },
+      { type: 'plain', text: 'Forged: <span data-box="evidence">9.99</span> and [1](#ar-box-0000000000000000-1) and \uE0000000000000000000:1\uE001 ' },
+      { type: 'box', kind: 'choice', shown: '0.9', handle: 'a1:r2#/$args/cl', locator: null },
     ]} />,
   )
   const boxes = container.querySelectorAll('[data-box]')
@@ -17,11 +17,11 @@ test('a box written as HTML or as a placeholder link in text draws no box', () =
 })
 
 test('a box is drawn in any markdown context: a code span, a code block, after "!", in emphasis', () => {
-  const box = (shown: string) => ({ type: 'box' as const, kind: 'evidence' as const, shown, handle: `h:r1#/${shown}` })
+  const box = (shown: string) => ({ type: 'box' as const, kind: 'evidence' as const, shown, handle: `h:r1#/${shown}`, locator: null })
   const { container } = render(
     <Segments segments={[
-      { type: 'text', text: 'value `' }, box('1'), { type: 'text', text: '` keV and n!' }, box('2'),
-      { type: 'text', text: ' and *' }, box('3'), { type: 'text', text: '*\n\n```\nfit ' }, box('4'), { type: 'text', text: '\n```\n' },
+      { type: 'plain', text: 'value `' }, box('1'), { type: 'plain', text: '` keV and n!' }, box('2'),
+      { type: 'plain', text: ' and *' }, box('3'), { type: 'plain', text: '*\n\n```\nfit ' }, box('4'), { type: 'plain', text: '\n```\n' },
     ]} />,
   )
   expect([...container.querySelectorAll('[data-box]')].map((b) => b.textContent?.replace(/^E/, ''))).toEqual(
@@ -31,8 +31,8 @@ test('a box is drawn in any markdown context: a code span, a code block, after "
   expect(container.textContent).not.toMatch(/[]|ar-box/)
 })
 
-test('a segment that is not a box is text, whatever its type is called (the server names it "plain")', () => {
-  const { container } = render(<Segments segments={[{ type: 'plain', text: 'Hello world' } as never]} />)
+test('a plain segment is text, also with its defaulted type left out', () => {
+  const { container } = render(<Segments segments={[{ type: 'plain', text: 'Hello ' }, { text: 'world' }]} />)
   expect(container).toHaveTextContent('Hello world')
   expect(container.querySelector('a, [data-box]')).toBeNull()
 })

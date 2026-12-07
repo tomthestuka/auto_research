@@ -3,15 +3,13 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router'
 import { AppProviders, AppRoutes, createQueryClient } from '@/app'
+import { applyTheme } from '@/store/theme'
 import './index.css'
 
 const client = createQueryClient()
 
-// The theme's dark variables follow the system setting (the class "dark" on <html>, contract D).
-const dark = window.matchMedia('(prefers-color-scheme: dark)')
-const followSystem = () => document.documentElement.classList.toggle('dark', dark.matches)
-followSystem()
-dark.addEventListener('change', followSystem)
+// light or dark: the person's last choice, else the system's (store/theme)
+applyTheme()
 
 createRoot(document.getElementById('root') as HTMLElement).render(
   <StrictMode>

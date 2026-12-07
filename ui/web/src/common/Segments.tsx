@@ -1,31 +1,10 @@
-// Draws server-sent segments (row F): text as markdown (streamdown), each box inline in its colour
-// (`data-box` = kind, its shown value as text, its handle in the title / popover). No ⟦ ⟧ parsing here: the
+// Draws server-sent segments (row F): text as markdown (streamdown), each box inline as a ValueBox. No ⟦ ⟧ parsing here: the
 // server decided every box with production's parser and box code (main's ruling Q4).
-import { useId, useMemo, useRef, useState, type ComponentProps, type JSX } from 'react'
+import { useMemo, useRef, useState, type ComponentProps, type JSX } from 'react'
 import { defaultRehypePlugins, Streamdown } from 'streamdown'
 import { cn } from '@/lib/utils'
-import type { BoxKind, BoxSegment, Segment } from '@/types/api'
-
-const LETTER: Record<BoxKind, string> = { evidence: 'E', choice: 'C', fixed: 'F', paper: 'P' }
-const BORDER: Record<BoxKind, string> = { evidence: 'border-solid', choice: 'border-dashed', fixed: 'border-dotted', paper: 'border-double border-[3px]' }
-
-/** One value box, drawn only from a server-sent segment. Its handle (and kind) is its accessible description. */
-export function ValueBox({ box }: { box: BoxSegment }) {
-  const id = useId()
-  return (
-    <span
-      data-box={box.kind}
-      aria-describedby={id}
-      title={`${box.kind} · ${box.handle}`}
-      className={cn('mx-0.5 inline-flex items-baseline gap-1 rounded-sm border px-1 font-mono text-[0.9em] tabular-nums', BORDER[box.kind])}
-      style={{ color: `var(--box-${box.kind})`, borderColor: `var(--box-${box.kind})`, backgroundColor: `var(--box-${box.kind}-bg)` }}
-    >
-      <span aria-hidden="true" className="text-[0.7em] font-semibold">{LETTER[box.kind]}</span>
-      {box.shown}
-      <span id={id} hidden>{`${box.kind}, ${box.handle}`}</span>
-    </span>
-  )
-}
+import { isBox, type Segment } from '@/types/view'
+import { ValueBox } from './ValueBox'
 
 /** A per-mount secret in each box token, so no text a model wrote can pose as a box. */
 function useNonce(): string {
@@ -45,7 +24,7 @@ const CLOSE = '\uE001'
 /** The segments as one markdown text, each box a token `<OPEN><nonce>:<index><CLOSE>` that `rehypeBoxes` turns
  *  into an `arbox` element drawn as the box. Anything that is not a box segment is text. */
 export function segmentsMarkdown(segments: Segment[], nonce: string): string {
-  return segments.map((s, i) => (s.type === 'box' ? `${OPEN}${nonce}:${i}${CLOSE}` : (s as { text?: string }).text ?? '')).join('')
+  return segments.map((s, i) => (isBox(s) ? `${OPEN}${nonce}:${i}${CLOSE}` : s.text)).join('')
 }
 
 interface HastNode { type: string; value?: string; tagName?: string; properties?: Record<string, unknown>; children?: HastNode[] }
@@ -87,7 +66,7 @@ export function Segments({ segments, className }: { segments: Segment[]; classNa
   const components = useMemo(() => ({
     arbox: ({ 'data-index': index }: { 'data-index'?: string }) => {
       const segment = current.current[Number(index)]
-      return segment?.type === 'box' ? <ValueBox box={segment} /> : null
+      return segment && isBox(segment) ? <ValueBox box={segment} /> : null
     },
     a: ({ href, children, node: _node, ...props }: Rendered<'a'>) => (
       <a {...props} href={href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">{children}</a>
@@ -105,7 +84,7 @@ export function Segments({ segments, className }: { segments: Segment[]; classNa
     <Streamdown
       mode="static"
       parseIncompleteMarkdown={false}
-      className={cn('text-sm leading-relaxed [&_p]:my-1', className)}
+      className={cn('md text-[13.5px] leading-[1.6] [&_p+p]:mt-2', className)}
       rehypePlugins={rehypePlugins}
       components={components}
     >

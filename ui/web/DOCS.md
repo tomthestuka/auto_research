@@ -9,7 +9,9 @@ is resumable, attended, a question is open, a unit can be steered) is a server-s
 and every value box is a server-sent segment decided by production's parser and box code (Q4).
 
 Two pages: the design view `/new` (row D, `src/design/`) and the run view `/runs/:runId` (row R, `src/run/`),
-inside one shell (row F) with the runs list on the left and the open run's state on top.
+inside one shell (row F) with the runs list on the left; each page owns its header (no global top bar). The
+layout, look and interactions follow the approved mockup (`ui/mockup/`, main's ruling; its fixtures and its
+validator stay out).
 
 ## Architecture
 
@@ -22,21 +24,23 @@ ui/web/
   scripts/gen-types.mjs src/types/api.ts from the server's OpenAPI file (`npm run types`)
   dist/                 the built bundle, committed (running the UI needs no Node)
   src/
-    main.tsx            entry: BrowserRouter, a QueryClient, the theme CSS, dark mode from the system
-    app.tsx             AppProviders (react-query, tooltips) and AppRoutes (the routes; sign-in when signed out)
-    index.css           Tailwind, tw-animate-css, shadcn's variants, React Flow's base CSS, the theme
-    theme-fallback.css  contract D's variables until ui/theme/theme.css lands (one import to swap)
+    main.tsx            entry: BrowserRouter, the app's QueryClient, the theme CSS, light or dark on <html>
+    app.tsx             AppProviders (react-query, tooltips, sonner's Toaster) and AppRoutes (sign-in when signed out)
+    index.css           Tailwind, tw-animate-css, shadcn's variants, React Flow's base CSS, ui/theme/theme.css,
+                        the fonts, React Flow's and markdown's few theme rules
+    fonts.css           Inter and JetBrains Mono (Latin, Greek) from @fontsource-variable, bundled
     api/                client.ts (contract C calls), events.ts (the SSE stream), queries.ts (react-query
                         hooks and keys), stream.ts (one run's stream wired to the store)
-    store/              zustand: runView.ts (the open runs' views), auth.ts (signed out)
-    layout/             AppShell (sidebar + topbar + page), SignInPage, ErrorBoundary
+    store/              zustand: runView.ts (the open runs' views), auth.ts (signed out), theme.ts (light/dark)
+    layout/             AppShell (sidebar + page), SignInPage, ErrorBoundary
     map/                AgentMap (React Flow), StatusNode, layoutGraph (dagre), the map's types
-    common/             Segments + ValueBox (markdown with boxes), StatusDot, Cost, ConfirmPopover
+    common/             Segments (markdown with boxes), ValueBox, StatusDot + StatusPill, Cost, ConfirmPopover
     components/ui/      shadcn/ui components, copied by its CLI (button, card, badge, input, textarea, label,
                         select, popover, alert-dialog, dropdown-menu, collapsible, scroll-area, separator,
-                        tooltip)
+                        tooltip), and sonner.tsx (shadcn's Toaster on the app's theme store, as the mockup)
     lib/utils.ts        cn (clsx + tailwind-merge), shadcn's helper
     types/api.ts        generated from the OpenAPI file; never edited by hand
+    types/view.ts       names for parts of it (Segment, BoxKind, UnitStatus, RunState, UnitKind) and isBox
     design/  run/       rows D and R
     test/               Vitest helpers: MSW server and fixtures, a controllable event stream, renderAt
 ```
@@ -49,7 +53,7 @@ channels, topologies) lives in react-query's cache. The open run's live view com
    │                                                                   │ onEvent / onConnection
    │                                                                   ▼
    │                                              api/stream.useRunStream (called by AppShell only)
-   │                                                ├─► store/runView.apply(runId, event)  ──► run view, map, topbar
+   │                                                ├─► store/runView.apply(runId, event)  ──► run view, map, sidebar
    │                                                └─► activity → invalidate queryKeys.session(run, instance)
    └── GET/POST /api/... ◄── api/client (fetch, same-origin cookie) ◄── api/queries hooks, page actions
                                    └─ any 401 → store/auth.signedOut → AppRoutes shows SignInPage
@@ -59,40 +63,55 @@ channels, topologies) lives in react-query's cache. The open run's live view com
   `useRunStream`; leaving the run (or switching runs) closes it. Pages read the store and never open a stream.
 - **Snapshot then live** (Q6). A new connection resets that run's view and the server sends its snapshot,
   then live updates. A dropped connection is retried by the browser's own EventSource, which sends
-  `Last-Event-ID`, so the server resumes after the last seq; the topbar shows "Reconnecting…" meanwhile. A
+  `Last-Event-ID`, so the server resumes after the last seq; the open run's sidebar entry shows "Reconnecting…"
+  meanwhile. A
   conversation entry is identified by its own `seq`: the server re-sends an entry under its seq when it changes
   (a question closes, a report opens for the human's reply), so the store replaces it, and a replay after a
   reconnect changes nothing. A `run` event carries only `state` and `cost_usd` (contract C); `useRunSummary`
   draws them over the fetched summary (`GET /api/runs/{id}`, and the runs list's newer copy).
+- **A finished run's stream** (S2) sends its snapshot, then a terminal `end` event (`{state, cost_usd}`), then
+  closes: the end state is applied and the EventSource closed for good (`ended`), so it never reconnects and
+  shows no "Disconnected".
 - **A stream the browser gave up on** (a non-200 answer) reports `closed`; the shell then asks
   `GET /api/runs/{id}` once, so a 401 (the UI server restarted with a new cookie key) shows the sign-in page,
-  and anything else shows "Disconnected" in the topbar.
+  and anything else shows "Disconnected" on the run's sidebar entry.
 - **Errors are shown, never blank** (F6): an API error shows its server message (`errorText`); a page that
   throws while drawing shows the error in the shell (`ErrorBoundary`, cleared on navigation), and one around the
   whole shell catches the shell's own. A 4xx answer is not retried by react-query (it would not change); a 5xx or
   a dropped connection is retried twice (`createQueryClient`, used by `main.tsx`).
+- **The sidebar** (the mockup's): "New run", then the runs in the server's order (newest first) cut into
+  Today / Yesterday / Earlier (local days of `started`), each with its state dot, state word and cost; the open
+  run's entry draws its state and cost from the stream (`useRunSummary`) and "listening" while live,
+  "Reconnecting…" while reconnecting; a footer with the UI server's address and the light/dark switch
+  (`store/theme`: the class `dark` on `<html>`, the choice kept in localStorage, else the system's setting).
 - **Boxes are drawn only from segments.** `Segments` renders the text segments as markdown (streamdown) and
   each box segment as a `ValueBox`: the segments are joined into one markdown text in which each box is a token
   `U+E000 <nonce>:<index> U+E001` (private-use characters, which markdown gives no meaning, so a token survives in
   prose, emphasis, a code span, a code block or after `!`); a rehype step after streamdown's sanitiser turns each
-  token into an `arbox` element, drawn as the box. The nonce is random per mount, so text a model wrote cannot pose
+  token into an `arbox` element, drawn as a `ValueBox` (the mockup's: colour, border and letter as report.html,
+  a tooltip with the kind, its meaning, the handle and a paper value's locator, which are also its accessible
+  description). The nonce is random per mount, so text a model wrote cannot pose
   as a box; raw HTML in a text passes the sanitiser, which drops `data-*` attributes
   (`Segments.forgery.test.tsx`). Code blocks are drawn as plain `<pre><code>` (streamdown's own block keeps only
-  its text). Any segment that is not a box is text, whatever its `type` is called (the server's file names it
-  `plain`).
-- **The map** (`AgentMap`) lays nodes out with dagre, top to bottom, from the nodes and edges alone (no stored
-  positions, ruling round 3 (d)); nodes are not draggable, the view fits the graph and refits when nodes come or
-  go. A node is a `StatusNode`: a shadcn `Card` with `role="button"`, its own click and Enter/Space handling,
-  `aria-pressed` when selected; React Flow's own selection, dragging and node focus are off. A ghost node (a
-  definition a seat may spawn, the target of a dashed edge) is `role="note"`.
+  its text). A segment is a box when its `type` is `box` (or, its defaulted `type` left out, it has a handle);
+  any other is plain text (`isBox`).
+- **The map** (`AgentMap`) lays nodes out with dagre, top to bottom (`TB`, the new-run map) or left to right
+  (`LR`, the run's tree), from the nodes and edges alone (no stored positions, ruling round 3 (d)); nodes are
+  not draggable, the view fits the graph and refits when nodes come or go or the pane resizes; a dot grid and
+  zoom controls as the mockup. A node is a `StatusNode` drawn as the mockup's unit card (status stripe, label,
+  cost, sublabel, status pill or "stopped by X", a problem count badge), with `role="button"`, its own click
+  and Enter/Space handling and `aria-pressed` when selected; React Flow's own selection, dragging and node focus
+  are off. A ghost node (what a seat may spawn, the target of a dashed edge) is `role="note"`, its label split
+  on commas into chips under "may spawn".
 
 **Why each package** (each checked for adoption and maintenance, master plan §6):
 React 19 and react-dom; react-router (routes, `NavLink`'s `aria-current`); @tanstack/react-query (server data:
 caching, refetch interval and focus, invalidation); zustand (the live run views, outside React's tree so the
 stream writes without re-rendering the shell); @xyflow/react (the map) with @dagrejs/dagre (layout; the old
 `dagre` is unmaintained and refused); streamdown (markdown with a sanitiser; static mode); shadcn/ui via its CLI
-on radix-ui, class-variance-authority, clsx, tailwind-merge, lucide-react, tw-animate-css; Tailwind v4 through
-@tailwindcss/vite. Tests: Vitest on jsdom, Testing Library, MSW 3 (the server mocked at the network edge),
+on radix-ui, class-variance-authority, clsx, tailwind-merge, lucide-react, tw-animate-css; sonner (notices);
+@fontsource-variable/inter and /jetbrains-mono (the theme's fonts, bundled: the CSP loads nothing from another
+origin); Tailwind v4 through @tailwindcss/vite. Tests: Vitest on jsdom, Testing Library, MSW 3 (the server mocked at the network edge),
 `eventsource` (EventSource for jsdom). Types: json-schema-to-typescript (Q1).
 
 **CSP the server sends** (ui_server's ruling 6): `default-src 'self'; style-src 'self' 'unsafe-inline';
@@ -125,25 +144,30 @@ is not used; revert any package it adds).
 out; `credentials: 'same-origin'`.
 - `RUNS_REFETCH_MS = 10_000`; `class ApiError {status, body}` (body parsed JSON, else the text);
   `apiUrl(path)`.
-- `listRuns()`, `getRun(runId)`, `getSession(runId, instance)`, `launchRun(LaunchBody)` (201 `LaunchCreated`;
-  409 ApiError with a `Duplicate` body; 422 with `Problems`), `resumeRun(runId)`, `answer(runId, AnswerBody)`,
-  `steer(runId, SteerBody)`, `status(runId, StatusBody)`, `stop(runId)` (each a `Reply`), `designSchemas()`,
-  `templates()`, `channels()`, `defaultTopology()`, `runTopology(runId)`, `check(CheckBody)` (`Problem[]`).
+- `listRuns()`, `getRun(runId)`, `getSession(runId, instance)`, `launchRun(LaunchBody)` (201 `Launched`;
+  409 ApiError with a `Duplicate` body; 422 with `Problems`), `resumeRun(runId)` (202 `Launched`; a refusal 404
+  or 409 `{reason}`), `answer(runId, AnswerBody)`, `steer(runId, SteerBody)`, `status(runId, StatusBody)`,
+  `stop(runId)` (each a `Reply`); design reads `designSchemas()` (`{Topology, SeatSpec, UnitDefinition}`),
+  `seatSchema()` (`/api/design/seat-schema`), `templates()` (keyed by name), `models()` (`{role: [members]}`),
+  `channels()` (`[{name, available, why}]`), `defaultTopology()`, `runTopology(runId)`
+  (`/api/design/runs/{id}/topology`); `check(CheckBody)` (`Problem[]`).
 - Any non-2xx rejects with `ApiError`; any 401 also sets `useAuth.signedOut`.
 - `reportUrl(runId, version)` → `<origin>/api/runs/<id>/reports/<version>/report.html`.
 - `errorText(error)`: the body's `detail` (a string, or FastAPI's list of `{msg}` joined), `text` or `reason`;
   else "the server answered <status>" (with a short plain-text body appended); a plain `Error`'s message.
 
 **`api/events.ts`** — `connectRunEvents(runId, {onEvent, onConnection}) → close()`; `eventsUrl(runId)`;
-`RunUpdate` (`{state, cost_usd}` and optionally more of a `RunSummary`). Named events `run` (`RunUpdate`), `unit` (`UnitView`), `conversation` (`ConversationEntry`), `activity`
-(`ActivityUpdate`), each with `seq` = the SSE id. `Connection`: `connecting` (at open), `live` (open),
-`reconnecting` (a dropped connection the browser retries), `closed` (by `close()`, or refused by the server).
+named events `run` (`RunUpdate`), `unit` (`UnitUpdate`), `conversation` (`ConversationEntry`), `activity`
+(`Activity`), `end` (`RunUpdate`, the last), each with `seq` = the SSE id. `Connection`: `connecting` (at open),
+`live` (open), `reconnecting` (a dropped connection the browser retries), `ended` (after `end`; closed for
+good), `closed` (by `close()`, or refused by the server).
 An event whose data is not JSON is logged to the console and skipped.
 
 **`api/queries.ts`** — `queryKeys` (`runs`, `run(id)`, `session(id, instance)`, `design(what)`,
 `runTopology(id)`; all run keys sit under `['runs']`, so invalidate `queryKeys.runs` with `exact: true` to refetch
 only the list); `useRuns()` (refetch every `RUNS_REFETCH_MS` and on focus), `useRun(runId?)`,
-`useRunSummary(runId?) → RunSummary | null` (fetched, then listed, then the stream's update), `useSession(runId, instance |
+`useRunSummary(runId?) → RunSummary | null` (fetched, then listed, then the stream's update), `useSeatSchema()`,
+`useModels()`, `useSession(runId, instance |
 null)` (idle for null), `useDesignSchemas()`, `useTemplates()`, `useChannels()`, `useDefaultTopology()` (never
 stale).
 
@@ -154,33 +178,37 @@ unmount or a run change. Called by `AppShell` only.
 **`store/runView.ts`** — `useRunView` {`runs: Record<runId, RunViewState>`, `apply(runId, event)`,
 `setConnection(runId, c)`, `reset(runId)`}; `RunViewState` {`run` (the stream's `RunUpdate`; read the whole
 summary through `useRunSummary`), `units` (by instance), `conversation` (in seq order), `lastSeq`, `connection`};
-`emptyRunView()`, `resetRunViewStore()` (tests). `apply`: `run` merges, `unit` upserts by instance,
-`conversation` upserts by entry `seq` in seq order, `activity` only moves `lastSeq` (the highest seq applied). **`store/auth.ts`** — `useAuth {signedOut, setSignedOut}`.
+`emptyRunView()`, `resetRunViewStore()` (tests). `apply`: `run` and `end` merge, `unit` upserts by instance,
+`conversation` upserts by entry `seq` in seq order, `activity` only moves `lastSeq` (the highest seq applied). **`store/auth.ts`** — `useAuth {signedOut, setSignedOut}`. **`store/theme.ts`** —
+`useTheme {theme: light | dark, setTheme}`, `applyTheme()`.
 
-**`layout/`** — `AppShell({children?})` (the routed page through `<Outlet/>` when no children);
+**`layout/`** — `AppShell({children?})` (the routed page through `<Outlet/>` when no children), `dayOf(iso)`;
 `SignInPage`; `ErrorBoundary({children, resetKey?})` (a new `resetKey` clears the error without a remount).
 
-**`map/`** — `AgentMap({nodes, edges, selected?, onSelect(id), label})`; `MapNode {id, label, sublabel?,
+**`map/`** — `AgentMap({nodes, edges, selected?, onSelect(id), label, direction?: TB | LR})`; `MapNode {id, label, sublabel?,
 status?, costUsd?, stoppedBy?, ghost?, problems?}`; `MapEdge {from, to, kind: solid | dashed}`; `StatusNode`;
-`nodeName(node)`; `layoutGraph(nodes, edges) → Placed[] {id, x, y (top-left), width, height}`; `NODE_SIZE`,
-`GHOST_SIZE`. An edge naming an unknown node is not drawn (the node lays out as a root until its parent
+`nodeName(node)`; `layoutGraph(nodes, edges, direction = 'TB') → Placed[] {id, x, y (top-left), width,
+height}`; `Direction`; `NODE_SIZE`, `GHOST_SIZE`. An edge naming an unknown node is not drawn (the node lays out as a root until its parent
 arrives). A ghost is named after the one seat whose dashed edge reaches it, so give each (seat, definition) its
 own ghost id; edge ids are `<from>-><to>:<kind>`. Siblings are placed in the order of `nodes`.
 
-**`common/`** — `Segments({segments, className?})`, `ValueBox({box})`, `segmentsMarkdown(segments, nonce)` (the
-markdown with box tokens);
-`StatusDot({value, className?})` (a run state takes its status's colour: running → working, finished → filed,
-died → failed), `statusWords(value)`; `Cost({usd, className?})`, `formatCost(usd)` ("$1.23", "<$0.01" under a
+**`common/`** — `Segments({segments, className?})`, `segmentsMarkdown(segments, nonce)` (the markdown with box
+tokens); `ValueBox({box})`, `BOX_LETTER`, `BOX_MEANING`, `boxSource(box)`; `StatusDot({value, live?,
+className?})` (a run state takes its status's colour: running → working, finished → filed, died → failed (a
+ring), absent → not started (a ring)), `StatusPill({value, live?, children?})`, `statusWords(value)`,
+`statusVar(status, part)`; `Cost({usd, className?})`, `formatCost(usd)` ("$1.23", "<$0.01" under a
 cent, "$0.00"); `ConfirmPopover({open, title, children?, confirmLabel, onConfirm, onCancel})` (the caller owns
 `open`; confirm calls only `onConfirm`, Cancel and Escape only `onCancel`).
 
-**`app.tsx`** — `createQueryClient()` (production's retry rules), `AppProviders({client, children})`, `AppRoutes()`: `/` → `/new`, `/new` → `NewRunPage`,
+**`app.tsx`** — `createQueryClient()` (production's retry rules), `AppProviders({client, children})` (react-query,
+tooltips, the Toaster: a view raises a notice with `toast(...)` from sonner), `AppRoutes()`: `/` → `/new`, `/new` → `NewRunPage`,
 `/runs/:runId` → `RunPage`, anything else → `/new`, all inside `AppShell`; while signed out, `SignInPage` only.
 
 **Stable accessible names** (module plan §4b; the Vitest tests and the later Playwright module rely on them):
 nav "Runs"; link "New run"; one link per run named by its question, holding a `StatusDot` (`role="img"`, the
-state in words), `aria-current="page"` when open; "No runs yet"; a failed runs list `role="alert"`; the topbar
-is the page's `banner` (run state dot, cost); `role="status"` "Reconnecting…" (or "Disconnected"); heading
+state in words), `aria-current="page"` when open, its text "listening", "Reconnecting…" or "Disconnected"; "No
+runs yet"; a failed runs list `role="alert"`; no `banner` (each page owns its header); buttons "Light theme" and
+"Dark theme" (`aria-pressed`); heading
 "Sign in" with "the link the UI server printed"; a map is a region named by its `label` ("Team map"); a node
 button is named "<label>[, <status words>][, <n> problem(s)]" with `data-status` and `aria-pressed`; a ghost
 node is `role="note"` named "<from label> may spawn <label>"; a box is `[data-box=<kind>]` showing its value, its
@@ -191,19 +219,19 @@ buttons `confirmLabel` and "Cancel". Rows D and R add theirs (plan §4b).
 
 - **Contract C** (the UI server's HTTP API, master plan §5): every path in `api/client.ts` and `api/events.ts`;
   shapes from `src/types/api.ts`.
-- **Contract D** (the theme, `ui/theme/theme.css`): variables in shadcn's naming (light, and `.dark`), plus
-  `--status-<value>[-fg|-bg]` for `not_started | working | waiting | filed | failed | stopped`,
-  `--box-<kind>[-bg]` for `evidence | choice | fixed | paper`, `--canvas[-dot]`, `--animate-status-pulse`, each
-  mapped to a Tailwind colour by `@theme inline`. Until it lands, `src/theme-fallback.css` holds the same names
-  (shadcn's neutral defaults, placeholder status colours, report.html's box colours); `src/index.css` imports it
-  once. No other file defines a colour (shadcn's copied components keep their own `bg-black/50` overlay and
-  `text-white` on destructive).
+- **Contract D** (the theme, `ui/theme/theme.css`, imported once by `src/index.css`): variables in shadcn's
+  naming (light, and `.dark`), plus `--status-<value>[-fg|-bg]` for `not_started | working | waiting | filed |
+  failed | stopped`, `--box-<kind>[-bg]` for `evidence | choice | fixed | paper`, `--canvas[-dot]`,
+  `--animate-status-pulse`, the fonts, each mapped to a Tailwind colour by its `@theme inline`. No file here
+  defines a colour (shadcn's copied components keep their own `bg-black/50` overlay and `text-white` on
+  destructive).
 - **Packages** (`package.json`, locked by `package-lock.json`): react / react-dom 19.3.1, react-router 8.5.3,
   @tanstack/react-query 5.108.6, zustand 5.1.0, @xyflow/react 13.0.3, @dagrejs/dagre 3.1.4, streamdown 2.8.1,
-  radix-ui 1.8.3, class-variance-authority 0.7.1, clsx 2.1.1, tailwind-merge 3.7.3, lucide-react 1.88.0; build:
+  radix-ui 1.8.3, class-variance-authority 0.7.1, clsx 2.1.1, tailwind-merge 3.7.3, lucide-react 1.88.0, sonner
+  2.0.8, @fontsource-variable/inter and /jetbrains-mono 5.3.1; build:
   vite 8.4.1, @vitejs/plugin-react 6.3.1, tailwindcss and @tailwindcss/vite 4.3.5, tw-animate-css 1.4.0, shadcn
   4.24.1 (CLI, and its `tailwind.css` variants), typescript 7.0.2; tests: vitest 5.1.2, jsdom 31, msw 3.0.9,
-  eventsource 5.1.7, Testing Library; types: json-schema-to-typescript 16.0.0. @rjsf/* are row D's.
+  eventsource 5.1.7, Testing Library; types: json-schema-to-typescript 16.0.0. @rjsf/* and @cfworker/json-schema are row D's.
 - **Dependants:** rows D and R import only F's exports; `ui/server` serves `dist/`; `tests/test_ui_web.py`.
 
 ## Dictionary-level reference
@@ -221,20 +249,24 @@ buttons `confirmLabel` and "Cancel". Rows D and R add theirs (plan §4b).
 | `StreamHandlers` | api/events.ts | `onEvent`, `onConnection` |
 | `eventsUrl`, `connectRunEvents` | api/events.ts | the stream's URL; open it, get `close` |
 | `queryKeys` | api/queries.ts | react-query keys |
-| `useRuns` … `useDefaultTopology`, `useRun`, `useRunSummary` | api/queries.ts | react-query hooks; the open run's summary |
-| `RunUpdate` | api/events.ts | a `run` event's data |
+| `useRuns` … `useDefaultTopology`, `useRun`, `useRunSummary`, `useSeatSchema`, `useModels` | api/queries.ts | react-query hooks; the open run's summary |
 | `createQueryClient` | app.tsx | the app's query client |
 | `useRunStream` | api/stream.ts | the open run's stream into the store |
+| `Segment`, `BoxKind`, `UnitStatus`, `RunState`, `UnitKind`, `isBox` | types/view.ts | names for parts of the contract types |
+| `useTheme`, `applyTheme`, `Theme` | store/theme.ts | light or dark |
 | `useRunView`, `RunViewState`, `RunViewStore`, `emptyRunView`, `resetRunViewStore` | store/runView.ts | live run views |
 | `useAuth` | store/auth.ts | signed-out flag |
-| `AppShell` | layout/AppShell.tsx | sidebar, topbar, page; opens the stream |
+| `AppShell` | layout/AppShell.tsx | sidebar and page; opens the stream |
 | `SignInPage` | layout/SignInPage.tsx | shown after a 401 |
 | `ErrorBoundary` | layout/ErrorBoundary.tsx | a page's drawing error, shown |
 | `AgentMap`, `AgentMapProps`, `StatusNode`, `nodeName` | map/AgentMap.tsx | the map and its node |
-| `layoutGraph`, `Placed`, `NODE_SIZE`, `GHOST_SIZE` | map/layout.ts | dagre layout |
+| `layoutGraph`, `Placed`, `Direction`, `NODE_SIZE`, `GHOST_SIZE` | map/layout.ts | dagre layout |
 | `MapNode`, `MapEdge` | map/types.ts | the map's input |
-| `Segments`, `ValueBox`, `segmentsMarkdown` | common/Segments.tsx | markdown with server-drawn boxes |
-| `StatusDot`, `statusWords` | common/StatusDot.tsx | a coloured dot named in words |
+| `Segments`, `segmentsMarkdown` | common/Segments.tsx | markdown with server-drawn boxes |
+| `ValueBox`, `BOX_LETTER`, `BOX_MEANING`, `boxSource` | common/ValueBox.tsx | one value box |
+| `StatusDot`, `StatusPill`, `statusWords`, `statusVar` | common/StatusDot.tsx | a status as a dot or a pill |
+| `dayOf`, `Day` | layout/AppShell.tsx | a run's sidebar group |
+| `Toaster` | components/ui/sonner.tsx | notices |
 | `Cost`, `formatCost` | common/Cost.tsx | dollars |
 | `ConfirmPopover`, `ConfirmPopoverProps` | common/ConfirmPopover.tsx | a blocking confirmation |
 | `AppProviders`, `AppRoutes` | app.tsx | providers; routes |
@@ -254,3 +286,10 @@ buttons `confirmLabel` and "Cancel". Rows D and R add theirs (plan §4b).
   non-box segment is text; `errorText` reads `Problems`; an error boundary around the shell; `createQueryClient`;
   edge ids carry their kind; the source walk skips dangling symlinks and prunes `dist`/`node_modules`; a bundle
   CSP test.
+- 2026-12-07 — Row F2: the contract synced (types from the server's OpenAPI file: `RunSummary.id`, `plain` and
+  `box` segments with `locator`, `UnitUpdate`, `RunUpdate`, `Activity`; `seatSchema`, `models`, the design
+  run-topology path); ui/theme/theme.css imported (the fallback deleted) with the bundled fonts; the mockup's
+  shell (no top bar; sidebar grouped by day with the open run's live state, "listening" and "Reconnecting…", the
+  server address and the light/dark switch), its ValueBox (tooltip, a paper box's locator) and its map look;
+  sonner's Toaster; `layoutGraph`/`AgentMap` direction (TB | LR); a finished run's terminal `end` event closes
+  the stream for good (`ended`).

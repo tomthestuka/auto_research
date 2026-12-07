@@ -15,7 +15,7 @@ test('an entry re-sent under its seq replaces the one held: an answered question
 
 test('a run update keeps what it does not carry', () => {
   const s = useRunView.getState()
-  s.apply('r-live', { type: 'run', seq: 1, data: f.runs[0] })
+  s.apply('r-live', { type: 'run', seq: 1, data: { ...f.runUpdate('r-live'), extra: 1 } as never })
   s.apply('r-live', { type: 'run', seq: 2, data: { state: 'stopped', cost_usd: 2 } })
-  expect(view().run).toEqual({ ...f.runs[0], state: 'stopped', cost_usd: 2 })
+  expect(view().run).toEqual({ extra: 1, state: 'stopped', cost_usd: 2 })
 })
