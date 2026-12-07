@@ -333,6 +333,7 @@ class RuntimeTimeouts(NamedTuple):
     store_s3_attempts: int = 3
     ui_check_s: float = 60.0
     ui_socket_close_s: float = 5.0
+    run_launch_wait_s: float = 120.0
 
 
 _RUNTIME_TIMEOUT_KEYS = {
@@ -355,6 +356,7 @@ _RUNTIME_TIMEOUT_KEYS = {
     "store_s3_attempts": "store_s3_attempts",
     "ui_check_s": "ui_check_timeout_s",
     "ui_socket_close_s": "ui_socket_close_timeout_s",
+    "run_launch_wait_s": "run_launch_wait_s",
 }
 
 

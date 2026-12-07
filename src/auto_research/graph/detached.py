@@ -6,16 +6,17 @@ A killed kernel (e.g. logout) does not kill the detached child; re-running the s
 reconnects to the surviving/finished run via a **deterministic `run_id`** (`sha256` of the
 request). `run_research` itself is unchanged — everything here is additive.
 
-On-disk contract under `run_dir(run_id)` (`<runtime_dir>/runs/<run_id>/`):
-- `backend.pid`  — `{pid, create_time}` the launcher writes right after spawn (liveness).
-- `monitor.jsonl`— the run's monitor ledger (the pipeline streams it).
-- `result.json`  — the CLI writes it when the pipeline returns (terminal marker + payload).
+On-disk contract (step 6b row L: one liveness fact, one end marker), beside the run's workspace
+`run_dir(run_id)`, in its record folder:
+- `run.lock`     — held by the run's process for its whole life (`auto_research.run_lock`): liveness.
+- `monitor.jsonl`— the run's ledger; its last line `run.end {status}` marks a run that ended, and
+  `run.finish` carries the root's verdict, the final state and the report paths.
 - `backend.log`  — the child's stdout/stderr.
 
-Liveness is **process existence** (pid + start-time, PID-reuse-safe), never log freshness —
-a long silent reduction must not be misjudged dead. Output is always reconstructed from the
-JSONL (+ `result.json` when done); a dead run raises `RunDied` with the partial, never a
-silent relaunch.
+Liveness is the kernel's lock, never log freshness — a long silent reduction must not be misjudged
+dead. Output is always reconstructed from the ledger; a dead run raises `RunDied` with the partial,
+never a silent relaunch. The launcher returns once its backend holds the run's lock (or raises
+`RunDied` when the backend exits first), so no reader sees a launched run as absent.
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from auto_research.monitor import MonitorEvent, RunMonitor, write_stream_event
-from auto_research.monitor.events import ledger_end, read_rows
+from auto_research.monitor.events import RUN_END, ledger_end, read_rows
 from auto_research.run_control import UserInterruptionError
 from auto_research.sandbox.workspace import run_dir
 from auto_research.schemas import ResearchRequest
@@ -40,8 +41,6 @@ from auto_research.schemas.review import ReviewerReport
 from auto_research.graph.runtime import ResearchRun
 
 _DEFAULT_POLL_S = 5.0
-_PID_FILE = "backend.pid"
-_RESULT_FILE = "result.json"
 _MONITOR_JSONL = "monitor.jsonl"
 _BACKEND_LOG = "backend.log"
 
@@ -116,33 +115,40 @@ def _proc_create_time(pid: int) -> int | None:
         return None
 
 
-def _read_backend(run_directory: Path) -> dict | None:
-    try:
-        return json.loads(_record(run_directory, _PID_FILE).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-
-
 def is_run_alive(run_directory: Path) -> bool:
-    """True iff the recorded backend pid exists **and** its start-time matches (PID-reuse-safe).
-    Process existence, not log freshness — a long, silent reduction stays correctly alive."""
-    record = _read_backend(run_directory)
-    if not record:
-        return False
-    create_time = _proc_create_time(int(record["pid"]))
-    return create_time is not None and create_time == record.get("create_time")
+    """True while the run's process holds its lock (``run_lock.held_at``; the kernel's answer, so a long,
+    silent reduction stays alive and a killed process is dead at once)."""
+    from auto_research import run_lock
+
+    return run_lock.held_at(run_lock.lock_beside(run_directory))
+
+
+def _ledger_rows(run_directory: Path) -> list[dict]:
+    """The run's ledger rows up to its last complete line ([] without a ledger)."""
+    jsonl = _record(run_directory, _MONITOR_JSONL)
+    if not jsonl.is_file():
+        return []
+    return list(read_rows(jsonl, end=ledger_end(jsonl)))
+
+
+def _ended(rows: list[dict]) -> bool:
+    """Whether the ledger ends with the run's end marker (``monitor.events.RUN_END``, its last line)."""
+    return bool(rows) and rows[-1].get("event") == RUN_END
 
 
 def run_status(run_directory: Path) -> str:
-    """One of ``'done'`` (result.json present), ``'alive'``, ``'dead'``, ``'absent'``.
+    """One of ``'alive'`` (its process holds the run's lock), ``'done'`` (else its ledger ends with
+    ``run.end``), ``'dead'`` (a ledger that does not), ``'absent'`` (no ledger).
 
-    ``result.json`` is checked first: the CLI writes it just before exit, so a finished run
-    reads ``'done'`` even though its process is now gone."""
-    if _record(run_directory, _RESULT_FILE).exists():
+    The lock is read first: a resumed run holds it before it writes, so a ledger still ending with its
+    previous ``run.end`` reads alive, and a run that wrote its ``run.end`` reads done once its process
+    is gone."""
+    if is_run_alive(run_directory):
+        return "alive"
+    rows = _ledger_rows(run_directory)
+    if _ended(rows):
         return "done"
-    if _record(run_directory, _PID_FILE).exists():
-        return "alive" if is_run_alive(run_directory) else "dead"
-    return "absent"
+    return "dead" if _record(run_directory, _MONITOR_JSONL).is_file() else "absent"
 
 
 def jsonable(value: Any) -> Any:
@@ -176,26 +182,48 @@ def _partial(run_directory: Path) -> tuple[str, Path | None]:
     return "", log_path
 
 
+def run_outcome(run_directory: Path) -> dict[str, Any] | None:
+    """How the run ended, from its ledger alone: its deciding ``run.end`` (the last whose status is not
+    ``refused``: a refused resume leaves the run as it was), as ``{status, error, ...}`` with the
+    ``run.finish`` before it merged in (``verdict``, ``final_state``, the report paths) for a finished one;
+    ``{status: "refused", error}`` when every end was refused (a launch refused before it ran); ``None``
+    when the ledger records no end."""
+    rows = _ledger_rows(run_directory)
+    ends = [(index, row.get("data") or {}) for index, row in enumerate(rows) if row.get("event") == RUN_END]
+    decided = [(index, end) for index, end in ends if end.get("status") != "refused"]
+    if not decided:
+        return {"status": "refused", "error": ends[-1][1].get("error")} if ends else None
+    index, end = decided[-1]
+    outcome: dict[str, Any] = {"status": end.get("status"), "error": end.get("error")}
+    if end.get("status") == "stopped" and not outcome["error"]:
+        outcome["error"] = next(((row.get("data") or {}).get("reason") for row in reversed(rows[:index])
+                                 if row.get("event") == "run.interrupted"), None)
+    if end.get("status") == "finished":
+        finish = next((row.get("data") or {} for row in reversed(rows[:index]) if row.get("event") == "run.finish"),
+                      {})
+        outcome = {**finish, **outcome}
+    return outcome
+
+
 def reconstruct_run(request: ResearchRequest | str, run_directory: Path, run_id: str) -> ResearchRun:
-    """Rebuild a `ResearchRun` from ``result.json`` + the monitor JSONL. Raises `RunDied`
-    if the result records a pipeline failure (status != 'done' or no verdict), or
-    `UserInterruptionError` if a human stopped it."""
-    result = json.loads(_record(run_directory, _RESULT_FILE).read_text(encoding="utf-8"))
-    if result.get("status") == "interrupted":
+    """Rebuild a `ResearchRun` from the run's ledger (:func:`run_outcome`). Raises `UserInterruptionError`
+    for a stopped run, `RunDied` for a failed one or a launch refused before it ran."""
+    outcome = run_outcome(run_directory) or {"status": "failed", "error": "the run recorded no end"}
+    jsonl = _record(run_directory, _MONITOR_JSONL)
+    if outcome["status"] == "stopped":
         # A human stop is not a death: the backend cleaned up and exited on purpose, so the
         # detached caller sees the same exception an in-process run raises rather than `RunDied`.
-        raise UserInterruptionError(
-            result.get("error") or "the run was interrupted",
-            artifacts={"run_dir": str(run_directory),
-                       "ledger": str(_record(run_directory, _MONITOR_JSONL))},
-        )
-    if result.get("status") != "done" or not result.get("verdict"):
+        raise UserInterruptionError(outcome.get("error") or "the run was interrupted",
+                                    artifacts={"run_dir": str(run_directory), "ledger": str(jsonl)})
+    if outcome["status"] != "finished" or not outcome.get("verdict"):
         partial, log = _partial(run_directory)
-        raise RunDied(run_id, result.get("error") or "pipeline reported failure",
-                      log_path=log, partial=partial)
-    jsonl = _record(run_directory, _MONITOR_JSONL)
-    monitor = RunMonitor.from_jsonl(jsonl) if jsonl.exists() else RunMonitor(chatter=10)
-    report_jsonl = result.get("report_jsonl")
+        reason = outcome.get("error") or "pipeline reported failure"
+        if outcome["status"] == "refused":
+            reason = f"the launch was refused: {reason}"
+        raise RunDied(run_id, reason, log_path=log, partial=partial)
+    finish = outcome
+    monitor = RunMonitor.from_jsonl(jsonl)
+    report_jsonl = finish.get("report_jsonl")
     research_report = None
     if report_jsonl and Path(report_jsonl).exists():
         research_report = ResearchReport.model_validate_json(
@@ -203,14 +231,14 @@ def reconstruct_run(request: ResearchRequest | str, run_directory: Path, run_id:
         )
     return ResearchRun(
         request=_normalize_request(request),
-        verdict=_root_report_model(jsonl).model_validate(result["verdict"]),
-        final_state=result.get("final_state") or {},
+        verdict=_root_report_model(jsonl).model_validate(finish["verdict"]),
+        final_state=finish.get("final_state") or {},
         monitor=monitor,
         research_report=research_report,
         report_jsonl=Path(report_jsonl) if report_jsonl else None,
-        report_latex=Path(result["report_latex"]) if result.get("report_latex") else None,
-        report_pdf=Path(result["report_pdf"]) if result.get("report_pdf") else None,
-        report_html=Path(result["report_html"]) if result.get("report_html") else None,
+        report_latex=Path(finish["report_latex"]) if finish.get("report_latex") else None,
+        report_pdf=Path(finish["report_pdf"]) if finish.get("report_pdf") else None,
+        report_html=Path(finish["report_html"]) if finish.get("report_html") else None,
     )
 
 
@@ -292,24 +320,20 @@ def _spawn_orphaned(
     return int(helper.stdout.strip())
 
 
-def _default_launcher(
+def _backend_argv(
     request: ResearchRequest | str,
     run_id: str,
-    run_directory: Path,
     *,
     chatter: int,
     report_formats: list[str] | None,
     human_channel: str | None,
     topology: str | None = None,
     resume: bool = False,
-) -> int:
-    """Spawn ``python -m auto_research`` detached and orphaned (``_spawn_orphaned``, so
-    neither a killed kernel nor a logout's tree-walking cleanup reaches it), record
-    ``backend.pid``, and return the child pid. ``resume=True`` adds ``--resume`` so the
-    backend continues its ``run_id`` from its ledger (the run's checkpoint), on the request, caps and
-    report formats the ledger recorded: a resume's argv names none of them."""
+) -> list[str]:
+    """The backend's command line: ``python -m auto_research`` for ``run_id`` (``--resume`` continues it
+    from its ledger, on the request, caps and report formats the ledger recorded: a resume's argv names
+    none of them)."""
     req = _normalize_request(request)
-    run_directory.mkdir(parents=True, exist_ok=True)
     argv = [sys.executable, "-m", "auto_research"]
     if not resume:
         argv.append(req.question)
@@ -325,13 +349,59 @@ def _default_launcher(
             argv += ["--report-format", fmt]
         if topology is not None:
             argv += ["--topology", str(topology)]
+    return argv
+
+
+#: How often the launcher reads whether its backend holds the run's lock, seconds.
+_LAUNCH_POLL_S = 0.05
+
+
+def _default_launcher(
+    request: ResearchRequest | str,
+    run_id: str,
+    run_directory: Path,
+    *,
+    chatter: int,
+    report_formats: list[str] | None,
+    human_channel: str | None,
+    topology: str | None = None,
+    resume: bool = False,
+) -> int:
+    """Spawn the backend (:func:`_backend_argv`) detached and orphaned (``_spawn_orphaned``, so neither a
+    killed kernel nor a logout's tree-walking cleanup reaches it) and return its pid once it holds the
+    run's lock (``run_lock``), so a reader never sees a launched run as absent or dead. A backend that
+    exits first raises `RunDied` naming its log at once; one that holds no lock within
+    ``run_launch_wait_s`` (``orchestration.yaml``) raises `RunDied` too."""
+    run_directory.mkdir(parents=True, exist_ok=True)
+    argv = _backend_argv(request, run_id, chatter=chatter, report_formats=report_formats,
+                         human_channel=human_channel, topology=topology, resume=resume)
     backend_log = _record(run_directory, _BACKEND_LOG)
     pid = _spawn_orphaned(argv, backend_log)
-    _record(run_directory, _PID_FILE).write_text(
-        json.dumps({"pid": pid, "create_time": _proc_create_time(pid)}),
-        encoding="utf-8",
-    )
+    await_backend_lock(run_id, run_directory, pid, backend_log)
     return pid
+
+
+def await_backend_lock(run_id: str, run_directory: Path, pid: int, log_path: Path | None) -> None:
+    """Return once the run's lock is held (``run_lock.held_at``) after spawning backend ``pid``; raise
+    `RunDied` naming ``log_path`` at once when ``pid`` exits first (its start time no longer reads), or when
+    no lock is held within ``run_launch_wait_s`` (``orchestration.yaml``, ``env.RuntimeTimeouts``)."""
+    import time
+
+    from auto_research import run_lock
+    from auto_research.env import runtime_timeouts
+
+    created = _proc_create_time(pid)
+    lock = run_lock.lock_beside(run_directory)
+    limit = runtime_timeouts().run_launch_wait_s
+    deadline = time.monotonic() + limit
+    while not run_lock.held_at(lock):
+        if created is None or _proc_create_time(pid) != created:
+            raise RunDied(run_id, f"the backend (pid {pid}) exited before it held the run's lock",
+                          log_path=log_path)
+        if time.monotonic() > deadline:
+            raise RunDied(run_id, f"the backend (pid {pid}) held no run lock within {limit:g} s "
+                                  "(orchestration.yaml run_launch_wait_s)", log_path=log_path)
+        time.sleep(_LAUNCH_POLL_S)
 
 
 # Sentinel so `stream` resolves to sys.stdout at CALL time — ipykernel rebinds sys.stdout per
@@ -381,13 +451,13 @@ async def run_research_nohup(
     distinct run. ``overwrite=True`` erases an existing run and starts fresh — but **refuses
     if that run is still alive** (stop it first). ``human_channel='cli'`` is rejected (a
     detached child has no stdin). Returns a reconstructed `ResearchRun`; raises `RunDied`
-    if the run's process died without writing a result.
+    if the run's process died before its ledger recorded an end (``run.end``).
 
     ``resume=True`` recovers a *backend that died* (host reboot / OOM / kill): instead of
     raising `RunDied`, it re-launches the backend under ``--resume`` so it continues its
     ``run_id`` from its ledger, the run's checkpoint (§9.7). It also re-launches a run whose backend
-    crashed with a ``failed`` marker, or that a human stopped (``interrupted``), a stale ``result.json``
-    cleared first; a finished run is reconnected to, never re-launched. ``resume``
+    crashed (``run.end`` failed), or that a human stopped (``stopped``); a finished run is reconnected
+    to, never re-launched. ``resume``
     and ``overwrite`` are mutually exclusive (overwrite wipes the ledger).
 
     While waiting, live progress is streamed to ``stream`` (default: the current cell's
@@ -411,15 +481,13 @@ async def run_research_nohup(
 
     if overwrite:
         if is_run_alive(rdir):
-            record = _read_backend(rdir) or {}
             raise RuntimeError(
-                f"refusing to overwrite run {rid}: it is still alive (pid "
-                f"{record.get('pid')}). Stop it first (e.g. kill {record.get('pid')}) or "
-                f"use a different run_id."
+                f"refusing to overwrite run {rid}: it is still running (it holds its run lock). Stop it "
+                "first (/stop, or SIGTERM to its process) or use a different run_id."
             )
         shutil.rmtree(rdir, ignore_errors=True)
-        # And its record beside the ledger (pid, result, monitor): an erased run that
-        # kept its old record would read as that run, dead or done, instead of a fresh one.
+        # And its record beside the ledger (lock, monitor, log): an erased run that kept its old
+        # record would read as that run, dead or done, instead of a fresh one.
         shutil.rmtree(rdir.parent.parent / "ledgers" / rdir.name, ignore_errors=True)
 
     jsonl = _record(rdir, _MONITOR_JSONL)  # beside the ledger, never the agent-writable run folder
@@ -434,11 +502,7 @@ async def run_research_nohup(
         """Re-launch a dead/failed backend under --resume to continue from its ledger;
         refuse if the run is somehow still alive."""
         if is_run_alive(rdir):
-            record = _read_backend(rdir) or {}
-            raise RuntimeError(
-                f"refusing to resume run {rid}: it is still alive (pid {record.get('pid')})."
-            )
-        _record(rdir, _RESULT_FILE).unlink(missing_ok=True)  # clear a stale terminal marker
+            raise RuntimeError(f"refusing to resume run {rid}: it is still running (it holds its run lock).")
         _launcher(request, rid, rdir, chatter=chatter, report_formats=formats,
                   human_channel=human_channel, resume=True)
 
@@ -450,14 +514,14 @@ async def run_research_nohup(
         except (RunDied, UserInterruptionError):
             if not resume:
                 raise
-            # A crashed run (failed marker) or a stopped one (interrupted marker, CLAUDE.md §9.7: a
+            # A crashed run (`run.end` failed) or a stopped one (`run.end` stopped, CLAUDE.md §9.7: a
             # `/stop`ped run is resumable) + resume → continue from its ledger.
             _relaunch_resume()
     elif status == "dead":
         _pump()
         if not resume:
             partial, log = _partial(rdir)
-            raise RunDied(rid, "process is gone and no result was written",
+            raise RunDied(rid, "process is gone and its ledger records no end",
                           log_path=log, partial=partial)
         _relaunch_resume()
     elif status == "absent":
@@ -479,8 +543,9 @@ async def run_research_nohup(
         if status == "dead":
             _pump()
             partial, log = _partial(rdir)
-            raise RunDied(rid, "process died mid-run before writing a result",
+            raise RunDied(rid, "process died mid-run before its ledger recorded an end",
                           log_path=log, partial=partial)
 
 
-__all__ = ["run_research_nohup", "RunDied", "resolve_run_id", "run_status", "is_run_alive", "topology_file"]
+__all__ = ["run_research_nohup", "RunDied", "await_backend_lock", "is_run_alive", "resolve_run_id", "run_outcome",
+           "run_status", "topology_file"]

@@ -439,23 +439,17 @@ def test_a_lock_held_by_a_killed_process_does_not_block_a_landing(kit, tmp_path)
 
 
 def test_the_launch_prunes_the_sessions_of_a_run_no_longer_running(kit, tmp_path):
-    """A session left open by a run whose process is gone (its record names a dead pid): the launch
-    (``graph.runtime._prune_dead_sessions``) removes its worktree and branch, its uncommitted work
-    saved as a patch in its link folder; a session of a run with no record here is left alone."""
-    import json
-    import socket
-
+    """A session left open by a run whose process is gone (its run lock free, ``run_lock.gone``): the
+    launch (``graph.runtime._prune_dead_sessions``) removes its worktree and branch, its uncommitted work
+    saved as a patch in its link folder; a session of a run with no lock here is left alone."""
+    from auto_research import run_lock
     from auto_research.graph.runtime import _prune_dead_sessions
-    from auto_research.sandbox.workspace import ledger_dir
 
     dead = open_session(kit, tmp_path, "count_lines", run="deadrun")
     alive = open_session(kit, tmp_path, "count_text", run="unknownrun")
     write_tool(dead.session.worktree, "count_lines", "count_lines", where="top")
-    gone = subprocess.Popen([sys.executable, "-c", "pass"])
-    gone.wait()
-    record = ledger_dir("deadrun") / "runtime.json"
-    record.parent.mkdir(parents=True, exist_ok=True)
-    record.write_text(json.dumps({"host": socket.gethostname(), "pid": gone.pid, "create_time": 1}))
+    with run_lock.hold("deadrun"):
+        pass  # its process held the run's lock and ended (step 6b row L)
 
     pruned = _prune_dead_sessions("thisrun")
     assert [(name, entry.branch) for name, entry in pruned] == [(KIT, "ar/deadrun/count_lines")]

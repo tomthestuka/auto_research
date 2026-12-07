@@ -73,7 +73,7 @@ def record_beside(run_directory: Path, name: str, *, legacy_ok: bool = True) -> 
     """
     ledger = run_directory.parent.parent / "ledgers" / run_directory.name
     # The legacy spelling only for a run from before the split. For any newer run the run folder
-    # is writable to the jailed shell, so a record "found" there was planted: a forged result.json,
+    # is writable to the jailed shell, so a record "found" there was planted: a forged end record,
     # a receipt store, or a symlink redirecting the harness's own write (F22 review, 2026-10-06).
     if _pre_split(run_directory, ledger):
         if legacy_ok:

@@ -41,12 +41,16 @@ from auto_research.schemas.run_view import (
 LEDGER = "monitor.jsonl"
 #: The UI socket's file name under the run's record folder (row U serves it).
 SOCKET = "ui.sock"
+#: A coding agent's question to the human (``sandbox.merge_flow``), its ``query_id`` recorded since row L.
+CODER_ASKED = "coder.ask_human"
+#: The line closing a coding agent's question on an unattended run (no human to answer it).
+CODER_UNATTENDED = "coder.ask_human.unattended"
 #: The ``run.end`` status of an attempt refused before it ran: it leaves the run as its last other end says.
 _REFUSED = "refused"
 
 
 class LaunchDuplicate(RuntimeError):
-    """A launch at an id a run already holds (its ledger has a ``run.start``, or a backend for it lives):
+    """A launch at an id a run already holds (its ledger has a ``run.start``, or its process holds the lock):
     ``state`` ``running`` while it runs, else ``finished`` (it exists and is not running); ``run_state`` what
     :func:`run_summary` reads it as when it is not running (``stopped``, ``died``, ``failed``, ``finished``;
     review B-13), so a caller can offer to resume it; ``None`` while it runs."""
@@ -94,19 +98,10 @@ def new_run_id() -> str:
 
 
 def is_running(run_id: str) -> bool:
-    """Whether the run's process lives (``graph.runtime.run_process_alive``; unknown reads as not)."""
-    from auto_research.graph.runtime import run_process_alive
+    """Whether the run's process lives: it holds the run's lock (``run_lock.held``, the kernel's answer)."""
+    from auto_research import run_lock
 
-    return run_process_alive(run_id) is True
-
-
-def _backend_alive(run_id: str) -> bool:
-    """Whether a backend this host spawned for the run lives (``is_running``, or the launcher's own
-    ``backend.pid``, ``graph.detached.is_run_alive``, which covers a backend before it records its process):
-    a launch or resume then would start a second backend on one ledger (review B-1, B-2)."""
-    from auto_research.graph.detached import is_run_alive
-
-    return is_running(run_id) or is_run_alive(run_dir(run_id))
+    return run_lock.held(run_id)
 
 
 def _rows(run_id: str) -> list[dict[str, Any]]:
@@ -203,12 +198,16 @@ def open_questions(run_id: str) -> list[OpenQuestion]:
     """Every question to the human the ledger holds, oldest first: each seat's (``channel.message`` to the
     human; open while ``hitl.router.open_queries`` holds it) and each published report's
     (``run.human.sent``; open until a reply, ``done``, a timeout or an unattended end recorded for its
-    version, ``graph.router.route_replay``)."""
+    version, ``graph.router.route_replay``); and each coding agent's (``coder.ask_human`` with its
+    ``query_id``, asked by ``coder``; open until a ``hitl.router.QUERY_CLOSED`` line, or the unattended
+    run's ``coder.ask_human.unattended``, names its id)."""
     from auto_research.graph.router import HUMAN_SENT, route_replay
-    from auto_research.hitl.router import HUMAN, open_queries
+    from auto_research.hitl.router import HUMAN, QUERY_CLOSED, open_queries
 
     rows = _rows(run_id)
     still = {query.query_id for query in open_queries(rows)}
+    closed = {str(data["query_id"]) for row in rows if row.get("event") in (*QUERY_CLOSED, CODER_UNATTENDED)
+              and isinstance(data := row.get("data"), Mapping) and data.get("query_id")}
     route = route_replay(rows)
     lookup = receipts(run_id)
     found: list[OpenQuestion] = []
@@ -221,6 +220,11 @@ def open_questions(run_id: str) -> list[OpenQuestion]:
                 query_id=str(data["query_id"]), asked_by=str(data.get("from") or row.get("actor") or ""),
                 text=segments(str(data.get("text") or ""), lookup), asked_at=row.get("created_at"),
                 kind="question", open=str(data["query_id"]) in still))
+        elif event == CODER_ASKED and data.get("query_id"):
+            found.append(OpenQuestion(
+                query_id=str(data["query_id"]), asked_by="coder",
+                text=segments(str(data.get("message") or ""), lookup), asked_at=row.get("created_at"),
+                kind="question", open=str(data["query_id"]) not in closed))
         elif event == HUMAN_SENT and data.get("version") is not None:
             query = data.get("query") or {}
             version = int(data["version"])
@@ -455,14 +459,14 @@ def launch(request: Any, topology: Any, *, channel: str = "ui", run_id: str | No
     """Start a detached run of ``request`` on ``topology`` (``graph.detached``'s launcher, a topology given
     as data written beside the run's records) attended on ``channel``, and return its id: ``run_id`` when
     given, else a fresh one (``new_id``), else :func:`run_id_for`. Raises :class:`LaunchDuplicate` when a
-    run already holds that id (its ledger has a ``run.start``, or a backend for it lives)."""
+    run already holds that id (its ledger has a ``run.start``, or its process holds the lock)."""
     from auto_research.graph.detached import _default_launcher, topology_file
     from auto_research.graph.router import recorded_launch
 
     if channel == "cli":
         raise ValueError(f"channel cli: {_NO_TERMINAL}")
     rid = run_id or (new_run_id() if new_id else run_id_for(request, topology))
-    if _backend_alive(rid):
+    if is_running(rid):
         raise LaunchDuplicate("running", rid)
     if recorded_launch(_rows(rid)) is not None:
         raise LaunchDuplicate("finished", rid, run_summary(rid).state)
@@ -476,11 +480,11 @@ def resume(run_id: str) -> None:
     """Re-launch a stopped or died run under ``--resume`` on the human channel its launch recorded. Raises
     :class:`ResumeRefusedError` while it runs, for a run that never started, and with production's reason
     (``graph.router.resume_refusal``: a finished run, another ledger format)."""
-    from auto_research.graph.detached import _RESULT_FILE, _default_launcher, _record
+    from auto_research.graph.detached import _default_launcher
     from auto_research.graph.router import recorded_launch, resume_refusal
     from auto_research.schemas import ResearchRequest
 
-    if _backend_alive(run_id):
+    if is_running(run_id):
         raise ResumeRefusedError(f"run {run_id} is still running")
     rows = _rows(run_id)
     launched = recorded_launch(rows)
@@ -493,7 +497,6 @@ def resume(run_id: str) -> None:
     if channel is None:
         raise ResumeRefusedError(f"the run was launched on the human channel {launched.get('human_channel')}, "
                                  "which a detached resume cannot reopen")
-    _record(run_dir(run_id), _RESULT_FILE).unlink(missing_ok=True)  # a stale terminal marker, as detached's relaunch clears it (review B-3)
     _default_launcher(ResearchRequest.model_validate(launched.get("request") or {}), run_id, run_dir(run_id),
                       chatter=10, report_formats=None, human_channel=channel, resume=True)
 

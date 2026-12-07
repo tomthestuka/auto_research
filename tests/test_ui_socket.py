@@ -220,19 +220,33 @@ def test_a_malformed_call_is_answered_not_crashed(runtime):
     asyncio.run(go())
 
 
-def test_a_socket_path_over_the_kernel_s_limit_is_refused_naming_it(tmp_path, monkeypatch):
+def test_a_socket_deeper_than_the_kernel_s_address_limit_serves(tmp_path, monkeypatch):
+    """Row L: the socket is bound through its folder's descriptor, so a record folder whose ``ui.sock`` path
+    is over 107 bytes (a Unix socket address's limit) still serves; a client reaches it the same way."""
+    import os
+
     from auto_research import run_access
-    from auto_research.hitl.ui import RunSocket, UiSocketError
+    from auto_research.hitl.ui import RunSocket
 
     monkeypatch.setenv("AUTO_RESEARCH_RUNTIME_DIR", str(tmp_path / ("x" * 90)))
+    path = run_access.socket_path("r8")
+    assert len(os.fsencode(path)) > 107
 
-    async def go() -> None:
+    async def go() -> httpx.Response:
         sock = RunSocket("r8", monitor=None)
-        with pytest.raises(UiSocketError, match=str(run_access.socket_path("r8"))):
-            await sock.start()
+        await sock.start()
+        folder = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            transport = httpx.AsyncHTTPTransport(uds=f"/proc/self/fd/{folder}/{path.name}")
+            async with httpx.AsyncClient(transport=transport, base_url="http://run", timeout=30) as client:
+                return await client.post("/status", json={"question": "?"})
+        finally:
+            os.close(folder)
+            await sock.aclose()
 
-    asyncio.run(go())
-    assert not run_access.socket_path("r8").parent.exists()  # refused before binding: nothing made
+    reply = asyncio.run(go())
+    assert reply.status_code == 409 and "not wired" in reply.json()["text"]
+    assert not path.exists()
 
 
 def test_the_steer_command_and_the_socket_share_one_steer_path(monkeypatch):

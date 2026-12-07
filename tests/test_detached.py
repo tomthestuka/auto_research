@@ -1,8 +1,8 @@
 """Deterministic tests for the detached (nohup-style) run entry (E5).
 
-Covers the pure logic — run_id resolution, process-based liveness (with a REAL pid + a
-PID-reuse guard), run status, reconstruction from disk — and `run_research_nohup`'s
-attach/launch/overwrite behavior against a fake launcher that owns a real pid + temp files.
+Covers the pure logic — run_id resolution, liveness as the run's lock (held by a REAL process,
+step 6b row L), run status, reconstruction from the ledger's `run.finish` and `run.end` — and
+`run_research_nohup`'s attach/launch/overwrite behavior against a fake launcher writing the ledger.
 The real pipeline is never spawned here; the actual detached `Popen` is an opt-in live check.
 """
 
@@ -29,12 +29,16 @@ from auto_research.graph.detached import (
     run_research_nohup,
     run_status,
 )
+from auto_research.monitor import RunMonitor
 from auto_research.schemas.review import ReviewerReport
+from tests.test_run_lock import _holder, _stop
 
 
 @pytest.fixture
 def rundir(tmp_path, monkeypatch):
-    """Point `run_dir()` at a tmp tree so tests never touch the real runtime dir."""
+    """Point `run_dir()` (and the runtime dir the run lock lives under) at a tmp tree so tests never touch
+    the real runtime dir."""
+    monkeypatch.setenv("AUTO_RESEARCH_RUNTIME_DIR", str(tmp_path))
     monkeypatch.setattr(d, "run_dir", lambda rid: tmp_path / "runs" / rid)
     return lambda rid: tmp_path / "runs" / rid
 
@@ -58,16 +62,18 @@ def sleeper():
             pass
 
 
-def _write_pid(rd: Path, pid: int, create_time) -> None:
+def _line(rd: Path, event: str, data: dict) -> None:
+    """One line on the run's ledger (beside ``rd``), as the run's monitor writes it."""
     rd.mkdir(parents=True, exist_ok=True)
-    d._record(rd, "backend.pid").write_text(json.dumps({"pid": pid, "create_time": create_time}))
+    RunMonitor(run_id=rd.name, jsonl_path=d._record(rd, "monitor.jsonl")).record_now(
+        "run", event, level=1, summary=event, data=data)
 
 
-def _done_result(rationale: str, accepted: bool = True) -> str:
-    return json.dumps({
-        "status": "done",
-        "verdict": ReviewerReport(accepted=accepted, rationale=rationale).model_dump(mode="json"),
-    })
+def _finished(rd: Path, rationale: str, accepted: bool = True, **finish) -> None:
+    """A run that finished (row L): ``run.finish`` with the root's verdict, then ``run.end`` finished."""
+    verdict = ReviewerReport(accepted=accepted, rationale=rationale).model_dump(mode="json")
+    _line(rd, "run.finish", {"verdict": verdict, **finish})
+    _line(rd, "run.end", {"status": "finished"})
 
 
 # --- run_id resolution ---
@@ -84,22 +90,17 @@ def test_resolve_run_id_named_and_validated():
         resolve_run_id("q", "bad id!")   # not path-safe
 
 
-# --- liveness: process existence, not log freshness ---
+# --- liveness: the run's lock, not log freshness ---
 
-def test_liveness_real_pid(tmp_path, sleeper):
-    rd = tmp_path / "runs" / "r"
-    p = sleeper()
-    _write_pid(rd, p.pid, _proc_create_time(p.pid))
-    assert is_run_alive(rd) and run_status(rd) == "alive"
-    p.kill(); p.wait()
+def test_liveness_is_the_run_lock(rundir):
+    rd = rundir("r")
+    _line(rd, "run.start", {})
+    proc = _holder("r")
+    try:
+        assert is_run_alive(rd) and run_status(rd) == "alive"
+    finally:
+        _stop(proc)
     assert not is_run_alive(rd) and run_status(rd) == "dead"
-
-
-def test_liveness_pid_reuse_guarded(tmp_path, sleeper):
-    p = sleeper()
-    rd = tmp_path / "runs" / "r"
-    _write_pid(rd, p.pid, (_proc_create_time(p.pid) or 0) + 999)  # pid alive, start-time mismatched
-    assert not is_run_alive(rd)   # a recycled pid must not read as the original run
 
 
 def test_spawn_orphaned_breaks_ancestry(tmp_path):
@@ -118,13 +119,11 @@ def test_spawn_orphaned_breaks_ancestry(tmp_path):
         os.kill(pid, signal.SIGKILL)
 
 
-def test_liveness_zombie_is_dead(tmp_path, sleeper):
-    # A backend that died (e.g. at preflight) lingers as a zombie until its spawner reaps
-    # it; /proc/<pid>/stat still exists with a matching start-time, but the run is dead and
-    # must not block overwrite=True.
+def test_a_zombie_reads_as_exited(sleeper):
+    # A backend that died (e.g. at preflight) lingers as a zombie until its spawner reaps it;
+    # /proc/<pid>/stat still exists, but the launcher's wait must read it as exited at once.
     p = sleeper()
-    rd = tmp_path / "runs" / "r"
-    _write_pid(rd, p.pid, _proc_create_time(p.pid))
+    assert _proc_create_time(p.pid) is not None
     p.kill()
     deadline = time.time() + 5.0
     while time.time() < deadline:   # wait for state Z without reaping (no p.poll()/wait())
@@ -134,82 +133,93 @@ def test_liveness_zombie_is_dead(tmp_path, sleeper):
         time.sleep(0.05)
     else:
         pytest.fail("child never became a zombie")
-    assert not is_run_alive(rd) and run_status(rd) == "dead"
+    assert _proc_create_time(p.pid) is None
 
 
-def test_status_absent_and_done(tmp_path):
-    rd = tmp_path / "runs" / "r"
+def test_status_absent_and_done(rundir):
+    rd = rundir("r")
     assert run_status(rd) == "absent"
-    rd.mkdir(parents=True)
-    d._record(rd, "result.json").write_text("{}")
-    assert run_status(rd) == "done"   # result.json wins even with no live process
+    _line(rd, "run.end", {"status": "failed", "error": "boom"})
+    assert run_status(rd) == "done"   # the ledger ends with run.end and no process holds the lock
+    _line(rd, "run.resume", {})
+    assert run_status(rd) == "dead"   # a later line not followed by an end: the resume died
 
 
 # --- reconstruction from disk ---
 
-def test_reconstruct_done(tmp_path):
-    rd = tmp_path / "runs" / "r"; rd.mkdir(parents=True)
-    d._record(rd, "result.json").write_text(json.dumps({
-        "status": "done",
-        "verdict": ReviewerReport(accepted=True, rationale="looks good").model_dump(mode="json"),
-        "final_state": {"analysis_iterations": 2},
-    }))
-    d._record(rd, "monitor.jsonl").write_text("")
+def test_reconstruct_done(rundir):
+    rd = rundir("r")
+    _finished(rd, "looks good", final_state={"analysis_iterations": 2})
     run = reconstruct_run("cyg x-1", rd, "rid")
     assert run.verdict.accepted and run.verdict.rationale == "looks good"
     assert run.final_state["analysis_iterations"] == 2
     assert run.request.question == "cyg x-1"
 
 
-def test_reconstruct_reads_the_verdict_as_the_report_its_recorded_root_files(tmp_path):
+def test_a_refused_resume_leaves_the_run_as_it_ended(rundir):
+    """A refused attempt's ``run.end`` is skipped: the run reads as its last other end says."""
+    rd = rundir("r")
+    _finished(rd, "kept")
+    _line(rd, "run.end", {"status": "refused", "error": "Resume refused: the run finished"})
+    assert run_status(rd) == "done" and reconstruct_run("q", rd, "rid").verdict.rationale == "kept"
+
+
+def test_reconstruct_reads_the_verdict_as_the_report_its_recorded_root_files(rundir):
     """Review S1 2: a run whose root is an analyst (no human edge) finished with the analyst's report;
     reconstructed by the root's report kind its topology recorded, never as a reviewer's."""
     from auto_research.schemas import AnalystReport
     from auto_research.schemas.topology import SeatSpec, Topology
 
-    rd = tmp_path / "runs" / "r"; rd.mkdir(parents=True)
+    rd = rundir("r")
     filed = AnalystReport(summary="The ratios are tabulated.", findings=["one"], status="succeeded")
-    d._record(rd, "result.json").write_text(json.dumps({"status": "done", "verdict": filed.model_dump(mode="json")}))
     topology = Topology(name="lone", seats=(SeatSpec(name="boss", definition="analyst"),))
-    d._record(rd, "monitor.jsonl").write_text(json.dumps({
-        "run_id": "rid", "sequence": 1, "team": "run", "level": 1, "summary": "s", "event": "run.start",
-        "data": {"topology": topology.model_dump(mode="json")}}) + "\n")
+    _line(rd, "run.start", {"topology": topology.model_dump(mode="json")})
+    _line(rd, "run.finish", {"verdict": filed.model_dump(mode="json")})
+    _line(rd, "run.end", {"status": "finished"})
     run = reconstruct_run("q", rd, "rid")
     assert run.verdict == filed
 
 
-def test_reconstruct_failed_raises(tmp_path):
-    rd = tmp_path / "runs" / "r"; rd.mkdir(parents=True)
-    d._record(rd, "result.json").write_text(json.dumps({"status": "failed", "error": "boom"}))
+def test_reconstruct_failed_raises(rundir):
+    rd = rundir("r")
+    _line(rd, "run.end", {"status": "failed", "error": "boom"})
     with pytest.raises(RunDied) as exc:
         reconstruct_run("q", rd, "rid")
     assert "boom" in str(exc.value)
 
 
+def test_reconstruct_a_refused_launch_raises_naming_the_refusal(rundir):
+    rd = rundir("r")
+    _line(rd, "run.end", {"status": "refused", "error": "preflight: no key"})
+    with pytest.raises(RunDied, match="refused: preflight: no key"):
+        reconstruct_run("q", rd, "rid")
+
+
 # --- overwrite guardrail (alive → refuse, dead → erase) ---
 
-def test_overwrite_refuses_when_alive(rundir, sleeper):
+def test_overwrite_refuses_when_alive(rundir):
     rid = resolve_run_id("q1"); rd = rundir(rid)
-    p = sleeper()
-    _write_pid(rd, p.pid, _proc_create_time(p.pid))
+    rd.mkdir(parents=True)
     (rd / "keep.txt").write_text("x")
+    proc = _holder(rid)
     launched: list = []
-    with pytest.raises(RuntimeError, match="still alive"):
-        asyncio.run(run_research_nohup("q1", overwrite=True, poll_s=0.01,
-                                       _launcher=lambda *a, **k: launched.append(1)))
+    try:
+        with pytest.raises(RuntimeError, match="still running"):
+            asyncio.run(run_research_nohup("q1", overwrite=True, poll_s=0.01,
+                                           _launcher=lambda *a, **k: launched.append(1)))
+    finally:
+        _stop(proc)
     assert (rd / "keep.txt").exists()   # a live run is never wiped
     assert not launched                 # and never relaunched
 
 
-def test_overwrite_erases_when_dead(rundir, sleeper):
+def test_overwrite_erases_when_dead(rundir):
     rid = resolve_run_id("q2"); rd = rundir(rid)
-    p = sleeper(); pid, ct = p.pid, _proc_create_time(p.pid); p.kill(); p.wait()
-    _write_pid(rd, pid, ct)             # dead pid
+    _line(rd, "run.start", {})          # dead: no lock held, no run.end
     (rd / "stale.txt").write_text("old")
 
     def _fake_launch(request, run_id, run_directory, **kw):
-        run_directory.mkdir(parents=True, exist_ok=True)
-        d._record(run_directory, "result.json").write_text(_done_result("fresh", accepted=False))
+        _finished(run_directory, "fresh", accepted=False)
         return 4242
 
     run = asyncio.run(run_research_nohup("q2", overwrite=True, poll_s=0.01, _launcher=_fake_launch))
@@ -219,41 +229,43 @@ def test_overwrite_erases_when_dead(rundir, sleeper):
 
 # --- attach vs launch ---
 
-def test_attach_alive_does_not_relaunch(rundir, sleeper):
-    """A live run re-invoked → attaches (never launches), returns when it writes result.json."""
+def test_attach_alive_does_not_relaunch(rundir):
+    """A live run re-invoked → attaches (never launches), returns once its ledger ends and its lock is free."""
     rid = resolve_run_id("q3"); rd = rundir(rid)
-    p = sleeper()
-    _write_pid(rd, p.pid, _proc_create_time(p.pid))
-    d._record(rd, "monitor.jsonl").write_text("")
+    _line(rd, "run.start", {})
+    proc = _holder(rid)
     launched: list = []
 
     async def _drive():
         task = asyncio.create_task(run_research_nohup(
             "q3", poll_s=0.02, _launcher=lambda *a, **k: launched.append(1)))
         await asyncio.sleep(0.1)   # let it observe "alive" and start tailing
-        d._record(rd, "result.json").write_text(_done_result("done"))
+        _finished(rd, "done")
+        await asyncio.sleep(0.1)
+        assert not task.done()     # its process still holds the lock: still alive
+        _stop(proc)
         return await task
 
-    run = asyncio.run(_drive())
+    try:
+        run = asyncio.run(_drive())
+    finally:
+        _stop(proc)
     assert run.verdict.accepted
     assert not launched            # attached to the live run, never relaunched
 
 
 def test_absent_launches_then_tails(rundir):
     def _fake_launch(request, run_id, run_directory, **kw):
-        run_directory.mkdir(parents=True, exist_ok=True)
-        d._record(run_directory, "result.json").write_text(_done_result("ok"))
+        _finished(run_directory, "ok")
         return 1
 
     run = asyncio.run(run_research_nohup("q4", poll_s=0.01, _launcher=_fake_launch))
     assert run.verdict.accepted
 
 
-def test_dead_at_entry_raises_rundied(rundir, sleeper):
+def test_dead_at_entry_raises_rundied(rundir):
     rid = resolve_run_id("q5"); rd = rundir(rid)
-    p = sleeper(); pid, ct = p.pid, _proc_create_time(p.pid); p.kill(); p.wait()
-    _write_pid(rd, pid, ct)
-    d._record(rd, "monitor.jsonl").write_text("")
+    _line(rd, "run.start", {})
     with pytest.raises(RunDied):
         asyncio.run(run_research_nohup("q5", poll_s=0.01, _launcher=lambda *a, **k: None))
 
@@ -324,7 +336,7 @@ def test_stream_relays_events_during_run(rundir):
     def _fake_launch(request, run_id, run_directory, **kw):
         run_directory.mkdir(parents=True, exist_ok=True)
         _emit_events(d._record(run_directory, "monitor.jsonl"))
-        d._record(run_directory, "result.json").write_text(_done_result("ok"))
+        _finished(run_directory, "ok")
         return 1
 
     run = asyncio.run(run_research_nohup(

@@ -72,3 +72,6 @@ Each script's docstring holds its full usage and outputs.
   processes and no model request can be sent. Its outputs under `logs/dev/` are gitignored.
 - 2026-12-05 — Row ON: `experiment_topology.py`'s arms no longer pass `overseer=` (every run holds the overseer);
   R and RC coincide, RC kept as a name so earlier records read; `self-check` asserts the overseer's seat in every arm.
+- 2026-12-07 — Row L (module ui_runtime): `trial_heartbeat.py` reads the run's end from its ledger's last line
+  (`run.end`) and its lock (`run_lock.held_at`, the optional fourth argument naming the record folder); `result.json`
+  retired.

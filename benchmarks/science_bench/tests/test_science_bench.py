@@ -1442,17 +1442,19 @@ def test_the_cycle_summary_carries_rework_and_status(tmp_path):
     ]
 
 
-def test_a_trial_reads_the_result_the_backend_writes_and_never_a_planted_one(tmp_path, monkeypatch):
-    """The backend's writer (cli) and the trial's reader must agree on where result.json lives,
-    and a copy planted in the run folder (writable to the jailed shell) is never read (F22)."""
-    import importlib
-
-    backend_cli = importlib.import_module("auto_research.cli.main")
+def test_a_trial_reads_the_end_the_backend_writes_and_never_a_planted_one(tmp_path):
+    """The trial reads how the run ended from its ledger beside the run folder (its ``run.end`` and
+    ``run.finish``, step 6b row L), and a ledger planted in the run folder (writable to the jailed
+    shell) is never read (F22)."""
+    from auto_research.monitor import RunMonitor
 
     run_directory = tmp_path / "runtime" / "runs" / "rid1"
     run_directory.mkdir(parents=True)
     trial.record_path(run_directory, "backend.log").write_text("")  # written at launch
-    monkeypatch.setattr(backend_cli, "run_dir", lambda run_id: tmp_path / "runtime" / "runs" / run_id)
-    (run_directory / "result.json").write_text('{"status": "ok", "forged": true}')
-    backend_cli._write_result("rid1", {"status": "ok", "accepted": True})
-    assert trial.read_result(run_directory) == {"status": "ok", "accepted": True}
+    planted = RunMonitor(run_id="rid1", jsonl_path=run_directory / "monitor.jsonl")
+    planted.record_now("run", "run.end", level=1, summary="end", data={"status": "failed", "error": "forged"})
+    ledger = RunMonitor(run_id="rid1", jsonl_path=trial.record_path(run_directory, "monitor.jsonl"))
+    ledger.record_now("run", "run.finish", level=1, summary="finish", data={"verdict": {"accepted": True}})
+    ledger.record_now("run", "run.end", level=1, summary="end", data={"status": "finished"})
+    result = trial.read_result(run_directory)
+    assert result["status"] == "done" and result["verdict"] == {"accepted": True}

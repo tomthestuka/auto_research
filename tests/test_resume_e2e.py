@@ -13,10 +13,10 @@ provider's call log: the run goes on and finishes, no model call repeats a turn 
 continued turn keeps its count of model turns, each call in flight is answered as interrupted, a
 child's report reaches its parent once and in the turn it was sent to, children are restored, a kill
 inside the restore steps tells an asker once, a ``/stop``ped run resumes, and a finished run is refused
-(its ``result.json`` kept).
+(its ledger then ending with ``run.end`` refused, the run still read as finished).
 
-Quick: the CLI keeps a finished run's ``result.json`` when its resume is refused; a resume of a run
-whose process still runs is refused before anything is written; a resumed run's
+Quick: a refused resume ends the ledger with ``run.end`` refused (step 6b row L); a resume of a run
+whose process holds its lock is refused before anything is written; a resumed run's
 start (``SeatRouter.restart``) goes on with a resume the run stopped in and wakes only an idle seat.
 """
 
@@ -50,6 +50,12 @@ def _rows(path: Path) -> list[dict[str, Any]]:
     from auto_research.monitor.events import read_rows
 
     return list(read_rows(path))
+
+
+def _ends_refused(ledger: Path) -> bool:
+    """The ledger's last line is ``run.end`` refused (row L: a refused attempt's end, the run's own end kept)."""
+    last = _rows(ledger)[-1]
+    return last["event"] == "run.end" and last["data"]["status"] == "refused"
 
 
 class _Run:
@@ -123,7 +129,6 @@ class _Run:
         product.write_text(drivers._PRODUCT_CSV, encoding="utf-8")
         self.calls = tmp_path / "calls.jsonl"
         self.ledger = resolve_record(self.run_id, "monitor.jsonl")
-        self.result = resolve_record(self.run_id, "result.json")
         real = detached._spawn_orphaned
 
         def spawn(argv: list[str], log: Path, env: dict[str, str] | None = None) -> int:
@@ -163,8 +168,8 @@ class _Run:
             self._exited()
 
     def _exited(self) -> None:
-        """Wait for the leg's backend to exit: its result is written before its interpreter ends, and
-        the detached client refuses to resume a run whose process is still alive."""
+        """Wait for the leg's backend to exit (its run lock free): the detached client refuses to resume a
+        run whose process is still alive."""
         import time
 
         from auto_research.graph.detached import is_run_alive
@@ -215,8 +220,7 @@ def test_a_coordinated_analysis_killed_mid_batch_after_its_acceptance_and_in_rou
     dies mid tool batch, after the worker's accepted turn_end, and mid revision, and each resume goes on
     where it stopped: no model call repeats a turn that ended, a continued turn keeps its count, the call
     in flight is answered as interrupted, and the run finishes once."""
-    from auto_research.graph.runtime import run_process_record
-    from auto_research.sandbox.workspace import resolve_record
+    from auto_research import run_lock
     from tests.resume_backend import WORKER
 
     run = _Run(tmp_path, monkeypatch, "coordinated")
@@ -224,9 +228,8 @@ def test_a_coordinated_analysis_killed_mid_batch_after_its_acceptance_and_in_rou
     # 1: killed mid tool batch (the first of two calls answered, the second in flight).
     run.leg(1, resume=False, kill={"event": "tool_result", "actor": worker, "text": "band_pa_summary"})
     assert _counts(run, 1) == {"rev": 2, "lead": 2, "w0": 1}
-    # Every launch records its process: the detached backend's, which a resume checks is gone.
-    assert run_process_record(run.run_id)["pid"] == json.loads(
-        resolve_record(run.run_id, "backend.pid").read_text(encoding="utf-8"))["pid"]
+    # The backend held the run's lock (row L) and the kill released it with the process.
+    assert run_lock.lock_path(run.run_id).exists() and not run_lock.held(run.run_id)
     # Each report class's jobs are bound at the launch and recorded (row RC0): every resume binds the
     # recorded lists, so a file broken since the launch is never read by this run (its preflight passes).
     orchestration = tmp_path / "config" / "orchestration.yaml"
@@ -281,12 +284,16 @@ def test_a_coordinated_analysis_killed_mid_batch_after_its_acceptance_and_in_rou
                      # list_env was in flight at the first kill: answered as interrupted, never run.
                      worker: ["band_pa_summary", "write_report", "turn_end", "write_report", "turn_end"]}, acted
 
-    # A finished run: its resume is refused by the CLI and its result kept; the detached client reconnects.
-    before = run.result.read_text(encoding="utf-8")
+    # A finished run: its resume is refused by the CLI, its ledger ending with that refusal's end and the
+    # run still read as finished; the detached client reconnects.
     refused = subprocess.run([sys.executable, "-m", "auto_research", "--run-id", run.run_id, "--resume",
                               "--human", "none"], capture_output=True, text=True, timeout=180, cwd=REPO)
     assert refused.returncode != 0 and "finished; there is nothing to resume" in refused.stderr, refused.stderr[-3000:]
-    assert run.result.read_text(encoding="utf-8") == before and json.loads(before)["status"] == "done"
+    assert _ends_refused(run.ledger)
+    from auto_research.graph.detached import run_outcome
+    from auto_research.sandbox.workspace import run_dir
+
+    assert run_outcome(run_dir(run.run_id))["status"] == "finished"
     assert _of(_rows(run.ledger), "run.resume.refused")
     again = run.leg(5)
     assert again.verdict.title and not run.called(5, "rev")
@@ -310,7 +317,7 @@ def test_spawned_children_killed_before_their_brief_and_after_their_report_resum
     # 3: the report is shown to the reviewer once; the human stops the run while the reviewer reads.
     stopped = run.leg(3)
     assert isinstance(stopped, UserInterruptionError), stopped
-    assert json.loads(run.result.read_text(encoding="utf-8"))["status"] == "interrupted"
+    assert run.rows()[-1]["event"] == "run.end" and run.rows()[-1]["data"]["status"] == "stopped"
     assert _counts(run, 3) == {"rev": 1}, "the second child's filed turn made no model call"
     shown_to_reviewer = run.called(3, "rev")[0]["text"]
     assert shown_to_reviewer.count(f"{second} (analyst) filed its report") == 1
@@ -675,7 +682,7 @@ def test_a_stopped_holders_open_link_is_closed_at_the_resume_and_no_coder_starts
 
 def test_a_run_whose_recorded_report_jobs_this_runtime_cannot_bind_is_refused(tmp_path, monkeypatch):
     """Review RC2 4: a run launched with report jobs lacking a class this runtime files (here the job and the
-    answer, RC2) is refused at resume before anything is written, its result.json untouched."""
+    answer, RC2) is refused at resume before anything is written, its ledger ending with run.end refused."""
     from auto_research.cli.main import main
     from auto_research.env import RUNTIME_DIR_ENV
     from auto_research.graph.runtime import ResumeRefused
@@ -684,7 +691,7 @@ def test_a_run_whose_recorded_report_jobs_this_runtime_cannot_bind_is_refused(tm
     from tests.fixtures.toolkit import repo_report_jobs
 
     monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
-    ledger, result = resolve_record("r1", "monitor.jsonl"), resolve_record("r1", "result.json")
+    ledger = resolve_record("r1", "monitor.jsonl")
     ledger.parent.mkdir(parents=True)
     jobs = {k: v for k, v in repo_report_jobs().items() if k not in ("job", "answer")}
     rows = [{"event": "run.start", "data": {"run_id": "r1", "ledger_format": LEDGER_FORMAT, "request": {"question": QUESTION},
@@ -692,10 +699,9 @@ def test_a_run_whose_recorded_report_jobs_this_runtime_cannot_bind_is_refused(tm
             {"event": "run.interrupted", "data": {"run_id": "r1"}}]
     ledger.write_text("".join(json.dumps({"run_id": "r1", "sequence": i + 1, "team": "run", "level": 1,
                                           "summary": "s", **row}) + "\n" for i, row in enumerate(rows)))
-    result.write_text('{"status": "interrupted"}', encoding="utf-8")
     with pytest.raises(ResumeRefused, match="recorded report jobs this runtime cannot bind"):
         main(["--run-id", "r1", "--resume", "--human", "none"])
-    assert result.read_text(encoding="utf-8") == '{"status": "interrupted"}'
+    assert _ends_refused(ledger)
     (refused,) = [json.loads(line) for line in ledger.read_text().splitlines()
                   if json.loads(line)["event"] == "run.resume.refused"]
     assert "report_jobs.job: list the class's job names" in refused["data"]["error"]
@@ -704,8 +710,8 @@ def test_a_run_whose_recorded_report_jobs_this_runtime_cannot_bind_is_refused(tm
 def test_a_run_started_before_the_lineage_job_is_refused_at_resume(tmp_path, monkeypatch):
     """Value boxes row 6: a run launched before ``citations_lineage`` recorded job lists without it, which
     this runtime refuses to bind (the job is required of every result class and the answer), so the run
-    is refused at resume before anything is written, the refusal naming the job, its result.json
-    untouched; its reports are never judged without the lineage job."""
+    is refused at resume before anything is written, the refusal naming the job, its ledger ending with
+    run.end refused; its reports are never judged without the lineage job."""
     from auto_research.cli.main import main
     from auto_research.env import RUNTIME_DIR_ENV
     from auto_research.graph.runtime import ResumeRefused
@@ -714,7 +720,7 @@ def test_a_run_started_before_the_lineage_job_is_refused_at_resume(tmp_path, mon
     from tests.fixtures.toolkit import repo_report_jobs
 
     monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
-    ledger, result = resolve_record("r1", "monitor.jsonl"), resolve_record("r1", "result.json")
+    ledger = resolve_record("r1", "monitor.jsonl")
     ledger.parent.mkdir(parents=True)
     jobs = {k: [j for j in v if j != "citations_lineage"] for k, v in repo_report_jobs().items()}
     rows = [{"event": "run.start", "data": {"run_id": "r1", "ledger_format": LEDGER_FORMAT, "request": {"question": QUESTION},
@@ -722,10 +728,9 @@ def test_a_run_started_before_the_lineage_job_is_refused_at_resume(tmp_path, mon
             {"event": "run.interrupted", "data": {"run_id": "r1"}}]
     ledger.write_text("".join(json.dumps({"run_id": "r1", "sequence": i + 1, "team": "run", "level": 1,
                                           "summary": "s", **row}) + "\n" for i, row in enumerate(rows)))
-    result.write_text('{"status": "interrupted"}', encoding="utf-8")
     with pytest.raises(ResumeRefused, match="recorded report jobs this runtime cannot bind"):
         main(["--run-id", "r1", "--resume", "--human", "none"])
-    assert result.read_text(encoding="utf-8") == '{"status": "interrupted"}'
+    assert _ends_refused(ledger)
     (refused,) = [json.loads(line) for line in ledger.read_text().splitlines()
                   if json.loads(line)["event"] == "run.resume.refused"]
     for name in ("analyst_report", "analyst_report", "reviewer_report", "literature_report", "answer"):
@@ -767,21 +772,20 @@ def test_the_cli_keeps_a_finished_runs_result_when_its_resume_is_refused(tmp_pat
     from auto_research.sandbox.workspace import resolve_record
 
     monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
-    ledger, result = resolve_record("r1", "monitor.jsonl"), resolve_record("r1", "result.json")
+    ledger = resolve_record("r1", "monitor.jsonl")
     ledger.parent.mkdir(parents=True)
     rows = [{"event": "run.start", "data": {"run_id": "r1", "ledger_format": 5}},
             {"event": "run.finish", "data": {"run_id": "r1"}}]
     ledger.write_text("".join(json.dumps({"run_id": "r1", "sequence": i + 1, "team": "run", "level": 1,
                                           "summary": "s", **row}) + "\n" for i, row in enumerate(rows)))
-    result.write_text('{"status": "done"}', encoding="utf-8")
     with pytest.raises(ResumeRefused, match="finished"):
         main(["--run-id", "r1", "--resume", "--human", "none"])
-    assert result.read_text(encoding="utf-8") == '{"status": "done"}'
+    assert _ends_refused(ledger)
 
 
 def test_a_run_launched_before_report_jobs_were_recorded_is_refused_and_keeps_its_marker(tmp_path, monkeypatch):
     """Row RC0: a stopped run launched in ledger format 2 (its seat files name ``validators``) is refused as
-    an old-format run through the CLI, before any seat file is read, its ``result.json`` untouched."""
+    an old-format run through the CLI, before any seat file is read, its ledger ending with ``run.end`` refused."""
     from auto_research.cli.main import main
     from auto_research.env import RUNTIME_DIR_ENV
     from auto_research.graph.runtime import ResumeRefused
@@ -789,7 +793,7 @@ def test_a_run_launched_before_report_jobs_were_recorded_is_refused_and_keeps_it
     from auto_research.units.seats import seats_dir
 
     monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
-    ledger, result = resolve_record("r1", "monitor.jsonl"), resolve_record("r1", "result.json")
+    ledger = resolve_record("r1", "monitor.jsonl")
     ledger.parent.mkdir(parents=True)
     rows = [{"event": "run.start", "data": {"run_id": "r1", "ledger_format": 2}},
             {"event": "run.interrupted", "data": {"run_id": "r1"}}]
@@ -797,28 +801,25 @@ def test_a_run_launched_before_report_jobs_were_recorded_is_refused_and_keeps_it
                                           "summary": "s", **row}) + "\n" for i, row in enumerate(rows)))
     seats_dir("r1").mkdir(parents=True)
     (seats_dir("r1") / "analyst_lead.yaml").write_text("name: analyst_lead\nvalidators: [lead_turn_problems]\n")
-    result.write_text('{"status": "interrupted"}', encoding="utf-8")
     from auto_research.graph.router import FORMAT_CHANGES
     from auto_research.monitor.events import LEDGER_FORMAT
 
     with pytest.raises(ResumeRefused, match=f"recorded in ledger format 2, this runtime reads format {LEDGER_FORMAT}"):
         main(["--run-id", "r1", "--resume", "--human", "none"])
-    assert result.read_text(encoding="utf-8") == '{"status": "interrupted"}'
+    assert _ends_refused(ledger)
     (refused,) = [json.loads(line) for line in ledger.read_text().splitlines()
                   if json.loads(line)["event"] == "run.resume.refused"]
     assert FORMAT_CHANGES[LEDGER_FORMAT] in refused["data"]["error"]  # what the current format changed
 
 
 def test_a_resume_of_a_run_whose_process_still_runs_is_refused_and_writes_nothing(tmp_path, monkeypatch):
-    """Every launch records its process (``RunLaunch.start``); a resume from any entry, the CLI here, is
-    refused while that process runs, before anything is written to the live run's ledger or marker."""
-    import subprocess as sp
-
+    """A run's process holds its lock (row L); a resume from any entry, the CLI here, is refused while
+    another process holds it, before anything is written to the live run's ledger."""
     from auto_research.cli.main import main
     from auto_research.env import RUNTIME_DIR_ENV
-    from auto_research.graph.detached import _proc_create_time
-    from auto_research.graph.runtime import RUN_PROCESS_FILE, ResumeRefused, run_process_record
-    from auto_research.sandbox.workspace import ledger_dir, resolve_record
+    from auto_research.graph.runtime import ResumeRefused
+    from auto_research.sandbox.workspace import resolve_record
+    from tests.test_run_lock import _holder, _stop
 
     monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
     ledger = resolve_record("r1", "monitor.jsonl")
@@ -826,19 +827,13 @@ def test_a_resume_of_a_run_whose_process_still_runs_is_refused_and_writes_nothin
     ledger.write_text(json.dumps({"run_id": "r1", "sequence": 1, "team": "run", "level": 1, "summary": "s",
                                   "event": "run.start", "data": {"run_id": "r1", "ledger_format": 5}}) + "\n")
     before = ledger.read_bytes()
-    live = sp.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    live = _holder("r1")
     try:
-        import socket
-
-        (ledger_dir("r1") / RUN_PROCESS_FILE).write_text(json.dumps(
-            {"host": socket.gethostname(), "pid": live.pid, "create_time": _proc_create_time(live.pid)}))
-        with pytest.raises(ResumeRefused, match=f"still running \\(pid {live.pid}\\)"):
+        with pytest.raises(ResumeRefused, match="r1 is still running"):
             main(["--run-id", "r1", "--resume", "--human", "none"])
-        assert ledger.read_bytes() == before and not resolve_record("r1", "result.json").exists()
-        assert run_process_record("r1")["pid"] == live.pid
+        assert ledger.read_bytes() == before
     finally:
-        live.kill()
-        live.wait()
+        _stop(live)
 
 
 def test_a_resumed_runs_start_resumes_what_each_seat_was_doing_and_wakes_only_an_idle_seat():
@@ -894,7 +889,7 @@ def test_a_resume_attended_otherwise_than_its_launch_is_refused_naming_the_chann
                                                                                 given, said):
     """Main's ruling S1-7: the root's route turns are keyed on whether a human attends, so a resume
     attended otherwise than its launch recorded (``run.start`` ``human_attended``, ``human_channel``) is
-    refused before anything is written, naming the channel, its result.json untouched."""
+    refused before anything is written, naming the channel, its ledger ending with run.end refused."""
     from auto_research.env import RUNTIME_DIR_ENV
     from auto_research.graph.runtime import ResumeRefused, run_research
     from auto_research.monitor.events import LEDGER_FORMAT
@@ -905,7 +900,7 @@ def test_a_resume_attended_otherwise_than_its_launch_is_refused_naming_the_chann
             raise AssertionError("never asked")
 
     monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
-    ledger, result = resolve_record("r1", "monitor.jsonl"), resolve_record("r1", "result.json")
+    ledger = resolve_record("r1", "monitor.jsonl")
     ledger.parent.mkdir(parents=True)
     rows = [{"event": "run.start", "data": {"run_id": "r1", "ledger_format": LEDGER_FORMAT, "request": {"question": QUESTION},
                                             "report_formats": ["jsonl"], "human_attended": launched,
@@ -913,13 +908,12 @@ def test_a_resume_attended_otherwise_than_its_launch_is_refused_naming_the_chann
             {"event": "run.interrupted", "data": {"run_id": "r1"}}]
     ledger.write_text("".join(json.dumps({"run_id": "r1", "sequence": i + 1, "team": "run", "level": 1,
                                           "summary": "s", **row}) + "\n" for i, row in enumerate(rows)))
-    result.write_text('{"status": "interrupted"}', encoding="utf-8")
     before = ledger.read_text()
     with pytest.raises(ResumeRefused, match="attending|human attending"):
         asyncio.run(run_research(None, run_id="r1", resume=True, monitor_jsonl=ledger,
                                  human_handler=Handler() if given else None,
                                  human_channel=None if given else "none"))
-    assert result.read_text(encoding="utf-8") == '{"status": "interrupted"}'
+    assert _ends_refused(ledger)
     (refused,) = [json.loads(line) for line in ledger.read_text().splitlines()[len(before.splitlines()):]
                   if json.loads(line)["event"] == "run.resume.refused"]
     assert said in refused["data"]["error"]

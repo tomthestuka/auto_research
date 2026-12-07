@@ -442,7 +442,7 @@ _BOOKKEEPING_EVENTS = frozenset({"cost.call", "provider.key_rotation", "run.summ
 #: close it: closing it would change the pipeline being measured, on the strength of a behaviour no
 #: run has yet been observed to exhibit. So a trial in which nothing touched them is clean, and a
 #: trial in which something did is a contaminated trial we know about rather than one we do not.
-SEAT_NAMING_ARTIFACTS: tuple[str, ...] = ("backend.log", "monitor.jsonl", "result.json")
+SEAT_NAMING_ARTIFACTS: tuple[str, ...] = ("backend.log", "monitor.jsonl")
 
 
 def scan_actor_reads(path: Path) -> list[str]:
