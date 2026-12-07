@@ -166,3 +166,16 @@ describe('row F2 — a finished run\'s stream', () => {
     expect(screen.queryByText(/Reconnecting|Disconnected/)).not.toBeInTheDocument()
   })
 })
+
+describe('row F2 — a stream the server cannot follow', () => {
+  xtest('F2 a terminal `error {reason}` shows the reason on the run and never reconnects', async () => {
+    renderAt('/runs/r-live')
+    await waitFor(() => expect(openConnections('r-live')).toHaveLength(1))
+    const conn = openConnections('r-live')[0]
+    conn.send('error', 4, { reason: 'the ledger cannot be read' })
+    conn.close()
+    expect(await screen.findByText('the ledger cannot be read')).toBeInTheDocument()
+    await new Promise((r) => setTimeout(r, 200))
+    expect(connections).toHaveLength(1)
+  })
+})

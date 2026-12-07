@@ -196,13 +196,14 @@ describe('row R — run view', () => {
     await waitFor(() => expect(requestsTo('POST', '/api/runs/r-stopped/resume')).toHaveLength(1))
   })
 
-  xtest('R8 Report lists the versions, the latest first, each opening in a new tab; none before the first', async () => {
+  xtest('R8 Report lists the versions, the latest first, each opening in a new tab (noopener, never framed); none before the first', async () => {
     const done = await open('/runs/r-done')
     const { user } = done
     await user.click(await screen.findByRole('button', { name: /Report v2/ }))
     const html = await screen.findAllByRole('menuitem', { name: /report\.html/ })
     expect(html[0]).toHaveAttribute('href', `${window.location.origin}/api/runs/r-done/reports/2/report.html`)
     expect(html[0]).toHaveAttribute('target', '_blank')
+    expect(html[0].getAttribute('rel') ?? '').toMatch(/\bnoopener\b/)
     expect(html[1]).toHaveAttribute('href', `${window.location.origin}/api/runs/r-done/reports/1/report.html`)
     done.unmount()
     await open('/runs/r-stopped')

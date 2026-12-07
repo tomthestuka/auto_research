@@ -232,7 +232,7 @@ describe('row D — new run', () => {
   })
 
   xtest('D7 a running duplicate blocks with "Open it"', async () => {
-    server.use(http.post('*/api/runs', () => HttpResponse.json({ duplicate: 'running', run_id: 'r-live' }, { status: 409 })))
+    server.use(http.post('*/api/runs', () => HttpResponse.json({ duplicate: 'running', run_id: 'r-live', run_state: 'running' }, { status: 409 })))
     const { user } = renderAt('/new')
     await typeQuestion(user)
     await user.click(button('Launch'))
@@ -245,18 +245,20 @@ describe('row D — new run', () => {
   xtest('D7 "Launch as new run" posts again with new_id', async () => {
     let calls = 0
     server.use(http.post('*/api/runs', () => (++calls === 1
-      ? HttpResponse.json({ duplicate: 'finished', run_id: 'r-done' }, { status: 409 })
+      ? HttpResponse.json({ duplicate: 'finished', run_id: 'r-done', run_state: 'finished' }, { status: 409 })
       : HttpResponse.json({ run_id: 'r-new2' }, { status: 201 }))))
     const { user } = renderAt('/new')
     await typeQuestion(user)
     await user.click(button('Launch'))
-    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Launch as new run' }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(within(dialog).queryByRole('button', { name: 'Resume it' })).not.toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Launch as new run' }))
     await waitFor(() => expect(location()).toBe('/runs/r-new2'))
     expect(posted('/api/runs', 1)).toMatchObject({ new_id: true })
   })
 
-  xtest('D7 a resumable duplicate offers "Resume it"', async () => {
-    server.use(http.post('*/api/runs', () => HttpResponse.json({ duplicate: 'finished', run_id: 'r-stopped' }, { status: 409 })))
+  xtest('D7 a duplicate whose run_state is stopped, failed or died offers "Resume it"', async () => {
+    server.use(http.post('*/api/runs', () => HttpResponse.json({ duplicate: 'finished', run_id: 'r-stopped', run_state: 'stopped' }, { status: 409 })))
     const { user } = renderAt('/new')
     await typeQuestion(user)
     await user.click(button('Launch'))
@@ -266,7 +268,7 @@ describe('row D — new run', () => {
   })
 
   xtest('D7 Cancel closes the duplicate popover and stays', async () => {
-    server.use(http.post('*/api/runs', () => HttpResponse.json({ duplicate: 'running', run_id: 'r-live' }, { status: 409 })))
+    server.use(http.post('*/api/runs', () => HttpResponse.json({ duplicate: 'running', run_id: 'r-live', run_state: 'running' }, { status: 409 })))
     const { user } = renderAt('/new')
     await typeQuestion(user)
     await user.click(button('Launch'))

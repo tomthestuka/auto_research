@@ -1004,6 +1004,25 @@
      },
      "run_id": {
       "type": "string"
+     },
+     "run_state": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "running",
+         "finished",
+         "stopped",
+         "failed",
+         "died"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "The existing run's state: Resume is offered for stopped, failed and died."
      }
     },
     "required": [
@@ -1106,6 +1125,19 @@
       "type": "string"
      }
     }
+   },
+   "StreamError": {
+    "type": "object",
+    "additionalProperties": false,
+    "description": "Terminal stream event `error`: the server cannot follow the run; the web shows the reason and does not reconnect.",
+    "properties": {
+     "reason": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "reason"
+    ]
    }
   }
  }
