@@ -805,7 +805,8 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
     resolve its own results only.
   - What reaches the model passes `_for_reader`: every string through the agent view's printer
     (`provenance.bindings.render_values`: each cited value in its box, `⟦evidence 2.72 h#/k⟧`, a typed
-    number as text, a written `⟦`/`⟧` as a bracket); a child's delivered report the same way.
+    number as text, a written `⟦`/`⟧` as a bracket); a child's delivered report the same way, printed from
+    `_reader_segments` (`bindings.json_segments`), the segments recorded on its delivery (row T2).
   - `last_tool_results` → `list[ToolResult]` — populated by the latest ReAct loop.
   - `_restore_received(rows)` (an `AnalystAgent` override): after the unit's own, every child report
     delivered to it (`inbox.put` kind `report` with `figures`) folded into the catalog again in put
@@ -1175,3 +1176,6 @@ Rulings in force (detail in the body where it states current behaviour):
 - 2026-12-04 — `conventions.md` "How the team talks": a response's calls run in order and a long call holds the rest (send a hand-off or `message` first); a brief's time limit counts from its arrival, read with `date` in the shell (user ruling; the S7 audit's prompt gaps).
 - 2026-12-04 — Row TT: `Role.stop_gate` (the unit's `guard.stop.StopGate` over its run_control, recording
   `unit.stop.held` through `_record`), passed to its loop (`gate=`) and its door (`role_door`).
+- 2026-12-07 — Row T2 (module ui_runtime): `roles._reader_segments(item, store)`, a report as its reader reads it
+  delivered, as recorded segments (`bindings.json_segments(…, indent=1)`; prints to
+  `json.dumps(_for_reader(item, store), ensure_ascii=False, indent=1)`).

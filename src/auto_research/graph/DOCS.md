@@ -220,7 +220,7 @@ nothing re-spawns recursively.
   `RUN_FINISH`, `RAN_PREFIXES`, `END_REPLY = "done"`, `HUMAN_SENT`, `HUMAN_REPLY`, `HUMAN_ENDS`;
   `route_key(n)` (`route@<n>`); `RouteState` (`n`, `started`, `reply`, `files`, `replies`,
   `published`, `ended`, `sent`, `human_end`) and `route_replay(rows) -> RouteState`; `RouteResult`; `Router`;
-  `version_dir(run_id, k)` (`report/v<k>/` with `figures/`); `report_message(report, *, attached)`;
+  `version_dir(run_id, k)` (`report/v<k>/` with `figures/`; `version_path(run_id, k)` the same folder, made by nothing); `report_message(report, *, attached)`;
   `FORMAT_CHANGES`; `resume_refusal(rows, run_id)`; `recorded_launch(rows)`;
   `launch_mismatch(launched, *, request, topology, report_formats)`; `topology_sha256(topology)` (the
   canonical hash: the serialized mapping, keys sorted); `topology_difference(recorded, given) -> str |
@@ -446,3 +446,6 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   and the stop checklist count the human told only through a channel's own `notify` (ruling 5).
 - 2026-12-07 — Row T1 review: the stop checklist on a UI-only edge is step `stop_checklist_recorded` (bounded and
   cancel-safe as every step); `check_launch` reads a missing channel as unattended (one `/channel` problem).
+- 2026-12-07 — Row T2 (module ui_runtime): `router.version_path(run_id, version)`, the report version's folder
+  created by nothing (`version_dir` makes it over it); `detached.check_run_id`, the path-safe rule
+  `resolve_run_id` holds a named run to.
