@@ -98,7 +98,29 @@ def build_parser() -> argparse.ArgumentParser:
             "pinned --run-id."
         ),
     )
+    parser.add_argument(
+        "--check",
+        type=Path,
+        metavar="FILE.json",
+        help=("Run the launch's model-free checks on a file holding {request, topology, channel} and print "
+              "[{path, message}] (a JSON pointer into the file's object); exit 0 when none, 1 otherwise. "
+              "Runs nothing and writes nothing."),
+    )
     return parser
+
+
+def _check(path: Path) -> int:
+    """``--check``: the launch's no-model checks of ``path`` (``graph.runtime.check_launch``) as JSON on stdout."""
+    from auto_research.graph.runtime import check_launch
+
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        found = [{"path": "", "message": f"{path}: cannot be read as JSON ({exc})"}]
+    else:
+        found = asyncio.run(check_launch(payload))
+    print(json.dumps(found))
+    return 1 if found else 0
 
 
 def _result_path(run_id: str) -> Path:
@@ -132,6 +154,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.check is not None:
+        return _check(args.check)
     try:
         chatter = validate_chatter(args.chatter)
     except ValueError as exc:

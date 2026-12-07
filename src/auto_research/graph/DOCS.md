@@ -383,3 +383,7 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   an absent key (a run launched before row ON) resuming without the overseer; no `LEDGER_FORMAT` bump.
 - 2026-12-07 — Row B (module ui_runtime): `detached.topology_file` factored out of `run_research_nohup`;
   `run_research` mints its id with `run_access.new_run_id`.
+- 2026-12-07 — Row C (module ui_runtime): `async check_launch(payload) -> [{path, message}]` (the `--check` entry:
+  request validation, `launch_topology`, then `check_seat_topology` with `human_attended` from the channel; a
+  `SeatError` pointed at `/topology/seats/<index>/<field>`, a definition field under `edits`); `check_seat_topology`
+  takes `human_attended`.

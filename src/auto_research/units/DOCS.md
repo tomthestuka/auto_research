@@ -2262,3 +2262,5 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   the grants and caps let go, and a run in which nothing spawns never calls it. `SEAT_EDITS` and
   `seat_edit_problem` removed with the launch switch that carried them (main's ruling Q1: its model is the
   `overseer` role); `run.start` records `overseer: true`; a run recorded without it resumes without it.
+- 2026-12-07 — Row C (module ui_runtime): `SeatError` gains `seat` and `field` (structured, `None` where a refusal names
+  none; messages unchanged), set where it is raised in `units/seats.py` and `graph.runtime.check_seat_topology`.
