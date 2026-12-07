@@ -387,7 +387,8 @@ class SeatRouter:
             "channel.reply", level=3, actor=query.asked_by,
             summary=f"human → {query.asked_by}: {_cap(response.answer or '', 80)}",
             data={"query_id": query.id, "answer": response.answer or "",
-                  "files": minted, "notes": list(getattr(response, "notes", ()) or ())},
+                  "files": minted, "notes": list(getattr(response, "notes", ()) or ()),
+                  "source": getattr(response, "source", None)},
         )
 
     # ── resuming a dormant seat ──────────────────────────────────────────────

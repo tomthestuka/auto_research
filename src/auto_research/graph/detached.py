@@ -400,7 +400,7 @@ async def run_research_nohup(
     if human_channel == "cli":
         raise ValueError(
             "run_research_nohup runs detached (no stdin), so human_channel='cli' cannot "
-            "work — use 'telegram'/'slack'/'none'."
+            "work — use 'ui'/'telegram'/'slack'/'none'."
         )
     if overwrite and resume:
         raise ValueError("overwrite=True and resume=True are mutually exclusive: overwrite "

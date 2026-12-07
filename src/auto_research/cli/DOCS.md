@@ -34,9 +34,10 @@ the run, and prints the root's last report (whether it was accepted, and its rat
   marker `result.json`: `done`, `interrupted` (exit 130), `failed` (a crash, re-raised); a refused
   resume (`graph.runtime.ResumeRefused`: the run's process still alive, an old-format ledger, a
   finished run, a launch mismatch) writes none: a finished run stays `done`, a live run keeps going (R2h).
-- `--human {auto,cli,none,slack,whatsapp}` (default `auto`): the raise-to-human channel a
+- `--human {auto,cli,none,slack,telegram,ui,whatsapp}` (default `auto`): the raise-to-human channel a
   blocked agent uses, passed as `run_research(human_channel=…)`. `auto` picks the terminal
-  (stdin) when interactive, else the configured connector; `none` runs headless.
+  (stdin) when interactive, else the configured connector; `ui` takes answers from the agent map
+  only; `none` runs headless.
 
 ## Dependencies
 - External: `python-dotenv`.
@@ -82,3 +83,4 @@ the run, and prints the root's last report (whether it was accepted, and its rat
 - 2026-12-07 — Row C (module ui_runtime): `--check FILE.json` ({request, topology, channel}) prints the launch's no-model
   checks as `[{path, message}]` (a JSON pointer into the file; `graph.runtime.check_launch`), exit 0 when none, 1
   otherwise; runs nothing and writes nothing (main's rulings Q2, Q3).
+- 2026-12-07 — Row H (module ui_runtime): `--human ui` (answers from the agent map only).

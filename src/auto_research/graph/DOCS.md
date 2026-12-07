@@ -35,7 +35,7 @@ brief to it (Q1).
   the PDF through `hitl.attachments.resolve_attachments`) and reads the reply: `done` (trimmed, any
   case, no file), an unattended run (no handler) and a handler `TimeoutError` end the run
   (`run.human.done` / `.unattended` / `.timeout`); any other reply is recorded (`run.human.reply
-  {version, answer, files, notes}`, its files minted by `hitl.attachments.mint_reply_attachments`) and
+  {version, answer, files, notes, source}`, `source` where the answer came from, its files minted by `hitl.attachments.mint_reply_attachments`) and
   starts the root's next turn. A root without the human edge runs one turn from its brief
   (`Unit.run_brief`, keyed `route@0`; its brief the seat's, else the request). A failure of the root's
   turn ends the run (its parent is the human); a child's failure is told to its parent
@@ -392,3 +392,8 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   takes `human_attended`.
 - 2026-12-07 — Row U (module ui_runtime): `wire_seats(commands_to=)`: the run's command context built once for a
   command-capable handler and each object named (the run's UI socket), which takes it unguarded.
+- 2026-12-07 — Row H (module ui_runtime): `run.human.reply` data gains `source`; `run_research` binds the
+  human edge (`hitl.edge.HumanEdge`) to the run's monitor and run control once each exists
+  (`runtime._bind_edge`); `_channel_name` reads an edge's `channel_name` (its channel's class, as recorded
+  before row H, so a resume's attendance check of an earlier run matches; `ui` for a UI-only run); the CLI's
+  `--human` and the detached client take `ui`.

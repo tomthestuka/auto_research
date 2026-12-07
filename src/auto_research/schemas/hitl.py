@@ -91,4 +91,7 @@ class HumanResponse(MessageModel):
     # The connector's notes about what did not travel (an attachment too large to send or to
     # download), kept apart from ``answer`` so the human's receipt holds only the human's words.
     notes: list[str] = Field(default_factory=list)
+    # Where the answer came from: ``ui`` (the agent map), or the channel's own name (``telegram``, ``cli``);
+    # ``None`` from a handler that names none (``hitl.edge.HumanEdge`` derives one, step 6b row H).
+    source: str | None = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))

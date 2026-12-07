@@ -109,7 +109,23 @@ fabrication, no silent hang: with no handler wired `human` is not an address, an
   concrete handler by precedence (explicit handler → explicit channel → **auto**, where
   `sys.stdin.isatty()` → CLI else the `orchestration.yaml: human_channel` default).
   `build_human_handler` is the name→connector factory. `make_human_channel_check` builds the
-  launch-time preflight ping (decision #5).
+  launch-time preflight ping (decision #5). Every attended handler leaves `resolve_handler` wrapped in
+  one `HumanEdge` (an edge is kept as it is; `None` stays `None`).
+- **`edge.py`** — the human edge on two front-ends (step 6b row H, user ruling 2026-12-07):
+  `HumanEdge(inner, *, monitor=None, run_control=None)` is every attended run's handler. Its call registers
+  the question open and waits on the channel's own call (`inner`) and on an answer from the UI at once; the
+  first answer wins and the other wait is cancelled (an answer the UI was told was taken wins a tie; a
+  channel answer that finished in the same moment is recorded `hitl.answer_dropped {query_id, source,
+  text}`). A blank UI answer is refused. A UI answer is echoed to the channel through its `notify`
+  ("Answered from the UI: …") in a task beside the answer's delivery (the run control's background
+  tasks once bound), so a slow channel delays nothing; a failed echo is recorded `hitl.echo_error`, the
+  answer stands. With no inner (`--human ui`) the wait is
+  `commands.wait_reply_or_stop`, bounded by `resolve.response_timeout_s()`: a stop returns
+  `STOP_SENTINEL`, the window's end raises `TimeoutError`. Every other attribute is the channel's
+  (`attach_commands`, `in_flight_commands`, `start`, `aclose`, …), so the edge offers what its channel
+  offers. `HumanResponse.source` is `ui` for a UI answer, else the connector's own (`telegram`, `cli`),
+  else a name derived from the channel. The preflight ping goes through the edge, so the UI answers it
+  on a UI-only run.
 - **Connectors** (`cli.py`, `slack.py`, `telegram.py`, `whatsapp.py`) — each a `HumanHandler`.
   The Slack/Telegram/Twilio clients are injectable so the send/reply logic is unit-tested without
   those libraries or any network; the real clients are imported lazily inside their `_build_*`
@@ -196,7 +212,8 @@ directly) so the preflight can import it without pulling the graph/LLM stack.
   `HumanInputRequired` when `handler is None`.
 - `resolve_handler(human_handler, human_channel) -> HumanHandler | None` — the CLI-vs-library
   decision; explicit handler/channel override the `isatty` auto-detect.
-- `build_human_handler(name, **cfg) -> HumanHandler | None` — `cli|slack|telegram|whatsapp|none`;
+- `build_human_handler(name, **cfg) -> HumanHandler | None` — `cli|slack|telegram|ui|whatsapp|none`
+  (`ui`: a `HumanEdge` with no channel);
   raises `ValueError` on an unknown name and a clear `RuntimeError` when a selected
   connector's env keys are missing.
 - `make_human_channel_check(handler, *, timeout_s=None) -> Callable[[], Awaitable[None]]` —
@@ -311,6 +328,14 @@ protocol, §7).
 - `resolve_human(handler, query)` — call + normalize + fail-safe.
 - `resolve_handler(human_handler, human_channel)` — precedence resolver / auto-detect.
 - `build_human_handler(name, **cfg)` — name→connector factory.
+- `HumanEdge(inner, *, monitor=None, run_control=None)` (`edge.py`) — `__call__(query)`;
+  `answer(query_id, text, *, source="ui") -> (accepted, reason)` (reason `""` when taken, else saying the
+  question is not open); `open_ids()`; `notify(text)` (records `hitl.notice {text}`, then the channel's
+  `notify`); `bind(*, monitor=None, run_control=None)` (`run_research` gives each once it exists);
+  `channel_name` (the channel's class name, as `run.start` recorded it before row H, `ui` for none);
+  `inner`. `answer` and `open_ids` run on the run's event loop. `UI = "ui"`.
+- `cli._stdin_read()` — the one terminal read in flight, shared by every question: a read a timed-out or
+  UI-answered question left waiting serves the next question (a line typed while none waits is dropped).
 - `ping_timeout_s()` — preflight ping timeout from `orchestration.yaml`.
 - `response_timeout_s()` — the shared mid-run human-response window from `orchestration.yaml`
   (`human_response_timeout_s`, default 3600s/1h); every channel (CLI/Slack/WhatsApp) waits at
@@ -397,3 +422,11 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
 - 2026-12-07 — Row U review (`logs/dev/reviews/ui_runtime_U.md`): the close cuts calls still running (U-1) and
   removes only the file it bound (U-2); a fault answers 500 `{ok, text}`, its `hitl.answer` recorded (U-3); an
   empty body reads as `{}` (U-8).
+- 2026-12-07 — Row H (module ui_runtime): `edge.HumanEdge`, the human edge on two front-ends (a channel and
+  the UI; first answer wins, a UI answer echoed to the channel, `hitl.notice` lines); `resolve_handler`
+  wraps every attended handler in one; `build_human_handler("ui")`; `channel.reply` data gains `source`;
+  the Telegram and CLI connectors name theirs (`telegram`, `cli`); the terminal's read shared across
+  questions. Review (`logs/dev/reviews/ui_runtime_H.md`): a tie's channel answer recorded, the echo beside
+  the delivery, a blank UI answer refused. Residuals: a UI answer carries no files; the CLI's `input()`
+  stays waiting after a UI answer (its line goes to the next question); a channel that raises fails the
+  question even while the UI could still answer; a channel without `notify` (the CLI) hears no echo.

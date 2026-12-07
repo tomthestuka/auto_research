@@ -20,8 +20,6 @@ from auto_research.run_control import STOP_SENTINEL, RunControl
 from auto_research.schemas import HumanQuery
 from tests.doubles import ScriptedHuman
 
-pytestmark = pytest.mark.xfail(strict=True, reason="row H: the human edge on two front-ends not built")
-
 
 class _SilentPerson:
     """A channel whose person never answers (a Telegram chat nobody reads): its wait is cancelled when the UI
@@ -212,3 +210,71 @@ def test_a_seat_s_question_answered_from_the_ui_is_recorded_with_its_source(tmp_
     asyncio.run(go())
     replies = [row["data"] for row in read_rows(monitor.jsonl_path) if row["event"] == "channel.reply"]
     assert got and replies and replies[0]["source"] == "ui"
+
+
+def test_a_blank_ui_answer_is_refused_and_the_question_stays_open():
+    from auto_research.hitl.edge import HumanEdge
+
+    edge = HumanEdge(None)
+
+    async def go():
+        query = _query()
+        waiting = asyncio.create_task(edge(query))
+        await _until_open(edge, query.id)
+        accepted, reason = edge.answer(query.id, "  \n")
+        assert not accepted and "empty" in reason and edge.open_ids() == [query.id]
+        assert edge.answer(query.id, "2-8 keV")[0]
+        assert (await waiting).answer == "2-8 keV"
+
+    asyncio.run(go())
+
+
+def test_a_slow_channel_echo_does_not_hold_the_ui_s_answer():
+    from auto_research.hitl.edge import HumanEdge
+
+    class _SlowPost(_SilentPerson):
+        async def notify(self, text: str) -> None:
+            await asyncio.sleep(3600)
+
+    edge = HumanEdge(_SlowPost())
+
+    async def go():
+        query = _query()
+        waiting = asyncio.create_task(edge(query))
+        await _until_open(edge, query.id)
+        edge.answer(query.id, "use 2-8 keV")
+        response = await asyncio.wait_for(waiting, 2)
+        assert response.answer == "use 2-8 keV" and response.source == "ui"
+
+    asyncio.run(go())
+
+
+def test_a_channel_answer_arriving_with_the_ui_s_is_kept_on_the_ledger(tmp_path):
+    """The channel's call has finished, the edge has not yet read it, and the UI answers: the UI's answer
+    (which it was told was taken) wins, and the channel's words are recorded, never dropped unseen."""
+    from auto_research.hitl.edge import HumanEdge
+    from auto_research.schemas import HumanResponse
+
+    class _Quick(_SilentPerson):
+        def __call__(self, query):  # answers at once, so its call ends one loop step after it starts
+            return HumanResponse(query_id=query.id, answer="from my phone", source="telegram")
+
+    monitor = RunMonitor(run_id="r3", jsonl_path=tmp_path / "monitor.jsonl", chatter=10)
+    person = _Quick()
+    edge = HumanEdge(person, monitor=monitor)
+
+    async def go():
+        query = _query()
+        waiting = asyncio.create_task(edge(query))
+        await asyncio.sleep(0)  # the edge opens the question and starts the channel's call
+        await asyncio.sleep(0)  # the channel's call ends; the edge has not resumed
+        assert edge.answer(query.id, "from the UI")[0]
+        response = await waiting
+        await asyncio.sleep(0.05)
+        return query.id, response
+
+    query_id, response = asyncio.run(go())
+    assert (response.answer, response.source) == ("from the UI", "ui")
+    dropped = [row["data"] for row in read_rows(monitor.jsonl_path) if row["event"] == "hitl.answer_dropped"]
+    assert dropped == [{"query_id": query_id, "source": "telegram", "text": "from my phone"}]
+    assert any("was not taken" in notice for notice in person.notices)

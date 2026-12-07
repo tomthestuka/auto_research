@@ -45,14 +45,19 @@ def _orchestration_config() -> dict:
 
 
 def build_human_handler(name: str, **cfg: Any) -> HumanHandler | None:
-    """Construct a connector-backed handler by name (``cli|slack|whatsapp|none``).
+    """Construct a connector-backed handler by name (``cli|slack|telegram|ui|whatsapp|none``).
 
     Reads credentials from the environment inside each connector; a selected connector with
-    missing keys raises a clear error. ``none`` returns ``None`` (headless).
+    missing keys raises a clear error. ``none`` returns ``None`` (headless); ``ui`` a
+    :class:`~auto_research.hitl.edge.HumanEdge` with no channel (answers come from the agent map).
     """
     key = (name or "none").lower()
     if key == "none":
         return None
+    if key == "ui":
+        from auto_research.hitl.edge import HumanEdge
+
+        return HumanEdge(None)
     if key == "cli":
         from auto_research.hitl.cli import cli_stdin_handler
 
@@ -70,7 +75,7 @@ def build_human_handler(name: str, **cfg: Any) -> HumanHandler | None:
 
         return WhatsAppHandler(**cfg)
     raise ValueError(
-        f"unknown human channel {name!r}; expected cli|slack|telegram|whatsapp|none"
+        f"unknown human channel {name!r}; expected cli|slack|telegram|ui|whatsapp|none"
     )
 
 
@@ -82,17 +87,23 @@ def resolve_handler(
     Precedence: an explicit ``human_handler`` wins; else an explicit ``human_channel``; else
     **auto** — an interactive stdin (``isatty``) resolves to the CLI handler, otherwise
     (library/notebook/server) the ``human_channel`` default from ``orchestration.yaml`` (or
-    ``none``).
+    ``none``). Every attended handler is wrapped in one :class:`~auto_research.hitl.edge.HumanEdge`
+    (an edge is kept as it is), so the UI can answer beside the channel (step 6b row H); ``None``
+    stays ``None`` (nobody attends).
     """
-    if human_handler is not None:
+    from auto_research.hitl.edge import HumanEdge
+
+    if human_handler is None:
+        channel = (human_channel or "auto").lower()
+        if channel == "auto":
+            if _stdin_is_interactive():
+                channel = "cli"
+            else:
+                channel = str(_orchestration_config().get("human_channel", "none"))
+        human_handler = build_human_handler(channel)
+    if human_handler is None or isinstance(human_handler, HumanEdge):
         return human_handler
-    channel = (human_channel or "auto").lower()
-    if channel == "auto":
-        if _stdin_is_interactive():
-            channel = "cli"
-        else:
-            channel = str(_orchestration_config().get("human_channel", "none"))
-    return build_human_handler(channel)
+    return HumanEdge(human_handler)
 
 
 def _stdin_is_interactive() -> bool:

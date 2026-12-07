@@ -55,11 +55,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--human",
-        choices=("auto", "cli", "none", "slack", "telegram", "whatsapp"),
+        choices=("auto", "cli", "none", "slack", "telegram", "ui", "whatsapp"),
         default="auto",
         help=(
             "Channel a blocked agent uses to reach you. 'auto' (default) picks the terminal "
-            "(stdin) when interactive, else the configured connector. 'none' runs headless."
+            "(stdin) when interactive, else the configured connector. 'ui' takes answers from the "
+            "agent map only. 'none' runs headless."
         ),
     )
     parser.add_argument(
