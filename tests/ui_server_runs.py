@@ -159,19 +159,18 @@ def served(build: Callable[[int], Any]) -> Iterator[str]:
 
 @contextmanager
 def run_process(run_id: str) -> Iterator[Any]:
-    """A process that holds ``run_id`` as its run's process, through production's own record of it
-    (``graph.runtime.record_run_process``; ui_runtime row L's lock replaces it here, in this one place), so
-    ``run_access.is_running`` reads it as running; yields the process (``kill()`` it to end the run's
-    process as a crash does). Killed on exit."""
+    """A process that holds ``run_id``'s run lock as a run's process does (production's
+    ``run_lock.hold``), so ``run_access.is_running`` reads it as running; yields the process (``kill()`` it
+    to end the run's process as a crash does: the kernel releases the lock). Killed on exit."""
     import subprocess
     import sys
 
     process = subprocess.Popen([sys.executable, "-c",
-                                "import time; from auto_research.graph.runtime import record_run_process; "
-                                f"record_run_process({run_id!r}); print('ready', flush=True); time.sleep(600)"],
+                                "import time; from auto_research.run_lock import hold\n"
+                                f"with hold({run_id!r}):\n    print('ready', flush=True); time.sleep(600)"],
                                stdout=subprocess.PIPE, text=True)
     try:
-        assert process.stdout.readline().strip() == "ready", "the run's process recorded itself"
+        assert process.stdout.readline().strip() == "ready", "the run's process holds its lock"
         yield process
     finally:
         process.kill()

@@ -34,24 +34,32 @@ def _json(value: Any) -> Any:
     return json.loads(json.dumps(value, default=lambda model: model.model_dump(mode="json")))
 
 
-def _launches(monkeypatch) -> list[dict]:
+@pytest.fixture
+def launches(monkeypatch):
     """Stand in for the detached run process's start: record each command line (its run id, human channel,
-    and whether it resumes) and hand back the id of a process that has already ended."""
+    and whether it resumes) and start in its place a process that holds the run's lock as a starting
+    backend does (production's ``run_lock.hold``), which the launcher waits for; ended at teardown."""
     import subprocess
+    import sys
 
     from auto_research.graph import detached
 
     calls: list[dict] = []
+    started: list[subprocess.Popen] = []
 
     def spawn(argv, log_path, env=None):
-        calls.append({"argv": list(argv), "run_id": argv[argv.index("--run-id") + 1],
+        run_id = argv[argv.index("--run-id") + 1]
+        calls.append({"argv": list(argv), "run_id": run_id,
                       "human_channel": argv[argv.index("--human") + 1], "resume": "--resume" in argv})
-        ended = subprocess.Popen(["true"])
-        ended.wait()
-        return ended.pid
+        started.append(subprocess.Popen([sys.executable, "-c", "import time; from auto_research.run_lock import hold\n"
+                                         f"with hold({run_id!r}):\n    time.sleep(120)"]))
+        return started[-1].pid
 
     monkeypatch.setattr(detached, "_spawn_orphaned", spawn)
-    return calls
+    yield calls
+    for process in started:
+        process.kill()
+        process.wait()
 
 
 # ── quick: the design routes and refusals that need no run ────────────────────────────────────
@@ -129,11 +137,10 @@ def test_a_reports_files_are_served_and_nothing_beside_them(tmp_path, monkeypatc
 @pytest.mark.slow
 @pytest.mark.xfail(strict=True, reason="row S4b, after ui_runtime rows C (the launch check), L (the run lock) "
                                         "and B2 (`LaunchDuplicate.run_state`, main's ruling 8)")
-def test_a_launch_of_a_run_that_exists_is_a_duplicate(tmp_path, monkeypatch):
+def test_a_launch_of_a_run_that_exists_is_a_duplicate(tmp_path, monkeypatch, launches):
     from auto_research import run_access
 
     spawn_run(tmp_path, monkeypatch)
-    launches = _launches(monkeypatch)
     topology = run_access.run_topology(RUN_ID)
     request = run_access.run_summary(RUN_ID).question
     answer = _app().post("/api/runs", headers=ORIGIN, json={
@@ -144,12 +151,11 @@ def test_a_launch_of_a_run_that_exists_is_a_duplicate(tmp_path, monkeypatch):
 
 
 @pytest.mark.slow
-def test_a_launch_is_checked_then_started_under_the_id_production_chooses(tmp_path, monkeypatch):
+def test_a_launch_is_checked_then_started_under_the_id_production_chooses(tmp_path, monkeypatch, launches):
     from auto_research import run_access
     from auto_research.env import RUNTIME_DIR_ENV
 
     monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
-    launches = _launches(monkeypatch)
     request, topology = {"question": "What do the band ratios show?"}, run_access.default_topology()
     app = _app()
     answer = app.post("/api/runs", headers=ORIGIN, json={"request": request, "topology": topology, "channel": "ui"})
@@ -167,12 +173,11 @@ def test_a_launch_is_checked_then_started_under_the_id_production_chooses(tmp_pa
 
 
 @pytest.mark.slow
-def test_a_launch_the_check_refuses_is_422_with_pointers_and_starts_nothing(tmp_path, monkeypatch):
+def test_a_launch_the_check_refuses_is_422_with_pointers_and_starts_nothing(tmp_path, monkeypatch, launches):
     from auto_research import run_access
     from auto_research.env import RUNTIME_DIR_ENV
 
     monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
-    launches = _launches(monkeypatch)
     topology = run_access.default_topology()
     topology["seats"] = [dict(seat, parent=None) for seat in topology["seats"]]  # every seat a root
     body = {"request": {"question": "What do the band ratios show?"}, "topology": topology, "channel": "ui"}
@@ -186,11 +191,10 @@ def test_a_launch_the_check_refuses_is_422_with_pointers_and_starts_nothing(tmp_
 
 @pytest.mark.slow
 @NEEDS_L
-def test_a_resume_is_refused_with_productions_reason_or_relaunched(tmp_path, monkeypatch):
+def test_a_resume_is_refused_with_productions_reason_or_relaunched(tmp_path, monkeypatch, launches):
     from auto_research import run_access
 
     rows = spawn_run(tmp_path, monkeypatch)
-    launches = _launches(monkeypatch)
     app = _app()
     finished = app.post(f"/api/runs/{RUN_ID}/resume", headers=ORIGIN)
     assert finished.status_code == 409 and finished.json()["reason"], "a finished run is refused, with why"
@@ -205,14 +209,13 @@ def test_a_resume_is_refused_with_productions_reason_or_relaunched(tmp_path, mon
 
 
 @pytest.mark.slow
-def test_a_launch_on_a_channel_that_cannot_run_here_is_422_and_starts_nothing(tmp_path, monkeypatch):
+def test_a_launch_on_a_channel_that_cannot_run_here_is_422_and_starts_nothing(tmp_path, monkeypatch, launches):
     """Added after the code (row S4): a channel ``run_access.channels`` lists as unavailable here, or does
     not list, is a problem at ``/channel``, in the check and in the launch, which starts nothing."""
     from auto_research import run_access
     from auto_research.env import RUNTIME_DIR_ENV
 
     monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
-    launches = _launches(monkeypatch)
     app = _app()
     for channel in ("cli", "pigeon"):
         body = {"request": {"question": "What do the band ratios show?"}, "topology": run_access.default_topology(),
@@ -228,12 +231,11 @@ def test_a_launch_on_a_channel_that_cannot_run_here_is_422_and_starts_nothing(tm
 @pytest.mark.xfail(strict=True, reason="row S4b, after ui_runtime rows C and B2 (`run_access.launch` validates a "
                                         "run id, main's ruling 6)")
 @pytest.mark.parametrize("run_id", ["..", "2026/12/07", "a b"])
-def test_a_launch_under_an_id_that_names_no_run_folder_is_422_at_run_id(run_id, tmp_path, monkeypatch):
+def test_a_launch_under_an_id_that_names_no_run_folder_is_422_at_run_id(run_id, tmp_path, monkeypatch, launches):
     from auto_research import run_access
     from auto_research.env import RUNTIME_DIR_ENV
 
     monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
-    launches = _launches(monkeypatch)
     answer = _app().post("/api/runs", headers=ORIGIN, json={
         "request": {"question": "What do the band ratios show?"}, "topology": run_access.default_topology(),
         "channel": "ui", "run_id": run_id})
