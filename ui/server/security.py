@@ -45,8 +45,8 @@ def origins(port: int) -> frozenset[str]:
 
 
 def token_matches(given: str, token: str) -> bool:
-    """Whether ``given`` is the start token (constant time)."""
-    return secrets.compare_digest(given.encode(), token.encode())
+    """Whether ``given`` is the start token (constant time); an empty token signs nobody in."""
+    return bool(token) and secrets.compare_digest(given.encode(), token.encode())
 
 
 def cookie_name(port: int) -> str:
@@ -115,12 +115,13 @@ class SignedIn:
 
 def walls(*, port: int) -> list[Middleware]:
     """The middleware list, outermost first; the cookie's key is fresh for each app, so a cookie from
-    another start does not read."""
+    another start does not read, and it carries no age (a browser-session cookie): a signature's age is
+    read from the clock, which can step back."""
     return [
         Middleware(Csp),
         Middleware(TrustedHostMiddleware, allowed_hosts=list(HOSTS)),
         Middleware(OriginCheck, port=port),
         Middleware(SessionMiddleware, secret_key=secrets.token_urlsafe(32), session_cookie=cookie_name(port),
-                   same_site="strict", https_only=False),
+                   same_site="strict", https_only=False, max_age=None),
         Middleware(SignedIn),
     ]

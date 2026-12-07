@@ -46,7 +46,8 @@ def create_app(*, token: str, port: int, dist: Path) -> FastAPI:
 
 class _Bundle:
     """What no route matched: an unknown ``/api`` path or a write is a 404; any other read is the
-    bundle's file (StaticFiles' lookup, which keeps it inside ``dist``), else its ``index.html``."""
+    bundle's file (StaticFiles' lookup, which keeps it inside ``dist``), else its ``index.html`` (the
+    web's own routes; never for a missing ``/assets/`` file, which is a 404)."""
 
     def __init__(self, dist: Path) -> None:
         self.dist, self.files = dist, StaticFiles(directory=dist, check_dir=False)
@@ -63,7 +64,11 @@ class _Bundle:
             except HTTPException as exc:
                 if exc.status_code != 404:
                     raise
-                response = await self.files.get_response("index.html", scope)
+                if path.startswith("/assets/"):
+                    response = JSONResponse({"reason": "no such file"}, 404)
+                else:
+                    response = await self.files.get_response("index.html", scope)
+                    response.headers["cache-control"] = "no-cache"
         await response(scope, receive, send)
 
 

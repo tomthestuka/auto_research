@@ -38,7 +38,10 @@ imports only `auto_research.schemas` and `auto_research.run_access` from the run
   `SessionMiddleware`), the bundle lookup is `StaticFiles.get_response` (which keeps a path inside `dist`); the
   Origin check and the CSP header are ours (rulings 5, 6). `SameSite=Strict` and `HttpOnly` keep the cookie
   from cross-site requests and scripts; the Origin check refuses a write another page sends; the Host check
-  refuses a page reaching us under its own name. No websocket is served (closed 1008).
+  refuses a page reaching us under its own name. No websocket is served (the handshake is refused, 403).
+  The cookie carries no age (`max_age=None`, a browser-session cookie): itsdangerous reads a signature's age
+  from the clock, which steps back on this machine, and the fresh key already bounds it to one start. An empty
+  token signs nobody in. uvicorn runs with `proxy_headers=False` (no client names its own address).
 - **Bundle behind the routes:** the bundle is the router's `default` (what runs when no route matched), so a
   later row's router is included anywhere in `create_app` and a method mismatch on a real route stays a 405.
 - **OpenAPI:** the routes `/docs`, `/redoc` and `/openapi.json` are off; `app.openapi()` still builds the
@@ -57,7 +60,7 @@ imports only `auto_research.schemas` and `auto_research.run_access` from the run
 - A request refused for what it holds → 422 `Problems`: each `path` a JSON pointer into the body (`""` for a
   body that is not JSON), `/query/<name>` or `/path/<name>` for a parameter.
 - Unknown `/api/...` path or a write no route takes → 404 `{"reason"}`; a read elsewhere → the bundle's file or
-  `index.html`; no `dist/index.html` → 503 `{"reason": "the web bundle is not built (build ui/web)"}`.
+  `index.html` (`Cache-Control: no-cache`; a missing `/assets/...` file is a 404); no `dist/index.html` → 503 `{"reason": "the web bundle is not built (build ui/web)"}`.
 - `python -m ui.server [--port N]` (default 8765): prints `sign in: http://127.0.0.1:<port>/auth?token=<token>`,
   serves on 127.0.0.1 only; no host flag. `python -m ui.server --openapi` writes `ui/server/openapi.json`.
 
@@ -88,3 +91,5 @@ imports only `auto_research.schemas` and `auto_research.run_access` from the run
 
 - 2026-12-07 — Row S0: the app, the walls (CSP, Host, Origin, signed cookie, sign-in), the bundle behind the
   routes, 422 as `Problems`, the entry and the committed OpenAPI.
+- 2026-12-07 — Row S0 review (`logs/dev/reviews/ui_server_S0.md`): the cookie carries no age, an empty token
+  signs nobody in, a missing asset is a 404, `index.html` is `no-cache`, uvicorn ignores proxy headers.

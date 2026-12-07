@@ -174,4 +174,27 @@ def test_a_path_outside_the_bundle_is_never_served(tmp_path):
     client = _signed_in(_client(dist=_dist(tmp_path)))
     for path in ("/assets/..%2F..%2Fsecret.txt", "/..%2Fsecret.txt", "/%2E%2E/secret.txt"):
         answer = client.get(path)
-        assert "the secret" not in answer.text and "agent map" in answer.text, path
+        assert "the secret" not in answer.text and answer.status_code in (200, 404), path
+
+
+def test_a_report_response_carries_the_sandboxed_csp():
+    from ui.server.security import REPORT_CSP
+
+    answer = _signed_in(_client()).get("/api/runs/r1/reports/1/report.html")
+    assert answer.headers.get("content-security-policy") == REPORT_CSP
+
+
+def test_an_empty_token_signs_nobody_in():
+    answer = _client(token="").get("/auth")
+    assert answer.status_code == 401 and "set-cookie" not in answer.headers
+
+
+def test_the_session_cookie_carries_no_age():
+    cookie = _client().get(f"/auth?token={TOKEN}").headers["set-cookie"].lower()
+    assert "max-age" not in cookie and "expires" not in cookie, "the clock can step back: no signed age"
+
+
+def test_a_missing_asset_is_no_page(tmp_path):
+    client = _signed_in(_client(dist=_dist(tmp_path)))
+    assert client.get("/assets/gone.js").status_code == 404
+    assert client.get("/runs/r1").headers["cache-control"] == "no-cache"

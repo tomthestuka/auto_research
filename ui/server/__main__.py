@@ -39,7 +39,8 @@ def main(argv: list[str] | None = None) -> None:
         return
     token = secrets.token_urlsafe(32)
     print(f"sign in: http://127.0.0.1:{args.port}/auth?token={token}", flush=True)
-    uvicorn.run(create_app(token=token, port=args.port, dist=DIST), host="127.0.0.1", port=args.port)
+    uvicorn.run(create_app(token=token, port=args.port, dist=DIST), host="127.0.0.1", port=args.port,
+                proxy_headers=False)
 
 
 if __name__ == "__main__":
