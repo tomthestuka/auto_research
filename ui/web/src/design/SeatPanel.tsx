@@ -18,22 +18,33 @@ import { seatValidator } from './validator'
 
 /** Template fields shown as the placeholder of their (empty) edit. */
 const PLACEHOLDER_FIELDS = ['summary', 'model', 'prompt', 'report', 'source'] as const
+/** Object fields: an edit replaces the template's whole object (the server applies `{**template, **edits}`), so the
+ *  template's value is shown beside the (empty) edit, which would otherwise read as the seat's value. */
+const OBJECT_FIELDS = ['grant', 'reach', 'caps'] as const
 
 function seatUiSchema(seat: SeatSpec, templates: Templates | undefined): UiSchema {
   const template = templates?.[seat.definition] ?? {}
   const edits: UiSchema = {
     'ui:order': ['model', 'summary', 'grant', '*'],
-    'ui:description': `Edits over the ${seat.definition} template; a field left empty keeps the template's value.`,
+    'ui:description': `Edits over the ${seat.definition} template: a field left empty keeps the template's value; an object field (grant, reach, caps) you edit replaces the template's whole object, its unset parts taking their defaults.`,
   }
   for (const field of PLACEHOLDER_FIELDS) {
     const value = template[field]
     if (typeof value === 'string') edits[field] = { 'ui:placeholder': value }
   }
+  for (const field of OBJECT_FIELDS) {
+    if (field in template) {
+      edits[field] = { 'ui:description': `The template's ${field}, kept while this edit is empty: ${JSON.stringify(template[field])}. An edit replaces it whole.` }
+    }
+  }
   return {
     'ui:order': ['name', 'definition', 'parent', 'human', 'brief', 'edits', '*'],
     'ui:submitButtonOptions': { norender: true },
-    // the brief's union keeps both branches; its text branch (the first) is a text area
-    brief: { anyOf: [{ 'ui:widget': 'textarea' }, {}] },
+    // a cleared text stays text (''): RJSF's default (undefined) would switch a union to its null branch mid-typing,
+    // and a cleared name would drop the key (the server judges ''); the brief's text branch (the first) is a text area
+    name: { 'ui:emptyValue': '' },
+    parent: { anyOf: [{ 'ui:emptyValue': '' }, {}] },
+    brief: { anyOf: [{ 'ui:widget': 'textarea', 'ui:emptyValue': '' }, {}] },
     edits,
   }
 }

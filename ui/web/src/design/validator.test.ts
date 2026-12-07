@@ -44,4 +44,10 @@ describe('row D — the seat form\'s validator', () => {
     expect((errorSchema as { edits?: { reach?: { network?: { __errors?: string[] } } } }).edits?.reach?.network?.__errors?.length).toBeGreaterThan(0)
     expect(v.validateFormData(f.pastTopology.seats[1], root).errors).toEqual([])
   })
+
+  test('a member holding undefined (a cleared field) is absent, as Ajv reads it', () => {
+    const v = new CfworkerValidator()
+    expect(v.isValid(grant[0], { spawn: ['analyst'], max_agents: undefined }, root)).toBe(true)
+    expect(v.validateFormData({ ...f.pastTopology.seats[1], brief: undefined }, root).errors).toEqual([])
+  })
 })

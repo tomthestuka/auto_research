@@ -27,6 +27,16 @@ function rooted(node: unknown): unknown {
   return out
 }
 
+/** The instance as JSON reads it: an object member holding `undefined` (RJSF holds one for every cleared field) is
+ *  absent, as Ajv (RJSF's own validator) treats it; cfworker refuses `undefined` anywhere. */
+function defined(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(defined)
+  if (value === null || typeof value !== 'object') return value
+  const out: Record<string, unknown> = {}
+  for (const [key, member] of Object.entries(value)) if (member !== undefined) out[key] = defined(member)
+  return out
+}
+
 /** "/edits/reach/0" → ".edits.reach[0]": RJSF's property path (as Ajv's errors give it). */
 function property(instanceLocation: string): string {
   const parts = instanceLocation.replace(/^#/, '').split('/').slice(1)
@@ -53,15 +63,19 @@ export class CfworkerValidator<T = unknown> implements ValidatorType<T, RJSFSche
 
   /** The errors cfworker reports, each placed at its instance location; a schema that cannot be read throws. */
   private run(schema: RJSFSchema, formData: unknown, rootSchema?: RJSFSchema): OutputUnit[] {
-    const result = this.validator(schema, rootSchema).validate(formData)
+    const result = this.validator(schema, rootSchema).validate(defined(formData))
     return result.valid ? [] : result.errors
   }
 
   isValid(schema: RJSFSchema, formData: T | undefined, rootSchema: RJSFSchema): boolean {
+    // no value matches no branch (cfworker cannot read `undefined`)
+    if (formData === undefined) return false
     try {
       return this.run(schema, formData, rootSchema).length === 0
-    } catch {
-      // the interface: an unreadable schema is "not valid"
+    } catch (error) {
+      // the interface: an unreadable schema is "not valid"; said, as RJSF's Ajv validator does, so a broken
+      // reference does not pass as a value matching no branch
+      console.warn('The seat form could not validate against a schema:', error)
       return false
     }
   }

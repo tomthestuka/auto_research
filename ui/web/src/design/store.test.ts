@@ -2,6 +2,7 @@
 // including a name typed on the way that another seat holds.
 import type { SeatSpec, Topology } from '@/types/api'
 import { createDesignStore } from './store'
+import { removeSeat } from './team'
 
 const seat = (name: string, parent: string | null): SeatSpec => ({ name, definition: 'analyst', parent, human: parent === null, brief: null, edits: {} })
 const team: Topology = {
@@ -33,5 +34,23 @@ describe('row D — a rename carries its children', () => {
     store.getState().editSeat(3, { ...store.getState().topology!.seats[3], parent: 'ab' })
     typeName(store, 1, ['c'])
     expect(parents(store)).toMatchObject({ a_kid: 'ab', ab_kid: 'ab', c: 'root' })
+  })
+
+  test('a name cleared on the way to another leaves the children\'s parent as text, then carries them on', () => {
+    const store = createDesignStore()
+    store.getState().load(team, 'test')
+    store.getState().editSeat(2, { ...store.getState().topology!.seats[2], name: undefined as unknown as string })
+    expect(store.getState().topology!.seats[4].parent).toBe('')
+    typeName(store, 2, ['x'])
+    expect(parents(store)).toMatchObject({ ab_kid: 'x' })
+  })
+})
+
+describe('row D — removing a seat', () => {
+  test('its children report to its parent; other seats keep theirs', () => {
+    const store = createDesignStore()
+    store.getState().load(team, 'test')
+    store.getState().editTopology((t) => removeSeat(t, 2))
+    expect(parents(store)).toEqual({ root: null, a: 'root', a_kid: 'a', ab_kid: 'root' })
   })
 })

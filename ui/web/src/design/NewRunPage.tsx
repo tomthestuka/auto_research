@@ -50,7 +50,10 @@ function readTopologyFile(text: string): { topology: Topology } | { refused: str
   if (version !== undefined && version !== 1) {
     return { refused: `The file's schema_version ${JSON.stringify(version)} is not one this page reads (1).` }
   }
-  if (!Array.isArray((data as { seats?: unknown }).seats)) return { refused: 'The file holds no topology: it has no seats list.' }
+  const seats = (data as { seats?: unknown }).seats
+  if (!Array.isArray(seats)) return { refused: 'The file holds no topology: it has no seats list.' }
+  const bad = seats.findIndex((seat) => typeof seat !== 'object' || seat === null || Array.isArray(seat))
+  if (bad >= 0) return { refused: `The file's seat ${bad} is not an object.` }
   return { topology: data as Topology }
 }
 
@@ -67,16 +70,18 @@ function useCheckAndLaunch() {
     return s.topology ? { request: toRequest(s.request), topology: s.topology, channel: s.channel } : null
   }, [store])
 
-  /** Posts the check; the problems it found, or null when it could not be asked (the reason shown). */
-  const runCheck = useCallback(async (): Promise<Problem[] | null> => {
+  /** Posts the check: the problems it found, what was checked and whether the page still holds it (an answer to
+   *  an older draft is not shown); null when it could not be asked (the reason shown). */
+  const runCheck = useCallback(async (): Promise<{ problems: Problem[]; sent: LaunchBody; current: boolean } | null> => {
     const sent = body()
     if (!sent) return null
     const revision = store.getState().revision
     store.getState().setCheck({ state: 'checking' })
     try {
       const problems = await checkTeam({ request: sent.request, topology: sent.topology, channel: sent.channel })
-      if (store.getState().revision === revision) store.getState().setCheck({ state: 'done', problems })
-      return problems
+      const current = store.getState().revision === revision
+      if (current) store.getState().setCheck({ state: 'done', problems })
+      return { problems, sent, current }
     } catch (error) {
       if (store.getState().revision === revision) store.getState().setCheck({ state: 'idle' })
       toast.error('The check could not be run.', { description: errorText(error) })
@@ -119,14 +124,18 @@ function useCheckAndLaunch() {
     }
     setBusy(true)
     try {
-      const problems = await runCheck()
-      if (problems === null) return
-      if (problems.length > 0) {
+      const checked = await runCheck()
+      if (checked === null) return
+      if (!checked.current) {
+        toast.error('The team or request changed while it was checked; press Launch again.')
+        return
+      }
+      if (checked.problems.length > 0) {
         toast.error('Launch refused: fix the problems the check found.')
         return
       }
-      const launchBody = body()
-      if (launchBody) await post(launchBody)
+      // exactly what was checked
+      await post(checked.sent)
     } finally {
       setBusy(false)
     }
@@ -164,12 +173,12 @@ function useCheckAndLaunch() {
       }}
     />
   )
-  return { runCheck, launch, busy, dialog }
+  return { runCheck: async () => void (await runCheck()), launch, busy, dialog }
 }
 
 /** Load: the default team, a file, or a past run's recorded team and question. The past runs open in the same menu
  *  (a drill-down rather than a flyout submenu, which closes on its way to the pointer where no layout exists). */
-function LoadMenu({ onFile }: { onFile(): void }) {
+function LoadMenu({ onFile, disabled }: { onFile(): void; disabled: boolean }) {
   const load = useDesign((s) => s.load)
   const queryClient = useQueryClient()
   const runs = useRuns()
@@ -193,7 +202,7 @@ function LoadMenu({ onFile }: { onFile(): void }) {
   return (
     <DropdownMenu onOpenChange={(open) => !open && setView('main')}>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm"><LayoutTemplate /> Load <ChevronDown className="opacity-60" /></Button>
+        <Button variant="outline" size="sm" disabled={disabled}><LayoutTemplate /> Load <ChevronDown className="opacity-60" /></Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-80">
         {view === 'main' ? (
@@ -408,8 +417,8 @@ function DesignView() {
           </p>
         </div>
         <div className="ml-auto flex items-center gap-2">
-          <LoadMenu onFile={() => fileInput.current?.click()} />
-          <input ref={fileInput} type="file" accept=".json,application/json" aria-label="Topology file" className="sr-only" tabIndex={-1} onChange={(e) => void onFile(e)} />
+          <LoadMenu onFile={() => fileInput.current?.click()} disabled={checking || busy} />
+          <input ref={fileInput} type="file" accept=".json,application/json" aria-label="Topology file" className="sr-only" tabIndex={-1} disabled={checking || busy} onChange={(e) => void onFile(e)} />
           <Button variant="outline" size="sm" disabled={!topology} onClick={() => topology && save(topology)}><Download /> Save</Button>
           <Button variant="outline" size="sm" disabled={!topology || checking || busy} onClick={() => void runCheck()}>
             {checking && !busy ? <Loader2 className="animate-spin" /> : <ShieldCheck />} Check

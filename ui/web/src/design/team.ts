@@ -118,6 +118,6 @@ export function replaceSeat(topology: Topology, index: number, seat: SeatSpec, c
   const moved = new Set(carried)
   return {
     ...topology,
-    seats: topology.seats.map((s, i) => (i === index ? seat : moved.has(i) ? { ...s, parent: seat.name } : s)),
+    seats: topology.seats.map((s, i) => (i === index ? seat : moved.has(i) ? { ...s, parent: seat.name ?? '' } : s)),
   }
 }
