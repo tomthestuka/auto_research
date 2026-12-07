@@ -1,28 +1,33 @@
 // The run view, keyed by run id (row F). The server folds the ledger; this only applies its view updates.
 import { create } from 'zustand'
-import type { ConversationEntry, UnitView } from '@/types/api'
-import type { Connection, RunEvent, RunUpdate } from '@/api/events'
+import type { ConversationEntry, RunUpdate, UnitUpdate } from '@/types/api'
+import type { Connection, RunEvent } from '@/api/events'
 
 export interface RunViewState {
   /** What the stream told of the run (`state`, `cost_usd`); `useRunSummary` merges it over the fetched summary. */
   run: RunUpdate | null
-  units: Record<string, UnitView>
+  units: Record<string, UnitUpdate>
   conversation: ConversationEntry[]
   lastSeq: number
   connection: Connection
+  /** The reason of the stream's terminal `error` event, if it ended with one. */
+  streamError: string | null
 }
 
 export interface RunViewStore {
   runs: Record<string, RunViewState>
-  /** `unit` upserts by instance, `run` merges, `conversation` upserts by entry seq (in seq order), `activity` only
+  /** `unit` upserts by instance, `run` and `end` merge, `conversation` upserts by entry seq (in seq order), `activity` only
    *  moves lastSeq. */
   apply(runId: string, event: RunEvent): void
   setConnection(runId: string, connection: Connection): void
   reset(runId: string): void
+  /** Bumped by `reopen`: the shell opens the run's stream again (after a resume, a stream that ended). */
+  epochs: Record<string, number>
+  reopen(runId: string): void
 }
 
 export const emptyRunView = (): RunViewState => ({
-  run: null, units: {}, conversation: [], lastSeq: 0, connection: 'closed',
+  run: null, units: {}, conversation: [], lastSeq: 0, connection: 'closed', streamError: null,
 })
 
 /** One event applied to one run's view. A conversation entry is identified by its own `seq` (the ledger line it
@@ -34,6 +39,7 @@ function applied(view: RunViewState, event: RunEvent): RunViewState {
   const lastSeq = Math.max(view.lastSeq, event.seq)
   switch (event.type) {
     case 'run':
+    case 'end':
       return { ...view, run: { ...view.run, ...event.data }, lastSeq }
     case 'unit':
       return { ...view, units: { ...view.units, [event.data.instance]: event.data }, lastSeq }
@@ -50,11 +56,15 @@ function applied(view: RunViewState, event: RunEvent): RunViewState {
     }
     case 'activity':
       return { ...view, lastSeq }
+    case 'error':
+      return { ...view, streamError: event.data.reason, lastSeq }
   }
 }
 
 export const useRunView = create<RunViewStore>((set) => ({
   runs: {},
+  epochs: {},
+  reopen: (runId) => set((state) => ({ epochs: { ...state.epochs, [runId]: (state.epochs[runId] ?? 0) + 1 } })),
   apply: (runId, event) =>
     set((state) => ({ runs: { ...state.runs, [runId]: applied(state.runs[runId] ?? emptyRunView(), event) } })),
   setConnection: (runId, connection) =>
@@ -68,5 +78,5 @@ export const useRunView = create<RunViewStore>((set) => ({
 }))
 
 export function resetRunViewStore(): void {
-  useRunView.setState({ runs: {} })
+  useRunView.setState({ runs: {}, epochs: {} })
 }

@@ -1,13 +1,15 @@
-// The map shared by the design and run views (row F). Each node is a React Flow custom node (StatusNode) with
-// role="button", an accessible name starting with its id, `data-status` when it has a status, and keyboard select.
-import { Handle, Position, ReactFlow, useReactFlow, type Edge, type Node, type NodeProps } from '@xyflow/react'
+// The map shared by the design and run views (row F; drawn as ui/mockup's maps, row F2). Each node is a React
+// Flow custom node (StatusNode) with role="button", an accessible name starting with its id, `data-status` when
+// it has a status, and keyboard select. A ghost node (what a seat may spawn) is role="note".
+import {
+  Background, BackgroundVariant, Controls, Handle, MarkerType, Position, ReactFlow, useReactFlow, useViewportStore,
+  type Edge, type Node, type NodeProps,
+} from '@xyflow/react'
 import { memo, useEffect, useMemo } from 'react'
-import { Badge } from '@/components/ui/badge'
-import { Card } from '@/components/ui/card'
 import { Cost } from '@/common/Cost'
-import { StatusDot, statusWords } from '@/common/StatusDot'
+import { StatusPill, statusVar, statusWords } from '@/common/StatusDot'
 import { cn } from '@/lib/utils'
-import { layoutGraph } from './layout'
+import { layoutGraph, type Direction } from './layout'
 import type { MapEdge, MapNode } from './types'
 
 export interface AgentMapProps {
@@ -17,6 +19,10 @@ export interface AgentMapProps {
   onSelect(id: string): void
   /** Accessible name of the map region, e.g. "Team map". */
   label: string
+  /** `TB` (default): children below parents, the new-run map; `LR`: children to the right, the run's tree. */
+  direction?: Direction
+  /** Whether the statuses are live (a running run): a working node pulses only then. Default true. */
+  live?: boolean
 }
 
 interface StatusNodeData extends Record<string, unknown> {
@@ -24,6 +30,8 @@ interface StatusNodeData extends Record<string, unknown> {
   /** For a ghost: the label of the seat that may spawn it. */
   spawnedBy?: string
   selected: boolean
+  direction: Direction
+  live: boolean
   onSelect(id: string): void
 }
 
@@ -35,30 +43,49 @@ export function nodeName(node: MapNode): string {
   return parts.join(', ')
 }
 
-const hidden = '!size-1 !min-w-0 !min-h-0 !border-0 !bg-transparent'
+const handle = '!size-1.5 !min-w-0 !min-h-0 !border-0 !bg-transparent'
+
+function Handles({ direction, target = true, source = true }: { direction: Direction; target?: boolean; source?: boolean }) {
+  const [inn, out] = direction === 'LR' ? [Position.Left, Position.Right] : [Position.Top, Position.Bottom]
+  return (
+    <>
+      {target && <Handle type="target" position={inn} isConnectable={false} className={handle} />}
+      {source && <Handle type="source" position={out} isConnectable={false} className={handle} />}
+    </>
+  )
+}
 
 export const StatusNode = memo(function StatusNode({ data }: NodeProps<Node<StatusNodeData>>) {
-  const { node, spawnedBy, selected, onSelect } = data
+  const { node, spawnedBy, selected, direction, live, onSelect } = data
   if (node.ghost) {
     return (
       <div
         role="note"
         aria-label={`${spawnedBy ?? '?'} may spawn ${node.label}`}
-        className="flex h-full w-full items-center justify-center rounded-md border border-dashed bg-background/60 px-2 text-xs text-muted-foreground"
+        className="h-full w-full rounded-xl border border-dashed border-muted-foreground/45 bg-canvas/70 px-3 py-2"
       >
-        <Handle type="target" position={Position.Top} isConnectable={false} className={hidden} />
-        {node.label}
+        <Handles direction={direction} source={false} />
+        <p className="text-[10.5px] font-medium tracking-wide text-muted-foreground uppercase">may spawn</p>
+        <div className="mt-1 flex flex-wrap gap-1">
+          {node.label.split(/,\s*/).map((name) => (
+            <span key={name} className="rounded-md border border-dashed border-muted-foreground/40 px-1.5 py-px text-[11px] text-foreground/75">
+              {name}
+            </span>
+          ))}
+        </div>
       </div>
     )
   }
   const select = () => onSelect(node.id)
+  const status = node.status
+  const muted = status === 'stopped' || status === 'not_started'
   return (
-    <Card
+    <div
       role="button"
       tabIndex={0}
       aria-label={nodeName(node)}
       aria-pressed={selected}
-      data-status={node.status}
+      data-status={status}
       onClick={select}
       onKeyDown={(event) => {
         if (event.key === 'Enter' || event.key === ' ') {
@@ -68,42 +95,54 @@ export const StatusNode = memo(function StatusNode({ data }: NodeProps<Node<Stat
       }}
       className={cn(
         // nopan: a press on a node selects it and starts no pan
-        'nopan h-full w-full cursor-pointer gap-0.5 rounded-lg border-2 px-3 py-2 shadow-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
-        selected && 'ring-2 ring-ring',
+        'nopan relative h-full w-full cursor-pointer overflow-hidden rounded-xl border bg-card text-card-foreground shadow-xs outline-none transition-shadow hover:shadow-md focus-visible:ring-[3px] focus-visible:ring-ring/50',
+        selected && 'ring-2 ring-ring ring-offset-2 ring-offset-canvas',
+        node.problems ? 'border-destructive/60' : undefined,
       )}
-      style={node.status ? { borderColor: `var(--status-${node.status})` } : undefined}
+      style={status ? { borderColor: `color-mix(in oklch, ${statusVar(status)} ${status === 'not_started' ? 45 : 70}%, transparent)` } : undefined}
     >
-      <Handle type="target" position={Position.Top} isConnectable={false} className={hidden} />
-      <div className="flex items-center gap-1.5">
-        {node.status && <StatusDot value={node.status} />}
-        <span className="truncate text-sm font-medium">{node.label}</span>
-        {node.problems ? (
-          <Badge variant="destructive" className="ml-auto px-1.5 py-0" aria-hidden="true">{node.problems}</Badge>
-        ) : null}
+      <Handles direction={direction} />
+      {status && <div className="absolute inset-y-0 left-0 w-1" style={{ background: statusVar(status) }} />}
+      <div className={cn('py-2.5 pr-3', status ? 'pl-4' : 'pl-3')}>
+        <div className="flex items-center gap-2">
+          <span className={cn('truncate text-[13px] font-semibold', muted && 'text-foreground/70')}>{node.label}</span>
+          {node.costUsd !== undefined && (
+            <Cost usd={node.costUsd} className="ml-auto shrink-0 font-mono text-[11px] text-muted-foreground" />
+          )}
+        </div>
+        {node.sublabel && <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground">{node.sublabel}</p>}
+        {status && (
+          <StatusPill value={status} live={live} className="mt-2 flex w-full rounded-md px-1.5 py-1 text-[11.5px]">
+            <span className="truncate">{node.stoppedBy ? `stopped by ${node.stoppedBy}` : statusWords(status)}</span>
+          </StatusPill>
+        )}
       </div>
-      {node.sublabel && <div className="truncate text-xs text-muted-foreground">{node.sublabel}</div>}
-      <div className="flex items-center gap-2 text-xs text-muted-foreground">
-        {node.costUsd !== undefined && <Cost usd={node.costUsd} />}
-        {node.stoppedBy && <span className="truncate">stopped by {node.stoppedBy}</span>}
-      </div>
-      <Handle type="source" position={Position.Bottom} isConnectable={false} className={hidden} />
-    </Card>
+      {node.problems ? (
+        <span aria-hidden="true" className="absolute top-1 right-1 grid h-5 min-w-5 place-items-center rounded-full bg-destructive px-1 text-[11px] font-semibold text-primary-foreground shadow-sm">
+          {node.problems}
+        </span>
+      ) : null}
+    </div>
   )
 })
 
 const nodeTypes = { status: StatusNode }
 
-/** Fits the view again when nodes come or go (a unit spawned, a seat added); a status change keeps the view. */
-function RefitOnNewNodes({ ids }: { ids: string }) {
+/** Fits the view when nodes come or go (a unit spawned, a seat added) or the pane resizes (a side panel opens);
+ *  a status change keeps the view. */
+function FitOnChange({ ids }: { ids: string }) {
   const flow = useReactFlow()
+  const width = useViewportStore((s) => s.width)
+  const height = useViewportStore((s) => s.height)
   useEffect(() => {
-    void flow.fitView({ padding: 0.15 })
-  }, [ids, flow])
+    const frame = requestAnimationFrame(() => void flow.fitView({ padding: 0.12, maxZoom: 1, duration: 0 }))
+    return () => cancelAnimationFrame(frame)
+  }, [ids, width, height, flow])
   return null
 }
 
-export function AgentMap({ nodes, edges, selected = null, onSelect, label }: AgentMapProps) {
-  const placed = useMemo(() => layoutGraph(nodes, edges), [nodes, edges])
+export function AgentMap({ nodes, edges, selected = null, onSelect, label, direction = 'TB', live = true }: AgentMapProps) {
+  const placed = useMemo(() => layoutGraph(nodes, edges, direction), [nodes, edges, direction])
   const flowNodes = useMemo<Node<StatusNodeData>[]>(() => {
     const labels = new Map(nodes.map((n) => [n.id, n.label]))
     const spawner = new Map(edges.filter((e) => e.kind === 'dashed').map((e) => [e.to, labels.get(e.from)]))
@@ -118,11 +157,12 @@ export function AgentMap({ nodes, edges, selected = null, onSelect, label }: Age
       connectable: false,
       // React Flow turns pointer events off on a node it neither selects nor drags; StatusNode handles its clicks
       style: node.ghost ? undefined : { pointerEvents: 'all' as const },
-      data: { node, spawnedBy: spawner.get(node.id), selected: node.id === selected, onSelect },
+      data: { node, spawnedBy: spawner.get(node.id), selected: node.id === selected, direction, live, onSelect },
     }))
-  }, [nodes, edges, placed, selected, onSelect])
+  }, [nodes, edges, placed, selected, onSelect, direction, live])
   const flowEdges = useMemo<Edge[]>(() => {
     const ids = new Set(nodes.map((n) => n.id))
+    const stroke = 'var(--muted-foreground)'
     return edges
       .filter((e) => ids.has(e.from) && ids.has(e.to))
       .map((e) => ({
@@ -132,9 +172,9 @@ export function AgentMap({ nodes, edges, selected = null, onSelect, label }: Age
         type: 'smoothstep',
         focusable: false,
         selectable: false,
-        style: e.kind === 'dashed'
-          ? { stroke: 'var(--muted-foreground)', strokeDasharray: '5 4', strokeWidth: 1.25 }
-          : { stroke: 'var(--foreground)', strokeWidth: 1.5 },
+        ...(e.kind === 'dashed'
+          ? { style: { stroke, strokeOpacity: 0.55, strokeWidth: 1.2, strokeDasharray: '5 4' } }
+          : { style: { stroke, strokeWidth: 1.4, strokeOpacity: 0.8 }, markerEnd: { type: MarkerType.ArrowClosed, color: stroke, width: 14, height: 14 } }),
       }))
   }, [nodes, edges])
   return (
@@ -149,11 +189,14 @@ export function AgentMap({ nodes, edges, selected = null, onSelect, label }: Age
         edgesFocusable={false}
         elementsSelectable={false}
         fitView
-        fitViewOptions={{ padding: 0.15 }}
-        minZoom={0.2}
+        fitViewOptions={{ padding: 0.12, maxZoom: 1 }}
+        minZoom={0.3}
+        maxZoom={1.6}
         proOptions={{ hideAttribution: true }}
       >
-        <RefitOnNewNodes ids={nodes.map((n) => n.id).join('\n')} />
+        <Background variant={BackgroundVariant.Dots} gap={18} size={1.2} color="var(--canvas-dot)" />
+        <Controls showInteractive={false} position="bottom-right" />
+        <FitOnChange ids={nodes.map((n) => n.id).join('\n')} />
       </ReactFlow>
     </section>
   )

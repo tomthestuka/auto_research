@@ -1,8 +1,10 @@
 // Providers and routes (row F): `/` → `/new`; `/new` → NewRunPage (row D); `/runs/:runId` → RunPage (row R);
-// while signed out (any 401) the sign-in page replaces every route.
+// while signed out (any 401) the sign-in page replaces every route. AppProviders also holds the tooltips and the
+// notices (sonner's Toaster).
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { Navigate, Route, Routes } from 'react-router'
+import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { NewRunPage } from '@/design/NewRunPage'
 import { AppShell } from '@/layout/AppShell'
@@ -26,7 +28,11 @@ export function createQueryClient(): QueryClient {
 export function AppProviders({ client, children }: { client: QueryClient; children?: ReactNode }) {
   return (
     <QueryClientProvider client={client}>
-      <TooltipProvider>{children}</TooltipProvider>
+      <TooltipProvider delayDuration={250}>
+        {children}
+        {/* notices: a view raises one with sonner's toast(...) */}
+        <Toaster position="bottom-left" />
+      </TooltipProvider>
     </QueryClientProvider>
   )
 }

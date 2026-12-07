@@ -17,5 +17,5 @@ test('a stream refused with 401 shows the sign-in page', async () => {
 test('a stream refused otherwise shows "Disconnected"', async () => {
   server.use(http.get('*/api/runs/:runId/events', () => HttpResponse.json({ detail: 'no such run' }, { status: 404 })))
   renderAt('/runs/r-live')
-  expect(await screen.findByRole('status')).toHaveTextContent('Disconnected')
+  expect(await screen.findByText('Disconnected')).toBeInTheDocument()
 })

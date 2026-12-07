@@ -1,4 +1,4 @@
-import type { UnitStatus } from '@/types/api'
+import type { UnitStatus } from '@/types/view'
 
 export interface MapNode {
   id: string

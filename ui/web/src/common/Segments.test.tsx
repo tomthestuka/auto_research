@@ -1,6 +1,5 @@
 // Row F: server-sent segments drawn; boxes in their kind, never ⟦ ⟧ (Q4).
 import { render, screen } from '@testing-library/react'
-import { xtest } from '@/test/xfail'
 import { Segments } from './Segments'
 import { StatusDot } from './StatusDot'
 
@@ -28,7 +27,7 @@ describe('row F — Segments', () => {
 })
 
 describe('row F2 — paper boxes', () => {
-  xtest('F2 a paper box names its locator beside its handle', () => {
+  test('F2 a paper box names its locator beside its handle', () => {
     const { container } = render(
       <Segments segments={[{ type: 'box', kind: 'paper', shown: '"1.10 ± 0.08"', handle: 'lib:p4', locator: 'Table 2' }]} />,
     )
