@@ -40,7 +40,8 @@ function seatUiSchema(seat: SeatSpec, templates: Templates | undefined): UiSchem
   return {
     'ui:order': ['name', 'definition', 'parent', 'human', 'brief', 'edits', '*'],
     'ui:submitButtonOptions': { norender: true },
-    // a cleared text stays text (''): RJSF's default (undefined) would switch a union to its null branch mid-typing,
+    // a cleared text stays text ('') in the form: RJSF's default (undefined) would switch a union to its null branch
+    // mid-typing; an emptied brief is sent as null (team.sendable),
     // and a cleared name would drop the key (the server judges ''); the brief's text branch (the first) is a text area
     name: { 'ui:emptyValue': '' },
     parent: { anyOf: [{ 'ui:emptyValue': '' }, {}] },
