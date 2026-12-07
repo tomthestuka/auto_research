@@ -6,7 +6,12 @@ production-written ledgers): ``run_research`` on the fixture toolkit with the pr
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
+import threading
+import time
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
 
 from tests.test_spawn import _launch, _research_run
 
@@ -83,3 +88,70 @@ def human_run(tmp_path, monkeypatch) -> list[dict]:
                                  timeout=300))
     assert not human.errors
     return _rows()
+
+
+#: The model the priced ledgers book their calls at (litellm prices it).
+PRICED = {"name": "sonnet", "provider": "anthropic", "model": "claude-sonnet-4-5"}
+
+
+def book_calls(path: Path, calls: Sequence[tuple[str, int]], *, opened: Sequence[tuple[str, dict]] = ()) -> list[dict]:
+    """Write to the ledger at ``path`` as a run's process does, through production's monitor and cost meter
+    (a monitor over an existing ledger appends and continues its numbering; the meter seeded from it):
+    each ``opened`` instance (``unit.spawn``, its keyword arguments), then one priced call per
+    ``(instance, input tokens)`` booked under that instance's turn (``CURRENT_INSTANCE``). Returns the
+    ledger's rows."""
+    from auto_research.models.types import ModelUsage, RoleModelConfig
+    from auto_research.monitor import RunMonitor
+    from auto_research.monitor.events import CURRENT_INSTANCE, read_rows
+    from auto_research.observability.costs import CostMeter
+
+    async def write() -> None:
+        monitor = RunMonitor(run_id=path.parent.name, jsonl_path=path)
+        meter = CostMeter(run_id=path.parent.name, monitor=monitor)
+        if path.is_file():
+            meter.seed_from_ledger(path)
+        monitor.cost_meter = meter
+        for name, spec in opened:
+            await monitor.open_instance(name, **spec)
+        config = RoleModelConfig(**PRICED)
+        for instance, tokens in calls:
+            token = CURRENT_INSTANCE.set(instance)
+            try:
+                await meter.record_call("analyst", config, ModelUsage(input_tokens=tokens, output_tokens=tokens // 10))
+            finally:
+                CURRENT_INSTANCE.reset(token)
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    asyncio.run(write())
+    return list(read_rows(path))
+
+
+def priced_ledger(path: Path) -> list[dict]:
+    """A ledger with three instances (a root, its child, the overseer) and priced calls booked to each."""
+    return book_calls(path, (("reviewer", 1000), ("worker", 3000), ("overseer", 500), ("worker", 7000)), opened=(
+        ("reviewer", {"definition": "reviewer"}),
+        ("worker", {"definition": "analyst", "parent": "reviewer", "call": "c1", "model": "analyst/sonnet"}),
+        ("overseer", {"definition": "overseer"})))
+
+
+@contextmanager
+def served(build: Callable[[int], Any]) -> Iterator[str]:
+    """The app ``build(port)`` makes, served by uvicorn on a free loopback port in a thread, as
+    ``python -m ui.server`` serves it; yields its base URL. Shut down on exit."""
+    import uvicorn
+
+    from tests.ports import free_ports
+
+    (port,) = free_ports(1)
+    server = uvicorn.Server(uvicorn.Config(build(port), host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 20
+    while not server.started and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert server.started, "the server started"
+    try:
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        server.should_exit = True
+        thread.join(timeout=20)

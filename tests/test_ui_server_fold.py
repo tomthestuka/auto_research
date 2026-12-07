@@ -24,7 +24,7 @@ from typing import Any
 import pytest
 
 from tests.test_spawn import _launch, _ledger, _research_run
-from tests.ui_server_runs import RUN_ID, human_run as _human_run, spawn_run as _spawn_run
+from tests.ui_server_runs import RUN_ID, human_run as _human_run, priced_ledger, spawn_run as _spawn_run
 
 #: A test reading a reply's front-end, which the ledger names once contract A's socket records it.
 NEEDS_A = pytest.mark.xfail(strict=True, reason="row S1, after contract A records a reply's source (ui_runtime rows U/H)")
@@ -83,32 +83,7 @@ def test_the_tree_holds_every_instance_under_its_parent_with_its_status(tmp_path
 
 
 def _priced_ledger(tmp_path: Path) -> list[dict]:
-    """A ledger production's monitor and cost meter write: three instances opened (a root, its child,
-    the overseer), priced calls booked to each under its turn's instance (``CURRENT_INSTANCE``), as a
-    run's provider calls are. The scripted runs above price nothing (their models are stand-ins)."""
-    from auto_research.models.types import ModelUsage, RoleModelConfig
-    from auto_research.monitor import RunMonitor
-    from auto_research.monitor.events import CURRENT_INSTANCE, read_rows
-    from auto_research.observability.costs import CostMeter
-
-    async def write() -> None:
-        monitor = RunMonitor(run_id="priced", jsonl_path=tmp_path / "monitor.jsonl")
-        meter = CostMeter(run_id="priced", monitor=monitor)
-        monitor.cost_meter = meter
-        await monitor.open_instance("reviewer", definition="reviewer")
-        await monitor.open_instance("worker", definition="analyst", parent="reviewer", call="c1",
-                                    model="analyst/sonnet")
-        await monitor.open_instance("overseer", definition="overseer")
-        config = RoleModelConfig(name="sonnet", provider="anthropic", model="claude-sonnet-4-5")
-        for instance, tokens in (("reviewer", 1000), ("worker", 3000), ("overseer", 500), ("worker", 7000)):
-            token = CURRENT_INSTANCE.set(instance)
-            try:
-                await meter.record_call("analyst", config, ModelUsage(input_tokens=tokens, output_tokens=tokens // 10))
-            finally:
-                CURRENT_INSTANCE.reset(token)
-
-    asyncio.run(write())
-    return list(read_rows(tmp_path / "monitor.jsonl"))
+    return priced_ledger(tmp_path / "monitor.jsonl")
 
 
 def test_spend_per_unit_and_run_is_what_the_meter_booked(tmp_path):
