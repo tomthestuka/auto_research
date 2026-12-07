@@ -175,31 +175,41 @@ async def _follow(run_id: str, ledger: Path, last: int | None, stop: anyio.Event
             follower = await anyio.to_thread.run_sync(_Follower, run_id)
             for event in await anyio.to_thread.run_sync(follower.start, last):
                 yield _sse(event)
-            if follower.alive:
-                # Every change in the folder wakes it, unfiltered: a change a filter dropped would still restart
-                # the timeout (``backend.log`` beside the ledger), so liveness would not be read while it grows.
-                watch = awatch(ledger.parent, watch_filter=None, stop_event=stop, rust_timeout=LIVENESS_MS,
-                               yield_on_timeout=True, recursive=False)
-                async with aclosing(watch) as wakes:
-                    async for _changes in wakes:
-                        for event in await anyio.to_thread.run_sync(follower.step):
-                            yield _sse(event)
-                        if not follower.alive:
-                            break
+            while not stop.is_set():
+                if follower.alive:
+                    # Every change in the folder wakes it, unfiltered: a change a filter dropped would still
+                    # restart the timeout (``backend.log`` beside the ledger), so liveness would not be read
+                    # while it grows.
+                    watch = awatch(ledger.parent, watch_filter=None, stop_event=stop, rust_timeout=LIVENESS_MS,
+                                   yield_on_timeout=True, recursive=False)
+                    async with aclosing(watch) as wakes:
+                        async for _changes in wakes:
+                            for event in await anyio.to_thread.run_sync(follower.step):
+                                yield _sse(event)
+                            if not follower.alive:
+                                break
+                    if follower.alive:
+                        return  # the client left or the server stops: no end, a browser reconnects
+                # Read once more before the end: a run that started between the liveness read and the rows
+                # (a resume taking its lock) is followed, not ended (review S2b F1).
+                for event in await anyio.to_thread.run_sync(follower.step):
+                    yield _sse(event)
+                if not follower.alive:
+                    yield _sse(follower.end())
+                    return
         except Exception as exc:  # noqa: BLE001 - any failure to read the view is shown, then the stream closes
             log.exception("the view of run %s cannot be read", run_id)
             reason = f"the run's view cannot be read: {type(exc).__name__}: {exc}"
-            seq = follower.view.seq if follower is not None else 0
-            yield _sse(StreamEvent(type="error", seq=seq, data=StreamError(reason=reason)), retry=ERROR_RETRY_MS)
-            return
-        if not follower.alive:  # else the client left or the server stops: no end, the browser reconnects
-            yield _sse(follower.end())
+            # No id: rows folded before the failure were never sent, so a reconnect must not skip them (F6).
+            yield _sse(StreamEvent(type="error", seq=follower.view.seq if follower else 0,
+                                   data=StreamError(reason=reason)), retry=ERROR_RETRY_MS, with_id=False)
     finally:
         _following -= 1
 
 
-def _sse(event: StreamEvent, *, retry: int | None = None) -> ServerSentEvent:
-    return ServerSentEvent(data=event.data.model_dump_json(), event=event.type, id=str(event.seq), retry=retry)
+def _sse(event: StreamEvent, *, retry: int | None = None, with_id: bool = True) -> ServerSentEvent:
+    return ServerSentEvent(data=event.data.model_dump_json(), event=event.type,
+                           id=str(event.seq) if with_id else None, retry=retry)
 
 
 __all__ = ["ERROR_RETRY_MS", "LEDGER_POLL_S", "LEDGER_WAIT_S", "LIVENESS_MS", "open_streams", "router"]
