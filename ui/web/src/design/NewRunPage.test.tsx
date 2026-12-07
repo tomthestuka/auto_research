@@ -286,3 +286,18 @@ describe('row D — new run', () => {
     expect(location()).toBe('/new')
   })
 })
+
+describe('row D — main\'s ruling D3: a rename carries its children', () => {
+  xtest('D3 renaming a seat renames its children\'s parent', async () => {
+    const { user } = renderAt('/new')
+    await user.click(await seatNode('reviewer'))
+    const form = await screen.findByRole('region', { name: 'Seat reviewer' })
+    const name = within(form).getByRole('textbox', { name: /^name/i })
+    await user.clear(name)
+    await user.type(name, 'rev')
+    await user.click(button('Check'))
+    await waitFor(() => expect(requestsTo('POST', '/api/design/check')).toHaveLength(1))
+    const seats = (posted('/api/design/check').topology as Topology).seats
+    expect(seats.map((s) => [s.name, s.parent])).toEqual([['rev', null], ['librarian_io', 'rev'], ['analyst_lead', 'rev']])
+  })
+})
