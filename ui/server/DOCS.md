@@ -64,6 +64,37 @@ imports only `auto_research.schemas` and `auto_research.run_access` from the run
 - `python -m ui.server [--port N]` (default 8765): prints `sign in: http://127.0.0.1:<port>/auth?token=<token>`,
   serves on 127.0.0.1 only; no host flag. `python -m ui.server --openapi` writes `ui/server/openapi.json`.
 
+**The run view** (`fold.py`, row S1): the UI's only ledger logic: a run's `monitor.jsonl` rows (dicts as
+`monitor.events.read_rows` yields them) in, contract C updates (`StreamEvent`) out; a live run read in batches
+and a replay of the whole ledger fold to the same view. It imports nothing from the runtime; the event names
+and keys it reads are module constants.
+- `RunView(*, segments: Callable[[str], list[Segment]], alive: bool = True)`: `segments` is production's
+  text-to-segments (`run_access.segments`), called once per written text; a runtime notice is plain text.
+- `.apply(rows) -> list[StreamEvent]`: one batch; the updates in sequence order, each stamped with the row it
+  changed on, then one `activity {instance, seq}` per unit that wrote in the batch (its last row). A row at
+  or below `.seq` is skipped (a ledger recreated under one run id needs a new view).
+- `.set_alive(alive)`: process liveness; with no end line, not alive reads `died`; stamped at `.seq`.
+- `.snapshot()`: the run, every unit (parents first, siblings in opening order), every conversation entry in
+  ledger order. The stream sends it first, and the run again after each `set_alive`.
+- `.seq`: the last row applied (0 before any).
+- Units: opened by `unit.spawn` (or a `spawn.failed` naming a `definition` for one never opened); kind
+  `overseer` (a top node), `colead` (under its holder) or `unit`. Status `not_started` -> `unit.turn.start`
+  `working` -> `unit.turn.end` `filed` | `failed`; `waiting` inside a `wait_for_reply` call, and for the root
+  from `run.human.sent` to the human's reply, done, timeout or unattended line. A parent's `unit.stop`:
+  `stopped`, `stopped_by` that parent, final. `unit.end` "the run was stopped" over a status not filed,
+  failed or stopped: `stopped`; "the run failed" over working or waiting: `failed`; a resume's `unit.spawn`
+  restores the status these replaced (a continuing turn writes no turn line). Spend: `cost.call`
+  `total_cost_usd` by `data.instance`. `can_steer`: the run runs, kind `unit`, not stopped.
+- Run: `running` -> `run.finish` `finished`, `run.error` `failed`, `run.interrupted` `stopped`; `run.resume`
+  -> `running`; spend the last row's `cost_usd_total`.
+- Conversation: `channel.message` to `human` -> `question`, closed (re-sent) by `channel.reply*` or an
+  `inbox.put` of `answer/<id>`; `channel.reply` -> `reply` (sender `human`, its `source`); the reply's
+  timeout, error and unanswered lines -> `notice`; `run.report` -> `report` (closed, no text); `run.human.sent`
+  gives that version's report its message and query id, open (a new entry when no `run.report` came first);
+  `run.human.reply`, `run.human.done` -> `reply`, report closed; `run.human.timeout`, `.unattended` ->
+  `notice`, report closed; `hitl.command` -> `notice` (sender `human`); `hitl.command.reply` -> `notice`
+  (sender `run`).
+
 ## Dependencies
 
 - Imports: `fastapi` (core), `starlette`, `uvicorn`, `itsdangerous` (through `SessionMiddleware`), `pydantic`;
@@ -85,6 +116,8 @@ imports only `auto_research.schemas` and `auto_research.run_access` from the run
 - `security.origins(port)`, `token_matches(given, token)`, `cookie_name(port)`.
 - `security.Csp`, `OriginCheck`, `SignedIn` — our ASGI walls; `security.walls(*, port)` — the middleware list,
   outermost first.
+- `fold.RunView`; constants `HUMAN`, `ANSWER_PREFIX`, `QUESTION_CLOSERS`, `RUN_ENDS`, `REPORT_NOTICES`,
+  `RUN_STOPPED`, `RUN_FAILED`, `WAIT_TOOL`, `SOURCES`, `KINDS`.
 - `__main__.DEFAULT_PORT` (8765), `DIST` (`ui/web/dist`), `OPENAPI`, `openapi_document()`, `main(argv)`.
 
 ## Changelog
@@ -93,3 +126,5 @@ imports only `auto_research.schemas` and `auto_research.run_access` from the run
   routes, 422 as `Problems`, the entry and the committed OpenAPI.
 - 2026-12-07 — Row S0 review (`logs/dev/reviews/ui_server_S0.md`): the cookie carries no age, an empty token
   signs nobody in, a missing asset is a 404, `index.html` is `no-cache`, uvicorn ignores proxy headers.
+- 2026-12-07 — Row S1: `fold.RunView`, the run view folded from ledger rows; review F1 fixed (a resumed
+  unit returns to its status before the run's stop or failure; `logs/dev/reviews/ui_server_S1.md`).

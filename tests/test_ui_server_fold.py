@@ -58,21 +58,33 @@ def _folded(rows, segments=_no_text):
 
 
 def _spawn_run(tmp_path, monkeypatch) -> list[dict]:
-    """The reviewer spawns ``band_worker``, waits, and files; the worker runs a toolkit tool and files."""
+    """The reviewer spawns ``band_worker``, waits, and files; the worker runs a toolkit tool and files.
+    The worker's first call waits until the reviewer has asked for ``wait_for_reply``, so a cut at the
+    reviewer's wait finds the worker still working (by construction)."""
     from tests.invariants.drivers import handles_in, handles_shown, report_content, tool_named
     from tests.fixtures.store_records import RECORD as STORE_RECORD
 
     reviewer_net, child_net, product, run_id = _research_run(tmp_path, monkeypatch)
     brief = f"Run the band position-angle summary on {product} and report the band ratio it returns."
+    waiting = asyncio.Event()
+
+    def wait(sent):
+        waiting.set()
+        return ("wait_for_reply", {"timeout_s": 120})
+
+    async def run_tool(sent):
+        await waiting.wait()
+        return (tool_named(sent, "band_pa_summary"), {"csv_path": str(product), "src": dict(STORE_RECORD)})
+
     reviewer_net.load([
         ("spawn", {"definition": "analyst", "name": "band_worker", "brief": brief}),
-        ("wait_for_reply", {"timeout_s": 120}),
+        wait,
         lambda sent: ("write_report", {"content": report_content(
             "reviewer", claim=f"The band ratio is {{{{{handles_in(sent.user_text(), 'band_worker', 'r')[0]}#/ratio}}}}.")}),
         ("turn_end", {"summary": "filed"}),
     ])
     child_net.load([
-        lambda sent: (tool_named(sent, "band_pa_summary"), {"csv_path": str(product), "src": dict(STORE_RECORD)}),
+        run_tool,
         lambda sent: ("write_report", {"content": report_content(
             "worker", claim=f"The band ratio is {{{{{handles_shown(sent, 'band_worker', 'r')[0]}#/ratio}}}}.")}),
         ("turn_end", {"summary": "filed"}),
@@ -159,7 +171,10 @@ def test_a_prefix_shows_the_run_as_it_stood(tmp_path, monkeypatch):
     wait = next(i for i, r in enumerate(rows) if r["event"].endswith(".tool_call")
                 and r["actor"] == "reviewer" and r["data"].get("tool") == "wait_for_reply")
     started = next(i for i, r in enumerate(rows) if r["event"] == "unit.turn.start" and r["actor"] == "band_worker")
-    view, snapshot = _folded(rows[: max(wait, started) + 1])
+    cut = max(wait, started)
+    ended = next(i for i, r in enumerate(rows) if r["event"] == "unit.turn.end" and r["actor"] == "band_worker")
+    assert ended > cut, "premise: the worker still works at the cut"
+    view, snapshot = _folded(rows[: cut + 1])
     units = _units(snapshot)
     assert units["reviewer"].status == "waiting" and units["band_worker"].status == "working"
     assert units["band_worker"].can_steer and not units["overseer"].can_steer
