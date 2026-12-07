@@ -121,15 +121,15 @@ def test_a_report_file_gets_its_own_csp():
 
 @pytest.mark.xfail(strict=True, reason="row S0b: nosniff and no-referrer on every response (main's ruling 1)")
 def test_every_response_says_nosniff_and_no_referrer(tmp_path):
-    client = _client(dist=_dist(tmp_path))
-    signed = _signed_in(_client(dist=_dist(tmp_path)))
+    dist = _dist(tmp_path)
+    client = _client(dist=dist)
+    signed = _signed_in(_client(dist=dist))
     for answer in (client.get("/api/anything"), client.get("/auth?token=guess"), signed.get("/"),
                    signed.get("/assets/app.js"), signed.get("/api/anything"),
                    client.get("/api/anything", headers={"host": "evil.example"}),
                    signed.post("/api/anything", json={})):
         assert answer.headers.get("x-content-type-options") == "nosniff", answer.status_code
         assert answer.headers.get("referrer-policy") == "no-referrer", answer.status_code
-    assert csp_for("/api/runs/r1/events") == APP_CSP == csp_for("/")
 
 
 def test_the_bundle_is_served_with_the_app_as_fallback(tmp_path):

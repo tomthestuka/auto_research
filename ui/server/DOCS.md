@@ -117,10 +117,43 @@ and keys it reads are module constants.
   closes it, a resume reopens it until its own rows close or re-send it; main's round-2 ruling 6): nothing
   awaits a reply otherwise.
 
+**The event stream** (`stream.py`, row S2): `GET /api/runs/{run_id}/events` -> `text/event-stream`
+(`sse_starlette.EventSourceResponse`, pings every 15 s); no ledger file -> 404 `{"reason": "no run <id>"}`. Each
+event: `event` = the update's type, `id` = its `seq`, `data` = the update's data JSON. A connection builds a
+`RunView` with liveness read first (`run_access.is_running`), then reads the ledger from byte 0
+(`run_access.rows_from`). Without `Last-Event-ID` (or one that is not an integer) it sends `snapshot()`; with
+`Last-Event-ID: n` it folds the rows up to `n` silently and sends the rest's updates. Then it follows:
+`watchfiles.awatch(<ledger folder>, watch_filter=None, rust_timeout=LIVENESS_MS, yield_on_timeout=True,
+recursive=False)` wakes it at any change in the folder and at least every `LIVENESS_MS` (2000 ms). At each wake,
+in a worker thread: liveness, then the new complete lines, folded and sent, then `set_alive`'s updates (a
+process found gone wrote every row it ever will, so its end line is folded before `died` could be read).
+Receipts (`run_access.receipts`) load once per batch, after its rows. The client's disconnect and the server's
+shutdown set the watcher's stop event, which ends the follower at once.
+
+**Runs, design, launch** (`routes.py`, row S4): thin routes over `run_access`, blocking ones as `def` routes in
+FastAPI's threadpool. Every refusal is `{"reason"}` (`Refused`), but a check's problems (422 `Problems`) and a
+duplicate (409 `Duplicate`).
+- `GET /api/runs` -> `list[RunSummary]`; `GET /api/runs/{run_id}` -> `RunSummary`, 404 for an absent run.
+- `GET /api/runs/{run_id}/units/{instance}/session` -> `SessionView` (no turns for an unknown instance); 404 for
+  an absent run.
+- `GET /api/runs/{run_id}/reports/{version}/{path}` -> a file under the one folder the version's `run.report`
+  line names, through `StaticFiles.get_response`, with the report CSP; 404 for no such run, version or file, an
+  unreadable file, or a path leaving the folder.
+- `GET /api/design/schemas|templates|models|default-topology|channels|seat-schema` -> `run_access`'s;
+  `GET /api/design/runs/{run_id}/topology` -> the recorded topology, 404 for no run or no topology.
+- `POST /api/design/check` (`CheckBody`) -> `list[Problem]`: a channel `run_access.channels()` does not offer or
+  lists unavailable (`/channel`), then `run_access.check(request, topology, channel or "ui")`; 500 `{"reason"}`
+  when the check's process did not answer.
+- `POST /api/runs` (`LaunchBody`) -> the same problems -> 422 `Problems`, nothing started; else
+  `run_access.launch` under a process lock (`_ACTING`, shared with resume) -> 201 `Launched`, or
+  `LaunchDuplicate` -> 409 `Duplicate`.
+- `POST /api/runs/{run_id}/resume` -> 202 `Launched`; 404 for an absent run; `ResumeRefusedError` -> 409 `Refused`.
+
 ## Dependencies
 
-- Imports: `fastapi` (core), `starlette`, `uvicorn`, `itsdangerous` (through `SessionMiddleware`), `pydantic`;
-  `ui.server.models`. From the runtime: only `auto_research.schemas` and `auto_research.run_access` (later rows),
+- Imports: `fastapi` (core), `starlette`, `uvicorn`, `itsdangerous` (through `SessionMiddleware`), `pydantic`,
+  `sse-starlette`, `watchfiles`, `anyio`; `ui.server.models`. From the runtime: only `auto_research.schemas` and
+  `auto_research.run_access`,
   pinned by `tests/test_ui_server_boundary.py`, which also fails on any runtime import of `ui`.
 - Dependants: the web bundle (`ui/web`, its TypeScript generated from `openapi.json`); tests
   `tests/test_ui_server_*.py`.
@@ -141,6 +174,12 @@ and keys it reads are module constants.
   outermost first.
 - `fold.RunView`; constants `HUMAN`, `ANSWER_PREFIX`, `QUESTION_CLOSERS`, `RUN_ENDS`, `REPORT_NOTICES`,
   `RUN_STOPPED`, `RUN_FAILED`, `RUN_ENDED`, `WAIT_TOOL`, `SOURCES`, `KINDS`.
+- `stream.router`; `stream.events` (the route); `stream.LIVENESS_MS`; `stream.open_streams()` (connections
+  following now); `stream._Follower` (one connection's view, cursor and per-batch receipt lookup; `start(last)`,
+  `step()`); `stream._follow`, `_last_id`, `_sse`.
+- `routes.router` (the `/api` router); `routes._ACTING` (one launch or resume at a time in this server);
+  `routes._problems(body)` (the channel problem, then `run_access.check`); `routes._report_folder(run_id,
+  version)`; `routes._exists`, `_reason`, `_no_run`.
 - `__main__.DEFAULT_PORT` (8765), `DIST` (`ui/web/dist`), `OPENAPI`, `openapi_document()`, `main(argv)`.
 
 ## Changelog
@@ -159,3 +198,13 @@ and keys it reads are module constants.
   run runs, re-sent with every unit when that changes.
 - 2026-12-07 — Rows S0b, S1c review (`logs/dev/reviews/ui_server_S0b1c.md`): DOCS corrected on what a report's
   script can reach (its parent's `fetch` when framed, F1) and on what the stream re-sends after `set_alive` (F2).
+- 2026-12-07 — Row S2: the run's event stream (`stream.py`): snapshot or `Last-Event-ID` resume, then follow by
+  watchfiles and byte cursor, liveness at least every `LIVENESS_MS`; review (`logs/dev/reviews/ui_server_S2.md`):
+  every change in the folder wakes the follower (F2), shutdown stops the watcher (F5), a liveness test (F3).
+  Residuals: each open stream holds one anyio worker-thread slot (default 40, shared with `def` routes); a new
+  connection folds the whole ledger in memory; a ledger rewritten shorter under one run id is not followed.
+- 2026-12-07 — Row S4: `routes.py`, the run, session, report-file, design, check, launch and resume routes over
+  `run_access`; an unavailable or unknown channel is a problem at `/channel`; review
+  (`logs/dev/reviews/ui_server_S4.md`): an unreadable report file is a 404 (F6), a run with no topology says so
+  (F7). Residuals: a `..` run id in a URL, the launch lock covering this server only, `/api/runs` reading every
+  ledger.

@@ -77,6 +77,13 @@ class _Events:
         raise AssertionError(f"not within {within}s: {self.got[-5:]}")
 
     def close(self) -> None:
+        """Close the connection as a browser does: the socket shut, so the server sees the disconnect (the
+        reader thread blocked in ``recv`` keeps ``response.close`` from sending anything)."""
+        import socket
+
+        stream = self.response.extensions["network_stream"]
+        stream.get_extra_info("socket").shutdown(socket.SHUT_RDWR)
+        self.thread.join(5)
         self.response.close()
         self.client.close()
 
@@ -128,9 +135,10 @@ def test_a_closed_connection_ends_its_follower(tmp_path, monkeypatch):
         events.wait_for(lambda got: bool(got), REACH_S)
         assert stream.open_streams() == 1
         events.close()
-        deadline = time.monotonic() + REACH_S
+        # Well under the follower's liveness wake (``stream.LIVENESS_MS``), so only the disconnect can end it.
+        deadline = time.monotonic() + 0.5
         while stream.open_streams() and time.monotonic() < deadline:
-            time.sleep(0.05)
+            time.sleep(0.02)
         assert stream.open_streams() == 0
 
 

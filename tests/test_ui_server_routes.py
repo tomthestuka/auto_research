@@ -1,9 +1,10 @@
 """The UI server's read and act routes (step 6b, row S4; contract C; ``tmp_plan_module_ui_server.md``):
 each a thin route over ``auto_research.run_access`` (contract B), its answer what ``run_access`` returns, a
 typed refusal its HTTP status. Slow ones read a finished scripted run (``tests/ui_server_runs.py``); the
-design routes read the configuration. Launch and resume reach production's launcher, which starts a
-detached run process: that process is the one thing stood in (``graph.detached._default_launcher``), so a
-test records what would have been launched; the id choice, the duplicate check and the launch check run."""
+design routes read the configuration. Launch and resume run production's launcher to the point where it
+starts the detached run process: that start is the one thing stood in (``graph.detached._spawn_orphaned``),
+so a test records the command line that would have run; the id choice, the duplicate check, the launch
+check, the topology file and the launcher's records are production's."""
 
 from __future__ import annotations
 
@@ -21,6 +22,8 @@ pytestmark = pytest.mark.xfail(strict=True, reason="row S4: ui/server/routes.py 
 ORIGIN = {"origin": BASE}
 #: A scripted run finishes inside the test's own process, which its process record names, so it reads as
 #: running until the run holds a lock it releases at its end (ui_runtime row L).
+#: The launch check runs ``python -m auto_research --check`` (ui_runtime row C).
+NEEDS_C = pytest.mark.xfail(strict=True, reason="row S4, after ui_runtime row C (the launch check's entry)")
 NEEDS_L = pytest.mark.xfail(strict=True, reason="row S4, after ui_runtime row L (a finished in-process run reads "
                                                 "running until then)")
 
@@ -30,16 +33,27 @@ def _app():
 
 
 def _json(value: Any) -> Any:
-    return json.loads(json.dumps(value.model_dump(mode="json") if hasattr(value, "model_dump") else value))
+    """``value`` (models, lists of them, plain data) as its JSON reads back."""
+    return json.loads(json.dumps(value, default=lambda model: model.model_dump(mode="json")))
 
 
 def _launches(monkeypatch) -> list[dict]:
-    """Stand in for the detached run process: record each launch's arguments."""
+    """Stand in for the detached run process's start: record each command line (its run id, human channel,
+    and whether it resumes) and hand back the id of a process that has already ended."""
+    import subprocess
+
     from auto_research.graph import detached
 
     calls: list[dict] = []
-    monkeypatch.setattr(detached, "_default_launcher", lambda request, run_id, directory, **kw: calls.append(
-        {"request": request, "run_id": run_id, **kw}))
+
+    def spawn(argv, log_path, env=None):
+        calls.append({"argv": list(argv), "run_id": argv[argv.index("--run-id") + 1],
+                      "human_channel": argv[argv.index("--human") + 1], "resume": "--resume" in argv})
+        ended = subprocess.Popen(["true"])
+        ended.wait()
+        return ended.pid
+
+    monkeypatch.setattr(detached, "_spawn_orphaned", spawn)
     return calls
 
 
@@ -77,7 +91,7 @@ def test_the_run_routes_answer_what_run_access_reads(tmp_path, monkeypatch):
 
     spawn_run(tmp_path, monkeypatch)
     app = _app()
-    assert app.get("/api/runs").json() == _json([s.model_dump(mode="json") for s in run_access.runs()])
+    assert app.get("/api/runs").json() == _json(run_access.runs())
     assert app.get(f"/api/runs/{RUN_ID}").json() == _json(run_access.run_summary(RUN_ID))
     session = app.get(f"/api/runs/{RUN_ID}/units/band_worker/session").json()
     assert session == _json(run_access.session(RUN_ID, "band_worker")) and session["turns"]
@@ -106,14 +120,17 @@ def test_a_reports_files_are_served_and_nothing_beside_them(tmp_path, monkeypatc
     (html.parent / "figures" / "fig.png").parent.mkdir(exist_ok=True)
     (html.parent / "figures" / "fig.png").write_bytes(b"\x89PNG\r\n\x1a\n")
     assert app.get(f"/api/runs/{RUN_ID}/reports/{published['version']}/figures/fig.png").status_code == 200
+    import os
+
     ledger = run_access.ledger_path(RUN_ID)
-    for path in (f"{published['version']}/..%2F..%2F{ledger.name}", f"{published['version']}/missing.html",
+    up = os.path.relpath(ledger, html.parent).replace("/", "%2F")  # the ledger, reached from the report's folder
+    for path in (f"{published['version']}/{up}", f"{published['version']}/missing.html",
                  f"{int(published['version']) + 1}/{html.name}"):
         assert app.get(f"/api/runs/{RUN_ID}/reports/{path}").status_code == 404, path
 
 
 @pytest.mark.slow
-@NEEDS_L
+@pytest.mark.xfail(strict=True, reason="row S4, after ui_runtime rows C (the launch check) and L (the run lock)")
 def test_a_launch_of_a_run_that_exists_is_a_duplicate(tmp_path, monkeypatch):
     from auto_research import run_access
 
@@ -128,6 +145,7 @@ def test_a_launch_of_a_run_that_exists_is_a_duplicate(tmp_path, monkeypatch):
 
 
 @pytest.mark.slow
+@NEEDS_C
 def test_a_launch_is_checked_then_started_under_the_id_production_chooses(tmp_path, monkeypatch):
     from auto_research import run_access
     from auto_research.env import RUNTIME_DIR_ENV
@@ -151,6 +169,7 @@ def test_a_launch_is_checked_then_started_under_the_id_production_chooses(tmp_pa
 
 
 @pytest.mark.slow
+@NEEDS_C
 def test_a_launch_the_check_refuses_is_422_with_pointers_and_starts_nothing(tmp_path, monkeypatch):
     from auto_research import run_access
     from auto_research.env import RUNTIME_DIR_ENV
@@ -189,6 +208,7 @@ def test_a_resume_is_refused_with_productions_reason_or_relaunched(tmp_path, mon
 
 
 @pytest.mark.slow
+@NEEDS_C
 def test_a_launch_on_a_channel_that_cannot_run_here_is_422_and_starts_nothing(tmp_path, monkeypatch):
     """Added after the code (row S4): a channel ``run_access.channels`` lists as unavailable here, or does
     not list, is a problem at ``/channel``, in the check and in the launch, which starts nothing."""
