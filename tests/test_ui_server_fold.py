@@ -291,6 +291,26 @@ def test_a_dead_runs_working_units_read_stopped_until_it_lives_again(tmp_path, m
 
 
 @pytest.mark.slow
+def test_once_the_run_has_an_end_row_liveness_changes_no_unit(tmp_path, monkeypatch):
+    """Guard (row S1d, added after its code): a view built for a process found gone reads the working
+    worker stopped (dead) until the run's end row arrives, which ends "dead"; the view then reads as one
+    built alive, so the end row re-sends the worker (a cut whose units wrote no end line)."""
+    rows = _spawn_run(tmp_path, monkeypatch)
+    started = next(i for i, r in enumerate(rows) if r["event"] == "unit.turn.start" and r["actor"] == "band_worker")
+    end = next(r for r in rows if r["event"] in ("run.end", "run.finish"))
+    from ui.server.fold import RunView
+
+    views = {alive: RunView(segments=_no_text, alive=alive) for alive in (True, False)}
+    for view in views.values():
+        view.apply(rows[: started + 1])
+    assert _units(views[False].snapshot())["band_worker"].status == "stopped", "premise: dead reads stopped"
+    for view in views.values():
+        view.apply([end])
+    assert _units(views[False].snapshot()) == _units(views[True].snapshot())
+    assert _units(views[False].snapshot())["band_worker"].status == "working"
+
+
+@pytest.mark.slow
 def test_the_runs_end_row_resends_the_report_it_leaves_unanswered_closed(tmp_path, monkeypatch):
     """Guard (S0b1c review F3: a mutation passed every test): the ledger cut after the report was sent, then
     the run's own end row (as when the run stopped before the human answered): the report's entry is sent

@@ -1,8 +1,8 @@
 """The UI server's walls (step 6b, rows S0, S0b; ``ui/server/DOCS.md``): the policy headers, the Host
 allow-list, our Origin on writes, the signed session cookie and the sign-in check, as one middleware list,
 outermost first. The Host check and the cookie are Starlette's (``TrustedHostMiddleware``,
-``SessionMiddleware``); the Origin check and the policy headers are ours (main's rulings 5 and 6, and
-round 2's 1 and 2b)."""
+``SessionMiddleware``); the Origin check and the policy headers are ours (main's rulings 5 and 6, round
+2's 1 and 2b, round 3's 1)."""
 
 from __future__ import annotations
 
@@ -21,10 +21,11 @@ HOSTS = ("127.0.0.1", "localhost")
 #: The app's policy (main's ruling 6).
 APP_CSP = ("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
            "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
-#: A report file's policy (main's round-2 ruling 2b): its own inline script and style only, no fetch, no
-#: form; no sandbox, so the session cookie reaches the report's own figure links.
+#: A report file's policy (main's round-2 ruling 2b, round 3's 1): its own inline script and style only, no
+#: fetch, no form; no sandbox, so the session cookie reaches the report's own figure links; never framed, so
+#: its script reaches no parent page (the web opens a report in a tab of its own, noopener).
 REPORT_CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; "
-              "connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'")
+              "connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'")
 #: Headers every response carries beside its policy (main's round-2 ruling 1): no MIME sniffing (a
 #: browser runs no bytes as script unless they are served as one), no referrer sent on.
 FIXED_HEADERS = {"x-content-type-options": "nosniff", "referrer-policy": "no-referrer"}

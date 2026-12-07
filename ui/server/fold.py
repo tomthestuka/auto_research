@@ -1,4 +1,4 @@
-"""The run view folded from a run's ledger rows (step 6b, rows S1, S1c; contract C).
+"""The run view folded from a run's ledger rows (step 6b, rows S1, S1c, S1d; contract C).
 
 :class:`RunView` is the UI's only ledger logic: rows in (dicts as ``monitor.events.read_rows`` yields
 them), view updates out (:class:`~ui.server.models.StreamEvent`), the same for a live run read in
@@ -6,7 +6,8 @@ batches and for a replay. It imports nothing from ``auto_research``: the event n
 reads are production's ledger lines (``monitor/DOCS.md``), named here once.
 
 What it keeps per row: the unit tree (``unit.spawn`` opens an instance; its status from the turn,
-``wait_for_reply``, stop and end lines; its spend from ``cost.call``), the run (its state from the end
+``wait_for_reply``, stop and end lines, and a dead run's working or waiting units read stopped; its
+spend from ``cost.call``), the run (its state from the end
 line, its spend from the row's ``cost_usd_total``) and the conversation with the human (questions and
 their closers, reports, replies, notices). After each row every entity the row touched is rebuilt and
 sent only if it changed, stamped with that row's sequence, so any cut of the rows folds to the same
@@ -89,9 +90,9 @@ class RunView:
             if type(seq) is not int or seq <= self.seq:
                 continue
             self.seq = seq
-            running = self._running()
+            phase = self._phase()
             touched = self._fold(row)
-            if self._running() != running:
+            if self._phase() != phase:
                 touched += self._following_the_run()
             events += self._send(touched, seq)
             actor = row.get("actor")
@@ -104,11 +105,12 @@ class RunView:
 
     def set_alive(self, alive: bool) -> list[StreamEvent]:
         """Whether the run's process is alive; the updates it made, at :attr:`seq`: the run, and when
-        whether it runs changed, every unit (``can_steer``) and every open question and report."""
-        running = self._running()
+        whether it runs or reads dead changed, every unit (``can_steer``, a dead run's working units
+        ``stopped``) and every open question and report."""
+        phase = self._phase()
         self._alive = alive
         touched = [_RUN]
-        if self._running() != running:
+        if self._phase() != phase:
             touched += self._following_the_run()
         return self._send(touched, self.seq)
 
@@ -157,7 +159,7 @@ class RunView:
             unit.update(status="stopped", stopped_by=data.get("by"), final=True, waiting=False)
             touched.append(("unit", named))
         elif event == "unit.end" and unit is not None:
-            shown = self._status(named)
+            shown = self._held(named)
             reason = data.get("reason")
             if reason == RUN_STOPPED and shown not in ("filed", "failed", "stopped"):
                 unit.update(status="stopped", stopped_by=None, resumes=unit["status"])
@@ -273,11 +275,19 @@ class RunView:
         if not unit["final"]:
             unit.update(status=status, stopped_by=None, waiting=False, resumes=None)
 
-    def _status(self, name: str) -> str:
+    def _held(self, name: str) -> str:
+        """The status ``name``'s rows give."""
         unit = self._units[name]
         if unit["status"] != "stopped" and (unit["waiting"] or self._human_hold == name):
             return "waiting"
         return unit["status"]
+
+    def _status(self, name: str) -> str:
+        """The status shown: the rows' own, but a unit working or waiting in a run that reads dead (no
+        end line, its process gone: a kill writes no ``unit.end``) reads ``stopped`` until the process
+        lives again (main's round-3 ruling 3)."""
+        held = self._held(name)
+        return "stopped" if held in ("working", "waiting") and self._dead() else held
 
     def _run(self) -> RunUpdate:
         return RunUpdate(state=self._ended or ("running" if self._alive else "died"), cost_usd=self._cost)
@@ -285,9 +295,16 @@ class RunView:
     def _running(self) -> bool:
         return self._ended is None and self._alive
 
+    def _dead(self) -> bool:
+        return self._ended is None and not self._alive
+
+    def _phase(self) -> tuple[bool, bool]:
+        """What every unit and open entry reads from the run: whether it runs, whether it reads dead."""
+        return self._running(), self._dead()
+
     def _following_the_run(self) -> list[tuple[str, Any]]:
-        """What reads whether the run runs: every unit (``can_steer``), every question or report held
-        open (``open``, main's round-2 ruling 6)."""
+        """What reads whether the run runs or reads dead: every unit (``can_steer``; ``status``, round-3
+        ruling 3), every question or report held open (``open``, main's round-2 ruling 6)."""
         return [*(("unit", name) for name in self._units),
                 *(("conversation", seq) for seq, entry in self._entries.items() if entry.get("open"))]
 

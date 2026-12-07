@@ -49,9 +49,10 @@ imports only `auto_research.schemas` and `auto_research.run_access` from the run
   figures) gets its own policy, with no sandbox: a sandbox gives the page an opaque origin, so the
   session cookie would not reach the report's own figure links; its inline script runs, cannot fetch
   (`connect-src 'none'`) or submit (`form-action 'none'`) itself, and it loads images only from this
-  server. Without a sandbox it shares the app's origin: a report framed by the app (`frame-ancestors
-  'self'`) reaches its parent's `fetch`, which passes every wall (review S0b1c F1, probed in Chromium;
-  awaiting main's ruling). Whether a report reads right under it is checked in a real browser (row E).
+  server. Without a sandbox it shares the app's origin, so a framed report's script would reach its
+  parent's `fetch`, which passes every wall (review S0b1c F1, probed in Chromium): a report is never framed
+  (`frame-ancestors 'none'`, main's round-3 ruling 1), and the web opens it in a tab of its own (`noopener`).
+  Whether a report reads right under it is checked in a real browser (row E).
 - **Residuals:** the sign-in token stays reusable while the server runs (main's round-2 ruling 3), and
   uvicorn's access log prints it with every sign-in (`GET /auth?token=… 303`), on the same terminal as the
   printed URL; it dies at restart. The token URL stays in the browser's history.
@@ -89,11 +90,12 @@ and keys it reads are module constants.
   changed on, then one `activity {instance, seq}` per unit that wrote in the batch (its last row). A row at
   or below `.seq` is skipped (a ledger recreated under one run id needs a new view).
 - `.set_alive(alive)`: process liveness; with no end line, not alive reads `died`; stamped at `.seq`. When
-  whether the run runs changes (here or by an end or resume line), every unit is re-sent (`can_steer`) and
-  every question and report held open (`open`).
+  whether the run runs or reads dead changes (here or by an end or resume line), every unit is re-sent
+  (`can_steer`, `status`) and every question and report held open (`open`).
 - `.snapshot()`: the run, every unit (parents first, siblings in opening order), every conversation entry in
   ledger order. The stream sends it first, then each `set_alive`'s updates (stamped at `.seq`, so a
-  reconnect by `Last-Event-ID` that skips rows up to it misses them: review S0b1c F2, S2's to settle).
+  reconnect by `Last-Event-ID` that skips rows up to it would miss them: review S0b1c F2; main's round-3
+  ruling: a reconnect re-sends the whole view, row S2b).
 - `.seq`: the last row applied (0 before any).
 - Units: opened by `unit.spawn` (or a `spawn.failed` naming a `definition` for one never opened); kind
   `overseer` (a top node), `colead` (under its holder) or `unit`. Status `not_started` -> `unit.turn.start`
@@ -103,7 +105,9 @@ and keys it reads are module constants.
   failed or stopped: `stopped`; "the run failed" over working or waiting: `failed`; "the run ended" or "the
   run's setup failed" over working or waiting: `stopped`, `stopped_by` None (a cancelled turn writes no turn
   end; main's round-2 ruling 4); a resume's `unit.spawn` restores the status these replaced (a continuing
-  turn writes no turn line). Spend: `cost.call`
+  turn writes no turn line). While the run reads dead (no end line, its process gone: a kill writes no
+  `unit.end`), a unit working or waiting reads `stopped`, `stopped_by` None, and reads as its rows left it
+  once the process lives again (a resume; main's round-3 ruling 3); a parent's stop stays final. Spend: `cost.call`
   `total_cost_usd` by `data.instance`. `can_steer`: the run runs, kind `unit`, not stopped.
 - Run: `running` -> `run.finish` `finished`, `run.error` `failed`, `run.interrupted` `stopped`; `run.resume`
   -> `running`; spend the last row's `cost_usd_total`.
@@ -129,6 +133,15 @@ in a worker thread: liveness, then the new complete lines, folded and sent, then
 process found gone wrote every row it ever will, so its end line is folded before `died` could be read).
 Receipts (`run_access.receipts`) load once per batch, after its rows. The client's disconnect and the server's
 shutdown set the watcher's stop event, which ends the follower at once.
+
+- Contract C's stream events (`models.StreamEvent`): `run`, `unit`, `conversation`, `activity` from the
+  fold; `end` (its data the run's final `RunUpdate`) closes the stream of a run that does not run; `error`
+  (`StreamError {reason}`, the person's text) closes a stream whose view could not be read; the browser
+  closes its `EventSource` on either (main's round-3 rulings, row S2b).
+- Residual (main's round-3 ruling 4): the events one row makes share its `seq` as their SSE id, and a
+  snapshot's ids follow the row each entity last changed on, not the order sent; a connection dropped inside
+  such a group or inside a snapshot resumes after the last id the browser saw and loses the rest of it.
+  Near implausible on loopback with the server alive.
 
 **Runs, design, launch** (`routes.py`, row S4): thin routes over `run_access`, blocking ones as `def` routes in
 FastAPI's threadpool. Every refusal is `{"reason"}` (`Refused`), but a check's problems (422 `Problems`) and a
@@ -208,3 +221,9 @@ duplicate (409 `Duplicate`).
   (`logs/dev/reviews/ui_server_S4.md`): an unreadable report file is a 404 (F6), a run with no topology says so
   (F7). Residuals: a `..` run id in a URL, the launch lock covering this server only, `/api/runs` reading every
   ledger.
+- 2026-12-07 — Row S1d (main's round-3 ruling 3): a dead run's working or waiting units read `stopped` by
+  nobody until the process lives again; every unit and open entry is re-sent when the run starts or stops
+  reading dead (an end or resume row, `set_alive`). Contract C's stream `end` and `error` events and the
+  dropped-group residual (ruling 4) documented.
+- 2026-12-07 — Row S0c (main's round-3 ruling 1): `REPORT_CSP` ends `frame-ancestors 'none'`; the web opens a
+  report in a tab of its own.
