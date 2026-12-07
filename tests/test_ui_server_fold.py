@@ -34,10 +34,10 @@ def _no_text(text: str):
     raise AssertionError(f"this scenario holds no conversation, yet the fold read a text: {text!r}")
 
 
-def _view(segments=_no_text):
+def _view(segments=_no_text, alive=True):
     from ui.server.fold import RunView
 
-    return RunView(segments=segments)
+    return RunView(segments=segments, alive=alive)
 
 
 def _segments(run_id: str):
@@ -53,8 +53,8 @@ def _units(events) -> dict[str, Any]:
     return {e.data.instance: e.data for e in events if e.type == "unit"}
 
 
-def _folded(rows, segments=_no_text):
-    view = _view(segments)
+def _folded(rows, segments=_no_text, alive=True):
+    view = _view(segments, alive)
     view.apply(rows)
     return view, view.snapshot()
 
@@ -255,6 +255,8 @@ def test_a_unit_still_working_when_the_run_ends_reads_stopped(tmp_path, monkeypa
         r for r in rows if r["event"] == "unit.turn.end" and r["actor"] == "slow_worker"], "premise"
     worker = _units(_folded(rows)[1])["slow_worker"]
     assert (worker.status, worker.stopped_by) == ("stopped", None)
+    # The stream folds a run not running with its process gone (review S1d0c F1): the same units.
+    assert _units(_folded(rows, alive=False)[1]) == _units(_folded(rows)[1])
 
 
 @pytest.mark.slow
@@ -283,8 +285,13 @@ def test_a_dead_runs_working_units_read_stopped_until_it_lives_again(tmp_path, m
     started = next(i for i, r in enumerate(rows) if r["event"] == "unit.turn.start" and r["actor"] == "band_worker")
     view = _view()
     view.apply(rows[: max(wait, started) + 1])
+    before = _units(view.snapshot())
     dead = _units(view.set_alive(False))
     assert (dead["band_worker"].status, dead["band_worker"].stopped_by) == ("stopped", None)
+    # Only a unit working or waiting reads stopped (review S1d0c F2).
+    others = {name: unit.status for name, unit in before.items() if unit.status not in ("working", "waiting")}
+    assert others, "premise: a unit neither working nor waiting at the cut"
+    assert {name: _units(view.snapshot())[name].status for name in others} == others
     assert dead["reviewer"].status == "stopped" and _units(view.snapshot())["band_worker"].status == "stopped"
     alive = _units(view.set_alive(True))
     assert alive["band_worker"].status == "working" and alive["reviewer"].status == "waiting"

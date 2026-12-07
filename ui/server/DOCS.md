@@ -52,7 +52,10 @@ imports only `auto_research.schemas` and `auto_research.run_access` from the run
   server. Without a sandbox it shares the app's origin, so a framed report's script would reach its
   parent's `fetch`, which passes every wall (review S0b1c F1, probed in Chromium): a report is never framed
   (`frame-ancestors 'none'`, main's round-3 ruling 1), and the web opens it in a tab of its own (`noopener`).
-  Whether a report reads right under it is checked in a real browser (row E).
+  Whether a report reads right under it is checked in a real browser (row E). Residual (review S1d0c F3):
+  unframed, a report's script can still open the app in a new window (`window.open('/')`, a click being a
+  user gesture) and use its `fetch`; only pinning `script-src` to the hash of the renderer's script closes
+  that. Its only script today is the renderer's constant one, every written text escaped.
 - **Residuals:** the sign-in token stays reusable while the server runs (main's round-2 ruling 3), and
   uvicorn's access log prints it with every sign-in (`GET /auth?token=… 303`), on the same terminal as the
   printed URL; it dies at restart. The token URL stays in the browser's history.
