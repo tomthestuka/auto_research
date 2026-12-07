@@ -604,6 +604,8 @@ async def check_launch(payload: Any) -> list[dict[str, str]]:
         problems += _pydantic_problems("request", exc)
     topology = None
     try:
+        if isinstance(payload.get("topology"), (str, Path)):  # a path would read a file the sender never sent
+            raise ValueError("give the topology as an object, not a path")
         topology = launch_topology(payload.get("topology"))
     except ValidationError as exc:
         problems += _pydantic_problems("topology", exc)
@@ -611,7 +613,7 @@ async def check_launch(payload: Any) -> list[dict[str, str]]:
         problems.append({"path": "/topology", "message": str(exc)})
     if topology is None:
         return problems
-    attended = payload.get("channel") not in (None, "none")
+    attended = str(payload.get("channel") or "none").lower() != "none"
     try:
         await check_seat_topology("check", topology, resume=False, monitor=None, human_attended=attended)
     except SeatError as exc:
