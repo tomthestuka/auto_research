@@ -1,0 +1,282 @@
+"""Row B (module ui_runtime, step 6b): ``auto_research.run_access``, the one runtime module the UI server imports
+(master plan contract B). Every function gathers production code; these tests drive it over ledgers written by
+production's own writer (``RunMonitor``) and turns driven through production's loop (``tests.test_history_ledger``'s
+scaffold), never a hand-written ledger line format.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+
+import pytest
+
+from auto_research.monitor import RunMonitor
+from auto_research.schemas import HumanQuery, ResearchRequest
+
+pytestmark = pytest.mark.xfail(strict=True, reason="row B: run_access and schemas.run_view not built")
+
+
+@pytest.fixture
+def runtime(tmp_path, monkeypatch):
+    """A runtime dir of the test's own (``AUTO_RESEARCH_RUNTIME_DIR``, read per call)."""
+    monkeypatch.setenv("AUTO_RESEARCH_RUNTIME_DIR", str(tmp_path / "rt"))
+    return tmp_path / "rt"
+
+
+def _monitor(run_id: str) -> RunMonitor:
+    from auto_research import run_access
+
+    return RunMonitor(run_id=run_id, jsonl_path=run_access.ledger_path(run_id), chatter=10)
+
+
+def _record(monitor: RunMonitor, event: str, data: dict, *, actor: str | None = None, team: str = "run") -> None:
+    asyncio.run(monitor.record(team, event, level=1, summary=event, actor=actor, data=data))
+
+
+def _started(run_id: str, question: str = "why is the sky blue", *, attended: bool = True) -> RunMonitor:
+    from auto_research.graph.runtime import launch_topology
+    from auto_research.monitor.events import LEDGER_FORMAT
+
+    monitor = _monitor(run_id)
+    _record(monitor, "run.start", {
+        "run_id": run_id, "request": ResearchRequest(question=question).model_dump(mode="json"),
+        "topology": launch_topology().model_dump(mode="json"), "ledger_format": LEDGER_FORMAT,
+        "human_attended": attended, "human_channel": "TelegramHandler" if attended else None})
+    return monitor
+
+
+def test_paths_and_identity_are_production_s(runtime):
+    from auto_research import run_access
+    from auto_research.graph.detached import resolve_run_id
+    from auto_research.sandbox.workspace import ledger_dir, resolve_record
+
+    assert run_access.ledger_path("r1") == resolve_record("r1", "monitor.jsonl")
+    assert run_access.socket_path("r1") == ledger_dir("r1") / "ui.sock"
+    request = ResearchRequest(question="q")
+    assert run_access.run_id_for(request, None) == resolve_run_id(request, "auto", topology=None)
+    minted = {run_access.new_run_id() for _ in range(3)}
+    assert len(minted) == 3 and all(len(rid) == 32 for rid in minted)
+
+
+def test_rows_from_reads_only_complete_new_lines(runtime):
+    from auto_research import run_access
+
+    monitor = _started("r1")
+    _record(monitor, "run.note", {"n": 1})
+    rows, offset = run_access.rows_from("r1", 0)
+    assert [row["event"] for row in rows] == ["run.start", "run.note"]
+    path = run_access.ledger_path("r1")
+    with path.open("a", encoding="utf-8") as out:
+        out.write('{"event": "half')  # a line still being written
+    assert run_access.rows_from("r1", offset) == ([], offset)
+    _record(monitor, "run.note", {"n": 2})  # the monitor's writer ends the torn line, then writes its own
+    rows, later = run_access.rows_from("r1", offset)
+    assert [row.get("data", {}).get("n") for row in rows if row.get("event") == "run.note"] == [2]
+    assert later > offset
+    assert run_access.rows_from("absent", 0) == ([], 0)
+
+
+def test_a_finished_run_reads_finished_with_its_question_reports_and_cost(runtime):
+    from auto_research import run_access
+    from auto_research.schemas.run_view import RunSummary
+
+    monitor = _started("r1", "why is the sky blue")
+    _record(monitor, "run.report", {"version": 1, "html": "/x/v1/report.html"})
+    _record(monitor, "run.finish", {"run_id": "r1", "verdict": {}, "cost_usd": 0.0})
+    _record(monitor, "run.end", {"status": "finished"})
+    summary = run_access.run_summary("r1")
+    assert isinstance(summary, RunSummary)
+    assert (summary.id, summary.question, summary.state) == ("r1", "why is the sky blue", "finished")
+    assert summary.attended is True and summary.channel == "TelegramHandler"
+    assert summary.reports == [1] and summary.resumable is False and summary.started
+    json.loads(summary.model_dump_json())  # JSON-ready
+
+
+def test_a_run_ended_by_nothing_reads_died_and_resumable(runtime):
+    from auto_research import run_access
+
+    _started("r2")
+    summary = run_access.run_summary("r2")
+    assert summary.state == "died" and summary.resumable is True
+
+
+def test_a_stopped_run_and_a_refused_resume_after_it(runtime):
+    """The last ``run.end`` decides, a refused attempt's skipped: a resume refused after a stop leaves it stopped."""
+    from auto_research import run_access
+
+    monitor = _started("r3")
+    _record(monitor, "run.interrupted", {"reason": "human /stop", "by": "human"})
+    _record(monitor, "run.end", {"status": "stopped"})
+    _record(monitor, "run.resume.refused", {"run_id": "r3", "error": "x"})
+    _record(monitor, "run.end", {"status": "refused", "error": "x"})
+    summary = run_access.run_summary("r3")
+    assert summary.state == "stopped" and summary.resumable is True
+
+
+def test_a_launch_refused_before_it_started_reads_failed_with_its_error(runtime):
+    from auto_research import run_access
+
+    monitor = _monitor("r4")
+    _record(monitor, "unit.seat.refused", {"error": "seat x: model: unknown"})
+    _record(monitor, "run.end", {"status": "refused", "error": "seat x: model: unknown"})
+    summary = run_access.run_summary("r4")
+    assert summary.state == "failed" and "unknown" in (summary.error or "")
+
+
+def test_runs_lists_every_run_newest_first(runtime):
+    from auto_research import run_access
+
+    _started("old")
+    _started("new")
+    assert [s.id for s in run_access.runs()][:2] == ["new", "old"]
+
+
+def test_open_questions_name_both_kinds_and_whether_each_is_open(runtime):
+    from auto_research import run_access
+
+    monitor = _started("r5")
+    _record(monitor, "channel.message", {"from": "librarian_io", "to": "human", "route": "human",
+                                         "query_id": "q-seat", "text": "which band?"},
+            actor="librarian_io", team="channel")
+    _record(monitor, "channel.message", {"from": "librarian_io", "to": "human", "route": "human",
+                                         "query_id": "q-done", "text": "ok?"}, actor="librarian_io", team="channel")
+    _record(monitor, "channel.reply", {"query_id": "q-done", "answer": "yes", "files": [], "notes": []},
+            actor="librarian_io", team="channel")
+    query = HumanQuery(kind="report", message="report 1", asked_by="reviewer")
+    _record(monitor, "run.human.sent", {"version": 1, "query": query.model_dump(mode="json"), "attachment": None},
+            actor="reviewer")
+    found = {q.query_id: q for q in run_access.open_questions("r5")}
+    assert found["q-seat"].open is True and found["q-seat"].kind == "question"
+    assert found["q-done"].open is False
+    assert found[query.id].open is True and found[query.id].kind == "report"
+    assert "".join(s.text for s in found["q-seat"].text if s.type == "plain") == "which band?"
+
+
+def test_segments_are_the_boxes_production_draws_for_a_reader(tmp_path):
+    """``text_segments`` and ``render_values`` print from one tree: drawn back as ⟦kind shown handle⟧, the
+    segments are the reader's text, character for character."""
+    from auto_research.provenance import ReceiptStore
+    from auto_research.provenance.bindings import render_values, text_segments
+    from tests.fixtures.store_records import store_read
+    from tests.fixtures.toolkit import RECORDED_COMMIT
+
+    store = ReceiptStore(tmp_path / "receipts")
+    fit = store.mint(source="analyst_worker_0", kind="result", produced_by="research_toolkit.demo_utils.fit",
+                     toolkit_commit=RECORDED_COMMIT, data='{"kT": 1.2345}', inputs=[store_read()])
+    prose = f"kT {{{{{fit.handle}#/kT}}}} then ⟦typed⟧ and {{{{nope:r9#/x}}}}."
+    segments = text_segments(prose, store)
+    boxes = [s for s in segments if s.type == "box"]
+    assert [(b.kind, b.shown, b.handle) for b in boxes] == [("evidence", "1.23", f"{fit.handle}#/kT")]
+    drawn = "".join(s.text if s.type == "plain" else f"⟦{s.kind} {s.shown} {s.handle}⟧" for s in segments)
+    assert drawn == render_values(prose, store)
+
+
+def test_a_session_is_the_ledger_rebuild_with_texts_as_segments(runtime, tmp_path):
+    from auto_research import run_access
+    from auto_research.models.types import ModelMessage, ModelResponse, ToolCall
+    from auto_research.provenance import ReceiptStore
+    from auto_research.run_control import RunControl
+    from auto_research.sandbox.workspace import run_dir
+    from auto_research.schemas.run_view import SessionView
+    from tests.fixtures.store_records import store_read
+    from tests.fixtures.toolkit import RECORDED_COMMIT
+    from tests.test_history_ledger import _Recorder, _Tools, _worker
+
+    store = ReceiptStore.for_run(run_dir("r6"))
+    fit = store.mint(source="analyst_worker_0", kind="result", produced_by="research_toolkit.demo_utils.fit",
+                     toolkit_commit=RECORDED_COMMIT, data='{"kT": 1.2345}', inputs=[store_read()])
+    monitor = _started("r6")
+    script = [ModelResponse(content=f"kT is {{{{{fit.handle}#/kT}}}}.",
+                            tool_calls=[ToolCall(id="c1", name="note", arguments={"text": "hi"})], stop="tool_use"),
+              ModelResponse(tool_calls=[ToolCall(id="c2", name="turn_end", arguments={})])]
+    worker = _worker(_Recorder(script), monitor)
+    worker.run_control = RunControl()
+    seed = [ModelMessage(role="system", content="you are a worker"), ModelMessage(role="user", content="the task")]
+    from tests.test_history_ledger import _figure, _png
+    from auto_research.schemas import DocumentRef
+    import hashlib
+    from datetime import UTC, datetime
+
+    pdf = tmp_path / "doc.pdf"
+    pdf.write_bytes(b"%PDF-1.4 tiny")
+    doc = DocumentRef(path=pdf, title="doc", mime_type="application/pdf", created_at=datetime(2026, 12, 7, tzinfo=UTC),
+                      sha256=hashlib.sha256(pdf.read_bytes()).hexdigest())
+    asyncio.run(worker._react_loop(
+        seed_messages=seed, tools=_Tools(_figure(_png(tmp_path / "f.png")), doc), action="analyze", cap=3,
+        require_terminal=True, terminal_tools=frozenset({"turn_end"}), free_tools=frozenset({"turn_end"})))
+    view = run_access.session("r6", "analyst_worker_0")
+    assert isinstance(view, SessionView) and len(view.turns) == 1
+    entries = view.turns[0].entries
+    said = next(e for e in entries if e.kind == "assistant" and any(s.type == "box" for s in e.segments))
+    assert [(s.kind, s.shown) for s in said.segments if s.type == "box"] == [("evidence", "1.23")]
+    call = next(e for e in entries if e.kind == "tool_call" and e.name == "note")
+    assert call.call_id == "c1" and call.arguments == {"text": "hi"}
+    assert any(e.kind == "tool_result" and e.call_id == "c1" for e in entries)
+    json.loads(view.model_dump_json())
+
+
+def test_design_reads_are_the_configuration_s(runtime):
+    from auto_research import run_access
+    from auto_research.graph.runtime import configured_topology, launch_topology
+    from auto_research.units.definitions import definition_of
+
+    templates = run_access.templates()
+    assert {"reviewer", "analyst", "librarian_io"} <= set(templates)
+    assert templates["analyst"] == definition_of("analyst").model_dump(mode="json")
+    assert run_access.default_topology() == launch_topology(configured_topology()).model_dump(mode="json")
+    seat = run_access.seat_schema()
+    edits = seat["properties"]["edits"]["properties"]
+    assert "name" not in edits and "model" in edits
+    assert set(run_access.models()) >= {"reviewer", "analyst"}
+    member = next(iter(run_access.models()["analyst"]))
+    assert f"analyst/{member}" in json.dumps(edits["model"])  # the choices are the members
+    assert set(json.dumps(seat["properties"]["definition"]).split('"')) >= set(templates)
+    assert {"Topology", "SeatSpec", "UnitDefinition"} <= set(run_access.schemas())
+
+
+def test_channels_say_which_can_run_here(runtime, monkeypatch):
+    from auto_research import run_access
+
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    found = {c.name: c for c in run_access.channels()}
+    assert found["ui"].available and found["none"].available
+    assert not found["telegram"].available and "TELEGRAM_BOT_TOKEN" in found["telegram"].why
+    assert not found["cli"].available  # a detached run has no terminal
+
+
+def test_a_launch_duplicate_of_a_finished_run_is_refused_naming_it(runtime):
+    from auto_research import run_access
+
+    request = ResearchRequest(question="dup")
+    rid = run_access.run_id_for(request, None)
+    monitor = _started(rid, "dup")
+    _record(monitor, "run.finish", {"run_id": rid, "verdict": {}})
+    _record(monitor, "run.end", {"status": "finished"})
+    with pytest.raises(run_access.LaunchDuplicate) as refused:
+        run_access.launch(request, None, channel="ui")
+    assert (refused.value.state, refused.value.run_id) == ("finished", rid)
+
+
+def test_a_resume_of_a_finished_run_is_refused_with_production_s_reason(runtime):
+    from auto_research import run_access
+
+    monitor = _started("r7")
+    _record(monitor, "run.finish", {"run_id": "r7", "verdict": {}})
+    _record(monitor, "run.end", {"status": "finished"})
+    with pytest.raises(run_access.ResumeRefusedError) as refused:
+        run_access.resume("r7")
+    assert "finished" in refused.value.reason
+
+
+def test_run_access_imports_only_production():
+    """A guard (not a row behaviour): the module the UI imports pulls in no test or dev code."""
+    import ast
+    from pathlib import Path
+
+    import auto_research.run_access as module
+
+    tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
+    names = {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module}
+    names |= {alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
+    assert not any(name.startswith(("tests", "scripts", "benchmarks", "ui")) for name in names)
