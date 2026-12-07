@@ -18,6 +18,7 @@ from starlette.types import Receive, Scope, Send
 
 from ui.server import security
 from ui.server.models import Problem, Problems, StreamEvent
+from ui.server.routes import router as routes_router
 
 #: What a browser reads when the web bundle is missing.
 NOT_BUILT = "the web bundle is not built (build ui/web)"
@@ -39,6 +40,7 @@ def create_app(*, token: str, port: int, dist: Path) -> FastAPI:
         return RedirectResponse("/", 303)
 
     # The later rows' routers are included here (S2 stream, S3 talk, S4 routes).
+    app.include_router(routes_router)
     app.router.default = _Bundle(dist)
     app.openapi = lambda: _openapi(app)  # type: ignore[method-assign]
     return app
