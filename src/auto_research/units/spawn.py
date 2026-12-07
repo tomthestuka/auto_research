@@ -1174,13 +1174,18 @@ class Spawner:
         text = restart_alert_text(parent, tool, failed, self.run.restart_window, human=above == HUMAN)
         router = getattr(self.context, "router", None)
         if above == HUMAN:
-            notify = getattr(getattr(router, "human_handler", None), "notify", None)
+            from auto_research.hitl.edge import channel_notify
+
+            handler = getattr(router, "human_handler", None)
+            notify = getattr(handler, "notify", None)
             try:
                 if notify is None:
                     raise RuntimeError("the human channel takes no notice")
                 result = notify(text)
                 if hasattr(result, "__await__"):
                     await result
+                if channel_notify(handler) is None:  # recorded for the UI only: nobody told (ruling 5)
+                    raise RuntimeError("the human channel posts no notice (recorded on the ledger for the UI)")
             except Exception as error:  # noqa: BLE001 — recorded on the refusal line, never the call's fault
                 return {**told, "delivered": False, "notice_error": repr(error)}
         else:

@@ -361,65 +361,28 @@ def default_topology() -> dict[str, Any]:
     return launch_topology(configured_topology()).model_dump(mode="json")
 
 
-#: The human channels a detached run reopens, by name: each handler's module and class (``run.start`` records a
-#: run's handler by its class, ``human_channel``). ``ui`` is row H's ``hitl.edge.HumanEdge``.
-_HANDLERS = {
-    "ui": ("auto_research.hitl.edge", "HumanEdge"),
-    "telegram": ("auto_research.hitl.telegram", "TelegramHandler"),
-    "slack": ("auto_research.hitl.slack", "SlackHandler"),
-    "whatsapp": ("auto_research.hitl.whatsapp", "WhatsAppHandler"),
-}
-
-
-def _handler(name: str) -> type | None:
-    """The handler class of channel ``name``, or ``None`` where this runtime holds none."""
-    import importlib
-
-    module, cls = _HANDLERS[name]
-    try:
-        return getattr(importlib.import_module(module), cls)
-    except (ImportError, AttributeError):
-        return None
-
-
-def _connectors() -> dict[str, type]:
-    """The chat connectors by channel name, each naming the environment variables it reads (``ENV_VARS``)."""
-    return {name: handler for name in _HANDLERS if (handler := _handler(name)) is not None
-            and hasattr(handler, "ENV_VARS")}
-
-
-#: Why a detached run cannot use the terminal channel.
-_NO_TERMINAL = "a detached run has no terminal"
-
-
 def channels() -> list[Channel]:
-    """The human channels a detached run may be launched with, and whether each can run here: ``ui`` and
-    ``none`` always; ``cli`` never (:data:`_NO_TERMINAL`); a connector while every variable it reads is set
-    where the launch finds it (``env.env_names_set``: this process or the ``.env`` it loads; review B-9;
-    ``why`` names those unset, never a value)."""
-    from auto_research.env import env_names_set
+    """Every human channel of the one table (``hitl.resolve.CHANNELS``), and whether a detached run may be
+    launched on it here (``hitl.resolve.channel_problem``, the launch check's own words in ``why``): not a
+    channel the table marks not detached (the terminal's), nor one whose variables are unset where the launch
+    finds them (``env.env_names_set``: this process or the ``.env`` it loads; names, never a value)."""
+    from auto_research.hitl.resolve import CHANNELS, channel_problem
 
-    found = [Channel(name="ui", available=True), Channel(name="none", available=True),
-             Channel(name="cli", available=False, why=_NO_TERMINAL)]
-    for name, connector in _connectors().items():
-        present = env_names_set(connector.ENV_VARS)
-        unset = [var for var in connector.ENV_VARS if var not in present]
-        found.append(Channel(name=name, available=not unset,
-                             why=f"unset: {', '.join(unset)}" if unset else None))
-    return found
+    return [Channel(name=name, available=(why := channel_problem(name)) is None, why=why) for name in CHANNELS]
 
 
 def _channel_of(launched: Mapping[str, Any]) -> str | None:
-    """The name of the channel a run's ``run.start`` recorded (``human_channel``, its handler's class): ``none``
-    when nobody attended; by :data:`_HANDLERS`, the handler's own ``channel_name`` where it has one; ``None``
-    for a channel no detached resume reopens (the terminal's), so the run is not resumable (review B-6, B-14)."""
+    """The name of the channel a run's ``run.start`` recorded (``human_channel``, its handler's class, read
+    through the table: ``hitl.resolve.channel_named``): ``none`` when nobody attended; ``None`` for a channel
+    no detached resume reopens (one the table does not hold, or marks not detached: the terminal's), so the
+    run is not resumable (review B-6, B-14)."""
+    from auto_research.hitl.resolve import CHANNELS, channel_named
+
     recorded = launched.get("human_channel")
     if not launched.get("human_attended") or recorded is None:
         return "none"
-    for name, (_, cls) in _HANDLERS.items():
-        if recorded in (cls, name):
-            return name
-    return None
+    name = channel_named(recorded)
+    return name if name is not None and CHANNELS[name].detached else None
 
 
 # -- check and actions -----------------------------------------------------------------------------
@@ -465,12 +428,16 @@ def launch(request: Any, topology: Any, *, channel: str = "ui", run_id: str | No
     """Start a detached run of ``request`` on ``topology`` (``graph.detached``'s launcher, a topology given
     as data written beside the run's records) attended on ``channel``, and return its id: ``run_id`` when
     given, else a fresh one (``new_id``), else :func:`run_id_for`. Raises :class:`LaunchDuplicate` when a
-    run already holds that id (its ledger has a ``run.start``, or its process holds the lock)."""
+    run already holds that id (its ledger has a ``run.start``, or its process holds the lock), and
+    ``ValueError`` for a channel a detached run cannot be attended on (``hitl.resolve.channel_problem``, the
+    launch check's rule)."""
     from auto_research.graph.detached import _default_launcher, topology_file
     from auto_research.graph.router import recorded_launch
 
-    if channel == "cli":
-        raise ValueError(f"channel cli: {_NO_TERMINAL}")
+    from auto_research.hitl.resolve import channel_problem
+
+    if (why := channel_problem(channel)) is not None:  # the launch check's own rule (row T1)
+        raise ValueError(f"channel {channel}: {why}")
     rid = run_id or (new_run_id() if new_id else run_id_for(request, topology))
     if is_running(rid):
         raise LaunchDuplicate("running", rid)

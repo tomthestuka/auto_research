@@ -678,7 +678,9 @@ async def _tell(role: Any, parent: str, unit: str, text: str) -> bool:
                 await result
         except Exception:  # noqa: BLE001 — the fault is the news; a failed notice is recorded as untold
             return False
-        return True
+        from auto_research.hitl.edge import channel_notify
+
+        return channel_notify(handler) is not None  # a line only the UI shows tells nobody (ruling 5)
     # A notice reaches a seat on the run's channel only (as `SeatRouter._resume` checks), so
     # `parent_told` is true only when the parent's inbox is one a turn of it reads.
     router = getattr(role, "channel", None)

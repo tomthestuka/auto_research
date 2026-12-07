@@ -43,7 +43,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from auto_research.hitl.resolve import response_timeout_s
+from auto_research.hitl.resolve import CHANNELS, response_timeout_s
 from auto_research.schemas import HumanAttachment, HumanQuery, HumanResponse
 
 # Telegram caps a message at 4096 chars; chunk the Markdown *before* rendering so each posted
@@ -90,11 +90,10 @@ def _rich_messages_enabled() -> bool:
 class TelegramHandler:
     """A ``HumanHandler`` that asks in a Telegram chat and awaits the human's reply."""
 
-    #: The environment variables the connector reads (its bot token, the chat it asks in): the one list
-    #: its reads and ``run_access.channels`` name.
-    TOKEN_ENV = "TELEGRAM_BOT_TOKEN"
-    CHAT_ENV = "TELEGRAM_CHAT_ID"
-    ENV_VARS = (TOKEN_ENV, CHAT_ENV)
+    #: The environment variables the connector reads (its bot token, the chat it asks in): its entry's in the
+    #: one channel table (``hitl.resolve.CHANNELS``), the same tuple.
+    ENV_VARS = CHANNELS["telegram"].env_vars
+    TOKEN_ENV, CHAT_ENV = ENV_VARS
 
     def __init__(
         self,

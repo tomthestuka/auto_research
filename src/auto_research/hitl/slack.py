@@ -16,7 +16,7 @@ import logging
 import os
 from typing import Any
 
-from auto_research.hitl.resolve import response_timeout_s
+from auto_research.hitl.resolve import CHANNELS, response_timeout_s
 from auto_research.schemas import HumanQuery, HumanResponse
 
 logger = logging.getLogger(__name__)
@@ -59,12 +59,10 @@ def _install_socket_rotation_log_downgrade() -> None:
 class SlackHandler:
     """A ``HumanHandler`` that asks in a Slack channel and awaits a threaded reply."""
 
-    #: The environment variables the connector reads (the channel it asks in, its bot and app tokens):
-    #: the one list its reads and ``run_access.channels`` name.
-    CHANNEL_ENV = "SLACK_HUMAN_CHANNEL"
-    BOT_TOKEN_ENV = "SLACK_BOT_TOKEN"
-    APP_TOKEN_ENV = "SLACK_APP_TOKEN"
-    ENV_VARS = (CHANNEL_ENV, BOT_TOKEN_ENV, APP_TOKEN_ENV)
+    #: The environment variables the connector reads (the channel it asks in, its bot and app tokens): its
+    #: entry's in the one channel table (``hitl.resolve.CHANNELS``), the same tuple.
+    ENV_VARS = CHANNELS["slack"].env_vars
+    CHANNEL_ENV, BOT_TOKEN_ENV, APP_TOKEN_ENV = ENV_VARS
 
     def __init__(
         self,
@@ -227,7 +225,7 @@ class SlackHandler:
             answer = await wait_reply_or_stop(fut, rc, self.timeout_s)
         finally:
             self._pending.pop(thread_ts, None)
-        return HumanResponse(query_id=query.id, answer=answer)
+        return HumanResponse(query_id=query.id, answer=answer, source="slack")
 
 
 # Slack's dedicated ``markdown`` block accepts standard Markdown up to 12000 chars (4× the

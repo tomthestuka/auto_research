@@ -356,7 +356,9 @@ def test_channels_say_which_can_run_here(runtime, monkeypatch, tmp_path):
     assert found["ui"].available and found["none"].available
     assert not found["telegram"].available and "TELEGRAM_BOT_TOKEN" in found["telegram"].why
     assert not found["cli"].available  # a detached run has no terminal
-    assert not found["slack"].available and found["slack"].why == "unset: SLACK_APP_TOKEN"  # an empty value is unset
+    # an empty value is unset; the launch check's own words (hitl.resolve.channel_problem, row T1)
+    assert not found["slack"].available and "SLACK_APP_TOKEN" in found["slack"].why
+    assert "SLACK_BOT_TOKEN" not in found["slack"].why and "SLACK_HUMAN_CHANNEL" not in found["slack"].why
     assert "xb" not in json.dumps([c.model_dump() for c in found.values()])
     assert not any(var in os.environ for var in SlackHandler.ENV_VARS)
     monkeypatch.setenv("SLACK_APP_TOKEN", "xa")

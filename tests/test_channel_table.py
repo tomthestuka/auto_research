@@ -14,14 +14,13 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from auto_research.monitor import RunMonitor
 from auto_research.monitor.events import read_rows
 from auto_research.schemas import HumanQuery
-
-pytestmark = pytest.mark.xfail(strict=True, reason="row T1: one channel table, sources by name, [F31]")
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 
@@ -100,15 +99,18 @@ def test_the_check_refuses_auto_unknown_and_unavailable_channels_at_channel(tmp_
     from auto_research import run_access
 
     monkeypatch.setenv("AUTO_RESEARCH_RUNTIME_DIR", str(tmp_path / "rt"))
-    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    # Set but empty in the process: the launch reads it unset, whatever the machine's ``.env`` holds (the
+    # ``--check`` subprocess reads the repository's own ``.env``; review T1 #2).
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "")
     topology = run_access.default_topology()
     for channel in ("auto", "carrier_pigeon", "cli"):
         found = run_access.check({"question": "q"}, topology, channel)
         assert [p.path for p in found] == ["/channel"], channel
     unset = run_access.check({"question": "q"}, topology, "telegram")
-    if "telegram" not in {c.name for c in run_access.channels() if c.available}:
-        assert [p.path for p in unset] == ["/channel"] and "TELEGRAM_BOT_TOKEN" in unset[0].message
+    assert [p.path for p in unset] == ["/channel"] and "TELEGRAM_BOT_TOKEN" in unset[0].message
     assert run_access.check({"question": "q"}, topology, "ui") == []
+    with pytest.raises(ValueError, match="TELEGRAM_BOT_TOKEN"):  # the launch refuses by the same rule
+        run_access.launch({"question": "q"}, topology, channel="telegram")
 
 
 def test_the_run_loads_dot_env_before_it_builds_its_human_channel(tmp_path):
@@ -145,3 +147,146 @@ def test_the_oracle_s_human_passes_the_edge(tmp_path):
 
     run = drivers.Run(tmp_path, human=["ok"])
     assert isinstance(run.human_handler, HumanEdge) and run.human_handler.inner is run.human
+
+
+class _Posting:
+    """A channel that posts notices (its ``notify``), as a chat connector does."""
+
+    def __init__(self) -> None:
+        self.posted: list[str] = []
+
+    async def __call__(self, query):
+        raise AssertionError("no question is asked here")
+
+    async def notify(self, text: str) -> None:
+        self.posted.append(text)
+
+
+def _notices(monitor) -> list[str]:
+    return [r["data"]["text"] for r in read_rows(monitor.jsonl_path) if r["event"] == "hitl.notice"]
+
+
+def test_every_told_reader_counts_only_a_channel_s_post(tmp_path):
+    """Ruling 5, each reader of "was the human told": a parent's fault notice (``guard.channel._tell``),
+    the restart alert (``Spawner``), a resumed seat's notice (``SeatRouter``) and the stop checklist read
+    told only through a channel that posts; a UI-only edge records the line for the UI and reads untold."""
+    from auto_research.graph.runtime import _interrupt_cleanup
+    from auto_research.guard import channel as guard_channel
+    from auto_research.hitl.edge import HumanEdge
+    from auto_research.hitl.router import HUMAN, SeatRouter
+    from auto_research.run_control import RunControl
+    from auto_research.units.run import ChildTurn, SpawnRefused
+    from auto_research.units.spawn import RESTART, Spawner
+
+    def edges(name):
+        monitor = RunMonitor(run_id=name, jsonl_path=tmp_path / f"{name}.jsonl", chatter=10)
+        posting = _Posting()
+        return HumanEdge(None, monitor=monitor), HumanEdge(posting, monitor=monitor), posting, monitor
+
+    # guard.channel._tell: a fault notice to the human parent.
+    ui_only, chat, posting, monitor = edges("tell")
+    for edge, told in ((ui_only, False), (chat, True)):
+        role = SimpleNamespace(channel=SimpleNamespace(human_handler=edge), run_control=None)
+        assert asyncio.run(guard_channel._tell(role, HUMAN, "reviewer", "fault")) is told
+    assert posting.posted == ["fault"] and _notices(monitor) == ["fault", "fault"]
+
+    # The restart alert to the human (the refusal line's ``delivered``).
+    def alert(edge):
+        failed = [ChildTurn(child="alpha", key="brief/1", failed=True)]
+        refused = SpawnRefused(RESTART, "3 of 5")
+        refused.failed = failed
+        spawner = SimpleNamespace(_above=lambda parent: HUMAN, _alerted=set(), run=SimpleNamespace(restart_window=5),
+                                  context=SimpleNamespace(router=SimpleNamespace(human_handler=edge)))
+        return asyncio.run(Spawner._alert(spawner, "reviewer", "spawn", refused))
+
+    ui_only, chat, posting, monitor = edges("alert")
+    assert alert(ui_only)["delivered"] is False and alert(chat)["delivered"] is True
+    assert len(posting.posted) == 1 and len(_notices(monitor)) == 2
+
+    # A resumed seat's notice to the human (SeatRouter): undelivered on a UI-only edge, recorded so.
+    ui_only, chat, posting, monitor = edges("seat")
+    for edge in (ui_only, chat):
+        router = SeatRouter(RunControl(ledger=monitor), human_handler=edge, monitor=monitor)
+        asyncio.run(router._notify_human("resumed"))
+    errors = [r for r in read_rows(monitor.jsonl_path) if r["event"] == "channel.notice.error"]
+    assert len(errors) == 1 and posting.posted == ["resumed"]
+
+    # The stop checklist: "sent" through a channel that posts; on a UI-only edge recorded for the UI only.
+    for name, posts in (("stop_ui", False), ("stop_chat", True)):
+        ui_only, chat, posting, monitor = edges(name)
+        edge = chat if posts else ui_only
+        control = RunControl(ledger=monitor)
+        control.interrupt("test", by="human")
+
+        async def stop():
+            await _interrupt_cleanup(control, sandboxes=[], mcp_client=None, human_handler=edge, monitor=monitor)
+
+        asyncio.run(stop())
+        steps = {r["data"]["step"] for r in read_rows(monitor.jsonl_path) if r["event"] == "run.interrupt.step"}
+        assert ("stop_checklist" in steps) is posts and ("stop_checklist_recorded" in steps) is not posts, name
+        assert bool(posting.posted) is posts and _notices(monitor), name  # recorded for the UI either way
+
+
+def test_the_mirror_posts_to_the_channel_and_writes_no_notice(tmp_path):
+    """Ruling 5: a seat-to-seat text reaches the channel's ``notify`` straight; the ledger holds no
+    ``hitl.notice`` for it (the UI shows ``channel.message``)."""
+    from auto_research.hitl.edge import HumanEdge
+    from auto_research.hitl.router import SeatRouter
+    from auto_research.run_control import RunControl
+
+    monitor = RunMonitor(run_id="m", jsonl_path=tmp_path / "m.jsonl", chatter=10)
+    posting = _Posting()
+
+    async def go():
+        router = SeatRouter(RunControl(ledger=monitor), human_handler=HumanEdge(posting, monitor=monitor),
+                            monitor=monitor)
+        router.register("a", SimpleNamespace(has_kept_turn=lambda: False))
+        router.register("b", SimpleNamespace(has_kept_turn=lambda: False))
+        await router.send("a", "b", "which band?")
+        for _ in range(100):
+            if posting.posted:
+                break
+            await asyncio.sleep(0.01)
+
+    asyncio.run(go())
+    assert len(posting.posted) == 1 and "which band?" in posting.posted[0]
+    assert _notices(monitor) == []
+
+
+def test_after_a_failing_channel_the_ui_waits_only_for_the_rest_of_the_window(tmp_path, monkeypatch):
+    """Ruling 7: the window runs from the question; when the UI does not answer, the channel's own error is
+    raised at the window's end (not a fresh window after the failure)."""
+    import time
+
+    from auto_research.hitl import resolve
+    from auto_research.hitl.edge import HumanEdge
+
+    monkeypatch.setattr(resolve, "response_timeout_s", lambda: 0.6)
+
+    class Late:
+        async def __call__(self, query):
+            await asyncio.sleep(0.4)
+            raise ConnectionError("telegram unreachable")
+
+    edge = HumanEdge(Late())
+    started = time.monotonic()
+    with pytest.raises(ConnectionError, match="telegram unreachable"):
+        asyncio.run(edge(HumanQuery(kind="blocked", message="m", asked_by="a")))
+    elapsed = time.monotonic() - started
+    assert 0.55 <= elapsed < 0.9, elapsed
+    assert isinstance(edge.channel_error, ConnectionError)
+
+
+def test_the_launch_ping_names_a_failed_channel_s_error(tmp_path):
+    """Review T1 #1: a launch ping whose channel failed (and the UI did not answer) names the channel's error,
+    not a silent channel."""
+    from auto_research.hitl.edge import HumanEdge
+    from auto_research.hitl.resolve import make_human_channel_check
+
+    class Broken:
+        async def __call__(self, query):
+            raise ConnectionError("Chat not found")
+
+    check = make_human_channel_check(HumanEdge(Broken()), timeout_s=0.3)
+    with pytest.raises(RuntimeError, match="ping failed: Chat not found"):
+        asyncio.run(check())
