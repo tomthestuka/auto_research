@@ -6,7 +6,6 @@
 // /runs/<id>; the stream sends the server's snapshot.
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { xtest } from '@/test/xfail'
 import { renderAt } from '@/test/render'
 import { requestsTo, server } from '@/test/server'
 import { openConnections } from '@/test/stream'
@@ -31,7 +30,7 @@ const conversation = () => screen.findByRole('region', { name: 'Conversation' })
 const message = async () => within(await conversation()).findByRole('textbox', { name: 'Message' })
 
 describe('row R — run view', () => {
-  xtest('R1 the header names the question, state and cost', async () => {
+  test('R1 the header names the question, state and cost', async () => {
     await open('/runs/r-live')
     expect(await screen.findByRole('heading', { name: f.runById('r-live').question! })).toBeInTheDocument()
     const main = screen.getByRole('main')
@@ -39,14 +38,14 @@ describe('row R — run view', () => {
     expect(main).toHaveTextContent('$1.23')
   })
 
-  xtest('R1 the instance tree with status, cost and who stopped a unit; a co-lead under its holder', async () => {
+  test('R1 the instance tree with status, cost and who stopped a unit; a co-lead under its holder', async () => {
     await open('/runs/r-live')
     for (const u of f.units.filter((u) => u.kind !== 'overseer')) expect(await unitNode(u.instance)).toHaveAttribute('data-status', u.status)
     expect(await unitNode('a2')).toHaveTextContent('stopped by analyst_lead')
     expect(await unitNode('a1')).toHaveTextContent('$0.42')
   })
 
-  xtest('R1 the overseer is a card beside the tree, not a node in it', async () => {
+  test('R1 the overseer is a card beside the tree, not a node in it', async () => {
     await open('/runs/r-live')
     await unitNode('a1')
     expect(within(await map()).queryByRole('button', { name: /^overseer\b/ })).not.toBeInTheDocument()
@@ -55,7 +54,7 @@ describe('row R — run view', () => {
     expect(card).toHaveTextContent('$0.30')
   })
 
-  xtest('R1 a spawned unit appears live; a status change redraws its node', async () => {
+  test('R1 a spawned unit appears live; a status change redraws its node', async () => {
     const { conn } = await open('/runs/r-live')
     await unitNode('a1')
     conn.send('unit', 50, { ...f.unitById('a1'), instance: 'a3', status: 'not_started' })
@@ -64,7 +63,7 @@ describe('row R — run view', () => {
     await waitFor(async () => expect(await unitNode('a1')).toHaveAttribute('data-status', 'filed'))
   })
 
-  xtest('R2 a click opens the unit\'s session as a tab; closing it returns to the conversation', async () => {
+  test('R2 a click opens the unit\'s session as a tab; closing it returns to the conversation', async () => {
     const { user } = await open('/runs/r-live')
     await user.click(await unitNode('a1'))
     expect(await screen.findByRole('region', { name: 'Session a1' })).toBeInTheDocument()
@@ -74,7 +73,7 @@ describe('row R — run view', () => {
     expect(screen.getByTestId('location')).toHaveTextContent(/^\/runs\/r-live$/)
   })
 
-  xtest('R2 activity for the open unit refetches its session; others do not', async () => {
+  test('R2 activity for the open unit refetches its session; others do not', async () => {
     const { conn } = await open('/runs/r-live?unit=a1')
     await screen.findByRole('region', { name: 'Session a1' })
     await waitFor(() => expect(sessionGets('a1')).toHaveLength(1))
@@ -84,7 +83,7 @@ describe('row R — run view', () => {
     expect(sessionGets('a2')).toHaveLength(0)
   })
 
-  xtest('R3 the session in order: texts, model text as markdown, a tool call that opens on its result, boxes, cost', async () => {
+  test('R3 the session in order: texts, model text as markdown, a tool call that opens on its result, boxes, cost', async () => {
     const { user } = await open('/runs/r-live?unit=a1')
     const panel = await screen.findByRole('region', { name: 'Session a1' })
     await within(panel).findByText('Fit the line width.')
@@ -104,7 +103,7 @@ describe('row R — run view', () => {
     expect(within(panel).getByText(/gauss/)).toBeInTheDocument()
   })
 
-  xtest('R4 "Steer <unit>" posts to that unit and shows the reply', async () => {
+  test('R4 "Steer <unit>" posts to that unit and shows the reply', async () => {
     const { user } = await open('/runs/r-live?unit=a1')
     const panel = await screen.findByRole('region', { name: 'Session a1' })
     await user.type(within(panel).getByRole('textbox', { name: 'Steer a1' }), 'use 2-8 keV')
@@ -114,14 +113,14 @@ describe('row R — run view', () => {
     expect(await screen.findByText('steer delivered')).toBeInTheDocument()
   })
 
-  xtest('R4 steering is off for a unit the server marks unsteerable', async () => {
+  test('R4 steering is off for a unit the server marks unsteerable', async () => {
     await open('/runs/r-live?unit=a2')
     const panel = await screen.findByRole('region', { name: 'Session a2' })
     expect(within(panel).getByRole('textbox', { name: 'Steer a2' })).toBeDisabled()
     expect(within(panel).getByRole('button', { name: 'Steer a2' })).toBeDisabled()
   })
 
-  xtest('R5 the conversation in order, boxes drawn, a reply\'s source named', async () => {
+  test('R5 the conversation in order, boxes drawn, a reply\'s source named', async () => {
     await open('/runs/r-live')
     const conv = await conversation()
     await within(conv).findByText(/now try 2-8 keV/)
@@ -132,7 +131,7 @@ describe('row R — run view', () => {
     expect(conv).toHaveTextContent(/telegram/i)
   })
 
-  xtest('R5 plain text answers the open question', async () => {
+  test('R5 plain text answers the open question', async () => {
     const { user } = await open('/runs/r-live')
     await user.type(await message(), 'Use 2-8 keV.')
     await user.click(within(await conversation()).getByRole('button', { name: 'Send' }))
@@ -140,41 +139,41 @@ describe('row R — run view', () => {
     expect(requestsTo('POST', '/api/runs/r-live/answer')[0].body).toEqual({ query_id: 'q1', text: 'Use 2-8 keV.' })
   })
 
-  xtest('R5 a refused answer shows its reason', async () => {
+  test('R5 a refused answer shows its reason', async () => {
     server.use(http.post('*/api/runs/:runId/answer', () => HttpResponse.json({ reason: 'the question is no longer open' }, { status: 409 })))
     const { user } = await open('/runs/r-live')
     await user.type(await message(), 'late{Enter}')
     expect(await screen.findByText('the question is no longer open')).toBeInTheDocument()
   })
 
-  xtest('R5 a finished run\'s conversation is read-only', async () => {
+  test('R5 a finished run\'s conversation is read-only', async () => {
     await open('/runs/r-done')
     const conv = await conversation()
     await within(conv).findByText(/Which energy band/)
     expect(within(conv).getByRole('textbox', { name: 'Message' })).toBeDisabled()
   })
 
-  xtest('R6 "/" lists the commands', async () => {
+  test('R6 "/" lists the commands', async () => {
     const { user } = await open('/runs/r-live')
     await user.type(await message(), '/')
     const conv = await conversation()
     for (const cmd of ['/status', '/steer', '/stop']) expect(within(conv).getByRole('button', { name: new RegExp(`^${cmd}`) })).toBeInTheDocument()
   })
 
-  xtest('R6 /status asks and shows the answer', async () => {
+  test('R6 /status asks and shows the answer', async () => {
     const { user } = await open('/runs/r-live')
     await user.type(await message(), '/status Where are we?{Enter}')
     await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/status')[0]?.body).toEqual({ question: 'Where are we?' }))
     expect(await screen.findByText('All units working.')).toBeInTheDocument()
   })
 
-  xtest('R6 /steer directs one unit', async () => {
+  test('R6 /steer directs one unit', async () => {
     const { user } = await open('/runs/r-live')
     await user.type(await message(), '/steer a1 use 2-8 keV{Enter}')
     await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/steer')[0]?.body).toEqual({ to: 'a1', text: 'use 2-8 keV' }))
   })
 
-  xtest('R6 Stop asks first; Cancel sends nothing, "Stop run" sends and shows the ack', async () => {
+  test('R6 Stop asks first; Cancel sends nothing, "Stop run" sends and shows the ack', async () => {
     const { user } = await open('/runs/r-live')
     await user.click((await screen.findAllByRole('button', { name: 'Stop' }))[0])
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancel' }))
@@ -185,7 +184,7 @@ describe('row R — run view', () => {
     expect(await screen.findByText('stop acknowledged')).toBeInTheDocument()
   })
 
-  xtest('R7 Resume only when the server marks the run resumable, behind a confirmation', async () => {
+  test('R7 Resume only when the server marks the run resumable, behind a confirmation', async () => {
     const live = await open('/runs/r-live')
     await unitNode('a1')
     expect(screen.queryByRole('button', { name: 'Resume' })).not.toBeInTheDocument()
@@ -196,7 +195,7 @@ describe('row R — run view', () => {
     await waitFor(() => expect(requestsTo('POST', '/api/runs/r-stopped/resume')).toHaveLength(1))
   })
 
-  xtest('R8 Report lists the versions, the latest first, each opening in a new tab (noopener, never framed); none before the first', async () => {
+  test('R8 Report lists the versions, the latest first, each opening in a new tab (noopener, never framed); none before the first', async () => {
     const done = await open('/runs/r-done')
     const { user } = done
     await user.click(await screen.findByRole('button', { name: /Report v2/ }))

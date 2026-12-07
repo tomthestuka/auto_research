@@ -223,6 +223,47 @@ node is `role="note"` named "<from label> may spawn <label>"; a box is `[data-bo
 accessible description "<kind>, <handle>"; a `ConfirmPopover` is an `alertdialog` named by its title with
 buttons `confirmLabel` and "Cancel". Rows D and R add theirs (plan §4b).
 
+**`run/`** (row R, the run view, on the mockup's run page) — `RunPage()` (route `/runs/:runId`) renders
+`RunView` keyed by the run id, so typed words, the selection, an open confirmation or a request in flight never
+carry over to another run. It reads the store (`useRunView`: units, conversation) and `useRunSummary`; it opens
+no stream (the shell does). Selection is the URL's `?unit=<instance>` (a node, the overseer card; "Close
+session" or the Conversation tab clears it).
+- Header (in `<main>`): the question as `h1`, a state pill (`StatusDot` of the run state), run id, started, the
+  channel in words, cost; "Report v<latest>" (`ReportMenu`, disabled with no reports): every version latest
+  first, each `report.html` / `report.pdf` / `report.tex` a menuitem link (`reportFileUrl`, `target="_blank"`,
+  `rel="noopener noreferrer"`); "Resume" only when the summary's `resumable` is true; "Stop" while `running`.
+  Both behind a `ConfirmPopover` ("Resume" / "Stop run"); resume → `resumeRun` (202), `reopenRunStream`, the run
+  and runs-list queries refetched; stop → `stop`; each reply or refusal a toast (`showReply` / `showError`).
+- `RunMap({run, units, selected, onSelect})`: `AgentMap direction="LR"` ("Team map") over `treeOf(units)`: units
+  of kind `unit` and `colead` (a co-lead under its holder, its `parent`), sublabel `definition · model`, status,
+  cost, "stopped by X"; the overseer (kind `overseer`) a region "Overseer" beside it (its `StatusDot`, cost, a
+  button opening its session); the status legend with counts of the tree's units; a banner for a run not running
+  (`role="status"`, the summary's `error` appended).
+- `SessionPanel({runId, unit, running})`, keyed by instance: region "Session <instance>"; `useSession` (the shell
+  invalidates it on that unit's `activity`); each turn's entries by kind: `system` a collapsed "System prompt",
+  `user` "Received", `assistant` through `Segments`, `tool_call` a button named by the tool with `aria-expanded`,
+  opening on its arguments (JSON) and the `tool_result` of its `call_id` in the same turn (plain text with boxes
+  drawn; `is_error` marked "error", the result headed "Error"), a result with no call drawn on its own; the
+  session's `cost_usd`. Steer box: textbox and button "Steer <instance>", enabled only when the run is running and
+  the unit's `can_steer`, else disabled with the reason as placeholder; posts `steer({to, text})`.
+- `ConversationPanel({run, entries, onStop})`: region "Conversation"; entries in the store's seq order: question
+  (sender, "waiting for you" when `open`), report (its version, an "Open" link to its `report.html`), reply (its
+  `source`: "via Telegram", "via this page", "via the terminal"; the query it answers), notice; text through
+  `Segments`. One textbox "Message" and "Send" (Enter sends, Shift+Enter a newline): plain text answers
+  `openQuery(entries)`, the open question or report (`open` true, a `query_id`) of the highest seq, by its
+  `query_id` (no open entry: a notice, nothing sent); "/" lists buttons "/status", "/steer", "/stop";
+  `/status [question]`, `/steer <unit> <text>`, `/stop` (the page's stop confirmation); another `/word` is refused
+  as an unknown command; "Status" sends an empty question. One request at a time; the box is emptied only when the
+  server took the request (`ok`) and still holds what was sent, so a refused or failed text stays. A run not
+  running: the box disabled, its placeholder the read-only text.
+- `notify.ts`: `showReply(reply)` (an error toast when `ok` is false), `showError(error)` (`errorText`),
+  `REPORT_FILES`, `reportFileUrl(runId, version, file)`, `clock(iso)`, `dateTime(iso)`.
+Run-view names (plan §4b, as built): region "Team map", region "Overseer", region "Session <instance>" with
+"Steer <instance>" (textbox and button) and tool-call buttons (`aria-expanded`), "Close session", region
+"Conversation" with textbox "Message", buttons "Send", "Status", "Stop" and the command buttons, header buttons
+"Report v<n>" (menuitems "report.html|pdf|tex"), "Resume", "Stop", alertdialogs "Stop this run?" ("Stop run",
+"Cancel") and "Resume this run?" ("Resume", "Cancel").
+
 ## Dependencies
 
 - **Contract C** (the UI server's HTTP API, master plan §5): every path in `api/client.ts` and `api/events.ts`;
@@ -280,6 +321,11 @@ buttons `confirmLabel` and "Cancel". Rows D and R add theirs (plan §4b).
 | `AppProviders`, `AppRoutes` | app.tsx | providers; routes |
 | `cn` | lib/utils.ts | class names, Tailwind conflicts resolved |
 | `sourceHash` | vite.config.ts | the bundle's source hash (Freshness) |
+| `RunPage`, `RunView` | run/RunPage.tsx | the run view, remounted per run |
+| `RunMap`, `treeOf` | run/RunMap.tsx | the instance tree, overseer card, legend, banner |
+| `SessionPanel` | run/SessionPanel.tsx | one unit's session and its steer box |
+| `ConversationPanel`, `openQuery` | run/ConversationPanel.tsx | the human edge, the message box and commands |
+| `showReply`, `showError`, `REPORT_FILES`, `reportFileUrl`, `clock`, `dateTime` | run/notify.ts | notices, report links, local times |
 
 ## Changelog
 
@@ -305,3 +351,9 @@ buttons `confirmLabel` and "Cancel". Rows D and R add theirs (plan §4b).
   the stream for good and shows its reason on the run; `reopenRunStream`; the open run's entry before the list
   holds it; "Reconnecting…"/"Disconnected" as `role="status"`; the system theme followed until one is chosen; one
   tooltip provider per text; `AgentMap`'s `live`.
+- 2026-12-07 — Row R (the run view) built on the mockup's run page: header with Report menu, Resume and Stop
+  behind confirmations; the instance tree left to right with the overseer card and legend; the session panel
+  with tool calls opening on their results and "Steer <unit>"; the conversation with one message box answering
+  the latest open entry and the /status, /steer, /stop commands. Review (`logs/dev/reviews/ui_web_R.md`) fixed:
+  the page remounted per run (typed words were sent to another run), the session keyed by unit, the resume toast
+  says "Resume started", the answer's target named beside Send.
