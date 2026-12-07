@@ -254,6 +254,10 @@ The schemas `HumanQuery` (`id`, `kind ∈ {clarify_science, clarify_code, blocke
 `message`, `asked_by`, `model`, `attachments`, `reply_dir`, `created_at`; `sender_label`/`headline`
 properties), `HumanAttachment`, and `HumanResponse` (`query_id`, `answer`, `attachments`, `notes`, `created_at`) live in `auto_research.schemas` (the
 protocol, §7).
+- Each chat connector names the environment variables it reads as class constants, the one list its reads
+  and `run_access.channels` use: `TelegramHandler.ENV_VARS` (`TOKEN_ENV`, `CHAT_ENV`), `SlackHandler.ENV_VARS`
+  (`CHANNEL_ENV`, `BOT_TOKEN_ENV`, `APP_TOKEN_ENV`), `WhatsAppHandler.ENV_VARS` (`FROM_ENV`, `TO_ENV`,
+  `ACCOUNT_ENV`, `KEY_SID_ENV`, `KEY_SECRET_ENV`).
 
 ## Dependencies
 
@@ -347,3 +351,5 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
   `outstanding` until that seat texts the sender back or either one's turn ends (an answer to an owed text owes
   nothing back), so `wait_for_reply` holds for it (S7 run 1b:
   a helper's waits on a busy worker and lead returned at once); kept in-process only, a resumed run starts with none.
+- 2026-12-07 — Row B (module ui_runtime): each connector's environment variables named as class constants
+  (`ENV_VARS`), read by the connector and `run_access.channels`.

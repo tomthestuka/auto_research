@@ -232,6 +232,21 @@ def _root_report_model(ledger: Path) -> type:
         return ReviewerReport
 
 
+def topology_file(run_directory: Path, topology: Any) -> Any:
+    """The topology as the backend's ``--topology`` takes it: a topology given as data (a ``Topology`` or
+    its mapping) written to a file of its own beside the run's records (review S1 10: the CLI reads a
+    path), its path returned; a path or ``None`` returned as given."""
+    if topology is None or isinstance(topology, (str, Path)):
+        return topology
+    import yaml
+
+    data = topology.model_dump(mode="json") if hasattr(topology, "model_dump") else dict(topology)
+    path = _record(run_directory, "topology.yaml")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    return path
+
+
 # Runs in a short-lived intermediary interpreter: spawn the backend in its own session,
 # report its pid on stdout, exit. The intermediary's death orphans the backend at once.
 _ORPHAN_SPAWNER = """\
@@ -446,16 +461,7 @@ async def run_research_nohup(
                           log_path=log, partial=partial)
         _relaunch_resume()
     elif status == "absent":
-        if topology is not None and not isinstance(topology, (str, Path)):
-            # A topology given as data (a ``Topology`` or its mapping) reaches the backend as a file of its
-            # own beside the run's records (review S1 10): the CLI reads a path.
-            import yaml
-
-            data = topology.model_dump(mode="json") if hasattr(topology, "model_dump") else dict(topology)
-            path = _record(rdir, "topology.yaml")
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
-            topology = path
+        topology = topology_file(rdir, topology)
         _launcher(request, rid, rdir, chatter=chatter, report_formats=formats,
                   human_channel=human_channel, topology=topology, resume=resume)
 
@@ -477,4 +483,4 @@ async def run_research_nohup(
                           log_path=log, partial=partial)
 
 
-__all__ = ["run_research_nohup", "RunDied", "resolve_run_id", "run_status", "is_run_alive"]
+__all__ = ["run_research_nohup", "RunDied", "resolve_run_id", "run_status", "is_run_alive", "topology_file"]

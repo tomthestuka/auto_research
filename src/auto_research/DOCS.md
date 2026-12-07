@@ -173,6 +173,41 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   (`check_resumed_toolkits`, called by `run_research` before the preflight). A name that is no identifier,
   or equals or prefixes a harness producer (`provenance.store.HARNESS_PRODUCERS`), is refused when
   the contract is built, so no configuration widens evidence to what a role only read (§2b).
+- `auto_research.run_access` — the one runtime module the UI server imports (step 6b, contract B). It
+  gathers production's functions and re-implements none; every return is a `schemas.run_view` model or
+  JSON data. Paths and ids: `ledger_path(run_id)` (`workspace.resolve_record`), `socket_path(run_id)`
+  (`ledger_dir/ui.sock`), `run_id_for(request, topology)` (`graph.detached.resolve_run_id`, `auto`),
+  `new_run_id()` (uuid4 hex, 32 characters; the one function `run_research` mints an id with). State:
+  `is_running(run_id)` (`graph.runtime.run_process_alive` is True; row L swaps in its lock probe);
+  `run_summary(run_id) -> RunSummary`: `running` while its process lives, else the last `run.end`
+  (`monitor.events.RUN_END`) decides, a `refused` one skipped (`finished`, `stopped`, `failed`); a ledger
+  whose last row is no `run.end` reads `died` (a ledger from before `run.end` too: a residual), one holding
+  only refused ends `failed` with that error, or `died` when it holds a `run.start` (a started run whose
+  later attempts were refused); no ledger `absent`; question, attendance and channel from `run.start`,
+  cost the last row's `cost_usd_total`, `resumable` = not running, not finished, a `run.start` and
+  `graph.router.resume_refusal` None, `reports` the `run.report` versions; `runs()` every run with a ledger,
+  newest started first. Content: `rows_from(run_id, offset) -> (rows, next_offset)` (`read_rows` bounded at
+  `ledger_end`: a follower reads only complete new lines); `open_questions(run_id)` (seat questions,
+  `channel.message` to the human, open per `hitl.router.open_queries`; report questions, `run.human.sent`,
+  open until `route_replay` holds a reply or an end for the version); `session(run_id, instance) ->
+  SessionView` (`agents.history.turns_for`; a model's text as segments, its citations boxed; a text the
+  unit received one plain segment as it read it, its boxes already drawn; `cost_usd` the `cost.call` lines
+  naming the instance); `run_topology`, `reports`; `receipts(run_id)` the run's whole store read-only (view
+  is global). Design: `schemas()`, `seat_schema()` (`definition` an enum of the templates, `edits` every
+  definition field but `name`, `edits.model` an enum of the registry's `<role>/<member>`), `templates()`
+  (the configuration's definitions less `RUN_ONLY_DEFINITIONS`), `models()`, `default_topology()`,
+  `channels()` (`ui`, `none`; `cli` never, "a detached run has no terminal"; a connector while every
+  variable its `ENV_VARS` names is set in this process, `why` naming those unset). Check and actions:
+  `check(request, topology, channel) -> [Problem]` (`python -m auto_research --check <file>`, row C: exit 0
+  with `[]`, exit 1 with at least one problem; any other answer, a crash's exit 1 with no list included, raises);
+  `launch(request, topology, *, channel="ui", run_id=None, new_id=False) -> run_id` (`LaunchDuplicate
+  {state running|finished, run_id}` for an id whose ledger has a `run.start` or whose backend lives (its
+  process record, or the launcher's `backend.pid` before it: a launch's checks take minutes); else `graph.detached`'s
+  launcher, a topology given as data written by `detached.topology_file`); `resume(run_id)`
+  (`ResumeRefusedError {reason}`: a backend still alive, as for a launch; never started, `resume_refusal`'s reason; re-launched
+  under `--resume` on the channel `run.start` recorded, mapped back by the connector table, a stale `result.json` cleared
+  first as the detached relaunch clears it). Reads write nothing (the receipt store opened read-only at
+  `ledger_dir/receipts`, no folder made).
 
 ## Dependencies
 - External: `pydantic`, `langsmith`, provider SDKs (`anthropic`,
@@ -491,3 +526,8 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   (the installer excepted, frozen); `config_paths` imports PyYAML at module load.
 - 2026-12-05 — Row AUTH: `check_required_env` accepts a login for a member on its own vendor's official
   harness; preflight `harness_logins` after `api_key_fallbacks`.
+- 2026-12-07 — Row B (module ui_runtime, step 6b): `run_access`, the UI's one runtime module (contract B);
+  `run_research` mints its id through `run_access.new_run_id`.
+- 2026-12-07 — Row B review (`logs/dev/reviews/ui_runtime_B.md`): a launch or resume refused while a backend
+  lives (`backend.pid` included); a resume clears a stale `result.json`; `check` raises on a crash; reads make
+  no record folder.
