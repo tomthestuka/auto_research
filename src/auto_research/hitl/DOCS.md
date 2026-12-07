@@ -60,9 +60,10 @@ fabrication, no silent hang: with no handler wired `human` is not an address, an
   `channel.resume.exhausted` (level 1), drains the seat's inbox, clears its kept turn, calls
   `RunControl.fail(exc)` and re-raises (`_start_resume` reads the task's exception, so asyncio has
   nothing to warn about); any other failure stays the sender's news (`channel.resume.error`), and a
-  `HarnessFault` the seat's own notice told nobody of (`told` unset) also reaches the seat's parent
+  `HarnessFault` whose notice is on no record (`noticed` unset) also reaches the seat's parent
   (`guard.channel._parent_of`; the human through the connector's `notify`, a failed notice recorded
-  as `channel.notice.error`). Every resume starts through `_start_resume`, which
+  as `channel.notice.error`); a recipient the fault's notice already reached (`noticed`: told, or recorded
+  for the UI) gets no second one (one record per fault, row T4). Every resume starts through `_start_resume`, which
   marks the seat busy (`_resuming`) until its loop ends, so a text arriving in between joins the
   inbox that resume reads (`_busy` routes it "live") instead of starting a second; human →
   background wait, reply (`kind="reply"`) or notice (timeout/fault) to the sender's inbox, a filed
@@ -108,8 +109,49 @@ fabrication, no silent hang: with no handler wired `human` is not an address, an
 - **`resolve.py`** — the auto-detection chokepoint (decision #4): `resolve_handler` picks a
   concrete handler by precedence (explicit handler → explicit channel → **auto**, where
   `sys.stdin.isatty()` → CLI else the `orchestration.yaml: human_channel` default).
-  `build_human_handler` is the name→connector factory. `make_human_channel_check` builds the
-  launch-time preflight ping (decision #5).
+  `CHANNELS` is the one table of human channels (row T1): name (`ui`, `none`, `cli`, `telegram`, `slack`,
+  `whatsapp`) → `ChannelEntry(handler, env_vars, detached)`, `handler` the `(module, attribute)` of its class or
+  function (`None` for `none`), `env_vars` the variable names its connector reads (each connector's `ENV_VARS`
+  is this tuple, the same object), `detached` whether a detached run may be attended on it (`cli` not). It is
+  read by `build_human_handler`, the CLI's `--human` choices (plus `auto`), `run_access` (`channels`,
+  `_channel_of`, `launch`) and the launch check (`channel_problem`, `/channel`). `channel_of(handler)` names a
+  handler by the table (a stand-in by the connector its `stands_in_for` names); `channel_named(recorded)`
+  maps `run.start`'s recorded class name (or a name) back. `make_human_channel_check` builds the
+  launch-time preflight ping (decision #5): it pings the channel itself (through an edge, the edge's channel;
+  row T4, main's ruling 1), so a channel error fails the launch at once, naming it, and the UI never stands
+  in for the channel's test; a UI-only edge is pinged as it is, the UI answering. Every attended handler leaves `resolve_handler` wrapped in
+  one `HumanEdge` (an edge is kept as it is; `None` stays `None`).
+- **`edge.py`** — the human edge on two front-ends (step 6b row H, user ruling 2026-12-07):
+  `HumanEdge(inner, *, monitor=None, run_control=None)` is every attended run's handler. Its call registers
+  the question open and waits on the channel's own call (`inner`) and on an answer from the UI at once; the
+  first answer wins and the other wait is cancelled (an answer the UI was told was taken wins a tie; a
+  channel answer that finished in the same moment is recorded `hitl.answer_dropped {query_id, source,
+  text}`). A blank UI answer is refused. A UI answer is echoed to the channel through its `notify`
+  ("Answered from the UI: …") in a task beside the answer's delivery (the run control's background
+  tasks once bound), so a slow channel delays nothing; a failed echo is recorded `hitl.echo_error`, the
+  answer stands. With no inner (`--human ui`) the wait is
+  `commands.wait_reply_or_stop`, bounded by `resolve.response_timeout_s()`: a stop returns
+  `STOP_SENTINEL`, the window's end raises `TimeoutError`. A channel that fails (an error, not its own
+  `TimeoutError`; ruling 7, row T1) leaves the UI answering for the rest of the window, recorded once (row
+  T4): `hitl.notice {text, query_id, channel, error}` at level 2, "The <channel> channel failed: <symptom>;
+  answer here"; the window's end raises the channel's error, as it would have without the UI. Every other
+  attribute is the channel's
+  (`attach_commands`, `in_flight_commands`, `start`, `aclose`, …), so the edge offers what its channel
+  offers. `HumanResponse.source` is `ui` for a UI answer, else the table's channel name: the connector's
+  own (`telegram`, `cli`, `slack`, `whatsapp` each set it), else `resolve.channel_of(inner)` (a stand-in by
+  the connector it stands in for), `None` for a handler the table does not hold; never a class name.
+  **Told** (ruling 5): only a channel's post tells a person. `channel_notify(handler)` is the `notify` that
+  posts (an edge's channel's, `None` for a UI-only edge or the terminal's); every "was the human told" reader
+  checks it (`graph.runtime._tell_human_of_fault`, the stop checklist, `Spawner`'s restart alert,
+  `guard.channel._notice`), so the edge's `hitl.notice` line alone records the human untold; the seat-to-seat
+  mirror calls it directly and writes no `hitl.notice` (the UI shows `channel.message`). **One record per
+  fault** (row T4, main's ruling 3): a notice to a channel that posts nothing is its `hitl.notice` line
+  alone, no `channel.notice.error` (`SeatRouter._notify_human` records an error only for a connector with no
+  `notify` or one that raised); a harness fault's notice on the record (`HarnessFault.noticed`, set by
+  `guard.channel.ParentNotice` from `_notice`, the router and `_tell_human_of_fault`; the router also sets `told`
+  when its channel posted) is not written again by a later reader; the
+  restart alert on such a channel is recorded once (its refusal line `delivered: false, recorded: true`, then
+  `recorded: "earlier"`, which a resume reads as alerted, `units.spawn.alerted_notices`).
 - **Connectors** (`cli.py`, `slack.py`, `telegram.py`, `whatsapp.py`) — each a `HumanHandler`.
   The Slack/Telegram/Twilio clients are injectable so the send/reply logic is unit-tested without
   those libraries or any network; the real clients are imported lazily inside their `_build_*`
@@ -151,6 +193,36 @@ fabrication, no silent hang: with no handler wired `human` is not an address, an
   shared reply-wait so `/stop` releases a connector awaiting a human reply (returns
   `run_control.STOP_SENTINEL`). **Command-capable connectors are Telegram + Slack** (always
   listening); CLI/WhatsApp have no background listener so commands don't fit cleanly there (§13).
+  **One steer path** (row U): `steer_unit(ctx, key, text) -> (reply, accepted)` queues a steer for a unit by
+  its instance name (refused, nothing queued: a name the roster lacks, an empty text, a unit a parent's stop
+  ended); `/steer <id>` resolves the roster id and calls it, `/steer all` calls it per live unit, and the
+  run's UI socket calls it by name through `steer_command(ctx, to, text, *, source)`, which records the
+  same `hitl.command` / `hitl.command.reply` lines `dispatch_command` does. `dispatch_command(…, source=None)`
+  records `source` on every `hitl.command` line (the socket passes `"ui"`; the connectors leave it None)
+  and `to` (the instance the id names, `all`, or the target as typed) on a `/steer`; its reply is a
+  `CommandReply` whose `accepted` says whether the command took effect.
+- **`ui.py`** — the run's UI socket (step 6b, master plan contract A; row U): `RunSocket(run_id, *, monitor,
+  edge=None)`, HTTP over a Unix socket at `<ledger_dir>/ui.sock` (`run_access.socket_path`): a starlette app
+  served by a `uvicorn.Server` subclass whose `capture_signals` installs nothing (the run's own SIGINT and
+  SIGTERM handlers stay), as a task of the run's own loop, lifespan off, no access log, no logging configuration
+  (`log_config=None`; uvicorn's own loggers set to `warning`, process-wide, as the escalation server's). `start()` removes a stale file (the run holds its lock, so nothing else serves it), binds the socket
+  itself through its folder's descriptor (`/proc/self/fd/<n>/ui.sock`, row L: a Unix socket address holds 107
+  bytes, a record folder may lie deeper; a client of a deep path connects the same way) and makes it 0600 before it listens (uvicorn's own `uds` bind chmods it 0o666), then returns once
+  it serves (a second `start` on one object is refused); `aclose()` asks the server to exit, waits at most
+  `ui_socket_close_timeout_s` (5 s; `env.RuntimeTimeouts.ui_socket_close_s`), then cancels the request tasks
+  still running and the server (uvicorn cuts them only on its own graceful timeout), and removes the file only
+  if it is the one this object bound (device and inode), so a refused second launch's close leaves a live
+  run's socket; idempotent, and it removes the file even when cancelled.
+  Endpoints, each `POST`, each reply `{ok, text}`: `/steer {to, text}` → `steer_command`; `/status
+  {question}` and `/stop {}` → `dispatch_command` without an ack (the reply is the monitor's answer, the
+  stop's acknowledgement); `/answer {query_id, text}` → `edge.answer(query_id, text, source="ui") ->
+  (accepted, reason)` (row H's human edge), one `hitl.answer {query_id, accepted, source: "ui", reason?}`
+  line per call (`reason` only when refused). 200 when the call took effect; 409 when refused (a command
+  before `attach_commands`, "the run is starting"; a refused command, production's reply; an answer with no
+  edge, "the run is unattended", or an edge without `answer`; the edge's refusal); 422 `{ok: false, text}`
+  for a malformed body (bad JSON, a missing, mistyped or unknown field; an empty body reads as `{}`); 500
+  `{ok: false, text}` naming a fault of ours (the dispatch or the edge raising; the `hitl.answer` line still
+  written); 404 for another path.
   `RunControl` itself lives in the leaf module `auto_research.run_control` (imported by agents,
   graph, and hitl without cycles); the agents' `_react` loop reads it (steer injection + stop-break)
   and the router and every unit's turn honor `/stop`.
@@ -166,12 +238,14 @@ directly) so the preflight can import it without pulling the graph/LLM stack.
   `HumanInputRequired` when `handler is None`.
 - `resolve_handler(human_handler, human_channel) -> HumanHandler | None` — the CLI-vs-library
   decision; explicit handler/channel override the `isatty` auto-detect.
-- `build_human_handler(name, **cfg) -> HumanHandler | None` — `cli|slack|telegram|whatsapp|none`;
+- `build_human_handler(name, **cfg) -> HumanHandler | None` — a name of `CHANNELS` (its class built with
+  `cfg`, the terminal's function as it is; `ui`: a `HumanEdge` with no channel);
   raises `ValueError` on an unknown name and a clear `RuntimeError` when a selected
   connector's env keys are missing.
 - `make_human_channel_check(handler, *, timeout_s=None) -> Callable[[], Awaitable[None]]` —
   the preflight ping: passes only when the channel returns a non-empty reply within the
-  timeout; raises otherwise. The connector's `start()` (when it has one) runs before the timeout
+  timeout; raises otherwise, at once on a channel error, naming it (an edge's channel is pinged itself, row
+  T4). The connector's `start()` (when it has one) runs before the timeout
   starts, so the window measures only the human's reply; a failing start raises "did not start".
   Registered by `auto_research.preflight` only when a handler is resolved.
 - `cli_stdin_handler(query) -> HumanResponse` — attended-terminal handler: renders the query's
@@ -254,6 +328,12 @@ The schemas `HumanQuery` (`id`, `kind ∈ {clarify_science, clarify_code, blocke
 `message`, `asked_by`, `model`, `attachments`, `reply_dir`, `created_at`; `sender_label`/`headline`
 properties), `HumanAttachment`, and `HumanResponse` (`query_id`, `answer`, `attachments`, `notes`, `created_at`) live in `auto_research.schemas` (the
 protocol, §7).
+- Each chat connector's `ENV_VARS` is its `CHANNELS` entry's `env_vars` (the same tuple), unpacked into the
+  constants its constructor reads: `TelegramHandler` (`TOKEN_ENV`, `CHAT_ENV`), `SlackHandler` (`CHANNEL_ENV`,
+  `BOT_TOKEN_ENV`, `APP_TOKEN_ENV`), `WhatsAppHandler` (`FROM_ENV`, `TO_ENV`, `ACCOUNT_ENV`, `KEY_SID_ENV`,
+  `KEY_SECRET_ENV`); `resolve.channel_problem` asks `env.env_names_set` which are set (this process or
+  `.env`), so the list of names is the table's alone. `run_research` loads `.env` (`env.load_env_file`)
+  before it builds the handler ([F31]), so a channel configured only there starts.
 
 ## Dependencies
 
@@ -263,6 +343,8 @@ protocol, §7).
   `auto_research.guard.channel` (`Channel.message` → `SeatRouter.send`), `auto_research.sandbox.merge_flow`
   (the coder's `message`). `router.py` imports `auto_research.hitl.attachments` and, lazily,
   `auto_research.schemas`.
+- External: `starlette` and `uvicorn` (the run's UI socket, `ui.py`; `httpx` its client in tests and the UI
+  server), pinned in `environment.yml`.
 - External: `rich` (CLI Markdown rendering — a hard dep, in `environment.yml`). Optional, lazy:
   `python-telegram-bot` (Telegram — the recommended channel), `slack_bolt` (Slack), `twilio`
   (WhatsApp — deprecated).
@@ -273,7 +355,21 @@ protocol, §7).
 - `HumanInputRequired(RuntimeError)` — headless fail-safe.
 - `resolve_human(handler, query)` — call + normalize + fail-safe.
 - `resolve_handler(human_handler, human_channel)` — precedence resolver / auto-detect.
-- `build_human_handler(name, **cfg)` — name→connector factory.
+- `build_human_handler(name, **cfg)` — name→connector factory, by `CHANNELS`.
+- `CHANNELS: Mapping[str, ChannelEntry]`, `ChannelEntry(handler, env_vars=(), detached=True)` — the one channel
+  table; `channel_target(name)` (the class or function, imported; `None` for `none`); `channel_of(handler) ->
+  str | None`; `channel_named(recorded) -> str | None`; `channel_problem(channel) -> str | None` (why a
+  detached launch cannot be attended on it: not a table name, `auto` included; not `detached`; its variables
+  unset, named, never a value).
+- `channel_notify(handler)` (`edge.py`) — the `notify` that posts to a person, or `None` (ruling 5).
+- `HumanEdge(inner=None, *, monitor=None, run_control=None)` (`edge.py`) — `__call__(query)`;
+  `answer(query_id, text, *, source="ui") -> (accepted, reason)` (reason `""` when taken, else saying the
+  question is not open); `open_ids()`; `notify(text)` (records `hitl.notice {text}`, then the channel's
+  `notify`); `bind(*, monitor=None, run_control=None)` (`run_research` gives each once it exists);
+  `channel_name` (the channel's class name, as `run.start` recorded it before row H, `ui` for none);
+  `inner`. `answer` and `open_ids` run on the run's event loop. `UI = "ui"`.
+- `cli._stdin_read()` — the one terminal read in flight, shared by every question: a read a timed-out or
+  UI-answered question left waiting serves the next question (a line typed while none waits is dropped).
 - `ping_timeout_s()` — preflight ping timeout from `orchestration.yaml`.
 - `response_timeout_s()` — the shared mid-run human-response window from `orchestration.yaml`
   (`human_response_timeout_s`, default 3600s/1h); every channel (CLI/Slack/WhatsApp) waits at
@@ -295,6 +391,9 @@ protocol, §7).
 - `OpenQuery(query_id, asked_by, text, asked_at)`, `open_queries(rows)`, `QUERY_CLOSED`,
   `SeatRouter.tell_unanswered(queries)` — a resumed run's open questions to the human (step 5 R2c).
 - `SeatRouter.restart(key)` — a resumed run's start for one seat (step 5 R2h; above).
+- `steer_unit(ctx, key, text) -> (str, bool)`, `steer_command(ctx, to, text, *, source=None) -> CommandReply`,
+  `CommandReply.accepted` — the one steer path and its recorded form (row U; above).
+- `RunSocket`, `UiSocketError`, `SOURCE` (`"ui"`) — the run's UI socket (`ui.py`, above).
 - `TelegramHandler.handle_media(update)` — answer an open question with a photo/document/album.
 - `TelegramHandler.notify(text)` — post Markdown as a read-only notice (`disable_notification`, rich
   then HTML); registers no pending question, so a reply to it answers nothing. Called by E12's seat
@@ -347,3 +446,44 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
   `outstanding` until that seat texts the sender back or either one's turn ends (an answer to an owed text owes
   nothing back), so `wait_for_reply` holds for it (S7 run 1b:
   a helper's waits on a busy worker and lead returned at once); kept in-process only, a resumed run starts with none.
+- 2026-12-07 — Row B (module ui_runtime): each connector's environment variables named as class constants
+  (`ENV_VARS`), read by the connector and `run_access.channels`.
+- 2026-12-07 — Row B2 (module ui_runtime): `run_access.channels` reads each connector's `ENV_VARS` through
+  `env.env_names_set` (`.env` included, names only).
+- 2026-12-07 — Row U (module ui_runtime): `ui.py`, the run's UI socket (`RunSocket`, contract A); `steer_unit`, the
+  one steer path, and `steer_command`; `dispatch_command(source=)` recording `source` and a steer's `to`; its reply a
+  `CommandReply` with `accepted`. starlette, uvicorn and httpx pinned in `environment.yml`.
+- 2026-12-07 — Row U review (`logs/dev/reviews/ui_runtime_U.md`): the close cuts calls still running (U-1) and
+  removes only the file it bound (U-2); a fault answers 500 `{ok, text}`, its `hitl.answer` recorded (U-3); an
+  empty body reads as `{}` (U-8).
+- 2026-12-07 — Row H (module ui_runtime): `edge.HumanEdge`, the human edge on two front-ends (a channel and
+  the UI; first answer wins, a UI answer echoed to the channel, `hitl.notice` lines); `resolve_handler`
+  wraps every attended handler in one; `build_human_handler("ui")`; `channel.reply` data gains `source`;
+  the Telegram and CLI connectors name theirs (`telegram`, `cli`); the terminal's read shared across
+  questions. Review (`logs/dev/reviews/ui_runtime_H.md`): a tie's channel answer recorded, the echo beside
+  the delivery, a blank UI answer refused. Residuals: a UI answer carries no files; the CLI's `input()`
+  stays waiting after a UI answer (its line goes to the next question); a channel that raises fails the
+  question even while the UI could still answer; a channel without `notify` (the CLI) hears no echo.
+- 2026-12-07 — Row L (module ui_runtime): `run_research` opens the run's socket on every run before the preflight (its
+  commands attached by `wire_seats(commands_to=)`) and closes it before `run.end`; the socket binds through its
+  folder's descriptor, so a record folder deeper than a Unix socket address's 107 bytes serves (the path refusal
+  retired; awaiting main's ruling). Residual (ruled): a UI answer carries no files; the terminal channel's `input()`
+  is left waiting when a UI answer wins. `coder.ask_human` (`sandbox.merge_flow`) records its query's `query_id`,
+  so the UI answers a coding agent's question by id.
+- 2026-12-07 — Row T1 (module ui_runtime, main's rulings 2, 3, 5, 7, 8): one channel table `resolve.CHANNELS`
+  (`ChannelEntry`; `channel_of`, `channel_named`, `channel_problem`, `channel_target`), read by
+  `build_human_handler`, the CLI's `--human`, `run_access` and the launch check; each connector's `ENV_VARS` is
+  its entry's tuple; a reply's `source` is the table's name (Slack and WhatsApp set theirs; a stand-in named by
+  `stands_in_for`); `edge.channel_notify` and the told readers (a `hitl.notice` alone tells nobody; the mirror
+  writes none); a failing channel leaves the UI answering (`hitl.channel_error`, the notice); `HumanEdge`'s
+  `inner` defaults to `None`; `.env` loaded before the handler is built ([F31]).
+- 2026-12-07 — Row T1 review (`logs/dev/reviews/ui_runtime_T1.md`): the launch ping names a failed channel's error
+  (`HumanEdge.channel_error`, #1); the failure notice reads "The <channel> channel failed: …" (#12); tests for every
+  told reader, the mirror, the window's rest and the ping (#4).
+- 2026-12-07 — Row T4 (module ui_runtime, main's rulings 1, 3): the launch ping pings an edge's channel itself
+  (a channel error fails it at once, naming it; the UI never stands in), `HumanEdge.channel_error` retired; one
+  record per fault: a channel's failure is one `hitl.notice {text, query_id, channel, error}` (level 2;
+  `hitl.channel_error` retired), `SeatRouter._notify_human` records no `channel.notice.error` for a notice only
+  recorded for the UI and returns whether the notice is on the record, a resume's fault notice is skipped for a
+  recipient `HarnessFault.noticed` names, the restart alert on a channel that posts nothing is recorded once.
+- 2026-12-07 — Row T4 review: `guard.channel._tell` deleted (tests call `_notice`); the router's resume notice sets `told` when its channel posted.

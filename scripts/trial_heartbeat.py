@@ -276,7 +276,7 @@ def alerts(state: dict) -> list[str]:
 def stalled(state: dict, previous: dict | None) -> bool:
     """No new ledger events since the previous heartbeat.
 
-    A run whose backend is killed without writing `result.json` never reaches the terminal branch,
+    A run whose backend is killed before its ledger's `run.end` never reaches the terminal branch,
     so without this the heartbeat reports its last known phase indefinitely and silence reads
     exactly like progress. Thirty minutes of a live research run always produces events -- even a
     slow authoring turn logs tool calls -- so zero growth is a real signal rather than a quiet
@@ -327,7 +327,7 @@ def block(state: dict, previous: dict | None, seen: set[str] | None = None) -> s
     if stalled(state, previous):
         pending.append(
             f"NO NEW EVENTS in a full heartbeat interval (still {state['lines']} events, phase "
-            f"{state['phase']}) — the backend may have died without writing result.json"
+            f"{state['phase']}) — the backend may have died before its ledger's run.end"
         )
     for alert in pending:
         # Signature is the alert's kind plus its payload, so "rotation happened" fires once while
@@ -351,9 +351,12 @@ def main() -> int:
     notes = Path(sys.argv[2])
     interval = int(sys.argv[3]) if len(sys.argv) > 3 else 1800
     ledger = run_dir / "monitor.jsonl"
-    # The ledger moved out of the run directory (G13, 2026-09-14): it is now a sibling tree, so
-    # the two paths are given separately. One argument still works when they coincide.
-    result = (Path(sys.argv[4]) if len(sys.argv) > 4 else run_dir) / "result.json"
+    # The run's lock (step 6b row L) lives beside its ledger; the optional fourth argument names that
+    # folder when it is not the first. The run has ended once its ledger's last line is `run.end` and
+    # no process holds the lock.
+    from auto_research.run_lock import LOCK, held_at
+
+    lock = (Path(sys.argv[4]) if len(sys.argv) > 4 else run_dir) / LOCK
 
     notes.parent.mkdir(parents=True, exist_ok=True)
     if not notes.exists():
@@ -379,10 +382,11 @@ def main() -> int:
         with notes.open("a", encoding="utf-8") as stream:
             stream.write(block(state, previous, seen_alerts))
         previous = state
-        if result.exists() or state.get("phase") == "finished":
+        ended = state.get("last_event") == "run.end" and not held_at(lock)
+        if ended or state.get("phase") == "finished":
             with notes.open("a", encoding="utf-8") as stream:
                 stream.write(
-                    f"\n## TERMINAL\n\n- `result.json` present: {result.exists()}\n"
+                    f"\n## TERMINAL\n\n- the ledger's `run.end` written, the run's lock free: {ended}\n"
                     f"- final phase: {state.get('phase')}\n"
                     f"- total cost: ${state.get('cost')}\n"
                     f"- tools: {state.get('tools')}  {state.get('commits')}\n"

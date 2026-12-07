@@ -1502,24 +1502,28 @@ def recorded_tool_results(rows: Sequence[Mapping[str, Any]], actor: str, turn: s
 
 
 def _for_reader(item: Any, store: ReceiptStore | None) -> Any:
-    """A report or task as another unit reads it (``provenance.bindings.render_values``): each cited
-    value in the box the runtime decided (``⟦evidence 2.72 h#/k⟧``), so the reader reasons with the
-    value, sees what it is and opens its source; a number typed outside a citation reads as text."""
+    """A report or task as another unit reads it, as data: each cited value in the box the runtime decided
+    (``⟦evidence 2.72 h#/k⟧``), so the reader reasons with the value, sees what it is and opens its source;
+    a number typed outside a citation reads as text. Read back from the text the delivery's own path prints
+    (``bindings.print_segments`` of ``bindings.json_segments``; one path, row T4)."""
+    import json
+
+    from auto_research.provenance.bindings import json_segments, print_segments
+
     dumped = item.model_dump(mode="json")
     if store is None:
         return dumped
-    from auto_research.provenance.bindings import render_values
+    return json.loads(print_segments(json_segments(dumped, store)))
 
-    def walk(value: Any) -> Any:
-        if isinstance(value, str):
-            return render_values(value, store)
-        if isinstance(value, list):
-            return [walk(v) for v in value]
-        if isinstance(value, dict):
-            return {k: walk(v) for k, v in value.items()}
-        return value
 
-    return walk(dumped)
+def _reader_segments(item: Any, store: ReceiptStore | None) -> list[dict]:
+    """A report as another unit reads it delivered (``units.spawn``: a child's report, a job's answer):
+    ``json.dumps(_for_reader(item, store), ensure_ascii=False, indent=1)`` as the segments recorded on its
+    delivery (``provenance.bindings.json_segments``; step 6b, main's ruling 1), so the run's view shows
+    each box the reader read with its receipt's value (``bindings.print_segments`` gives the text back)."""
+    from auto_research.provenance.bindings import json_segments
+
+    return json_segments(item.model_dump(mode="json"), store, indent=1)
 
 
 def _image_viewers(seat: Any) -> dict[str, Any]:

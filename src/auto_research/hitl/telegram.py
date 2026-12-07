@@ -43,7 +43,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from auto_research.hitl.resolve import response_timeout_s
+from auto_research.hitl.resolve import CHANNELS, response_timeout_s
 from auto_research.schemas import HumanAttachment, HumanQuery, HumanResponse
 
 # Telegram caps a message at 4096 chars; chunk the Markdown *before* rendering so each posted
@@ -90,6 +90,11 @@ def _rich_messages_enabled() -> bool:
 class TelegramHandler:
     """A ``HumanHandler`` that asks in a Telegram chat and awaits the human's reply."""
 
+    #: The environment variables the connector reads (its bot token, the chat it asks in): its entry's in the
+    #: one channel table (``hitl.resolve.CHANNELS``), the same tuple.
+    ENV_VARS = CHANNELS["telegram"].env_vars
+    TOKEN_ENV, CHAT_ENV = ENV_VARS
+
     def __init__(
         self,
         *,
@@ -98,10 +103,10 @@ class TelegramHandler:
         chat_id: str | int | None = None,
         timeout_s: float | None = None,
     ) -> None:
-        self.chat_id = str(chat_id if chat_id is not None else os.environ.get("TELEGRAM_CHAT_ID", "")).strip()
+        self.chat_id = str(chat_id if chat_id is not None else os.environ.get(self.CHAT_ENV, "")).strip()
         if not self.chat_id:
-            raise RuntimeError("Telegram connector needs TELEGRAM_CHAT_ID.")
-        self._token = token or os.environ.get("TELEGRAM_BOT_TOKEN")
+            raise RuntimeError(f"Telegram connector needs {self.CHAT_ENV}.")
+        self._token = token or os.environ.get(self.TOKEN_ENV)
         self.timeout_s = timeout_s if timeout_s is not None else response_timeout_s()
         self._started = False
         # How far `start` got, so `aclose` stops and shuts down exactly what it started (D1b).
@@ -669,7 +674,7 @@ class TelegramHandler:
             reply = _Reply(str(reply))
         return HumanResponse(
             query_id=query.id, answer=reply.text, attachments=reply.attachments,
-            notes=notes + reply.notes,
+            notes=notes + reply.notes, source="telegram",
         )
 
 
@@ -705,9 +710,9 @@ _READ_TIMEOUT_S = 30.0
 def _build_telegram_app(token: str | None = None) -> Any:
     from telegram.ext import ApplicationBuilder
 
-    tok = token or os.environ.get("TELEGRAM_BOT_TOKEN")
+    tok = token or os.environ.get(TelegramHandler.TOKEN_ENV)
     if not tok:
-        raise RuntimeError("Telegram connector needs TELEGRAM_BOT_TOKEN.")
+        raise RuntimeError(f"Telegram connector needs {TelegramHandler.TOKEN_ENV}.")
     # The library's own setting; long polling keeps its separate `get_updates_read_timeout`.
     return ApplicationBuilder().token(tok).read_timeout(_READ_TIMEOUT_S).build()
 

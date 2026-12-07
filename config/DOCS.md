@@ -204,6 +204,8 @@ uninstalled configuration rather than silently falling back here.
     confirm a named one before a toolkit call is refused, the model told to state the store fault.
   - `child_close_timeout_s` (30) — the spawn registry's teardown wait for each open job and each child to
     close (its REPL, shell and session); a timeout is recorded `spawn.close_timeout`.
+  - `ui_socket_close_timeout_s` (5) — the run's UI socket's close (`hitl.ui.RunSocket.aclose`): its wait for
+    the server to finish the calls in flight, then the calls still running are cut and the socket file removed.
   - `shell_start_timeout_s` (120) — a unit's shell server start and tool listing (the launch probe and each
     unit's lazy start); past it the start fails, as the unit's recorded failure.
   - `store_ready_timeout_s` (30) — a local store's servers' time to serve when a launch finds a set running
@@ -223,6 +225,12 @@ uninstalled configuration rather than silently falling back here.
     ingest keeps 1: a retried completion is answered without its version id). Once they are spent,
     botocore's transport errors read as the store not answering and a 5xx as the store failing (both an
     outage, a run incident); a 4xx is its answer.
+  - `ui_check_timeout_s` (60) — the UI's launch check (`run_access.check`: `python -m auto_research --check`,
+    no model call) answers within this, or the check raises "did not answer" (a hung check never hangs a UI
+    request; main's approval, step 6b row B2).
+  - `run_launch_wait_s` (120) — a detached launch (`graph.detached._default_launcher`, `run_access.launch`)
+    returns once its backend holds the run's lock (`run_lock`); a backend that exits first ends the wait at
+    once (`RunDied` naming its log), one holding no lock within this raises `RunDied` too (row L).
 - `orchestration.yaml.model_silence_timeout_s` (120) and `model_attempt_timeout_s` (3600) — the
   two limits on one streamed model call attempt (`env.model_call_timeouts`, read per call; row M1,
   2026-12-01). Silence is the SDK client's timeout on every phase: a stream that sends no byte for
@@ -330,13 +338,17 @@ uninstalled configuration rather than silently falling back here.
   toolkit (`units.pipeline.ToolkitQueue` on the run's table, step 6 row K5), drawn by every holder, one
   credit per link opened (a link whose coding program never started gives it back), never refilled.
 - `orchestration.yaml.human_channel` — default raise-to-human connector for an unattended
-  (library/non-TTY) run with no explicit channel: `cli|slack|whatsapp|none`. Default `none`
+  (library/non-TTY) run with no explicit channel: a name of the one channel table, `hitl.resolve.CHANNELS`
+  (`ui`, `none`, `cli`, `telegram`, `slack`, `whatsapp`). Default `none`
   (headless) so unattended runs and tests never block; an interactive CLI auto-detects the
   terminal regardless. Consumed by `hitl.resolve_handler` (§9.8).
 - `orchestration.yaml.telegram_rich_messages` (default `true`) — send Telegram questions as Bot API
   rich messages (native tables/math); `false` keeps the HTML-subset rendering.
 - `orchestration.yaml.human_channel_ping_timeout_s` — how long the launch-time preflight
-  channel ping waits for a reply before failing the run (green only when a reply arrives).
+  channel ping waits for a reply before failing the run (green only when a reply arrives; a channel error fails
+  it at once, the channel pinged itself, never the UI in its stead, row T4).
+- `orchestration.yaml.human_response_timeout_s` — the mid-run window a human question waits (every channel, and
+  the UI beside it on the run's human edge, `hitl.edge.HumanEdge`) before it fails.
 - `code_gate.yaml.hard_fail_vocabulary` — explicit fabrication phrases that, in a
   comment/docstring/string literal of an added line, fail the gate (`example data`,
   `fake data`, `in operational mode this would`, `placeholder`, `TODO`, …). Whole-word/phrase
@@ -579,3 +591,9 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   at launch (preflight `harness_logins`, `models/DOCS.md`), so no session starts on a token near its end
   and no two sessions refresh one file at once.
 - 2026-12-05 — Row CAP: `anthropic.MAX_TOKENS` 21000 → 128000 (the documented maximum) and `model_attempt_timeout_s` 900 → 3600 (main's ruling R2: a whole 128000-token answer at 40 tokens/s is ~53 min; the 120 s silence limit still catches a stall).
+- 2026-12-07 — Row B2 (module ui_runtime): `ui_check_timeout_s` (60) in `orchestration.yaml.example`, read by
+  `env.runtime_timeouts` (`ui_check_s`).
+- 2026-12-07 — Row U (module ui_runtime): `ui_socket_close_timeout_s` (5), the run's UI socket's close wait (`env.RuntimeTimeouts.ui_socket_close_s`).
+- 2026-12-07 — Row L (module ui_runtime): `run_launch_wait_s` (120), a detached launch's wait for its backend to hold
+  the run's lock (`env.RuntimeTimeouts.run_launch_wait_s`; a backend that exits first ends the wait at once).
+- 2026-12-07 — Row T4 (module ui_runtime): docs: `human_channel` names the channel table's names (`ui`, `telegram` were missing); `human_response_timeout_s` described; the ping tests the channel itself.

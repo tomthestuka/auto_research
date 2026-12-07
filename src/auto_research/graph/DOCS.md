@@ -35,7 +35,7 @@ brief to it (Q1).
   the PDF through `hitl.attachments.resolve_attachments`) and reads the reply: `done` (trimmed, any
   case, no file), an unattended run (no handler) and a handler `TimeoutError` end the run
   (`run.human.done` / `.unattended` / `.timeout`); any other reply is recorded (`run.human.reply
-  {version, answer, files, notes}`, its files minted by `hitl.attachments.mint_reply_attachments`) and
+  {version, answer, files, notes, source}`, `source` where the answer came from, its files minted by `hitl.attachments.mint_reply_attachments`) and
   starts the root's next turn. A root without the human edge runs one turn from its brief
   (`Unit.run_brief`, keyed `route@0`; its brief the seat's, else the request). A failure of the root's
   turn ends the run (its parent is the human); a child's failure is told to its parent
@@ -83,8 +83,28 @@ nothing re-spawns recursively.
   and runs the router. Every run holds the overseer (row ON; `units.overseer`), recorded on `run.start`
   as `overseer: true`; a resume runs as its launch recorded (a run launched before row ON, holding no key,
   resumes without it). A `HarnessFault` that ends the run untold is sent to the human first
-  (`_tell_human_of_fault`; `run.error` carries `human_told`); `run.summary` and `run.metrics` follow
-  `run.finish` or `run.error`.
+  (`_tell_human_of_fault`; `run.error` carries `human_told`, true only when a channel posted it:
+  `hitl.edge.channel_notify`, so a UI-only or terminal run records the human untold, ruling 5; a fault whose
+  notice is already on the record, `HarnessFault.noticed`, is not noticed again: one record per fault, row
+  T4); the stop
+  checklist likewise is step `stop_checklist` only through a channel that posts (on a UI-only edge it is
+  recorded for the UI as step `stop_checklist_recorded`, through the step's bounds; on a channel without
+  `notify`, skipped); `run.summary` and `run.metrics` follow
+  `run.finish` or `run.error`. `run.finish` carries `final_state` (as JSON) and the report paths
+  (`report_jsonl`, `report_latex`, `report_pdf`, `report_html`), what a reader rebuilds the run from.
+  **The run's lock and end marker** (row L): `run_research` holds the run's lock (`hold_run`, `run_lock`)
+  from entry to exit, taken before any ledger read or write unless the caller holds it (the CLI does,
+  re-entered here); a resume of a run another process holds is refused `ResumeRefused` "still running",
+  writing nothing. The body (`_run_research`) records into `_RunEnd` (its monitor, its UI socket, whether
+  `run.start` was recorded); `_end_ledger` then closes the socket and writes exactly one
+  `run.end {status, error?}` (`monitor.events.RUN_END`), the ledger's last line, after `run.summary` and
+  `run.metrics`: `finished`, `stopped` (`UserInterruptionError`), `failed` (after `run.start`), `refused`
+  (before it: a refused resume, the topology, the preflight, a store, the UI socket); written with
+  `record_now`, so a cancel landing in the end still writes it (the cancel re-raised after). **The run's
+  UI socket** (`hitl.ui.RunSocket`, contract A) opens on every run, attended or not, after a resume's
+  refusal check and before the launch step and preflight (so `--human ui`'s ping is answered), with the
+  human edge and the monitor; `wire_seats(commands_to=(socket,))` attaches the run's commands; a bind
+  failure (`UiSocketError`) is recorded `run.ui_socket.error` and refuses the launch.
   **A stop tears down leaf to root, in the run task** (ruling D8; `_interrupt_cleanup`): the spawned
   units leaf to root (`Spawner.close`), resumed seats and awaited replies (`cancel_resumed`, which also
   cancels the run's background tasks: each spawned seat's life), each sandbox, every open coding session
@@ -115,8 +135,8 @@ nothing re-spawns recursively.
   that cannot be written leaves the setup's error standing and the closes still run. Every close goes
   through `_closed` (a raise recorded as `run.teardown.<what>_error`).
   **Resume** (`resume=True`): the ledger's rows are read once; refused before anything is launched
-  (`ResumeRefused`, a `PreflightError`, recorded `run.resume.refused`): a run whose recorded process
-  still runs, another `ledger_format` (`router.resume_refusal`, naming what changed:
+  (`ResumeRefused`, a `PreflightError`, recorded `run.resume.refused`, the ledger then ending `run.end`
+  refused): a run whose process holds its lock (refused at entry, nothing written), another `ledger_format` (`router.resume_refusal`, naming what changed:
   `router.FORMAT_CHANGES`), a finished run, a ledger holding what only a started run writes
   (`router.RAN_PREFIXES`) but no `run.start`, a request, topology or report formats that differ from
   the recorded launch (`router.launch_mismatch`; a given topology is read as the launch reads it and
@@ -138,14 +158,21 @@ nothing re-spawns recursively.
   `--topology` for a file), so a killed kernel does not kill it; re-running the same call reconnects by
   a deterministic `run_id` (`'auto'`: a SHA-256 of the request and the topology's canonical hash,
   `resolve_run_id`; a named string forces a distinct run, validated path-safe). `overwrite=True` erases
-  an existing run and starts fresh but refuses while it is alive. Liveness is process existence
-  (`backend.pid`: pid + `/proc` start time, PID-reuse-safe; a zombie reads as dead), never log
-  freshness. Live progress streams to `stream` (default: the current cell's `sys.stdout`, resolved at
-  call time; `None` silences) by following the run's `monitor.jsonl`; output is rebuilt from it and
-  `result.json`. `human_channel='cli'` is rejected (no stdin). `resume=True` re-launches a dead,
+  an existing run and starts fresh but refuses while it is alive. Liveness is the run's lock
+  (`is_run_alive`: `run_lock.held_at(run_lock.lock_beside(run_dir))`, row L), never log freshness;
+  `run_status(run_dir)` reads `alive` (the lock held), `done` (else the ledger's last line `run.end`),
+  `dead` (a ledger that does not end so), `absent` (no ledger). Live progress streams to `stream`
+  (default: the current cell's `sys.stdout`, resolved at call time; `None` silences) by following the
+  run's `monitor.jsonl`; output is rebuilt from the ledger (`run_outcome(run_dir)`: the deciding
+  `run.end`, the last not `refused`, and the `run.finish` before it; `reconstruct_run`: `stopped` raises
+  `UserInterruptionError`, `failed` or only `refused` ends raise `RunDied`). The launcher
+  (`_default_launcher`) spawns `_backend_argv(...)` orphaned and returns its pid once the backend holds
+  the run's lock (`await_backend_lock`: a backend that exits first raises `RunDied` naming its log at
+  once; none within `run_launch_wait_s`, `env.RuntimeTimeouts`, raises `RunDied` too). `human_channel='cli'` is rejected (no stdin). `resume=True` re-launches a dead,
   failed or stopped backend under `--resume` (its argv names no request, topology or format; a
   finished run is reconnected to); `resume` and `overwrite` are mutually exclusive. `RunDied(run_id,
-  reason, *, log_path=None, partial='')` when the process died without a result (no silent relaunch).
+  reason, *, log_path=None, partial='')` when the process died before its ledger's `run.end` (no silent
+  relaunch).
 - `Router(*, root, request, human, brief, human_handler, monitor, receipts, run_id, formats)` —
   `await run(state=None) -> RouteResult` (`.verdict`, `.verdicts`, `.reason`, `.human_rounds`: the
   reports sent to the human, none when unattended or without the human edge; `.state()`); `await
@@ -165,6 +192,10 @@ nothing re-spawns recursively.
   (`run_research(topology=…)`; the reviewer-only topology too, `tests/test_live_blue_reviewer_only.py`).
 - No graph server: a run is watched on its ledger (`monitor.jsonl`, `scripts/run_monitor.py`) until the
   agent map (6b).
+- `detached.topology_file(run_directory, topology)`: a topology given as data (a `Topology` or its
+  mapping) written to `topology.yaml` beside the run's records and its path returned, a path or `None` as
+  given; read by `run_research_nohup` and `run_access.launch`. `run_research` mints a fresh run id through
+  `run_access.new_run_id`.
 
 ## Residuals
 - Outer-cancel teardown: a second cancel during the teardown still skips the rest of it; an
@@ -191,7 +222,7 @@ nothing re-spawns recursively.
   `RUN_FINISH`, `RAN_PREFIXES`, `END_REPLY = "done"`, `HUMAN_SENT`, `HUMAN_REPLY`, `HUMAN_ENDS`;
   `route_key(n)` (`route@<n>`); `RouteState` (`n`, `started`, `reply`, `files`, `replies`,
   `published`, `ended`, `sent`, `human_end`) and `route_replay(rows) -> RouteState`; `RouteResult`; `Router`;
-  `version_dir(run_id, k)` (`report/v<k>/` with `figures/`); `report_message(report, *, attached)`;
+  `version_dir(run_id, k)` (`report/v<k>/` with `figures/`; `version_path(run_id, k)` the same folder, made by nothing); `report_message(report, *, attached)`;
   `FORMAT_CHANGES`; `resume_refusal(rows, run_id)`; `recorded_launch(rows)`;
   `launch_mismatch(launched, *, request, topology, report_formats)`; `topology_sha256(topology)` (the
   canonical hash: the serialized mapping, keys sorted); `topology_difference(recorded, given) -> str |
@@ -213,7 +244,10 @@ nothing re-spawns recursively.
 - `RunSeats` — `topology`, `units` (each starting seat's unit by instance), `root`, `retrieval`,
   `registry`, `mcp_client`, `sandboxes`, `router`, `spawner`, `overseer`; `all` its units.
 - `async wire_seats(seats, *, topology, run_id, orch, keys, monitor, run_control, sandbox_settings,
-  closing, human_handler=None, retrieval=None, resume=False, overseer=True, stopped=frozenset()) -> RunSeats`
+  closing, human_handler=None, retrieval=None, resume=False, overseer=True, stopped=frozenset(),
+  commands_to=()) -> RunSeats`
+  (`commands_to`, row U: objects that also take the run's `CommandContext` through `attach_commands`, the
+  run's UI socket `hitl.ui.RunSocket`, so a headless run takes commands; one context for the handler and them)
   (`overseer`: the overseer's seat, gate and file, in every run; False only for a resumed run launched
   without it)
   (`stopped`, row S5: the seats a parent's stop ended, never built, wired, keyed or opened again) — the one
@@ -248,7 +282,7 @@ nothing re-spawns recursively.
   shell, each opener and each unit's `/tmp`), the run's toolkit views (`toolkit.view.release_error` on a
   failure), the store keys, the human channel.
 - `RunLaunch(run_id, monitor)` — the launch step and its end as one seam (S13a): `start()` →
-  `record_run_process`, the configuration read once (`.orch`), `bind_run_contract`, `bind_run_stores`,
+  the configuration read once (`.orch`), `bind_run_contract`, `bind_run_stores`,
   `start_run_stores`; `hold(control)` gives the run control its keys; `revoke()` (recorded, never
   raised, idempotent); `release()`; `end()` = revoke, then release; an async context manager too.
   Live cells driving units outside the run use it (`tests/live_store.run_stores`).
@@ -261,16 +295,23 @@ nothing re-spawns recursively.
   the run's own reconciler login (`RECONCILER_UNIT`, `store.reconcile`); a failure recorded
   (`store.launch.error`) and raised. `StoreNotReady(RuntimeError)` — a store's servers are not running
   here, in the store's own words; the live cells skip on it and fail on a configuration defect.
-- `record_run_process(run_id)` (`runtime.json`: host, pid, the pid's start time), `run_process_record`,
-  `run_process_alive(run_id)` (True/False only for a well-formed record of this host; None when unknown,
-  never read as dead), `async sweep_dead_runs(store, run_id, monitor)` (every other run with live keys
-  whose process is known gone, revoked; `store.credentials.sweep` / `sweep_error`).
+- `async check_launch(payload) -> list[{path, message}]` — the launch's model-free checks (the CLI's `--check`,
+  `run_access.check`; row C): `payload` `{request, topology, channel}`, each problem's `path` a JSON pointer into
+  it: the request as `ResearchRequest`, the topology by `launch_topology`, the channel by
+  `hitl.resolve.channel_problem` (`/channel`), then `check_seat_topology`'s first refusal (attended unless the
+  channel is missing or `none`) at `/topology/seats/<index>/<field>`. Writes nothing.
+- `hold_run(run_id, *, resume=False)` — a context manager holding the run's lock (`run_lock.hold`,
+  re-entrant): `run_lock.RunStillRunning` when another process holds it, `ResumeRefused` "still running"
+  for a resume. `async sweep_dead_runs(store, run_id, monitor)` (every other run with live keys whose
+  process is known gone, `run_lock.gone`: its lock file here, free; a run with no lock here is left alone;
+  `store.credentials.sweep` / `sweep_error`). `_prune_dead_sessions` and `_prune_dead_views` judge a run
+  dead the same way.
 - `stamp_run_environments(run_id, *, analysis=None) -> str` — the run's environment fingerprint and lock
   (its error recorded `env.fingerprint.error`, the run goes on); `prepare_run_environments(run_id, orch,
   monitor) -> (SandboxSettings, Exception | None)` — environments reconciled in every declared toolkit,
   the stamp's error returned for the caller to record; `report_formats_for(orch, requested=None)`.
-- `ResumeRefused(PreflightError)` — a refused resume; nothing of the run was touched (the CLI writes no
-  `result.json`).
+- `ResumeRefused(PreflightError)` — a refused resume; nothing of the run was touched, its ledger ending
+  `run.end` refused (none for a run still running: its ledger is its process's).
 - `ResearchRun(request, verdict, final_state, monitor, …)` — `verdict` the root's last filed report;
   `final_state` the route's (`human_rounds`, `reason`, the published artifacts).
 - `load_orchestration_config` lives in `config_paths` (step 5 W1).
@@ -377,3 +418,42 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   `run_research_nohup(overseer=)`, the backend's `--overseer` and the resume refusal for it removed; the
   seat functions take `overseer: bool = True`; `run.start` records `overseer: true`; a resume reads it,
   an absent key (a run launched before row ON) resuming without the overseer; no `LEDGER_FORMAT` bump.
+- 2026-12-07 — Row B (module ui_runtime): `detached.topology_file` factored out of `run_research_nohup`;
+  `run_research` mints its id with `run_access.new_run_id`.
+- 2026-12-07 — Row C (module ui_runtime): `async check_launch(payload) -> [{path, message}]` (the `--check` entry:
+  request validation, `launch_topology`, then `check_seat_topology` with `human_attended` from the channel; a
+  `SeatError` pointed at `/topology/seats/<index>/<field>`, a definition field under `edits`); `check_seat_topology`
+  takes `human_attended`.
+- 2026-12-07 — Row U (module ui_runtime): `wire_seats(commands_to=)`: the run's command context built once for a
+  command-capable handler and each object named (the run's UI socket), which takes it unguarded.
+- 2026-12-07 — Row H (module ui_runtime): `run.human.reply` data gains `source`; `run_research` binds the
+  human edge (`hitl.edge.HumanEdge`) to the run's monitor and run control once each exists
+  (`runtime._bind_edge`); `_channel_name` reads an edge's `channel_name` (its channel's class, as recorded
+  before row H, so a resume's attendance check of an earlier run matches; `ui` for a UI-only run); the CLI's
+  `--human` and the detached client take `ui`.
+- 2026-12-07 — Row L (module ui_runtime): the run's lock is its one liveness fact and the ledger's `run.end` its one end
+  marker (user ruling (a)): `run_research` holds the lock (`hold_run`) and ends every exit with one `run.end`
+  (`_RunEnd`, `_end_ledger`), its last line; `run.finish` gains `final_state` and the report paths; the run's UI socket
+  opened on every run before the preflight, its commands attached through `wire_seats(commands_to=)`, closed before
+  `run.end`; `record_run_process`, `run_process_record`, `run_process_alive`, `RUN_PROCESS_FILE` (`runtime.json`)
+  retired, the sweep and both prunes on `run_lock.gone`; `graph.detached` reads the lock and the ledger
+  (`run_status`, `run_outcome`, `reconstruct_run`), `backend.pid` and `result.json` retired, the launcher's handshake
+  (`_backend_argv`, `await_backend_lock`, `run_launch_wait_s`). Residuals (ruled): a ledger written before `run.end`
+  existed reads died; on an NFS data dir mounted `local_lock` the lock is per host; a run from before the lock (no
+  `run.lock`) is never judged dead by a sweep or prune; two launches of one id at once: the second's launcher can
+  return the first's lock (the second backend exits refused).
+- 2026-12-07 — Row L review (`logs/dev/reviews/ui_runtime_L.md`): `RunLaunch.start` holds the run's lock (released by
+  `release()`), so a launch outside `run_research` (live cells, the oracle's drivers) is swept and pruned once its
+  process is gone (L-1); `run_research_nohup` raises `RunDied` "the resume was refused: …" when the resume it launched
+  ended `refused` (L-2), launches off the event loop (`asyncio.to_thread`, L-7); `run_status` reads only the ledger's
+  last 64 KiB (`_ends_with_run_end`, L-6); a backend gone without an end is named so (L-10).
+- 2026-12-07 — Row T1 (module ui_runtime): `_run_research` loads `.env` (`env.load_env_file`) before it builds the
+  human handler ([F31]); `check_launch` refuses the channel at `/channel` by `hitl.resolve.channel_problem` (an
+  unknown name, `auto`, `cli`, unset variables) and reads attendance as `channel != "none"`; `_tell_human_of_fault`
+  and the stop checklist count the human told only through a channel's own `notify` (ruling 5).
+- 2026-12-07 — Row T1 review: the stop checklist on a UI-only edge is step `stop_checklist_recorded` (bounded and
+  cancel-safe as every step); `check_launch` reads a missing channel as unattended (one `/channel` problem).
+- 2026-12-07 — Row T2 (module ui_runtime): `router.version_path(run_id, version)`, the report version's folder
+  created by nothing (`version_dir` makes it over it); `detached.check_run_id`, the path-safe rule
+  `resolve_run_id` holds a named run to.
+- 2026-12-07 — Row T4 (module ui_runtime): `_tell_human_of_fault` notices a fault once (`HarnessFault.noticed`, main's ruling 3); docs: `check_launch` in the dictionary.

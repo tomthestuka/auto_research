@@ -658,6 +658,7 @@ def run_dir(run_id: str) -> Path
 def round_report_path(agent_dir_path: Path, *, role: str, model: str, round_n: int) -> Path
 def report_record_path(agent_dir_path: Path, filename: str) -> Path
 def report_dir(run_id: str) -> Path
+def report_path(run_id: str) -> Path   # report_dir's folder, made by nothing (a reader's path)
 ```
 
 - `create_run_workspace()` creates `<runtime_dir>/runs/{run_id}/{key}/figures/`
@@ -968,7 +969,7 @@ def landing_trailers(session) -> dict[str, str]
 - **Prune:** `prune_dead_sessions` removes every `ar/<run>/<link>` branch and its worktree whose run
   `is_dead`, saving uncommitted work (and any commit nobody landed) as `pruned_<link>_<n>.patch` in
   the link folder, which stays; the launch calls it for each declared toolkit with "this run, or a run
-  whose recorded process is gone" (`graph.runtime.run_process_alive`), recording
+  known ended" (`run_lock.gone`: its lock file here, nobody holding it; row L), recording
   `pipeline.session.pruned` / `pipeline.session.prune_error`.
 - **The coder follows the toolkit** (row K7; ruling 2026-11-29): at each coder turn's start
   (`AuthoringSession._turn`, `_refresh_onto_tip`), a session on the authoring branch whose branch tip
@@ -2640,3 +2641,8 @@ says otherwise.
   `stop`; `preferred_auth_method`, ignored by Codex 0.171, removed); `coder.session_start` names
   `credential` and `billed`.
 - 2026-12-05 — Row AUTH review fixes: `jail.coder_policy` binds no `~/.claude/.credentials.json` (R5); both coder backends call `models.logins.refuse_login` on the login's own refusal signals, so the next session resolves the key, with no mid-turn failover (R8); the Codex coder retires its `auth.json` copy at `stop` and a leftover one before seeding (`models.logins.retire_codex_copy`, #8, #9).
+- 2026-12-07 — Row L (module ui_runtime): `merge_flow`'s `coder.ask_human`, `coder.ask_human.answer` and
+  `coder.ask_human.unattended` lines record the query's `query_id` (the UI answers a coding agent's question by id;
+  `run_access.open_questions` lists it); the launch's session prune judges a run dead by its lock (`run_lock.gone`).
+- 2026-12-07 — Row T2 (module ui_runtime): `workspace.report_path(run_id)`, the reviewer's report folder created
+  by nothing (`report_dir` makes it over it).

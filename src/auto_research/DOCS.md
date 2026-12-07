@@ -31,6 +31,8 @@ A src-layout package. Submodules (CLAUDE.md §8 is the tour; §9 the Phase 3 bui
 | `report` | P2 | The report renderers (LaTeX, HTML) and the publish step. |
 | `toolkit_contract.py` | P3 0a | The one seam through which the orchestration reads a toolkit (`toolkits:`). |
 | `run_control.py` | P2 | Run-wide control: per-seat inboxes, `/stop`, resumed seats, coding sessions, store keys. |
+| `run_lock.py` | P3 6b | The run's one liveness fact: a kernel lock its process holds, read without taking it. |
+| `run_access.py` | P3 6b | The one runtime module the UI server imports: a run's state, records and actions. |
 | `graph` | 10 | The run path: the topology of starting seats, each seat's wiring, the router (the root's turns and the human edge), instance identity, teardown, resume and detached runs. |
 | `sandbox` | 11 + Phase 2 | Persistent jailed REPLs and the shell server, the toolkit registry, environments, the jail, and the coding pipeline (author harness, CI pipeline, co-lead review, commit). |
 | `monitor` | 12 | Async-safe run monitor with 1-10 chatter, JSONL logs, and team-block Markdown reports. |
@@ -73,7 +75,8 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   the live configuration *from* the tracked `.example` templates, which live in the repository
   whatever a run is configured with. Secrets likewise stay at the repository root — an API key is a
   property of the machine, not of the experiment.
-- `auto_research.env.check_required_env()` loads the repo-root `.env` with
+- `auto_research.env.check_required_env()` loads the repo-root `.env` (`env.load_env_file`, the one load,
+  which `run_research` also makes before it builds the human handler, [F31]) with
   `override=False` and validates required keys before SDK clients are constructed. The source keys
   (ADS, Tavily) are fixed; the **model keys are derived from `config/models.yaml`** — a provider a
   role names implies its SDK's variable (`provider_key_aliases`, which derives the standard name
@@ -161,6 +164,10 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   resolved — `hitl.make_human_channel_check` (pings the channel, green only on a reply). `run_research()`
   resolves the handler then awaits this before any LLM; aggregates every failure into one
   `PreflightError`.
+- `auto_research.env.env_names_set(names) -> set[str]` — which of `names` a launch would find set: non-empty
+  in this process's environment or in the `.env` `check_required_env` loads (python-dotenv's
+  `dotenv_values`, the same file); names only, nothing set in `os.environ` (row B2, main's ruling).
+  `RuntimeTimeouts.ui_check_s` reads `ui_check_timeout_s` (60).
 - `auto_research.toolkit_contract` — the toolkit contract: every fact the orchestration relies on
   about a toolkit, read from the `toolkits:` block of `orchestration.yaml` (one or more toolkits, side
   by side: each unit runs the ones its definition names, an executing unit at least one, the first its default). Code reads the toolkit root, package glob, template package, authoring
@@ -173,6 +180,75 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   (`check_resumed_toolkits`, called by `run_research` before the preflight). A name that is no identifier,
   or equals or prefixes a harness producer (`provenance.store.HARNESS_PRODUCERS`), is refused when
   the contract is built, so no configuration widens evidence to what a role only read (§2b).
+- `auto_research.run_lock` (row L, user ruling 2026-12-07 (a)) — the run's one liveness fact: its process holds an
+  exclusive Linux open-file-description lock (`fcntl.F_OFD_SETLK`) on `<ledger_dir>/run.lock` for its whole life,
+  released by the kernel when the process ends however it ends. `hold(run_id)` (a context manager, re-entrant in one
+  process through a process-wide table, released at the outermost exit; `RunStillRunning(run_id)` when another
+  process holds it); `held(run_id)` / `held_at(path)` ask without taking (`F_OFD_GETLK`), so a reader never makes a
+  starting run find its lock taken, and create nothing; `gone(run_id)` (its lock file here, nobody holding it: a run
+  with no lock here, of another runtime dir or from before the lock, is not known ended); `lock_path(run_id)`,
+  `lock_beside(run_dir)` (a run's lock from its workspace path, as `workspace.record_beside` derives a record), `LOCK`.
+  The descriptor is close-on-exec, so no process the run starts keeps the lock. Wheels checked: `filelock`,
+  `portalocker` (`flock`, no probe that takes nothing). Residual (ruled): on an NFS data dir mounted
+  `local_lock=flock|all` the lock is per host.
+- `auto_research.run_access` — the one runtime module the UI server imports (step 6b, contract B). It
+  gathers production's functions and re-implements none; every return is a `schemas.run_view` model or
+  JSON data. Paths and ids: `ledger_path(run_id)` (`workspace.resolve_record`), `socket_path(run_id)`
+  (`ledger_dir/ui.sock`), `run_id_for(request, topology)` (`graph.detached.resolve_run_id`, `auto`),
+  `new_run_id()` (uuid4 hex, 32 characters; the one function `run_research` mints an id with). State:
+  `is_running(run_id)` (`run_lock.held`: the run's process holds its lock, row L);
+  `run_summary(run_id) -> RunSummary`: `running` while its process lives, else the last `run.end`
+  (`monitor.events.RUN_END`) decides, a `refused` one skipped (`finished`, `stopped`, `failed`); a ledger
+  whose last row is no `run.end` reads `died` (a ledger from before `run.end` too: a residual), one holding
+  only refused ends `failed` with that error, or `died` when it holds a `run.start` (a started run whose
+  later attempts were refused); no ledger `absent`; question and attendance from `run.start`, the channel
+  its name (`none` unattended; the recorded handler class mapped by the channel table, a handler's own
+  `channel_name` first; `ui` is row H's `hitl.edge.HumanEdge`), cost the last row's `cost_usd_total`,
+  `resumable` = not running, not finished, a `run.start`, a channel a detached resume reopens and
+  `graph.router.resume_refusal` None, `reports` the `run.report` versions; `runs()` every run with a ledger,
+  newest started first. Content: `rows_from(run_id, offset) -> (rows, next_offset)` (`read_rows` bounded at
+  `ledger_end`: a follower reads only complete new lines); `open_questions(run_id)` (seat questions,
+  `channel.message` to the human, open per `hitl.router.open_queries`; report questions, `run.human.sent`,
+  open until `route_replay` holds a reply or an end for the version; a coding agent's, `coder.ask_human` with
+  its `query_id` (row L, main's F3 tail), asked by `coder`, open until a `hitl.router.QUERY_CLOSED` line or
+  `coder.ask_human.unattended` names the id); `session(run_id, instance) ->
+  SessionView` (`agents.history.turns_for`; a model's text as segments, its citations boxed; a text the
+  unit received, a user message or a tool result, plain but where it holds a delivered text the runtime drew
+  boxes in, shown by the segments its `inbox.put` recorded (found by the text they print,
+  `bindings.print_segments`; main's rulings 1 and 4, row T2: a ⟦ ⟧ a model typed into a tool's output or the
+  compaction record reads as the plain text it is); the system prompt as written; `cost_usd` the instance's spend by `monitor.metrics.run_metrics`); `run_topology`, `reports`; `receipts(run_id)` the run's whole store read-only (view
+  is global). Design: `schemas()`, `seat_schema()` (`definition` an enum of the templates, `edits` every
+  definition field but `name`, `edits.model` an enum of the unit-facing roles, `units.spawn.choosable_members`, as `<role>` and
+  `<role>/<member>`), `templates()`
+  (the configuration's definitions less `RUN_ONLY_DEFINITIONS`), `models()`, `default_topology()`,
+  `channels()` (every name of the one channel table, `hitl.resolve.CHANNELS`, available when
+  `hitl.resolve.channel_problem` finds nothing, its words in `why`: `cli` never, a connector while every variable
+  its entry names is set where the launch finds it, `env.env_names_set`, names only); `_channel_of` maps
+  `run.start`'s recorded class name through the table (`channel_named`), `None` for one a detached run cannot use. Check and actions:
+  `check(request, topology, channel) -> [Problem]` (`python -m auto_research --check <file>`, row C: exit 0
+  with `[]`, exit 1 with at least one problem; any other answer, a crash's exit 1 with no list included, raises, as does no answer within
+  `ui_check_timeout_s`, `env.runtime_timeouts().ui_check_s`);
+  `launch(request, topology, *, channel="ui", run_id=None, new_id=False) -> run_id` (`LaunchRefused {path,
+  message}`, a `ValueError`, the one refusal of a launch problem naming a path (the UI's 422): `/run_id` for an
+  id `graph.detached.check_run_id` refuses (path-safe `[A-Za-z0-9_-]+`; `auto` the request's own through
+  `resolve_run_id`, a topology that does not read raising its own error), `/channel`
+  for a channel a detached run cannot be attended on (`hitl.resolve.channel_problem`: `auto`, an unknown name,
+  `cli`, one whose variables are unset); `LaunchDuplicate
+  {state running|finished, run_id, run_state}` (`run_state` the run's own state when it is not running) for an id whose ledger has a `run.start` or whose process holds its
+  lock (held before the launch's checks, which take minutes); else `graph.detached`'s launcher, which returns once the
+  backend holds its lock, a topology given as data written by `detached.topology_file`); `resume(run_id)`
+  (`ResumeRefusedError {reason}`: a run still holding its lock, as for a launch; never started, `resume_refusal`'s reason;
+  re-launched under `--resume` on the channel `run.start` recorded, mapped back by the connector table; it returns
+  once the backend decided past the ledger's end at the call: its `run.start` (taken up), or its `run.end`,
+  `refused` raising with the error the backend wrote (review L-2), or its exit with neither, raising with the
+  `ResumeRefused` line its `backend.log` printed (also when the launcher's `RunDied` names a backend that
+  exited before its lock), else naming the log; bounded by `run_launch_wait_s`, past which it returns).
+  `report_folder(run_id, version)` the router's folder of that report version (`graph.router.version_path`,
+  creating nothing; an unsafe id a `ValueError`, `detached.check_run_id`); `connect(run_id)` an
+  `httpx.AsyncClient` over the run's UI socket, its own async context manager, reaching it through its folder's
+  descriptor as the run binds it (any depth; the descriptor closed at `aclose()` and at the `async with`'s
+  exit). Reads write nothing (the receipt store opened read-only at
+  `ledger_dir/receipts`, no folder made).
 
 ## Dependencies
 - External: `pydantic`, `langsmith`, provider SDKs (`anthropic`,
@@ -240,7 +316,10 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `bind_ledger(monitor)`, refusing a monitor without `RunMonitor.record_now` and a second, different
   one; a `SeatRouter` over a ledger refuses an unbound control; a unit run without a run binds its
   own in `Unit.ensure_run_control`), so every put is an `inbox.put` line (team
-  `channel`, actor the recipient, `{to, msg_id, from, kind, text, handles, noted}`), every batch the
+  `channel`, actor the recipient, `{to, msg_id, from, kind, text, handles, noted}`, with `figures` and, for a
+  text the runtime drew boxes in (a child's report, a job's answer; `add_steer(segments=)`,
+  `InboxEntry.segments`, kept on a requeue and a restore), `segments`, the text as recorded segments
+  printing back to `text`, step 6b row T2), every batch the
   `guard.channel.Inbox` hook shows its seat an `inbox.shown` line (`shown(key, entries, turn=)`,
   `{to, msg_ids, turn}`, after the conversation's `user` part: a crash between the two shows a text
   twice at the resume, never loses one) and every batch cleared unshown an `inbox.cleared` line
@@ -272,6 +351,8 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
 
 - `RunMonitor` — async-safe event collector and renderer from
   `auto_research.monitor`.
+- `load_env_file()` — loads the repository's `.env` into the process (python-dotenv, `override=False`); the
+  one load, called by `check_required_env` and by `run_research` before the human handler is built ([F31]).
 - `check_required_env()` — loads `.env` without overriding existing process
   environment variables, then raises a clear error if any required key group is absent. A member on
   its own vendor's official harness (row AUTH) is also satisfied by its login: the group gains
@@ -491,3 +572,33 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   (the installer excepted, frozen); `config_paths` imports PyYAML at module load.
 - 2026-12-05 — Row AUTH: `check_required_env` accepts a login for a member on its own vendor's official
   harness; preflight `harness_logins` after `api_key_fallbacks`.
+- 2026-12-07 — Row B (module ui_runtime, step 6b): `run_access`, the UI's one runtime module (contract B);
+  `run_research` mints its id through `run_access.new_run_id`.
+- 2026-12-07 — Row B review (`logs/dev/reviews/ui_runtime_B.md`): a launch or resume refused while a backend
+  lives (`backend.pid` included); a resume clears a stale `result.json`; `check` raises on a crash; reads make
+  no record folder.
+- 2026-12-07 — Row B2 (module ui_runtime, main's rulings on the review): a run's channel by its name and
+  `resumable` only where a detached resume reopens it; received texts' drawn boxes read back; a unit's cost
+  from `monitor.metrics`; `env.env_names_set` for `channels()`; `LaunchDuplicate.run_state`; seat model
+  choices the unit-facing roles; `check` bounded by `ui_check_timeout_s`.
+- 2026-12-07 — Row B2 review (`logs/dev/reviews/ui_runtime_B2.md`): `env.env_names_set` follows `load_dotenv`'s
+  precedence (a variable this process holds, even empty, wins over the file).
+- 2026-12-07 — Row L (module ui_runtime): `run_lock` (the run's kernel lock, its one liveness fact); `run_access`'s
+  `is_running` and its launch and resume refusals read it (`backend.pid`, the process record and `result.json`
+  retired); `open_questions` lists a coding agent's questions by their `query_id`.
+- 2026-12-07 — Row L review: `run_summary` probes the lock before reading the ledger (L-4); a coding agent's question
+  closes with the process that asked it (a `run.end` after it, L-3).
+- 2026-12-07 — Row T1 (module ui_runtime): `run_access` reads the one channel table (`hitl.resolve.CHANNELS`;
+  `_HANDLERS` and `_connectors` retired): `channels`, `_channel_of`, `launch`'s refusal of a non-detached channel;
+  `check` refuses the channel at `/channel` through the `--check` entry; `env.load_env_file()` factored out of
+  `check_required_env` and called by `run_research` before the handler is built ([F31]).
+- 2026-12-07 — Row T1 review: `run_access.launch` refuses a channel by `hitl.resolve.channel_problem` (the launch
+  check's rule: `auto`, unknown, `cli`, unset variables) with `ValueError`.
+- 2026-12-07 — Row T2 (module ui_runtime): `run_access.session` shows a delivered text by the segments its
+  `inbox.put` recorded (`RunControl.add_steer(segments=)`), every other received text plain (rulings 1, 4);
+  `LaunchRefused` (`/run_id` by `resolve_run_id`'s rule, `/channel`); `report_folder`; `connect`; `resume` waits
+  for the backend's decision and raises its own refusal (review L-2).
+- 2026-12-07 — Row T2 review (`logs/dev/reviews/ui_runtime_T2.md`): `connect`'s descriptor closed at the
+  `async with`'s exit too (F1); the run-id refusal reads only the id rule (F3); a delivery's recorded segment
+  this runtime cannot read shows its text plain (F11); tests patch the launcher and pin the resume's
+  decision branches, the printed text over odd shapes, the recipient filter and the restored segments.

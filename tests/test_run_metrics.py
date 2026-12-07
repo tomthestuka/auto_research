@@ -2,7 +2,7 @@
 
 Quick: a ledger written by production's writers (``RunMonitor.open_instance``, ``CostMeter`` under the
 instance a turn sets, ``graph.runtime``'s run-end hook), its spend per instance and subtree, a ledger
-from before the instance stamp, the CLI, ``result.json``, ``/status``, and the read-only receipt
+from before the instance stamp, the CLI, ``/status``, and the read-only receipt
 store. Slow: a whole run through ``run_research`` (``tests/test_spawn.py``'s run) whose parent
 spawns, asks, waits and cites, counted exactly from the ``run.metrics`` line the run wrote, and a
 driver run's message to the human.
@@ -159,8 +159,7 @@ def test_a_ledger_from_before_the_instance_stamp_attributes_a_role_one_instance_
     assert metrics["unattributed"]["analyst_worker"]["cost_usd"] == 24 + 15
 
 
-def test_the_run_end_line_the_cli_result_and_the_shell_command(tmp_path, monkeypatch, capsys):
-    from auto_research.cli.main import _write_result
+def test_the_run_end_line_and_the_shell_command(tmp_path, monkeypatch, capsys):
     from auto_research.env import RUNTIME_DIR_ENV
     from auto_research.graph.runtime import _record_run_metrics
     from auto_research.monitor import RunMonitor
@@ -180,8 +179,6 @@ def test_the_run_end_line_the_cli_result_and_the_shell_command(tmp_path, monkeyp
 
     recorded = recorded_metrics(ledger)
     assert recorded == ledger_metrics(ledger) and recorded["cost_usd"] == 158
-    _write_result("metrics-run", {"status": "done"})
-    assert json.loads((ledger.parent / "result.json").read_text())["metrics"] == recorded
     assert main(["metrics", str(ledger.parent), "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == json.loads(json.dumps(recorded))
     lines = [r for r in map(json.loads, ledger.read_text().splitlines()) if r["event"] == METRICS_EVENT]

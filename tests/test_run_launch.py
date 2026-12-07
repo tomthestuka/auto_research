@@ -42,9 +42,10 @@ def _declare_store(make_store, tmp_path):
 
 @needs_servers
 def test_a_launch_binds_starts_holds_and_ends(make_store, monkeypatch, tmp_path):
-    """Entered: the run's process is recorded, the contract and the stores are bound to the run, the
+    """Entered: the contract and the stores are bound to the run, the
     store is reconciled under the run's reconciler login, and ``hold`` gives the stop channel the
     keys. Left: every key revoked, contract and stores released."""
+    from auto_research import run_lock
     from auto_research.monitor import RunMonitor
 
     monkeypatch.setenv("AUTO_RESEARCH_RUNTIME_DIR", str(tmp_path / "runtime"))
@@ -56,15 +57,15 @@ def test_a_launch_binds_starts_holds_and_ends(make_store, monkeypatch, tmp_path)
     async def go():
         async with runtime.RunLaunch(RUN, monitor) as launch:
             launch.hold(control)
-            seen["process"] = runtime.run_process_record(RUN)
             seen["held"] = [(c.unit, c.role_class) for c in launch.keys.held()]
             seen["stores_bound"] = RUN in runtime._STORE_RUNS
             seen["contract_bound"] = RUN in runtime._CONTRACT_RUNS
             seen["credentials"] = control.credentials is launch.keys
             seen["keys"] = launch.keys
+            seen["locked"] = run_lock.held(RUN)  # review L-1: a launch outside run_research holds the run's lock
 
     asyncio.run(go())
-    assert seen["process"] and seen["process"]["pid"]
+    assert seen["locked"] and run_lock.gone(RUN)  # released at the end: a later sweep reads it ended
     assert seen["held"] == [(runtime.RECONCILER_UNIT, "reconciler")]
     assert seen["stores_bound"] and seen["contract_bound"] and seen["credentials"]
     assert not seen["keys"].pending()
@@ -145,7 +146,7 @@ def test_the_live_cells_take_their_launch_through_the_seam():
     called = {c.func.id if isinstance(c.func, ast.Name) else getattr(c.func, "attr", "")
               for c in ast.walk(node) if isinstance(c, ast.Call)}
     assert "RunLaunch" in called
-    restated = called & {"record_run_process", "load_orchestration_config", "bind_run_contract", "bind_run_stores",
+    restated = called & {"load_orchestration_config", "bind_run_contract", "bind_run_stores",
                          "start_run_stores", "revoke_all", "release_run_contract", "release_run_stores"}
     assert not restated, f"run_stores restates the launch: {sorted(restated)}"
 

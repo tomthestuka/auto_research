@@ -73,7 +73,7 @@ def record_beside(run_directory: Path, name: str, *, legacy_ok: bool = True) -> 
     """
     ledger = run_directory.parent.parent / "ledgers" / run_directory.name
     # The legacy spelling only for a run from before the split. For any newer run the run folder
-    # is writable to the jailed shell, so a record "found" there was planted: a forged result.json,
+    # is writable to the jailed shell, so a record "found" there was planted: a forged end record,
     # a receipt store, or a symlink redirecting the harness's own write (F22 review, 2026-10-06).
     if _pre_split(run_directory, ledger):
         if legacy_ok:
@@ -108,13 +108,20 @@ def agent_dir(run_id: str, agent_key: str) -> Path:
     return run_dir(run_id) / agent_key
 
 
-def report_dir(run_id: str) -> Path:
-    """Return (and ensure parent + figures/ exist for) the reviewer's report directory.
+def report_path(run_id: str) -> Path:
+    """The reviewer's report directory, created by nothing here (a reader's path; :func:`report_dir`
+    makes it).
 
     Beside the ledger, outside every role's allow-list (human 2026-09-25): a role that could read
     a report back with ``read_file`` would mint its own typed numbers as a receipt of its own.
     """
-    d = ledger_dir(run_id) / "reports" / "reviewer" / "report"
+    return ledger_dir(run_id) / "reports" / "reviewer" / "report"
+
+
+def report_dir(run_id: str) -> Path:
+    """Return (and ensure parent + figures/ exist for) the reviewer's report directory
+    (:func:`report_path`)."""
+    d = report_path(run_id)
     (d / "figures").mkdir(parents=True, exist_ok=True)
     return d
 

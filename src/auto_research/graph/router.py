@@ -17,7 +17,7 @@ No unit routes by turns (user ruling 2): every edge but the human's is inside a 
   ``rev:dN`` receipts, the JSONL; ``run.report {version, ...}``), sends it through the human channel
   (``run.human.sent``) and reads the reply: ``done`` (trimmed, any case, with no file), an unattended
   run (no handler) and a handler ``TimeoutError`` end the run (``run.human.done`` / ``.unattended`` /
-  ``.timeout``); any other reply is recorded (``run.human.reply {version, answer, files, notes}``, its
+  ``.timeout``); any other reply is recorded (``run.human.reply {version, answer, files, notes, source}``, its
   files minted by ``hitl.attachments.mint_reply_attachments``) and starts the root's next turn.
 - **A root without the human edge** runs one turn from its brief (``Unit.run_brief``, keyed
   ``route@0``; its brief the seat's, else the request); its filed report is the run's result.
@@ -42,7 +42,7 @@ from typing import Any
 from auto_research.monitor.events import LEDGER_FORMAT
 from auto_research.provenance.store import INPUT_SOURCE
 from auto_research.sandbox.workspace import ledger_dir as _ledger_dir
-from auto_research.sandbox.workspace import report_dir as _report_dir
+from auto_research.sandbox.workspace import report_path as _report_dir  # the folder, made by nothing
 
 #: The router's lines (team ``run``).
 ROUTE_TURN = "route.turn"
@@ -346,7 +346,8 @@ class Router:
 
             files = [r.handle for r in mint_reply_attachments(self.receipts, source=INPUT_SOURCE,
                                                                response=response, parent=None)]
-        data = {"version": version, "answer": response.answer, "files": files, "notes": list(response.notes)}
+        data = {"version": version, "answer": response.answer, "files": files, "notes": list(response.notes),
+                "source": response.source}
         await self._record(HUMAN_REPLY, level=1, actor="human", data=data,
                            summary=f"The human replied; {_actor(self.root)} takes it up")
         state.replies[version] = data
@@ -358,9 +359,14 @@ class Router:
             await self.monitor.record("run", event, level=level, summary=summary, actor=actor, data=data)
 
 
+def version_path(run_id: str, version: int) -> Path:
+    """The folder of the ``version``-th report to the human, created by nothing here (a reader's path)."""
+    return _report_dir(run_id) / f"v{version}"
+
+
 def version_dir(run_id: str, version: int) -> Path:
-    """The folder of the ``version``-th report to the human, with its figures folder."""
-    d = _report_dir(run_id) / f"v{version}"
+    """The folder of the ``version``-th report to the human (:func:`version_path`), with its figures folder."""
+    d = version_path(run_id, version)
     (d / "figures").mkdir(parents=True, exist_ok=True)
     return d
 
@@ -519,5 +525,5 @@ def launch_mismatch(launched: Mapping[str, Any] | None, *, request: Any = None, 
 __all__ = [
     "END_REPLY", "FORMAT_CHANGES", "RAN_PREFIXES", "ROUTE_END", "ROUTE_EVENTS", "ROUTE_TURN", "RouteResult",
     "RouteState", "Router", "launch_mismatch", "recorded_launch", "report_message", "resume_refusal",
-    "route_key", "route_replay", "topology_difference", "topology_sha256", "version_dir",
+    "route_key", "route_replay", "topology_difference", "topology_sha256", "version_dir", "version_path",
 ]

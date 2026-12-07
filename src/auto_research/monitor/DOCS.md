@@ -79,8 +79,7 @@ it is read; a report that still does not read is counted, its citations not (`re
 receipt store that does not load (an older schema, a damaged line) is named in `receipts_error` and
 its value citations count `unknown`. The rendered block shows every one of these when present.
 **Where it shows:** the run's end records it as one `run.metrics` line (level 1, after `run.summary`;
-`graph.runtime._record_run_metrics`; a failure to compute is recorded as `{"error": ...}`); the CLI's
-`result.json` carries the last one (`metrics`, `None` when none was recorded); `/status` leads its
+`graph.runtime._record_run_metrics`; a failure to compute is recorded as `{"error": ...}`); `/status` leads its
 answer with the rendered block (`hitl.commands`); `python -m auto_research.monitor metrics <ledger
 dir> [--receipts DIR] [--json]` computes it for any ledger. A reader inside the run's process uses
 the run's own receipt store (`run_receipts`); one in another process (the shell) a read-only store
@@ -233,6 +232,11 @@ JSONL line is unchanged.
   (`time.monotonic`), a display clock only (a parent's "last step N ago"); lines whose actor is the unit a thing was done to (`inbox.put`, `inbox.cleared`, `spawn.task`, `unit.regrant`, `unit.seat`, `unit.spawn`, `unit.stop`, `unit.end`) are not its steps; ledger order stays by `sequence`.
 - Instance identity residuals (C3): the starting units' `unit.spawn` lines precede `run.start`;
   the unstamped classes above.
+- `events.RUN_END = "run.end"`, `events.END_STATUSES = ("finished", "stopped", "failed", "refused")`: the
+  line a run's process writes as it ends, its last (`graph.runtime.run_research`'s `_end_ledger`, row L:
+  every process that held the run's lock writes exactly one, after `run.summary` and `run.metrics` and after
+  the run's UI socket closed); `refused` marks an attempt refused before it ran (before `run.start`),
+  which leaves the run's state as its last other end says (`run_access.run_summary`).
 
 ## Dependencies
 - External: `pydantic`.
@@ -319,3 +323,7 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
   `verdict`) is counted in no report figure (`reports`, `report_status`, `cost_per_result_report`); the overseer,
   in every run now, is an instance with its own spend and no root (`OVERSEER_DEFINITION`): roots, its spend and
   the unattributed spend sum to the run's total.
+- 2026-12-07 — Row B (module ui_runtime): `events.RUN_END` and `END_STATUSES` named (the writer is row L's).
+- 2026-12-07 — Row L (module ui_runtime): `run.end` written by every process that held the run's lock, its ledger's last
+  line (`graph.runtime._end_ledger`); `result.json` retired, `run.metrics` read from the ledger. Residual (ruled): a
+  ledger written before `run.end` existed reads died.

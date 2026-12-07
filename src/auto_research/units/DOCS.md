@@ -244,7 +244,7 @@ further (`units.seats`).
   by a parent at least `Run.restart_failures` of whose last `Run.restart_window` child turns
   (`Spawner.child_turns`, its children's brief turns in ledger order) ended without a filed report is
   refused, rule `restart_intensity`, recorded on the tool's own refusal line (`spawn.refused`,
-  `rebrief.refused`) with `{told, notice, delivered[, notice_error]}`. Checked after the stop and
+  `rebrief.refused`) with `{told, notice, delivered[, recorded | notice_error]}`. Checked after the stop and
   withdrawal checks, before every other rule (and before the overseer). The parent reads "<tool> was
   refused: restart_intensity: <k> of your last <w> child turns ended without a report (<child> <key>, …).
   Work with what you have: file your report, saying what your children could not do, or ask your parent
@@ -255,7 +255,10 @@ further (`units.seats`).
   it has or ask you. message(to=\"<parent>\") gives it direction; its report reaches you when it files, and a
   new brief from you then (rebrief) starts its count afresh."; a starting unit's (parent `human`) through the
   run's notify (`router.human_handler.notify`), "… ; /steer <parent> <text> gives it direction, and your reply
-  to its report starts its count afresh.", a failed notify recorded `delivered: false` with `notice_error`.
+  to its report starts its count afresh.", a failed notify recorded `delivered: false` with `notice_error`; on a
+  human channel that posts nothing (a UI-only or terminal run) the alert is its `hitl.notice` line alone,
+  recorded once: `delivered: false, recorded: true`, then `recorded: "earlier"` (read as alerted at a resume; one
+  record per fault, row T4; read back at a resume by `alerted_notices(rows)`).
   A `regrant` that widens a child's `spawn` list is refused under the same rule (`regrant.refused`; main's
   ruling D2: the child would spawn in the parent's stead); a narrowing stays open; `ask` stays open (user
   ruling: ask anywhere to anywhere).
@@ -271,7 +274,8 @@ further (`units.seats`).
   the same lines; a turn continued after a crash writes no start and keeps it. Checked again right before
   the spawn is recorded (after the brief's jobs and the overseer's review). A resume replays `child_turns`
   and the delivered alerts from the ledger (no state of its own).
-- **Delivery.** A filed report: its text (`_for_reader`) and the receipts it cites
+- **Delivery.** A filed report: its text (`_for_reader`'s JSON, printed from the segments `_reader_segments`
+  gives, which go on the put, `inbox.put` `segments`, row T2) and the receipts it cites
   (`agents.roles.cited_receipts`, `self:` as the child's source) into the parent's inbox, kind
   `report`, id `report/<child>/<key>` (one report per brief); a recorded failure (a harness fault, a
   model call failing, an unfiled end, an exhausted budget): its notice, same kind and id, holding the
@@ -400,7 +404,8 @@ further (`units.seats`).
   one leaves the earlier kept turn as it was (`_seat_react`, `loop_hooks.RoleEnd`, `_restore_kept`; on
   an agent runtime the kept session stays open: `SessionDriver.loop` closes no other session as a `job`
   turn starts, and once a filed answer is the kept turn closes the session the earlier one held).
-- **Delivery** (`Spawner._answer`): the filed answer (`_for_reader`) and the receipts it cites
+- **Delivery** (`Spawner._answer`): the filed answer (`_for_reader`, printed from and put with its segments as a
+  report is) and the receipts it cites
   (`cited_receipts`: its answer and findings) into the asker's inbox, kind `answer` (waking), id
   `answer/<job>` (dropped when the run recorded it already); `job.answer {job, to, msg_id, filed,
   handles[, error]}`, actor the asked unit, the delivery's commit point; the asker woken
@@ -2262,3 +2267,10 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   the grants and caps let go, and a run in which nothing spawns never calls it. `SEAT_EDITS` and
   `seat_edit_problem` removed with the launch switch that carried them (main's ruling Q1: its model is the
   `overseer` role); `run.start` records `overseer: true`; a run recorded without it resumes without it.
+- 2026-12-07 — Row C (module ui_runtime): `SeatError` gains `seat` and `field` (structured, `None` where a refusal names
+  none; messages unchanged), set where it is raised in `units/seats.py` and `graph.runtime.check_seat_topology`.
+- 2026-12-07 — Row T2 (module ui_runtime): `Spawner._deliver` and `_answer` print a filed report's or answer's
+  text from its segments (`agents.roles._reader_segments`, then `bindings.print_segments`; the text unchanged)
+  and put them with it (`add_steer(segments=)`, recorded on `inbox.put`) for the run's view.
+- 2026-12-07 — Row T4 (module ui_runtime, main's ruling 3): the restart alert on a human channel that posts nothing is recorded once (`recorded` on the refusal line, read as alerted at a resume).
+- 2026-12-07 — Row T4 review: `alerted_notices(rows)` factored out of the restore (a `recorded` alert read as raised, tested).

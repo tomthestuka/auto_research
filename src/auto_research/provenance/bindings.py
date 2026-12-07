@@ -37,7 +37,7 @@ import re
 import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Any, Protocol
 
 from auto_research.provenance.store import is_evidence, is_navigation, not_evidence_name
 from auto_research.provenance.syntax import NUMBER_RE, RESERVED, Cite, Doc, parse, print_text
@@ -908,18 +908,21 @@ def _written(binding: Binding) -> str:
     return f'{{{{{binding.handle} "{binding.quote}"{place}}}}}'
 
 
-def boxed_citation(lookup: ReceiptLookup, binding: Binding, *, _resolved: "_Resolved | None" = None) -> str | None:
-    """One citation as a model reads it, in the box the runtime decided (``provenance.boxes.box_of``):
-    ``⟦evidence 2.72 h#/k⟧``, ``⟦choice 0.9 h#/$args/cl⟧``, ``⟦fixed 2 h#/$args/band/0⟧``, a quote
-    ``⟦evidence "kT = 1.23" h⟧``, a paper's value ``⟦paper "1.10 ± 0.08" lib:p4 Table 2⟧``. A box is
-    drawn only for a citation that stands, the same :func:`check_bindings` a report's ``turn_end``
-    runs, against ``lookup`` (the reader's scope): a brief's citation, checked for its handle only,
-    gets no box for a quote its receipt does not hold (review F1). An evidence box is drawn only for
-    a value whose chain reaches a store object (``boxes.store_end``; row 6 review F5); a value a tool
-    computed only from chosen inputs is drawn ``⟦choice …⟧`` (``boxes.lineage``, ruling 6). ``None`` for a
-    citation with no box (a whole receipt, one that does not stand, a receipt that grounds nothing,
-    evidence whose chain reaches no store object): it reads as written. The value comes from the
-    receipt, never from the writer."""
+def boxed_parts(lookup: ReceiptLookup, binding: Binding, *,
+                _resolved: "_Resolved | None" = None) -> tuple[str, str, str, str | None] | None:
+    """The box one citation is drawn in, as its parts ``(box, shown, handle, locator)``: the one
+    decision every reader's view prints from (:func:`text_segments`). ``shown`` is the value at the
+    pointer (:func:`display_value`) or a quote in its quote marks, a ⟦ or ⟧ in it printed as a bracket; ``handle`` carries the
+    pointer (``h#/k``); ``locator`` a paper value's place, else ``None``.
+
+    A box is drawn only for a citation that stands, the same :func:`check_bindings` a report's
+    ``turn_end`` runs, against ``lookup`` (the reader's scope): a brief's citation, checked for its
+    handle only, gets no box for a quote its receipt does not hold (review F1). An evidence box is
+    drawn only for a value whose chain reaches a store object (``boxes.store_end``; row 6 review F5);
+    a value a tool computed only from chosen inputs is a choice (``boxes.lineage``, ruling 6).
+    ``None`` for a citation with no box (a whole receipt, one that does not stand, a receipt that
+    grounds nothing, evidence whose chain reaches no store object): it reads as written. The value
+    comes from the receipt, never from the writer."""
     from auto_research.provenance.boxes import box_of
     from auto_research.provenance.refs import RefError
 
@@ -936,24 +939,136 @@ def boxed_citation(lookup: ReceiptLookup, binding: Binding, *, _resolved: "_Reso
             return None  # evidence only once its chain reaches the store (row 6 review F5; the lineage job's rule)
         if binding.pointer is not None:
             value = display_value(referenced_value(resolved, binding))
-            return f"⟦{boxed.box} {escape_reserved(value)} {binding.handle}#{binding.pointer}⟧"
+            return boxed.box, escape_reserved(value), f"{binding.handle}#{binding.pointer}", None
     except (RefError, ValueError, OSError):  # a read the check already named reads as written
         return None
-    place = f" {escape_reserved(binding.locator)}" if binding.locator else ""
-    return f'⟦{boxed.box} "{escape_reserved(binding.quote or "")}" {binding.handle}{place}⟧'
+    locator = escape_reserved(binding.locator) if binding.locator else None
+    return boxed.box, f'"{escape_reserved(binding.quote or "")}"', binding.handle, locator
+
+
+def draw_box(box: str, shown: str, handle: str, locator: str | None = None) -> str:
+    """A box as an agent reads it: ``⟦<box> <shown> <handle>[ <locator>]⟧``."""
+    return f"⟦{box} {shown} {handle}{f' {locator}' if locator else ''}⟧"
 
 
 def render_values(prose: str, lookup: ReceiptLookup, *, own_source: str | None = None) -> str:
-    """The text a model reads (the agent view's printer, from the parsed text only): each citation
-    with a value in its box (:func:`boxed_citation`), so a reader reasons with the value, sees what
-    it is (evidence, a choice, fixed by the code, a paper's), and opens its source with
-    ``view_receipt``. A number typed outside a citation reads as text; a whole cite, and a citation
-    with no box, as written; a ⟦ or ⟧ the writer typed prints as a bracket."""
+    """The text a model reads: :func:`print_segments` of the segments :func:`text_segments` decides (one
+    path for every reader, module ui_runtime row T4): each citation with a value in its box
+    (``⟦evidence 2.72 h#/k⟧``), so a reader reasons with the value, sees what it is (evidence, a choice,
+    fixed by the code, a paper's), and opens its source with ``view_receipt``. A number typed outside a
+    citation reads as text; a whole cite, and a citation with no box, as written; a ⟦ or ⟧ the writer typed
+    prints as a bracket."""
+    return print_segments(text_segments(prose, lookup, own_source=own_source))
+
+
+def text_segments(prose: str, lookup: ReceiptLookup, *, own_source: str | None = None) -> list:
+    """The text a reader reads, as segments (``schemas.run_view``): plain text, and each citation the
+    runtime boxes as a ``BoxSegment``. The one decision every view of a reader's text prints from
+    (:func:`boxed_parts` over the parse): :func:`print_segments` prints them as a model reads them
+    (:func:`render_values`, :func:`json_segments`), the UI shows them as they are; drawn back (a box as
+    :func:`draw_box`), a ⟦ or ⟧ a writer typed reads as a bracket and a citation with no box as written."""
+    from auto_research.schemas.run_view import BoxSegment, PlainSegment
+
+    out: list = []
+
+    def plain(text: str) -> str:
+        text = escape_reserved(text)
+        if text:
+            if out and isinstance(out[-1], PlainSegment):
+                out[-1] = PlainSegment(text=out[-1].text + text)
+            else:
+                out.append(PlainSegment(text=text))
+        return text
+
     if "{{" not in prose and not any(mark in prose for mark in RESERVED):
-        return prose
+        plain(prose)
+        return out
     resolved = _Resolved(lookup)
-    return print_text(parse(prose), lambda c: boxed_citation(lookup, bind_cite(c, own_source), _resolved=resolved),
-                      escape_reserved)
+
+    def cite(c: Cite) -> str | None:
+        parts = boxed_parts(lookup, bind_cite(c, own_source), _resolved=resolved)
+        if parts is None:
+            return None  # printed as written, through ``plain``
+        box, shown, handle, locator = parts
+        out.append(BoxSegment(kind=box, shown=shown, handle=handle, locator=locator))
+        return draw_box(*parts)
+
+    print_text(parse(prose), cite, plain)
+    return out
+
+
+def json_segments(document: Any, lookup: ReceiptLookup | None, *, indent: int | None = None) -> list[dict]:
+    """A JSON document as its reader reads it, as recorded segments (step 6b, main's ruling 1): the text
+    ``json.dumps(document, ensure_ascii=False, indent=indent)`` prints with each string value printed for
+    its reader (:func:`text_segments` over ``lookup``; as it is without one), split into plain text and the
+    boxes the runtime drew. Each segment is the dict of a ``schemas.run_view`` segment (``{"type":
+    "plain", "text"}``, ``{"type": "box", "kind", "shown", "handle", "locator"}``), a box with ``drawn``
+    too: the characters the reader read for it, inside a JSON string escaped as JSON escapes them
+    (``"``, ``\\``, a newline), while ``shown`` holds the value as the receipt does. So
+    :func:`print_segments` gives back the very text, and a reader of the record (the UI) shows the value,
+    never its escapes. Keys and the document's layout are ``json``'s own: each string is marked, the
+    document dumped, and each mark printed back from its string's segments (JSON escapes character by
+    character, so a string's escaped segments join to its escaped whole)."""
+    import json
+    import uuid
+
+    nonce = uuid.uuid4().hex
+    strings: list[str] = []
+
+    def mark(value: Any) -> Any:
+        if isinstance(value, str):
+            strings.append(value)
+            return f"\ue000{nonce}{len(strings) - 1}\ue001"
+        if isinstance(value, list):
+            return [mark(item) for item in value]
+        if isinstance(value, dict):
+            return {key: mark(item) for key, item in value.items()}
+        return value
+
+    def escaped(text: str) -> str:
+        return json.dumps(text, ensure_ascii=False)[1:-1]
+
+    out: list[dict] = []
+
+    def plain(text: str) -> None:
+        if not text:
+            return
+        if out and out[-1]["type"] == "plain":
+            out[-1] = {"type": "plain", "text": out[-1]["text"] + text}
+        else:
+            out.append({"type": "plain", "text": text})
+
+    dumped = json.dumps(mark(document), ensure_ascii=False, indent=indent)
+    at = 0
+    for found in re.finditer(f'"\ue000{nonce}(\\d+)\ue001"', dumped):
+        plain(dumped[at:found.start()] + '"')
+        value = strings[int(found[1])]
+        if lookup is None:
+            plain(escaped(value))
+        else:
+            for part in text_segments(value, lookup):
+                if part.type == "plain":
+                    plain(escaped(part.text))
+                else:
+                    out.append({**part.model_dump(mode="json"),
+                                "drawn": escaped(draw_box(part.kind, part.shown, part.handle, part.locator))})
+        plain('"')
+        at = found.end()
+    plain(dumped[at:])
+    return out
+
+
+def print_segments(segments: Sequence[Any]) -> str:
+    """The one printer of a reader's text (row T4): the segments :func:`text_segments` decides (its
+    ``schemas.run_view`` segments) or :func:`json_segments` records (their dicts), each plain text as it is,
+    each box as its reader read it (``drawn``, else :func:`draw_box` of its parts)."""
+    def printed(s: Any) -> str:
+        s = s if isinstance(s, Mapping) else s.model_dump()
+        if s.get("type") == "plain":
+            return str(s["text"])
+        return str(s.get("drawn") or draw_box(s["kind"], s["shown"], s["handle"], s.get("locator")))
+
+    return "".join(printed(s) for s in segments)
 
 
 def paper_attributions(

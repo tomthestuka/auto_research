@@ -11,10 +11,11 @@ config/orchestration.yaml so the path is not duplicated across env and config.
 from __future__ import annotations
 
 import os
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 
 from auto_research.config_paths import load_yaml, models_yaml, orchestration_yaml
 
@@ -146,6 +147,14 @@ def _model_key_groups() -> tuple[tuple[tuple[str, ...], ...], dict[tuple[str, ..
     return tuple(wanted), notes
 
 
+def load_env_file() -> None:
+    """Load the repository's ``.env`` into this process's environment (python-dotenv, ``override=False``: a
+    variable the process already holds is kept). The one load: :func:`check_required_env` reads the keys after
+    it, and ``run_research`` calls it before it builds the human channel, whose connector reads its variables
+    at construction ([F31])."""
+    load_dotenv(_ENV_FILE, override=False)
+
+
 def check_required_env() -> None:
     """Raise RuntimeError listing every missing required env var.
 
@@ -156,7 +165,7 @@ def check_required_env() -> None:
     (``CLAUDE_CODE_OAUTH_TOKEN``, or the Codex login file; row AUTH). Raises before any SDK client
     is constructed, and names the member that wanted each missing key.
     """
-    load_dotenv(_ENV_FILE, override=False)
+    load_env_file()
     model_groups, notes = _model_key_groups()
     missing: list[str] = []
     for group in (*_REQUIRED, *model_groups):
@@ -171,6 +180,16 @@ def check_required_env() -> None:
             "Copy .env.example to .env and fill in the values.\n"
             "Missing: " + ", ".join(missing)
         )
+
+
+def env_names_set(names: Iterable[str]) -> set[str]:
+    """Which of ``names`` a launch would find set: non-empty in this process's environment, or in the
+    ``.env`` :func:`check_required_env` loads (read by python-dotenv's ``dotenv_values``, the same file
+    and wheel), with that load's precedence (``override=False``: a variable this process holds, even empty,
+    is the one the launch reads). Names only: no value leaves here, and nothing is set in ``os.environ``."""
+    wanted = list(names)
+    filed = dotenv_values(_ENV_FILE) if _ENV_FILE.is_file() else {}
+    return {name for name in wanted if (os.environ.get(name) if name in os.environ else filed.get(name))}
 
 
 def _orch_config() -> dict:
@@ -320,6 +339,9 @@ class RuntimeTimeouts(NamedTuple):
     store_connect_s: float = 5.0
     store_catalog_retry_s: float = 30.0
     store_s3_attempts: int = 3
+    ui_check_s: float = 60.0
+    ui_socket_close_s: float = 5.0
+    run_launch_wait_s: float = 120.0
 
 
 _RUNTIME_TIMEOUT_KEYS = {
@@ -340,6 +362,9 @@ _RUNTIME_TIMEOUT_KEYS = {
     "store_connect_s": "store_connect_timeout_s",
     "store_catalog_retry_s": "store_catalog_retry_s",
     "store_s3_attempts": "store_s3_attempts",
+    "ui_check_s": "ui_check_timeout_s",
+    "ui_socket_close_s": "ui_socket_close_timeout_s",
+    "run_launch_wait_s": "run_launch_wait_s",
 }
 
 

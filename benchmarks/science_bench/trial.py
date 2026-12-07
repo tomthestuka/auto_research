@@ -169,8 +169,8 @@ def build_argv(run_id: str, chatter: int) -> list[str]:
 def launch(
     environment: env_mod.TrialEnvironment, *, chatter: int, prompt_dump: Path | None = None
 ) -> int:
-    """Spawn the run orphaned, into its own configuration, and record its pid where a watcher
-    looks for it. Returns the pid.
+    """Spawn the run orphaned, into its own configuration, and return its pid once it holds its run
+    lock (the liveness a watcher reads, ``graph.detached.run_status``).
 
     ``prompt_dump`` switches on the pipeline's own verbatim recording -- the single chokepoint
     every actor's prompt passes through, added after the 2026-08-27 leaks precisely because a
@@ -179,7 +179,7 @@ def launch(
     is what lets a clean block 0 count as a real measurement.
     """
     from auto_research.config_paths import CONFIG_DIR_ENV
-    from auto_research.graph.detached import _proc_create_time, _spawn_orphaned
+    from auto_research.graph.detached import _spawn_orphaned, await_backend_lock
     from auto_research.models.types import PROMPT_DUMP_ENV
 
     run_directory = environment.run_dir
@@ -188,14 +188,11 @@ def launch(
     if prompt_dump is not None:
         prompt_dump.parent.mkdir(parents=True, exist_ok=True)
         child_env[PROMPT_DUMP_ENV] = str(prompt_dump)
-    pid = _spawn_orphaned(
-        build_argv(environment.run_id, chatter),
-        record_path(run_directory, "backend.log"),
-        env=child_env,
-    )
-    record_path(run_directory, "backend.pid").write_text(
-        json.dumps({"pid": pid, "create_time": _proc_create_time(pid)}), encoding="utf-8"
-    )
+    log = record_path(run_directory, "backend.log")
+    pid = _spawn_orphaned(build_argv(environment.run_id, chatter), log, env=child_env)
+    # Returns once the run holds its lock (step 6b row L: the run's one liveness fact), so the watcher
+    # never reads a launched run as absent; a backend that exits first raises RunDied naming its log.
+    await_backend_lock(environment.run_id, run_directory, pid, log)
     return pid
 
 
@@ -398,12 +395,19 @@ def summarise_ledger(path: Path) -> dict[str, Any]:
     }
 
 
+#: A ledger's end status (``run.end``) as this sweep's records name it (the names it kept before row L).
+_INFRASTRUCTURE = {"finished": "done", "stopped": "interrupted", "failed": "failed", "refused": "failed"}
+
+
 def read_result(run_directory: Path) -> dict[str, Any]:
-    """The run's own terminal marker, or an empty dict if it never wrote one."""
-    try:
-        return json.loads(record_path(run_directory, "result.json").read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    """How the run ended, from its ledger (``graph.detached.run_outcome``: its ``run.end`` and the
+    ``run.finish`` before it), its status named as this sweep names it; an empty dict if it records no end."""
+    from auto_research.graph.detached import run_outcome
+
+    outcome = run_outcome(run_directory)
+    if outcome is None:
         return {}
+    return {**outcome, "status": _INFRASTRUCTURE.get(str(outcome.get("status")), "failed")}
 
 
 def measured_outcome(result: dict[str, Any], ledger: dict[str, Any]) -> dict[str, Any]:
@@ -473,7 +477,7 @@ async def run_trial(slot: RunSlot, cfg: TrialConfig) -> dict[str, Any]:
 
         result = read_result(environment.run_dir)
         ledger = summarise_ledger(record_path(environment.run_dir, "monitor.jsonl"))
-        # `done` is the marker's presence, not its contents: the run writes one for a crash and for
+        # `done` is the ledger's `run.end`, not its status: the run writes one for a crash and for
         # a human stop too, and those say so in their own status.
         record["infrastructure"] = result.get("status", "died") if status == "done" else "died"
         if record["infrastructure"] == "failed":

@@ -16,7 +16,7 @@ import logging
 import os
 from typing import Any
 
-from auto_research.hitl.resolve import response_timeout_s
+from auto_research.hitl.resolve import CHANNELS, response_timeout_s
 from auto_research.schemas import HumanQuery, HumanResponse
 
 logger = logging.getLogger(__name__)
@@ -59,6 +59,11 @@ def _install_socket_rotation_log_downgrade() -> None:
 class SlackHandler:
     """A ``HumanHandler`` that asks in a Slack channel and awaits a threaded reply."""
 
+    #: The environment variables the connector reads (the channel it asks in, its bot and app tokens): its
+    #: entry's in the one channel table (``hitl.resolve.CHANNELS``), the same tuple.
+    ENV_VARS = CHANNELS["slack"].env_vars
+    CHANNEL_ENV, BOT_TOKEN_ENV, APP_TOKEN_ENV = ENV_VARS
+
     def __init__(
         self,
         *,
@@ -67,9 +72,9 @@ class SlackHandler:
         channel: str | None = None,
         timeout_s: float | None = None,
     ) -> None:
-        self.channel = channel or os.environ.get("SLACK_HUMAN_CHANNEL")
+        self.channel = channel or os.environ.get(self.CHANNEL_ENV)
         if not self.channel:
-            raise RuntimeError("Slack connector needs SLACK_HUMAN_CHANNEL.")
+            raise RuntimeError(f"Slack connector needs {self.CHANNEL_ENV}.")
         # Default to the shared cross-channel human-response window (orchestration.yaml).
         self.timeout_s = timeout_s if timeout_s is not None else response_timeout_s()
         self._started = False
@@ -220,7 +225,7 @@ class SlackHandler:
             answer = await wait_reply_or_stop(fut, rc, self.timeout_s)
         finally:
             self._pending.pop(thread_ts, None)
-        return HumanResponse(query_id=query.id, answer=answer)
+        return HumanResponse(query_id=query.id, answer=answer, source="slack")
 
 
 # Slack's dedicated ``markdown`` block accepts standard Markdown up to 12000 chars (4× the
@@ -289,10 +294,10 @@ def _build_slack_app() -> tuple[Any, Any]:
     from slack_bolt.adapter.socket_mode.async_handler import AsyncSocketModeHandler
     from slack_bolt.async_app import AsyncApp
 
-    bot_token = os.environ.get("SLACK_BOT_TOKEN")
-    app_token = os.environ.get("SLACK_APP_TOKEN")
+    bot_token = os.environ.get(SlackHandler.BOT_TOKEN_ENV)
+    app_token = os.environ.get(SlackHandler.APP_TOKEN_ENV)
     if not bot_token or not app_token:
-        raise RuntimeError("Slack connector needs SLACK_BOT_TOKEN and SLACK_APP_TOKEN.")
+        raise RuntimeError(f"Slack connector needs {SlackHandler.BOT_TOKEN_ENV} and {SlackHandler.APP_TOKEN_ENV}.")
     app = AsyncApp(token=bot_token)
     socket = AsyncSocketModeHandler(app, app_token)
     return app, socket
