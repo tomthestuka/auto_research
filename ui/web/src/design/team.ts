@@ -15,6 +15,13 @@ export function toRequest(draft: RequestDraft): ResearchRequest {
   }
 }
 
+/** The topology as it is sent and saved: an emptied brief is no brief, `null` (main's ruling: the brief's schema
+ *  says "null for none" and a blank one is refused). The form keeps `''`, so its text box stays while typing. */
+export function sendable(topology: Topology): Topology {
+  if (!topology.seats.some((s) => s.brief === '')) return topology
+  return { ...topology, seats: topology.seats.map((s) => (s.brief === '' ? { ...s, brief: null } : s)) }
+}
+
 /** A template's field, as the server sent it (templates are plain dicts by definition name). */
 function templateField(templates: Templates | undefined, definition: string, field: string): unknown {
   return templates?.[definition]?.[field]

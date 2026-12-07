@@ -21,7 +21,7 @@ import { DuplicateDialog } from './DuplicateDialog'
 import { RequestPanel } from './RequestPanel'
 import { SeatPanel } from './SeatPanel'
 import { createDesignStore, DesignContext, useDesign, useDesignStore } from './store'
-import { problemSeat, seatNodeId, teamMap, toRequest } from './team'
+import { problemSeat, seatNodeId, sendable, teamMap, toRequest } from './team'
 
 export function NewRunPage() {
   const [store] = useState(createDesignStore)
@@ -67,7 +67,7 @@ function useCheckAndLaunch() {
 
   const body = useCallback((): LaunchBody | null => {
     const s = store.getState()
-    return s.topology ? { request: toRequest(s.request), topology: s.topology, channel: s.channel } : null
+    return s.topology ? { request: toRequest(s.request), topology: sendable(s.topology), channel: s.channel } : null
   }, [store])
 
   /** Posts the check: the problems it found, what was checked and whether the page still holds it (an answer to
@@ -419,7 +419,7 @@ function DesignView() {
         <div className="ml-auto flex items-center gap-2">
           <LoadMenu onFile={() => fileInput.current?.click()} disabled={checking || busy} />
           <input ref={fileInput} type="file" accept=".json,application/json" aria-label="Topology file" className="sr-only" tabIndex={-1} disabled={checking || busy} onChange={(e) => void onFile(e)} />
-          <Button variant="outline" size="sm" disabled={!topology} onClick={() => topology && save(topology)}><Download /> Save</Button>
+          <Button variant="outline" size="sm" disabled={!topology} onClick={() => topology && save(sendable(topology))}><Download /> Save</Button>
           <Button variant="outline" size="sm" disabled={!topology || checking || busy} onClick={() => void runCheck()}>
             {checking && !busy ? <Loader2 className="animate-spin" /> : <ShieldCheck />} Check
           </Button>
