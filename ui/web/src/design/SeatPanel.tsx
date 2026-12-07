@@ -13,7 +13,7 @@ import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import type { Problem, SeatSpec, Templates } from '@/types/api'
 import { useDesign, useDesignStore } from './store'
-import { addChild, problemSeat, removeSeat, replaceSeat, spawnOf } from './team'
+import { addChild, problemSeat, removeSeat, spawnOf } from './team'
 import { seatValidator } from './validator'
 
 /** Template fields shown as the placeholder of their (empty) edit. */
@@ -57,6 +57,7 @@ export function SeatPanel({ index }: { index: number }) {
   const generation = useDesign((s) => s.generation)
   const check = useDesign((s) => s.check)
   const editTopology = useDesign((s) => s.editTopology)
+  const editSeat = useDesign((s) => s.editSeat)
   const select = useDesign((s) => s.select)
   const store = useDesignStore()
   const schema = useSeatSchema()
@@ -93,7 +94,7 @@ export function SeatPanel({ index }: { index: number }) {
             // the form shows what the seat holds: no default is written into it
             experimental_defaultFormStateBehavior={{ emptyObjectFields: 'skipDefaults' }}
             onChange={(event: IChangeEvent<SeatSpec>) => {
-              if (event.formData) editTopology((t) => replaceSeat(t, index, event.formData as SeatSpec))
+              if (event.formData) editSeat(index, event.formData as SeatSpec)
             }}
           />
         )}

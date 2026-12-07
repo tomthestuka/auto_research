@@ -103,8 +103,21 @@ export function removeSeat(topology: Topology, index: number): Topology {
   }
 }
 
-/** Replaces seat `index` with `seat` as the form holds it (a rename leaves the children's `parent` as written: the
- *  check names a parent no seat holds). */
-export function replaceSeat(topology: Topology, index: number, seat: SeatSpec): Topology {
-  return { ...topology, seats: topology.seats.map((s, i) => (i === index ? seat : s)) }
+/** The seats reporting to seat `index` (by position): those whose `parent` is its name, none when another seat holds
+ *  that name too (which one they report to is then not known). */
+export function childrenOf(topology: Topology, index: number): number[] {
+  const name = topology.seats[index].name
+  if (topology.seats.some((s, i) => i !== index && s.name === name)) return []
+  return topology.seats.flatMap((s, i) => (i !== index && s.parent === name ? [i] : []))
+}
+
+/** Replaces seat `index` with `seat` as the form holds it; the seats in `carried` (its children, by position) report
+ *  to its new name, so a rename keeps the tree (main's ruling D3). The children are held by position, not looked up
+ *  by name at each keystroke, so a name typed on the way that another seat holds takes none of that seat's. */
+export function replaceSeat(topology: Topology, index: number, seat: SeatSpec, carried: number[] = []): Topology {
+  const moved = new Set(carried)
+  return {
+    ...topology,
+    seats: topology.seats.map((s, i) => (i === index ? seat : moved.has(i) ? { ...s, parent: seat.name } : s)),
+  }
 }
