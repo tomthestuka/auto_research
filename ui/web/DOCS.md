@@ -71,7 +71,10 @@ channels, topologies) lives in react-query's cache. The open run's live view com
   draws them over the fetched summary (`GET /api/runs/{id}`, and the runs list's newer copy).
 - **A finished run's stream** (S2) sends its snapshot, then a terminal `end` event (`{state, cost_usd}`), then
   closes: the end state is applied and the EventSource closed for good (`ended`), so it never reconnects and
-  shows no "Disconnected".
+  shows no "Disconnected". A stream the server cannot serve ends with `error {reason}` (S2): the reason is kept
+  (`streamError`) and shown on the run's sidebar entry (`role="alert"`), the stream closed for good (`failed`).
+  `reopenRunStream(runId)` opens the open run's stream again from a fresh snapshot (row R calls it after a 202
+  resume).
 - **A stream the browser gave up on** (a non-200 answer) reports `closed`; the shell then asks
   `GET /api/runs/{id}` once, so a 401 (the UI server restarted with a new cookie key) shows the sign-in page,
   and anything else shows "Disconnected" on the run's sidebar entry.
@@ -82,8 +85,10 @@ channels, topologies) lives in react-query's cache. The open run's live view com
 - **The sidebar** (the mockup's): "New run", then the runs in the server's order (newest first) cut into
   Today / Yesterday / Earlier (local days of `started`), each with its state dot, state word and cost; the open
   run's entry draws its state and cost from the stream (`useRunSummary`) and "listening" while live,
-  "Reconnecting…" while reconnecting; a footer with the UI server's address and the light/dark switch
-  (`store/theme`: the class `dark` on `<html>`, the choice kept in localStorage, else the system's setting).
+  "Reconnecting…" or "Disconnected" (`role="status"`), and a terminal error's reason; an open run the list does
+  not hold yet (just launched) gets an entry of its own above the groups; a footer with the UI server's address and the light/dark switch
+  (`store/theme`: the class `dark` on `<html>`, the choice kept in localStorage, else the system's setting,
+  followed while nothing is chosen).
 - **Boxes are drawn only from segments.** `Segments` renders the text segments as markdown (streamdown) and
   each box segment as a `ValueBox`: the segments are joined into one markdown text in which each box is a token
   `U+E000 <nonce>:<index> U+E001` (private-use characters, which markdown gives no meaning, so a token survives in
@@ -158,9 +163,10 @@ out; `credentials: 'same-origin'`.
 
 **`api/events.ts`** — `connectRunEvents(runId, {onEvent, onConnection}) → close()`; `eventsUrl(runId)`;
 named events `run` (`RunUpdate`), `unit` (`UnitUpdate`), `conversation` (`ConversationEntry`), `activity`
-(`Activity`), `end` (`RunUpdate`, the last), each with `seq` = the SSE id. `Connection`: `connecting` (at open),
-`live` (open), `reconnecting` (a dropped connection the browser retries), `ended` (after `end`; closed for
-good), `closed` (by `close()`, or refused by the server).
+(`Activity`), and the terminal `end` (`RunUpdate`) and `error` (`StreamError {reason}`), each with `seq` = the
+SSE id. `Connection`: `connecting` (at open), `live` (open), `reconnecting` (a dropped connection the browser
+retries), `ended` (after `end`), `failed` (after `error`), both closed for good; `closed` (by `close()`, or
+refused by the server).
 An event whose data is not JSON is logged to the console and skipped.
 
 **`api/queries.ts`** — `queryKeys` (`runs`, `run(id)`, `session(id, instance)`, `design(what)`,
@@ -173,19 +179,21 @@ stale).
 
 **`api/stream.ts`** — `useRunStream(runId | undefined) → Connection`: resets the run's view, connects, applies
 every event to the store, invalidates `queryKeys.session(runId, instance)` (exactly) on `activity`; closes on
-unmount or a run change. Called by `AppShell` only.
+unmount or a run change. Called by `AppShell` only. `reopenRunStream(runId)`: open it again (the store's
+`reopen`, an epoch per run).
 
 **`store/runView.ts`** — `useRunView` {`runs: Record<runId, RunViewState>`, `apply(runId, event)`,
 `setConnection(runId, c)`, `reset(runId)`}; `RunViewState` {`run` (the stream's `RunUpdate`; read the whole
-summary through `useRunSummary`), `units` (by instance), `conversation` (in seq order), `lastSeq`, `connection`};
-`emptyRunView()`, `resetRunViewStore()` (tests). `apply`: `run` and `end` merge, `unit` upserts by instance,
+summary through `useRunSummary`), `units` (by instance), `conversation` (in seq order), `lastSeq`, `connection`, `streamError`}; `epochs`, `reopen(runId)`;
+`emptyRunView()`, `resetRunViewStore()` (tests). `apply`: `run` and `end` merge, `error` keeps its reason, `unit` upserts by instance,
 `conversation` upserts by entry `seq` in seq order, `activity` only moves `lastSeq` (the highest seq applied). **`store/auth.ts`** — `useAuth {signedOut, setSignedOut}`. **`store/theme.ts`** —
 `useTheme {theme: light | dark, setTheme}`, `applyTheme()`.
 
 **`layout/`** — `AppShell({children?})` (the routed page through `<Outlet/>` when no children), `dayOf(iso)`;
 `SignInPage`; `ErrorBoundary({children, resetKey?})` (a new `resetKey` clears the error without a remount).
 
-**`map/`** — `AgentMap({nodes, edges, selected?, onSelect(id), label, direction?: TB | LR})`; `MapNode {id, label, sublabel?,
+**`map/`** — `AgentMap({nodes, edges, selected?, onSelect(id), label, direction?: TB | LR, live?})` (`live`
+false: a working node does not pulse, as for a run no longer running); `MapNode {id, label, sublabel?,
 status?, costUsd?, stoppedBy?, ghost?, problems?}`; `MapEdge {from, to, kind: solid | dashed}`; `StatusNode`;
 `nodeName(node)`; `layoutGraph(nodes, edges, direction = 'TB') → Placed[] {id, x, y (top-left), width,
 height}`; `Direction`; `NODE_SIZE`, `GHOST_SIZE`. An edge naming an unknown node is not drawn (the node lays out as a root until its parent
@@ -193,7 +201,7 @@ arrives). A ghost is named after the one seat whose dashed edge reaches it, so g
 own ghost id; edge ids are `<from>-><to>:<kind>`. Siblings are placed in the order of `nodes`.
 
 **`common/`** — `Segments({segments, className?})`, `segmentsMarkdown(segments, nonce)` (the markdown with box
-tokens); `ValueBox({box})`, `BOX_LETTER`, `BOX_MEANING`, `boxSource(box)`; `StatusDot({value, live?,
+tokens; one TooltipProvider per text); `ValueBox({box})` (under a TooltipProvider), `BOX_LETTER`, `BOX_MEANING`, `boxSource(box)`; `StatusDot({value, live?,
 className?})` (a run state takes its status's colour: running → working, finished → filed, died → failed (a
 ring), absent → not started (a ring)), `StatusPill({value, live?, children?})`, `statusWords(value)`,
 `statusVar(status, part)`; `Cost({usd, className?})`, `formatCost(usd)` ("$1.23", "<$0.01" under a
@@ -244,14 +252,14 @@ buttons `confirmLabel` and "Cancel". Rows D and R add theirs (plan §4b).
 | `listRuns` … `check` | api/client.ts | one contract-C endpoint each |
 | `reportUrl` | api/client.ts | a report version's page |
 | `errorText` | api/client.ts | the message a person reads for an error |
-| `Connection` | api/events.ts | `connecting \| live \| reconnecting \| closed` |
+| `Connection` | api/events.ts | `connecting \| live \| reconnecting \| ended \| failed \| closed` |
 | `RunEvent` | api/events.ts | a named stream event with its `seq` |
 | `StreamHandlers` | api/events.ts | `onEvent`, `onConnection` |
 | `eventsUrl`, `connectRunEvents` | api/events.ts | the stream's URL; open it, get `close` |
 | `queryKeys` | api/queries.ts | react-query keys |
 | `useRuns` … `useDefaultTopology`, `useRun`, `useRunSummary`, `useSeatSchema`, `useModels` | api/queries.ts | react-query hooks; the open run's summary |
 | `createQueryClient` | app.tsx | the app's query client |
-| `useRunStream` | api/stream.ts | the open run's stream into the store |
+| `useRunStream`, `reopenRunStream` | api/stream.ts | the open run's stream into the store; open it again |
 | `Segment`, `BoxKind`, `UnitStatus`, `RunState`, `UnitKind`, `isBox` | types/view.ts | names for parts of the contract types |
 | `useTheme`, `applyTheme`, `Theme` | store/theme.ts | light or dark |
 | `useRunView`, `RunViewState`, `RunViewStore`, `emptyRunView`, `resetRunViewStore` | store/runView.ts | live run views |
@@ -293,3 +301,7 @@ buttons `confirmLabel` and "Cancel". Rows D and R add theirs (plan §4b).
   server address and the light/dark switch), its ValueBox (tooltip, a paper box's locator) and its map look;
   sonner's Toaster; `layoutGraph`/`AgentMap` direction (TB | LR); a finished run's terminal `end` event closes
   the stream for good (`ended`).
+- 2026-12-07 — Row F2 review (`logs/dev/reviews/ui_web_F2.md`) and addendum: a terminal `error {reason}` closes
+  the stream for good and shows its reason on the run; `reopenRunStream`; the open run's entry before the list
+  holds it; "Reconnecting…"/"Disconnected" as `role="status"`; the system theme followed until one is chosen; one
+  tooltip provider per text; `AgentMap`'s `live`.

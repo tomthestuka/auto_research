@@ -1,7 +1,8 @@
 // The shell (row F; laid out as ui/mockup's, row F2): the sidebar beside the routed page, which owns its header.
 // Sidebar: nav "Runs" holding the "New run" link and one link per run (name = its question, a StatusDot of its
 // state, aria-current="page" when open), grouped Today / Yesterday / Earlier, "No runs yet" when empty; the open
-// run's entry shows its live state and cost from the stream and "listening" / "Reconnecting…"; a footer with the
+// run's entry shows its live state and cost from the stream, "listening" / "Reconnecting…" / "Disconnected" and
+// the reason of a stream the server ended with an error; a footer with the
 // server's address and the light/dark switch.
 // The shell opens the event stream of the run in the URL (useRunStream), so pages never open one.
 import { Moon, Plus, Radio, Sun, Waypoints } from 'lucide-react'
@@ -14,6 +15,7 @@ import { useRunStream } from '@/api/stream'
 import { formatCost } from '@/common/Cost'
 import { StatusDot, statusWords } from '@/common/StatusDot'
 import { cn } from '@/lib/utils'
+import { useRunView } from '@/store/runView'
 import { useTheme, type Theme } from '@/store/theme'
 import type { RunSummary } from '@/types/api'
 import { ErrorBoundary } from './ErrorBoundary'
@@ -86,6 +88,12 @@ function Sidebar({ openRun, connection }: { openRun: string | undefined; connect
           {runs.isPending && <p className="px-2 py-6 text-center text-[13px] text-muted-foreground">Loading…</p>}
           {runs.isError && <p role="alert" className="px-2 py-2 text-[13px] text-destructive">{errorText(runs.error)}</p>}
           {runs.data?.length === 0 && <p className="px-2 py-6 text-center text-[13px] text-muted-foreground">No runs yet</p>}
+          {/* the open run before the list holds it (just launched): drawn on its own, so its state shows */}
+          {runs.data && openRun !== undefined && !runs.data.some((r) => r.id === openRun) && (
+            <div className="mt-3">
+              <OpenRunEntry run={{ id: openRun, state: 'absent' }} connection={connection} />
+            </div>
+          )}
           {runs.data && grouped(runs.data).map(([day, list], i) => (
             <div key={`${day}-${i}`} className="mt-3">
               <p className="px-2 pb-1 text-[11px] font-medium tracking-wide text-muted-foreground">{day}</p>
@@ -105,13 +113,16 @@ function Sidebar({ openRun, connection }: { openRun: string | undefined; connect
   )
 }
 
-/** The open run's entry: its state and cost as the stream last told them. */
+/** The open run's entry: its state and cost as the stream last told them, and why its stream ended if the server
+ *  ended it with an error. */
 function OpenRunEntry({ run, connection }: { run: RunSummary; connection: Connection }) {
-  const live = useRunSummary(run.id) ?? run
-  return <RunEntry run={live} connection={connection} />
+  const streamed = useRunView((s) => s.runs[run.id]?.run ?? null)
+  const live = useRunSummary(run.id) ?? { ...run, ...streamed }
+  const streamError = useRunView((s) => s.runs[run.id]?.streamError ?? null)
+  return <RunEntry run={live} connection={connection} streamError={streamError} />
 }
 
-function RunEntry({ run, connection }: { run: RunSummary; connection?: Connection }) {
+function RunEntry({ run, connection, streamError }: { run: RunSummary; connection?: Connection; streamError?: string | null }) {
   const note =
     connection === 'reconnecting' ? 'Reconnecting…'
       : connection === 'closed' ? 'Disconnected'
@@ -142,12 +153,18 @@ function RunEntry({ run, connection }: { run: RunSummary; connection?: Connectio
                 </>
               )}
               {note && (
-                <span className={cn('ml-auto inline-flex items-center gap-1', note === 'Disconnected' ? 'text-destructive' : 'text-status-working-fg')}>
+                <span
+                  role={note === 'listening' ? undefined : 'status'}
+                  className={cn('ml-auto inline-flex items-center gap-1', note === 'Disconnected' ? 'text-destructive' : 'text-status-working-fg')}
+                >
                   {note === 'listening' && <Radio aria-hidden="true" className="size-3" />}
                   {note}
                 </span>
               )}
             </span>
+            {streamError && (
+              <span role="alert" className="mt-0.5 block text-[11px] leading-4 text-destructive">{streamError}</span>
+            )}
           </span>
         </>
       )}

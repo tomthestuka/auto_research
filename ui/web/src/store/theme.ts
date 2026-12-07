@@ -35,7 +35,13 @@ export const useTheme = create<{ theme: Theme; setTheme(theme: Theme): void }>((
   },
 }))
 
-/** Draws the current theme on <html> (at start). */
+/** Draws the current theme on <html> (at start); until the person chooses, it follows the system's setting. */
 export function applyTheme(): void {
   apply(useTheme.getState().theme)
+  window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener('change', () => {
+    if (stored() !== null) return
+    const theme = system()
+    apply(theme)
+    useTheme.setState({ theme })
+  })
 }

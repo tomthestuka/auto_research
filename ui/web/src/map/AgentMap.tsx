@@ -21,6 +21,8 @@ export interface AgentMapProps {
   label: string
   /** `TB` (default): children below parents, the new-run map; `LR`: children to the right, the run's tree. */
   direction?: Direction
+  /** Whether the statuses are live (a running run): a working node pulses only then. Default true. */
+  live?: boolean
 }
 
 interface StatusNodeData extends Record<string, unknown> {
@@ -29,6 +31,7 @@ interface StatusNodeData extends Record<string, unknown> {
   spawnedBy?: string
   selected: boolean
   direction: Direction
+  live: boolean
   onSelect(id: string): void
 }
 
@@ -53,7 +56,7 @@ function Handles({ direction, target = true, source = true }: { direction: Direc
 }
 
 export const StatusNode = memo(function StatusNode({ data }: NodeProps<Node<StatusNodeData>>) {
-  const { node, spawnedBy, selected, direction, onSelect } = data
+  const { node, spawnedBy, selected, direction, live, onSelect } = data
   if (node.ghost) {
     return (
       <div
@@ -109,7 +112,7 @@ export const StatusNode = memo(function StatusNode({ data }: NodeProps<Node<Stat
         </div>
         {node.sublabel && <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground">{node.sublabel}</p>}
         {status && (
-          <StatusPill value={status} className="mt-2 flex w-full rounded-md px-1.5 py-1 text-[11.5px]">
+          <StatusPill value={status} live={live} className="mt-2 flex w-full rounded-md px-1.5 py-1 text-[11.5px]">
             <span className="truncate">{node.stoppedBy ? `stopped by ${node.stoppedBy}` : statusWords(status)}</span>
           </StatusPill>
         )}
@@ -138,7 +141,7 @@ function FitOnChange({ ids }: { ids: string }) {
   return null
 }
 
-export function AgentMap({ nodes, edges, selected = null, onSelect, label, direction = 'TB' }: AgentMapProps) {
+export function AgentMap({ nodes, edges, selected = null, onSelect, label, direction = 'TB', live = true }: AgentMapProps) {
   const placed = useMemo(() => layoutGraph(nodes, edges, direction), [nodes, edges, direction])
   const flowNodes = useMemo<Node<StatusNodeData>[]>(() => {
     const labels = new Map(nodes.map((n) => [n.id, n.label]))
@@ -154,9 +157,9 @@ export function AgentMap({ nodes, edges, selected = null, onSelect, label, direc
       connectable: false,
       // React Flow turns pointer events off on a node it neither selects nor drags; StatusNode handles its clicks
       style: node.ghost ? undefined : { pointerEvents: 'all' as const },
-      data: { node, spawnedBy: spawner.get(node.id), selected: node.id === selected, direction, onSelect },
+      data: { node, spawnedBy: spawner.get(node.id), selected: node.id === selected, direction, live, onSelect },
     }))
-  }, [nodes, edges, placed, selected, onSelect, direction])
+  }, [nodes, edges, placed, selected, onSelect, direction, live])
   const flowEdges = useMemo<Edge[]>(() => {
     const ids = new Set(nodes.map((n) => n.id))
     const stroke = 'var(--muted-foreground)'

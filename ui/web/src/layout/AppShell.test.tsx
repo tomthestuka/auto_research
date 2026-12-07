@@ -1,6 +1,7 @@
 // Row F: the shell — runs list, one stream per open run, connection state, sign-in, errors (F1–F4, F6).
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
+import { xtest } from '@/test/xfail'
 import { renderAt } from '@/test/render'
 import { server } from '@/test/server'
 import { connections, openConnections } from '@/test/stream'

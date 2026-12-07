@@ -2,7 +2,7 @@
 // colour, border style and letter as report.html draws them; a tooltip names the kind, its meaning, the handle
 // and (a paper value) its locator, which are also the box's accessible description.
 import { useId } from 'react'
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { BoxSegment } from '@/types/api'
 import type { BoxKind } from '@/types/view'
 
@@ -24,32 +24,30 @@ export const boxSource = (box: BoxSegment) => (box.locator ? `${box.handle} · $
 export function ValueBox({ box }: { box: BoxSegment }) {
   const id = useId()
   const kind = box.kind
-  // its own provider, so a box draws wherever Segments is used (the app's provider is not required)
+  // under a TooltipProvider: the app's, or Segments' own
   return (
-    <TooltipProvider delayDuration={250}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            type="button"
-            data-box={kind}
-            aria-describedby={id}
-            className="mx-px inline-flex cursor-default items-baseline gap-[3px] rounded-[4px] px-[3px] align-baseline font-mono text-[0.86em] leading-[1.35] tabular-nums focus-visible:outline-2"
-            style={{ color: `var(--box-${kind})`, background: `var(--box-${kind}-bg)`, border: `${BORDER[kind]} var(--box-${kind})` }}
-          >
-            <span aria-hidden="true" className="text-[0.68em] font-semibold opacity-80">{BOX_LETTER[kind]}</span>
-            <span>{box.shown}</span>
-            <span id={id} hidden>{`${kind}: ${BOX_MEANING[kind]}. ${boxSource(box)}`}</span>
-          </button>
-        </TooltipTrigger>
-        <TooltipContent side="top" className="max-w-80 text-left">
-          <div className="mb-1 flex items-center gap-1.5 font-medium capitalize">
-            <span className="inline-block size-2 rounded-[2px]" style={{ background: `var(--box-${kind})` }} />
-            {kind}
-          </div>
-          <p className="opacity-85">{BOX_MEANING[kind]}.</p>
-          <p className="mt-1.5 font-mono text-[11px] opacity-90">{boxSource(box)}</p>
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          data-box={kind}
+          aria-describedby={id}
+          className="mx-px inline-flex cursor-default items-baseline gap-[3px] rounded-[4px] px-[3px] align-baseline font-mono text-[0.86em] leading-[1.35] tabular-nums focus-visible:outline-2"
+          style={{ color: `var(--box-${kind})`, background: `var(--box-${kind}-bg)`, border: `${BORDER[kind]} var(--box-${kind})` }}
+        >
+          <span aria-hidden="true" className="text-[0.68em] font-semibold opacity-80">{BOX_LETTER[kind]}</span>
+          <span>{box.shown}</span>
+          <span id={id} hidden>{`${kind}: ${BOX_MEANING[kind]}. ${boxSource(box)}`}</span>
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="top" className="max-w-80 text-left">
+        <div className="mb-1 flex items-center gap-1.5 font-medium capitalize">
+          <span className="inline-block size-2 rounded-[2px]" style={{ background: `var(--box-${kind})` }} />
+          {kind}
+        </div>
+        <p className="opacity-85">{BOX_MEANING[kind]}.</p>
+        <p className="mt-1.5 font-mono text-[11px] opacity-90">{boxSource(box)}</p>
+      </TooltipContent>
+    </Tooltip>
   )
 }

@@ -10,6 +10,8 @@ export interface RunViewState {
   conversation: ConversationEntry[]
   lastSeq: number
   connection: Connection
+  /** The reason of the stream's terminal `error` event, if it ended with one. */
+  streamError: string | null
 }
 
 export interface RunViewStore {
@@ -19,10 +21,13 @@ export interface RunViewStore {
   apply(runId: string, event: RunEvent): void
   setConnection(runId: string, connection: Connection): void
   reset(runId: string): void
+  /** Bumped by `reopen`: the shell opens the run's stream again (after a resume, a stream that ended). */
+  epochs: Record<string, number>
+  reopen(runId: string): void
 }
 
 export const emptyRunView = (): RunViewState => ({
-  run: null, units: {}, conversation: [], lastSeq: 0, connection: 'closed',
+  run: null, units: {}, conversation: [], lastSeq: 0, connection: 'closed', streamError: null,
 })
 
 /** One event applied to one run's view. A conversation entry is identified by its own `seq` (the ledger line it
@@ -51,11 +56,15 @@ function applied(view: RunViewState, event: RunEvent): RunViewState {
     }
     case 'activity':
       return { ...view, lastSeq }
+    case 'error':
+      return { ...view, streamError: event.data.reason, lastSeq }
   }
 }
 
 export const useRunView = create<RunViewStore>((set) => ({
   runs: {},
+  epochs: {},
+  reopen: (runId) => set((state) => ({ epochs: { ...state.epochs, [runId]: (state.epochs[runId] ?? 0) + 1 } })),
   apply: (runId, event) =>
     set((state) => ({ runs: { ...state.runs, [runId]: applied(state.runs[runId] ?? emptyRunView(), event) } })),
   setConnection: (runId, connection) =>
@@ -69,5 +78,5 @@ export const useRunView = create<RunViewStore>((set) => ({
 }))
 
 export function resetRunViewStore(): void {
-  useRunView.setState({ runs: {} })
+  useRunView.setState({ runs: {}, epochs: {} })
 }

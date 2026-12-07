@@ -2,6 +2,7 @@
 // server decided every box with production's parser and box code (main's ruling Q4).
 import { useMemo, useRef, useState, type ComponentProps, type JSX } from 'react'
 import { defaultRehypePlugins, Streamdown } from 'streamdown'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { isBox, type Segment } from '@/types/view'
 import { ValueBox } from './ValueBox'
@@ -80,15 +81,18 @@ export function Segments({ segments, className }: { segments: Segment[]; classNa
     strong: ({ node: _node, ...props }: Rendered<'strong'>) => <strong className="font-semibold" {...props} />,
     em: ({ node: _node, ...props }: Rendered<'em'>) => <em {...props} />,
   }), [])
+  // one tooltip provider per text, so moving between its boxes shows the next tooltip at once
   return (
-    <Streamdown
-      mode="static"
-      parseIncompleteMarkdown={false}
-      className={cn('md text-[13.5px] leading-[1.6] [&_p+p]:mt-2', className)}
-      rehypePlugins={rehypePlugins}
-      components={components}
-    >
-      {segmentsMarkdown(segments, nonce)}
-    </Streamdown>
+    <TooltipProvider delayDuration={250}>
+      <Streamdown
+        mode="static"
+        parseIncompleteMarkdown={false}
+        className={cn('md text-[13.5px] leading-[1.6] [&_p+p]:mt-2', className)}
+        rehypePlugins={rehypePlugins}
+        components={components}
+      >
+        {segmentsMarkdown(segments, nonce)}
+      </Streamdown>
+    </TooltipProvider>
   )
 }
