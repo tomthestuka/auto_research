@@ -18,7 +18,7 @@ import pytest
 from tests.test_ui_server_security import TOKEN
 from tests.ui_server_runs import book_calls, priced_ledger, served
 
-pytestmark = [pytest.mark.slow, pytest.mark.xfail(strict=True, reason="row S2: ui/server/stream.py not built")]
+pytestmark = pytest.mark.slow
 
 RID = "stream-run"
 #: How soon a row written to the ledger reaches a connected browser, at most (s).

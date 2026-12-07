@@ -110,7 +110,6 @@ REPORT_CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe
               "connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'")
 
 
-@pytest.mark.xfail(strict=True, reason="row S0b: the report CSP without a sandbox (main's ruling 2 (b))")
 def test_a_report_file_gets_its_own_csp():
     from ui.server import security
     from ui.server.security import csp_for
@@ -119,7 +118,6 @@ def test_a_report_file_gets_its_own_csp():
     assert csp_for("/api/runs/r1/events") == APP_CSP == csp_for("/")
 
 
-@pytest.mark.xfail(strict=True, reason="row S0b: nosniff and no-referrer on every response (main's ruling 1)")
 def test_every_response_says_nosniff_and_no_referrer(tmp_path):
     dist = _dist(tmp_path)
     client = _client(dist=dist)
@@ -195,7 +193,6 @@ def test_a_path_outside_the_bundle_is_never_served(tmp_path):
         assert "the secret" not in answer.text and answer.status_code in (200, 404), path
 
 
-@pytest.mark.xfail(strict=True, reason="row S0b: the report CSP without a sandbox (main's ruling 2 (b))")
 def test_a_report_response_carries_the_report_csp():
     answer = _signed_in(_client()).get("/api/runs/r1/reports/1/report.html")
     assert answer.headers.get("content-security-policy") == REPORT_CSP

@@ -17,7 +17,6 @@ import pytest
 from tests.test_ui_server_security import BASE, PORT, _client, _signed_in
 from tests.ui_server_runs import RUN_ID, spawn_run
 
-pytestmark = pytest.mark.xfail(strict=True, reason="row S4: ui/server/routes.py not built")
 
 ORIGIN = {"origin": BASE}
 #: A scripted run finishes inside the test's own process, which its process record names, so it reads as

@@ -225,7 +225,6 @@ def test_a_question_reads_open_until_its_reply_and_the_reply_names_its_front_end
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="row S1c: a unit working when the run ended reads stopped (main's ruling 4)")
 def test_a_unit_still_working_when_the_run_ends_reads_stopped(tmp_path, monkeypatch):
     """The reviewer spawns a worker and files once the worker's model call runs, without waiting for it;
     the unattended run ends while that call still runs (a cancelled turn writes no turn end): the worker reads ``stopped``, by nobody."""
@@ -259,7 +258,6 @@ def test_a_unit_still_working_when_the_run_ends_reads_stopped(tmp_path, monkeypa
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="row S1c: a question reads open only while the run runs (main's ruling 6)")
 def test_a_report_reads_open_only_while_the_run_runs(tmp_path, monkeypatch):
     """Cut after the report was sent to the human: open while the process lives; once it is gone (no end
     line), the entry is re-sent closed, and back open if the process lives again (a resume)."""
