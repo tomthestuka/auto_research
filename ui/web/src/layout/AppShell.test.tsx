@@ -1,7 +1,6 @@
 // Row F: the shell — runs list, one stream per open run, connection state, sign-in, errors (F1–F4, F6).
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { xtest } from '@/test/xfail'
 import { renderAt } from '@/test/render'
 import { server } from '@/test/server'
 import { connections, openConnections } from '@/test/stream'
@@ -13,7 +12,7 @@ import { useRunView } from '@/store/runView'
 const runsNav = () => screen.findByRole('navigation', { name: 'Runs' })
 
 describe('row F — shell', () => {
-  xtest('F1 runs listed in the server order with their state; "New run" first', async () => {
+  test('F1 runs listed in the server order with their state; "New run" first', async () => {
     renderAt('/new')
     const nav = await runsNav()
     const links = await within(nav).findAllByRole('link')
@@ -34,7 +33,7 @@ describe('row F — shell', () => {
     expect(await within(await runsNav()).findByText('No runs yet')).toBeInTheDocument()
   })
 
-  xtest('F1 the open run is marked current', async () => {
+  test('F1 the open run is marked current', async () => {
     renderAt('/runs/r-done')
     const link = await within(await runsNav()).findByRole('link', { name: new RegExp(f.runs[2].question!) })
     expect(link).toHaveAttribute('aria-current', 'page')
@@ -54,7 +53,7 @@ describe('row F — shell', () => {
     }
   })
 
-  xtest('F2 opening a run opens one stream; switching runs closes the old one', async () => {
+  test('F2 opening a run opens one stream; switching runs closes the old one', async () => {
     const { user } = renderAt('/runs/r-live')
     await waitFor(() => expect(openConnections('r-live')).toHaveLength(1))
     const nav = await runsNav()
@@ -66,7 +65,7 @@ describe('row F — shell', () => {
     expect(connections).toHaveLength(2)
   })
 
-  xtest('F3 stream events reach the store; the open run\'s sidebar entry shows its live state and cost', async () => {
+  test('F3 stream events reach the store; the open run\'s sidebar entry shows its live state and cost', async () => {
     renderAt('/runs/r-live')
     await waitFor(() => expect(openConnections('r-live')).toHaveLength(1))
     const conn = openConnections('r-live')[0]
@@ -125,7 +124,7 @@ describe('row F — shell', () => {
 })
 
 describe('row F2 — notices', () => {
-  xtest('F2 the app shows notices (sonner) wherever a view raises one', async () => {
+  test('F2 the app shows notices (sonner) wherever a view raises one', async () => {
     const { toast } = await import('sonner')
     renderAt('/new')
     await runsNav()
@@ -135,13 +134,13 @@ describe('row F2 — notices', () => {
 })
 
 describe('row F2 — the mockup\'s shell', () => {
-  xtest('F2 no top bar: the page owns its header', async () => {
+  test('F2 no top bar: the page owns its header', async () => {
     renderAt('/new')
     await runsNav()
     expect(screen.queryByRole('banner')).not.toBeInTheDocument()
   })
 
-  xtest('F2 the sidebar switches light and dark', async () => {
+  test('F2 the sidebar switches light and dark', async () => {
     const { user } = renderAt('/new')
     await runsNav()
     await user.click(screen.getByRole('button', { name: 'Dark theme' }))
@@ -152,7 +151,7 @@ describe('row F2 — the mockup\'s shell', () => {
 })
 
 describe('row F2 — a finished run\'s stream', () => {
-  xtest('F2 a terminal `end` event closes the stream for good; the entry shows the end state', async () => {
+  test('F2 a terminal `end` event closes the stream for good; the entry shows the end state', async () => {
     renderAt('/runs/r-done')
     await waitFor(() => expect(openConnections('r-done')).toHaveLength(1))
     const conn = openConnections('r-done')[0]
