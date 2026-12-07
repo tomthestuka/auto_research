@@ -544,3 +544,5 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   `resumable` only where a detached resume reopens it; received texts' drawn boxes read back; a unit's cost
   from `monitor.metrics`; `env.env_names_set` for `channels()`; `LaunchDuplicate.run_state`; seat model
   choices the unit-facing roles; `check` bounded by `ui_check_timeout_s`.
+- 2026-12-07 — Row B2 review (`logs/dev/reviews/ui_runtime_B2.md`): `env.env_names_set` follows `load_dotenv`'s
+  precedence (a variable this process holds, even empty, wins over the file).

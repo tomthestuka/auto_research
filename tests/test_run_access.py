@@ -302,8 +302,10 @@ def test_a_unit_s_cost_is_production_s_per_instance_spend(runtime):
 
     monitor = _started("r9")
     _record(monitor, "unit.spawn", {"instance": "solo", "definition": "analyst", "parent": None}, actor="solo")
+    _record(monitor, "unit.spawn", {"instance": "rev", "definition": "reviewer", "parent": None}, actor="rev")
     _record(monitor, "cost.call", {"role": "analyst", "total_cost_usd": 0.5}, team="observability")
-    assert run_access.session("r9", "solo").cost_usd == 0.5
+    _record(monitor, "cost.call", {"role": "reviewer", "total_cost_usd": 2.0}, team="observability")
+    assert (run_access.session("r9", "solo").cost_usd, run_access.session("r9", "rev").cost_usd) == (0.5, 2.0)
 
 
 def test_design_reads_are_the_configuration_s(runtime):
@@ -349,6 +351,8 @@ def test_channels_say_which_can_run_here(runtime, monkeypatch, tmp_path):
     assert not any(var in os.environ for var in SlackHandler.ENV_VARS)
     monkeypatch.setenv("SLACK_APP_TOKEN", "xa")
     assert {c.name: c for c in run_access.channels()}["slack"].available
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "")  # set but empty: the launch's load_dotenv keeps it, so it is unset
+    assert "SLACK_BOT_TOKEN" in {c.name: c for c in run_access.channels()}["slack"].why
 
 
 @pytest.fixture

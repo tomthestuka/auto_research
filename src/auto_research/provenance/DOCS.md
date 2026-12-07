@@ -418,7 +418,9 @@ report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc
   agent's is; the segments drawn back (`draw_box`) equal `render_values` character for character.
   `bindings.drawn_segments(text) -> [Segment]` (row B2): a text a reader received, its boxes drawn, read back
   by `DRAWN_BOX` (the format `draw_box` writes: a value box's handle is the last one before `⟧`, a quote holds
-  no `"`); for any text `render_values` printed, `drawn_segments(render_values(p)) == text_segments(p)`.
+  no `"`); for a text `render_values` printed, `drawn_segments(render_values(p)) == text_segments(p)`, but
+  where a shown string value is itself shaped like a quote box's tail (`"fit" lib:p1 extra`) or a pointer key
+  holds ` <handle>#` (review B2 residuals), and only for the printed text itself, not one JSON-dumped after.
 
 ## Dependencies
 

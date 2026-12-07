@@ -177,10 +177,11 @@ def check_required_env() -> None:
 def env_names_set(names: Iterable[str]) -> set[str]:
     """Which of ``names`` a launch would find set: non-empty in this process's environment, or in the
     ``.env`` :func:`check_required_env` loads (read by python-dotenv's ``dotenv_values``, the same file
-    and wheel). Names only: no value leaves here, and nothing is set in ``os.environ``."""
+    and wheel), with that load's precedence (``override=False``: a variable this process holds, even empty,
+    is the one the launch reads). Names only: no value leaves here, and nothing is set in ``os.environ``."""
     wanted = list(names)
     filed = dotenv_values(_ENV_FILE) if _ENV_FILE.is_file() else {}
-    return {name for name in wanted if os.environ.get(name) or filed.get(name)}
+    return {name for name in wanted if (os.environ.get(name) if name in os.environ else filed.get(name))}
 
 
 def _orch_config() -> dict:
