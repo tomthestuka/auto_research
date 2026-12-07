@@ -1,5 +1,6 @@
 // Light or dark (row F2): the class `dark` on <html> (contract D). The person's choice is kept in this browser;
-// without one the system's setting holds.
+// without one the system's setting holds. public/theme-init.js draws the same before first paint (row F4): one
+// key (KEY), one rule (stored, else system); keep the two in step.
 import { create } from 'zustand'
 
 export type Theme = 'light' | 'dark'

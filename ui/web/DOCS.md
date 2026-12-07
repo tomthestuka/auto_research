@@ -17,7 +17,9 @@ validator stay out).
 
 ```
 ui/web/
-  index.html            the page: one <div id="root">, one module script (no inline script: the CSP)
+  index.html            the page: one <div id="root">, the theme's classic script, one module script (no
+                        inline script: the CSP)
+  public/theme-init.js  draws light or dark before first paint (copied to dist/ as is)
   vite.config.ts        React + Tailwind v4 plugins; the source-hash plugin (dist/source-hash.txt)
   vitest.config.ts      jsdom, the test setup files (not part of the bundle)
   components.json       shadcn/ui CLI settings (new-york style, Tailwind v4, `@/` aliases)
@@ -74,7 +76,10 @@ channels, topologies) lives in react-query's cache. The open run's live view com
   shows no "Disconnected". A stream the server cannot serve ends with `error {reason}` (S2): the reason is kept
   (`streamError`) and shown on the run's sidebar entry (`role="alert"`), the stream closed for good (`failed`).
   `reopenRunStream(runId)` opens the open run's stream again from a fresh snapshot (row R calls it after a 202
-  resume).
+  resume). A stream that `ended` keeps watching (ui_server S2b F1): once the runs list or the run's summary,
+  fetched after the end, shows the run running again, one fresh stream opens with no Last-Event-ID; a "running"
+  fetched before the end does not count, so a stale list cannot reopen it in a loop, and a reopen already under
+  way is not doubled.
 - **A stream the browser gave up on** (a non-200 answer) reports `closed`; the shell then asks
   `GET /api/runs/{id}` once, so a 401 (the UI server restarted with a new cookie key) shows the sign-in page,
   and anything else shows "Disconnected" on the run's sidebar entry.
@@ -87,8 +92,10 @@ channels, topologies) lives in react-query's cache. The open run's live view com
   run's entry draws its state and cost from the stream (`useRunSummary`) and "listening" while live,
   "Reconnecting…" or "Disconnected" (`role="status"`), and a terminal error's reason; an open run the list does
   not hold yet (just launched) gets an entry of its own above the groups; a footer with the UI server's address and the light/dark switch
-  (`store/theme`: the class `dark` on `<html>`, the choice kept in localStorage, else the system's setting,
-  followed while nothing is chosen).
+  (`store/theme`: the class `dark` on `<html>`, the choice kept in localStorage under `auto_research.theme`,
+  else the system's setting, followed while nothing is chosen). `public/theme-init.js`, a same-origin classic
+  script in `<head>` before the app's, applies the same key and rule before first paint, so a dark choice shows
+  no light frame; keep the two in step.
 - **Boxes are drawn only from segments.** `Segments` renders the text segments as markdown (streamdown) and
   each box segment as a `ValueBox`: the segments are joined into one markdown text in which each box is a token
   `U+E000 <nonce>:<index> U+E001` (private-use characters, which markdown gives no meaning, so a token survives in
@@ -121,7 +128,8 @@ origin); Tailwind v4 through @tailwindcss/vite. Tests: Vitest on jsdom, Testing 
 
 **CSP the server sends** (ui_server's ruling 6): `default-src 'self'; style-src 'self' 'unsafe-inline';
 img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`. The bundle holds no inline
-script, no `eval` or `new Function`, no WebAssembly, no external font or CDN; React Flow sets inline styles
+script (`theme-init.js` is a same-origin file, allowed by `default-src 'self'`), no `eval` or `new Function`, no
+WebAssembly, no external font or CDN; React Flow sets inline styles
 (allowed). Keep it so: a package needing `unsafe-eval` (e.g. ajv's code generation) cannot be bundled.
 
 **Freshness.** `dist/` is committed and `dist/source-hash.txt` holds a hash of every file the bundle is built
@@ -357,3 +365,6 @@ Run-view names (plan §4b, as built): region "Team map", region "Overseer", regi
   the latest open entry and the /status, /steer, /stop commands. Review (`logs/dev/reviews/ui_web_R.md`) fixed:
   the page remounted per run (typed words were sent to another run), the session keyed by unit, the resume toast
   says "Resume started", the answer's target named beside Send.
+- 2026-12-07 — Rows F3 and F4: a stream that ended keeps watching and opens one fresh stream when a list fetched
+  after the end shows the run running (ui_server S2b F1); the theme drawn before first paint by
+  `public/theme-init.js` (main's ruling F2-b).

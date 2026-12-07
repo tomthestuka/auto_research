@@ -1,12 +1,13 @@
 // One run's stream wired to the store (row F): opens on mount, closes on unmount or run change; `activity`
 // invalidates that unit's session query. Only the shell (layout/AppShell) calls it, for the run in the URL, so
-// a page never opens a stream of its own and at most one is open. `reopenRunStream` opens it again.
+// a page never opens a stream of its own and at most one is open. `reopenRunStream` opens it again, and so does
+// the watch for a run that starts again after its stream ended (ui_server S2b F1).
 import { useQueryClient } from '@tanstack/react-query'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { useRunView } from '@/store/runView'
 import { getRun } from './client'
 import { connectRunEvents, type Connection } from './events'
-import { queryKeys } from './queries'
+import { queryKeys, useRun, useRuns } from './queries'
 
 export function useRunStream(runId: string | undefined): Connection {
   const client = useQueryClient()
@@ -37,6 +38,31 @@ export function useRunStream(runId: string | undefined): Connection {
     }
     // `epoch` reopens the stream (reopenRunStream)
   }, [runId, client, epoch])
+
+  // A stream that ended (`end`) keeps watching: once the runs list or the run's own summary, fetched after the
+  // end, shows the run running again (a resume from elsewhere, or this tab's own), a fresh stream opens with no
+  // Last-Event-ID. Only data fetched after the end counts, so a stale "running" cannot reopen it in a loop; the
+  // connection is read from the store at effect time, after the stream effect above, so a reopen already under
+  // way (Resume's reopenRunStream) is not doubled.
+  const listed = useRuns()
+  const fetched = useRun(runId)
+  const endedAt = useRef<number | null>(null)
+  useEffect(() => {
+    if (runId === undefined) return
+    const now = useRunView.getState().runs[runId]?.connection
+    if (now !== 'ended') {
+      endedAt.current = null
+      return
+    }
+    endedAt.current ??= Date.now()
+    const since = endedAt.current
+    const listedRun = listed.data?.find((r) => r.id === runId)
+    const runningAgain =
+      (listed.dataUpdatedAt > since && listedRun?.state === 'running') ||
+      (fetched.dataUpdatedAt > since && fetched.data?.state === 'running')
+    if (runningAgain) reopenRunStream(runId)
+  }, [runId, connection, listed.data, listed.dataUpdatedAt, fetched.data, fetched.dataUpdatedAt])
+
   return connection
 }
 
