@@ -1,0 +1,463 @@
+# ui/web — the agent map's browser app (step 6b)
+
+## Purpose
+
+The browser half of the agent map UI (CLAUDE.md §9.10 row 6b): a React + TypeScript single-page app, built
+by Vite into `dist/`, which the UI server (`ui/server/`) serves. It draws what the server sends and sends what
+the person types; it never reads a ledger, folds events or decides a permission itself. Every "may I" (the run
+is resumable, attended, a question is open, a unit can be steered) is a server-sent flag (main's ruling Q5),
+and every value box is a server-sent segment decided by production's parser and box code (Q4).
+
+Two pages: the design view `/new` (row D, `src/design/`) and the run view `/runs/:runId` (row R, `src/run/`),
+inside one shell (row F) with the runs list on the left; each page owns its header (no global top bar). The
+layout, look and interactions follow the approved mockup (`ui/mockup/`, main's ruling; its fixtures and its
+validator stay out).
+
+## Architecture
+
+```
+ui/web/
+  index.html            the page: one <div id="root">, the theme's classic script, one module script (no
+                        inline script: the CSP)
+  public/theme-init.js  draws light or dark before first paint (copied to dist/ as is)
+  vite.config.ts        React + Tailwind v4 plugins; the source-hash plugin (dist/source-hash.txt)
+  vitest.config.ts      jsdom, the test setup files (not part of the bundle)
+  components.json       shadcn/ui CLI settings (new-york style, Tailwind v4, `@/` aliases)
+  scripts/gen-types.mjs src/types/api.ts from the server's OpenAPI file (`npm run types`)
+  dist/                 the built bundle, committed (running the UI needs no Node)
+  src/
+    main.tsx            entry: BrowserRouter, the app's QueryClient, the theme CSS, light or dark on <html>
+    app.tsx             AppProviders (react-query, tooltips, sonner's Toaster) and AppRoutes (sign-in when signed out)
+    index.css           Tailwind, tw-animate-css, shadcn's variants, React Flow's base CSS, ui/theme/theme.css,
+                        the fonts, React Flow's and markdown's few theme rules
+    fonts.css           Inter and JetBrains Mono (Latin, Greek) from @fontsource-variable, bundled
+    api/                client.ts (contract C calls), events.ts (the SSE stream), queries.ts (react-query
+                        hooks and keys), stream.ts (one run's stream wired to the store)
+    store/              zustand: runView.ts (the open runs' views), auth.ts (signed out), theme.ts (light/dark)
+    layout/             AppShell (sidebar + page), SignInPage, ErrorBoundary
+    map/                AgentMap (React Flow), StatusNode, layoutGraph (dagre), the map's types
+    common/             Segments (markdown with boxes), ValueBox, StatusDot + StatusPill, Cost, ConfirmPopover
+    components/ui/      shadcn/ui components, copied by its CLI (button, card, badge, input, textarea, label,
+                        select, popover, alert-dialog, dropdown-menu, collapsible, scroll-area, separator,
+                        tooltip), and sonner.tsx (shadcn's Toaster on the app's theme store, as the mockup)
+    lib/utils.ts        cn (clsx + tailwind-merge), shadcn's helper
+    types/api.ts        generated from the OpenAPI file; never edited by hand
+    types/view.ts       names for parts of it (Segment, BoxKind, UnitStatus, RunState, UnitKind) and isBox
+    design/  run/       rows D and R
+    test/               Vitest helpers: MSW server and fixtures, a controllable event stream, renderAt
+```
+
+**Data flow.** Server data the page asks for (runs list, a unit's session, design schemas, templates,
+channels, topologies) lives in react-query's cache. The open run's live view comes over one SSE stream:
+
+```
+ UI server ── GET /api/runs/{id}/events (SSE, id = ledger seq) ──► api/events.connectRunEvents
+   │                                                                   │ onEvent / onConnection
+   │                                                                   ▼
+   │                                              api/stream.useRunStream (called by AppShell only)
+   │                                                ├─► store/runView.apply(runId, event)  ──► run view, map, sidebar
+   │                                                └─► activity → invalidate queryKeys.session(run, instance)
+   └── GET/POST /api/... ◄── api/client (fetch, same-origin cookie) ◄── api/queries hooks, page actions
+                                   └─ any 401 → store/auth.signedOut → AppRoutes shows SignInPage
+```
+
+- **One stream at a time.** `AppShell` reads the run id from the URL (`useMatch('/runs/:runId')`) and calls
+  `useRunStream`; leaving the run (or switching runs) closes it. Pages read the store and never open a stream.
+- **Snapshot then live** (Q6). A new connection resets that run's view and the server sends its snapshot,
+  then live updates. A dropped connection is retried by the browser's own EventSource, which sends
+  `Last-Event-ID`, so the server resumes after the last seq; the open run's sidebar entry shows "Reconnecting…"
+  meanwhile. A
+  conversation entry is identified by its own `seq`: the server re-sends an entry under its seq when it changes
+  (a question closes, a report opens for the human's reply), so the store replaces it, and a replay after a
+  reconnect changes nothing. A `run` event carries only `state` and `cost_usd` (contract C); `useRunSummary`
+  draws them over the fetched summary (`GET /api/runs/{id}`, and the runs list's newer copy).
+- **A finished run's stream** (S2) sends its snapshot, then a terminal `end` event (`{state, cost_usd}`), then
+  closes: the end state is applied and the EventSource closed for good (`ended`), so it never reconnects and
+  shows no "Disconnected". A stream the server cannot serve ends with `error {reason}` (S2): the reason is kept
+  (`streamError`) and shown on the run's sidebar entry (`role="alert"`), the stream closed for good (`failed`).
+  `reopenRunStream(runId)` opens the open run's stream again from a fresh snapshot (row R calls it after a 202
+  resume). A stream that `ended` keeps watching (ui_server S2b F1): once the runs list or the run's summary,
+  fetched after the end, shows the run running again, one fresh stream opens with no Last-Event-ID; a "running"
+  fetched before the end does not count (react-query's update counts at the end, by sequence, never the clock),
+  so a stale list cannot reopen it in a loop. `reopenRunStream` always reopens (row R's contract: a resume
+  reopens), replacing a stream already open: two streams are never open at once.
+- **A stream the browser gave up on** (a non-200 answer) reports `closed`; the shell then asks
+  `GET /api/runs/{id}` once, so a 401 (the UI server restarted with a new cookie key) shows the sign-in page,
+  and anything else shows "Disconnected" on the run's sidebar entry.
+- **Errors are shown, never blank** (F6): an API error shows its server message (`errorText`); a page that
+  throws while drawing shows the error in the shell (`ErrorBoundary`, cleared on navigation), and one around the
+  whole shell catches the shell's own. A 4xx answer is not retried by react-query (it would not change); a 5xx or
+  a dropped connection is retried twice (`createQueryClient`, used by `main.tsx`).
+- **The sidebar** (the mockup's): "New run", then the runs in the server's order (newest first) cut into
+  Today / Yesterday / Earlier (local days of `started`), each with its state dot, state word and cost; the open
+  run's entry draws its state and cost from the stream (`useRunSummary`) and "listening" while live,
+  "Reconnecting…" or "Disconnected" (`role="status"`), and a terminal error's reason; an open run the list does
+  not hold yet (just launched) gets an entry of its own above the groups; a footer with the UI server's address and the light/dark switch
+  (`store/theme`: the class `dark` on `<html>`, the choice kept in localStorage under `auto_research.theme`,
+  else the system's setting, followed while nothing is chosen). `public/theme-init.js`, a same-origin classic
+  script in `<head>` before the app's, applies the same key and rule before first paint, so a dark choice shows
+  no light frame; keep the two in step.
+- **Boxes are drawn only from segments.** `Segments` renders the text segments as markdown (streamdown) and
+  each box segment as a `ValueBox`: the segments are joined into one markdown text in which each box is a token
+  `U+E000 <nonce>:<index> U+E001` (private-use characters, which markdown gives no meaning, so a token survives in
+  prose, emphasis, a code span, a code block or after `!`); a rehype step after streamdown's sanitiser turns each
+  token into an `arbox` element, drawn as a `ValueBox` (the mockup's: colour, border and letter as report.html,
+  a tooltip with the kind, its meaning, the handle and a paper value's locator, which are also its accessible
+  description). The nonce is random per mount, so text a model wrote cannot pose
+  as a box; raw HTML in a text passes the sanitiser, which drops `data-*` attributes
+  (`Segments.forgery.test.tsx`). Code blocks are drawn as plain `<pre><code>` (streamdown's own block keeps only
+  its text). A segment is a box when its `type` is `box` (or, its defaulted `type` left out, it has a handle);
+  any other is plain text (`isBox`).
+- **The map** (`AgentMap`) lays nodes out with dagre, top to bottom (`TB`, the new-run map) or left to right
+  (`LR`, the run's tree), from the nodes and edges alone (no stored positions, ruling round 3 (d)); nodes are
+  not draggable, the view fits the graph and refits when nodes come or go or the pane resizes; a dot grid and
+  zoom controls as the mockup. A node is a `StatusNode` drawn as the mockup's unit card (status stripe, label,
+  cost, sublabel, status pill or "stopped by X", a problem count badge), with `role="button"`, its own click
+  and Enter/Space handling and `aria-pressed` when selected; React Flow's own selection, dragging and node focus
+  are off. A ghost node (what a seat may spawn, the target of a dashed edge) is `role="note"`, its label split
+  on commas into chips under "may spawn".
+
+**Why each package** (each checked for adoption and maintenance, master plan §6):
+React 19 and react-dom; react-router (routes, `NavLink`'s `aria-current`); @tanstack/react-query (server data:
+caching, refetch interval and focus, invalidation); zustand (the live run views, outside React's tree so the
+stream writes without re-rendering the shell); @xyflow/react (the map) with @dagrejs/dagre (layout; the old
+`dagre` is unmaintained and refused); streamdown (markdown with a sanitiser; static mode); shadcn/ui via its CLI
+on radix-ui, class-variance-authority, clsx, tailwind-merge, lucide-react, tw-animate-css; sonner (notices);
+@fontsource-variable/inter and /jetbrains-mono (the theme's fonts, bundled: the CSP loads nothing from another
+origin); Tailwind v4 through @tailwindcss/vite. Tests: Vitest on jsdom, Testing Library, MSW 3 (the server mocked at the network edge),
+`eventsource` (EventSource for jsdom). Types: json-schema-to-typescript (Q1).
+
+**Tests** (`src/test/`, the coordinator's; CLAUDE.md §3 tests first). Every app-level test renders production's
+`AppProviders` + `AppRoutes` at a path (`renderAt`); the server is mocked only at the network edge by MSW 3
+(`server.ts`, one handler per contract-C route, every request recorded from MSW's `request:start` event so a test's
+own `server.use` override is recorded too) with contract-shaped data (`fixtures.ts`; the design payloads captured
+from production's `run_access`, `design.fixture.json`); `stream.ts` hands each test every EventSource connection
+the app opens (its Last-Event-ID, `send`, `drop`, `close`). `setup.ts` dismisses sonner's toasts after each test
+(sonner hands every active toast to the next Toaster), resets the stores and the recorder; `polyfills.ts` gives
+jsdom EventSource (the `eventsource` package), what React Flow measures, and Radix's pointer calls. A test written
+before its code is `xtest` (Vitest's `test.fails`, strict; `XFAIL_OFF=1` runs it plain to read why it fails); the
+marker comes off in a commit changing nothing else. pytest `tests/test_ui_web.py`: the bundle's source hash, the
+theme import, the types' source, the packaging, and the Vitest run (`slow`).
+
+**CSP the server sends** (ui_server's ruling 6): `default-src 'self'; style-src 'self' 'unsafe-inline';
+img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`. The bundle holds no inline
+script (`theme-init.js` is a same-origin file, allowed by `default-src 'self'`), no `eval` or `new Function`, no
+WebAssembly, no external font or CDN; React Flow sets inline styles
+(allowed). Keep it so: a package needing `unsafe-eval` (e.g. ajv's code generation) cannot be bundled.
+
+**Freshness.** `dist/` is committed and `dist/source-hash.txt` holds a hash of every file the bundle is built
+from; `tests/test_ui_web.py` recomputes it without Node and fails when a source changed without a rebuild. The
+set: every file under `ui/web/` except the top-level `dist/` and `node_modules/`, any `DOCS.md` or
+`vitest.config.ts`, `src/test/` and `*.test.ts(x)`; plus every `.css` under `ui/theme/`. Each file is the line
+`<path from ui/>\0<sha256 of its bytes>\n`, sorted by path; the hash is `sha256:` + SHA-256 of the lines
+(`sourceHash` in `vite.config.ts`; as Python's `rglob`, a symlinked directory is not entered and a dangling
+symlink is skipped). Both sides hash every file on disk, untracked ones included: build in a clean tree. After any source change: `npm run build` and commit `dist/`. Tailwind
+scans only that set (`src/index.css`: `source(none)`, then `src/` without its tests, and streamdown's classes), so
+an edit to this file or a test does not change the built CSS.
+
+**Types.** `npm run types` regenerates `src/types/api.ts` from `ui/server/openapi.json` (the hand-kept
+`src/test/openapi.fixture.json` until the server commits its file); its second line names the source and its
+SHA-256, which `tests/test_ui_web.py` checks.
+
+**Commands** (in `ui/web/`, Node 22 from `.nvmrc`): `npm ci` (install scripts off, `.npmrc`), `npm run build`
+(type check, then the bundle), `npx vitest run` (the suite), `npm run dev` (Vite's dev server),
+`npx shadcn@4.24.1 add <component>` (then point its `cn` import at `@/lib/utils`: the CLI's own `cn` package
+is not used; revert any package it adds).
+
+## Interfaces / Contracts
+
+**`api/client.ts`** — one call per contract-C endpoint; URLs absolute on `window.location.origin`; JSON in and
+out; `credentials: 'same-origin'`.
+- `RUNS_REFETCH_MS = 10_000`; `class ApiError {status, body}` (body parsed JSON, else the text);
+  `apiUrl(path)`.
+- `listRuns()`, `getRun(runId)`, `getSession(runId, instance)`, `launchRun(LaunchBody)` (201 `Launched`;
+  409 ApiError with a `Duplicate` body; 422 with `Problems`), `resumeRun(runId)` (202 `Launched`; a refusal 404
+  or 409 `{reason}`), `answer(runId, AnswerBody)`, `steer(runId, SteerBody)`, `status(runId, StatusBody)`,
+  `stop(runId)` (each a `Reply`); design reads `designSchemas()` (`{Topology, SeatSpec, UnitDefinition}`),
+  `seatSchema()` (`/api/design/seat-schema`), `templates()` (keyed by name), `models()` (`{role: [members]}`),
+  `channels()` (`[{name, available, why}]`), `defaultTopology()`, `runTopology(runId)`
+  (`/api/design/runs/{id}/topology`); `check(CheckBody)` (`Problem[]`).
+- Any non-2xx rejects with `ApiError`; any 401 also sets `useAuth.signedOut`.
+- `reportUrl(runId, version)` → `<origin>/api/runs/<id>/reports/<version>/report.html`.
+- `errorText(error)`: the body's `detail` (a string, or FastAPI's list of `{msg}` joined), `text` or `reason`;
+  else "the server answered <status>" (with a short plain-text body appended); a plain `Error`'s message.
+
+**`api/events.ts`** — `connectRunEvents(runId, {onEvent, onConnection}) → close()`; `eventsUrl(runId)`;
+named events `run` (`RunUpdate`), `unit` (`UnitUpdate`), `conversation` (`ConversationEntry`), `activity`
+(`Activity`), and the terminal `end` (`RunUpdate`) and `error` (`StreamError {reason}`), each with `seq` = the
+SSE id. `Connection`: `connecting` (at open), `live` (open), `reconnecting` (a dropped connection the browser
+retries), `ended` (after `end`), `failed` (after `error`), both closed for good; `closed` (by `close()`, or
+refused by the server).
+An event whose data is not JSON is logged to the console and skipped.
+
+**`api/queries.ts`** — `queryKeys` (`runs`, `run(id)`, `session(id, instance)`, `design(what)`,
+`runTopology(id)`; all run keys sit under `['runs']`, so invalidate `queryKeys.runs` with `exact: true` to refetch
+only the list); `useRuns()` (refetch every `RUNS_REFETCH_MS` and on focus), `useRun(runId?)`,
+`useRunSummary(runId?) → RunSummary | null` (fetched, then listed, then the stream's update), `useSeatSchema()`,
+`useModels()`, `useSession(runId, instance |
+null)` (idle for null), `useDesignSchemas()`, `useTemplates()`, `useChannels()`, `useDefaultTopology()` (never
+stale).
+
+**`api/stream.ts`** — `useRunStream(runId | undefined) → Connection`: resets the run's view, connects, applies
+every event to the store, invalidates `queryKeys.session(runId, instance)` (exactly) on `activity`; closes on
+unmount or a run change. Called by `AppShell` only. `reopenRunStream(runId)`: open it again (the store's
+`reopen`, an epoch per run).
+
+**`store/runView.ts`** — `useRunView` {`runs: Record<runId, RunViewState>`, `apply(runId, event)`,
+`setConnection(runId, c)`, `reset(runId)`}; `RunViewState` {`run` (the stream's `RunUpdate`; read the whole
+summary through `useRunSummary`), `units` (by instance), `conversation` (in seq order), `lastSeq`, `connection`, `streamError`}; `epochs`, `reopen(runId)`;
+`emptyRunView()`, `resetRunViewStore()` (tests). `apply`: `run` and `end` merge, `error` keeps its reason, `unit` upserts by instance,
+`conversation` upserts by entry `seq` in seq order, `activity` only moves `lastSeq` (the highest seq applied). **`store/auth.ts`** — `useAuth {signedOut, setSignedOut}`. **`store/theme.ts`** —
+`useTheme {theme: light | dark, setTheme}`, `applyTheme()`, `THEME_KEY` (the key `public/theme-init.js` reads).
+
+**`layout/`** — `AppShell({children?})` (the routed page through `<Outlet/>` when no children), `dayOf(iso)`;
+`SignInPage`; `ErrorBoundary({children, resetKey?})` (a new `resetKey` clears the error without a remount).
+
+**`map/`** — `AgentMap({nodes, edges, selected?, onSelect(id), label, direction?: TB | LR, live?})` (`live`
+false: a working node does not pulse, as for a run no longer running); `MapNode {id, label, sublabel?,
+status?, costUsd?, stoppedBy?, ghost?, problems?}`; `MapEdge {from, to, kind: solid | dashed}`; `StatusNode`;
+`nodeName(node)`; `layoutGraph(nodes, edges, direction = 'TB') → Placed[] {id, x, y (top-left), width,
+height}`; `Direction`; `NODE_SIZE`, `GHOST_SIZE`. An edge naming an unknown node is not drawn (the node lays out as a root until its parent
+arrives). A ghost is named after the one seat whose dashed edge reaches it, so give each (seat, definition) its
+own ghost id; edge ids are `<from>-><to>:<kind>`. Siblings are placed in the order of `nodes`.
+
+**`common/`** — `Segments({segments, className?})`, `segmentsMarkdown(segments, nonce)` (the markdown with box
+tokens; one TooltipProvider per text); `ValueBox({box})` (under a TooltipProvider), `BOX_LETTER`, `BOX_MEANING`, `boxSource(box)`; `StatusDot({value, live?,
+className?})` (a run state takes its status's colour: running → working, finished → filed, died → failed (a
+ring), absent → not started (a ring)), `StatusPill({value, live?, children?})`, `statusWords(value)`,
+`statusVar(status, part)`; `Cost({usd, className?})`, `formatCost(usd)` ("$1.23", "<$0.01" under a
+cent, "$0.00"); `ConfirmPopover({open, title, children?, confirmLabel, onConfirm, onCancel})` (the caller owns
+`open`; confirm calls only `onConfirm`, Cancel and Escape only `onCancel`).
+
+**`app.tsx`** — `createQueryClient()` (production's retry rules), `AppProviders({client, children})` (react-query,
+tooltips, the Toaster: a view raises a notice with `toast(...)` from sonner), `AppRoutes()`: `/` → `/new`, `/new` → `NewRunPage`,
+`/runs/:runId` → `RunPage`, anything else → `/new`, all inside `AppShell`; while signed out, `SignInPage` only.
+
+**Stable accessible names** (module plan §4b; the Vitest tests and the later Playwright module rely on them):
+nav "Runs"; link "New run"; one link per run named by its question, holding a `StatusDot` (`role="img"`, the
+state in words), `aria-current="page"` when open, its text "listening", "Reconnecting…" or "Disconnected"; "No
+runs yet"; a failed runs list `role="alert"`; no `banner` (each page owns its header); buttons "Light theme" and
+"Dark theme" (`aria-pressed`); heading
+"Sign in" with "the link the UI server printed"; a map is a region named by its `label` ("Team map"); a node
+button is named "<label>[, <status words>][, <n> problem(s)]" with `data-status` and `aria-pressed`; a ghost
+node is `role="note"` named "<from label> may spawn <label>"; a box is `[data-box=<kind>]` showing its value, its
+accessible description "<kind>, <handle>"; a `ConfirmPopover` is an `alertdialog` named by its title with
+buttons `confirmLabel` and "Cancel". Rows D and R add theirs (plan §4b).
+
+**`design/`** (row D, the new-run page, on the mockup's new-run page) — `NewRunPage()` (route `/new`) holds one
+draft store per mount (`createDesignStore`, shared through `DesignContext`; a fresh page opens on the default team),
+so nothing of a draft outlives the page.
+- Header: title and team line ("Team: <name> · <n> seats · from <source>"); **Load** (menu: "Default team"; "From a
+  file…" clicks the file input "Topology file"; "From a past run" opens the runs, by question, in the same menu with
+  a "Back" item, a drill-down rather than a flyout: a flyout submenu closes on its way to the pointer without
+  layout (jsdom); a run loads its recorded team, `runTopology`, and its question); **Save** (the topology as
+  `<name>.json`, what Load reads back); **Check**; **Launch**. The header is a `div` (no banner landmark, F2). A
+  file that is not JSON, holds no seats list, a seat that is not an object, or a `schema_version` other than 1 is
+  refused in a `role="alert"` bar (Dismiss); a missing `schema_version` loads (the server's default, 1).
+- The map: `AgentMap` top-down, region "Team map", a node per seat (id by position, so a renamed seat keeps its
+  place; sublabel definition · model, the edit's else the template's), solid parent→child edges, one dashed "may
+  spawn" box per seat whose spawn list is non-empty (`spawnOf`: when the seat's edits name `grant`, that grant's
+  `spawn`, a null grant or one without `spawn` none; else its template's), the legend and the overseer card as
+  overlays. A node's problem count is the problems whose pointer is `/topology/seats/<i>[/…]`.
+- Problems (under the map): "Checking…" (`role="status"`) while a check runs; region "Problems": "No problems
+  found", or one button per problem (path and message) opening the seat its pointer names, or the request panel.
+- Side panel: the "Request" tab or "Seat · <name>" with "Close seat"; a seat is region "Seat <name>" (tabs
+  included). `RequestPanel`: Question, Context, Constraints (one per line), Human channel (`useChannels`; an
+  unavailable channel disabled showing its `why`; default `ui`), Caps (Agents, Depth, Briefs per child into
+  `topology.caps`, empty = null). `toRequest` types the request from the generated `ResearchRequest`: context null
+  when blank, constraints the non-empty trimmed lines. `SeatPanel({index})`: the seat's problems, then RJSF
+  (`@rjsf/shadcn`) over `useSeatSchema()` as sent (unions keep their branches); the uiSchema only orders fields
+  (`name, definition, parent, human, brief, edits`; edits `model, summary, grant, …`), makes the brief's text branch
+  a text area, keeps a cleared name, parent or brief as `''` (`ui:emptyValue`: RJSF's `undefined` would switch the
+  union to null mid-typing; an emptied brief is sent and saved as `null`, `sendable`), shows template strings as placeholders and the template's `grant`, `reach`, `caps` as
+  descriptions (an edited object replaces the template's whole object); `noValidate`, no live validation, no error
+  list, no submit button; `emptyObjectFields: 'skipDefaults'`, so no default is written into a seat. **Add child**
+  (a menu of the definitions the seat's effective spawn list names that have a template) adds `{name:
+  <definition>_<n> (first free n from 1), definition, parent, human: false, brief: null, edits: {}}` and opens it;
+  **Remove seat** (not on the root, `parent` null) hands its children to its parent.
+- `store.ts`: `DesignState {request, channel, topology, source, generation, revision, selected (seat index | null),
+  check: idle | checking | done{problems}, renaming, loadError}`; `editTopology(fn)`, `editSeat(index, seat)`,
+  `load(topology, source, question?)`, `setRequest`, `setChannel`, `select`, `setCheck`, `setLoadError`. Every
+  edit and load bumps `revision` and clears the check. `editSeat` carries a rename to the seat's children (main's
+  ruling D3): the children are taken once, by position, when a rename starts (`childrenOf`: none when another seat
+  holds the old name) and held across its keystrokes (`renaming`), so a name typed on the way that another seat
+  holds takes none of that seat's; any other edit ends the hold.
+- `team.ts` (pure): `toRequest`, `spawnOf`, `modelOf`, `problemSeat`, `teamMap`, `seatNodeId`, `freeName`,
+  `addChild`, `removeSeat`, `childrenOf`, `replaceSeat`, `sendable` (an emptied brief as `null`, for Check, Launch and
+  Save).
+- Check posts `{request, topology, channel}`; an answer to an older draft (the revision moved) is not shown. Launch:
+  an empty question toasts "Write a question first." and sends nothing; else it checks; an edit during that check
+  aborts ("The team or request changed while it was checked; press Launch again."); problems stop it; else it posts
+  exactly the checked body: 201 navigates to `/runs/<id>` (the runs list refetched); 409 `Duplicate` opens
+  `DuplicateDialog` (alertdialog: "Open it", "Launch as new run" posting the same body with `new_id: true`, "Resume
+  it" only for `run_state` stopped, failed or died, then `resumeRun` and navigate, "Cancel"); 422 `Problems` listed
+  as Check's (unless the draft changed meanwhile). Load, Check and Launch are disabled while a check or launch runs.
+- `validator.ts`: `CfworkerValidator` implements RJSF's `ValidatorType` over @cfworker/json-schema (Ajv's code
+  generation is refused by the CSP): one cfworker `Validator` per (root, schema), built from deep copies (cfworker
+  marks the objects it reads), each `#…` reference resolved against the root registered under a fixed base URI,
+  draft 2020-12, all errors; object members holding `undefined` read as absent (as Ajv); `isValid` answers false for
+  no value or a schema it cannot read (warned); `validateFormData` maps errors to RJSF's property paths, with
+  `transformErrors` and `customValidate`. `seatValidator` is the form's. `@rjsf/core`'s import of
+  `@rjsf/validator-ajv8` (its test registry) is aliased to an empty stub (`src/lib/rjsf-no-ajv.ts`).
+New-run names (plan §4b, as built): region "Team map" (seat buttons, "may spawn" notes), textboxes "Question",
+"Context", "Constraints", combobox "Human channel", buttons "Load" (menuitems "Default team", "From a file…", "From a
+past run", runs by question, "Back"), file input "Topology file", "Save", "Check", "Launch", region "Problems" ("No
+problems found"), region "Seat <name>" with "Close seat", "Add child" (menuitems by definition), "Remove seat",
+alertdialog with "Open it", "Launch as new run", "Resume it", "Cancel".
+
+**`run/`** (row R, the run view, on the mockup's run page) — `RunPage()` (route `/runs/:runId`) renders
+`RunView` keyed by the run id, so typed words, the selection, an open confirmation or a request in flight never
+carry over to another run. It reads the store (`useRunView`: units, conversation) and `useRunSummary`; it opens
+no stream (the shell does). Selection is the URL's `?unit=<instance>` (a node, the overseer card; "Close
+session" or the Conversation tab clears it).
+- Header (in `<main>`): the question as `h1`, a state pill (`StatusDot` of the run state), run id, started, the
+  channel in words, cost; "Report v<latest>" (`ReportMenu`, disabled with no reports): every version latest
+  first, each `report.html` / `report.pdf` / `report.tex` a menuitem link (`reportFileUrl`, `target="_blank"`,
+  `rel="noopener noreferrer"`); "Resume" only when the summary's `resumable` is true; "Stop" while `running`.
+  Both behind a `ConfirmPopover` ("Resume" / "Stop run"); resume → `resumeRun` (202), `reopenRunStream`, the run
+  and runs-list queries refetched; stop → `stop`; each reply or refusal a toast (`showReply` / `showError`).
+- `RunMap({run, units, selected, onSelect})`: `AgentMap direction="LR"` ("Team map") over `treeOf(units)`: units
+  of kind `unit` and `colead` (a co-lead under its holder, its `parent`), sublabel `definition · model`, status,
+  cost, "stopped by X"; the overseer (kind `overseer`) a region "Overseer" beside it (its `StatusDot`, cost, a
+  button opening its session); the status legend with counts of the tree's units; a banner for a run not running
+  (`role="status"`, the summary's `error` appended).
+- `SessionPanel({runId, unit, running})`, keyed by instance: region "Session <instance>"; `useSession` (the shell
+  invalidates it on that unit's `activity`); each turn's entries by kind: `system` a collapsed "System prompt",
+  `user` "Received", `assistant` through `Segments`, `tool_call` a button named by the tool with `aria-expanded`,
+  opening on its arguments (JSON) and the `tool_result` of its `call_id` in the same turn (plain text with boxes
+  drawn; `is_error` marked "error", the result headed "Error"), a result with no call drawn on its own; the
+  session's `cost_usd`. Steer box: textbox and button "Steer <instance>", enabled only when the run is running and
+  the unit's `can_steer`, else disabled with the reason as placeholder; posts `steer({to, text})`.
+- `ConversationPanel({run, entries, onStop})`: region "Conversation"; entries in the store's seq order: question
+  (sender, "waiting for you" when `open`), report (its version, an "Open" link to its `report.html`), reply (its
+  `source`: "via Telegram", "via this page", "via the terminal"; the query it answers), notice; text through
+  `Segments`. One textbox "Message" and "Send" (Enter sends, Shift+Enter a newline): plain text answers
+  `openQuery(entries)`, the open question or report (`open` true, a `query_id`) of the highest seq, by its
+  `query_id` (no open entry: a notice, nothing sent); "/" lists buttons "/status", "/steer", "/stop";
+  `/status [question]`, `/steer <unit> <text>`, `/stop` (the page's stop confirmation); another `/word` is refused
+  as an unknown command; "Status" sends an empty question. One request at a time; the box is emptied only when the
+  server took the request (`ok`) and still holds what was sent, so a refused or failed text stays. A run not
+  running: the box disabled, its placeholder the read-only text.
+- `notify.ts`: `showReply(reply)` (an error toast when `ok` is false), `showError(error)` (`errorText`),
+  `REPORT_FILES`, `reportFileUrl(runId, version, file)`, `clock(iso)`, `dateTime(iso)`.
+Run-view names (plan §4b, as built): region "Team map", region "Overseer", region "Session <instance>" with
+"Steer <instance>" (textbox and button) and tool-call buttons (`aria-expanded`), "Close session", region
+"Conversation" with textbox "Message", buttons "Send", "Status", "Stop" and the command buttons, header buttons
+"Report v<n>" (menuitems "report.html|pdf|tex"), "Resume", "Stop", alertdialogs "Stop this run?" ("Stop run",
+"Cancel") and "Resume this run?" ("Resume", "Cancel").
+
+## Dependencies
+
+- **Contract C** (the UI server's HTTP API, master plan §5): every path in `api/client.ts` and `api/events.ts`;
+  shapes from `src/types/api.ts`.
+- **Contract D** (the theme, `ui/theme/theme.css`, imported once by `src/index.css`): variables in shadcn's
+  naming (light, and `.dark`), plus `--status-<value>[-fg|-bg]` for `not_started | working | waiting | filed |
+  failed | stopped`, `--box-<kind>[-bg]` for `evidence | choice | fixed | paper`, `--canvas[-dot]`,
+  `--animate-status-pulse`, the fonts, each mapped to a Tailwind colour by its `@theme inline`. No file here
+  defines a colour (shadcn's copied components keep their own `bg-black/50` overlay and `text-white` on
+  destructive).
+- **Packages** (`package.json`, locked by `package-lock.json`): react / react-dom 19.3.1, react-router 8.5.3,
+  @tanstack/react-query 5.108.6, zustand 5.1.0, @xyflow/react 13.0.3, @dagrejs/dagre 3.1.4, streamdown 2.8.1,
+  radix-ui 1.8.3, class-variance-authority 0.7.1, clsx 2.1.1, tailwind-merge 3.7.3, lucide-react 1.88.0, sonner
+  2.0.8, @fontsource-variable/inter and /jetbrains-mono 5.3.1; build:
+  vite 8.4.1, @vitejs/plugin-react 6.3.1, tailwindcss and @tailwindcss/vite 4.3.5, tw-animate-css 1.4.0, shadcn
+  4.24.1 (CLI, and its `tailwind.css` variants), typescript 7.0.2; tests: vitest 5.1.2, jsdom 31, msw 3.0.9,
+  eventsource 5.1.7, Testing Library; types: json-schema-to-typescript 16.0.0. @rjsf/core, @rjsf/shadcn, @rjsf/utils 6.11.1 and @cfworker/json-schema 4.1.8 (row D: the seat form and its validator).
+- **Dependants:** rows D and R import only F's exports; `ui/server` serves `dist/`; `tests/test_ui_web.py`.
+
+## Dictionary-level reference
+
+| Symbol | File | Meaning |
+|---|---|---|
+| `RUNS_REFETCH_MS` | api/client.ts | runs list refetch period, 10 s (Q10) |
+| `ApiError` | api/client.ts | a non-2xx answer: `status`, parsed `body` |
+| `apiUrl` | api/client.ts | a path on the page's origin |
+| `listRuns` … `check` | api/client.ts | one contract-C endpoint each |
+| `reportUrl` | api/client.ts | a report version's page |
+| `errorText` | api/client.ts | the message a person reads for an error |
+| `Connection` | api/events.ts | `connecting \| live \| reconnecting \| ended \| failed \| closed` |
+| `RunEvent` | api/events.ts | a named stream event with its `seq` |
+| `StreamHandlers` | api/events.ts | `onEvent`, `onConnection` |
+| `eventsUrl`, `connectRunEvents` | api/events.ts | the stream's URL; open it, get `close` |
+| `queryKeys` | api/queries.ts | react-query keys |
+| `useRuns` … `useDefaultTopology`, `useRun`, `useRunSummary`, `useSeatSchema`, `useModels` | api/queries.ts | react-query hooks; the open run's summary |
+| `createQueryClient` | app.tsx | the app's query client |
+| `useRunStream`, `reopenRunStream` | api/stream.ts | the open run's stream into the store; open it again |
+| `Segment`, `BoxKind`, `UnitStatus`, `RunState`, `UnitKind`, `isBox` | types/view.ts | names for parts of the contract types |
+| `useTheme`, `applyTheme`, `Theme` | store/theme.ts | light or dark |
+| `useRunView`, `RunViewState`, `RunViewStore`, `emptyRunView`, `resetRunViewStore` | store/runView.ts | live run views |
+| `useAuth` | store/auth.ts | signed-out flag |
+| `AppShell` | layout/AppShell.tsx | sidebar and page; opens the stream |
+| `SignInPage` | layout/SignInPage.tsx | shown after a 401 |
+| `ErrorBoundary` | layout/ErrorBoundary.tsx | a page's drawing error, shown |
+| `AgentMap`, `AgentMapProps`, `StatusNode`, `nodeName` | map/AgentMap.tsx | the map and its node |
+| `layoutGraph`, `Placed`, `Direction`, `NODE_SIZE`, `GHOST_SIZE` | map/layout.ts | dagre layout |
+| `MapNode`, `MapEdge` | map/types.ts | the map's input |
+| `Segments`, `segmentsMarkdown` | common/Segments.tsx | markdown with server-drawn boxes |
+| `ValueBox`, `BOX_LETTER`, `BOX_MEANING`, `boxSource` | common/ValueBox.tsx | one value box |
+| `StatusDot`, `StatusPill`, `statusWords`, `statusVar` | common/StatusDot.tsx | a status as a dot or a pill |
+| `dayOf`, `Day` | layout/AppShell.tsx | a run's sidebar group |
+| `Toaster` | components/ui/sonner.tsx | notices |
+| `Cost`, `formatCost` | common/Cost.tsx | dollars |
+| `ConfirmPopover`, `ConfirmPopoverProps` | common/ConfirmPopover.tsx | a blocking confirmation |
+| `AppProviders`, `AppRoutes` | app.tsx | providers; routes |
+| `cn` | lib/utils.ts | class names, Tailwind conflicts resolved |
+| `sourceHash` | vite.config.ts | the bundle's source hash (Freshness) |
+| `NewRunPage` | design/NewRunPage.tsx | the new-run page, one draft per mount |
+| `RequestPanel`, `SeatPanel`, `DuplicateDialog` | design/*.tsx | the request, the open seat's form, the 409 dialog |
+| `createDesignStore`, `DesignContext`, `useDesign`, `useDesignStore`, `DesignState`, `CheckState` | design/store.ts | the page's draft |
+| `toRequest`, `RequestDraft`, `sendable`, `spawnOf`, `modelOf`, `problemSeat`, `teamMap`, `seatNodeId`, `freeName`, `addChild`, `removeSeat`, `childrenOf`, `replaceSeat` | design/team.ts | reads and edits of a topology |
+| `CfworkerValidator`, `seatValidator` | design/validator.ts | RJSF's validator over @cfworker/json-schema |
+| `RunPage`, `RunView` | run/RunPage.tsx | the run view, remounted per run |
+| `RunMap`, `treeOf` | run/RunMap.tsx | the instance tree, overseer card, legend, banner |
+| `SessionPanel` | run/SessionPanel.tsx | one unit's session and its steer box |
+| `ConversationPanel`, `openQuery` | run/ConversationPanel.tsx | the human edge, the message box and commands |
+| `showReply`, `showError`, `REPORT_FILES`, `reportFileUrl`, `clock`, `dateTime` | run/notify.ts | notices, report links, local times |
+
+## Changelog
+
+- 2026-12-07 — Row F (foundation) built: Tailwind v4 and shadcn/ui (14 components; `cn` from `lib/utils`, the
+  CLI's `cn` package declined), the theme fallback (contract D's names), the source-hash build plugin, the
+  contract-C client, the SSE stream with its connection states, react-query hooks, the run-view store, the
+  shell (runs list, topbar, sign-in, error boundary), the React Flow map with dagre layout and status nodes,
+  segments with server-drawn boxes, status dot, cost, confirmation popover; the bundle built into `dist/`.
+- 2026-12-07 — Row F review (`logs/dev/reviews/ui_web_F.md`) fixed: a conversation entry re-sent under its seq
+  replaces the one held; a `run` event (`{state, cost_usd}`) merges, the summary read through `useRunSummary`;
+  boxes drawn by private-use tokens and a rehype step, so a box survives code spans, code blocks and `!`; any
+  non-box segment is text; `errorText` reads `Problems`; an error boundary around the shell; `createQueryClient`;
+  edge ids carry their kind; the source walk skips dangling symlinks and prunes `dist`/`node_modules`; a bundle
+  CSP test.
+- 2026-12-07 — Row F2: the contract synced (types from the server's OpenAPI file: `RunSummary.id`, `plain` and
+  `box` segments with `locator`, `UnitUpdate`, `RunUpdate`, `Activity`; `seatSchema`, `models`, the design
+  run-topology path); ui/theme/theme.css imported (the fallback deleted) with the bundled fonts; the mockup's
+  shell (no top bar; sidebar grouped by day with the open run's live state, "listening" and "Reconnecting…", the
+  server address and the light/dark switch), its ValueBox (tooltip, a paper box's locator) and its map look;
+  sonner's Toaster; `layoutGraph`/`AgentMap` direction (TB | LR); a finished run's terminal `end` event closes
+  the stream for good (`ended`).
+- 2026-12-07 — Row F2 review (`logs/dev/reviews/ui_web_F2.md`) and addendum: a terminal `error {reason}` closes
+  the stream for good and shows its reason on the run; `reopenRunStream`; the open run's entry before the list
+  holds it; "Reconnecting…"/"Disconnected" as `role="status"`; the system theme followed until one is chosen; one
+  tooltip provider per text; `AgentMap`'s `live`.
+- 2026-12-07 — Row R (the run view) built on the mockup's run page: header with Report menu, Resume and Stop
+  behind confirmations; the instance tree left to right with the overseer card and legend; the session panel
+  with tool calls opening on their results and "Steer <unit>"; the conversation with one message box answering
+  the latest open entry and the /status, /steer, /stop commands. Review (`logs/dev/reviews/ui_web_R.md`) fixed:
+  the page remounted per run (typed words were sent to another run), the session keyed by unit, the resume toast
+  says "Resume started", the answer's target named beside Send.
+- 2026-12-07 — Rows F3 and F4: a stream that ended keeps watching and opens one fresh stream when a list fetched
+  after the end shows the run running (ui_server S2b F1); the theme drawn before first paint by
+  `public/theme-init.js` (main's ruling F2-b).
+- 2026-12-07 — Rows F3/F4 review (`logs/dev/reviews/ui_web_F3.md`): the watch orders by update counts, not the
+  clock; `THEME_KEY` shared with the head script (a
+  test); the system-theme listener falls back to `addListener` (Safari before 14).
+- 2026-12-07 — Row D (the new-run page) built on the mockup's layout: Load (default, file, a past run's team and
+  question, drill-down), Save, Check, Launch with the duplicate dialog; the team map with one "may spawn" box per
+  seat; the request panel typed from `ResearchRequest`; the seat form RJSF over the server's seat schema, unwritten
+  defaults, a uiSchema only; Add child, Remove seat, a rename carrying its children (main's ruling D3); RJSF's
+  validator over @cfworker/json-schema. Review (`logs/dev/reviews/ui_web_D.md`) fixed: Launch posts exactly what was
+  checked and stops when the draft changed during the check; stale answers dropped and tested; a cleared text stays
+  text; object edits described against their template; undefined members absent in validation; seat files checked.
+- 2026-12-07 — Row D: an emptied brief is sent and saved as `null` (main's ruling: the brief's schema says null for
+  none and a blank one is refused); the form keeps `''`, so its text box stays (`team.sendable`).
+- 2026-12-07 — Module close (coordinator): rows F, F2, F3, F4, D, R merged on `module-ui_web`; the tests'
+  harness documented (Architecture, "Tests"); Vitest 127 passed, tsc and the build clean, pytest `test_ui_web` 5.

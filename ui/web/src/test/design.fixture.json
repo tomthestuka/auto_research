@@ -1,0 +1,962 @@
+{
+ "seatSchema": {
+  "additionalProperties": false,
+  "description": "One starting seat of a run: a unit instance the human spawns before launch.",
+  "properties": {
+   "name": {
+    "description": "The seat's instance name, unique in the run and its receipt source unless its definition names one: letters, digits and underscores, starting with a letter, at most 40 characters.",
+    "title": "Name",
+    "type": "string"
+   },
+   "definition": {
+    "description": "The definition the seat instantiates (config/units/<definition>.yaml), by name.",
+    "title": "Definition",
+    "type": "string",
+    "enum": [
+     "analyst",
+     "librarian_io",
+     "reviewer"
+    ]
+   },
+   "parent": {
+    "anyOf": [
+     {
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "description": "The seat this seat reports to, by name; null for the root (exactly one seat).",
+    "title": "Parent"
+   },
+   "human": {
+    "default": false,
+    "description": "Whether the seat holds the human edge: its reports go to the human, the human's reply starts its next turn. The root only.",
+    "title": "Human",
+    "type": "boolean"
+   },
+   "brief": {
+    "anyOf": [
+     {
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "description": "The seat's first brief, written by the human before launch, as a parent briefs a child it spawns; null for none.",
+    "title": "Brief"
+   },
+   "edits": {
+    "additionalProperties": false,
+    "description": "Field edits over the definition (field -> value), checked as a launch seat edit is.",
+    "title": "Edits",
+    "type": "object",
+    "properties": {
+     "summary": {
+      "description": "What the unit is for, in one plain line; shown to the units that may spawn it, to the overseer and in /help.",
+      "minLength": 1,
+      "pattern": "^[^\\r\\n]+$",
+      "title": "Summary",
+      "type": "string"
+     },
+     "source": {
+      "anyOf": [
+       {
+        "pattern": "^[A-Za-z][A-Za-z0-9_\\-]*$",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "The prefix of the receipt handles the unit mints (`<source>:<letter><n>`); absent, it is the instance's name (e.g. spectral_fit).",
+      "title": "Source"
+     },
+     "model": {
+      "description": "The model the unit runs on, from models.yaml: a role (its first member runs) or one member of it, `<role>/<member>`.",
+      "title": "Model",
+      "type": "string",
+      "enum": [
+       "reviewer/claude_fable_5",
+       "reviewer/gpt_5_6_sol",
+       "analyst/claude_sonnet_5",
+       "analyst/gpt_5_6",
+       "analyst/claude_opus_5",
+       "coder/deepseek-flash",
+       "analyst_colead/gpt_5_6",
+       "librarian_io/claude_sonnet_5",
+       "status_monitor/gpt_5_6_luna",
+       "overseer/claude_opus_5"
+      ]
+     },
+     "prompt": {
+      "description": "The unit's prompt file in prompts/; the shared conventions.md is loaded before it.",
+      "title": "Prompt",
+      "type": "string"
+     },
+     "report": {
+      "description": "The report the unit files through turn_end: its type and the fields it may write.",
+      "title": "Report",
+      "type": "string"
+     },
+     "tool_sets": {
+      "description": "The harness tool sets the unit declares, by name (report and channel tools come with every unit).",
+      "items": {
+       "type": "string"
+      },
+      "title": "Tool Sets",
+      "type": "array"
+     },
+     "execution": {
+      "description": "Whether the unit has an execution backend: a persistent REPL and a shell, jailed; true for every unit of the team and the co-lead (only the overseer has none).",
+      "title": "Execution",
+      "type": "boolean"
+     },
+     "toolkits": {
+      "description": "The toolkits (orchestration.yaml `toolkits:` names) whose tools the unit runs.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Toolkits",
+      "type": "array"
+     },
+     "grant": {
+      "anyOf": [
+       {
+        "$ref": "#/$defs/Grant"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The unit's allow-list: the definitions it may spawn, the toolkits it may author tools into, and optional lower caps; null: it spawns none and authors none."
+     },
+     "caps": {
+      "$ref": "#/$defs/UnitCaps",
+      "description": "The unit's caps, each by its orchestration.yaml key."
+     },
+     "reach": {
+      "$ref": "#/$defs/ReachSpec",
+      "description": "The places the unit reads and writes and the store role it holds."
+     }
+    }
+   }
+  },
+  "required": [
+   "name",
+   "definition"
+  ],
+  "title": "SeatSpec",
+  "type": "object",
+  "$defs": {
+   "Grant": {
+    "additionalProperties": false,
+    "description": "A unit's allow-list (CLAUDE.md \u00a79.7 Grants; user rulings 2026-11-29): the definitions it\nmay spawn as child units, the toolkits it may author tools into through the coding pipeline\n(kind B), and run-wide caps lower than the run's for the spawns it and its descendants make. A\nstarting unit's comes from its template (edited at launch); a spawned unit's is the one its parent\nset at the spawn, within the parent's own. Empty lists hold nothing (least privilege).",
+    "properties": {
+     "spawn": {
+      "default": [],
+      "description": "The definitions (config/units/<name>.yaml stems) the unit may spawn, by name; [] spawns none.",
+      "items": {
+       "pattern": "^[a-z][a-z0-9_]*$",
+       "type": "string"
+      },
+      "title": "Spawn",
+      "type": "array"
+     },
+     "author_tools": {
+      "default": [],
+      "description": "The toolkits (orchestration.yaml `toolkits:` names) the unit may brief the coding pipeline to author a tool into; [] authors none. One toolkit per unit today.",
+      "items": {
+       "pattern": "^[a-z][a-z0-9_]*$",
+       "type": "string"
+      },
+      "title": "Author Tools",
+      "type": "array"
+     },
+     "max_agents": {
+      "anyOf": [
+       {
+        "minimum": 1,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "A lower cap on the run's unit count for the spawns this unit and its descendants make (every instance of the run counted, starting units included); null: the run's.",
+      "title": "Max Agents"
+     },
+     "max_depth": {
+      "anyOf": [
+       {
+        "minimum": 1,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "A lower cap on the generation (starting units are 0) a spawn by this unit or its descendants may create; null: the run's.",
+      "title": "Max Depth"
+     }
+    },
+    "title": "Grant",
+    "type": "object"
+   },
+   "ReachSpec": {
+    "additionalProperties": false,
+    "description": "Where a unit's processes may reach, by place NAME (``units.reach.PLACES``), resolved to folders per\ninstance (``units.reach.resolve_reach``); and which store role it holds in which store. A unit also\nreads its own toolkits' checkouts and holds a private ``/tmp`` and home, without naming them.",
+    "properties": {
+     "read": {
+      "description": "The places the unit reads (bound read-only): run, runs, papers, toolkits, software.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Read",
+      "type": "array"
+     },
+     "write": {
+      "description": "The places the unit writes (bound writable): own, its instance's folder, or none.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Write",
+      "type": "array"
+     },
+     "stores": {
+      "additionalProperties": {
+       "enum": [
+        "reader",
+        "producer"
+       ]
+      },
+      "description": "The store the unit holds keys to, by its stores: name, with the role it holds there (reader: pinned reads; producer: also writes); at most one store, or none.",
+      "maxProperties": 1,
+      "title": "Stores",
+      "type": "object"
+     },
+     "network": {
+      "description": "Whether the unit's processes reach the network: its REPL and shell are jailed without it when false. Its agent runtime keeps its model API.",
+      "title": "Network",
+      "type": "boolean"
+     },
+     "environments": {
+      "anyOf": [
+       {
+        "items": {
+         "pattern": "^[a-z0-9][a-z0-9_\\-]{0,50}$",
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "const": "all",
+        "type": "string"
+       }
+      ],
+      "description": "The software environments the unit may list, choose for its shell and run tools in, by name as list_env shows them, besides its own default one; all: every environment its toolkit's catalogue lists, as built during the run. An empty list: its default one only (a unit without execution holds none).",
+      "title": "Environments"
+     }
+    },
+    "required": [
+     "read",
+     "write",
+     "stores",
+     "network",
+     "environments"
+    ],
+    "title": "ReachSpec",
+    "type": "object"
+   },
+   "UnitCaps": {
+    "additionalProperties": false,
+    "description": "The unit's caps that differ between roles, each named by its ``orchestration.yaml`` key.",
+    "properties": {
+     "react_loop": {
+      "description": "The orchestration.yaml key holding this unit's tool budget: the model turns that call a tool costing budget, per turn.",
+      "title": "React Loop",
+      "type": "string"
+     }
+    },
+    "required": [
+     "react_loop"
+    ],
+    "title": "UnitCaps",
+    "type": "object"
+   }
+  }
+ },
+ "templates": {
+  "analyst": {
+   "name": "analyst",
+   "summary": "Does the analysis its brief asks for with the toolkit's tools on data, and reports the results it produced.",
+   "source": null,
+   "model": "analyst",
+   "prompt": "analyst.md",
+   "report": "analyst_report",
+   "tool_sets": [
+    "read_file",
+    "web"
+   ],
+   "execution": true,
+   "toolkits": [
+    "research_toolkit"
+   ],
+   "grant": {
+    "spawn": [
+     "analyst",
+     "librarian_io",
+     "reviewer"
+    ],
+    "author_tools": [],
+    "max_agents": null,
+    "max_depth": null
+   },
+   "caps": {
+    "react_loop": "react_loop_cap"
+   },
+   "reach": {
+    "read": [
+     "runs",
+     "software",
+     "papers",
+     "toolkits"
+    ],
+    "write": [
+     "own"
+    ],
+    "stores": {
+     "db": "producer"
+    },
+    "network": true,
+    "environments": "all"
+   }
+  },
+  "librarian_io": {
+   "name": "librarian_io",
+   "summary": "Searches and reads the literature, and files what the papers say with where it says it.",
+   "source": "lib",
+   "model": "librarian_io",
+   "prompt": "librarian_io.md",
+   "report": "literature_report",
+   "tool_sets": [
+    "literature"
+   ],
+   "execution": true,
+   "toolkits": [
+    "research_toolkit"
+   ],
+   "grant": {
+    "spawn": [
+     "analyst",
+     "librarian_io",
+     "reviewer"
+    ],
+    "author_tools": [],
+    "max_agents": null,
+    "max_depth": null
+   },
+   "caps": {
+    "react_loop": "librarian_react_loop_cap"
+   },
+   "reach": {
+    "read": [
+     "software"
+    ],
+    "write": [
+     "own"
+    ],
+    "stores": {
+     "db": "reader"
+    },
+    "network": true,
+    "environments": "all"
+   }
+  },
+  "reviewer": {
+   "name": "reviewer",
+   "summary": "Reviews the team's results against the literature, briefs its children, and writes the report its parent receives.",
+   "source": "rev",
+   "model": "reviewer",
+   "prompt": "reviewer.md",
+   "report": "reviewer_report",
+   "tool_sets": [
+    "read_file",
+    "web",
+    "papers"
+   ],
+   "execution": true,
+   "toolkits": [
+    "research_toolkit"
+   ],
+   "grant": {
+    "spawn": [
+     "analyst",
+     "librarian_io",
+     "reviewer"
+    ],
+    "author_tools": [],
+    "max_agents": null,
+    "max_depth": null
+   },
+   "caps": {
+    "react_loop": "react_loop_cap"
+   },
+   "reach": {
+    "read": [
+     "run",
+     "papers",
+     "toolkits",
+     "software"
+    ],
+    "write": [
+     "own"
+    ],
+    "stores": {
+     "db": "reader"
+    },
+    "network": true,
+    "environments": "all"
+   }
+  }
+ },
+ "schemas": {
+  "Topology": {
+   "$defs": {
+    "SeatSpec": {
+     "additionalProperties": false,
+     "description": "One starting seat of a run: a unit instance the human spawns before launch.",
+     "properties": {
+      "name": {
+       "description": "The seat's instance name, unique in the run and its receipt source unless its definition names one: letters, digits and underscores, starting with a letter, at most 40 characters.",
+       "title": "Name",
+       "type": "string"
+      },
+      "definition": {
+       "description": "The definition the seat instantiates (config/units/<definition>.yaml), by name.",
+       "pattern": "^[a-z][a-z0-9_]*$",
+       "title": "Definition",
+       "type": "string"
+      },
+      "parent": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null,
+       "description": "The seat this seat reports to, by name; null for the root (exactly one seat).",
+       "title": "Parent"
+      },
+      "human": {
+       "default": false,
+       "description": "Whether the seat holds the human edge: its reports go to the human, the human's reply starts its next turn. The root only.",
+       "title": "Human",
+       "type": "boolean"
+      },
+      "brief": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null,
+       "description": "The seat's first brief, written by the human before launch, as a parent briefs a child it spawns; null for none.",
+       "title": "Brief"
+      },
+      "edits": {
+       "additionalProperties": true,
+       "description": "Field edits over the definition (field -> value), checked as a launch seat edit is.",
+       "title": "Edits",
+       "type": "object"
+      }
+     },
+     "required": [
+      "name",
+      "definition"
+     ],
+     "title": "SeatSpec",
+     "type": "object"
+    },
+    "TopologyCaps": {
+     "additionalProperties": false,
+     "description": "The run's caps under this topology, each at most the run's configured value (``orchestration.yaml``);\nnull: the run's.",
+     "properties": {
+      "max_agents": {
+       "anyOf": [
+        {
+         "minimum": 1,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null,
+       "description": "Unit instances the run creates, starting seats included; null: the run's.",
+       "title": "Max Agents"
+      },
+      "max_depth": {
+       "anyOf": [
+        {
+         "minimum": 0,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null,
+       "description": "Generations of spawned units below the starting seats (depth 0); null: the run's.",
+       "title": "Max Depth"
+      },
+      "max_briefs": {
+       "anyOf": [
+        {
+         "minimum": 1,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null,
+       "description": "Briefs a parent hands one child: its spawn's and each rebrief; null: the run's.",
+       "title": "Max Briefs"
+      }
+     },
+     "title": "TopologyCaps",
+     "type": "object"
+    }
+   },
+   "additionalProperties": false,
+   "description": "A run's starting team: seats in one tree under a root holding the human edge, and the run's caps.",
+   "properties": {
+    "schema_version": {
+     "const": 1,
+     "default": 1,
+     "description": "The version of this file's shape.",
+     "title": "Schema Version",
+     "type": "integer"
+    },
+    "name": {
+     "description": "The topology's name.",
+     "pattern": "^[a-z][a-z0-9_]*$",
+     "title": "Name",
+     "type": "string"
+    },
+    "seats": {
+     "description": "The starting seats; exactly one is the root (no parent).",
+     "items": {
+      "$ref": "#/$defs/SeatSpec"
+     },
+     "title": "Seats",
+     "type": "array"
+    },
+    "caps": {
+     "$ref": "#/$defs/TopologyCaps",
+     "description": "The run's caps under this topology."
+    }
+   },
+   "required": [
+    "name",
+    "seats"
+   ],
+   "title": "Topology",
+   "type": "object"
+  },
+  "SeatSpec": {
+   "additionalProperties": false,
+   "description": "One starting seat of a run: a unit instance the human spawns before launch.",
+   "properties": {
+    "name": {
+     "description": "The seat's instance name, unique in the run and its receipt source unless its definition names one: letters, digits and underscores, starting with a letter, at most 40 characters.",
+     "title": "Name",
+     "type": "string"
+    },
+    "definition": {
+     "description": "The definition the seat instantiates (config/units/<definition>.yaml), by name.",
+     "pattern": "^[a-z][a-z0-9_]*$",
+     "title": "Definition",
+     "type": "string"
+    },
+    "parent": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "The seat this seat reports to, by name; null for the root (exactly one seat).",
+     "title": "Parent"
+    },
+    "human": {
+     "default": false,
+     "description": "Whether the seat holds the human edge: its reports go to the human, the human's reply starts its next turn. The root only.",
+     "title": "Human",
+     "type": "boolean"
+    },
+    "brief": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "The seat's first brief, written by the human before launch, as a parent briefs a child it spawns; null for none.",
+     "title": "Brief"
+    },
+    "edits": {
+     "additionalProperties": true,
+     "description": "Field edits over the definition (field -> value), checked as a launch seat edit is.",
+     "title": "Edits",
+     "type": "object"
+    }
+   },
+   "required": [
+    "name",
+    "definition"
+   ],
+   "title": "SeatSpec",
+   "type": "object"
+  },
+  "UnitDefinition": {
+   "$defs": {
+    "Grant": {
+     "additionalProperties": false,
+     "description": "A unit's allow-list (CLAUDE.md \u00a79.7 Grants; user rulings 2026-11-29): the definitions it\nmay spawn as child units, the toolkits it may author tools into through the coding pipeline\n(kind B), and run-wide caps lower than the run's for the spawns it and its descendants make. A\nstarting unit's comes from its template (edited at launch); a spawned unit's is the one its parent\nset at the spawn, within the parent's own. Empty lists hold nothing (least privilege).",
+     "properties": {
+      "spawn": {
+       "default": [],
+       "description": "The definitions (config/units/<name>.yaml stems) the unit may spawn, by name; [] spawns none.",
+       "items": {
+        "pattern": "^[a-z][a-z0-9_]*$",
+        "type": "string"
+       },
+       "title": "Spawn",
+       "type": "array"
+      },
+      "author_tools": {
+       "default": [],
+       "description": "The toolkits (orchestration.yaml `toolkits:` names) the unit may brief the coding pipeline to author a tool into; [] authors none. One toolkit per unit today.",
+       "items": {
+        "pattern": "^[a-z][a-z0-9_]*$",
+        "type": "string"
+       },
+       "title": "Author Tools",
+       "type": "array"
+      },
+      "max_agents": {
+       "anyOf": [
+        {
+         "minimum": 1,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null,
+       "description": "A lower cap on the run's unit count for the spawns this unit and its descendants make (every instance of the run counted, starting units included); null: the run's.",
+       "title": "Max Agents"
+      },
+      "max_depth": {
+       "anyOf": [
+        {
+         "minimum": 1,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null,
+       "description": "A lower cap on the generation (starting units are 0) a spawn by this unit or its descendants may create; null: the run's.",
+       "title": "Max Depth"
+      }
+     },
+     "title": "Grant",
+     "type": "object"
+    },
+    "ReachSpec": {
+     "additionalProperties": false,
+     "description": "Where a unit's processes may reach, by place NAME (``units.reach.PLACES``), resolved to folders per\ninstance (``units.reach.resolve_reach``); and which store role it holds in which store. A unit also\nreads its own toolkits' checkouts and holds a private ``/tmp`` and home, without naming them.",
+     "properties": {
+      "read": {
+       "description": "The places the unit reads (bound read-only): run, runs, papers, toolkits, software.",
+       "items": {
+        "type": "string"
+       },
+       "title": "Read",
+       "type": "array"
+      },
+      "write": {
+       "description": "The places the unit writes (bound writable): own, its instance's folder, or none.",
+       "items": {
+        "type": "string"
+       },
+       "title": "Write",
+       "type": "array"
+      },
+      "stores": {
+       "additionalProperties": {
+        "enum": [
+         "reader",
+         "producer"
+        ]
+       },
+       "description": "The store the unit holds keys to, by its stores: name, with the role it holds there (reader: pinned reads; producer: also writes); at most one store, or none.",
+       "maxProperties": 1,
+       "title": "Stores",
+       "type": "object"
+      },
+      "network": {
+       "description": "Whether the unit's processes reach the network: its REPL and shell are jailed without it when false. Its agent runtime keeps its model API.",
+       "title": "Network",
+       "type": "boolean"
+      },
+      "environments": {
+       "anyOf": [
+        {
+         "items": {
+          "pattern": "^[a-z0-9][a-z0-9_\\-]{0,50}$",
+          "type": "string"
+         },
+         "type": "array"
+        },
+        {
+         "const": "all",
+         "type": "string"
+        }
+       ],
+       "description": "The software environments the unit may list, choose for its shell and run tools in, by name as list_env shows them, besides its own default one; all: every environment its toolkit's catalogue lists, as built during the run. An empty list: its default one only (a unit without execution holds none).",
+       "title": "Environments"
+      }
+     },
+     "required": [
+      "read",
+      "write",
+      "stores",
+      "network",
+      "environments"
+     ],
+     "title": "ReachSpec",
+     "type": "object"
+    },
+    "UnitCaps": {
+     "additionalProperties": false,
+     "description": "The unit's caps that differ between roles, each named by its ``orchestration.yaml`` key.",
+     "properties": {
+      "react_loop": {
+       "description": "The orchestration.yaml key holding this unit's tool budget: the model turns that call a tool costing budget, per turn.",
+       "title": "React Loop",
+       "type": "string"
+      }
+     },
+     "required": [
+      "react_loop"
+     ],
+     "title": "UnitCaps",
+     "type": "object"
+    }
+   },
+   "additionalProperties": false,
+   "description": "One unit definition (``config/units/<name>.yaml``).",
+   "properties": {
+    "name": {
+     "description": "The definition's name; the same as its file's stem.",
+     "pattern": "^[a-z][a-z0-9_]*$",
+     "title": "Name",
+     "type": "string"
+    },
+    "summary": {
+     "description": "What the unit is for, in one plain line; shown to the units that may spawn it, to the overseer and in /help.",
+     "minLength": 1,
+     "pattern": "^[^\\r\\n]+$",
+     "title": "Summary",
+     "type": "string"
+    },
+    "source": {
+     "anyOf": [
+      {
+       "pattern": "^[A-Za-z][A-Za-z0-9_\\-]*$",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "The prefix of the receipt handles the unit mints (`<source>:<letter><n>`); absent, it is the instance's name (e.g. spectral_fit).",
+     "title": "Source"
+    },
+    "model": {
+     "description": "The model the unit runs on, from models.yaml: a role (its first member runs) or one member of it, `<role>/<member>`.",
+     "pattern": "^[^/\\s]+(/[^/\\s]+)?$",
+     "title": "Model",
+     "type": "string"
+    },
+    "prompt": {
+     "description": "The unit's prompt file in prompts/; the shared conventions.md is loaded before it.",
+     "title": "Prompt",
+     "type": "string"
+    },
+    "report": {
+     "description": "The report the unit files through turn_end: its type and the fields it may write.",
+     "title": "Report",
+     "type": "string"
+    },
+    "tool_sets": {
+     "description": "The harness tool sets the unit declares, by name (report and channel tools come with every unit).",
+     "items": {
+      "type": "string"
+     },
+     "title": "Tool Sets",
+     "type": "array"
+    },
+    "execution": {
+     "description": "Whether the unit has an execution backend: a persistent REPL and a shell, jailed; true for every unit of the team and the co-lead (only the overseer has none).",
+     "title": "Execution",
+     "type": "boolean"
+    },
+    "toolkits": {
+     "description": "The toolkits (orchestration.yaml `toolkits:` names) whose tools the unit runs.",
+     "items": {
+      "type": "string"
+     },
+     "title": "Toolkits",
+     "type": "array"
+    },
+    "grant": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/Grant"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "The unit's allow-list: the definitions it may spawn, the toolkits it may author tools into, and optional lower caps; null: it spawns none and authors none."
+    },
+    "caps": {
+     "$ref": "#/$defs/UnitCaps",
+     "description": "The unit's caps, each by its orchestration.yaml key."
+    },
+    "reach": {
+     "$ref": "#/$defs/ReachSpec",
+     "description": "The places the unit reads and writes and the store role it holds."
+    }
+   },
+   "required": [
+    "name",
+    "summary",
+    "model",
+    "prompt",
+    "report",
+    "tool_sets",
+    "execution",
+    "toolkits",
+    "grant",
+    "caps",
+    "reach"
+   ],
+   "title": "UnitDefinition",
+   "type": "object"
+  }
+ },
+ "defaultTopology": {
+  "schema_version": 1,
+  "name": "default",
+  "seats": [
+   {
+    "name": "reviewer",
+    "definition": "reviewer",
+    "parent": null,
+    "human": true,
+    "brief": null,
+    "edits": {
+     "model": "reviewer/claude_fable_5"
+    }
+   },
+   {
+    "name": "librarian_io",
+    "definition": "librarian_io",
+    "parent": "reviewer",
+    "human": false,
+    "brief": null,
+    "edits": {
+     "model": "librarian_io/claude_sonnet_5"
+    }
+   },
+   {
+    "name": "analyst_lead",
+    "definition": "analyst",
+    "parent": "reviewer",
+    "human": false,
+    "brief": "You coordinate the analysis. Cut the work your parent briefs you on into tasks, spawn analysts to run them on the data, weigh their reports, re-brief them where the evidence is thin, and file the analysis that answers the brief.",
+    "edits": {
+     "summary": "Coordinates the analysts: cuts the work into tasks, weighs their reports, and briefs new tools.",
+     "model": "analyst/claude_opus_5",
+     "grant": {
+      "spawn": [
+       "analyst"
+      ],
+      "author_tools": [
+       "research_toolkit"
+      ]
+     }
+    }
+   }
+  ],
+  "caps": {
+   "max_agents": null,
+   "max_depth": null,
+   "max_briefs": null
+  }
+ },
+ "models": {
+  "reviewer": [
+   "claude_fable_5",
+   "gpt_5_6_sol"
+  ],
+  "analyst": [
+   "claude_sonnet_5",
+   "gpt_5_6",
+   "claude_opus_5"
+  ],
+  "coder": [
+   "deepseek-flash"
+  ],
+  "analyst_colead": [
+   "gpt_5_6"
+  ],
+  "librarian_io": [
+   "claude_sonnet_5"
+  ],
+  "status_monitor": [
+   "gpt_5_6_luna"
+  ],
+  "overseer": [
+   "claude_opus_5"
+  ]
+ }
+}

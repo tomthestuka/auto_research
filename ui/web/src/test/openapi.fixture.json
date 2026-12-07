@@ -1,0 +1,1144 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "auto_research UI: hand-kept fixture (components from ui/server/openapi.json at 86859ac + auto_research.schemas.run_view; route bodies by hand until S4 lands)",
+  "version": "0"
+ },
+ "paths": {},
+ "components": {
+  "schemas": {
+   "Activity": {
+    "additionalProperties": false,
+    "description": "Something happened in a unit's session: a session panel showing it refetches.",
+    "properties": {
+     "instance": {
+      "title": "Instance",
+      "type": "string"
+     },
+     "seq": {
+      "title": "Seq",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "instance",
+     "seq"
+    ],
+    "title": "Activity",
+    "type": "object"
+   },
+   "BoxSegment": {
+    "additionalProperties": false,
+    "description": "One cited value in its box: drawn for an agent as ``\u27e6<kind> <shown> <handle>[ <locator>]\u27e7``.",
+    "properties": {
+     "handle": {
+      "description": "The receipt cited, with its JSON pointer for a value (h#/k).",
+      "title": "Handle",
+      "type": "string"
+     },
+     "kind": {
+      "enum": [
+       "evidence",
+       "choice",
+       "fixed",
+       "paper"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "locator": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "A paper value's place (Table 2), else null.",
+      "title": "Locator"
+     },
+     "shown": {
+      "description": "The value as shown (3 significant digits), or a quote in its quote marks.",
+      "title": "Shown",
+      "type": "string"
+     },
+     "type": {
+      "const": "box",
+      "default": "box",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "kind",
+     "shown",
+     "handle"
+    ],
+    "title": "BoxSegment",
+    "type": "object"
+   },
+   "ConversationEntry": {
+    "additionalProperties": false,
+    "description": "One entry of the run's conversation with the human. ``seq`` is stable: the ledger sequence of\nthe line it was read from, so a refolded stream yields the same entries.",
+    "properties": {
+     "at": {
+      "description": "When the line was written (the ledger's time, ISO 8601).",
+      "title": "At",
+      "type": "string"
+     },
+     "kind": {
+      "enum": [
+       "question",
+       "report",
+       "reply",
+       "notice"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "open": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "A question or report: still awaiting the human's reply.",
+      "title": "Open"
+     },
+     "query_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "A question's or report's query id (answer it by this id); a reply's: the query it answers.",
+      "title": "Query Id"
+     },
+     "sender": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "The asking or reporting instance; `human` for a reply.",
+      "title": "Sender"
+     },
+     "seq": {
+      "title": "Seq",
+      "type": "integer"
+     },
+     "source": {
+      "anyOf": [
+       {
+        "enum": [
+         "ui",
+         "telegram",
+         "cli"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "A reply: the front-end it came from.",
+      "title": "Source"
+     },
+     "text": {
+      "items": {
+       "discriminator": {
+        "mapping": {
+         "box": "#/components/schemas/BoxSegment",
+         "plain": "#/components/schemas/PlainSegment"
+        },
+        "propertyName": "type"
+       },
+       "oneOf": [
+        {
+         "$ref": "#/components/schemas/PlainSegment"
+        },
+        {
+         "$ref": "#/components/schemas/BoxSegment"
+        }
+       ]
+      },
+      "title": "Text",
+      "type": "array"
+     },
+     "version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "A report: its version (its files under `/api/runs/{id}/reports/{version}/`).",
+      "title": "Version"
+     }
+    },
+    "required": [
+     "seq",
+     "kind",
+     "at",
+     "text"
+    ],
+    "title": "ConversationEntry",
+    "type": "object"
+   },
+   "PlainSegment": {
+    "additionalProperties": false,
+    "description": "Text as it reads, a \u27e6 or \u27e7 a writer typed printed as a bracket.",
+    "properties": {
+     "text": {
+      "title": "Text",
+      "type": "string"
+     },
+     "type": {
+      "const": "plain",
+      "default": "plain",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "title": "PlainSegment",
+    "type": "object"
+   },
+   "Problem": {
+    "additionalProperties": false,
+    "description": "One problem the launch check found: where (a JSON pointer into {request, topology, channel}) and what.",
+    "properties": {
+     "message": {
+      "title": "Message",
+      "type": "string"
+     },
+     "path": {
+      "title": "Path",
+      "type": "string"
+     }
+    },
+    "required": [
+     "path",
+     "message"
+    ],
+    "title": "Problem",
+    "type": "object"
+   },
+   "Problems": {
+    "additionalProperties": false,
+    "description": "A request refused for what it holds (HTTP 422).",
+    "properties": {
+     "problems": {
+      "items": {
+       "$ref": "#/components/schemas/Problem"
+      },
+      "title": "Problems",
+      "type": "array"
+     }
+    },
+    "required": [
+     "problems"
+    ],
+    "title": "Problems",
+    "type": "object"
+   },
+   "RunUpdate": {
+    "additionalProperties": false,
+    "description": "The run's state and accumulated spend.",
+    "properties": {
+     "cost_usd": {
+      "title": "Cost Usd",
+      "type": "number"
+     },
+     "state": {
+      "enum": [
+       "running",
+       "finished",
+       "stopped",
+       "failed",
+       "died",
+       "absent"
+      ],
+      "title": "State",
+      "type": "string"
+     }
+    },
+    "required": [
+     "state",
+     "cost_usd"
+    ],
+    "title": "RunUpdate",
+    "type": "object"
+   },
+   "StreamEvent": {
+    "additionalProperties": false,
+    "description": "One server-sent event: ``type`` is the SSE event name, ``seq`` its id.",
+    "properties": {
+     "data": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RunUpdate"
+       },
+       {
+        "$ref": "#/components/schemas/UnitUpdate"
+       },
+       {
+        "$ref": "#/components/schemas/ConversationEntry"
+       },
+       {
+        "$ref": "#/components/schemas/Activity"
+       }
+      ],
+      "title": "Data"
+     },
+     "seq": {
+      "title": "Seq",
+      "type": "integer"
+     },
+     "type": {
+      "enum": [
+       "run",
+       "unit",
+       "conversation",
+       "activity"
+      ],
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "type",
+     "seq",
+     "data"
+    ],
+    "title": "StreamEvent",
+    "type": "object"
+   },
+   "UnitUpdate": {
+    "additionalProperties": false,
+    "description": "One unit instance's box in the run's tree.",
+    "properties": {
+     "can_steer": {
+      "description": "A steer to it can be sent now: the run runs and it is a team unit not stopped.",
+      "title": "Can Steer",
+      "type": "boolean"
+     },
+     "cost_usd": {
+      "description": "The spend booked to its turns (`cost.call` by instance).",
+      "title": "Cost Usd",
+      "type": "number"
+     },
+     "definition": {
+      "title": "Definition",
+      "type": "string"
+     },
+     "instance": {
+      "title": "Instance",
+      "type": "string"
+     },
+     "kind": {
+      "enum": [
+       "unit",
+       "overseer",
+       "colead"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "model": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Its model member, as its spawn or seat recorded it.",
+      "title": "Model"
+     },
+     "parent": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The instance it reports to; None for a top node.",
+      "title": "Parent"
+     },
+     "status": {
+      "enum": [
+       "not_started",
+       "working",
+       "waiting",
+       "filed",
+       "failed",
+       "stopped"
+      ],
+      "title": "Status",
+      "type": "string"
+     },
+     "stopped_by": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "The parent whose stop ended it; None otherwise.",
+      "title": "Stopped By"
+     }
+    },
+    "required": [
+     "instance",
+     "parent",
+     "definition",
+     "kind",
+     "status",
+     "cost_usd",
+     "can_steer"
+    ],
+    "title": "UnitUpdate",
+    "type": "object"
+   },
+   "Channel": {
+    "additionalProperties": false,
+    "description": "A human channel a detached run may be launched with, and why it cannot run here when it cannot.",
+    "properties": {
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "available": {
+      "title": "Available",
+      "type": "boolean"
+     },
+     "why": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Why"
+     }
+    },
+    "required": [
+     "name",
+     "available"
+    ],
+    "title": "Channel",
+    "type": "object"
+   },
+   "ResearchRequest": {
+    "additionalProperties": false,
+    "description": "Human request entering the reviewer-led process loop.",
+    "properties": {
+     "question": {
+      "minLength": 1,
+      "title": "Question",
+      "type": "string"
+     },
+     "context": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Context"
+     },
+     "constraints": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Constraints",
+      "type": "array"
+     }
+    },
+    "required": [
+     "question"
+    ],
+    "title": "ResearchRequest",
+    "type": "object"
+   },
+   "RunSummary": {
+    "additionalProperties": false,
+    "description": "One run: its question, where it stands, who attends it, what it spent and the report versions it published.",
+    "properties": {
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "question": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Question"
+     },
+     "started": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Started"
+     },
+     "state": {
+      "enum": [
+       "running",
+       "finished",
+       "stopped",
+       "failed",
+       "died",
+       "absent"
+      ],
+      "title": "State",
+      "type": "string"
+     },
+     "attended": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Attended"
+     },
+     "channel": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Channel"
+     },
+     "cost_usd": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Cost Usd"
+     },
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Error"
+     },
+     "resumable": {
+      "default": false,
+      "title": "Resumable",
+      "type": "boolean"
+     },
+     "reports": {
+      "items": {
+       "type": "integer"
+      },
+      "title": "Reports",
+      "type": "array"
+     }
+    },
+    "required": [
+     "id",
+     "state"
+    ],
+    "title": "RunSummary",
+    "type": "object"
+   },
+   "SeatSpec": {
+    "additionalProperties": false,
+    "description": "One starting seat of a run: a unit instance the human spawns before launch.",
+    "properties": {
+     "name": {
+      "description": "The seat's instance name, unique in the run and its receipt source unless its definition names one: letters, digits and underscores, starting with a letter, at most 40 characters.",
+      "title": "Name",
+      "type": "string"
+     },
+     "definition": {
+      "description": "The definition the seat instantiates (config/units/<definition>.yaml), by name.",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "title": "Definition",
+      "type": "string"
+     },
+     "parent": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "The seat this seat reports to, by name; null for the root (exactly one seat).",
+      "title": "Parent"
+     },
+     "human": {
+      "default": false,
+      "description": "Whether the seat holds the human edge: its reports go to the human, the human's reply starts its next turn. The root only.",
+      "title": "Human",
+      "type": "boolean"
+     },
+     "brief": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "The seat's first brief, written by the human before launch, as a parent briefs a child it spawns; null for none.",
+      "title": "Brief"
+     },
+     "edits": {
+      "additionalProperties": true,
+      "description": "Field edits over the definition (field -> value), checked as a launch seat edit is.",
+      "title": "Edits",
+      "type": "object"
+     }
+    },
+    "required": [
+     "name",
+     "definition"
+    ],
+    "title": "SeatSpec",
+    "type": "object"
+   },
+   "SessionEntry": {
+    "additionalProperties": false,
+    "description": "One item of a unit's conversation: a message (its text as segments), a tool call or a tool result.",
+    "properties": {
+     "kind": {
+      "enum": [
+       "system",
+       "user",
+       "assistant",
+       "tool_call",
+       "tool_result"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "segments": {
+      "items": {
+       "discriminator": {
+        "mapping": {
+         "box": "#/components/schemas/BoxSegment",
+         "plain": "#/components/schemas/PlainSegment"
+        },
+        "propertyName": "type"
+       },
+       "oneOf": [
+        {
+         "$ref": "#/components/schemas/PlainSegment"
+        },
+        {
+         "$ref": "#/components/schemas/BoxSegment"
+        }
+       ]
+      },
+      "title": "Segments",
+      "type": "array"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Name"
+     },
+     "call_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Call Id"
+     },
+     "arguments": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Arguments"
+     },
+     "is_error": {
+      "default": false,
+      "title": "Is Error",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "kind"
+    ],
+    "title": "SessionEntry",
+    "type": "object"
+   },
+   "SessionTurn": {
+    "additionalProperties": false,
+    "description": "One turn of a unit, rebuilt from the ledger (``agents.history.turns_for``).",
+    "properties": {
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "event": {
+      "title": "Event",
+      "type": "string"
+     },
+     "task_receipt": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Task Receipt"
+     },
+     "entries": {
+      "items": {
+       "$ref": "#/components/schemas/SessionEntry"
+      },
+      "title": "Entries",
+      "type": "array"
+     }
+    },
+    "required": [
+     "id",
+     "event"
+    ],
+    "title": "SessionTurn",
+    "type": "object"
+   },
+   "SessionView": {
+    "additionalProperties": false,
+    "description": "A unit's whole recorded conversation in a run, turn by turn, and what its model calls cost.",
+    "properties": {
+     "run_id": {
+      "title": "Run Id",
+      "type": "string"
+     },
+     "instance": {
+      "title": "Instance",
+      "type": "string"
+     },
+     "cost_usd": {
+      "default": 0.0,
+      "title": "Cost Usd",
+      "type": "number"
+     },
+     "turns": {
+      "items": {
+       "$ref": "#/components/schemas/SessionTurn"
+      },
+      "title": "Turns",
+      "type": "array"
+     }
+    },
+    "required": [
+     "run_id",
+     "instance"
+    ],
+    "title": "SessionView",
+    "type": "object"
+   },
+   "Topology": {
+    "additionalProperties": false,
+    "description": "A run's starting team: seats in one tree under a root holding the human edge, and the run's caps.",
+    "properties": {
+     "schema_version": {
+      "const": 1,
+      "default": 1,
+      "description": "The version of this file's shape.",
+      "title": "Schema Version",
+      "type": "integer"
+     },
+     "name": {
+      "description": "The topology's name.",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "title": "Name",
+      "type": "string"
+     },
+     "seats": {
+      "description": "The starting seats; exactly one is the root (no parent).",
+      "items": {
+       "$ref": "#/components/schemas/SeatSpec"
+      },
+      "title": "Seats",
+      "type": "array"
+     },
+     "caps": {
+      "$ref": "#/components/schemas/TopologyCaps",
+      "description": "The run's caps under this topology."
+     }
+    },
+    "required": [
+     "name",
+     "seats"
+    ],
+    "title": "Topology",
+    "type": "object"
+   },
+   "TopologyCaps": {
+    "additionalProperties": false,
+    "description": "The run's caps under this topology, each at most the run's configured value (``orchestration.yaml``);\nnull: the run's.",
+    "properties": {
+     "max_agents": {
+      "anyOf": [
+       {
+        "minimum": 1,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Unit instances the run creates, starting seats included; null: the run's.",
+      "title": "Max Agents"
+     },
+     "max_depth": {
+      "anyOf": [
+       {
+        "minimum": 0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Generations of spawned units below the starting seats (depth 0); null: the run's.",
+      "title": "Max Depth"
+     },
+     "max_briefs": {
+      "anyOf": [
+       {
+        "minimum": 1,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Briefs a parent hands one child: its spawn's and each rebrief; null: the run's.",
+      "title": "Max Briefs"
+     }
+    },
+    "title": "TopologyCaps",
+    "type": "object"
+   },
+   "CheckBody": {
+    "type": "object",
+    "properties": {
+     "request": {
+      "$ref": "#/components/schemas/ResearchRequest"
+     },
+     "topology": {
+      "$ref": "#/components/schemas/Topology"
+     },
+     "channel": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     }
+    },
+    "required": [
+     "request",
+     "topology"
+    ],
+    "additionalProperties": false
+   },
+   "LaunchBody": {
+    "type": "object",
+    "properties": {
+     "request": {
+      "$ref": "#/components/schemas/ResearchRequest"
+     },
+     "topology": {
+      "$ref": "#/components/schemas/Topology"
+     },
+     "channel": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "run_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "new_id": {
+      "type": "boolean",
+      "default": false
+     }
+    },
+    "required": [
+     "request",
+     "topology"
+    ],
+    "additionalProperties": false
+   },
+   "Launched": {
+    "type": "object",
+    "properties": {
+     "run_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "run_id"
+    ],
+    "additionalProperties": false
+   },
+   "Duplicate": {
+    "type": "object",
+    "properties": {
+     "duplicate": {
+      "type": "string",
+      "enum": [
+       "running",
+       "finished"
+      ]
+     },
+     "run_id": {
+      "type": "string"
+     },
+     "run_state": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "running",
+         "finished",
+         "stopped",
+         "failed",
+         "died"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "The existing run's state: Resume is offered for stopped, failed and died."
+     }
+    },
+    "required": [
+     "duplicate",
+     "run_id"
+    ],
+    "additionalProperties": false
+   },
+   "Refused": {
+    "type": "object",
+    "properties": {
+     "reason": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "reason"
+    ],
+    "additionalProperties": false
+   },
+   "AnswerBody": {
+    "type": "object",
+    "properties": {
+     "query_id": {
+      "type": "string"
+     },
+     "text": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "query_id",
+     "text"
+    ],
+    "additionalProperties": false
+   },
+   "SteerBody": {
+    "type": "object",
+    "properties": {
+     "to": {
+      "type": "string"
+     },
+     "text": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "to",
+     "text"
+    ],
+    "additionalProperties": false
+   },
+   "StatusBody": {
+    "type": "object",
+    "properties": {
+     "question": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "question"
+    ],
+    "additionalProperties": false
+   },
+   "Reply": {
+    "type": "object",
+    "properties": {
+     "ok": {
+      "type": "boolean"
+     },
+     "text": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "ok",
+     "text"
+    ],
+    "additionalProperties": false
+   },
+   "Templates": {
+    "type": "object",
+    "additionalProperties": {
+     "type": "object",
+     "additionalProperties": true
+    }
+   },
+   "DesignSchemas": {
+    "type": "object",
+    "additionalProperties": {
+     "type": "object",
+     "additionalProperties": true
+    }
+   },
+   "Models": {
+    "type": "object",
+    "additionalProperties": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    }
+   },
+   "StreamError": {
+    "type": "object",
+    "additionalProperties": false,
+    "description": "Terminal stream event `error`: the server cannot follow the run; the web shows the reason and does not reconnect.",
+    "properties": {
+     "reason": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "reason"
+    ]
+   }
+  }
+ }
+}

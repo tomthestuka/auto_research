@@ -1,0 +1,41 @@
+/* Tailwind scans only the bundle's own sources (the set the source hash covers, DOCS.md "Freshness"), so the
+   built CSS changes only when they do. */
+@import "tailwindcss" source(none);
+@source "./";
+@source not "./test";
+@source not "./**/*.test.ts";
+@source not "./**/*.test.tsx";
+@source "../node_modules/streamdown/dist/*.js";
+@source "../node_modules/@rjsf/shadcn/lib";
+
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@xyflow/react/dist/base.css";
+/* The theme (contract D): every colour, radius and font. */
+@import "../../theme/theme.css";
+@import "./fonts.css";
+
+/* React Flow on the theme (as ui/mockup): transparent pane, themed controls. */
+.react-flow {
+  --xy-background-color: transparent;
+  --xy-controls-button-background-color: var(--card);
+  --xy-controls-button-background-color-hover: var(--accent);
+  --xy-controls-button-color: var(--muted-foreground);
+  --xy-controls-button-border-color: var(--border);
+}
+.react-flow__controls {
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+/* Agent text: compact markdown. */
+.md :where(ul, ol) {
+  margin: 0.35rem 0 0.35rem 1.1rem;
+}
+.md :where(ul) {
+  list-style: disc;
+}
+.md :where(ol) {
+  list-style: decimal;
+}
