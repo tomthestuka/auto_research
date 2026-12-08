@@ -7,6 +7,7 @@ import { renderAt } from '@/test/render'
 import { conversation, message, openRun } from '@/test/openRun'
 import { useSidebarChoice } from '@/store/sidebar'
 import { requestsTo } from '@/test/server'
+import * as f from '@/test/fixtures'
 
 const palette = () => screen.findByRole('dialog', { name: 'Commands' })
 const location = () => screen.getByTestId('location').textContent
@@ -74,7 +75,7 @@ describe('row P — the command palette', () => {
       const { user } = await openRun('/runs/r-live')
       await user.keyboard('{Control>}k{/Control}')
       await user.click(await option('Open report v1'))
-      expect(opened).toHaveBeenCalledWith(`${window.location.origin}/api/runs/r-live/reports/1/report.html`, '_blank', expect.stringContaining('noopener'))
+      expect(opened).toHaveBeenCalledWith(`${window.location.origin}/api/runs/r-live/reports/1/report.html`, '_blank', 'noopener,noreferrer')
     } finally {
       opened.mockRestore()
     }
@@ -178,5 +179,65 @@ describe('row P — added after the code', () => {
     await user.keyboard('{Control>}k{/Control}')
     await user.click(await option('Expand sidebar'))
     expect(window.localStorage.getItem('auto_research.sidebar')).toBe('open')
+  })
+
+  test('P10 "/" then a command typed on lands in the palette, the box stays empty, Enter runs it; Escape goes back to the box', async () => {
+    const { user } = await openRun('/runs/r-live')
+    // the box once the open question pinned it in its card (it moves there, remounted)
+    await within(await screen.findByRole('region', { name: 'Needs you' })).findByText(/Which energy band/)
+    const box = await message()
+    await user.type(box, '/status x')
+    expect(within(await palette()).getByRole('combobox')).toHaveValue('/status x')
+    expect(box).toHaveValue('')
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/status')[0]?.body).toEqual({ question: 'x' }))
+    await user.type(box, '/')
+    expect(await palette()).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(box).toHaveFocus())
+  })
+
+  test('P11 a "Run <text>" that is no command says so under the box (review F1)', async () => {
+    const { user } = await openRun('/runs/r-live')
+    await user.keyboard('{Control>}k{/Control}')
+    await user.keyboard('/tmp/x{Enter}')
+    expect(await within(await conversation()).findByRole('status')).toHaveTextContent(/\/tmp\/x is not a command/)
+    expect(requestsTo('POST', /\/api\/runs\/r-live\//)).toHaveLength(0)
+  })
+
+  test('P12 Ctrl+K waits while a confirmation holds the page; it toggles the palette closed (review F3)', async () => {
+    const { user } = await openRun('/runs/r-live')
+    await user.keyboard('{Control>}k{/Control}')
+    expect(await palette()).toBeInTheDocument()
+    await user.keyboard('{Control>}k{/Control}')
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Commands' })).not.toBeInTheDocument())
+    await user.click(screen.getByRole('button', { name: 'Stop' }))
+    await screen.findByRole('alertdialog', { name: 'Stop this run?' })
+    await user.keyboard('{Control>}k{/Control}')
+    expect(screen.queryByRole('dialog', { name: 'Commands' })).not.toBeInTheDocument()
+  })
+
+  test('P13 two seats of one name are two items; a seat named Check opens its seat (review F4)', async () => {
+    const { user } = renderAt('/new')
+    await screen.findByRole('textbox', { name: 'Question' })
+    const seats = [
+      { ...f.pastTopology.seats[0] },
+      { ...f.pastTopology.seats[1], name: 'Check' },
+      { ...f.pastTopology.seats[1], name: 'Check' },
+    ]
+    await user.upload(screen.getByLabelText('Topology file'), new File([JSON.stringify({ ...f.pastTopology, seats })], 't.json', { type: 'application/json' }))
+    await waitFor(async () => expect(within(await screen.findByRole('region', { name: 'Team map' })).getAllByRole('button', { name: /^Check\b/ })).toHaveLength(2))
+    await user.keyboard('{Control>}k{/Control}')
+    await user.keyboard('Check')
+    const options = within(await palette()).getAllByRole('option', { name: /^Check\b/ })
+    expect(options).toHaveLength(3)
+    // one selected at a time, moving through all three ("Check" the button among them)
+    for (let i = 0; i < 3; i++) {
+      expect(within(await palette()).getAllByRole('option').filter((o) => o.getAttribute('aria-selected') === 'true')).toHaveLength(1)
+      if (i < 2) await user.keyboard('{ArrowDown}')
+    }
+    await user.click(within(await palette()).getAllByRole('option', { name: /^Check analyst/ })[1])
+    expect(await screen.findByRole('region', { name: 'Seat Check' })).toBeInTheDocument()
+    expect(requestsTo('POST', '/api/design/check')).toHaveLength(0)
   })
 })

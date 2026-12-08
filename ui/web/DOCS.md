@@ -378,7 +378,10 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   '_blank', 'noopener,noreferrer')`), "Agents" (every unit, the overseer included, named "<instance> <definition> ·
   <status>": `?unit=<instance>`), "Steer" ("Steer <instance>…" for each unit whose `can_steer` while the run runs:
   `useSteerDraft.put(instance, '')` and `?unit=`, so the steer box takes focus); and, while the run runs,
-  `onCommand`: a "/" text typed in the palette runs through `runCommand` as the box's does, its hints in the dock.
+  `onCommand`: a "/" text typed in the palette runs through `runCommand` as the box's does, its hints in the dock;
+  a text that is no command ("/", "/tmp/x") reads "<text> is not a command." with the commands, never silently.
+  Search keywords: Ask status `/status`, Stop run `/stop`, Steer `/steer`, a report `report.html`, an agent its
+  definition.
 - `RunMap({run, units, selected, onSelect, asker, children})`: `AgentMap direction="LR"` ("Team map") over
   `treeOf(units, attended, asker)` (the top unit marked root when a person attends; the unit named `asker`, the
   sender of `openQuery` while the run runs, marked `attention`): units of kind `unit` and `colead` (a co-lead
@@ -434,11 +437,13 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   (`defaultPrevented`); in a text field of the panel holding words, Escape leaves the field and a second closes; `nowheel nopan nodrag`, so the map does not move under it.
 - `run/command.ts` `runCommand(text, {units, status(question), stop(), steer(agent, words), hint(text)}) → boolean`
   (false: not a command, nothing done), `COMMAND_WORDS`.
-- `common/CommandPalette({groups, onCommand?})`, `PaletteGroup {heading, items: PaletteItem[]}`, `PaletteItem {id,
-  label (cmdk's value, unique), detail?, keywords?, icon?, disabled?, onSelect()}`: shadcn's `CommandDialog`
+- `common/CommandPalette({groups, onCommand?})`, `PaletteGroup {heading, items: PaletteItem[]}`, `PaletteItem {id (React's
+  key and cmdk's value, so two equal labels stay two items), label, detail?, keywords?, icon?, disabled?,
+  onSelect()}` (found by its id, label, detail and keywords): shadcn's `CommandDialog`
   (cmdk), non-modal (`modal={false}`: no overlay, the page stays in the accessibility tree, so the box a "/" came
   from is still read; outside a click or focus closes it), named "Commands", the cmdk input its combobox. Open while
-  `usePalette.open`; ⌘K / Ctrl+K (a window keydown) toggles it; Escape closes it; it opens with the caret after its
+  `usePalette.open`; ⌘K / Ctrl+K (a window keydown) toggles it, except while an alertdialog (a confirmation)
+  holds the page; Escape closes it; it opens with the caret after its
   text (Radix would select it); on close focus returns where it was unless the chosen item put it somewhere (an
   inspector's steer box, a confirmation). After the page's groups (empty ones not drawn) it adds "View" ("Light
   theme", "Dark theme", "Collapse sidebar" or "Expand sidebar" from `useSidebarChoice`) and "Go" ("New run" →
@@ -641,3 +646,7 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
   (`run/command.ts` `runCommand`, factored out of `Dock`; the hint line lifted to the page), erasing the "/" goes
   back to the box (call C-1; the box's "/"-rearm logic removed); `store/sidebar.ts`; `usePalette` holds its text;
   `src/test/setup.ts` resets the palette's text and the sidebar choice; tests P7–P9 added after the code.
+- 2026-12-08 — Row P review (`logs/dev/reviews/ui_attention_P.md`) fixed: a palette "Run <text>" that is no command
+  says so under the box (F1); ⌘K waits while a confirmation is open (F3); cmdk's value is the item's id, so equal
+  labels stay two items (F4); tests P10–P13 and P3's exact `noopener,noreferrer` added after the code (F6); DOCS
+  names the items' keywords (F7).

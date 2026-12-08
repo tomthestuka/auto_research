@@ -28,7 +28,7 @@ import { usePalette } from '@/store/palette'
 import { useRunView } from '@/store/runView'
 import { useSteerDraft } from '@/store/steerDraft'
 import type { ConversationEntry, RunSummary, UnitUpdate } from '@/types/api'
-import { runCommand } from './command'
+import { COMMAND_WORDS, runCommand } from './command'
 import { Dock, openQuery } from './Dock'
 import { REPORT_FILES, dateTime, reportFileUrl, showError, showReply } from './notify'
 import { RunMap } from './RunMap'
@@ -215,16 +215,18 @@ function RunView({ runId }: { runId: string }) {
       showError(error)
     }
   }, [runId])
-  /** A "/" command typed in the palette, through the dock's own handler. */
+  /** A "/" command typed in the palette, through the dock's own handler; a text that is no command is said so
+   *  under the box (the palette has closed, so it never passes silently). */
   const command = useCallback((text: string) => {
     setHint(null)
-    runCommand(text, {
+    const ran = runCommand(text, {
       units: unitsById,
       status: (question) => void askStatus(question),
       stop: () => setAsking('stop'),
       steer: steerDraft,
       hint: setHint,
     })
+    if (!ran) setHint(`${text} is not a command. ${COMMAND_WORDS}`)
   }, [askStatus, steerDraft, unitsById])
   const groups = useMemo(
     () => (summary ? paletteGroups(summary, units, {

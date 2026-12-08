@@ -17,9 +17,9 @@ import { sidebarOpen, useSidebarChoice } from '@/store/sidebar'
 import { useTheme } from '@/store/theme'
 
 export interface PaletteItem {
-  /** Unique in the palette (React's key). */
+  /** Unique in the palette (React's key and cmdk's value); searched too. */
   id: string
-  /** The words shown and searched; unique in the palette (cmdk's value). */
+  /** The words shown and searched. */
   label: string
   /** Shown muted after the label, and searched. */
   detail?: string
@@ -59,6 +59,8 @@ export function CommandPalette({ groups, onCommand }: CommandPaletteProps) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key.toLowerCase() !== 'k' || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
+      // a confirmation holds the page (a Radix alertdialog makes the rest inert): the palette waits for it
+      if (document.querySelector('[role="alertdialog"]')) return
       event.preventDefault()
       const palette = usePalette.getState()
       palette.setOpen(!palette.open)
@@ -156,8 +158,10 @@ export function CommandPalette({ groups, onCommand }: CommandPaletteProps) {
             {g.items.map((item) => (
               <CommandItem
                 key={item.id}
-                value={item.label}
-                keywords={item.detail ? [item.detail, ...(item.keywords ?? [])] : item.keywords}
+                // the id is cmdk's identity (two equal labels, as two seats of one name, stay two items); the
+                // label and detail are what it is found by
+                value={item.id}
+                keywords={[item.label, ...(item.detail ? [item.detail] : []), ...(item.keywords ?? [])]}
                 disabled={item.disabled}
                 onSelect={() => choose(item.onSelect)}
               >
