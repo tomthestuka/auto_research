@@ -630,3 +630,7 @@ session"; region "Conversation" with region "Needs you" (while pinned), textbox 
   Escape); the seat form hand-built (`design/SeatForm.tsx`, shadcn `switch` and `checkbox` added) with one help line
   per control, "More fields" keeping RJSF for the other edits only (main's ruling 4), its union branches named, which
   closes the accepted gap "<Field> option 1".
+- 2026-12-08 — Row D review (`logs/dev/reviews/ui_attention_D.md`): a test that a seat holding a whole `reach`
+  edit keeps it with "More fields" open and that a field written there joins the edits (finding 5, added after
+  the code); out-of-range caps are left to the server's check (the browser judges nothing), a definition change
+  keeps the seat's edits (the check refuses a stale pairing), `human` absent reads false (the schema's default).

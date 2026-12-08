@@ -136,3 +136,24 @@ describe('row D — the seat inspector and the request dock', () => {
     expect(within(form).getAllByRole('textbox', { name: /^Summary/ })).toHaveLength(1)
   })
 })
+
+describe('row D review (logs/dev/reviews/ui_attention_D.md finding 5)', () => {
+  test('More fields on a seat holding a whole reach edit keeps it; a field written there joins the edits', async () => {
+    const { user } = renderAt('/new')
+    await seatNode('reviewer')
+    await user.click(screen.getByRole('button', { name: /Load/ }))
+    await user.click(await screen.findByRole('menuitem', { name: /from a past run/i }))
+    await user.click(await screen.findByRole('menuitem', { name: new RegExp(f.runById('r-done').question!) }))
+    await user.click(await seatNode('worker'))
+    const form = await seatForm('worker')
+    await user.click(within(form).getByRole('button', { name: 'More fields' }))
+    const prompt = await within(form).findByRole('textbox', { name: /^Prompt/ })
+    await user.type(within(form).getByRole('textbox', { name: 'Brief' }), ' Then plot it.')
+    expect(seatOf(await checked(user), 'worker').edits).toEqual(f.pastTopology.seats[1].edits)
+    await user.type(prompt, 'x.md')
+    await user.click(screen.getByRole('button', { name: 'Check' }))
+    await waitFor(() => expect(requestsTo('POST', '/api/design/check')).toHaveLength(2))
+    const seats = (requestsTo('POST', '/api/design/check')[1].body as { topology: Topology }).topology.seats
+    expect(seatOf(seats, 'worker').edits).toEqual({ ...f.pastTopology.seats[1].edits, prompt: 'x.md' })
+  })
+})
