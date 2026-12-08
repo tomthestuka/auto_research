@@ -80,10 +80,6 @@ def test_an_answer_through_the_socket_reaches_the_asker_once(runtime):
 # ledger, so the page shows it read-only; only the channel's reply counts and an answer from the UI is refused.
 # On ``ui`` alone there is no remote channel to prove: no ping; the check passes as not applicable.
 
-#: The launch ping's ruling built (``tmp_plan_module_ui_e2e.md`` row LV6b-P).
-PING = pytest.mark.xfail(strict=True, reason="row LV6b-P (ui_e2e): the launch ping proves a remote channel only")
-
-
 def _preflight_ping(run_id: str, inner: object, *, timeout_s: float, during=None) -> tuple[list[dict], BaseException | None, float]:
     """Production's launch checklist holding only the ``human_channel`` check, built as
     ``preflight.build_default_preflight`` builds it (``make_human_channel_check``) over a human edge with
@@ -131,7 +127,6 @@ def _preflight_ping(run_id: str, inner: object, *, timeout_s: float, during=None
     return list(read_rows(run_access.ledger_path(run_id))), error, time.monotonic() - started
 
 
-@PING
 def test_on_ui_alone_the_launch_ping_is_not_applicable(runtime):
     """``--human ui`` alone has no remote channel to prove: nothing is put to the edge or the ledger as a
     question, the check passes at once (well inside its window) and its ledger line names it not applicable."""
@@ -144,7 +139,6 @@ def test_on_ui_alone_the_launch_ping_is_not_applicable(runtime):
     assert "not applicable" in json.dumps(line[0]["data"]), line[0]["data"]
 
 
-@PING
 def test_on_a_channel_attended_run_the_launch_ping_is_recorded_and_only_the_channel_answers_it(runtime):
     """With an inner channel the ping goes to the channel as today and is written on the ledger as a question
     (``channel.message`` to ``human`` from ``preflight``, its query id), so the page shows it; an answer from
@@ -179,3 +173,42 @@ def test_on_a_channel_attended_run_the_launch_ping_is_recorded_and_only_the_chan
     replies = [r for r in rows if r["event"] == "channel.reply" and r["data"].get("query_id") == query_id]
     assert len(replies) == 1 and replies[0]["data"].get("source") != "ui", replies
     assert open_queries(rows) == [], "closed once the channel answered"
+
+
+def test_the_launch_ping_counts_toward_no_message_and_raises_nobody(runtime):
+    """Review LV6b-P #1: the ping's question and answer on a channel-attended run, as the check writes them,
+    count toward no unit's message (``run.metrics``) and no HITL raise (the run summary): ``preflight`` is no
+    unit; the two modules' spelling of the asker is the router's."""
+    from auto_research import run_access
+    from auto_research.hitl.router import PREFLIGHT
+    from auto_research.monitor import metrics, summary
+    from tests.doubles import ScriptedHuman
+
+    rows, error, _ = _preflight_ping("ping-m", ScriptedHuman(["here"]), timeout_s=20)
+    assert error is None and any(r["event"] == "channel.reply" for r in rows), rows
+    assert metrics.PREFLIGHT == summary.PREFLIGHT == PREFLIGHT
+    assert metrics.ledger_metrics(run_access.ledger_path("ping-m"))["messages"] == {}
+    assert summary.summarize_jsonl(run_access.ledger_path("ping-m"))["hitl_raises"] == 0
+
+
+def test_a_ping_a_killed_launch_left_open_is_closed_before_the_next_is_asked(runtime):
+    """Review LV6b-P #2: a launch killed while its ping waited leaves the question open on the ledger (its
+    ``channel.message`` and nothing after); the run's next ping closes it ``channel.reply.unanswered`` first,
+    so the page holds one live question and a resume tells no unit of a ping."""
+    from auto_research import run_access
+    from auto_research.hitl.router import PREFLIGHT, open_queries, question_line
+    from auto_research.schemas import HumanQuery
+    from tests.doubles import ScriptedHuman
+
+    async def killed() -> None:
+        monitor = RunMonitor(run_id="ping-k", jsonl_path=run_access.ledger_path("ping-k"), chatter=10)
+        stale = HumanQuery(kind="blocked", asked_by=PREFLIGHT, message="Reply to confirm.")
+        await monitor.record("channel", "channel.message", level=3, actor=PREFLIGHT, summary="the killed ping",
+                             data=question_line(stale))
+        return stale.id
+
+    stale_id = asyncio.run(killed())
+    rows, error, _ = _preflight_ping("ping-k", ScriptedHuman(["here"]), timeout_s=20)
+    assert error is None, error
+    assert [r["data"]["query_id"] for r in rows if r["event"] == "channel.reply.unanswered"] == [stale_id]
+    assert open_queries(rows) == []

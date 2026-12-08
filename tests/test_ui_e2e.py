@@ -52,7 +52,6 @@ def _run_link(page, state: str):
 # ── configure, check, launch, duplicate ─────────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="row LV6b-P (ui_e2e): the launch ping proves a remote channel only")
 def test_a_run_is_configured_checked_and_launched_from_the_design_view_and_a_duplicate_is_offered(
         tmp_path, monkeypatch, browser):
     """E2-1, E2-7: the default team loads; an edited seat field the launch check refuses is shown on its seat;
