@@ -1336,3 +1336,35 @@ def test_the_runs_retirements_are_read_from_the_catalog_each_under_its_unit(worl
         (REVIEWER, one, "s90", "frees space", "db"), (REVIEWER, two, "s91", "superseded", "db")]
     assert found[0].size == first.writes[0].size and (found[0].bucket, found[0].kind) == ("data", "k")
     assert retirements("another-run") == []
+
+
+@pytest.mark.xfail(strict=True, reason="F2b: an open toolkit call keeps the products it names")
+def test_a_product_an_unfinished_runs_open_call_names_is_kept_with_its_recipe_ancestors(world, tmp_path, monkeypatch):
+    """Main's ruling F2(b) (2026-12-08): a product is kept while a toolkit call of an unfinished run, still
+    in flight on its ledger (the door's ``tool_call`` line, no ``tool_result``), names it: a pinned
+    ``record`` keeps that version's product, a record naming no version keeps every product of its key,
+    and each keeps its recipe ancestors; an answered call keeps nothing."""
+    reviewer = _Reviewer(world, tmp_path, monkeypatch)
+    _out, pinned = world.call(PRODUCE, {"subject": "s95"})
+    _out, keyed = world.call(PRODUCE, {"subject": "s96"})
+    _out, ancestor = world.call(PRODUCE, {"subject": "s97"})
+    _out, descendant = world.call(PRODUCE, {"subject": "s98", "src": _record(ancestor.writes[0])})
+    _out, answered = world.call(PRODUCE, {"subject": "s99"})
+    unpinned = {k: v for k, v in _record(keyed.writes[0]).items() if k != "version_id"}
+    run_ledger(reviewer.runtime_dir, "run-busy", calls=[
+        (MAKE, {"src": _record(pinned.writes[0]), "key": "out/a.dat"}, False),
+        (READ, {"src": [unpinned]}, False),
+        (MAKE, {"src": _record(descendant.writes[0]), "key": "out/b.dat"}, False),
+        (MAKE, {"src": _record(answered.writes[0]), "key": "out/c.dat"}, True)])
+    h = {name: _product_of(world, made.writes[0].key) for name, made in (
+        ("pinned", pinned), ("keyed", keyed), ("ancestor", ancestor), ("descendant", descendant),
+        ("answered", answered))}
+    lines = reviewer.text("store_space", {"store": "db"}).splitlines()
+    for name in ("pinned", "keyed", "ancestor", "descendant"):
+        line = next(line for line in lines if line.startswith(h[name][:12]))
+        assert "kept: read by unfinished run run-busy" in line, (name, line)
+    assert next(line for line in lines if line.startswith(h["answered"][:12])).endswith("retirable")
+    for name in ("pinned", "keyed", "ancestor"):
+        out = reviewer.call("retire_product", {"store": "db", "recipe": h[name], "reason": "frees space"})
+        assert out.is_error and "run-busy" in out.text, (name, out.text)
+    assert not reviewer.call("retire_product", {"store": "db", "recipe": h["answered"], "reason": "x"}).is_error
