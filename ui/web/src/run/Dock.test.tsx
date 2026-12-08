@@ -7,7 +7,6 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { usePalette } from '@/store/palette'
-import { xtest } from '@/test/xfail'
 import { conversation, message, openRun, unitNode } from '@/test/openRun'
 import { requestsTo, server } from '@/test/server'
 import * as f from '@/test/fixtures'
@@ -18,14 +17,14 @@ const needsYou = () => screen.queryByRole('region', { name: 'Needs you' })
 const location = () => screen.getByTestId('location').textContent
 
 describe('row A — the dock and what needs you', () => {
-  xtest('A1 the dock holds the thread while a unit is open: no Conversation tab', async () => {
+  test('A1 the dock holds the thread while a unit is open: no Conversation tab', async () => {
     await openRun('/runs/r-live?unit=a1')
     expect(await screen.findByRole('region', { name: 'Session a1' })).toBeInTheDocument()
     expect(await conversation()).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Conversation' })).not.toBeInTheDocument()
   })
 
-  xtest('A2 an open question pins "Needs you" with the one composer in it, focused', async () => {
+  test('A2 an open question pins "Needs you" with the one composer in it, focused', async () => {
     await openRun('/runs/r-live')
     await within(await conversation()).findByText(/now try 2-8 keV/)
     const card = await screen.findByRole('region', { name: 'Needs you' })
@@ -36,7 +35,7 @@ describe('row A — the dock and what needs you', () => {
     expect(screen.getAllByRole('textbox', { name: 'Message' })).toHaveLength(1)
   })
 
-  xtest('A2 once nothing awaits the human the card goes; the composer sits at the dock\'s foot, still one', async () => {
+  test('A2 once nothing awaits the human the card goes; the composer sits at the dock\'s foot, still one', async () => {
     const { conn } = await openRun('/runs/r-live')
     await screen.findByRole('region', { name: 'Needs you' })
     conn.send('conversation', 300, { ...question, open: false })
@@ -45,7 +44,7 @@ describe('row A — the dock and what needs you', () => {
     expect(within(await conversation()).getByRole('textbox', { name: 'Message' })).toBeEnabled()
   })
 
-  xtest('A3 a report awaiting the human\'s reply pins the card with its version and Open link', async () => {
+  test('A3 a report awaiting the human\'s reply pins the card with its version and Open link', async () => {
     const { conn, user } = await openRun('/runs/r-live')
     await screen.findByRole('region', { name: 'Needs you' })
     conn.send('conversation', 300, { ...question, open: false })
@@ -57,7 +56,7 @@ describe('row A — the dock and what needs you', () => {
     await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/answer')[0]?.body).toEqual({ query_id: 'report-v1', text: 'done' }))
   })
 
-  xtest('A4 the launch ping never pins the card (answered on the run\'s channel only)', async () => {
+  test('A4 the launch ping never pins the card (answered on the run\'s channel only)', async () => {
     const { conn } = await openRun('/runs/r-live')
     await screen.findByRole('region', { name: 'Needs you' })
     conn.send('conversation', 300, { ...question, open: false })
@@ -69,7 +68,7 @@ describe('row A — the dock and what needs you', () => {
     await waitFor(() => expect(needsYou()).not.toBeInTheDocument())
   })
 
-  xtest('A5 the composer holds no Status or Stop chip; Stop lives in the top bar', async () => {
+  test('A5 the composer holds no Status or Stop chip; Stop lives in the top bar', async () => {
     await openRun('/runs/r-live')
     const conv = await conversation()
     await within(conv).findByText(/now try 2-8 keV/)
@@ -78,14 +77,14 @@ describe('row A — the dock and what needs you', () => {
     expect(screen.getAllByRole('button', { name: 'Stop' })).toHaveLength(1)
   })
 
-  xtest('A6 "/" typed into the empty composer opens the palette, the box stays empty', async () => {
+  test('A6 "/" typed into the empty composer opens the palette, the box stays empty', async () => {
     const { user } = await openRun('/runs/r-live')
     await user.type(await message(), '/')
     await waitFor(() => expect(usePalette.getState().open).toBe(true))
     expect(await message()).toHaveValue('')
   })
 
-  xtest('A7 a typed /steer opens the agent\'s inspector with the words in its steer box, sending nothing', async () => {
+  test('A7 a typed /steer opens the agent\'s inspector with the words in its steer box, sending nothing', async () => {
     const { user } = await openRun('/runs/r-live')
     await user.type(await message(), '/steer a1 use 2-8 keV{Enter}')
     await waitFor(() => expect(location()).toBe('/runs/r-live?unit=a1'))
@@ -95,7 +94,7 @@ describe('row A — the dock and what needs you', () => {
     expect(await message()).toHaveValue('')
   })
 
-  xtest('A7 /steer naming no agent of the run is answered under the box, pointing to the palette; nothing sent', async () => {
+  test('A7 /steer naming no agent of the run is answered under the box, pointing to the palette; nothing sent', async () => {
     const { user } = await openRun('/runs/r-live')
     await user.type(await message(), '/steer zz hello{Enter}')
     const hint = await within(await conversation()).findByRole('status')
@@ -105,7 +104,7 @@ describe('row A — the dock and what needs you', () => {
     expect(location()).toBe('/runs/r-live')
   })
 
-  xtest('A7 an unknown command is answered under the box, naming the commands', async () => {
+  test('A7 an unknown command is answered under the box, naming the commands', async () => {
     const { user } = await openRun('/runs/r-live')
     await user.type(await message(), '/foo{Enter}')
     const hint = await within(await conversation()).findByRole('status')
@@ -114,7 +113,7 @@ describe('row A — the dock and what needs you', () => {
     expect(requestsTo('POST', /\/api\/runs\/r-live\//)).toHaveLength(0)
   })
 
-  xtest('A8 the run\'s own lines are dividers in the thread', async () => {
+  test('A8 the run\'s own lines are dividers in the thread', async () => {
     const { conn } = await openRun('/runs/r-live')
     const at = '2026-12-07T11:00:00Z'
     conn.send('conversation', 400, { seq: 400, kind: 'run', run: 'stopped', at, sender: 'run', text: [], open: null, query_id: null, source: null, version: null, command: null, to: null })
@@ -124,7 +123,7 @@ describe('row A — the dock and what needs you', () => {
     expect(within(conv).getByRole('separator', { name: /Run resumed/ })).toBeInTheDocument()
   })
 
-  xtest('A9 a steer\'s lines stay out of the thread; a status answer stays in it', async () => {
+  test('A9 a steer\'s lines stay out of the thread; a status answer stays in it', async () => {
     const { conn } = await openRun('/runs/r-live')
     const at = '2026-12-07T11:00:00Z'
     const notice = { kind: 'notice' as const, at, open: null, query_id: null, source: null, version: null }
@@ -137,7 +136,7 @@ describe('row A — the dock and what needs you', () => {
     expect(within(conv).queryByText('use 2-8 keV')).not.toBeInTheDocument()
   })
 
-  xtest('A10 the root node says it needs you while its question is open', async () => {
+  test('A10 the root node says it needs you while its question is open', async () => {
     const { conn } = await openRun('/runs/r-live')
     await waitFor(async () => expect(await unitNode('reviewer')).toHaveAccessibleName('reviewer, waiting, needs you'))
     expect(await unitNode('a1')).toHaveAccessibleName('a1, working')
@@ -145,7 +144,7 @@ describe('row A — the dock and what needs you', () => {
     await waitFor(async () => expect(await unitNode('reviewer')).toHaveAccessibleName('reviewer, waiting'))
   })
 
-  xtest('A11 the sidebar marks each run waiting on you; the title counts them', async () => {
+  test('A11 the sidebar marks each run waiting on you; the title counts them', async () => {
     const other = { ...f.runById('r-live'), id: 'r-b', question: 'A second running run', waiting: 2 }
     server.use(http.get('*/api/runs', () => HttpResponse.json([...f.runs, other])))
     const { conn } = await openRun('/runs/r-live')
@@ -159,7 +158,7 @@ describe('row A — the dock and what needs you', () => {
     await waitFor(() => expect(document.title).toBe('(2) auto_research'))
   })
 
-  xtest('A11 with nothing waiting the title is the app\'s name', async () => {
+  test('A11 with nothing waiting the title is the app\'s name', async () => {
     server.use(http.get('*/api/runs', () => HttpResponse.json(f.runs.map((r) => ({ ...r, waiting: 0 })))))
     document.title = 'stale'
     const { conn } = await openRun('/runs/r-live')
