@@ -24,7 +24,8 @@ describe('row F — AgentMap', () => {
     const lead = screen.getByRole('button', { name: 'analyst_lead, working' })
     expect(lead).toHaveAttribute('data-status', 'working')
     expect(lead).toHaveTextContent('$0.50')
-    expect(lead).toHaveTextContent('analyst · analyst/m')
+    // a run's card is compact (module ui_attention row C): definition and model in its tooltip, not on the card
+    expect(lead).not.toHaveTextContent('analyst/m')
     expect(screen.getByRole('button', { name: 'a2, stopped' })).toHaveTextContent('stopped by analyst_lead')
     expect(screen.getByRole('button', { name: 'a3, not started, 2 problems' })).toBeInTheDocument()
     expect(screen.getByRole('note', { name: 'analyst_lead may spawn reviewer' })).toBeInTheDocument()

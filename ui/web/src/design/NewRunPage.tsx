@@ -1,20 +1,23 @@
-// Route `/new` (row D), on the approved mockup's layout: the header (team line; Load, Save, Check, Launch), the team
-// map top-down with one dashed "may spawn" box per seat, the problems the last check found under it, and the side
-// panel: the request, or the open seat's form. The browser decides nothing about validity: Check and Launch ask
-// the server, and its problems (JSON pointers into what was sent) are listed and placed on their seats.
+// Route `/new` (row D; module ui_attention row D: one level, one place): the header (team line; Load, Save, Check,
+// Launch), the team map top-down with one dashed "may spawn" box per seat, and the dock on the right, the run level:
+// the request, then the problems the last check found. A seat (the unit level) opens in a floating inspector over the
+// map, never tabbed with the request. The browser decides nothing about validity: Check and Launch ask the server,
+// and its problems (JSON pointers into what was sent) are listed and placed on their seats.
 import { useQueryClient } from '@tanstack/react-query'
-import { AlertCircle, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, FileUp, History, LayoutTemplate, Loader2, MessageSquareText, Play, ShieldCheck, X } from 'lucide-react'
+import { AlertCircle, Armchair, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, FileUp, FlaskConical, History, LayoutTemplate, Loader2, Play, ShieldCheck } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { ApiError, check as checkTeam, defaultTopology as fetchDefaultTopology, errorText, launchRun, resumeRun, runTopology } from '@/api/client'
 import { queryKeys, useDefaultTopology, useRuns, useTemplates } from '@/api/queries'
+import { CommandPalette, type PaletteGroup } from '@/common/CommandPalette'
+import { FloatingPanel, usePanelInset } from '@/common/FloatingPanel'
 import { StatusDot } from '@/common/StatusDot'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { AgentMap } from '@/map/AgentMap'
+import { AgentMap, DEFINITION_ICON } from '@/map/AgentMap'
 import { cn } from '@/lib/utils'
 import type { Duplicate, Problem, Problems, Topology } from '@/types/api'
 import type { DesignLaunch } from '@/types/view'
@@ -278,7 +281,7 @@ function ProblemsBar() {
   }
   const { problems } = check
   return (
-    <section aria-label="Problems" className={cn('max-h-[38%] shrink-0 overflow-y-auto border-t bg-background', problems.length > 0 && 'border-destructive/30')}>
+    <section aria-label="Problems" className={cn('max-h-[45%] shrink-0 overflow-y-auto border-t bg-background', problems.length > 0 && 'border-destructive/30')}>
       {problems.length === 0 ? (
         <p className="flex items-center gap-2 px-4 py-2.5 text-[13px]">
           <CheckCircle2 className="size-4 shrink-0 text-status-filed" />
@@ -292,8 +295,8 @@ function ProblemsBar() {
           <ul className="divide-y">
             {problems.map((p, i) => (
               <li key={`${p.path}-${i}`}>
-                <button type="button" className="flex w-full flex-col gap-0.5 px-4 py-2 text-left hover:bg-muted/60 xl:flex-row xl:gap-4" onClick={() => select(problemSeat(p))}>
-                  <span className="shrink-0 pt-px font-mono text-[11.5px] leading-snug text-muted-foreground xl:w-60">
+                <button type="button" className="flex w-full flex-col gap-0.5 px-4 py-2 text-left hover:bg-muted/60" onClick={() => select(problemSeat(p))}>
+                  <span className="shrink-0 pt-px font-mono text-[11.5px] leading-snug text-muted-foreground">
                     {/* a long pointer wraps after a slash, never inside a name (the text stays the pointer) */}
                     {p.path.split('/').map((part, k) => <Fragment key={k}>{k > 0 && <>/<wbr /></>}{part}</Fragment>)}
                   </span>
@@ -328,59 +331,81 @@ function TeamMap() {
     () => (topology ? teamMap(topology, templates.data, problems) : { nodes: [], edges: [] }),
     [topology, templates.data, problems],
   )
+  const inset = usePanelInset(selected !== null)
   const onSelect = useCallback((id: string) => {
     const match = /^seat:(\d+)$/.exec(id)
     if (match) select(Number(match[1]))
   }, [select])
   return (
-    <AgentMap nodes={nodes} edges={edges} selected={selected === null ? null : seatNodeId(selected)} onSelect={onSelect} label="Team map" direction="TB" live={false} />
+    <AgentMap nodes={nodes} edges={edges} selected={selected === null ? null : seatNodeId(selected)} onSelect={onSelect} label="Team map" direction="TB" live={false} rightInset={inset}>
+      <SeatInspector />
+    </AgentMap>
   )
 }
 const NO_PROBLEMS: Problem[] = []
 
-function SidePanel() {
+/** The open seat, floating over the map's right part: "Close seat" and Escape close it. */
+function SeatInspector() {
   const selected = useDesign((s) => s.selected)
   const seat = useDesign((s) => (s.selected === null ? undefined : s.topology?.seats[s.selected]))
   const select = useDesign((s) => s.select)
   const count = useDesign((s) => (s.check.state === 'done' && s.selected !== null
     ? s.check.problems.filter((p) => problemSeat(p) === s.selected).length
     : 0))
-  const open = selected !== null && seat !== undefined
-  const tabs = (
-    <div className="flex h-11 shrink-0 items-end gap-1 border-b px-2">
-      <button
-        type="button"
-        onClick={() => select(null)}
-        aria-pressed={!open}
-        className={cn('flex h-9 items-center gap-1.5 border-b-2 border-transparent px-3 text-[13px] text-muted-foreground transition-colors hover:text-foreground', !open && 'border-foreground font-medium text-foreground')}
-      >
-        <MessageSquareText className="size-4" /> Request
-      </button>
-      {open && (
-        <span className="flex h-9 min-w-0 items-center gap-1.5 border-b-2 border-foreground pr-1 pl-3 text-[13px] font-medium">
-          <span className="truncate">Seat · {seat.name}</span>
-          {count > 0 && <span className="grid h-4 min-w-4 place-items-center rounded-full bg-destructive px-1 text-[10px] font-semibold text-primary-foreground">{count}</span>}
-          <button type="button" onClick={() => select(null)} aria-label="Close seat" className="grid size-6 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground">
-            <X className="size-3.5" />
-          </button>
-        </span>
-      )}
-    </div>
-  )
-  if (open) {
-    return (
-      <section aria-label={`Seat ${seat.name}`} className="flex min-h-0 flex-1 flex-col">
-        {tabs}
-        <div className="min-h-0 flex-1"><SeatPanel index={selected} /></div>
-      </section>
-    )
-  }
+  if (selected === null || seat === undefined) return null
+  const Icon = DEFINITION_ICON[seat.definition] ?? FlaskConical
   return (
-    <>
-      {tabs}
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5"><RequestPanel /></div>
-    </>
+    <FloatingPanel
+      label={`Seat ${seat.name}`}
+      closeLabel="Close seat"
+      onClose={() => select(null)}
+      title={(
+        <>
+          <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+          <span className="truncate text-foreground">{seat.name}</span>
+          <span className="shrink-0 font-normal">· {seat.parent == null ? 'the root' : `under ${seat.parent}`}</span>
+          {count > 0 && <span className="grid h-4 min-w-4 shrink-0 place-items-center rounded-full bg-destructive px-1 text-[10px] font-semibold text-primary-foreground">{count}</span>}
+        </>
+      )}
+    >
+      <SeatPanel index={selected} />
+    </FloatingPanel>
   )
+}
+
+/** The dock: the run level, always (the request, then the last check's problems); never tabbed with a seat. */
+function Dock() {
+  return (
+    <aside className="flex w-[340px] shrink-0 flex-col border-l bg-background xl:w-[400px]">
+      <section aria-labelledby="request-heading" className="flex min-h-0 flex-1 flex-col">
+        <h2 id="request-heading" className="flex h-11 shrink-0 items-center border-b px-5 text-[13px] font-medium">Request</h2>
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5"><RequestPanel /></div>
+      </section>
+      <ProblemsBar />
+    </aside>
+  )
+}
+
+/** The page's palette groups (row P): "Seats" (each seat: its form) and "Team" (Check, Launch: the header's own). */
+function DesignPalette({ onCheck, onLaunch, disabled }: { onCheck(): void; onLaunch(): void; disabled: boolean }) {
+  const seats = useDesign((s) => s.topology?.seats)
+  const select = useDesign((s) => s.select)
+  const groups = useMemo<PaletteGroup[]>(() => [
+    {
+      heading: 'Seats',
+      items: (seats ?? []).map((seat, i) => ({
+        id: `seat-${i}`, label: seat.name, detail: seat.definition, icon: <Armchair />, onSelect: () => select(i),
+      })),
+    },
+    {
+      heading: 'Team',
+      items: [
+        { id: 'check', label: 'Check', icon: <ShieldCheck />, disabled: !seats || disabled, onSelect: onCheck },
+        { id: 'launch', label: 'Launch', icon: <Play />, disabled: !seats || disabled, onSelect: onLaunch },
+      ],
+    },
+  ], [disabled, onCheck, onLaunch, seats, select])
+  return <CommandPalette groups={groups} />
 }
 
 function DesignView() {
@@ -389,6 +414,7 @@ function DesignView() {
   const source = useDesign((s) => s.source)
   const loadError = useDesign((s) => s.loadError)
   const checking = useDesign((s) => s.check.state === 'checking')
+  const seatOpen = useDesign((s) => s.selected !== null)
   const defaults = useDefaultTopology()
   const fileInput = useRef<HTMLInputElement>(null)
   const { runCheck, launch, busy, dialog } = useCheckAndLaunch()
@@ -448,7 +474,7 @@ function DesignView() {
             ) : (
               <TeamMap />
             )}
-            <div className="pointer-events-none absolute top-3 left-3 flex max-w-[calc(100%-250px)] flex-wrap items-center gap-x-4 gap-y-1 rounded-md bg-canvas/85 px-2 py-1 text-[11px] text-muted-foreground backdrop-blur">
+            <div className={cn('pointer-events-none absolute top-3 left-3 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md bg-canvas/85 px-2 py-1 text-[11px] text-muted-foreground backdrop-blur', seatOpen ? 'max-w-[calc(100%-440px)] max-xl:hidden' : 'max-w-[calc(100%-250px)]')}>
               <span className="flex items-center gap-1.5">
                 <svg width="22" height="6" aria-hidden="true"><line x1="0" y1="3" x2="22" y2="3" stroke="currentColor" strokeWidth="1.5" /></svg>
                 starting child
@@ -459,15 +485,14 @@ function DesignView() {
               </span>
               <span>Click a seat to edit it.</span>
             </div>
-            <div className="absolute top-3 right-3"><OverseerNote /></div>
+            {/* the open seat floats where this note sits */}
+            {!seatOpen && <div className="absolute top-3 right-3"><OverseerNote /></div>}
           </div>
-          <ProblemsBar />
         </section>
-        <aside className="flex w-[340px] shrink-0 flex-col border-l bg-background xl:w-[400px]">
-          <SidePanel />
-        </aside>
+        <Dock />
       </div>
       {dialog}
+      <DesignPalette onCheck={() => void runCheck()} onLaunch={() => void launch()} disabled={checking || busy} />
     </div>
   )
 }

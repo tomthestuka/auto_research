@@ -44,6 +44,8 @@ END_STATES = frozenset({"finished", "stopped", "failed"})
 #: refused reads as its process does (``running`` or ``died``) once it had started, ``failed`` (refused at
 #: launch) otherwise.
 RUN_START = "run.start"
+#: The line a resume records once it restored the run (``graph.router``); its own ``run.start`` repeats the launch.
+RUN_RESUME = "run.resume"
 #: The lines that end the human's hold on a sent report without a reply to discuss (``graph.router``).
 REPORT_NOTICES = frozenset({"run.human.timeout", "run.human.unattended"})
 #: ``unit.end`` reasons the fold reads (``graph.runtime``).
@@ -57,6 +59,9 @@ WAIT_TOOL = "wait_for_reply"
 SOURCES = frozenset({"ui", "telegram", "cli"})
 #: Definitions shown as their own kind of node (ruling 7); every other is a team unit.
 KINDS = {"overseer": "overseer", "colead": "colead"}
+#: The commands a ``hitl.command`` line names (``hitl.commands.dispatch_command``; a bare ``/`` is ``help``).
+COMMANDS = frozenset({"status", "steer", "stop", "help"})
+STEER = "steer"
 
 _RUN = ("run", "")
 
@@ -88,6 +93,9 @@ class RunView:
         self._questions: dict[str, int] = {}  # query id -> entry seq
         self._reports: dict[int, int] = {}  # version -> entry seq
         self._shown: dict[tuple[str, Any], tuple[Any, int]] = {_RUN: (self._run(), 0)}
+        self._at: str | None = None  # the ledger time of the last row applied
+        self._since: dict[str, tuple[str, str | None]] = {}  # instance -> (status its rows give, when it began)
+        self._steer_to: str | None = None  # the unit the last steer went to (its reply's line names none)
         #: The sequence of the last row applied (0 before any).
         self.seq = 0
 
@@ -104,6 +112,7 @@ class RunView:
             if type(seq) is not int or seq <= self.seq:
                 continue
             self.seq = seq
+            self._at = str(row.get("created_at") or "") or None
             phase = self._phase()
             touched = self._fold(row)
             if self._phase() != phase:
@@ -145,6 +154,8 @@ class RunView:
         touched: list[tuple[str, Any]] = []
         self._closed = event == RUN_END  # every other row reopens it: a resume's, or a refused attempt's
         if event == RUN_START:
+            if not self._launched:  # the run's first start; a resume's run.start repeats it and reads as none
+                touched.append(self._entry(row, "run", sender="run", run="started", text=[]))
             self._launched = True
         total = row.get("cost_usd_total")
         if isinstance(total, (int, float)) and not isinstance(total, bool):
@@ -197,6 +208,7 @@ class RunView:
             status = data.get("status")
             if status != "refused":  # run_access reads a missing status as failed; production writes no other
                 self._decided = status if isinstance(status, str) and status in END_STATES else "failed"
+                touched.append(self._entry(row, "run", sender="run", run=self._decided, text=[]))
             touched.append(_RUN)
         else:
             touched += self._converse(event, data, actor, row)
@@ -263,10 +275,19 @@ class RunView:
                 touched.append(self._entry(row, "reply", sender=HUMAN, query_id=answered, source=_source(data),
                                            text=self._said(answer)))
             return touched
+        if event == RUN_RESUME:
+            return [self._entry(row, "run", sender="run", run="resumed", text=[])]
         if event == "hitl.command":
-            return [self._entry(row, "notice", sender=HUMAN, source=_source(data), text=self._said(data.get("text")))]
+            command = _command(data)
+            to = data.get("to") if command == STEER and isinstance(data.get("to"), str) else None
+            if command == STEER:
+                self._steer_to = to
+            return [self._entry(row, "notice", sender=HUMAN, source=_source(data), command=command, to=to,
+                                text=self._said(data.get("text")))]
         if event == "hitl.command.reply" and data.get("reply"):
-            return [self._entry(row, "notice", sender="run", text=self._said(data.get("reply")))]
+            command = _command(data)
+            return [self._entry(row, "notice", sender="run", command=command,
+                                to=self._steer_to if command == STEER else None, text=self._said(data.get("reply")))]
         return []
 
     # ── state helpers ────────────────────────────────────────────────────────────────────────
@@ -349,10 +370,13 @@ class RunView:
             if entry.get("open"):  # open only while the run runs: nothing awaits a reply otherwise
                 entry = {**entry, "open": self._running()}
             return ConversationEntry(seq=name, **entry)
-        unit, status = self._units[name], self._status(name)
+        unit, status, held = self._units[name], self._status(name), self._held(name)
+        since = self._since.get(name)
+        if since is None or since[0] != held:  # the rows' status changed at this row; liveness alone changes no time
+            since = self._since[name] = (held, self._at)
         return UnitUpdate(instance=name, parent=unit["parent"], definition=unit["definition"], kind=unit["kind"],
                           model=unit["model"], status=status, cost_usd=self._spend.get(name, 0.0),
-                          stopped_by=unit["stopped_by"],
+                          stopped_by=unit["stopped_by"], since=since[1],
                           can_steer=self._running() and unit["kind"] == "unit" and status != "stopped")
 
     def _send(self, touched: list[tuple[str, Any]], seq: int) -> list[StreamEvent]:
@@ -383,6 +407,14 @@ class RunView:
 
 def _source(data: Mapping[str, Any]) -> str | None:
     return data.get("source") if data.get("source") in SOURCES else None
+
+
+def _command(data: Mapping[str, Any]) -> str | None:
+    """The command a ``hitl.command`` or ``hitl.command.reply`` line names (``""`` is ``/help``'s); None for
+    one this fold does not know."""
+    command = data.get("command")
+    command = "help" if command == "" else command
+    return command if command in COMMANDS else None
 
 
 def _plain(text: Any) -> list[Segment]:

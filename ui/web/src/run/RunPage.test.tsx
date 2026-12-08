@@ -6,22 +6,11 @@
 // /runs/<id>; the stream sends the server's snapshot.
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { renderAt } from '@/test/render'
 import { requestsTo, server } from '@/test/server'
 import { openConnections } from '@/test/stream'
+import { openRun as open } from '@/test/openRun'
 import * as f from '@/test/fixtures'
 
-async function open(path: string) {
-  const runId = path.split('/')[2].split('?')[0]
-  const view = renderAt(path)
-  await waitFor(() => expect(openConnections(runId)).toHaveLength(1))
-  const conn = openConnections(runId)[0]
-  let seq = 0
-  conn.send('run', ++seq, f.runUpdate(runId))
-  for (const u of f.units) conn.send('unit', ++seq, u)
-  for (const c of f.conversation) conn.send('conversation', c.seq + 100, c)
-  return { ...view, conn }
-}
 
 const map = () => screen.findByRole('region', { name: 'Team map' })
 const unitNode = async (name: string) => within(await map()).findByRole('button', { name: new RegExp(`^${name}\\b`) })
@@ -29,6 +18,8 @@ const sessionGets = (instance: string) => requestsTo('GET', `/api/runs/r-live/un
 const conversation = () => screen.findByRole('region', { name: 'Conversation' })
 const message = async () => within(await conversation()).findByRole('textbox', { name: 'Message' })
 
+// R3 (the session's entries) moved to Inspector.test.tsx I3-I5; R6's "/" list and /steer moved to Dock.test.tsx
+// A6, A7 (module ui_attention: the palette and the inspector take them).
 describe('row R — run view', () => {
   test('R1 the header names the question, state and cost', async () => {
     await open('/runs/r-live')
@@ -83,25 +74,6 @@ describe('row R — run view', () => {
     expect(sessionGets('a2')).toHaveLength(0)
   })
 
-  test('R3 the session in order: texts, model text as markdown, a tool call that opens on its result, boxes, cost', async () => {
-    const { user } = await open('/runs/r-live?unit=a1')
-    const panel = await screen.findByRole('region', { name: 'Session a1' })
-    await within(panel).findByText('Fit the line width.')
-    const text = panel.textContent ?? ''
-    const order = ['Fit the line width.', 'fit', 'research_toolkit.xspec_utils.run_fit', 'Record: the fit converged.', 'Width']
-    const at = order.map((s) => text.indexOf(s))
-    expect(at.every((i) => i >= 0)).toBe(true)
-    expect([...at].sort((a, b) => a - b)).toEqual(at)
-    expect(within(panel).getByText('fit').tagName).toBe('STRONG')
-    expect(panel.querySelector('[data-box="evidence"]')).toHaveTextContent('0.21')
-    expect(panel).toHaveTextContent('$0.42')
-    const call = within(panel).getByRole('button', { name: /research_toolkit\.xspec_utils\.run_fit/ })
-    expect(call).toHaveAttribute('aria-expanded', 'false')
-    expect(within(panel).queryByText('fit converged, chi2 1.02')).not.toBeInTheDocument()
-    await user.click(call)
-    expect(within(panel).getByText('fit converged, chi2 1.02')).toBeInTheDocument()
-    expect(within(panel).getByText(/gauss/)).toBeInTheDocument()
-  })
 
   test('R4 "Steer <unit>" posts to that unit and shows the reply', async () => {
     const { user } = await open('/runs/r-live?unit=a1')
@@ -167,12 +139,6 @@ describe('row R — run view', () => {
     expect(within(conv).getByRole('textbox', { name: 'Message' })).toBeDisabled()
   })
 
-  test('R6 "/" lists the commands', async () => {
-    const { user } = await open('/runs/r-live')
-    await user.type(await message(), '/')
-    const conv = await conversation()
-    for (const cmd of ['/status', '/steer', '/stop']) expect(within(conv).getByRole('button', { name: new RegExp(`^${cmd}`) })).toBeInTheDocument()
-  })
 
   test('R6 /status asks and shows the answer', async () => {
     const { user } = await open('/runs/r-live')
@@ -181,11 +147,6 @@ describe('row R — run view', () => {
     expect(await screen.findByText('All units working.')).toBeInTheDocument()
   })
 
-  test('R6 /steer directs one unit', async () => {
-    const { user } = await open('/runs/r-live')
-    await user.type(await message(), '/steer a1 use 2-8 keV{Enter}')
-    await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/steer')[0]?.body).toEqual({ to: 'a1', text: 'use 2-8 keV' }))
-  })
 
   test('R6 Stop asks first; Cancel sends nothing, "Stop run" sends and shows the ack', async () => {
     const { user } = await open('/runs/r-live')

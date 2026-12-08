@@ -5,6 +5,9 @@ import { afterAll, afterEach, beforeAll } from 'vitest'
 import { server, resetRecorded } from './server'
 import { resetStreams } from './stream'
 import { resetRunViewStore } from '@/store/runView'
+import { usePalette } from '@/store/palette'
+import { SIDEBAR_KEY, useSidebarChoice } from '@/store/sidebar'
+import { useSteerDraft } from '@/store/steerDraft'
 import { useAuth } from '@/store/auth'
 
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }))
@@ -16,6 +19,10 @@ afterEach(() => {
   resetRecorded()
   resetStreams()
   resetRunViewStore()
+  usePalette.setState({ open: false, text: '' })
+  window.localStorage.removeItem(SIDEBAR_KEY)
+  useSidebarChoice.setState({ open: null, folded: false })
+  useSteerDraft.setState({ drafts: {} })
   useAuth.setState({ signedOut: false })
 })
 afterAll(() => server.close())

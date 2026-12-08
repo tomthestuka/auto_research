@@ -33,3 +33,9 @@ Object.defineProperties(HTMLElement.prototype, {
 Element.prototype.hasPointerCapture ??= () => false
 Element.prototype.releasePointerCapture ??= () => {}
 Element.prototype.scrollIntoView ??= () => {}
+
+// jsdom has no matchMedia (shadcn's sidebar and the theme read it): no query matches unless a test sets its own.
+window.matchMedia ??= ((query: string) => ({
+  matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {},
+  addListener() {}, removeListener() {}, dispatchEvent: () => false,
+})) as unknown as typeof window.matchMedia

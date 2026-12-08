@@ -212,7 +212,7 @@ def test_a_question_reads_open_until_its_reply_and_the_reply_names_its_front_end
     answered = next(r for r in rows if r["event"] == "channel.reply")
     view = _view(segments)
     view.apply(rows[: rows.index(asked) + 1])
-    (question,) = [e.data for e in view.snapshot() if e.type == "conversation"]
+    (question,) = [e.data for e in view.snapshot() if e.type == "conversation" and e.data.kind == "question"]
     assert question.open is True
     closing = view.apply(rows[rows.index(asked) + 1: rows.index(answered) + 1])
     updated = [e.data for e in closing if e.type == "conversation" and e.data.seq == asked["sequence"]]
