@@ -112,9 +112,11 @@ function useCheckAndLaunch() {
       } else {
         setDup(null)
         toast.error('The run could not be launched.', { description: errorText(error) })
+        // a backend past its launch wait may still start (main's ruling F2): ask for the runs list now
+        void queryClient.invalidateQueries({ queryKey: queryKeys.runs, exact: true })
       }
     }
-  }, [opened, store])
+  }, [opened, queryClient, store])
 
   const launch = useCallback(async () => {
     const s = store.getState()

@@ -207,7 +207,10 @@ export function SessionPanel({ runId, unit, running }: { runId: string; unit: Un
   const turns = session.data?.turns ?? []
   const end = useRef<HTMLDivElement>(null)
   const count = turns.reduce((n, t) => n + (t.entries?.length ?? 0), 0)
-  useEffect(() => end.current?.scrollIntoView?.({ block: 'end' }), [unit.instance, count])
+  // a block body: Chromium's scrollIntoView answers a Promise, which an arrow would hand React as a cleanup
+  useEffect(() => {
+    end.current?.scrollIntoView?.({ block: 'end' })
+  }, [unit.instance, count])
   return (
     <section aria-label={`Session ${unit.instance}`} className="flex h-full min-h-0 flex-col">
       <div className="border-b px-4 pt-3 pb-3">

@@ -128,6 +128,9 @@ on radix-ui, class-variance-authority, clsx, tailwind-merge, lucide-react, tw-an
 origin); Tailwind v4 through @tailwindcss/vite. Tests: Vitest on jsdom, Testing Library, MSW 3 (the server mocked at the network edge),
 `eventsource` (EventSource for jsdom). Types: json-schema-to-typescript (Q1).
 
+**Effects return nothing or a cleanup.** An effect with an arrow body returns its expression's value, which React
+calls at unmount; Chromium's `scrollIntoView` answers a Promise, so the scroll effects use a block body.
+
 **Tests** (`src/test/`, the coordinator's; CLAUDE.md §3 tests first). Every app-level test renders production's
 `AppProviders` + `AppRoutes` at a path (`renderAt`); the server is mocked only at the network edge by MSW 3
 (`server.ts`, one handler per contract-C route, every request recorded from MSW's `request:start` event so a test's
@@ -298,7 +301,8 @@ so nothing of a draft outlives the page.
   exactly the checked body: 201 navigates to `/runs/<id>` (the runs list refetched); 409 `Duplicate` opens
   `DuplicateDialog` (alertdialog: "Open it", "Launch as new run" posting the same body with `new_id: true`, "Resume
   it" only for `run_state` stopped, failed or died, then `resumeRun` and navigate, "Cancel"); 422 `Problems` listed
-  as Check's (unless the draft changed meanwhile). Load, Check and Launch are disabled while a check or launch runs.
+  as Check's (unless the draft changed meanwhile); any other refusal (a 500 `{reason}`: a backend past its launch wait
+  may still start) toasts its reason and refetches the runs list at once (main's ruling F2). Load, Check and Launch are disabled while a check or launch runs.
 - `validator.ts`: `CfworkerValidator` implements RJSF's `ValidatorType` over @cfworker/json-schema (Ajv's code
   generation is refused by the CSP): one cfworker `Validator` per (root, schema), built from deep copies (cfworker
   marks the objects it reads), each `#…` reference resolved against the root registered under a fixed base URI,
@@ -472,3 +476,7 @@ Run-view names (plan §4b, as built): region "Team map", region "Overseer", regi
   deleted), one type per component (a `$ref` kept alone); `Reply` -> `TalkReply`; the design routes' answers the
   runtime's models; `DesignCheck` / `DesignLaunch`; a guard that each component is one generated type; Vitest 127
   passed, tsc clean, the bundle rebuilt.
+- 2026-12-07 — Row E2 of ui_e2e (the browser end to end): leaving a run page no longer fails to draw the next
+  page (the session's and conversation's scroll effects returned Chromium's `scrollIntoView` Promise as their
+  cleanup: "destroy_ is not a function"); a launch answered 500 refetches the runs list at once (main's
+  ruling F2); a Vitest test each; the bundle rebuilt.
