@@ -198,6 +198,13 @@ python -m auto_research.store ci-sweep                   # clean throwaway store
 python -m auto_research.store.reconcile                  # the launch's reconcile pass, by hand
 ```
 
+**When the disk fills up.** The reviewer can free space too: it sees the store's free space and each product's size
+(`store_space`) and retires products no unfinished run needs (`retire_product`), giving a reason. Each retirement is
+listed in its report to you. A product the reviewer retired can be made again by the tool that made it (a
+re-download may not match the old bytes exactly); one you retire stays retired. A tool call that would store data is
+refused when the store's disk has less than `store_min_free_gib` free (default 10), naming the reviewers who can
+retire.
+
 The runtime marks products it cannot vouch for (`failed`, `synthetic`, `undeclared_write`,
 `unverified`); every product made from one carries the flag, and only you can clear it. The coding
 pipeline never touches the real store: each of its test runs gets a throwaway one.

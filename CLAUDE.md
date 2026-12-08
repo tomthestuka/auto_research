@@ -558,7 +558,7 @@ user and login for the run, with the role its definition's `reach.stores` names 
 per (bucket, kind, subject), flags and events, written by agents only through SECURITY DEFINER functions; the
 reconciler verifies by hash, adopts expired complete uploads, flags orphans and disk edits, and moves "current" to the
 newest verified, unflagged product of a declared toolkit's tool on its authoring branch. The human overrides as `ar_human` and retires a product to free its space (`retire`: state
-`retired`, its reason and the deleted objects recorded, never re-produced; catalog version 2); a unit finds stored data through the toolkit's `data_catalog` in its REPL (navigation; `catalog_query` and the `catalog` tool set retired, row D1).
+`retired`, its reason and the deleted objects recorded, never re-produced). A `reviewer` retires too (module retire, 2026-12-08; tool set `retire`: `store_space`, `retire_product`), through the runtime's reconciler login acting for it (`by: {run, instance}` on the catalog's `retire` event), the admin key deleting its bytes: refused for a product an unfinished run's receipts read or write, an unfinished run's open toolkit call names, or a live claim is made from (each with its recipe ancestors), one that cannot be made again (a human ingest, a tool no declared toolkit holds, an input no longer held, a nondeterministic verdict) and one being made; a recipe a unit retired is made again by the same tool once its deletion is recorded, the human's retire staying final. Every retire moves its versions from `catalog.object` into `catalog.retired_object` (catalog version 3), so every reader, the toolkit's included, sees only live versions. A storing toolkit call is refused under `store_min_free_gib` of free disk, naming the run's live retirers; the report to the human lists the run's retirements. A unit finds stored data through the toolkit's `data_catalog` in its REPL (navigation; `catalog_query` and the `catalog` tool set retired, row D1).
 
 **HITL, report, entry.** `human_handler`; Telegram and CLI; `/stop` (cancellation, leaf-to-root cleanup, landing
 checklist; from its request nothing new starts in any unit for the rest of the run: no model request sent or framed,
@@ -579,7 +579,7 @@ launch and resume, before preflight (`hitl.resolve.close_killed_pings`). `run.st
 on its command line and never guessed; a ledger without it reads `unknown`.
 The reviewer writes plain text;
 `report/render.py` is the only LaTeX author; `report.html` draws each cited value in its box with its chain, its reproduce code running the
-toolkit at the result's commit; one `v<k>/` folder per report. Entry: `run_research()`, `python -m auto_research`, the
+toolkit at the result's commit, and reads as an article in the agent map's look, each boxed value's popover stepping back to the store object (module report_polish); one `v<k>/` folder per report. Entry: `run_research()`, `python -m auto_research`, the
 notebook, detached `run_research_nohup`. Benchmarks (parked, §13): `gate_bench` (seeded-defect catch rate),
 `author_bench` (authoring reliability per coder), `science_bench` (seat trees). Accepted PI questions #2, #7, #12
 (`tmp_handoff_closed.md` §1).
@@ -805,7 +805,7 @@ field exists only where two roles differ, plus identity.**
 | `model` | a `models.yaml` role (its first member runs) or one member, `<role>/<member>`; **load-bearing** (C3); a parent may choose any member of the unit-facing roles at spawn (6a row M) | every role |
 | `prompt` | file in `prompts/`, after `conventions.md`; load-bearing | every role |
 | `report` | report kind (class, fields, statuses); load-bearing | reviewer `reviewer_report`, librarian `literature_report`, analyst `analyst_report` |
-| `tool_sets` | in-process tool groups | reviewer `[read_file, web, papers]`, librarian `[literature]`, analyst `[read_file, web]`, co-lead `[read_file]` (a folder is listed with `ls` in the shell; `list_dir` retired, row D1) |
+| `tool_sets` | in-process tool groups | reviewer `[read_file, web, papers, retire]`, librarian `[literature]`, analyst `[read_file, web]`, co-lead `[read_file]` (a folder is listed with `ls` in the shell; `list_dir` retired, row D1) |
 | `execution` | REPLs + the shell server's `bash_exec`, `list_env`, `use_env` | every template (module unit_repl: the reviewer reproduces a disputed value, the librarian checks data against the literature); the co-lead a shell only (no REPL: it runs no toolkit tool) |
 | `toolkits` | names from the bound toolkit contract (`toolkit_contract.toolkits()`); non-empty needs `execution`; an executing unit names one or more, each once, unless its reach reads `submission`; the first is its default (its shell, default REPL and agent process start in that toolkit's `default_env`); one REPL per (toolkit, environment), each stamping its own commit (row T1) | every team template `[research_toolkit]`; the co-lead none |
 | `caps.react_loop` | an `orchestration.yaml` key, read by production's reader (one source) | librarian `librarian_react_loop_cap`, others `react_loop_cap` |
@@ -1240,11 +1240,6 @@ Each step leaves a **working, documented increment** (DOCS and README updated, c
   fork, reseed), and the oracle's session-leg skips (`drivers.on_own_loop`) become runs.
 - **Step 7:** the Faraday rotation question (run `32814459`: 7 tools on `ai-xspec`, $209.90 then); the agents
   re-download and re-process its IXPE data; stop before the live run for the user to place the data (small disk).
-- **After LV6, before step 7: the reviewer may retire** (user ruling 2026-11-30, option A): a store product, giving a
-  reason, recorded under its instance and listed in its report to the human; refused for a product any receipt of an
-  unfinished run reads or descends from, and for one not re-producible (a human `ingest`); it sees free disk space and
-  product sizes, and a download refused for space names the reviewer. A re-download after HEASARC reprocessing may not
-  match retired bytes (accepted gap). The human's own `retire` (any product) is built first.
 - **Installer:** `render_orchestration` cannot write `toolkits[0].root`; `discover_toolkit` reads `toolkit_root`; frozen
   until Phase 3 ends.
 
@@ -1685,6 +1680,16 @@ commands on Telegram/Slack only.
   as "did not answer"; an IAM outage reaches a run only as a tool's own error (pre-call reads use the admin key);
   whether the set runs on another host is read from `servers.json` alone, so a hostname changed while it runs makes
   `start` and `stop` refuse.
+- **Reviewer retire residuals** (module retire, 2026-12-08, `logs/dev/reviews/retire.md`): a finished run's evidence
+  may be retired (user ruling 2026-11-30 kept), so an old report's reproduce code can fail and a re-download may not
+  match the retired bytes; a retire after the root's last report reaches no report (F5); flags of an earlier
+  generation stay on a re-made product (F7); retiring an input later leaves an already retired product unmakeable (F8);
+  the retirements are a blocking catalog read in the render (10 s timeout, F9); the unfinished-run scan grows with the
+  runtime dir, and a stopped run that is never finished keeps its products for ever (F10); another runtime dir sharing
+  the store is invisible to it (R1); an expired claim still producing reads "retirable" at 0 B (R2); a launch's retire
+  completion can race another run's reproduction and fail that launch's store step (R3); a retire's reason prints raw
+  in the plain-text message (R4); a never-committed product's bucket prints `None` (R5); the human cannot make a
+  unit's retire final until a reproduction (R6); the `catalog.retiring` setting is settable by any session (R7).
 - **Store access and discipline: an infrastructure piece to redo** (user rulings 2026-12-08; not built, its own
   module after Phase 3):
   - **Sync is in the wrong place.** S3 and the Postgres catalog are kept in step by the toolkit's helper inside a
@@ -2216,3 +2221,10 @@ periods, one clause per ruling; detail in git history.
   end for its own module (§13 Data store): S3–catalog sync belongs to the store's side, not to toolkit code (a common
   setup, wheel first); agents' shells get their own store keys; the laundering hazard (an agent storing web data as a
   toolkit product from its shell) and shell reads inside a call's window noted with it.
+- 2026-12-08 — **Modules report_polish and retire merged.** report_polish: `report.html` in the agent map's look, a
+  four-chip legend, the box popover as steps back to the store object, short tool names (ruled look-only), a
+  provenance table that fits, print styles. retire: the reviewer retires store products (catalog version 3, the
+  reconciler login acting for it, re-made by the same tool, a write refused under `store_min_free_gib`, the report
+  listing retirements). Rulings (user): only unfinished runs protect a product (11-30 kept); a reviewer's retire is
+  re-made by re-downloading or re-processing, with no toolkit edit. Main's: every retire, the human's too, moves its
+  versions out of `catalog.object`; a product an open call names is kept (F2b); F5, F7–F10, R1–R7 residuals.

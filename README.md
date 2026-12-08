@@ -150,8 +150,11 @@ toolkit, analysis software) is in the [guide](docs/GUIDE.md).
 - Watch, steer, answer, stop and resume a run in the browser, or from Telegram or Slack; resume after a stop or a
   crash.
 
-**Not yet:** the reviewer freeing store space by retiring products (only you can, with `store retire`), a remote
-S3 store, macOS, network limits for sandboxed processes, and searching the literature by meaning.
+- The reviewer frees disk space by retiring store products no unfinished run needs; each retirement is listed in
+  the report, and the tool that made a product can make it again.
+
+**Not yet:** a remote S3 store, macOS, network limits for sandboxed processes, and searching the literature by
+meaning.
 
 ## Read more
 
