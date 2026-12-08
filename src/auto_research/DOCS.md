@@ -395,7 +395,11 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   sync or async checks — and aggregates failures into `PreflightError`).
   `build_default_preflight(human_handler=None)` assembles the project checklist; async
   `run_preflight(*, human_handler=None, monitor=None)` builds and runs it. Each check is a
-  zero-arg fn that raises on failure and lives in its own module.
+  zero-arg fn that raises on failure and lives in its own module; it may return a note, recorded on its
+  line (`data.note`, e.g. the human channel's "not applicable" on `ui` alone), and a check whose function
+  carries `not_run_after_failure` (a verb) is not run once an earlier check failed: its line reads
+  "<verb>: an earlier check failed (<names>)", `ok` null, and the tally counts it apart (main's ruling #9,
+  row LV6b-P: the launch ping asks nobody for a refused launch).
   **Checks are recorded onto the run ledger when a `monitor` is passed** — `preflight.<name>`
   at level 5 for a pass, level 1 for a failure, plus a level-3 `preflight.summary` tally. The
   stdout progress lines are unchanged; the monitor is additive, because a detached or notebook
@@ -613,3 +617,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-12-07 — Row E2 (module ui_e2e): `run_access.resume` refuses a run whose recorded request today's
   `ResearchRequest` does not read with `ResumeRefusedError` ("recorded in an older shape"; the UI's 409), never a
   raw `ValidationError` (main's ruling F9); such a run's `run_summary` reads `resumable` false (review F3).
+- 2026-12-08 — Row LV6b-P (module ui_e2e): a preflight check may return a note (recorded) and be marked `not_run_after_failure` (not run once an earlier check failed, its line naming them).

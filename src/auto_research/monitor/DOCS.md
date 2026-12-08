@@ -202,7 +202,7 @@ JSONL line is unchanged.
   context, set by `agents.roles._one_turn_at_a_time` (every turn entry, a message resume, the lead's
   authoring) and read by `observability.costs.CostMeter` (`cost.call`'s `instance`).
 - `metrics.run_metrics(rows, *, receipts=None, template=...) -> dict` (above); keys `spawns`,
-  `rebriefs` (`refused` by rule), `jobs`, `messages` (`"<sender kind>-><receiver kind>"`), `waits` (`calls`, `idle_s`), `cost_usd`,
+  `rebriefs` (`refused` by rule), `jobs`, `messages` (`"<sender kind>-><receiver kind>"`; the launch ping's lines, asker `PREFLIGHT`, count toward none), `waits` (`calls`, `idle_s`), `cost_usd`,
   `subscription_usd` (of `cost_usd`, the `cost.call` rows `billed: subscription`: an official harness on its
   vendor's login, row AUTH, main's ruling R9; `render_metrics`' spend line "of which billed to a subscription"),
   `llm_calls`, `tokens`, `instances` (`{definition, parent, cost_usd, calls, tokens, by_model_role,
@@ -327,3 +327,4 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
 - 2026-12-07 — Row L (module ui_runtime): `run.end` written by every process that held the run's lock, its ledger's last
   line (`graph.runtime._end_ledger`); `result.json` retired, `run.metrics` read from the ledger. Residual (ruled): a
   ledger written before `run.end` existed reads died.
+- 2026-12-08 — Row LV6b-P (module ui_e2e): `metrics.PREFLIGHT` and `summary.PREFLIGHT` (= `hitl.router.PREFLIGHT`, a test pins them): the launch ping's question and answer count toward no message and no HITL raise.

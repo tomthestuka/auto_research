@@ -248,6 +248,23 @@ directly) so the preflight can import it without pulling the graph/LLM stack.
   T4). The connector's `start()` (when it has one) runs before the timeout
   starts, so the window measures only the human's reply; a failing start raises "did not start".
   Registered by `auto_research.preflight` only when a handler is resolved.
+  **The ping proves the remote channel; the UI may see it but never answers it** (the user's ruling,
+  2026-12-08, row LV6b-P of ui_e2e). With a channel (Telegram, Slack, the terminal): the channel is pinged as
+  before, and on the edge's bound monitor the ping is written as a seat's question is
+  (`router.question_line`: `channel.message` to `human` from `router.PREFLIGHT`, its `query_id`; after the
+  ask, as the router does) and closed by a `QUERY_CLOSED` line (`router.reply_line`: `channel.reply` with
+  the channel's `source`; `channel.reply.timeout` at the window; `channel.reply.error` on a channel fault or a
+  cancelled launch; each shielded); a ping a killed launch of the run left open (SIGKILL, or SIGTERM: no
+  handler is installed before the preflight) is closed `channel.reply.unanswered` before the next is asked.
+  While the ping is in flight the edge refuses a UI answer for it (`HumanEdge.pinging`; 409, "the launch
+  ping is answered on <channel> only"), and the page shows it read-only. On `ui` alone there is no remote
+  channel to prove: nothing is put to the edge or the ledger, and the check returns its note "not applicable:
+  …" (`preflight.human_channel`'s `data.note`). The check is not sent once an earlier check failed
+  (`not_run_after_failure = "not sent"`, main's ruling #9: its line reads "not sent: an earlier check failed
+  (<names>)"). Accepted residuals (main's rulings): an edge whose run control is already stopped answers a
+  ping with the stop text, which passes the check (one edge reused across `run_research` calls only); an
+  answer the channel gives at the window's last instant is followed by `channel.reply.timeout` and a refused
+  launch.
 - `cli_stdin_handler(query) -> HumanResponse` — attended-terminal handler: renders the query's
   Markdown `message` to stderr with `rich` (a titled rule + `rich.markdown.Markdown`; degrades to
   plain text on a non-tty), then reads stdin off-thread. Waits at most `response_timeout_s()` then
@@ -364,7 +381,8 @@ protocol, §7).
 - `channel_notify(handler)` (`edge.py`) — the `notify` that posts to a person, or `None` (ruling 5).
 - `HumanEdge(inner=None, *, monitor=None, run_control=None)` (`edge.py`) — `__call__(query)`;
   `answer(query_id, text, *, source="ui") -> (accepted, reason)` (reason `""` when taken, else saying the
-  question is not open); `open_ids()`; `notify(text)` (records `hitl.notice {text}`, then the channel's
+  question is not open, or the launch ping answered on the channel only); `pinging(query_id, live)` (the
+  launch ping in flight, row LV6b-P); `open_ids()`; `notify(text)` (records `hitl.notice {text}`, then the channel's
   `notify`); `bind(*, monitor=None, run_control=None)` (`run_research` gives each once it exists);
   `channel_name` (the channel's class name, as `run.start` recorded it before row H, `ui` for none);
   `inner`. `answer` and `open_ids` run on the run's event loop. `UI = "ui"`.
@@ -388,6 +406,9 @@ protocol, §7).
 - `mint_reply_attachments(store, *, source, response, parent) -> list[Receipt]` — one receipt per
   saved file (`FIGURE_MIME_TYPES` → `figure`, else `data`; `produced_by="human_reply"`, parent =
   the reply's receipt); fills each attachment's `handle` in place. Missing files are skipped.
+- `PREFLIGHT` (`"preflight"`, the launch ping's asker, no unit), `question_line(query, *, attachments=())`,
+  `reply_line(query_id, response, *, files=())` — the data of a question's `channel.message` and its
+  `channel.reply`, one shape for a seat's and the launch ping's (row LV6b-P).
 - `OpenQuery(query_id, asked_by, text, asked_at)`, `open_queries(rows)`, `QUERY_CLOSED`,
   `SeatRouter.tell_unanswered(queries)` — a resumed run's open questions to the human (step 5 R2c).
 - `SeatRouter.restart(key)` — a resumed run's start for one seat (step 5 R2h; above).
@@ -487,3 +508,4 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
   recorded for the UI and returns whether the notice is on the record, a resume's fault notice is skipped for a
   recipient `HarnessFault.noticed` names, the restart alert on a channel that posts nothing is recorded once.
 - 2026-12-07 — Row T4 review: `guard.channel._tell` deleted (tests call `_notice`); the router's resume notice sets `told` when its channel posted.
+- 2026-12-08 — Row LV6b-P (module ui_e2e; the user's ruling, refined): the launch ping proves the remote channel: with a channel, pinged there and recorded on the ledger (`question_line`, `reply_line`, `PREFLIGHT`), a UI answer for it refused, a killed launch's ping closed `.unanswered`; on `ui` alone not applicable; not sent after an earlier check failed (main's #9); two accepted residuals.
