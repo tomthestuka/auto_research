@@ -51,6 +51,24 @@ def test_the_committed_bundle_is_built_from_the_current_sources():
     assert (WEB / "dist" / "index.html").is_file()
 
 
+def test_every_file_the_bundle_loads_is_committed():
+    """2026-12-08: a branch rebuilt `dist/` and committed `index.html` but not the new asset files, so a checkout
+    loaded no script or stylesheet; the files on the builder's disk hid it. Every asset `index.html` names, and
+    every chunk a committed script imports, must be tracked by git."""
+    if shutil.which("git") is None or not (UI.parent / ".git").exists():
+        pytest.skip("not a git checkout: the tracked files cannot be read")
+    listed = subprocess.run(["git", "-C", str(UI.parent), "ls-files", "ui/web/dist"], capture_output=True,
+                            text=True, check=True).stdout.split()
+    tracked = {Path(p).name for p in listed}
+    wanted = set(re.findall(r"assets/([\w.-]+)", (WEB / "dist" / "index.html").read_text()))
+    for name in [n for n in tracked if n.endswith(".js")]:
+        path = WEB / "dist" / "assets" / name
+        if path.is_file():
+            wanted |= set(re.findall(r"\./([\w.-]+\.(?:js|css))", path.read_text(errors="replace")))
+    missing = sorted(wanted - tracked)
+    assert not missing, f"ui/web/dist loads files git does not track: {missing} (git add them after `npm run build`)"
+
+
 def test_the_app_takes_its_colours_from_the_theme():
     """The theme is the only source of colour: the app's stylesheet imports `ui/theme/theme.css` and the
     stand-in it used before the theme landed is gone."""
