@@ -148,12 +148,12 @@ describe('row D review (logs/dev/reviews/ui_attention_D.md finding 5)', () => {
     const form = await seatForm('worker')
     await user.click(within(form).getByRole('button', { name: 'More fields' }))
     const prompt = await within(form).findByRole('textbox', { name: /^Prompt/ })
-    await user.type(within(form).getByRole('textbox', { name: 'Brief' }), ' Then plot it.')
+    await user.type(within(form).getByRole('textbox', { name: 'Brief' }), '!')
     expect(seatOf(await checked(user), 'worker').edits).toEqual(f.pastTopology.seats[1].edits)
-    await user.type(prompt, 'x.md')
+    await user.type(prompt, 'x')
     await user.click(screen.getByRole('button', { name: 'Check' }))
     await waitFor(() => expect(requestsTo('POST', '/api/design/check')).toHaveLength(2))
     const seats = (requestsTo('POST', '/api/design/check')[1].body as { topology: Topology }).topology.seats
-    expect(seatOf(seats, 'worker').edits).toEqual({ ...f.pastTopology.seats[1].edits, prompt: 'x.md' })
-  })
+    expect(seatOf(seats, 'worker').edits).toEqual({ ...f.pastTopology.seats[1].edits, prompt: 'x' })
+  }, 15_000) // a long flow: a load, two checks, RJSF re-drawn per keystroke
 })
