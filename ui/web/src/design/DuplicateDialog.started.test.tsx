@@ -4,7 +4,6 @@ import { http, HttpResponse } from 'msw'
 import { renderAt } from '@/test/render'
 import { server } from '@/test/server'
 import * as f from '@/test/fixtures'
-import { xtest } from '@/test/xfail'
 
 async function dialogFor(started: string | null | undefined) {
   const run = { ...f.runs[2], id: 'r-dup', state: 'finished', started }
@@ -20,7 +19,7 @@ async function dialogFor(started: string | null | undefined) {
 }
 
 describe('row E3b — duplicate dialog start time', () => {
-  xtest('D2 a run started 5 minutes ago reads "Started 5 minutes ago" (row E3b)', async () => {
+  test('D2 a run started 5 minutes ago reads "Started 5 minutes ago" (row E3b)', async () => {
     const dialog = await dialogFor(new Date(Date.now() - 5 * 60_000 - 2_000).toISOString())
     expect(await within(dialog).findByText('Started 5 minutes ago')).toBeInTheDocument()
   })

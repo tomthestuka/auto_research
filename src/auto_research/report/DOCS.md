@@ -230,3 +230,7 @@ Compacted 2026-10-19 (every entry), 2026-11-30 and 2026-12-02 (by period); detai
   choices" (user ruling 6, row 12).
 - 2026-12-01 — Row 6a D (docs): the body names a unit, a child or a holder, and the router, where it named the worker,
   the lead and the graph (step 6a row S).
+- 2026-12-07 — Row E3b of ui_e2e: the provenance table's "Produced by" cell carries class `produced` (the page CSS gives
+  it `overflow-wrap:anywhere` beside `.data,.tool`), so the table fits a wide page with its Flags column, scrolling
+  only on narrow windows; what the cell prints is unchanged. Residual: the cell prints the toolkit's root path
+  (`<toolkit root>/<package>.<function>`), not its name; printing the name is a behaviour change, outside that module.

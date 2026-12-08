@@ -848,7 +848,6 @@ def test_each_box_carries_its_letter_on_the_page():
     assert "button.box::before,.tag::before{" in _CSS
 
 
-@pytest.mark.xfail(strict=True, reason="row E3b")
 def test_the_provenance_table_wraps_its_produced_by_cell(tmp_path, run):
     """Row E3b: the cell prints a full toolkit path; it wraps (a class, `overflow-wrap:anywhere`) so the table fits."""
     store, ledger, root, _ = run
