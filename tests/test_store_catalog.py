@@ -868,6 +868,8 @@ def test_a_recipe_a_unit_retired_is_made_again_and_reused_with_only_its_new_vers
             h = await committed_product(db, p)
             async with await db.agent("reconciler", "rc") as rc:
                 await catalog.retire(rc, h, "frees space", None, None, unit=UNIT)
+                # review F1: the recipe is made again once the retire's deletion is recorded
+                await catalog.retire_done(rc, h, [], [], unit=UNIT)
             again = await claim(p, recipe())
             assert (again["status"], again["recipe_hash"], again["generation"]) == ("claimed", h, 2)
             fresh = [{**o, "key": o["key"].replace("out", "again"), "version_id": "w" + o["version_id"]}
@@ -881,6 +883,46 @@ def test_a_recipe_a_unit_retired_is_made_again_and_reused_with_only_its_new_vers
         async with await db.connect() as admin:
             assert (await catalog.product(admin, h))["state"] == "committed"
             assert [r["version_id"] for r in await catalog.objects(admin, h)] == [o["version_id"] for o in fresh]
+    asyncio.run(body())
+
+
+def test_a_recipe_a_unit_retired_is_claimed_again_only_once_its_deletion_is_recorded(db):
+    """Review F1: while a unit's retire has no ``retire.deleted`` after it (its deletion under way, or cut
+    short until the next launch completes it), ``claim`` answers ``retired`` saying so, so no new
+    production uploads bytes the deletion would then remove; once the deletion is recorded the recipe is
+    made again (``claim.reproduce``)."""
+    async def body():
+        async with await db.agent("producer", "wa") as p:
+            h = await committed_product(db, p)
+            async with await db.agent("reconciler", "rc") as rc:
+                await catalog.retire(rc, h, "frees space", None, None, unit=UNIT)
+                waiting = await claim(p, recipe())
+                assert (waiting["status"], waiting["recipe_hash"]) == ("retired", h)
+                assert "frees space" in waiting["reason"] and "deletion" in waiting["reason"]
+                assert "under way" in waiting["reason"] and "made again once" in waiting["reason"]
+                async with await db.connect() as admin:
+                    assert (await catalog.product(admin, h))["state"] == "retired"
+                await catalog.retire_done(rc, h, [], [], unit=UNIT)
+            again = await claim(p, recipe())
+        assert (again["status"], again["generation"]) == ("claimed", 2)
+        assert (await actions(db))[-1] == "claim.reproduce"
+    asyncio.run(body())
+
+
+def test_a_unit_may_not_retire_what_the_reconciler_found_nondeterministic(db):
+    """Review F3: a recipe the reconciler judged nondeterministic waits for the human's decision; a unit's
+    retire (which lets ``claim`` make it again) is refused, the human's own retire stands."""
+    async def body():
+        async with await db.agent("producer", "wa") as p:
+            h = await committed_product(db, p)
+        async with await db.agent("reconciler", "rc") as rc:
+            await call(rc, "SELECT catalog.verify(%s, 'nondeterministic', 'two outputs')", h)
+            with pytest.raises(errors.InvalidParameterValue, match="nondeterministic.*the human decides"):
+                await catalog.retire(rc, h, "frees space", None, None, unit=UNIT)
+        async with await db.connect() as admin:
+            assert (await catalog.product(admin, h))["state"] == "nondeterministic"
+        async with await db.connect(catalog.HUMAN_ROLE) as human:
+            assert (await catalog.retire(human, h, "the human's call", None, None))["status"] == "retired"
     asyncio.run(body())
 
 

@@ -805,23 +805,35 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   - `store_space {store}`: line 1 the free space of the disk holding a local store's data and the floor
     (`store_min_free_gib`; a remote store: "free space not known"); then every product not retired,
     largest first, `<hash12> <bucket>/<kind>/<subject> <state> <size>[ current] — retirable` or `— kept:
-    being made` / `— kept: not re-producible (<why>)` / `— kept: read by unfinished run <ids>`, at most
-    `store_space_lines`, the rest `… <n> more products (<size>)`.
+    being made` / `— kept: not re-producible (<why>)` (a nondeterministic product among them, review F3) /
+    `— kept: read by unfinished run <ids>; product <hash12> is being made from it` (either clause, review
+    F2(a)), at most `store_space_lines`, the rest `… <n> more products (<size>)`. An unfinished run whose
+    receipts cannot be read is named once under line 1 ("run <ids>'s receipts cannot be read, so every
+    product counts as in use by it") and every product reads `— kept: an unfinished run's receipts cannot be
+    read (above)` (review F4).
   - `retire_product {store, recipe, reason}` (`recipe` a whole hash or a unique prefix of ≥ 12 hex
     characters): the rules in order, each an `is_error` naming its fact and a ledger line
     `store.retire.refused {instance, store, recipe, rule, detail}`: `reach`, `unknown`, `retired`,
     `claimed` (a live claim), `not_reproducible` (`store.retire.reproducible_problem` over the declared
-    tools), `in_use` (`store.retire.products_in_use` over :func:`versions_in_use` of
-    :func:`unfinished_runs`); then `store.retire.retire_product(…, unit={run, instance})` (a
-    `RetireRefused` the catalog raises at the retire mapped to its rule, `ingested` → `not_reproducible`),
+    tools), `in_use` (:class:`InUse` from `_in_use`: `store.retire.products_in_use` over
+    :func:`versions_in_use` of :func:`unfinished_runs`, `store.retire.products_being_made_from`, and the
+    unfinished runs whose receipts cannot be read, each a clause of "product <hash12> (<name>) stays, in
+    use: …"); then `store.retire.retire_product(…, unit={run, instance})` (a `RetireRefused`, also one the
+    core reads from a raced catalog refusal, mapped to its rule, `ingested` and `nondeterministic` →
+    `not_reproducible`; a store that does not answer raises `records.StoreUnreachable` out of the tool, a
+    run incident; review F4),
     the ledger line `store.retire {instance, run, store, recipe, bucket, kind, subject, size, reason,
     previous_state, pointer, deleted, absent, left, completed}` (actor the instance), and the answer
     `retired <hash12> (<bucket>/<kind>/<subject>, <size>): <reason>`, the pointer line, `deleted <n>
     version(s)`, and that the report to the human lists it.
   - `unfinished_runs() -> list[str]` (Q2): every run under the runtime dir (`run_access.runs`) that is
     running, or started, not ended `finished` and resumable here (`graph.router.resume_refusal` `None`).
-  - `versions_in_use(store_name, runs) -> {(store, bucket, key, version): runs}` (Q3): each run's
-    receipts, read-only (`run_access.receipts`), `inputs[].object` and `writes[]` of that store.
+  - `versions_in_use(store_name, runs) -> ({(store, bucket, key, version): runs}, unreadable)` (Q3): each
+    run's receipts, read-only (`run_access.receipts`), `inputs[].object` and `writes[]` of that store;
+    `unreadable` the runs whose receipt record does not replay (`OSError`, `ValueError`: counted as using
+    every product, review F4).
+  - `InUse(runs, making, unreadable)`, `.facts(recipe_hash) -> [clause]` (the runs and the productions
+    keeping it; `unreadable` is said once by the caller).
 - `AnalystAgent(*, sandbox=None, registry=None, human_handler=None, model=None, ...)` — the one analyst (step 6a row S).
   - Its turn from a brief (`Unit.run_brief` → `_brief_turn`): opens with its earlier turns rebuilt
     from the ledger (`Unit._history_seed`), then its brief and its catalogue (`_catalogue`: the tools of
@@ -1219,3 +1231,4 @@ Rulings in force (detail in the body where it states current behaviour):
   refuses a storing call under the store's space floor; `load_prompt(..., retire=)` and the span term
   `retire`; `provenance.store.NOT_EVIDENCE_NAMES` names the two producers.
 - 2026-12-08 — Module retire, row RT5: `ReviewerRender.retirements` (read at each attempt into `retired`, every format, before the formats' early return) passed to both renderers; `roles._render_record`/`_render_restore` keep `retired`, so a resumed version sends and publishes the same list.
+- 2026-12-08 — Module retire, review fixes F1, F2a, F3, F4, F6: `retire_tools` keeps and refuses a product a live claim is being made from (`InUse`, `store.retire.products_being_made_from`; F2a) and a nondeterministic one (`not_reproducible`; F3); `versions_in_use` returns the runs whose receipts cannot be read, which keep every product (named once by `store_space`, refused `in_use`), and a raced catalog refusal is answered by its rule (F4); `SandboxToolProvider`'s space refusal tells a unit holding `retire` to call `store_space` (F6).

@@ -10,8 +10,12 @@ rule's fact and is recorded (``store.retire.refused``), the product unchanged. E
 
 The rules, in order: ``reach`` (a store outside the unit's reach), ``unknown`` (no product, or an
 ambiguous prefix), ``retired``, ``claimed`` (a live claim: being made), ``not_reproducible`` (its tool is
-no manifest tool of the run's declared toolkits, or a recipe input version is no longer held, Q4),
-``in_use`` (an unfinished run reads or writes it, or a product made from it, Q2, Q3).
+no manifest tool of the run's declared toolkits, a recipe input version is no longer held, Q4, or the
+reconciler found it nondeterministic, review F3), ``in_use`` (an unfinished run reads or writes it, or a
+product made from it, Q2, Q3; a product under a live claim is being made from it, review F2(a); an
+unfinished run's receipts cannot be read, so it may read any product, review F4). A refusal the catalog
+raises on a race is answered by its rule too; a store that does not answer is a run incident
+(``records.StoreUnreachable``).
 """
 
 from __future__ import annotations
@@ -76,28 +80,66 @@ def unfinished_runs() -> list[str]:
     return out
 
 
-def versions_in_use(store_name: str, runs: Sequence[str]) -> dict[tuple[str, str, str, str], set[str]]:
+def versions_in_use(store_name: str,
+                    runs: Sequence[str]) -> tuple[dict[tuple[str, str, str, str], set[str]], list[str]]:
     """Each (store, bucket, key, version) of store ``store_name`` that a receipt of one of ``runs`` read
     (``inputs[].object``) or wrote (``writes[]``), with the runs that did (main's ruling Q3); each run's
-    receipts read-only (``run_access.receipts``)."""
+    receipts read-only (``run_access.receipts``). Second: the runs whose receipts cannot be read (a damaged
+    record, an unreadable file; review F4), which may read any product."""
     from auto_research import run_access
 
     found: dict[tuple[str, str, str, str], set[str]] = {}
+    unreadable: list[str] = []
     for run_id in runs:
-        for receipt in run_access.receipts(run_id).receipts():
+        try:
+            receipts = run_access.receipts(run_id).receipts()
+        except (OSError, ValueError):  # a damaged record refuses its replay (``ReceiptStore._load``)
+            unreadable.append(run_id)
+            continue
+        for receipt in receipts:
             objects = [i.object for i in receipt.inputs if i.object is not None] + list(receipt.writes)
             for obj in objects:
                 if obj.store == store_name:
                     found.setdefault((obj.store, obj.bucket, obj.key, obj.version_id), set()).add(run_id)
-    return found
+    return found, unreadable
 
 
-async def _in_use(conn: Any, store_name: str) -> dict[str, set[str]]:
-    """Recipe hash → the unfinished runs that need the product (``store.retire.products_in_use``)."""
-    from auto_research.store.retire import products_in_use
+@dataclass(frozen=True)
+class InUse:
+    """What keeps a store's products: ``runs`` (recipe hash → the unfinished runs that read or write it,
+    or a product made from it), ``making`` (recipe hash → the products under a live claim made from it,
+    review F2(a)), ``unreadable`` (unfinished runs whose receipts cannot be read: every product counts as
+    in use by them, review F4)."""
 
-    versions = await asyncio.to_thread(lambda: versions_in_use(store_name, unfinished_runs()))
-    return await products_in_use(conn, versions)
+    runs: Mapping[str, set[str]]
+    making: Mapping[str, set[str]]
+    unreadable: Sequence[str]
+
+    def facts(self, recipe_hash: str) -> list[str]:
+        """Why an unfinished run or a production keeps ``recipe_hash``, one clause each (none: nothing does;
+        :attr:`unreadable` keeps every product and is said once, by the caller)."""
+        out = []
+        if self.runs.get(recipe_hash):
+            out.append(f"read by unfinished run {', '.join(sorted(self.runs[recipe_hash]))}")
+        if self.making.get(recipe_hash):
+            out.append(f"product {', '.join(h[:_PREFIX] for h in sorted(self.making[recipe_hash]))} is being "
+                       "made from it")
+        return out
+
+
+def _unreadable_text(runs: Sequence[str]) -> str:
+    return (f"run {', '.join(sorted(runs))}'s receipts cannot be read, so every product counts as in use by "
+            + ("it" if len(runs) == 1 else "them"))
+
+
+async def _in_use(conn: Any, store_name: str) -> InUse:
+    """What keeps the store's products in use (:class:`InUse`; ``store.retire.products_in_use``,
+    ``store.retire.products_being_made_from``)."""
+    from auto_research.store.retire import products_being_made_from, products_in_use
+
+    versions, unreadable = await asyncio.to_thread(lambda: versions_in_use(store_name, unfinished_runs()))
+    return InUse(runs=await products_in_use(conn, versions), making=await products_being_made_from(conn),
+                 unreadable=unreadable)
 
 
 # ── the catalog's products ────────────────────────────────────────────────────────────────────
@@ -182,14 +224,18 @@ async def run_store_space(context: RetireContext, arguments: Mapping[str, Any]) 
     async with await catalog.aconnect(login.dsn(), autocommit=True) as conn:
         rows = await _rows(conn, "WHERE p.state <> 'retired' ORDER BY size DESC, p.recipe_hash", ())
         in_use = await _in_use(conn, store_name)
+        if in_use.unreadable:  # named once: it keeps every product
+            lines.append(_unreadable_text(in_use.unreadable))
         shown = retire_settings().space_lines
         for row in rows[:shown]:
             if _being_made(row):
                 why = "kept: being made"
             elif (problem := await reproducible_problem(conn, row, tools)) is not None:
                 why = f"kept: not re-producible ({problem})"
-            elif row["recipe_hash"] in in_use:
-                why = f"kept: read by unfinished run {', '.join(sorted(in_use[row['recipe_hash']]))}"
+            elif in_use.unreadable:
+                why = "kept: an unfinished run's receipts cannot be read (above)"
+            elif facts := in_use.facts(row["recipe_hash"]):
+                why = "kept: " + "; ".join(facts)
             else:
                 why = "retirable"
             current = " current" if row["is_current"] else ""
@@ -251,7 +297,8 @@ async def _find(conn: Any, recipe: str) -> dict[str, Any]:
 
 
 #: ``store.retire.RetireRefused``'s rule → this tool's (a refusal the catalog raised at the retire itself).
-_STORE_RULES = {"unknown": "unknown", "claimed": "claimed", "retired": "retired", "ingested": "not_reproducible"}
+_STORE_RULES = {"unknown": "unknown", "claimed": "claimed", "retired": "retired", "ingested": "not_reproducible",
+                "nondeterministic": "not_reproducible"}
 
 
 async def _retire(context: RetireContext, arguments: Mapping[str, Any]) -> Any:
@@ -277,11 +324,13 @@ async def _retire(context: RetireContext, arguments: Mapping[str, Any]) -> Any:
         if problem is not None:
             raise _Refused("not_reproducible", f"product {short} ({_name(row)}) cannot be made again "
                                                f"({problem}); it stays", full)
-        runs = (await _in_use(conn, store_name)).get(full)
-        if runs:
-            raise _Refused("in_use", f"product {short} ({_name(row)}) is needed by unfinished run "
-                                     f"{', '.join(sorted(runs))} (it, or a product made from it, is read or "
-                                     "written there); it stays until those runs finish", full)
+        in_use = await _in_use(conn, store_name)
+        needs = in_use.facts(full)
+        if in_use.unreadable:
+            needs.append(_unreadable_text(in_use.unreadable))
+        if needs:
+            raise _Refused("in_use", f"product {short} ({_name(row)}) stays, in use: " + "; ".join(needs)
+                           + " (a use of a product made from it counts as its use)", full)
         try:
             return await retire_product(context.stores[store_name], full, reason, conn=conn,
                                         unit={"run": context.run_id, "instance": context.instance})
@@ -354,6 +403,7 @@ def retire_tools(context: RetireContext, scope: Any) -> list[ExtraTool]:
 __all__ = [
     "RETIRE_PRODUCT_TOOL",
     "STORE_SPACE_TOOL",
+    "InUse",
     "RetireContext",
     "retire_tools",
     "unfinished_runs",

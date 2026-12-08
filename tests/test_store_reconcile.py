@@ -1755,6 +1755,10 @@ def test_a_version_a_cut_short_unit_retire_left_is_no_finding_once_its_product_i
     assert done.left and _versions(env, obj["key"])
 
     async def again():
+        # review F1: a recipe is made again only once its retire's deletion is recorded; recorded here with
+        # the cut-short retire's version still stored, the case this guard pins
+        async with reconcile.reconciler_session(env.store, run="t-unit-left") as conn:
+            await catalog.retire_done(conn, h, [], [], unit=UNIT_RETIRE)
         async with Producer(env) as w:
             assert await w.claim(subject) == h
             made = w.put(h, b"made again")
@@ -1763,3 +1767,47 @@ def test_a_version_a_cut_short_unit_retire_left_is_no_finding_once_its_product_i
     report = asyncio.run(again())
     assert h in report.verified and not _flags(report, h), report.flags
     assert _versions(env, obj["key"])  # the cut-short retire's version is still stored, recorded as retired
+
+
+@pytest.mark.parametrize("silent", ["listing", "delete"])
+def test_a_unit_retire_the_store_does_not_answer_is_a_run_incident(env, monkeypatch, silent):
+    """Review F4: a store that does not answer the retire's version listing, or one of its deletes, once
+    botocore's retries are spent (``records.unanswered``), is ``records.StoreUnreachable`` (a run
+    incident), never a raw botocore error ending the reviewer's turn as a fault; the catalog keeps the
+    retire with its deletion unrecorded, for the next launch to complete."""
+    from botocore.exceptions import ClientError, EndpointConnectionError
+
+    from auto_research.store import retire as store_retire
+    from auto_research.store.records import StoreUnreachable
+
+    real = store_config.LocalStore.admin_client
+
+    def silent_store(self, service="s3"):
+        client = real(self, service)
+        if service == "s3" and silent == "listing":
+            def no_answer(*_args, **_kwargs):
+                raise EndpointConnectionError(endpoint_url=self.s3_endpoint)
+            client.get_paginator = no_answer
+        elif service == "s3":
+            def failing(**_kwargs):
+                raise ClientError({"Error": {"Code": "ServiceUnavailable", "Message": "down"},
+                                   "ResponseMetadata": {"HTTPStatusCode": 503}}, "DeleteObject")
+            client.delete_object = failing
+        return client
+
+    async def setup():
+        async with Producer(env) as w:
+            h, _obj = await w.product(_subject(), b"bytes nobody can delete now")
+        await reconcile.reconcile(env.store, run="t-unit-silent")
+        return h
+    h = asyncio.run(setup())
+    monkeypatch.setattr(store_config.LocalStore, "admin_client", silent_store)
+
+    async def go():
+        async with reconcile.reconciler_session(env.store, run="t-unit-silent") as conn:
+            await store_retire.retire_product(env.store, h, "frees space", conn=conn, unit=UNIT_RETIRE)
+    with pytest.raises(StoreUnreachable, match="did not answer"):
+        asyncio.run(go())
+    monkeypatch.setattr(store_config.LocalStore, "admin_client", real)
+    assert asyncio.run(_state(env, h))["state"] == "retired"
+    assert asyncio.run(_events(env, h, "retire.deleted")) == []

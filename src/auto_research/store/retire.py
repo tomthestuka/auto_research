@@ -33,7 +33,7 @@ HUMAN_INGEST = "human-ingest"
 
 class RetireRefused(Exception):
     """A retire refused before anything changed: ``rule`` (``unknown``, ``claimed``, ``retired``,
-    ``ingested``, ``contended``) and the text, which names the fact."""
+    ``ingested``, ``nondeterministic``, ``contended``) and the text, which names the fact."""
 
     def __init__(self, rule: str, text: str) -> None:
         super().__init__(text)
@@ -77,7 +77,10 @@ async def retire_product(store: Any, recipe: str, reason: str, *, conn: Any,
     something is ``left``. A product already retired whose deletion is unrecorded is completed
     (``completed``, ``reason`` ignored); one whose deletion is recorded, or retired by the other kind of
     caller, raises :class:`RetireRefused` (``retired``), as do an unknown product (``unknown``), a live claim
-    (``claimed``) and, for a unit, a product the human ingested (``ingested``)."""
+    (``claimed``) and, for a unit, a product the human ingested (``ingested``) or the reconciler found
+    nondeterministic (``nondeterministic``), also when the catalog's retire refuses it on a race (review F4).
+    A store that does not answer the deletion's listing or a delete raises ``records.StoreUnreachable`` (a
+    run incident; the retire stays recorded, its deletion unrecorded for a rerun)."""
     found = await reconcile._products(conn, [recipe])
     if not found:
         raise RetireRefused("unknown", f"store {store.name}: retire refused: no product {recipe}")
@@ -101,9 +104,7 @@ async def retire_product(store: Any, recipe: str, reason: str, *, conn: Any,
             raise RetireRefused("claimed", f"store {store.name}: retire refused: product {recipe} is being made "
                                            f"(claimed by {product['owner']} until {product['lease_until']}); retire "
                                            "it once it is committed, failed or its claim has expired")
-        if unit is not None and product["toolkit_commit"] == HUMAN_INGEST:
-            raise RetireRefused("ingested", f"store {store.name}: retire refused: product {recipe[:12]} was ingested "
-                                            "by the human, so no tool makes it again; the human retires it")
+        _unit_rules(store, product, unit)
         answer = await _retire_in_catalog(conn, store, product, reason, unit)
         completed = False
     moved = await catalog.retired_objects(conn, recipe)
@@ -115,6 +116,41 @@ async def retire_product(store: Any, recipe: str, reason: str, *, conn: Any,
                    subject=product["subject"], size=sum(o["size"] for o in moved), reason=reason,
                    previous_state=answer["previous_state"], pointer=answer["pointer"], deleted=deleted,
                    absent=absent, left=left, completed=completed, unit=unit)
+
+
+def _unit_rules(store: Any, product: dict, unit: dict[str, str] | None) -> None:
+    """A unit's retire of a product the human ingested, or the reconciler found nondeterministic (review
+    F3), refused: no tool makes the first again, and the human decides the second."""
+    recipe = product["recipe_hash"]
+    if unit is not None and product["toolkit_commit"] == HUMAN_INGEST:
+        raise RetireRefused("ingested", f"store {store.name}: retire refused: product {recipe[:12]} was ingested "
+                                        "by the human, so no tool makes it again; the human retires it")
+    if unit is not None and product["state"] == "nondeterministic":
+        raise RetireRefused("nondeterministic", f"store {store.name}: retire refused: the reconciler found product "
+                                                f"{recipe[:12]} nondeterministic; the human decides what becomes of it")
+
+
+async def _refusal_now(conn: Any, store: Any, recipe: str, unit: dict[str, str] | None,
+                       exc: Exception) -> RetireRefused:
+    """The rule a refusal of ``catalog.retire`` raced into (review F4: another retire, or a claim taken,
+    between this retire's read and the catalog's), read from the product as it stands now; ``exc`` itself,
+    re-raised, when the product's state names none (a fault of ours)."""
+    found = await reconcile._products(conn, [recipe])
+    product = found[0] if found else None
+    if product is None:
+        return RetireRefused("unknown", f"store {store.name}: retire refused: no product {recipe}")
+    if product["state"] == "retired":
+        return RetireRefused("retired", f"store {store.name}: retire refused: product {recipe[:12]} is already "
+                                        f"retired, retired meanwhile ({product['reason']})")
+    if product["state"] == "claimed" and product["expired"] is False:
+        return RetireRefused("claimed", f"store {store.name}: retire refused: product {recipe} is being made "
+                                        f"(claimed by {product['owner']} until {product['lease_until']}); retire it "
+                                        "once it is committed, failed or its claim has expired")
+    try:
+        _unit_rules(store, product, unit)
+    except RetireRefused as refused:
+        return refused
+    raise exc
 
 
 async def _retire_in_catalog(conn: Any, store: Any, product: dict, reason: str,
@@ -136,7 +172,7 @@ async def _retire_in_catalog(conn: Any, store: Any, product: dict, reason: str,
                                         unit=unit)
         except errors.InvalidParameterValue as exc:
             if replacement is None or "unflagged other product" not in str(exc):
-                raise
+                raise await _refusal_now(conn, store, recipe, unit, exc) from None
             continue  # the replacement was demoted or flagged since it was chosen: decide again
         if done["status"] == "retired":
             return done
@@ -152,6 +188,11 @@ async def _recorded_rows(conn: Any, store_name: str, recipe: str) -> list[dict[s
                                      "WHERE store = %s AND recipe_hash <> %s", (store_name, store_name, recipe))
 
 
+#: What a retire the store stopped answering leaves (``records.StoreUnreachable``'s text).
+_UNFINISHED = ("the retire stands, its deletion unrecorded until the retire is completed (a unit's at the next "
+               "launch, the human's by running retire again)")
+
+
 def _delete_retired(store: Any, recipe: str, objects: list[dict],
                     rows: list[dict]) -> tuple[list[dict], list[dict], list[str]]:
     """Delete, with the admin key, every version of retired product ``recipe`` the store still holds:
@@ -160,9 +201,18 @@ def _delete_retired(store: Any, recipe: str, objects: list[dict],
     earlier retire's left over, also of a product that recorded none). ``(deleted, absent, left)``: the
     versions deleted, the recorded ones already gone (a deletion cut short earlier), and what could not be
     done: an unrecorded version whose metadata could not be read (it may be this product's) or a delete
-    the store refused, each named."""
+    the store refused, each named. A store that does not answer the listing or a delete
+    (``records.unanswered``) raises ``records.StoreUnreachable`` (review F4)."""
+    from auto_research.store.records import StoreUnreachable, unanswered
+
     s3 = store.admin_client("s3")
-    listed = reconcile._list_versions(s3, store.buckets)
+    try:
+        listed = reconcile._list_versions(s3, store.buckets)
+    except Exception as exc:
+        if unanswered(exc):
+            raise StoreUnreachable(f"store {store.name} did not answer the listing of its versions for the "
+                                   f"retire of {recipe[:12]}; {_UNFINISHED}") from exc
+        raise
     recorded = {(r["bucket"], r["key"], r["version_id"]) for r in rows}
     mine = [(o["bucket"], o["key"], o["version_id"]) for o in objects]
     left: list[str] = []
@@ -182,6 +232,10 @@ def _delete_retired(store: Any, recipe: str, objects: list[dict],
         try:
             s3.delete_object(Bucket=bucket, Key=key, VersionId=version)
         except Exception as exc:  # noqa: BLE001 - named; the deletion stays unrecorded for a rerun
+            if unanswered(exc):
+                raise StoreUnreachable(f"store {store.name} did not answer the delete of "
+                                       f"{reconcile._name((bucket, key, version))} for the retire of {recipe[:12]}; "
+                                       f"{_UNFINISHED}") from exc
             left.append(f"{reconcile._name((bucket, key, version))}: the store refused its delete ({exc})")
             continue
         deleted.append({"bucket": bucket, "key": key, "version_id": version})
@@ -245,16 +299,19 @@ def free_space(store: Any) -> tuple[int, int] | None:
     return usage.free, usage.total
 
 
-def space_refusal(store: Any, retirers: Sequence[str]) -> str | None:
+def space_refusal(store: Any, retirers: Sequence[str], *, own: bool = False) -> str | None:
     """Why a call that stores into ``store`` is not run: its disk's free space is under
-    ``store_min_free_gib``, naming the units that may retire products (``retirers``) or, with none, the
-    human's command. None for a remote store or enough space."""
+    ``store_min_free_gib``, telling a caller that may retire products itself (``own``) to call
+    ``store_space``, else naming the units that may (``retirers``) or, with none, the human's command.
+    None for a remote store or enough space."""
     space = free_space(store)
     floor = retire_settings().min_free_gib
     if space is None or space[0] / 2**30 >= floor:
         return None
     head = (f"not run: store {store.name} has {space[0] / 2**30:.1f} GiB free on the disk holding its data, under "
             f"the floor of {floor:.10g} GiB (store_min_free_gib).")
+    if own:
+        return head + " you may retire products to free space: call store_space, then retire_product."
     if not retirers:
         return head + (" no unit of this run may retire products; the human frees space with python -m "
                        "auto_research.store retire.")
@@ -290,12 +347,30 @@ async def products_in_use(conn: Any, versions: Mapping[tuple[str, str, str, str]
     return found
 
 
+async def products_being_made_from(conn: Any) -> dict[str, set[str]]:
+    """Recipe hash → the products being made from it (review F2(a)): for each product under a live claim
+    (``state = 'claimed'`` and its lease not expired), its recipe inputs' products and, recursively, theirs
+    (:func:`products_in_use` seeded with the claims' input versions), each with the claimed products' hashes."""
+    rows = await catalog._rows(conn, "SELECT recipe_hash, recipe FROM catalog.product WHERE state = 'claimed' "
+                                     "AND lease_until > clock_timestamp()", ())
+    versions: dict[tuple[str, str, str, str], set[str]] = {}
+    for row in rows:
+        for item in (row["recipe"] or {}).get("inputs", []):
+            where = (item.get("store"), item.get("bucket"), item.get("key"), item.get("version_id"))
+            if all(isinstance(part, str) for part in where):
+                versions.setdefault(where, set()).add(row["recipe_hash"])
+    return await products_in_use(conn, versions) if versions else {}
+
+
 async def reproducible_problem(conn: Any, product: dict, tools: Collection[str]) -> str | None:
-    """Why ``product`` (a ``catalog.product`` row) cannot be made again: the human ingested it, its tool is
-    no manifest tool of ``tools`` (the run's declared toolkits), or a recipe input version is no longer in
-    ``catalog.object``; None when it can."""
+    """Why ``product`` (a ``catalog.product`` row) cannot be made again: the human ingested it, the reconciler
+    found it nondeterministic (the human decides it, review F3), its tool is no manifest tool of ``tools``
+    (the run's declared toolkits), or a recipe input version is no longer in ``catalog.object``; None when
+    it can."""
     if product.get("toolkit_commit") == HUMAN_INGEST:
         return "the human ingested it; no tool makes it"
+    if product.get("state") == "nondeterministic":
+        return "the reconciler found it nondeterministic; the human decides"
     recipe = product.get("recipe") or {}
     if recipe.get("tool") not in tools:
         return f"its tool {recipe.get('tool')} is no tool of this run's toolkits"
@@ -362,5 +437,5 @@ def size_text(n: int) -> str:
 
 
 __all__ = ["RETIRE_ATTEMPTS", "RetireRefused", "RetireSettings", "Retired", "complete_unit_retires",
-           "free_space", "products_in_use", "reproducible_problem", "retire_product", "retire_settings",
+           "free_space", "products_being_made_from", "products_in_use", "reproducible_problem", "retire_product", "retire_settings",
            "retirements", "run_retirements", "size_text", "space_refusal"]

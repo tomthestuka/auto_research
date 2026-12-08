@@ -2072,10 +2072,14 @@ with no overseer seat, gate or line.
   - `async issue_unit_keys(keys, units, monitor, *, stores) -> {instance: Credentials}` — `stores`: the
     run's bound stores (the run path's `graph.runtime.bound_stores()`); otherwise as before.
   - `store_records(credentials, reconciler=None)`, `run_reconciler(keys, store)`, `RECONCILER_UNIT`.
-  - `retirers(run) -> list[str]` — the run's instances (`run.run_table`) whose definition holds `retire`
-    (module retire; a stopped one included). `_wire_retire(unit, instance, run)` (wiring step 4): an
-    executing unit's `unit.space` (`store name -> store.retire.space_refusal(<the run's store>,
-    retirers(run))`, `None` for a store the run does not bind; read at each storing call, RT4), and for a
+  - `retirers(run) -> list[str]` — the run's live instances whose definition holds `retire` (module
+    retire): holders from the instance table (`run.run_table`), live by the run's quick channel
+    (`run.router`: on it, `stopped_by` None), so a unit its parent stopped, or one never on the channel
+    (its wiring failed), is not named (review F6); without a channel the table alone.
+    `_wire_retire(unit, instance, run)` (wiring step 4): an executing unit's `unit.space` (`store name ->
+    store.retire.space_refusal(<the run's store>, retirers(run), own=<it holds retire>)`: a holder is told
+    to call `store_space` itself, review F6; `None` for a store the run does not bind; read at each
+    storing call, RT4), and for a
     definition holding `retire` its `unit.retire_context` (`agents.retire_tools.RetireContext`: run,
     instance, the run's stores its reach names, `run_reconciler` per store, the run's monitor; RT3).
   - `bind_definition(unit)` — its definition loaded and its driver built at wiring; `run_on_seat(unit, seat)` — the
@@ -2290,3 +2294,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   without a store in `reach.stores`; the reviewer template holds it; `Unit.execution_source` appends its tools and
   passes `space`; `Unit._default_prompt` passes `retire=`; `units.wiring` `_wire_retire` (wiring step 9: the space
   check on every executing unit's storing calls, the retire context) and `retirers(run)`.
+- 2026-12-08 — Module retire, review fixes F1, F2a, F3, F4, F6: `retirers(run)` names only holders live on the run's quick channel (neither stopped nor unwired), and a storing call refused for space in a unit holding `retire` tells it to call `store_space` (`space_refusal(..., own=)`; F6). F1, F2a, F3, F4 are the store's and the tools' (`store/DOCS.md`, `agents/DOCS.md`).

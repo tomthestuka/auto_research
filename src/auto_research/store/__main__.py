@@ -267,11 +267,12 @@ def _retire(store, recipe: str, reason: str, password_file: str | None) -> str:
 
     from auto_research.store import catalog
     from auto_research.store import retire as store_retire
+    from auto_research.store.records import StoreUnreachable
 
     async def act(conn) -> list[str]:
         try:
             done = await store_retire.retire_product(store, recipe, reason, conn=conn)
-        except store_retire.RetireRefused as exc:
+        except (store_retire.RetireRefused, StoreUnreachable) as exc:
             raise SystemExit(str(exc)) from None
         if done.completed:
             told = await catalog.retirement(conn, recipe)
