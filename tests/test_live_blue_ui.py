@@ -117,9 +117,9 @@ def _wait(run_id: str, found: Any, *, timeout: float, cap: float = HARD_USD) -> 
 # ── the watchdog (its own process) ─────────────────────────────────────────────────────────────
 
 
-def watchdog(run_id: str, log: str) -> None:
+def watchdog(run_id: str, log: str, cap: float = WATCHDOG_USD) -> None:
     """Every 10 s: a heartbeat line (spend, running, last event) in ``<log>/heartbeat.log``; at
-    :data:`WATCHDOG_USD` with the run running, ``/stop`` through its socket (once a minute at most). Ends when
+     ``cap`` (default :data:`WATCHDOG_USD`) with the run running, ``/stop`` through its socket (once a minute at most). Ends when
     ``<log>/done`` exists, or after 4 h."""
     import asyncio
 
@@ -136,7 +136,7 @@ def watchdog(run_id: str, log: str) -> None:
         cost = spend(rows)
         line = (f"{datetime.now(UTC):%H:%M:%S} spend={cost:.3f} running={running} "
                 f"last={last.get('event')}/{last.get('actor')} seq={last.get('sequence')}")
-        if running and cost >= WATCHDOG_USD and time.monotonic() - stopped_at > 60:
+        if running and cost >= cap and time.monotonic() - stopped_at > 60:
             stopped_at = time.monotonic()
             try:
                 async def stop() -> None:
@@ -152,8 +152,8 @@ def watchdog(run_id: str, log: str) -> None:
         time.sleep(10)
 
 
-def _start_watchdog(run_id: str, log: Path) -> subprocess.Popen:
-    code = f"from tests.test_live_blue_ui import watchdog; watchdog({run_id!r}, {str(log)!r})"
+def _start_watchdog(run_id: str, log: Path, cap: float = WATCHDOG_USD) -> subprocess.Popen:
+    code = f"from tests.test_live_blue_ui import watchdog; watchdog({run_id!r}, {str(log)!r}, {cap!r})"
     return subprocess.Popen([sys.executable, "-c", code], start_new_session=True,
                             stdout=(log / "watchdog.out").open("w"), stderr=subprocess.STDOUT)
 
@@ -175,9 +175,15 @@ def _edge(page: Any, parent: str, child: str) -> Any:
     return page.locator(f'[data-testid="rf__edge-{parent}->{child}:solid"]')
 
 
-def _run_link(page: Any, state: str) -> Any:
-    return page.get_by_role("navigation", name="Runs").get_by_role(
-        "link", name=re.compile(rf"{re.escape(QUESTION[:40])}.*{state}.*\$\s?\d", re.S))
+def _run_link(page: Any, run_id: str) -> Any:
+    """The sidebar's link to run ``run_id``, found by its href: two runs may share a question (an earlier
+    attempt of the same request), never an id."""
+    return page.get_by_role("navigation", name="Runs").locator(f'a[href="/runs/{run_id}"]')
+
+
+def _reads(state: str) -> Any:
+    """A run link's accessible name in ``state``: its state in words and its cost."""
+    return re.compile(rf"\b{state}\b.*\$\s?\d", re.S)
 
 
 def _conversation(page: Any) -> Any:
@@ -256,7 +262,7 @@ def test_a_real_run_is_launched_watched_steered_stopped_and_resumed_from_the_bro
                             timeout=600, cap=1e9)
         check(bool(ended) and ended[-1]["data"].get("status") == "stopped",
               f"{label}: run.end stopped ({ended[-1]['data'] if ended else 'none'})")
-        expect(_run_link(page, "stopped")).to_be_visible(timeout=120_000)
+        expect(_run_link(page, run_id)).to_have_accessible_name(_reads("stopped"), timeout=120_000)
         snap(page, f"{label}-stopped")
         after = _since(rows, before)
         commands = [(r["data"].get("command"), r["data"].get("source")) for r in _events(after, "hitl.command")]
@@ -407,7 +413,7 @@ def test_a_real_run_is_launched_watched_steered_stopped_and_resumed_from_the_bro
                 r for r in _events(_since(rows, before), "run.end")], timeout=1800)
             check(bool(resumed) and resumed[0]["event"] == "run.resume",
                   f"7 run.resume ({resumed[0]['event'] if resumed else 'none'})")
-            expect(_run_link(page, "running")).to_be_visible(timeout=120_000)
+            expect(_run_link(page, run_id)).to_have_accessible_name(_reads("running"), timeout=120_000)
             snap(page, "resumed")
             mark = _last_seq(rows)
             went_on, rows = _wait(run_id, lambda rows: [r for r in _events(_since(rows, mark), "unit.turn.start")]
@@ -455,4 +461,121 @@ def test_a_real_run_is_launched_watched_steered_stopped_and_resumed_from_the_bro
                 assert spend(rows) <= 10.0, f"spend {spend(rows):.2f} over the $10 cap"
             if dog is not None:
                 dog.wait(timeout=60)
+    assert not failures, failures
+
+
+#: The stopped run a resume-only rerun takes up (main's ruling 2026-12-08: steps 1-6 stand from rerun 2, whose
+#: run this is; this function plays steps 7-8 on it). Unset: the function is skipped.
+RESUME_RUN_ENV = "AR_LV6B_RESUME_RUN"
+#: Stop 2 at this ledger total of the resumed run, and the watchdog's stop (main's ruling for the resume-only rerun).
+RESUME_STOP_USD, RESUME_WATCHDOG_USD = 7.5, 8.0
+
+
+def test_a_stopped_real_run_is_resumed_and_stopped_again_from_the_browser(monkeypatch, browser):
+    """Steps 7-8 on rerun 2's stopped run (``$AR_LV6B_RESUME_RUN``): open its page by href, Resume behind its
+    confirmation, wait for a unit's turn after ``run.resume``, then Stop 2 through the page, at that turn or at
+    :data:`RESUME_STOP_USD` of the run's ledger total, whichever first; the watchdog stops it at
+    :data:`RESUME_WATCHDOG_USD`. The verdict is the ledger's."""
+    from auto_research import run_access
+    from auto_research.config_paths import CONFIG_DIR_ENV
+    from tests.ui_e2e import site
+
+    run_id = os.environ.get(RESUME_RUN_ENV)
+    if not run_id:
+        pytest.skip(f"a resume-only rerun names its stopped run in ${RESUME_RUN_ENV}")
+    expect = _expect()
+    log = LOG_ROOT / (datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ") + "_resume")
+    log.mkdir(parents=True)
+    monkeypatch.setenv(CONFIG_DIR_ENV, str(_cell_config(log)))
+    monkeypatch.setenv("LANGSMITH_TRACING", "false")
+    notes = [f"# LV6b resume-only {log.name}", "", f"run {run_id} (rerun 2's; its steps 1-6 stand)", ""]
+    failures: list[str] = []
+    shot = iter(range(1, 100))
+
+    def note(text: str) -> None:
+        notes.append(f"- {text}")
+        (log / "summary.md").write_text("\n".join(notes) + "\n", encoding="utf-8")
+
+    def check(ok: bool, what: str) -> None:
+        note(("PASS " if ok else "FAIL ") + what)
+        if not ok:
+            failures.append(what)
+
+    def snap(page: Any, name: str) -> None:
+        page.screenshot(path=str(log / f"{next(shot):02d}-{name}.png"))
+
+    assert run_access.run_summary(run_id).state == "stopped", "premise: the run is stopped"
+    mark = _last_seq(_all_rows(run_id))
+    start_total = spend(_all_rows(run_id))
+    note(f"start: ledger seq {mark}, ledger total {start_total:.3f}")
+    dog = _start_watchdog(run_id, log, RESUME_WATCHDOG_USD)
+    with site(None) as ui:
+        try:
+            page = ui.open(browser, f"/runs/{run_id}")
+            page.set_viewport_size({"width": 1440, "height": 900})
+            expect(_run_link(page, run_id)).to_have_accessible_name(_reads("stopped"), timeout=60_000)
+            snap(page, "stopped")
+            # 7. Resume, and watch it go on.
+            page.get_by_role("button", name="Resume").click()
+            page.get_by_role("alertdialog").get_by_role("button", name="Resume").click()
+            snap(page, "resume-confirmed")
+            resumed, rows = _wait(run_id, lambda rows: _events(_since(rows, mark), "run.resume") or [
+                r for r in _events(_since(rows, mark), "run.end")], timeout=1800, cap=1e9)
+            check(bool(resumed) and resumed[0]["event"] == "run.resume",
+                  f"7 run.resume ({resumed[0]['event'] if resumed else 'none'})")
+            expect(_run_link(page, run_id)).to_have_accessible_name(_reads("running"), timeout=120_000)
+            snap(page, "resumed")
+            after = _last_seq(rows)
+            went_on, rows = _wait(run_id, lambda rows: _events(_since(rows, after), "unit.turn.start"),
+                                  timeout=1800, cap=RESUME_STOP_USD)
+            check(bool(went_on), f"7 a unit's turn after run.resume ({went_on[0].get('actor')})" if went_on
+                  else f"7 a unit's turn after run.resume (none; ledger total {spend(rows):.2f})")
+            snap(page, "going-on")
+            # 8. Stop again.
+            before = _last_seq(_all_rows(run_id))
+            page.get_by_role("button", name="Stop").first.click()
+            page.get_by_role("alertdialog").get_by_role("button", name="Stop run").click()
+            ended, rows = _wait(run_id, lambda rows: _events(_since(rows, before), "run.end"), timeout=600, cap=1e9)
+            check(bool(ended) and ended[-1]["data"].get("status") == "stopped",
+                  f"8 stop 2: run.end stopped ({ended[-1]['data'].get('status') if ended else 'none'})")
+            expect(_run_link(page, run_id)).to_have_accessible_name(_reads("stopped"), timeout=120_000)
+            snap(page, "stopped-again")
+            tail = _since(rows, before)
+            commands = [(r["data"].get("command"), r["data"].get("source")) for r in _events(tail, "hitl.command")]
+            check(("stop", "ui") in commands, "8 hitl.command stop source ui")
+            ended_units = [r["data"].get("reason") for r in _events(tail, "unit.end")]
+            check("the run was stopped" in ended_units,
+                  f"8 unit.end 'the run was stopped' ({len(ended_units)} units ended)")
+            resume_cmds = [r for r in _events(_since(_all_rows(run_id), mark), "hitl.command")
+                           if (r.get("data") or {}).get("command") == "resume"]
+            note(f"7 a hitl.command resume line: {'present' if resume_cmds else 'none (a resume is a new backend; the ledger names no source for it)'}")
+        except RuntimeError as exc:
+            if not str(exc).startswith(OVER_BUDGET):
+                raise
+            note(f"{exc}; stopping through the page")
+            failures.append(str(exc))
+        finally:
+            if run_access.is_running(run_id):
+                from tests.ui_e2e import _in_thread
+
+                async def stop() -> None:
+                    async with run_access.connect(run_id) as client:
+                        await client.post("/stop", json={}, timeout=60)
+
+                try:
+                    _in_thread(stop())
+                except Exception as exc:  # noqa: BLE001 - a run still starting takes no command: SIGTERM below
+                    note(f"finally: /stop through the socket failed ({exc!r})")
+                deadline = time.monotonic() + 300
+                while run_access.is_running(run_id) and time.monotonic() < deadline:
+                    time.sleep(2)
+                if run_access.is_running(run_id):
+                    subprocess.run(["pkill", "-TERM", "-f", f"python -m auto_research .*--run-id {run_id}"], check=False)
+                note(f"finally: the run stopped (running now: {run_access.is_running(run_id)})")
+            (log / "done").write_text("done\n")
+            shutil.copy(run_access.ledger_path(run_id), log / "monitor.jsonl")
+            total = spend(_all_rows(run_id))
+            note(f"ledger total {total:.3f} USD (this leg {total - start_total:.3f}); run state {run_access.run_summary(run_id).state}")
+            dog.wait(timeout=60)
+    assert spend(_all_rows(run_id)) <= 9.9, "the cap"
     assert not failures, failures
