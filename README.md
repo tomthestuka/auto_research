@@ -224,13 +224,14 @@ pipeline never touches the real store: each of its test runs gets a throwaway on
 ```bash
 python -m auto_research "your research question"
 # --context TEXT   --constraint TEXT (repeatable)   --report-format {jsonl,tex,html} (repeatable)
-# --human {auto,cli,none,slack,telegram}   --topology FILE   --chatter 1..10
+# --human {auto,ui,cli,none,slack,telegram}   --topology FILE   --chatter 1..10
 # --run-id ID   --format {text,json}   --monitor-jsonl PATH   --monitor-md PATH
 python -m auto_research --run-id ID --resume   # resume a stopped or crashed run on its recorded question
+python -m auto_research --check FILE.json      # check a request and topology as the launch would, no model call
 ```
 
 `--human auto` (the default) uses the terminal when it is interactive, else the configured
-connector; `none` runs without a human. `--topology FILE` runs another team (a YAML or JSON topology; default
+connector; `ui` takes answers from the browser only (below); `none` runs without a human. `--topology FILE` runs another team (a YAML or JSON topology; default
 `config/topology.yaml`); a resume runs the team its launch recorded.
 
 **Python:**
@@ -278,6 +279,29 @@ Questions an agent asks you, and the reports the reviewer sends, arrive on the s
 in plain text. With `channel_mirror: true` the agents' messages to each other are copied to your
 chat, read-only.
 
+### In a browser
+
+```bash
+python -m ui.server            # --port N (default 8765)
+```
+
+It prints a sign-in link (`http://127.0.0.1:8765/auth?token=…`); open it in a browser on the same machine. The
+UI listens on 127.0.0.1 only and needs no Node to run (its built files are committed).
+
+- **New run:** write the question, context and constraints; pick the human channel (one that cannot run here is
+  shown greyed with why) and the caps. The team is drawn as a map (solid lines: starting agents under their
+  parent; dashed: what each may start); click an agent to edit it, add a child or remove it. Load the default
+  team, a file or a past run's team; Save downloads it as JSON. Check shows what the launch would refuse, on the
+  agent it concerns; Launch starts the run. Launching a run that already exists offers to open it (or resume it).
+- **A run:** the sidebar lists runs by day with their state and spend. The map shows every agent, helper agents
+  under the agent that started them, coloured by status, with its spend; the overseer sits beside it. Click an
+  agent to read its session (turns, tool calls and results, briefs, reports) and steer it. The conversation panel
+  holds the questions and reports sent to you, with an answer box; `/status`, `/steer` and `/stop` work there
+  too. Report opens a version of the report in a new tab. Stop and Resume ask for confirmation.
+- Closing the browser or restarting the UI leaves the run running; reopen it and the page catches up. A run
+  launched with `--human ui` is answered from the browser; on a Telegram run, an answer typed in the browser is
+  echoed to the chat, and the first answer from either side counts.
+
 ### The overseer
 
 Every run has an extra agent that reviews each new helper agent an agent starts, before it starts; a rejected one
@@ -291,7 +315,7 @@ agent, helper agents included, continues in the turn it stopped in, a tool call 
 answered as interrupted, finished work is not redone, and an open coding attempt reopens from its
 last submission. A resume is refused for a run that is still alive, a finished run, a run recorded
 by an older version, or a toolkit checkout left with uncommitted changes. Start a resume from the
-shell or a notebook; a chat message sent while a run is down reaches nothing.
+shell, a notebook or the browser; a chat message sent while a run is down reaches nothing.
 
 ---
 
@@ -368,14 +392,14 @@ that read images.
 - Several toolkits in one run (each analysis agent runs one), helper agents spawned from briefs,
   questions between agents.
 - Stop, steer, status from Telegram or Slack; resume after a stop or a crash.
+- A browser UI: configure a team on a map, launch, watch, steer, answer, stop and resume a run
+  (`python -m ui.server`).
 - The data store with per-agent keys, pinned reads, flags and your own store tools.
 - Reports with boxed, traceable values in HTML; a LaTeX source and, with `lualatex`, a PDF (the PDF's
   value boxes have not yet been checked in a compiled PDF).
 
 ### Not yet available
 
-- The browser UI (a map of the agents to configure, launch, watch and steer a run).
-- Editing a topology in a browser (today a topology is code or a YAML/JSON file passed at launch).
 - The reviewer freeing store space by retiring products (only you can, with `store retire`).
 - A remote S3 store (the configuration is accepted; issuing per-agent keys on it is not built).
 - macOS, containers or remote execution backends (only local `bwrap`).

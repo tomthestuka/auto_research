@@ -147,7 +147,7 @@ in one or two sentences what you will change and which `DOCS.md` files you will 
   production command (2026-11-21: a hand-cancelled "stop" drifted from production unnoticed); the oracle uses
   `Run.command()` (`tests/invariants/drivers.py`, through `dispatch_command`). **Tests depend on production code
   only** (user ruling 2026-11-30): a file under `tests/` imports only the standard library, installed distributions,
-  `auto_research`, `tests`, `benchmarks` and toolkit packages, and never changes `sys.path` (quick guard
+  `auto_research`, `ui`, `tests`, `benchmarks` and toolkit packages, and never changes `sys.path` (quick guard
   `tests/test_suite_imports.py`; code that imports a module a test wrote runs in a fresh interpreter,
   `tests/fresh_interpreter.py`); dev tools live in `scripts/` (`scripts/DOCS.md`), untested by the suite.
 - **Test doubles and isolation** (rulings 2026-12-01): a double another test file imports, or a live cell uses, lives
@@ -418,7 +418,10 @@ Built 2026-09-24 (`schemas/artifacts.py`, `auto_research.provenance`; normalisat
   only choices from one holding a file or an unknown call: the latter stays evidence and is refused); a value citation
   given no box reads as written, in braces. Neither the request nor a commit record is lineage-checked. **Readers:**
   agents see `⟦evidence 2.72 h#/k⟧`, `⟦choice 0.9 h#/$args/cl⟧`, `⟦fixed 2 h#/$args/band/0⟧`,
-  `⟦paper "1.10 ± 0.08" lib:p4 Table 2⟧` (`bindings.render_values`, through `roles._for_reader`); the HTML page draws
+  `⟦paper "1.10 ± 0.08" lib:p4 Table 2⟧` (one decision, one printer: `bindings.text_segments` decides each
+  citation's box, `bindings.print_segments` prints the segments as agents read them, through `render_values` and
+  `roles._for_reader`; a delivered report's segments are recorded on its delivery, and the agent map shows them as
+  they are); the HTML page draws
   each box in its colour with a letter (E, C, F, P) and a border style, its popover saying why, a legend under the
   title; LaTeX one `xcolor` macro per box with its letter; a table or figure shown from its receipt carries its box.
 - **Normalisation** on both sides of a comparison, never on what is rendered: NFC never NFKC; U+2212 reads `-`;
@@ -506,7 +509,7 @@ the child and every unit under it, coding links included, leaf to root, no model
 a resume (§9.7). **The ledger is the run's checkpoint:** the router
 (`graph/router.py`) keeps nothing outside the ledger; each mechanism records and replays its own lines per instance (the router's `route.turn`/`route.end` folded with `run.report` and `run.human.*`; `unit.turn.*`; the door's calls in flight and report versions; the inbox; the
 spawn registry; SDK `session.*`); one resume sequence in `run_research`, started from the shell (`--run-id <id> --resume`,
-no question: the launch's recorded one), refuses a live, finished or old-format run, then restores and continues mid-turn. An agent crash is that
+no question: the launch's recorded one) or the agent map, refuses a live, finished or old-format run, then restores and continues mid-turn. An agent crash is that
 agent's recorded failure, a run incident stops the run.
 
 **Coding pipeline.** `ToolSpec` brief → author harness (`claude-agent-sdk`/`openai-codex`) in an isolated worktree, beside its holder
@@ -559,13 +562,33 @@ newest verified, unflagged product of a declared toolkit's tool on its authoring
 
 **HITL, report, entry.** `human_handler`; Telegram and CLI; `/stop` (cancellation, leaf-to-root cleanup, landing
 checklist; from its request nothing new starts in any unit for the rest of the run: no model request sent or framed,
-no tool run, `guard.stop.StopGate`, row TT), `/steer`, `/status`, the first two answered at once; resume from the ledger, from the shell only (above).
+no tool run, `guard.stop.StopGate`, row TT), `/steer`, `/status`, the first two answered at once; resume from the ledger, from the shell or the agent map (above).
+**One liveness fact, one end marker** (step 6b, row T1): a run holds the kernel lock `<ledger_dir>/run.lock` while it
+runs (`backend.pid`, `runtime.json` and `result.json` retired; the detached launcher waits for the lock,
+`run_launch_wait_s`); every process that held it ends the ledger with one `run.end {status: finished | stopped |
+failed | refused}`. Every attended handler is a `hitl.edge.HumanEdge`: the run's channel plus the UI socket
+`<ledger_dir>/ui.sock` (answer, steer, status, stop; recorded with source `ui`), open from before preflight until
+just before `run.end`; the first answer wins and a UI answer is echoed to the channel; `--human ui` is the UI alone;
+the channels are one table, `hitl.resolve.CHANNELS`.
 The reviewer writes plain text;
 `report/render.py` is the only LaTeX author; `report.html` draws each cited value in its box with its chain, its reproduce code running the
 toolkit at the result's commit; one `v<k>/` folder per report. Entry: `run_research()`, `python -m auto_research`, the
 notebook, detached `run_research_nohup`. Benchmarks (parked, §13): `gate_bench` (seeded-defect catch rate),
 `author_bench` (authoring reliability per coder), `science_bench` (seat trees). Accepted PI questions #2, #7, #12
 (`tmp_handoff_closed.md` §1).
+
+**The agent map** (step 6b, `ui/`; outside the runtime, which never imports it). A UI server (`ui/server/`, FastAPI,
+`python -m ui.server`, 127.0.0.1 only, a sign-in token exchanged for a signed cookie, a Host allow-list, Origin on
+writes, a CSP; a report's files under their own CSP) and a browser app (`ui/web/`, React + TypeScript, shadcn/ui, React
+Flow; built files committed, so running needs no Node; its types generated from the server's committed OpenAPI). The
+server imports only `auto_research.run_access` (the facade over production's readers: runs, the ledger by byte cursor,
+a unit's session by `agents.history.turns_for`, open questions, schemas and templates, the no-model check, launch and
+resume) and `auto_research.schemas`: it folds a run's ledger into run, unit, conversation and activity updates sent
+as SSE by sequence; talks through the run's UI socket; checks a topology with `python -m auto_research --check`
+(errors by JSON pointer, shown on the seat they concern); launches or resumes a detached run (`--human ui` unless a
+channel is named; a duplicate refused naming the run; one typed launch failure, `run_access.LaunchFailed`). Its
+browser tests (`tests/test_ui_e2e.py`, slow) drive Playwright's Chromium against production's detached backend on
+scripted models.
 
 ## 9. Phase 3 — generalize the MTA unit (the active phase)
 
@@ -986,14 +1009,14 @@ state under the data dir).
   table (parent = a pointer, never an owner); each mechanism replays only its own events per instance, so nothing is
   re-spawned recursively. A run that died mid-turn resumes its units mid-turn, a call in flight answered as interrupted
   by the crash, an interrupted `spawn` answered with what was done (the child is up, named, or it is not); spawned
-  children are restored. A resume starts from the shell (later the agent map), never over the HITL channel (no
+  children are restored. A resume starts from the shell or the agent map, never over the HITL channel (no
   always-on listener; a message sent while the run is down reaches nothing, and a resumed run drops held updates).
   `LEDGER_FORMAT` is 7 since 2026-12-04 (row T1: `unit.turn.start` names its `toolkits`, `unit.toolkit.view` per toolkit; 6, 6a row S: the router's `route.*`, one analyst, the `brief` class; 5, 6a row N: names, `brief/<n>` keys, `answers`; 4: `author_chain` files one `links` list; 3 since row RC0, `run.start` recording
   each report class's jobs; 2 since row BR): an older ledger,
   or a run whose recorded `report_jobs` this runtime cannot bind, is refused at resume.
   **Built (R2h):** one resume sequence in `run_research`, each step one mechanism's replay over the ledger's rows read
-  once, nothing running a model before the start. First the refusals (each `ResumeRefused`, for which the CLI writes no
-  `result.json`): the run's recorded process still alive (before anything is written), an old-format ledger, a finished
+  once, nothing running a model before the start. First the refusals (each `ResumeRefused`; one taken after the lock is
+  recorded `run.end {status: refused}`): the run's lock held (before anything is written), an old-format ledger, a finished
   run, a launch mismatch, a ledger holding what only a started run writes but no `run.start`. Then: the launch → the
   starting seats wired → the spawn registry (children wired dormant) → every instance's turns (`Unit.restore`) and the
   router's state (`route_replay`) → the inboxes and unanswered questions to the human (before any child's report is re-put, so a put
@@ -1192,7 +1215,7 @@ Each step leaves a **working, documented increment** (DOCS and README updated, c
 | VB | Done (2026-11-28; live LVB2 passed, $5.59, `logs/dev/lvb2/`) | **Value boxes and lineage** (rows 0–10; rulings 2026-11-24, 2026-11-28): the citing syntax as one `lark` grammar with ⟦ ⟧ reserved (row 0); a typed number is text, the uncited-number refusal, exemptions and hints retired (5); roles and defaults on receipts (3); each cited value in one of four boxes (evidence, choice, fixed, paper) decided by code from the manifest's `returns` (4), drawn only by the runtime for agents (5) and in HTML and LaTeX (7); the lineage job (6); the CI pipeline checks return roles and runs the toolkit's root-level checks (8); prompts (9); launch refuses a tool without roles (10); the toolkit's roles, declared defaults, XSPEC load mark, `group_pha` by record and formal store access (toolkit `9b4dd6f`, `0a28df8`). | Met: each cited value shows its box in every view; an echoed input reads as a choice, a returned constant or default as fixed, and an evidence value with no store end is refused; oracle 424 passed / 61 skipped / 3 xfailed; full non-live 4,907 passed, only the 3 known failures (`logs/dev/vb-merge-20261128/`); live LVB2: every target cell passes ($5.59); PDF, `/data/fzhou` and IXPE-data cells not runnable here. |
 | 6 | Done (2026-11-30; live LV6 passed, $22.04 with reruns, `logs/dev/lv6/`, `logs/dev/step6-close/`) | **Coding pipeline as kind B**: `author_chain` becomes a grant any unit may hold (rows K1–K9, K6b; the grant an allow-list set by the parent; links in parallel through one merge queue and credit pool per toolkit; pinned toolkit views; crash reopen). | Met: a worker holder lands two parallel links through the queue, the second on the first's commit, two `commit` receipts, a peer reads the ruled notice (LV6 $6.23); a reviewer holder lands one (LV6 $6.80); reruns of the channel ($1.12) and lead ($2.86) cells pass; the co-lead's verdicts filed through its own `turn_end` live (12, three Sonnet assessments, no false positive); full non-live 5,191 passed, only the 3 known failures; oracle 424 passed / 61 skipped / 3 xfailed. |
 | 6a | Done (2026-12-01; live LV: 9 role cells pass, $10.09, `logs/dev/lv6a/`) | **Topology in code** (user 2026-11-22, rulings 2026-11-30): a run's team is one `Topology` (`schemas/topology.py`: starting seats, the human's spawns, each a definition with edits and an optional brief; one root holding the human edge; caps), YAML/JSON its serialized form, `config/topology.yaml` the default; one `analyst` definition, report and prompt, the role set by its brief; our own router replaces LangGraph and the six nodes (rows L, S): no routing by turns, every other edge inside a unit's turn; names, `rebrief` and brief/report pairing (N); model at spawn (M); restart intensity and spend per subtree (A); reviewer-only from code (X); the agent map edits the same model (6b). | Met: today's team expressed as `config/topology.yaml`, behaviour parity by §9.3's clauses per seat kind (oracle 460 passed / 26 skipped / 4 xfailed); a second topology launched from code (`reviewer_only()`, `tests/test_reviewer_only.py`); full non-live 5,264 passed, only the 3 known failures; live: reviewer, librarian, working analyst, coordinator (blue and red) and reviewer-only pass. |
-| 6b | Todo | **Agent map UI** (ruling 2026-11-18), outside the runtime: `ui/server/` (FastAPI), `ui/web/` (React + TypeScript, Vite; Node from conda-forge, npm lockfile, scripts off; built files committed and served, so running needs no Node). It **listens** to `monitor.jsonl` (SSE by sequence) and **talks** only through a `ui` human channel (a Unix socket in the ledger folder: answers, `/steer`, `/status`, `/stop` via `dispatch_command`); the runtime never imports the UI, which imports only `auto_research.schemas` and the channel client. Design view: definitions and the topology file as a map (solid routes, dashed grants), edited by forms from the definitions' JSON Schema, kept in the browser and handed to the launch, which seeds the run folder (§9.4; ruling 2026-11-22), never `config/`, validated by the definition models and the runtime's config check as a subprocess; positions in a layout file. Launch: question, context and constraints start a detached run with `--human ui`. Run view: the instance tree (§9.7), status, messages, cost, per-unit transcript, report. 127.0.0.1 only, a per-launch token exchanged for a cookie, a Host allow-list, strict Origin on writes, a CSP. | A run configured, launched, watched, steered, answered and stopped from the browser; closing the browser or restarting the UI leaves it untouched; spawned units under their parents; one test per security refusal; tests fail on a UI↔runtime import outside the allowed set and on a bundle older than its source. |
+| 6b | Done (2026-12-07; live run pending) | **Agent map UI** (rulings 2026-11-18, 2026-12-07), outside the runtime: `ui/server/` (FastAPI) over `auto_research.run_access`, `ui/web/` (React + TypeScript, Vite, shadcn/ui, React Flow; Node from the user's nvm, built files committed). Run state from single sources: the run lock (liveness), `run.end` (the end), the ledger (everything else, folded on the server); a run listens on its channel and its UI socket (`hitl.edge.HumanEdge`). Design view: a new-run page (question, context, constraints, channel, caps) and the team as a map edited by forms from the seat schema, Load/Save JSON, Check through the launch's no-model check, Launch, a duplicate popover. Run view: a sidebar of runs to listen to, the instance tree coloured by status with cost, a unit's session with a steer box, the conversation with answers and commands, reports in a new tab, Stop and Resume behind a confirmation. | Met: configured, launched, watched, steered, answered, stopped and resumed from the browser (`tests/test_ui_e2e.py`, 6 browser tests on production's detached backend, scripted models); closing the browser and restarting the UI server leave the run running; spawned units under their parents; one test per security refusal (`tests/test_ui_server_security.py`); import-boundary and bundle-freshness tests; full non-live 5,957 passed (the 3 known failures), oracle 487 passed / 29 skipped / 4 xfailed. |
 | 7 | Todo | **Live parity run**: one PI question end to end on the generalized unit. | Accepted, with a ledger shaped like Phase 2's. |
 
 **Notes carried to later steps** (delete with the step):
@@ -1208,7 +1231,6 @@ Each step leaves a **working, documented increment** (DOCS and README updated, c
   mid-link compaction re-anchor index into our loop's message list, so until then a holder runs on `auto_research`
   (checked at launch and spawn); K10 cuts a link through SDK compaction's mechanism (interrupt, code-built record,
   fork, reseed), and the oracle's session-leg skips (`drivers.on_own_loop`) become runs.
-- **Step 6b:** research `logs/dev/archive/tmp_20261202/tmp_step567_res_ui.md`; the runtime gains only the `ui` HITL connector.
 - **Step 7:** the Faraday rotation question (run `32814459`: 7 tools on `ai-xspec`, $209.90 then); the agents
   re-download and re-process its IXPE data; stop before the live run for the user to place the data (small disk).
 - **After LV6, before step 7: the reviewer may retire** (user ruling 2026-11-30, option A): a store product, giving a
@@ -1319,6 +1341,8 @@ User rulings 2026-11-19/20; built step 1 (B5b/B5c, `harness/context.py`; record 
   - **full** — `slow`: real servers or jailed runs (CI runs, store servers, environment builds, launch); the full suite
     is `pytest tests -m "not live" -n 4` (≤ 10 min) and the oracle `pytest tests/invariants -n 4` (≤ 3:00, two legs; user 2026-11-22);
   - **live** — `live`: real provider APIs, the network or a person, opt-in with `--live`, run with `-rs` so a skip names its reason.
+  - **browser** — `tests/test_ui_e2e.py` (`slow`) runs Playwright's Chromium (the build `python -m playwright install
+    chromium` installs, else `$CHROMIUM`, else skipped naming why); the browser app's own tests run on Vitest.
 
   A quick test that grows a server or a long wait moves to `slow` (by path or test: `SLOW_FILES`, `SLOW_TESTS` in
   `tests/conftest.py`, so a plain run collects the same tests). Parametrized ids are stable across processes (xdist).
@@ -1813,6 +1837,23 @@ leak stands as ruled.
   (`_router._global_notifications`, review #10), to recheck at each Codex upgrade; live probes wait for the
   operator's logins.
 
+**Agent map (step 6b; `ui/server`, `ui/web`, `run_access`, `hitl` `DOCS.md`; reviews `logs/dev/reviews/ui_*.md`):**
+- A ledger from before `run.end` reads `died`; the run lock is per host on NFS (`local_lock`); a UI answer carries no
+  files; the CLI's `input()` is left waiting when another front-end answers; a resume blocks up to 2 ×
+  `run_launch_wait_s`, a later refusal recorded `run.end {status: refused}`; a posting channel whose first notice
+  raised writes it twice; a UI-only ledger from before row T4 re-records its restart alert once at resume.
+- The UI server's residuals are in `ui/server/DOCS.md` (a sign-in token reusable until restart; a report tab's
+  `window.open('/')`); a recorded topology or request in an older shape is refused (409), never migrated.
+- The browser does not test the runs-list refetch after a launch answered 500 (Vitest does; the run shows at the
+  10 s poll anyway).
+- Look gaps against the mockup bound by the contract: no "You" node above the root in the design map; run and
+  overseer cards show status only; the seat form's union pickers read "<field> option 1"; stop and resume
+  confirmations are centred dialogs; the read-only composer keeps its disabled controls. `report.html`'s provenance
+  prints the toolkit's root path (wrapped).
+- The full non-live suite takes 13:52 at `-n 4` (over the 10-minute target; the browser tests ~1 min at `-n 2`).
+- **Deferred** (user, 2026-12-07): a live catalogue of each provider's offered models (strings and prices) for the
+  human and for agents choosing a child's model.
+
 **Monolith modules** (user 2026-12-05, noted, no work now): `agents/react.py` (4,945 lines) holds every tool's
 definition and executor, the report workspace and its checks, the coding pipeline's tools and their strict-schema
 builders, and the three tool providers (§9.9's deferred "tool sets composed per definition"); `agents/roles.py`
@@ -2118,3 +2159,14 @@ periods, one clause per ruling; detail in git history.
   role); seat eager, processes lazy; metrics count no verdict as a result report, the overseer no root (D1); live
   cells' premises audited before the next live run (D2); an Opus review per spawn accepted (D4); a process-wide price
   cache no longer leaks between test files.
+- 2026-12-07 — **Step 6b built** (modules ui_mockup, ui_runtime, ui_server, ui_web, ui_e2e; live run pending).
+  Built: `run_access`, the run lock and `run.end` (`backend.pid`, `runtime.json`, `result.json` retired), the UI socket
+  and `hitl.edge.HumanEdge`, one channel table, `--human ui`, `--check`, one segment decision and one printer; the UI
+  server and browser app; Playwright browser tests. Rulings (user): status-coloured boxes, a unit's session on click
+  with a steer box, a new-run page and a sidebar of runs to listen to (select connects, deselect disconnects), resume
+  and duplicates behind popovers, a factored `ui/` layout; single sources of truth for hosting the UI and talking to a
+  run (kernel lock, ledger end line, no layout file, no stored drafts); a run listens on its channel and the UI, a UI
+  answer echoed to the channel; a wheel for every generic piece, checked for wide adoption and maintenance (AI Elements
+  deprecated → shadcn/ui); Node from the user's nvm; fast (Vitest) and slow (Playwright) tests; the mockup's look a
+  theme on top; the live model catalogue deferred. Main's: one typed launch failure (500), an older recorded shape 409,
+  the browser's launch-500 test dropped as unable to fail.
