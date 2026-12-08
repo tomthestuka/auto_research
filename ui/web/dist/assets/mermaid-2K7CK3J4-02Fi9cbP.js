@@ -1,1 +1,0 @@
-export{i as Mermaid}from"./index-DsA_2WYD.js";

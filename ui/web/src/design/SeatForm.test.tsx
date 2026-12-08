@@ -157,3 +157,13 @@ describe('row D review (logs/dev/reviews/ui_attention_D.md finding 5)', () => {
     expect(seatOf(seats, 'worker').edits).toEqual({ ...f.pastTopology.seats[1].edits, prompt: 'x' })
   }, 15_000) // a long flow: a load, two checks, RJSF re-drawn per keystroke
 })
+
+describe('module ui_attention — added after the code (review ui_attention_D finding 1)', () => {
+  test('an Escape typed in the dock\'s Question box is the box\'s: the open seat stays', async () => {
+    const { user } = renderAt('/new')
+    await user.click(await seatNode('analyst_lead'))
+    await seatForm('analyst_lead')
+    await user.type(screen.getByRole('textbox', { name: 'Question' }), 'Is it broadened?{Escape}')
+    expect(screen.getByRole('region', { name: 'Seat analyst_lead' })).toBeInTheDocument()
+  })
+})

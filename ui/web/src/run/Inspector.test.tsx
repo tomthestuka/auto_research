@@ -155,3 +155,13 @@ test('I fixture guard: the session fixture holds a task with a brief and a tool 
   expect(entries.some((e) => e.kind === 'user' && e.brief)).toBe(true)
   expect(entries.some((e) => e.kind === 'tool_call' && e.title === 'run_fit')).toBe(true)
 })
+
+describe('module ui_attention — added after the code (review ui_attention_D finding 1)', () => {
+  test('an Escape typed in the thread\'s Message box is the box\'s: the inspector stays', async () => {
+    const { user } = await openRun('/runs/r-live?unit=a1')
+    await inspector('a1')
+    await user.type(await screen.findByRole('textbox', { name: 'Message' }), 'later{Escape}')
+    expect(location()).toBe('/runs/r-live?unit=a1')
+    expect(screen.getByRole('region', { name: 'Session a1' })).toBeInTheDocument()
+  })
+})

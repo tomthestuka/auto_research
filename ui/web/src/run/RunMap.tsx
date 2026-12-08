@@ -4,6 +4,7 @@
 // not running, beside the chip. The unit whose question or report waits for the human is marked (`attention`);
 // `children` float over the map (the inspector), and while one does the fit and the banner keep clear of it.
 import { Eye } from 'lucide-react'
+import { PANEL_INSET } from '@/common/FloatingPanel'
 import { useMemo, type ReactNode } from 'react'
 import { Cost } from '@/common/Cost'
 import { StatusDot, statusWords } from '@/common/StatusDot'
@@ -99,8 +100,6 @@ function Banner({ run }: { run: RunSummary }) {
   )
 }
 
-/** What an open floating panel covers on the map's right: the inspector's width at `xl` (400px) and its 12px margins. */
-export const PANEL_INSET = 424
 
 export function RunMap({ run, units, selected, onSelect, asker = null, children }: {
   run: RunSummary

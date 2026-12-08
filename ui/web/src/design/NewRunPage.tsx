@@ -11,7 +11,7 @@ import { toast } from 'sonner'
 import { ApiError, check as checkTeam, defaultTopology as fetchDefaultTopology, errorText, launchRun, resumeRun, runTopology } from '@/api/client'
 import { queryKeys, useDefaultTopology, useRuns, useTemplates } from '@/api/queries'
 import { CommandPalette, type PaletteGroup } from '@/common/CommandPalette'
-import { FloatingPanel } from '@/common/FloatingPanel'
+import { FloatingPanel, PANEL_INSET } from '@/common/FloatingPanel'
 import { StatusDot } from '@/common/StatusDot'
 import { Button } from '@/components/ui/button'
 import {
@@ -336,7 +336,7 @@ function TeamMap() {
     if (match) select(Number(match[1]))
   }, [select])
   return (
-    <AgentMap nodes={nodes} edges={edges} selected={selected === null ? null : seatNodeId(selected)} onSelect={onSelect} label="Team map" direction="TB" live={false}>
+    <AgentMap nodes={nodes} edges={edges} selected={selected === null ? null : seatNodeId(selected)} onSelect={onSelect} label="Team map" direction="TB" live={false} rightInset={selected === null ? 0 : PANEL_INSET}>
       <SeatInspector />
     </AgentMap>
   )
