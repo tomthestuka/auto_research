@@ -167,3 +167,70 @@ describe('row A — the dock and what needs you', () => {
     await waitFor(() => expect(document.title).toBe('auto_research'))
   })
 })
+
+describe('row A — added after the code (review ui_attention_A.md)', () => {
+  test('F1 Escape in the steer box holding words leaves the box first; words not sent come back with the unit', async () => {
+    const { user } = await openRun('/runs/r-live?unit=a1')
+    const panel = await screen.findByRole('region', { name: 'Session a1' })
+    const steerBox = within(panel).getByRole('textbox', { name: 'Steer a1' })
+    await user.type(steerBox, 'use 2-8 keV')
+    await user.keyboard('{Escape}')
+    expect(location()).toBe('/runs/r-live?unit=a1')
+    expect(steerBox).not.toHaveFocus()
+    expect(steerBox).toHaveValue('use 2-8 keV')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(location()).toBe('/runs/r-live'))
+    await user.click(await unitNode('a1'))
+    const again = await screen.findByRole('region', { name: 'Session a1' })
+    expect(within(again).getByRole('textbox', { name: 'Steer a1' })).toHaveValue('use 2-8 keV')
+  })
+
+  test('F2 words begun for one question never answer the question that replaced it', async () => {
+    const { conn, user } = await openRun('/runs/r-live')
+    const card = await screen.findByRole('region', { name: 'Needs you' })
+    await within(card).findByText(/Which energy band/)
+    await user.type(within(card).getByRole('textbox', { name: 'Message' }), 'Use 2-8 keV.')
+    conn.send('conversation', 300, { ...question, open: false })
+    conn.send('conversation', 301, { ...question, seq: 12, query_id: 'q2', text: [{ type: 'plain', text: 'Shall I stop the fit?' }] })
+    await waitFor(() => expect(needsYou()).toHaveTextContent('Shall I stop the fit?'))
+    await user.type(await message(), '{Enter}')
+    expect(await within(await conversation()).findByRole('status')).toHaveTextContent(/new question while you typed/)
+    expect(requestsTo('POST', '/api/runs/r-live/answer')).toHaveLength(0)
+    expect(await message()).toHaveValue('Use 2-8 keV.')
+    await user.type(await message(), '{Enter}')
+    await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/answer')[0]?.body).toEqual({ query_id: 'q2', text: 'Use 2-8 keV.' }))
+  })
+
+  test('F3 a /steer into an open inspector adds its words after the steer box\'s own', async () => {
+    const { user } = await openRun('/runs/r-live?unit=a1')
+    const panel = await screen.findByRole('region', { name: 'Session a1' })
+    await user.type(within(panel).getByRole('textbox', { name: 'Steer a1' }), 'first')
+    await user.type(await message(), '/steer a1 second{Enter}')
+    await waitFor(() => expect(within(panel).getByRole('textbox', { name: 'Steer a1' })).toHaveValue('first\nsecond'))
+    expect(requestsTo('POST', '/api/runs/r-live/steer')).toHaveLength(0)
+  })
+
+  test('F4 Backspace after the "/" the palette took disarms it: the next words are plain', async () => {
+    const { user } = await openRun('/runs/r-live')
+    await user.type(await message(), '/{Backspace}a')
+    expect(await message()).toHaveValue('a')
+  })
+
+  test('F6 /steer to a name only an object prototype holds is an unknown agent', async () => {
+    const { user } = await openRun('/runs/r-live')
+    await user.type(await message(), '/steer constructor hi{Enter}')
+    expect(await within(await conversation()).findByRole('status')).toHaveTextContent(/No agent named constructor/)
+    expect(location()).toBe('/runs/r-live')
+  })
+
+  test('F8 when the pinned question closes, the box moves to the dock\'s foot keeping its focus and words', async () => {
+    const { conn, user } = await openRun('/runs/r-live')
+    const card = await screen.findByRole('region', { name: 'Needs you' })
+    await within(card).findByText(/Which energy band/)
+    await user.type(within(card).getByRole('textbox', { name: 'Message' }), 'draft')
+    conn.send('conversation', 300, { ...question, open: false })
+    await waitFor(() => expect(needsYou()).not.toBeInTheDocument())
+    await waitFor(async () => expect(await message()).toHaveFocus())
+    expect(await message()).toHaveValue('draft')
+  })
+})

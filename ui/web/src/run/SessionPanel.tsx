@@ -148,14 +148,26 @@ function steerOff(unit: UnitUpdate, running: boolean): string {
 
 function SteerBox({ runId, unit, running }: { runId: string; unit: UnitUpdate; running: boolean }) {
   // words a `/steer` in the thread left for this unit: shown at once, taken from the store after the draw
-  const [text, setText] = useState(() => useSteerDraft.getState().drafts[unit.instance] ?? '')
+  const [seeded] = useState(() => useSteerDraft.getState().drafts[unit.instance] ?? '')
+  const [text, setText] = useState(seeded)
   const draft = useSteerDraft((s) => s.drafts[unit.instance])
   const box = useRef<HTMLTextAreaElement>(null)
+  const fresh = useRef(true)
+  // words not sent stay for the unit when the panel closes or another unit opens: given back to the store
+  const unsent = useRef(text)
+  unsent.current = text
+  useEffect(() => () => {
+    if (unsent.current.trim()) useSteerDraft.getState().put(unit.instance, unsent.current)
+  }, [unit.instance])
   useEffect(() => {
     if (draft === undefined) return
     const words = useSteerDraft.getState().take(unit.instance)
-    // a `/steer <agent>` with no words opens the box without wiping what it holds
-    if (words) setText(words)
+    // the draft the box was drawn with is already in it; a later one (the inspector open, a `/steer` typed again)
+    // is added after what the box holds, and a `/steer <agent>` with no words wipes nothing
+    const drawnWith = fresh.current && words === seeded
+    fresh.current = false
+    // (a box already ending with the words, as React's development double mount hands them back, keeps them once)
+    if (words && !drawnWith) setText((current) => (!current.trim() ? words : current.trimEnd().endsWith(words) ? current : `${current.trimEnd()}\n${words}`))
     box.current?.focus()
   }, [draft, unit.instance])
   const [busy, setBusy] = useState(false)

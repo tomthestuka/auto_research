@@ -229,6 +229,9 @@ export function Dock({ run, entries, units, onStop, onSteer }: DockProps) {
   const end = useRef<HTMLDivElement>(null)
   /** A "/" opened the palette and was not inserted; the box kept focus, so the next words typed are a command. */
   const slash = useRef(false)
+  /** The query the box's words were begun against (null: none was open), so words typed for one question never
+   *  answer the next one that replaced it in the card. */
+  const typedFor = useRef<string | null>(null)
   const placement = pinned ? 'card' : 'foot'
   const placed = useRef<string | null>(null)
 
@@ -280,7 +283,7 @@ export function Dock({ run, entries, units, onStop, onSteer }: DockProps) {
         const m = /^\/steer\s+(\S+)(?:\s+([\s\S]*\S))?$/.exec(t)
         if (!m) return setHint('Usage: /steer <agent> <text>. Press ⌘K to pick an agent.')
         const [, agent, words = ''] = m
-        if (!(agent in units)) return setHint(`No agent named ${agent} in this run. Press ⌘K to pick one.`)
+        if (!Object.hasOwn(units, agent)) return setHint(`No agent named ${agent} in this run. Press ⌘K to pick one.`)
         setText('')
         return onSteer(agent, words)
       }
@@ -288,6 +291,11 @@ export function Dock({ run, entries, units, onStop, onSteer }: DockProps) {
     }
     if (!open?.query_id) return setHint(`Nothing is waiting for your answer. ${COMMAND_WORDS}`)
     const queryId = open.query_id
+    if (typedFor.current !== null && typedFor.current !== queryId) {
+      // the question changed under the words: shown, not sent; the next Send answers the one now pinned
+      typedFor.current = queryId
+      return setHint(`${open.sender ?? 'The root'} ${open.kind === 'report' ? 'filed a new report' : 'asked a new question'} while you typed. Read it, then press Enter again to answer it.`)
+    }
     void sending(() => answer(run.id, { query_id: queryId, text: t }), text)
   }
 
@@ -318,13 +326,21 @@ export function Dock({ run, entries, units, onStop, onSteer }: DockProps) {
             slash.current = false
             if (value !== '' && !value.startsWith('/')) value = `/${value}`
           }
+          if (text === '' && value !== '') typedFor.current = open?.query_id ?? null
+          if (value === '') typedFor.current = null
           setText(value)
           setHint(null)
         }}
         onBlur={() => {
           slash.current = false
         }}
+        onPaste={() => {
+          // pasted words are what they are: no "/" put back
+          slash.current = false
+        }}
         onKeyDown={(e) => {
+          // a key that types nothing (Backspace, Escape, an arrow) disarms the "/" the palette took
+          if (e.key.length > 1 && e.key !== 'Enter') slash.current = false
           if (e.key === '/' && text === '' && !e.metaKey && !e.ctrlKey && !e.altKey) {
             // "/" opens the palette; typed on in this box, the words are a command and the "/" comes back
             e.preventDefault()

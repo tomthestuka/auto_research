@@ -1,8 +1,9 @@
 // A panel floating over the map's right part (module ui_attention, row A; the Figma / tldraw inspector pattern):
 // React Flow's own `Panel`, so it must be rendered inside `AgentMap`'s `children`. A region named `label`, a header
 // holding `title` and a close button named `closeLabel`; Escape closes it unless something inside or above it (a
-// menu, a dialog, a popover: Radix marks the Escape it used with preventDefault) took the key first. One at a time:
-// the caller renders one.
+// menu, a dialog, a popover: Radix marks the Escape it used with preventDefault) took the key first; in a text
+// field of the panel holding words, Escape leaves the field (blurs it) and a second one closes. One at a time: the
+// caller renders one.
 import { Panel } from '@xyflow/react'
 import { X } from 'lucide-react'
 import { useEffect, useRef, type ReactNode } from 'react'
@@ -21,10 +22,15 @@ export interface FloatingPanelProps {
 export function FloatingPanel({ label, title, closeLabel, onClose, children }: FloatingPanelProps) {
   const close = useRef(onClose)
   close.current = onClose
+  const panel = useRef<HTMLElement>(null)
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       // bubbling, so a Radix layer (capture phase on the document) has had its turn and marked what it used
-      if (event.key === 'Escape' && !event.defaultPrevented) close.current()
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      const target = event.target
+      if ((target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)
+          && target.value !== '' && panel.current?.contains(target)) return void target.blur()
+      close.current()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -38,6 +44,7 @@ export function FloatingPanel({ label, title, closeLabel, onClose, children }: F
       style={{ margin: 12, bottom: '5.5rem' }}
     >
       <section
+        ref={panel}
         aria-label={label}
         className="flex min-h-0 w-full flex-col overflow-hidden rounded-xl border bg-background text-foreground shadow-lg"
       >

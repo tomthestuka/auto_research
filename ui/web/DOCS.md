@@ -382,7 +382,9 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   text with boxes drawn; `is_error` marked "error", the result headed "Error"), a result with no call drawn on its
   own; the session's `cost_usd`. Steer box: textbox and button "Steer <instance>", enabled only when the run is
   running and the unit's `can_steer`, else disabled with the reason as placeholder; posts `steer({to, text})`; it
-  takes a draft `useSteerDraft` holds for its instance (at mount and whenever one is put), focused.
+  takes a draft `useSteerDraft` holds for its instance (at mount, and whenever one is put, added after the words
+  it holds), focused; words not sent go back to the store when the box unmounts (the panel closed, another unit
+  opened), so they come back with the unit.
 - `Dock({run, entries, units, onStop, onSteer})`: `<aside>` holding region "Conversation", always there, never
   tabbed. The thread, in the store's seq order: question (sender, "waiting for you" when `open`), report (its
   version, an "Open" link to its `report.html`), reply (its `source`: "via Telegram", "via this page", "via the
@@ -395,9 +397,11 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   time (its words are the dock's, so they survive the move); it takes focus entering the card when nothing holds
   focus or focus was in the dock, and moving back to the foot when nothing holds focus.
 - The message box: textbox "Message" and button "Send" (Enter sends, Shift+Enter a newline). Plain text answers
-  the pinned entry by its `query_id` (none pinned: an inline hint, nothing sent). "/" typed into the empty box opens
+  the pinned entry by its `query_id` (none pinned: an inline hint, nothing sent); words begun while one query was
+  pinned never answer another that replaced it: the first Send then shows a hint and sends nothing, the next
+  answers the query now pinned. "/" typed into the empty box opens
   the palette (`usePalette`), not inserted; typed on in the box while it keeps focus, the "/" comes back, so a
-  command can still be typed. On Send: `/status [question]` asks (the reply a toast); `/stop` opens the page's stop
+  command can still be typed (a key that types nothing, such as Backspace, a paste or leaving the box disarms it). On Send: `/status [question]` asks (the reply a toast); `/stop` opens the page's stop
   confirmation; `/steer <agent> [text]` puts the text in `useSteerDraft` and opens `?unit=<agent>`, unsent, the box
   emptied; an agent the run does not hold → "No agent named <x> in this run. Press ⌘K to pick one."; another
   `/word` → "Unknown command /<word>." naming the commands; each hint inline under the box (`role="status"`,
@@ -411,7 +415,7 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
 - `common/FloatingPanel({label, title, closeLabel, onClose, children})`: React Flow's `<Panel position="top-right">`
   (render it inside `AgentMap`'s `children`), a region named `label`, a header with `title` and a close button
   named `closeLabel`; Escape (a window keydown, bubbling) closes it unless a Radix layer above already used the key
-  (`defaultPrevented`); `nowheel nopan nodrag`, so the map does not move under it.
+  (`defaultPrevented`); in a text field of the panel holding words, Escape leaves the field and a second closes; `nowheel nopan nodrag`, so the map does not move under it.
 - `store/palette.ts` `usePalette {open, setOpen}`; `store/steerDraft.ts` `useSteerDraft {drafts, put(instance,
   text), take(instance) → text ('' when none)}`.
 - `layout/Attention.tsx`: `useWaiting(openRun) → {of(run), total}` (the open run's count from its stream once it
@@ -580,3 +584,8 @@ session"; region "Conversation" with region "Needs you" (while pinned), textbox 
   floats over the map in `common/FloatingPanel` (Escape closes it); "needs you" on the asking node, each run's
   sidebar entry and the title's count (`layout/Attention.tsx`); `tests/test_live_blue_ui.py::_conversation` no
   longer clicks the tab.
+- 2026-12-08 — Row A review (`logs/dev/reviews/ui_attention_A.md`) fixed: words typed for one question never answer
+  its replacement (a hint first); Escape in the steer box holding words leaves the box first, and words not sent
+  come back with the unit; a `/steer` into an open inspector adds its words; the "/" the palette took disarmed by a
+  key that types nothing or a paste; `/steer` names checked with `Object.hasOwn`; tests F1–F8 added after the code;
+  `src/test/setup.ts` resets `useSteerDraft` between tests.
