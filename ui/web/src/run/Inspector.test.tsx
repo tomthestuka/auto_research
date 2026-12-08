@@ -14,7 +14,7 @@ const location = () => screen.getByTestId('location').textContent
 const inspector = (instance: string) => screen.findByRole('region', { name: `Session ${instance}` })
 
 describe('row I — the floating inspector', () => {
-  xtest('I1 a click opens the inspector over the canvas; the thread stays beside it', async () => {
+  test('I1 a click opens the inspector over the canvas; the thread stays beside it', async () => {
     const { user } = await openRun('/runs/r-live')
     await user.click(await unitNode('a1'))
     const map = await teamMap()
@@ -23,7 +23,7 @@ describe('row I — the floating inspector', () => {
     expect(await conversation()).toBeInTheDocument()
   })
 
-  xtest('I1 Escape closes it, and so does "Close session"', async () => {
+  test('I1 Escape closes it, and so does "Close session"', async () => {
     const { user } = await openRun('/runs/r-live?unit=a1')
     await inspector('a1')
     await user.keyboard('{Escape}')
@@ -122,7 +122,7 @@ describe('row I — the floating inspector', () => {
     expect(within(panel).getByRole('textbox', { name: 'Steer a1' })).toHaveValue('use 2-8 keV')
   })
 
-  xtest('I7 the overseer opens in the same inspector', async () => {
+  test('I7 the overseer opens in the same inspector', async () => {
     const { user } = await openRun('/runs/r-live')
     await user.click(within(await screen.findByRole('region', { name: 'Overseer' })).getByRole('button'))
     expect(await within(await teamMap()).findByRole('region', { name: 'Session overseer' })).toBeInTheDocument()
