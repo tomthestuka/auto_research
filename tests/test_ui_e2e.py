@@ -171,7 +171,6 @@ def test_a_run_is_watched_steered_and_answered_from_the_run_view(tmp_path, monke
 # ── stop, resume ────────────────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="row LV6b-R (ui_e2e): run.start and run.resume name who asked")
 def test_a_run_is_stopped_and_resumed_from_the_browser(tmp_path, monkeypatch, browser):
     """E2-5, E2-6 (``ui_hold``): leg 1's root holds its model call; Stop behind its popover stops the run and
     its units; Resume behind its popover runs leg 2, whose root files; "done" finishes it."""
