@@ -98,6 +98,7 @@ MARKED = {
     "test_resume_e2e.py": "the CLI's refused resume of a finished run after the kill legs",
     "test_live_b_run.py": "the detached live cell",
     "test_live_env_pipeline.py": "a live run through run_research_nohup",
+    "test_live_blue_ui.py": "a live run launched from the browser through run_access.launch (LV6b)",
     "test_backend_guard.py": "the marker's own test",
 }
 
