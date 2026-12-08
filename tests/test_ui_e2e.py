@@ -96,8 +96,9 @@ def test_a_run_is_configured_checked_and_launched_from_the_design_view_and_a_dup
 
 
 def test_a_run_is_watched_steered_and_answered_from_the_run_view(tmp_path, monkeypatch, browser):
-    """E2-2, E2-3, E2-4, E2-10 on one run (``ui_watch``): the root spawns ``ui_worker``, which holds its model
-    call until it is steered; the root then asks the human and files once answered; the human ends the run."""
+    """E2-2, E2-3, E2-4, E2-10 on one run (``ui_watch``): the root spawns ``ui_worker``, which runs its tool and
+    holds its next model call until it is steered; the root then asks the human and files once answered; the
+    human ends the run."""
     from tests.ui_e2e import site, team
 
     expect = _expect()
@@ -119,19 +120,22 @@ def test_a_run_is_watched_steered_and_answered_from_the_run_view(tmp_path, monke
         _node(page, "ui_worker").click()
         session = page.get_by_role("region", name="Session ui_worker")
         expect(session).to_be_visible()
-        expect(session.get_by_role("button", name=re.compile("spawn|band_pa_summary|turn", re.I))).not_to_have_count(0)
+        expect(session.get_by_role("button", name=re.compile("spawn|band_pa_summary|turn", re.I))).not_to_have_count(
+            0, timeout=60_000)  # the worker's tool call, once its activity refetched the session
 
         # E2-3: a steer reaches the unit's next model call, recorded with its source.
         steer = "Use the 2-8 keV band for every ratio."
         session.get_by_role("textbox", name="Steer ui_worker").fill(steer)
         session.get_by_role("button", name="Steer ui_worker").click()
         crew.wait_for(run_id, "hitl.command", text="steer")
-        assert any(steer in call["text"] for call in crew.calls_of("w0")), "the worker's next call held the steer"
         assert [(r["data"]["command"], r["data"].get("source")) for r in crew.ledger(run_id)
                 if r["event"] == "hitl.command"] == [("steer", "ui")]
         expect(_node(page, "ui_worker")).to_have_attribute("data-status", "filed", timeout=60_000)
+        # read once the worker filed: the call after the steer was recorded is sent before it files
+        assert any(steer in call["text"] for call in crew.calls_of("w0")), "the worker's next call held the steer"
 
         # E2-4: the root's question reaches the page; the answer reaches the root.
+        page.get_by_role("button", name="Conversation").click()  # the side panel's tab, back from the session
         conversation = page.get_by_role("region", name="Conversation")
         expect(conversation.get_by_text(re.compile("Which energy band"))).to_be_visible(timeout=60_000)
         answer = "Use 2-8 keV and report the ratio."
@@ -178,6 +182,8 @@ def test_a_run_is_stopped_and_resumed_from_the_browser(tmp_path, monkeypatch, br
         conversation = page.get_by_role("region", name="Conversation")
         expect(conversation.get_by_role("textbox", name="Message")).to_be_enabled(timeout=120_000)
         crew.wait_for(run_id, "run.human.sent")
+        # the page holds the report open before it answers it (the stream may trail the ledger)
+        expect(conversation.get_by_text("waiting for you")).to_be_visible(timeout=60_000)
         conversation.get_by_role("textbox", name="Message").fill("done")
         conversation.get_by_role("button", name="Send").click()
         expect(_run_link(page, "finished")).to_be_visible(timeout=120_000)
@@ -253,9 +259,12 @@ def test_a_report_opens_in_a_new_tab_with_its_boxes_popovers_and_figure_under_it
     with site(crew) as ui:
         page = ui.open(browser, f"/runs/{run_id}")
         crew.wait_for(run_id, "run.report")
-        expect(page.get_by_role("link", name=re.compile("Report"))).to_be_visible(timeout=60_000)
+        # the header's "Report v<n>" menu (ui/web/DOCS.md), its latest version's report.html first
+        menu = page.get_by_role("button", name=re.compile(r"Report v\d"))
+        expect(menu).to_be_enabled(timeout=60_000)
+        menu.click()
         with page.context.expect_page() as opened:
-            page.get_by_role("link", name=re.compile("Report")).first.click()
+            page.get_by_role("menuitem", name=re.compile(r"report\.html")).first.click()
         report = opened.value
         violations = csp_violations(report)
         report.wait_for_load_state("load")
