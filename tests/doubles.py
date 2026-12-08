@@ -243,7 +243,7 @@ class ScriptedProvider:
 class ScriptedHuman:
     """The person at the human channel, the one thing faked on it: a ``human_handler`` answering each
     query with its script's next reply. A reply is a ``str``, a :class:`Reply`, or a callable of the
-    ``HumanQuery`` returning one. A reply's files are saved into the query's ``reply_dir`` as a
+    ``HumanQuery`` returning one (or a coroutine function: a reply given later). A reply's files are saved into the query's ``reply_dir`` as a
     connector saves them; the runtime mints them (``hitl.attachments.mint_reply_attachments``).
 
     ``queries`` are the queries the human was sent. A query past the end of the script, or a callable
@@ -288,6 +288,8 @@ class ScriptedHuman:
             if callable(item):
                 try:
                     item = item(query)
+                    if inspect.isawaitable(item):  # a reply the person gives later (a coroutine function)
+                        item = await item
                 except Exception as exc:  # noqa: BLE001 - the test's own callable
                     raise _oracle().ScriptError(f"human reply {len(self.queries)} raised {exc!r}") from exc
             reply = _oracle().Reply(item) if isinstance(item, str) else item
