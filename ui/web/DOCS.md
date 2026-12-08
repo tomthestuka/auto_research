@@ -252,7 +252,7 @@ cent, "$0.00"); `ConfirmPopover({open, title, children?, confirmLabel, onConfirm
 ghost button, the confirm destructive for a stop).
 
 **`app.tsx`** — `createQueryClient()` (production's retry rules), `AppProviders({client, children})` (react-query,
-tooltips, the Toaster: a view raises a notice with `toast(...)` from sonner), `AppRoutes()`: `/` → `/new`, `/new` → `NewRunPage`,
+tooltips, the Toaster at top-centre: a view raises a notice with `toast(...)` from sonner), `AppRoutes()`: `/` → `/new`, `/new` → `NewRunPage`,
 `/runs/:runId` → `RunPage`, anything else → `/new`, all inside `AppShell`; while signed out, `SignInPage` only.
 
 **Stable accessible names** (module plan §4b; the Vitest tests and the later Playwright module rely on them):
@@ -313,7 +313,8 @@ so nothing of a draft outlives the page.
   an empty question toasts "Write a question first." and sends nothing; else it checks; an edit during that check
   aborts ("The team or request changed while it was checked; press Launch again."); problems stop it; else it posts
   exactly the checked body: 201 navigates to `/runs/<id>` (the runs list refetched); 409 `Duplicate` opens
-  `DuplicateDialog` (alertdialog: "Open it", "Launch as new run" posting the same body with `new_id: true`, "Resume
+  `DuplicateDialog` (alertdialog: a line "Started <relative time>" from that run's listed `started` (none when absent;
+  `common/relativeTime.ts` `relativeAgo(iso, now)`, `Intl.RelativeTimeFormat`, the app's one relative-time format), "Open it", "Launch as new run" posting the same body with `new_id: true`, "Resume
   it" only for `run_state` stopped, failed or died, then `resumeRun` and navigate, "Cancel"); 422 `Problems` listed
   as Check's (unless the draft changed meanwhile); any other refusal (a 500 `{reason}`: a backend past its launch wait
   may still start) toasts its reason and refetches the runs list at once (main's ruling F2; guarded by Vitest only: in the browser the run shows up at the
@@ -510,3 +511,6 @@ Run-view names (plan §4b, as built): region "Team map", region "Overseer", regi
   (`data-[size=default]:sm:max-w-sm`); a seat's summary line at full muted contrast; the fit's margin per side,
   clear of the overlays; a pointer wraps after a slash; a received brief wraps long paths; the session pill
   capitalised; the seat panel's line with its definition's icon; `treeOf`'s root flag tested (`run/treeOf.test.ts`).
+- 2026-12-07 — Row E3b of ui_e2e: notices at top-centre (the mockup's bottom-left covered the overseer card and legend);
+  the duplicate dialog reads "Started 5 minutes ago" (`common/relativeTime.ts`, `now` a parameter; no line without a
+  `started`); the report page's provenance "Produced by" cell wraps (see `src/auto_research/report/DOCS.md`).

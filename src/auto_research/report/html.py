@@ -803,7 +803,7 @@ def _provenance_table(handles: Iterable[str], lookup: ReceiptLookup) -> str:
         name, _ = _tool_name(receipt)
         rows.append(
             f'<tr id="{_aid(handle)}"><td>{escape(handle)}</td><td>{escape(receipt.kind)}</td>'
-            f"<td>{escape(name)}</td><td><code>{escape(receipt.sha256[:12])}</code></td>"
+            f'<td class="produced">{escape(name)}</td><td><code>{escape(receipt.sha256[:12])}</code></td>'
             f"<td>{escape(', '.join(receipt.flags) or '—')}</td></tr>"
         )
     if not rows:
@@ -948,7 +948,7 @@ figure{margin:1.5rem 0}img{max-width:100%;height:auto}
 .close{font-size:1.3rem;background:none;border:0;color:var(--fg);cursor:pointer}
 .zchain{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:.6rem;row-gap:.25rem}
 .col-h{font-size:.75rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);border-bottom:1px solid var(--line)}
-.data,.tool{min-width:0;overflow-wrap:anywhere}
+.data,.tool,.produced{min-width:0;overflow-wrap:anywhere}
 .tool:not(.gap){border:1px solid var(--line);border-radius:8px;padding:.35rem .5rem}
 .tname{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}.tname.grey{color:var(--grey)}
 .arw{color:var(--muted);font-family:ui-monospace,Menlo,Consolas,monospace;white-space:nowrap}
