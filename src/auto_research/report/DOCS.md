@@ -52,8 +52,10 @@ text the model wrote.
   arguments it was sent (rebuilt from the run ledger, `provenance.calls.ledger_calls`, and proven by
   the receipt's hash) → what it read (a result or file an earlier step made, a raw file with its
   hash, a store object last: key, version, short hash) → the earlier call … A value's popover holds
-  these steps compactly (arguments on one line without the call's outputs, a store record by its
-  object's name, the cited step's "copy reproduce code" button); the full chain, one click further
+  these steps compactly (arguments on one line without the call's outputs, a path by its file name, a
+  store record by its object's name, what each call made, the cited step's "copy reproduce code"
+  button; a choice or fixed value's steps stop at the call it was given to, as it did not come from what
+  that call read); the full chain, one click further
   and the target of a whole cite, a figure, a table, a reference and a provenance handle, holds every
   argument, each toolkit step's copy button, its outputs and a folded verify section (main's D5 b). Replay is the reader's (user ruling 2026-10-16): the
   runtime re-runs nothing. Model, tool and receipt text reach the page only through
@@ -62,7 +64,10 @@ text the model wrote.
   room is, scrolling inside past the window), turns every popover into a sheet along the window's
   bottom under 640 px, moves focus to the popover's close button when the keyboard or a tap opened
   it and back at Esc, and opens a value's popover on a mouse's hover; without it every popover opens
-  as the browser's centred one. A print stylesheet prints light, without popovers or buttons. Paragraph line breaks are kept; a quote's locator is shown only for a paper
+  as the browser's centred one; a popover whose value scrolls out of the window closes; a click pins a
+  popover, and a hover opens none while a clicked one is open or under 640 px. A print stylesheet prints
+  light, without popovers or buttons, the provenance rows' details unfolded (the script, at
+  `beforeprint`). Paragraph line breaks are kept; a quote's locator is shown only for a paper
   attribution (as in the .tex). Tables go through `render.check_table`, the check the `.tex` uses (now also refusing a
   quote split across cells). The copy-reproduce code names the call's working folder and says that
   output arguments point into the run's folders and that a tool needing an earlier call's session
@@ -274,3 +279,5 @@ Compacted 2026-10-19 (every entry), 2026-11-30 and 2026-12-02 (by period); detai
   right-aligned; the provenance table fixed to the column, each handle opening its chain. `scripts/report_look.py`
   shoots a fixture report or a given one. Tests: `tests/test_report_html.py` (look rows),
   `tests/test_report_html_browser.py` (slow: a popover inside the window at 1440, 1024 and 390 px).
+  Review (`logs/dev/reviews/report_polish.md`): F1–F9 and F11 fixed with tests; F10 (page size grows with values ×
+  chain length, the copy code repeated per value popover, as `check_page` validates it on each button) a residual.
