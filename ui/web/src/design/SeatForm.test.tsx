@@ -131,6 +131,8 @@ describe('row D — the seat inspector and the request dock', () => {
     await user.click(more)
     expect(await within(form).findByRole('textbox', { name: /^Prompt/ })).toBeInTheDocument()
     expect(within(form).getAllByRole('combobox', { name: /^Model/ })).toHaveLength(1)
+    // RJSF's shadcn select is no combobox named by its label, so the labels are counted too
+    expect(within(form).getAllByText(/^Model\*?$/, { selector: 'label' })).toHaveLength(1)
     expect(within(form).getAllByRole('textbox', { name: /^Summary/ })).toHaveLength(1)
   })
 })
