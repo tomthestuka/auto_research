@@ -21,6 +21,8 @@ Faked, and nothing else (the boundaries the in-process slow tests fake too):
   harness does not start; the CI leftovers notice runs);
 - the data store's records: every unit's view is the stand-in (``tests.fixtures.store_records``), as
   the in-process slow tests have it;
+- the ``/status`` reporter's model (member ``status``): :func:`status_monitor`, answering from what its own
+  tool read of the run's log, unless a scenario scripts it;
 - the person at the human channel (``resolve_handler``): a connector answering from this leg's script,
   taking the run's commands as Telegram's does (so ``/stop`` goes through ``dispatch_command``); a run
   attended on ``ui`` keeps production's handler (the browser is the person: the ``ui_*`` scenarios);
@@ -435,6 +437,23 @@ def subtree_stop_pipeline(leg: int, product: Path, human: "Human") -> dict[str, 
     return {"rev": [_write("reviewer"), END], "coder": [], "human": ["done"]}
 
 
+def status_monitor(answers: int = 20) -> list[Any]:
+    """The ``/status`` reporter's script (``hitl.commands``, the bare-harness ``StatusMonitorAgent``), up to
+    ``answers`` questions: it reads the run's spawns through its own tool (``brief_history``, filtered to
+    ``unit.spawn``), then answers from what that tool returned: "<instance> was spawned" for each row
+    (the row's actor), so its answer holds only what the log it was sent says."""
+
+    def step(sent: Any) -> Any:
+        results = getattr(sent.messages[-1], "results", None) or ()
+        if not results:
+            return ("brief_history", {"event_prefix": "unit.spawn", "order": "head"})
+        rows = [line.split(" · ") for result in results for line in str(result.content).splitlines()
+                if line.startswith("#")]
+        return "From the run's log: " + "; ".join(f"{row[5]} was spawned" for row in rows if len(row) > 5) + "."
+
+    return [step] * (2 * answers)
+
+
 # ── the browser's scenarios (``tests/test_ui_e2e.py``): the person is production's ``ui`` channel ──────
 
 
@@ -567,7 +586,9 @@ REPO = Path(__file__).resolve().parents[1]
 #: spawn naming ``analyst/w1`` runs on its own script (row S5's grandchild).
 MEMBERS = {"reviewer": ["rev"], "librarian_io": ["lib"], "analyst": ["w0", "lead", "w1"],
            # Every run holds the overseer (row ON); the backend approves each spawn on its script.
-           "overseer": ["overseer"]}
+           "overseer": ["overseer"],
+           # The /status reporter (``hitl.commands``): answers from the run's log on its script.
+           "status_monitor": ["status"]}
 #: The run's topology (``config/topology.yaml`` of the run's configuration): the default team, each seat
 #: naming its member.
 SEAT_MEMBERS = {"reviewer": "reviewer/rev", "librarian_io": "librarian_io/lib", "analyst_lead": "analyst/lead"}
@@ -788,8 +809,10 @@ def install(argv: list[str]) -> None:
         author = _CoderScript()
         author.load(coder)
         merge_flow._default_sdk_client_factory = lambda options: ScriptedCoderClient(options, author)
-    # The overseer (every run holds it, row ON) approves every spawn, unless the scenario scripts it.
+    # The overseer (every run holds it, row ON) approves every spawn, unless the scenario scripts it; the
+    # status monitor answers each /status from the run's log.
     scripts.setdefault("overseer", drivers.approving_overseer().script)
+    scripts.setdefault("status", status_monitor())
     network = Network(leg, scripts, Path(os.environ["AR_RESUME_CALLS"]))
     registry.provider_for = lambda vendor: network
     downloads.download_pdf = drivers._download

@@ -96,8 +96,8 @@ def test_a_run_is_configured_checked_and_launched_from_the_design_view_and_a_dup
 
 def test_a_run_is_watched_steered_and_answered_from_the_run_view(tmp_path, monkeypatch, browser):
     """E2-2, E2-3, E2-4, E2-10 on one run (``ui_watch``): the root spawns ``ui_worker``, which runs its tool and
-    holds its next model call until it is steered; the root then asks the human and files once answered; the
-    human ends the run."""
+    holds its next model call until it is steered (a ``/status`` asked meanwhile, answered by the status
+    monitor); the root then asks the human and files once answered; the human ends the run."""
     from tests.ui_e2e import site, team
 
     expect = _expect()
@@ -115,6 +115,14 @@ def test_a_run_is_watched_steered_and_answered_from_the_run_view(tmp_path, monke
         expect(_node(page, "ui_worker")).to_have_attribute("data-status", "working", timeout=60_000)
         expect(_node(page, "reviewer")).to_have_attribute("data-status", re.compile("working|waiting"))
 
+        # /status from the conversation while the run works: the status monitor's answer (read from the run's
+        # log through its own tools) reaches the page; the command is recorded with its source.
+        talk = page.get_by_role("region", name="Conversation")
+        talk.get_by_role("textbox", name="Message").fill("/status Who is working?")
+        talk.get_by_role("button", name="Send").click()
+        expect(talk.get_by_text(re.compile(r"ui_worker was spawned")).first).to_be_visible(timeout=60_000)
+        crew.wait_for(run_id, "hitl.command.reply", text="ui_worker was spawned")
+
         # E2-2: a unit's session opens and shows its turns.
         _node(page, "ui_worker").click()
         session = page.get_by_role("region", name="Session ui_worker")
@@ -128,7 +136,7 @@ def test_a_run_is_watched_steered_and_answered_from_the_run_view(tmp_path, monke
         session.get_by_role("button", name="Steer ui_worker").click()
         crew.wait_for(run_id, "hitl.command", text="steer")
         assert [(r["data"]["command"], r["data"].get("source")) for r in crew.ledger(run_id)
-                if r["event"] == "hitl.command"] == [("steer", "ui")]
+                if r["event"] == "hitl.command"] == [("status", "ui"), ("steer", "ui")]
         expect(_node(page, "ui_worker")).to_have_attribute("data-status", "filed", timeout=60_000)
         # read once the worker filed: the call after the steer was recorded is sent before it files
         assert any(steer in call["text"] for call in crew.calls_of("w0")), "the worker's next call held the steer"
