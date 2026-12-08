@@ -1338,7 +1338,6 @@ def test_the_runs_retirements_are_read_from_the_catalog_each_under_its_unit(worl
     assert retirements("another-run") == []
 
 
-@pytest.mark.xfail(strict=True, reason="F2b: an open toolkit call keeps the products it names")
 def test_a_product_an_unfinished_runs_open_call_names_is_kept_with_its_recipe_ancestors(world, tmp_path, monkeypatch):
     """Main's ruling F2(b) (2026-12-08): a product is kept while a toolkit call of an unfinished run, still
     in flight on its ledger (the door's ``tool_call`` line, no ``tool_result``), names it: a pinned
