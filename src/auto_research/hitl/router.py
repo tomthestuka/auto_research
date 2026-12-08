@@ -611,9 +611,13 @@ class SeatRouter:
         (:func:`open_queries`): a notice in its inbox (id ``unanswered/<query id>``, so a second
         resume tells it once), then ``channel.reply.unanswered``, which closes the query on the
         ledger. Nothing is posted to the human again: a reply sent while the run was down reached
-        nothing (ruling 2026-11-23). Returns the askers told."""
+        nothing (ruling 2026-11-23). A launch ping (asked by :data:`PREFLIGHT`, no unit) is left to the
+        resume's own ping, which closes it before asking (``hitl.resolve.make_human_channel_check``; the
+        rows read here predate that close). Returns the askers told."""
         told: list[str] = []
         for query in queries:
+            if query.asked_by == PREFLIGHT:  # the launch ping is no unit: the resume's own ping closes it
+                continue
             text = (
                 f"Your question to the human, sent at {query.asked_at}, was not answered: the run "
                 f"stopped before a reply came. Your question was: \"{_cap(query.text, 300)}\". Ask "

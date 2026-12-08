@@ -346,3 +346,26 @@ def test_a_channel_over_a_ledger_refuses_a_run_control_that_records_nothing(tmp_
     with pytest.raises(ValueError, match="another ledger"):
         RunControl(ledger=monitor).bind_ledger(RunMonitor(chatter=1, jsonl_path=tmp_path / "other.jsonl"))
 
+
+def test_a_launch_ping_a_killed_launch_left_open_is_told_to_no_unit_at_the_resume(tmp_path):
+    """Review 2 of row LV6b-P, #1: a launch ping (asked by ``preflight``, no unit) open on the rows a resume
+    read is skipped by ``tell_unanswered``: the resume's own ping closes it (after those rows were read), so
+    the router puts no notice into an inbox nobody reads and writes no second closing line."""
+    from auto_research.hitl.router import PREFLIGHT, question_line
+    from auto_research.schemas import HumanQuery
+
+    ledger = tmp_path / "monitor.jsonl"
+    ping = HumanQuery(kind="blocked", asked_by=PREFLIGHT, message="Reply to confirm.")
+
+    async def killed() -> None:
+        monitor = RunMonitor(chatter=1, jsonl_path=ledger)
+        await monitor.record("channel", "channel.message", level=3, actor=PREFLIGHT, summary="the ping",
+                             data=question_line(ping))
+
+    asyncio.run(killed())
+    rows = _rows(ledger)
+    assert [q.asked_by for q in open_queries(rows)] == [PREFLIGHT]
+    control, router = _process(ledger)
+    assert asyncio.run(router.tell_unanswered(open_queries(rows))) == []
+    assert control.peek_inbox(PREFLIGHT) == []
+    assert [r["event"] for r in _rows(ledger)] == [r["event"] for r in rows], "the router wrote nothing"

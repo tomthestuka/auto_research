@@ -234,7 +234,6 @@ def make_human_channel_check(
         async def not_applicable() -> str:
             return "not applicable: the run is attended on the UI alone, so there is no remote channel to prove"
 
-        not_applicable.not_run_after_failure = "not sent"  # type: ignore[attr-defined]
         return not_applicable
     channel = edge.inner if edge is not None else handler
 

@@ -255,7 +255,10 @@ directly) so the preflight can import it without pulling the graph/LLM stack.
   ask, as the router does) and closed by a `QUERY_CLOSED` line (`router.reply_line`: `channel.reply` with
   the channel's `source`; `channel.reply.timeout` at the window; `channel.reply.error` on a channel fault or a
   cancelled launch; each shielded); a ping a killed launch of the run left open (SIGKILL, or SIGTERM: no
-  handler is installed before the preflight) is closed `channel.reply.unanswered` before the next is asked.
+  handler is installed before the preflight) is closed `channel.reply.unanswered` before the next is asked
+  (`SeatRouter.tell_unanswered` skips a `PREFLIGHT` question: the resume's rows predate that close; review 2
+  #1). Residual: a run relaunched afresh on `ui` alone or headless, or refused before its ping, leaves such a
+  ping open, shown read-only on its page (review 2 #2).
   While the ping is in flight the edge refuses a UI answer for it (`HumanEdge.pinging`; 409, "the launch
   ping is answered on <channel> only"), and the page shows it read-only. On `ui` alone there is no remote
   channel to prove: nothing is put to the edge or the ledger, and the check returns its note "not applicable:
@@ -509,3 +512,4 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
   recipient `HarnessFault.noticed` names, the restart alert on a channel that posts nothing is recorded once.
 - 2026-12-07 — Row T4 review: `guard.channel._tell` deleted (tests call `_notice`); the router's resume notice sets `told` when its channel posted.
 - 2026-12-08 — Row LV6b-P (module ui_e2e; the user's ruling, refined): the launch ping proves the remote channel: with a channel, pinged there and recorded on the ledger (`question_line`, `reply_line`, `PREFLIGHT`), a UI answer for it refused, a killed launch's ping closed `.unanswered`; on `ui` alone not applicable; not sent after an earlier check failed (main's #9); two accepted residuals.
+- 2026-12-08 — Row LV6b-P review 2 (module ui_e2e): `tell_unanswered` skips a launch ping (no unit; the resume's own ping closes it); the not-applicable check is run after a failed check too.
