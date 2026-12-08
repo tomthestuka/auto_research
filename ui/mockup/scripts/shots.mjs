@@ -1,7 +1,8 @@
 // Screenshot every screen and state of the built mockup (dist/index.html, opened from disk) in light
 // and dark.  Usage: node scripts/shots.mjs <out-dir> [only-substring]
 // CHROMIUM may name a Chromium binary (else Playwright's own build, else the newest one installed under
-// ~/.cache/ms-playwright or $PLAYWRIGHT_BROWSERS_PATH, as tests/ui_e2e.py finds one).
+// ~/.cache/ms-playwright or $PLAYWRIGHT_BROWSERS_PATH: Playwright cleans the build it pinned once a newer one
+// is installed).
 import { chromium } from "playwright";
 import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";

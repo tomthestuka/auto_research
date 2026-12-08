@@ -107,6 +107,25 @@ def test_a_run_ended_by_nothing_reads_died_and_resumable(runtime):
     assert summary.state == "died" and summary.resumable is True
 
 
+def test_a_run_whose_request_was_recorded_in_an_older_shape_is_not_resumable(runtime):
+    """Row E2 of ui_e2e (review F3): a run whose recorded request today's ``ResearchRequest`` does not read is
+    refused at resume ("older shape", main's ruling F9), so its summary does not offer the resume."""
+    from auto_research import run_access
+    from auto_research.graph.runtime import launch_topology
+    from auto_research.monitor.events import LEDGER_FORMAT
+
+    monitor = _monitor("old")
+    _record(monitor, "run.start", {
+        "run_id": "old", "request": {"query": "why is the sky blue"},
+        "topology": launch_topology().model_dump(mode="json"), "ledger_format": LEDGER_FORMAT,
+        "human_attended": False, "human_channel": None})
+    _record(monitor, "run.end", {"status": "stopped"})
+    summary = run_access.run_summary("old")
+    assert summary.state == "stopped" and summary.resumable is False
+    with pytest.raises(run_access.ResumeRefusedError, match="older shape"):
+        run_access.resume("old")
+
+
 @pytest.mark.parametrize(("handler", "channel", "resumable"), [
     ("HumanEdge", "ui", True), ("TelegramHandler", "telegram", True), ("function", None, False)])
 def test_a_run_s_channel_is_its_name_and_resumable_only_where_resume_reopens_it(runtime, handler, channel, resumable):

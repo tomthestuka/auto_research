@@ -88,7 +88,7 @@ def test_a_run_is_configured_checked_and_launched_from_the_design_view_and_a_dup
         expect(dialog).to_be_visible(timeout=60_000)
         dialog.get_by_role("button", name="Open it").click()
         page.wait_for_url(re.compile(rf"/runs/{re.escape(run_id)}"))
-        assert len(crew.run_ids()) == 1, "the duplicate started nothing"
+        assert len(crew.run_ids()) == 1 and len(crew.pids) == 1, "the duplicate started nothing"
 
 
 # ── watch, steer, answer ────────────────────────────────────────────────────────────────────
@@ -120,7 +120,7 @@ def test_a_run_is_watched_steered_and_answered_from_the_run_view(tmp_path, monke
         session = page.get_by_role("region", name="Session ui_worker")
         expect(session).to_be_visible()
         expect(session.get_by_role("button", name=re.compile("spawn|band_pa_summary|turn", re.I))).not_to_have_count(
-            0, timeout=60_000)  # the worker's tool call, once its activity refetched the session
+            0, timeout=60_000)  # its turn's entries (the tool call once its activity refetched the session)
 
         # E2-3: a steer reaches the unit's next model call, recorded with its source.
         steer = "Use the 2-8 keV band for every ratio."

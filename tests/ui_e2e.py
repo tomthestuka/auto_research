@@ -1,15 +1,19 @@
 """The browser scaffold of ``tests/test_ui_e2e.py`` (row E2 of module ui_e2e, ``tmp_plan_module_ui_e2e.md``):
 Playwright's Chromium, the UI server on loopback in this process, and a team of scripted detached runs.
 
-- ``browser`` (pytest fixture, session scope): Playwright's Chromium, headless: the build the installed
+- ``browser`` (pytest fixture, module scope): Playwright's Chromium, headless: the build the installed
   ``playwright`` pins (``python -m playwright install chromium``), else the executable ``$CHROMIUM`` names
-  (the mockup's variable), else the test is skipped naming why.
+  (the mockup's variable), else the test is skipped naming why. Not session scope: while Playwright's sync
+  API is open its event loop reads as running on the main thread, so another file's ``asyncio.run`` in the
+  same worker would fail; pytest closes a module's fixtures before it runs another module's test.
 - ``team(tmp_path, monkeypatch, scenario) -> Team``: production's detached runs on the fixture toolkit through
   ``tests/resume_backend.py``'s scenario ``scenario`` (one scaffold with ``tests/test_resume_e2e.py``:
   ``resume_backend.prepare``), the human channel production's ``ui`` (the backend keeps production's handler
   for a run attended on ``ui``: the browser is the person), report formats ``jsonl`` and ``html``, the
   human's window long enough for a person; every run it started is stopped (``/stop`` through its socket,
-  else SIGTERM to its backend) and its lock released when its ``site`` closes, and at the process's exit.
+  else SIGTERM to its backend) and its lock released when its ``site`` closes; at the process's exit every
+  backend it spawned that still lives gets SIGTERM (by pid, checked to be ours: a test that failed before its
+  ``site`` leaves none behind).
 - ``Team``: ``launch(question) -> run_id`` (``run_access.launch`` with the configured topology, channel
   ``ui``); ``leg(n)`` (the leg the next backend runs); ``release(run_id)`` (a scenario's held call goes on);
   ``running(run_id)``; ``run_ids()`` (every run under the runtime folder); ``ledger(run_id) -> rows``;
@@ -68,7 +72,7 @@ _WATCH = ("document.addEventListener('securitypolicyviolation', (e) => console.e
 _TEAMS: list["Team"] = []
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def browser() -> Iterator[Any]:
     """Playwright's Chromium, headless: the pinned build, else ``$CHROMIUM``; skipped naming why."""
     try:
@@ -200,12 +204,8 @@ class Team:
                 pass
             if not _gone(run_id, 60):
                 for pid in self.pids:
-                    try:
-                        os.kill(pid, signal.SIGTERM)
-                    except ProcessLookupError:
-                        pass
-                _gone(run_id, 60)
-        for pid in self.pids:  # a backend not yet holding its lock (``late_backend``'s, asleep)
+                    _terminate(pid)
+        for pid in self.pids:  # a backend not yet holding its lock (``late_backend``'s, asleep); checked ours
             _terminate(pid)
 
     # -- the seat form ----------------------------------------------------------------------------
@@ -244,8 +244,20 @@ def _gone(run_id: str, timeout: float) -> bool:
     return True
 
 
+def _ours(pid: int) -> bool:
+    """Whether ``pid`` is still one of this scaffold's backends (``-m tests.resume_backend``), not a process
+    that took its number since."""
+    try:
+        return b"tests.resume_backend" in Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return False
+
+
 def _terminate(pid: int, timeout: float = 60) -> None:
-    """SIGTERM ``pid`` (the CLI's own stop on a run's process) and wait for its exit; nothing if it is gone."""
+    """SIGTERM ``pid`` (the CLI's own stop on a run's process) and wait for its exit; nothing if it is gone or
+    no longer our backend."""
+    if not _ours(pid):
+        return
     try:
         os.kill(pid, signal.SIGTERM)
     except ProcessLookupError:
@@ -261,11 +273,12 @@ def _terminate(pid: int, timeout: float = 60) -> None:
 
 @atexit.register
 def _stop_every_team() -> None:
+    """At the process's exit, every backend a team spawned and still alive gets SIGTERM, by its recorded pid
+    alone: the test's runtime folder is no longer configured then (its monkeypatch undone), so nothing here
+    reads a runtime folder, which would be the machine's own."""
     for team in _TEAMS:
-        try:
-            team.stop_all()
-        except Exception:  # noqa: BLE001 - best effort at the process's exit
-            pass
+        for pid in team.pids:
+            _terminate(pid)
 
 
 def team(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario: str) -> Team:
@@ -351,12 +364,13 @@ def site(team: Team) -> Iterator[Site]:
         served.close()
 
 
-#: Each watched page's violations (``csp_violations`` hands out the live list).
-_VIOLATIONS: dict[int, list[str]] = {}
+#: The attribute each watched page keeps its violations on (``csp_violations`` hands out the live list).
+_FOUND = "_ar_csp_violations"
 
 
 def _watch(page: Any) -> None:
-    found = _VIOLATIONS.setdefault(id(page), [])
+    found: list[str] = []
+    setattr(page, _FOUND, found)
 
     def console(message: Any) -> None:
         text = message.text
@@ -369,9 +383,9 @@ def _watch(page: Any) -> None:
 def csp_violations(page: Any) -> list[str]:
     """The live list of every CSP violation ``page`` reported (a page of a ``Site.open`` context is watched
     from its creation; any other from this call on)."""
-    if id(page) not in _VIOLATIONS:
+    if not hasattr(page, _FOUND):
         _watch(page)
-    return _VIOLATIONS[id(page)]
+    return getattr(page, _FOUND)
 
 
 def older_request_run(team: Team) -> str:

@@ -230,6 +230,19 @@ def _state(rows: Sequence[Mapping[str, Any]], started: bool) -> tuple[str, str |
     return "failed", ends[-1].get("error")
 
 
+def _recorded_request(launched: Mapping[str, Any]) -> Any:
+    """The ``ResearchRequest`` a run's ``run.start`` recorded, or ``None`` when today's model does not read it (a
+    request recorded in an older shape: no resume reruns it, main's ruling F9)."""
+    from pydantic import ValidationError
+
+    from auto_research.schemas import ResearchRequest
+
+    try:
+        return ResearchRequest.model_validate(launched.get("request") or {})
+    except ValidationError:
+        return None
+
+
 def run_summary(run_id: str) -> RunSummary:
     """One run as its process and ledger say (module docstring); ``absent`` with no ledger."""
     from auto_research.graph.router import REPORT_EVENT, recorded_launch, resume_refusal
@@ -255,7 +268,8 @@ def run_summary(run_id: str) -> RunSummary:
         cost_usd=rows[-1].get("cost_usd_total") if rows else None,
         error=error,
         resumable=(not running and state != "finished" and launched is not None
-                   and _channel_of(launched) is not None and resume_refusal(rows, run_id) is None),
+                   and _channel_of(launched) is not None and resume_refusal(rows, run_id) is None
+                   and _recorded_request(launched) is not None),
         reports=[int(row["data"]["version"]) for row in rows
                  if row.get("event") == REPORT_EVENT and (row.get("data") or {}).get("version") is not None],
     )
@@ -633,11 +647,8 @@ def resume(run_id: str) -> None:
     ("recorded in an older shape"), and with the backend's own reason when it refuses the resume
     (its ``run.end`` refused, or its log; review L-2); raises :class:`LaunchFailed` when the backend does not
     start (a death its log names as a refused resume stays :class:`ResumeRefusedError`)."""
-    from pydantic import ValidationError
-
     from auto_research.graph.detached import RunDied, _default_launcher
     from auto_research.graph.router import recorded_launch, resume_refusal
-    from auto_research.schemas import ResearchRequest
 
     if is_running(run_id):
         raise ResumeRefusedError(f"run {run_id} is still running")
@@ -648,11 +659,10 @@ def resume(run_id: str) -> None:
     reason = resume_refusal(rows, run_id)
     if reason is not None:
         raise ResumeRefusedError(reason)
-    try:
-        request = ResearchRequest.model_validate(launched.get("request") or {})
-    except ValidationError as exc:  # main's ruling F9 (ui_e2e review E1): a 409 with why, never a raw 500
+    request = _recorded_request(launched)
+    if request is None:  # main's ruling F9 (ui_e2e review E1): a 409 with why, never a raw 500
         raise ResumeRefusedError(f"run {run_id}'s request was recorded in an older shape that this runtime does "
-                                 "not read, so it cannot resume; start it again as a new run") from exc
+                                 "not read, so it cannot resume; start it again as a new run")
     channel = _channel_of(launched)
     if channel is None:
         raise ResumeRefusedError(f"the run was launched on the human channel {launched.get('human_channel')}, "

@@ -205,7 +205,7 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   its name (`none` unattended; the recorded handler class mapped by the channel table, a handler's own
   `channel_name` first; `ui` is row H's `hitl.edge.HumanEdge`), cost the last row's `cost_usd_total`,
   `resumable` = not running, not finished, a `run.start`, a channel a detached resume reopens and
-  `graph.router.resume_refusal` None, `reports` the `run.report` versions; `runs()` every run with a ledger,
+  `graph.router.resume_refusal` None and a recorded request today's `ResearchRequest` reads, `reports` the `run.report` versions; `runs()` every run with a ledger,
   newest started first. Content: `rows_from(run_id, offset) -> (rows, next_offset)` (`read_rows` bounded at
   `ledger_end`: a follower reads only complete new lines); `open_questions(run_id)` (seat questions,
   `channel.message` to the human, open per `hitl.router.open_queries`; report questions, `run.human.sent`,
@@ -612,4 +612,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   resume's backend does not start (`RunDied`, `OSError`, `CalledProcessError`, `TimeoutExpired`).
 - 2026-12-07 — Row E2 (module ui_e2e): `run_access.resume` refuses a run whose recorded request today's
   `ResearchRequest` does not read with `ResumeRefusedError` ("recorded in an older shape"; the UI's 409), never a
-  raw `ValidationError` (main's ruling F9).
+  raw `ValidationError` (main's ruling F9); such a run's `run_summary` reads `resumable` false (review F3).
