@@ -137,7 +137,8 @@ function RunsSidebar({ openRun, connection }: { openRun: string | undefined; con
             </SidebarMenuItem>
           </SidebarMenu>
         )}
-        <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pb-3 group-data-[collapsible=icon]:px-2">
+        {/* the rail scrolls without a scrollbar, which would squeeze its 32px links */}
+        <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pb-3 group-data-[collapsible=icon]:px-1.5 group-data-[collapsible=icon]:[scrollbar-width:none]">
           {runs.isPending && <p className={cn('px-2 py-6 text-center text-[13px] text-muted-foreground', RAIL_HIDDEN)}>Loading…</p>}
           {runs.isError && (
             <p role="alert" className="flex items-start gap-1.5 px-2 py-2 text-[13px] text-destructive group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
@@ -154,7 +155,7 @@ function RunsSidebar({ openRun, connection }: { openRun: string | undefined; con
           )}
           {runs.data && grouped(runs.data).map(([day, list], i) => (
             <SidebarGroup key={`${day}-${i}`} className="mt-3 p-0">
-              <SidebarGroupLabel className="h-auto px-2 pb-1 text-[11px] tracking-wide text-muted-foreground">{day}</SidebarGroupLabel>
+              <SidebarGroupLabel className="h-auto px-2 pb-1 text-[11px] tracking-wide text-muted-foreground group-data-[collapsible=icon]:mt-0 group-data-[collapsible=icon]:hidden">{day}</SidebarGroupLabel>
               <ul className="space-y-px">
                 {list.map((run) => (
                   <li key={run.id}>

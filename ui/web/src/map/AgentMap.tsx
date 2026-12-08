@@ -10,7 +10,7 @@ import {
   type Edge, type FitViewOptions, type Node, type NodeProps,
 } from '@xyflow/react'
 import { BookOpen, FlaskConical, GitBranch, MessageCircleQuestion, Scale, type LucideIcon } from 'lucide-react'
-import { memo, useEffect, useMemo, type HTMLAttributes, type ReactNode } from 'react'
+import { memo, useEffect, useMemo, useState, type HTMLAttributes, type ReactNode } from 'react'
 import { Cost } from '@/common/Cost'
 import { StatusDot, statusVar, statusWords } from '@/common/StatusDot'
 import { durationSince, useNow } from '@/common/relativeTime'
@@ -113,7 +113,9 @@ export const StatusNode = memo(function StatusNode({ data }: NodeProps<Node<Stat
   }
   const frame = cn(
     // nopan: a press on a node selects it and starts no pan
-    'nopan relative h-full w-full cursor-pointer rounded-xl border bg-card text-card-foreground shadow-xs outline-none transition-shadow hover:shadow-md focus-visible:ring-[3px] focus-visible:ring-ring/50',
+    'nopan relative h-full w-full cursor-pointer rounded-xl border bg-card text-card-foreground shadow-xs outline-none transition-shadow focus-visible:ring-[3px] focus-visible:ring-ring/50',
+    // the needs-you halo is a shadow too: hover leaves it
+    !node.attention && 'hover:shadow-md',
     node.definition === 'colead' && 'border-dashed',
     selected && 'ring-2 ring-ring ring-offset-2 ring-offset-canvas focus-visible:ring-2 focus-visible:ring-ring',
     node.problems ? 'border-destructive/60' : undefined,
@@ -155,15 +157,27 @@ function RunCard({ node, status, Icon, live, direction, frame, card }: {
   frame: string
   card: CardProps
 }) {
-  const now = useNow()
+  // the clock ticks each second while the time reads in seconds (its first minute), then every 30 s
+  const young = node.since != null && Date.now() - Date.parse(node.since) < 60_000
+  const now = useNow(young ? 1000 : 30_000)
+  // the tooltip closes when the card is chosen, so the first Escape reaches the inspector it opened
+  const [tipOpen, setTipOpen] = useState(false)
   const muted = status === 'stopped' || status === 'not_started'
   const time = status === 'stopped' ? null : durationSince(node.since, now)
   const tip = [node.sublabel, node.root ? 'Talks with you' : null].filter(Boolean)
   return (
-    <Tooltip>
+    <Tooltip open={tipOpen} onOpenChange={setTipOpen}>
       <TooltipTrigger asChild>
         <div
           {...card}
+          onClick={(event) => {
+            setTipOpen(false)
+            card.onClick?.(event)
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') setTipOpen(false)
+            card.onKeyDown?.(event)
+          }}
           // the status stripe is clipped to the card's corners
           className={cn(frame, 'overflow-hidden', node.attention && 'shadow-[0_0_0_3px_var(--status-waiting-bg)]')}
           style={{ borderColor: `color-mix(in oklch, ${statusVar(status)} ${status === 'not_started' ? 45 : 70}%, transparent)` }}

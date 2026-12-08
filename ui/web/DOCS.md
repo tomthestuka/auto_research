@@ -109,7 +109,8 @@ channels, topologies) lives in react-query's cache. The open run's live view com
   is chosen; main's ruling 5); shadcn's cookie is not used. Collapsed to its icon rail the DOM is the same: every
   link keeps its whole name (question, state word, cost, "needs you", "listening"…) with the words visually hidden
   (`sr-only`), a run drawn as its state dot with a needs-you mark, its question (and a stream error) in a tooltip
-  on hover and focus; "New run" a plus with its tooltip; the day labels fade; the theme switch stacks. Then: "New
+  on hover and focus; "New run" a plus with its tooltip; the day labels hide; the run list scrolls without a
+  scrollbar; the theme switch stacks. Then: "New
   run", then the runs in the server's order (newest first) cut into
   Today / Yesterday / Earlier (local days of `started`), each with its state dot, state word and cost; the open
   run's entry draws its state and cost from the stream (`useRunSummary`) and "listening" while live,
@@ -139,12 +140,15 @@ channels, topologies) lives in react-query's cache. The open run's live view com
   `AgentMap`'s `rightInset` (px; `RunMap` passes `PANEL_INSET`, 424, while its `children` hold the inspector) is
   added to the right margin, as far as the laid-out graph still fits at a readable zoom (0.7, or its full fit's
   zoom when that is lower); past that the panel covers the graph's right part rather than shrinking every card
-  under reading size. A node is a `StatusNode`. **A run's unit** (a node with a status; module ui_attention row
+  under reading size. The fit runs again when the panel opens or closes, so a zoom the person set is replaced then
+  (as when a node comes or goes; review finding 2, awaiting main's ruling). A node is a `StatusNode`. **A run's unit** (a node with a status; module ui_attention row
   C) is a compact card, `RUN_NODE_SIZE` 196×60: its definition's icon, label and cost; the status stripe, the
   status's dot and word (or "stopped by X") with its time in state "· 4m" (`durationSince(since)`, moving with
-  `useNow`; none once stopped); a "needs you" badge in the waiting colour while its question or report waits for
+  `useNow`, each second in its first minute, then every 30 s; none once stopped); a "needs you" badge in the waiting colour while its question or report waits for
   the human (`attention`, the root's; it replaces the old "you" chip); its definition and model (and "Talks with
-  you" on an attended root) in a tooltip on hover and keyboard focus, not on the card. **A design's seat** keeps
+  you" on an attended root) in a tooltip on hover and keyboard focus, not on the card; choosing the card closes
+  its tooltip, so the first Escape reaches the inspector it opened. Hover lifts a card's shadow, except a card
+  with the needs-you halo. **A design's seat** keeps
   its card, `NODE_SIZE` 220×92: icon, label, "root" badge, sublabel, summary line, a problem count badge on the
   card's corner. A co-lead's card is dashed; a selected card has a ring. Every addition is `aria-hidden`, so the
   name stays `nodeName`'s; with `role="button"`, its own click
@@ -640,3 +644,8 @@ session"; region "Conversation" with region "Needs you" (while pinned), textbox 
   readable zoom (`rightInset`, `fitPadding`, call C-2); the sidebar on shadcn's `Sidebar` collapsing to an icon rail,
   the choice in localStorage (`store/sidebar.ts`), collapsed below 1280px with none (main's ruling 5); `AgentMap.test`
   F5 edited (no definition or model on a run card); tests C1–C5 and `fitPadding.test.ts`.
+- 2026-12-08 — Row C review (`logs/dev/reviews/ui_attention_C.md`) fixed: a node chosen by keyboard closes its
+  tooltip (the first Escape closes the inspector); the time in state ticks each second in its first minute; hover
+  keeps the needs-you halo; the rail's list scrolls without a scrollbar and its day labels hide; tests in
+  `map/CanvasReview.test.tsx` added after the code (keyboard Escape, the overseer chip, the rail's state and names,
+  the breakpoint followed, a stored choice winning).
