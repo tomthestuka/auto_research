@@ -222,9 +222,9 @@ def make_human_channel_check(
     router.PREFLIGHT`, after the channel took the ask) and closed by the line that closes one (``channel.reply``
     with the channel's source, ``channel.reply.timeout`` at the window, ``channel.reply.error`` otherwise, a
     cancelled launch included), and the edge refuses a UI answer for it; a ping a killed launch of the run
-    left open is closed ``channel.reply.unanswered`` first. On ``ui`` alone (an edge with no channel) there is
-    no remote channel to prove: nothing is asked or written, and the check returns its note, "not
-    applicable". Not run once an earlier check failed (:attr:`check.not_run_after_failure`, main's #9).
+    left open is closed by :func:`close_killed_pings` at the next launch's start. On ``ui`` alone (an edge
+    with no channel) there is no remote channel to prove: nothing is asked or written, and the check returns
+    its note, "not applicable". Not run once an earlier check failed (:attr:`check.not_run_after_failure`, main's #9).
     """
     from auto_research.hitl.edge import HumanEdge
 
@@ -276,10 +276,6 @@ def make_human_channel_check(
         ledger = edge.monitor if edge is not None else None
         # The line that closes the recorded ping: the launch's own stop unless an outcome below replaces it.
         closing: tuple[str, int, dict] = ("channel.reply.error", 2, {"error": "the launch stopped before a reply"})
-        if ledger is not None:
-            for stale in _open_pings(ledger):  # a killed launch's ping: the page holds one live question
-                await _record_ping(ledger, "channel.reply.unanswered", level=3, data={"query_id": stale},
-                                   summary="an earlier launch's ping closed unanswered: its process ended")
         if edge is not None:
             edge.pinging(query.id, True)
         asked = asyncio.ensure_future(resolve_human(channel, query))
@@ -328,6 +324,18 @@ _CLOSED_SUMMARY = {
     "channel.reply.timeout": "no human reply to the launch ping within its window",
     "channel.reply.error": "the launch ping closed without a reply",
 }
+
+
+async def close_killed_pings(monitor: Any) -> list[str]:
+    """Close every launch ping the run's ledger holds open (a launch killed while its ping waited) with
+    ``channel.reply.unanswered``; the ids closed. Called once at the start of every launch and resume, whatever
+    the channel, before the preflight (``graph.runtime``; main's ruling on review 2 #2 of row LV6b-P), so the
+    page holds no question for ever and a resume tells no unit of one."""
+    stale = _open_pings(monitor)
+    for query_id in stale:
+        await _record_ping(monitor, "channel.reply.unanswered", level=3, data={"query_id": query_id},
+                           summary="an earlier launch's ping closed unanswered: its process ended")
+    return stale
 
 
 def _open_pings(monitor: Any) -> list[str]:

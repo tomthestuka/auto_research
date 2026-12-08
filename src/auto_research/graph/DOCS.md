@@ -457,3 +457,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   created by nothing (`version_dir` makes it over it); `detached.check_run_id`, the path-safe rule
   `resolve_run_id` holds a named run to.
 - 2026-12-07 — Row T4 (module ui_runtime): `_tell_human_of_fault` notices a fault once (`HarnessFault.noticed`, main's ruling 3); docs: `check_launch` in the dictionary.
+- 2026-12-08 — Row LV6b-P2 (module ui_e2e): `run_research`'s launch and resume close a killed launch's ping (`hitl.resolve.close_killed_pings`) after the UI socket opens and before `RunLaunch.start` and the preflight.

@@ -1571,6 +1571,11 @@ async def _run_research(
     # reconciled before the preflight checks it; the run's store keys are held in `store_keys` from
     # here on and revoked whenever the run ends. One seam (`RunLaunch`) holds the step and its end,
     # so a cell driving roles outside the graph takes the same one.
+    # A launch ping a killed launch of this run left open is closed unanswered, launch and resume alike, whatever
+    # the channel, before the preflight (main's ruling, row LV6b-P2): the page holds no question for ever.
+    from auto_research.hitl.resolve import close_killed_pings
+
+    await close_killed_pings(run_monitor)
     launch = RunLaunch(run_id, run_monitor)
     store_keys = launch.keys
     try:

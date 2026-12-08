@@ -191,10 +191,12 @@ def test_the_launch_ping_counts_toward_no_message_and_raises_nobody(runtime):
     assert summary.summarize_jsonl(run_access.ledger_path("ping-m"))["hitl_raises"] == 0
 
 
-def test_a_ping_a_killed_launch_left_open_is_closed_before_the_next_is_asked(runtime):
-    """Review LV6b-P #2: a launch killed while its ping waited leaves the question open on the ledger (its
-    ``channel.message`` and nothing after); the run's next ping closes it ``channel.reply.unanswered`` first,
-    so the page holds one live question and a resume tells no unit of a ping."""
+def test_a_ping_a_killed_launch_left_open_is_closed_once_at_the_next_launch(runtime):
+    """Review LV6b-P #2 (main's ruling: one place, the launch's start): a launch killed while its ping waited
+    leaves the question open on the ledger (its ``channel.message`` and nothing after); the next launch's
+    ``close_killed_pings`` closes it ``channel.reply.unanswered`` once (a second call closes nothing), and the
+    check itself writes no such line, so the page holds one live question. Where the launch calls it:
+    ``tests/test_ui_e2e.py``'s relaunch on ``ui`` alone."""
     from auto_research import run_access
     from auto_research.hitl.router import PREFLIGHT, open_queries, question_line
     from auto_research.schemas import HumanQuery
@@ -207,7 +209,12 @@ def test_a_ping_a_killed_launch_left_open_is_closed_before_the_next_is_asked(run
                              data=question_line(stale))
         return stale.id
 
+    from auto_research.hitl.resolve import close_killed_pings
+
     stale_id = asyncio.run(killed())
+    monitor = RunMonitor(run_id="ping-k", jsonl_path=run_access.ledger_path("ping-k"), chatter=10)
+    assert asyncio.run(close_killed_pings(monitor)) == [stale_id]
+    assert asyncio.run(close_killed_pings(monitor)) == []
     rows, error, _ = _preflight_ping("ping-k", ScriptedHuman(["here"]), timeout_s=20)
     assert error is None, error
     assert [r["data"]["query_id"] for r in rows if r["event"] == "channel.reply.unanswered"] == [stale_id]
