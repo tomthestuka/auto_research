@@ -5,7 +5,6 @@
 // system prompt), and its own "Steer <name>" box whose acknowledgement shows there, never in the thread.
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { xtest } from '@/test/xfail'
 import { conversation, openRun, teamMap, unitNode } from '@/test/openRun'
 import { requestsTo, server } from '@/test/server'
 import * as f from '@/test/fixtures'
@@ -43,7 +42,7 @@ describe('row I — the floating inspector', () => {
     expect(screen.getAllByRole('region', { name: /^Session / })).toHaveLength(1)
   })
 
-  xtest('I2 the header: name, status, time in state, cost, model', async () => {
+  test('I2 the header: name, status, time in state, cost, model', async () => {
     await openRun('/runs/r-live?unit=a1')
     const panel = await inspector('a1')
     expect(within(panel).getByRole('heading', { name: 'a1' })).toBeInTheDocument()
@@ -53,7 +52,7 @@ describe('row I — the floating inspector', () => {
     expect(panel).toHaveTextContent('analyst/m')
   })
 
-  xtest('I3 Activity first: model text as markdown, tool calls collapsed under their short names, no system prompt', async () => {
+  test('I3 Activity first: model text as markdown, tool calls collapsed under their short names, no system prompt', async () => {
     const { user } = await openRun('/runs/r-live?unit=a1')
     const panel = await inspector('a1')
     const tabs = within(panel).getByRole('tablist')
@@ -75,7 +74,7 @@ describe('row I — the floating inspector', () => {
     expect(within(tabs).getByRole('tab', { name: 'Brief' })).toHaveAttribute('aria-selected', 'true')
   })
 
-  xtest('I4 Brief: the task\'s brief rendered; the text as sent behind "Show raw"', async () => {
+  test('I4 Brief: the task\'s brief rendered; the text as sent behind "Show raw"', async () => {
     const { user } = await openRun('/runs/r-live?unit=a1')
     const panel = await inspector('a1')
     await user.click(within(panel).getByRole('tab', { name: 'Brief' }))
@@ -88,7 +87,7 @@ describe('row I — the floating inspector', () => {
     expect(brief).toHaveTextContent('"brief_receipt": "a1:i1"')
   })
 
-  xtest('I5 Details: definition, parent, instance, turns, and the system prompt collapsed', async () => {
+  test('I5 Details: definition, parent, instance, turns, and the system prompt collapsed', async () => {
     const { user } = await openRun('/runs/r-live?unit=a1')
     const panel = await inspector('a1')
     await user.click(within(panel).getByRole('tab', { name: 'Details' }))
@@ -103,7 +102,7 @@ describe('row I — the floating inspector', () => {
     expect(details).toHaveTextContent('You are an analyst.')
   })
 
-  xtest('I6 a steer\'s acknowledgement shows under its box, not in the thread', async () => {
+  test('I6 a steer\'s acknowledgement shows under its box, not in the thread', async () => {
     const { user } = await openRun('/runs/r-live?unit=a1')
     const panel = await inspector('a1')
     await user.type(within(panel).getByRole('textbox', { name: 'Steer a1' }), 'use 2-8 keV{Enter}')
@@ -113,7 +112,7 @@ describe('row I — the floating inspector', () => {
     expect(within(panel).getByRole('textbox', { name: 'Steer a1' })).toHaveValue('')
   })
 
-  xtest('I6 a refused steer says why under its box and keeps the words', async () => {
+  test('I6 a refused steer says why under its box and keeps the words', async () => {
     server.use(http.post('*/api/runs/:runId/steer', () => HttpResponse.json({ ok: false, text: 'a1 cannot be steered now' }, { status: 409 })))
     const { user } = await openRun('/runs/r-live?unit=a1')
     const panel = await inspector('a1')
