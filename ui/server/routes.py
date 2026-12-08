@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import threading
+from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -65,18 +66,19 @@ def _exists(run_id: str) -> bool:
 PREFLIGHT = "preflight"
 
 
-def _waiting(run_id: str) -> int:
-    """What awaits the human in run ``run_id``: its open questions and reports but the launch ping, while its
-    process holds the run's lock; 0 otherwise, so a run that does not run has no ledger read for it."""
-    if not run_access.is_running(run_id):
+def _waiting(summary: RunSummary) -> int:
+    """What awaits the human in ``summary``'s run: its open questions and reports but the launch ping, while its
+    process holds the run's lock (``running``: ``run_summary`` read ``run_access.is_running`` first, so the
+    count agrees with the state shown); 0 otherwise, so a run that does not run has no ledger read for it."""
+    if summary.state != "running":
         return 0
-    return sum(1 for query in run_access.open_questions(run_id) if query.open and query.asked_by != PREFLIGHT)
+    return sum(1 for query in run_access.open_questions(summary.id) if query.open and query.asked_by != PREFLIGHT)
 
 
 @router.get("/runs")
 def list_runs() -> list[RunListItem]:
     """Every run with a ledger, newest started first, each with what awaits the human (:func:`_waiting`)."""
-    return [RunListItem(**dict(summary), waiting=_waiting(summary.id)) for summary in run_access.runs()]
+    return [RunListItem(**dict(summary), waiting=_waiting(summary)) for summary in run_access.runs()]
 
 
 @router.get("/runs/{run_id}", response_model=RunSummary, responses=_ABSENT)
@@ -101,13 +103,13 @@ def _unit_session(run_id: str, instance: str) -> UnitSession:
     view = run_access.session(run_id, instance)
     titles, results = _titles(run_id, instance)
 
-    def title(turn: Any, entry: SessionEntry) -> str | None:
+    def title(turn: Any, shared: Counter[tuple[str, str | None]], entry: SessionEntry) -> str | None:
         """A call's title by its own turn's result line; a call an earlier turn made (a turn's seed carries
         it) by its call id, when one result line of the unit names that id. A call id twice in the turn's
         entries (a scripted model's ids repeat across turns) has none: which call it is cannot be told."""
         if entry.kind not in ("tool_call", "tool_result") or not entry.call_id:
             return None
-        if sum(e.kind == entry.kind and e.call_id == entry.call_id for e in turn.entries) > 1:
+        if shared[(entry.kind, entry.call_id)] > 1:
             return None
         if (turn.id, entry.call_id) in titles:
             return titles[(turn.id, entry.call_id)]
@@ -115,9 +117,9 @@ def _unit_session(run_id: str, instance: str) -> UnitSession:
 
     return UnitSession(run_id=view.run_id, instance=view.instance, cost_usd=view.cost_usd, turns=[
         UnitSessionTurn(id=turn.id, event=turn.event, task_receipt=turn.task_receipt, entries=[
-            UnitSessionEntry(**dict(entry), brief=_brief(entry), title=title(turn, entry))
+            UnitSessionEntry(**dict(entry), brief=_brief(entry), title=title(turn, shared, entry))
             for entry in turn.entries])
-        for turn in view.turns])
+        for turn, shared in ((turn, Counter((e.kind, e.call_id) for e in turn.entries)) for turn in view.turns)])
 
 
 def _brief(entry: SessionEntry) -> list[Any] | None:

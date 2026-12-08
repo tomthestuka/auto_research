@@ -190,8 +190,8 @@ FastAPI's threadpool. Every refusal is `{"reason"}` (`Refused`), but a check's p
 duplicate (409 `Duplicate`).
 - `GET /api/runs` -> `list[RunListItem]` (row SV): each `RunSummary` and `waiting`, the questions and reports
   awaiting the human (`run_access.open_questions`, `open` and not asked by `preflight`, the launch ping, answered
-  on its channel only), counted only while `run_access.is_running` (0 otherwise: a run that does not run has no
-  ledger read for it). `GET /api/runs/{run_id}` -> `RunSummary`, 404 for an absent run.
+  on its channel only), counted only while the summary reads `running` (`run_summary` reads `run_access.is_running` first, so
+  the count agrees with the state shown; 0 otherwise: a run that does not run has no ledger read for it). `GET /api/runs/{run_id}` -> `RunSummary`, 404 for an absent run.
 - `GET /api/runs/{run_id}/units/{instance}/session` -> `UnitSession` (no turns for an unknown instance); 404 for
   an absent run. It is `run_access.session`'s `SessionView`, each entry a `UnitSessionEntry` (its
   `SessionEntry` plus two fields, row SV): `brief`, on a `user` entry whose text is a task the runtime sent (its
@@ -281,7 +281,7 @@ A socket file is never read as a running run. Each call uses a fresh client and 
   `routes._problems(body)` (`run_access.check`, the channel included); `routes._report_folder(run_id,
   version)` (a published version's `run_access.report_folder`, else `None`); `routes._pointer`, `_READ_AS`,
   `_refused`, `_first_problem`; `routes._exists`, `_reason`, `_no_run`; `talk._unreachable(run_id)`.
-- `routes.PREFLIGHT` (`hitl.router.PREFLIGHT`, the launch ping's asker); `routes._waiting(run_id)`;
+- `routes.PREFLIGHT` (`hitl.router.PREFLIGHT`, the launch ping's asker); `routes._waiting(summary)`;
   `routes._unit_session(run_id, instance)`, `_brief(entry)`, `_titles(run_id, instance)` (row SV).
 - `models.RunListItem` (`RunSummary` + `waiting`), `UnitSession`, `UnitSessionTurn`, `UnitSessionEntry`
   (`SessionEntry` + `brief`, `title`): the runtime's models extended, never copied; `models.RunMark`,

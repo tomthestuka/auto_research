@@ -137,6 +137,66 @@ def test_a_resume_is_one_divider_and_a_refused_end_none():
     assert marks == [(1, "started"), (2, "stopped"), (4, "resumed"), (6, "finished")]
 
 
+def test_a_title_is_given_only_where_its_call_can_be_told(tmp_path, monkeypatch):
+    """Guard (review ui_attention_SV finding 2, added after its code): the session route's ``title`` over
+    run_access's answers (the session as ``run_access.session`` returns it, the ledger's tool-result lines and the
+    receipts they name, in production's shapes). Turn ``w#1`` runs a toolkit tool ``c1``, a harness tool ``c2``
+    (its receipt records no toolkit), a toolkit call ``c3`` refused before it ran (no receipt), toolkit calls
+    ``c4`` and ``c5``. Turn ``w#2`` carries ``w#1``'s calls in its seed and makes its own ``c1``, another toolkit
+    tool (a scripted model's ids repeat): ``c1`` twice in ``w#2`` has no title, ``c2`` and ``c3`` keep their
+    none, the seeded ``c4``, one result line in the unit, has its name, and the seeded ``c5``, whose id a later
+    turn ``w#3`` uses again, has none (which line is its own cannot be told)."""
+    from datetime import datetime, timezone
+
+    from auto_research import run_access
+    from auto_research.env import RUNTIME_DIR_ENV
+    from auto_research.schemas import Receipt
+    from auto_research.schemas.run_view import SessionEntry, SessionTurn, SessionView
+
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path))
+    ledger = run_access.ledger_path(RID)
+    ledger.parent.mkdir(parents=True)
+    ledger.write_text("", encoding="utf-8")
+
+    def receipt(handle: str, produced_by: str, toolkit: str | None) -> Receipt:
+        return Receipt(handle=handle, kind="result", path=tmp_path / handle, sha256="0" * 64, produced_by=produced_by,
+                       created_at=datetime.now(timezone.utc), toolkit=toolkit)
+
+    receipts = {"w:r1": receipt("w:r1", "research_toolkit.demo_utils.band_pa_summary", "research_toolkit"),
+                "w:r2": receipt("w:r2", "read_file", None),
+                "w:r4": receipt("w:r4", "research_toolkit.other_utils.count_rows", "research_toolkit"),
+                "w:r5": receipt("w:r5", "research_toolkit.demo_utils.count_rows", "research_toolkit"),
+                "w:r6": receipt("w:r6", "research_toolkit.demo_utils.write_band_table", "research_toolkit"),
+                "w:r7": receipt("w:r7", "research_toolkit.demo_utils.plot_band_ratio", "research_toolkit")}
+    lines = [("w#1", "c1", "research_toolkit_demo_utils_band_pa_summary", "w:r1"), ("w#1", "c2", "read_file", "w:r2"),
+             ("w#1", "c3", "research_toolkit_demo_utils_band_pa_summary", None),
+             ("w#1", "c4", "research_toolkit_other_utils_count_rows", "w:r4"),
+             ("w#1", "c5", "research_toolkit_demo_utils_count_rows", "w:r5"),
+             ("w#2", "c1", "research_toolkit_demo_utils_write_band_table", "w:r6"),
+             ("w#3", "c5", "research_toolkit_demo_utils_plot_band_ratio", "w:r7")]
+    rows = [{"sequence": n, "event": "analyst.brief.tool_result", "actor": "w", "created_at": "2026-12-08T00:00:00Z",
+             "data": {"tool": tool, "tool_call_id": call, "text": "",
+                      "history": {"part": "tool_result", "turn": turn, "result_receipt": handle}}}
+            for n, (turn, call, tool, handle) in enumerate(lines, start=1)]
+
+    def calls(*ids: tuple[str, str]) -> list[SessionEntry]:
+        return [SessionEntry(kind=kind, name=tool, call_id=call) for call, tool in ids
+                for kind in ("tool_call", "tool_result")]
+
+    first = calls(*((call, tool) for turn, call, tool, _ in lines if turn == "w#1"))
+    view = SessionView(run_id=RID, instance="w", turns=[
+        SessionTurn(id="w#1", event="analyst.brief.turn_start", entries=first),
+        SessionTurn(id="w#2", event="analyst.brief.turn_start", entries=[*first, *calls(("c1", lines[5][2]))])])
+    monkeypatch.setattr(run_access, "session", lambda run_id, instance: view)
+    monkeypatch.setattr(run_access, "rows_from", lambda run_id, offset: (rows, 0))
+    monkeypatch.setattr(run_access, "receipts", lambda run_id: receipts)
+    turns = _signed_in(_client()).get(f"/api/runs/{RID}/units/w/session").json()["turns"]
+    titled = [[(e["call_id"], e["title"]) for e in turn["entries"] if e["kind"] == "tool_call"] for turn in turns]
+    assert titled == [[("c1", "band_pa_summary"), ("c2", None), ("c3", None), ("c4", "count_rows"), ("c5", "count_rows")],
+                      [("c1", None), ("c2", None), ("c3", None), ("c4", "count_rows"), ("c5", None), ("c1", None)]]
+    assert [e["title"] for e in turns[0]["entries"] if e["call_id"] == "c1"] == ["band_pa_summary"] * 2
+
+
 # ── slow: production's runs ──────────────────────────────────────────────────────────────────
 
 
