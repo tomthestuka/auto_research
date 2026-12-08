@@ -42,7 +42,7 @@ ui/web/
                         FloatingPanel (a React Flow Panel over the map)
     components/ui/      shadcn/ui components, copied by its CLI (button, card, badge, input, textarea, label,
                         select, popover, alert-dialog, dropdown-menu, collapsible, scroll-area, separator,
-                        tooltip), and sonner.tsx (shadcn's Toaster on the app's theme store, as the mockup)
+                        tooltip, tabs), and sonner.tsx (shadcn's Toaster on the app's theme store, as the mockup)
     lib/utils.ts        cn (clsx + tailwind-merge), shadcn's helper
     types/api.ts        generated from the OpenAPI file; never edited by hand
     types/view.ts       names for parts of it (Segment, BoxKind, UnitStatus, RunState, UnitKind, DesignCheck,
@@ -380,16 +380,35 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
 - Selection is the URL's `?unit=<instance>` (a node, the overseer card): the unit's session floats over the map in
   a `FloatingPanel` (region "Session <instance>", header its `StatusDot` and name, "Close session" and Escape clear
   the selection; one at a time; an instance the run does not hold yet reads "No unit named X in this run yet.").
-- `SessionPanel({runId, unit, running})`, keyed by instance (inside the panel; row I rebuilds it): `useSession`
-  (the shell invalidates it on that unit's `activity`); each turn's entries by kind: `system` a collapsed "System
-  prompt", `user` "Received", `assistant` through `Segments`, `tool_call` a button named by the tool with
-  `aria-expanded`, opening on its arguments (JSON) and the `tool_result` of its `call_id` in the same turn (plain
-  text with boxes drawn; `is_error` marked "error", the result headed "Error"), a result with no call drawn on its
-  own; the session's `cost_usd`. Steer box: textbox and button "Steer <instance>", enabled only when the run is
-  running and the unit's `can_steer`, else disabled with the reason as placeholder; posts `steer({to, text})`; it
-  takes a draft `useSteerDraft` holds for its instance (at mount, and whenever one is put, added after the words
-  it holds), focused; words not sent go back to the store when the box unmounts (the panel closed, another unit
-  opened), so they come back with the unit.
+- `SessionPanel({runId, unit, running})`, keyed by instance: the unit inspector inside the panel (row I; the
+  Figma / tldraw inspector). `useSession` (the shell invalidates it on that unit's `activity`). Header: the name
+  (h2), its `StatusPill` ("stopped by X" when so), "for <duration>" (`durationSince(unit.since, useNow(5_000))`; none
+  for a stopped unit, whose `since` may be the last working row's when the run reads dead), the session's
+  `cost_usd` (the unit's until it loads), the model. Tabs (shadcn `tabs`, controlled; Activity stays mounted
+  behind the others, `hidden` while they show, so its opened calls and the reader's place survive a switch; Brief
+  and Details mount when shown; one visible `tabpanel` at a time): "Activity" (default), "Brief", "Details". The body of each scrolls;
+  header, tab list and steer box stay. **Activity**: each turn (a region "Turn <id>" under a thin divider with its
+  id) and its entries in order, except `system` and the task texts: a task (a `user` entry with a `brief`, row SV)
+  is one line, button "Brief received", opening the Brief tab on that task; another `user` entry "Received" with
+  its text (its own scroll past a few lines); `assistant` through `Segments`; `tool_call` a collapsed row (Radix
+  `Collapsible`, `aria-expanded`) named by its `title` (the toolkit tool's own name), else its `name`, opening on
+  the full tool name (when the title differs), the arguments (JSON) and the `tool_result` of its `call_id` in the
+  same turn ("failed" and the result headed "Error" when `is_error`; "no result yet" without one); a result with
+  no call drawn on its own ("Result of <title or name>"). The loading, error and "No turns yet" states live here;
+  new entries scroll it to the end while the reader is there (within 24 px), never while they scrolled up; the
+  place is kept while the tab is hidden and restored when it shows (a block-bodied layout effect setting the
+  scroller's own `scrollTop`, so no ancestor such as the map's box moves). **Brief**: one task (the one a "Brief received" line opened, else the latest; a tab
+  chosen by hand shows the latest), "Received in turn <id>", its `brief` through `Segments` (as its receiver read
+  it, main's call C-3); button "Show raw" (`aria-pressed`) shows the received text as sent (its `segments`,
+  preformatted); "No brief yet" without a task. **Details**: a list of Definition, Parent ("none"), Instance and
+  Turns (each id with its task receipt), then the latest `system` entry as a collapsed "System prompt".
+  **Steer box** at the foot: textbox and button "Steer <instance>", enabled only when the run is running and the
+  unit's `can_steer`, else disabled with the reason as placeholder; posts `steer({to, text})`; the server's reply
+  text, ok or refused (a refusal's `errorText`), shown under the box (`role="status"`, refused in the destructive
+  colour), never a toast and never in the thread; cleared at the next send; the box emptied only when the server
+  took it (`ok`) and still holds what was sent. It takes a draft `useSteerDraft` holds for its instance (at mount,
+  and whenever one is put, added after the words it holds), focused; words not sent go back to the store when the
+  box unmounts (the panel closed, another unit opened), so they come back with the unit.
 - `Dock({run, entries, units, onStop, onSteer})`: `<aside>` holding region "Conversation", always there, never
   tabbed. The thread, in the store's seq order: question (sender, "waiting for you" when `open`), report (its
   version, an "Open" link to its `report.html`), reply (its `source`: "via Telegram", "via this page", "via the
@@ -428,8 +447,9 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   counts too); `Attention({openRun})`, rendered by `AppShell`, keeps `document.title` "(n) auto_research", else
   "auto_research"; the sidebar's run entries show "needs you" from `useWaiting`.
 Run-view names (plan §4b, as built): region "Team map", region "Overseer", region "Session <instance>" (the
-floating panel) with "Steer <instance>" (textbox and button), tool-call buttons (`aria-expanded`) and "Close
-session"; region "Conversation" with region "Needs you" (while pinned), textbox "Message", button "Send", separators
+floating panel) with heading <instance>, tabs "Activity", "Brief", "Details", tool-call buttons
+(`aria-expanded`), "Brief received", "Show raw" (`aria-pressed`), "System prompt" (`aria-expanded`), "Steer
+<instance>" (textbox and button) with its reply `role="status"`, and "Close session"; region "Conversation" with region "Needs you" (while pinned), textbox "Message", button "Send", separators
 "Run <state> at <time>", an inline hint `role="status"`; top bar buttons "Report v<n>" (menuitems
 "report.html|pdf|tex"), "Resume", "Stop", "Commands"; alertdialogs "Stop this run?" ("Stop run", "Cancel") and
 "Resume this run?" ("Resume", "Cancel"). No "Conversation" tab, no "Status" or "Stop" chip on the box.
@@ -498,7 +518,8 @@ session"; region "Conversation" with region "Needs you" (while pinned), textbox 
 | `CfworkerValidator`, `seatValidator` | design/validator.ts | RJSF's validator over @cfworker/json-schema |
 | `RunPage`, `RunView` | run/RunPage.tsx | the run view, remounted per run |
 | `RunMap`, `treeOf` | run/RunMap.tsx | the instance tree, overseer card, legend, banner |
-| `SessionPanel` | run/SessionPanel.tsx | one unit's session and its steer box |
+| `SessionPanel` | run/SessionPanel.tsx | the unit inspector: header, Activity / Brief / Details, the steer box and its reply |
+| `Tabs`, `TabsList`, `TabsTrigger`, `TabsContent`, `tabsListVariants` | components/ui/tabs.tsx | shadcn tabs (Radix) |
 | `Dock`, `DockProps`, `openQuery`, `awaitsHuman`, `waitingCount`, `LAUNCH_PING` | run/Dock.tsx | the run's dock: thread, Needs you, the message box and commands |
 | `FloatingPanel`, `FloatingPanelProps` | common/FloatingPanel.tsx | a panel floating over the map |
 | `usePalette`, `PaletteState` | store/palette.ts | whether the command palette is open |
@@ -598,3 +619,11 @@ session"; region "Conversation" with region "Needs you" (while pinned), textbox 
   come back with the unit; a `/steer` into an open inspector adds its words; the "/" the palette took disarmed by a
   key that types nothing or a paste; `/steer` names checked with `Object.hasOwn`; tests F1–F8 added after the code;
   `src/test/setup.ts` resets `useSteerDraft` between tests.
+- 2026-12-08 — Row I (module ui_attention): `SessionPanel` rebuilt into the unit inspector: header with the time in
+  state (none when stopped), tabs Activity (humanized: system prompt and task texts out, tool calls collapsed under
+  their short title, "Brief received" opening Brief), Brief (rendered, "Show raw"), Details (definition, parent,
+  instance, turns, system prompt collapsed); the steer reply under its box (`role="status"`), no toast; shadcn
+  `tabs` added (the CLI's `cn` package declined, as row F did: `cn` comes from `lib/utils`).
+- 2026-12-08 — Row I review (`logs/dev/reviews/ui_attention_I.md`) fixed: Activity kept mounted behind the other
+  tabs (opened calls and the reading place survive a switch, F3); new entries no longer pull a reader who scrolled
+  up (F4); the clock every 5 s (F8); tests for a stopped unit's missing time (F1) and a call staying open (F3).
