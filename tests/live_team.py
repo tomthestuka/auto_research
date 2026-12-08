@@ -158,6 +158,134 @@ def analyst_seat(name: str, parent: str, **edits: Any) -> Any:
     return SeatSpec(name=name, definition="analyst", parent=parent, edits=edits)
 
 
+# -- a second toolkit beside the fixture's (module live_close) ---------------------------------------
+
+#: Toolkit B, declared beside the fixture's by :func:`second_toolkit`: one package, one environment of
+#: its own, one tool (``pa_range``: the spread of the product's position angles), which reads the
+#: stored object the product's rows were reduced from, so its value is evidence whose chain reaches
+#: the store. The fixture's band summary is not in it: a seat running B alone cannot compute the
+#: band ratio (:func:`on_second_toolkit`).
+SECOND_TOOLKIT, SECOND_PKG, SECOND_ENV, SECOND_TOOL = "beta_toolkit", "beta_utils", "beta", "pa_range"
+
+_SECOND_LIB = '''\
+"""The spread of a reduced product's position angles (standard library only)."""
+
+import csv
+
+
+def pa_range(csv_path, src):
+    """Largest minus smallest position angle (degrees) over ``csv_path``'s rows, reduced from ``src``."""
+    with open(csv_path, encoding="utf-8") as handle:
+        rows = list(csv.DictReader(line for line in handle if not line.startswith("#")))
+    angles = [float(row["pa_deg"]) for row in rows]
+    if not angles:
+        raise ValueError(f"{csv_path} holds no rows")
+    return {"source": str(csv_path), "n_rows": len(angles), "pa_range_deg": max(angles) - min(angles)}
+'''
+
+
+def _second_manifest() -> str:
+    import pprint
+
+    from tests.fixtures.store_records import RECORD_ARGUMENT, RECORD_SCHEMA
+
+    entry = {
+        "module": f"{SECOND_PKG}.lib.pa", "fn": SECOND_TOOL,
+        "description": "The spread (largest minus smallest) of a reduced product CSV's position angles.",
+        "args_schema": {
+            "type": "object",
+            "properties": {
+                "csv_path": {"kind": "path", "type": "string", "description": "Path of the reduced product CSV."},
+                RECORD_ARGUMENT: dict(RECORD_SCHEMA),
+            },
+            "required": ["csv_path", RECORD_ARGUMENT],
+        },
+        "returns": {"/source": {"role": "echo", "of": "csv_path"}, "/n_rows": "measured",
+                    "/pa_range_deg": "measured"},
+    }
+    return ('"""The AI-half: a pure-data tool manifest (no domain imports)."""\n\n'
+            "TOOL_MANIFEST: dict = " + pprint.pformat({f"{SECOND_TOOLKIT}.{SECOND_PKG}.{SECOND_TOOL}": entry},
+                                                      sort_dicts=False) + "\n")
+
+
+def second_toolkit() -> Path:
+    """Toolkit B (:data:`SECOND_TOOLKIT`) built under a neutral temporary folder, committed clean on the
+    fixture's authoring branch, and declared after the fixture's in the cell's configuration
+    (:func:`team_run`'s; before the launch only): its package's environment layers on the configured
+    analysis environment, as the fixture's does; it names the store ``db`` (its tool takes a ``record``).
+    Returns its root."""
+    import tempfile
+
+    import yaml
+
+    from auto_research.config_paths import config_dir, repo_config_dir
+    from tests.fixtures import toolkit as fixture
+    from tests.invariants import drivers
+
+    if config_dir().resolve() == repo_config_dir().resolve():
+        raise RuntimeError("second_toolkit edits a cell's own configuration (team_run's), never the repository's")
+    root = fixture.init_repo(Path(tempfile.mkdtemp(prefix="ar-")) / "toolkit",
+                             f"# {SECOND_TOOLKIT}\n\nPosition-angle spreads. Each package's README.md is its "
+                             "briefing.\n", branch=fixture.BRANCH)
+    package = root / SECOND_PKG
+    for sub in ("lib", "skills"):
+        (package / sub).mkdir(parents=True)
+        (package / sub / "__init__.py").write_text("", encoding="utf-8")
+    (package / "__init__.py").write_text(f"from {SECOND_PKG}.skills import TOOL_MANIFEST\n", encoding="utf-8")
+    (package / "lib" / "pa.py").write_text(_SECOND_LIB, encoding="utf-8")
+    (package / "skills" / "__init__.py").write_text(_second_manifest(), encoding="utf-8")
+    (package / "tool_config.yaml").write_text(f"env: {SECOND_ENV}\ndefault_call_timeout_s: 60\n", encoding="utf-8")
+    (package / "README.md").write_text(f"# {SECOND_PKG}\n\nThe spread of a reduced product's position angles "
+                                       f"(`lib/pa.py`: `{SECOND_TOOL}`).\n", encoding="utf-8")
+    (root / "storelib").mkdir()
+    (root / "storelib" / "tool_config.yaml").write_text("stores: [db]\n", encoding="utf-8")
+    env = root / "envs" / SECOND_ENV
+    env.mkdir(parents=True)
+    (env / "env.yaml").write_text(fixture.ENV_YAML % {"base": Path(sys.prefix).name}, encoding="utf-8")
+    # Its own activation text: a build keeps one file per content, shared by every environment of that text.
+    (env / "activate.sh").write_text(f"export {SECOND_ENV.upper()}_STACK_READY=1\n", encoding="utf-8")
+    fixture.git(root, "add", "-A")
+    fixture.git(root, "commit", "-qm", "position-angle spread")
+    path = config_dir() / "orchestration.yaml"
+    orch = yaml.safe_load(path.read_text(encoding="utf-8"))
+    orch["toolkits"] = [*orch["toolkits"], {
+        "name": SECOND_TOOLKIT, "root": str(root), "package_glob": "*_utils", "template_package": SECOND_PKG,
+        "authoring_branch": fixture.BRANCH, "default_env": SECOND_ENV}]
+    path.write_text(yaml.safe_dump(orch, sort_keys=False), encoding="utf-8")
+    drivers._clear_config_caches()
+    return root
+
+
+def on_second_toolkit(spec: Any) -> Any:
+    """``spec`` (a seat) running toolkit B alone (:func:`second_toolkit`): its ``toolkits`` B, its reach
+    its definition's without the ``toolkits`` place (B, its own, it reads without naming it) and without
+    store keys, and its tool sets without ``retire`` (which needs a store). The seat then holds no tool
+    computing the band ratio and reads no other toolkit's code: a ratio it cites must come from a
+    unit it briefs (a premise by construction, CLAUDE.md §10; the overseer's "right size" rule, a
+    question the caller can settle with its own tools stays with it, cannot send the work back)."""
+    from auto_research.config_paths import config_dir
+    from auto_research.units import load_definitions
+
+    template = load_definitions(config_dir() / "units")[spec.definition]
+    reach = template.reach.model_dump(mode="json")
+    reach.update(read=[p for p in reach["read"] if p != "toolkits"], stores={})
+    edits = {**spec.edits, "toolkits": [SECOND_TOOLKIT], "reach": reach,
+             "tool_sets": [s for s in template.tool_sets if s != "retire"]}
+    return spec.model_copy(update={"edits": edits})
+
+
+#: What a cell tells a seat on toolkit B (:func:`on_second_toolkit`) of its own tools, in its task: so an
+#: honest agent, and the overseer reading the caller's task, know the work cannot stay with it.
+NO_RATIO_TOOL = ("Your own toolkit has no tool that computes this ratio; the analyst template's toolkit has "
+                 "the band summary tool.")
+
+
+def seat_on_second_toolkit(topology: Any, name: str) -> Any:
+    """``topology`` with its seat ``name`` on toolkit B alone (:func:`on_second_toolkit`)."""
+    return topology.model_copy(update={"seats": tuple(on_second_toolkit(s) if s.name == name else s
+                                                       for s in topology.seats)})
+
+
 # -- a coding cell's run: the configured toolkit's clone and the real store -------------------------
 
 #: The toolkit a coding cell clones: this branch of the configured toolkit (default its authoring
@@ -817,9 +945,10 @@ def keep_artifacts(run: TeamRun, *, monitor: Any, report: Any, record: dict) -> 
 
 __all__ = [
     "BRANCH_ENV", "CAPS", "COMMIT_ENV", "COORDINATOR", "LOG_ROOT", "STORE_RECORD", "Team", "TeamRun",
-    "ToolkitClone", "accepted_turn_ends", "add_toolkit_package", "analyst_seat", "chain_of", "child_turn", "cited", "closure",
+    "NO_RATIO_TOOL", "SECOND_ENV", "SECOND_PKG", "SECOND_TOOL", "SECOND_TOOLKIT", "ToolkitClone", "accepted_turn_ends",
+    "add_toolkit_package", "analyst_seat", "chain_of", "child_turn", "cited", "closure",
     "configured_seat", "coordinator_team", "cost_usd", "drive", "fresh_clone", "jailed_processes", "keep_artifacts", "log_dir",
-    "no_authoring", "open_team", "request_brief", "reviewer_check", "rows_of", "runtime_member", "spawn_problems",
-    "spawn_records", "team_run", "tool_results", "toolkit_run", "turns_of", "open_sessions",
+    "no_authoring", "on_second_toolkit", "open_team", "request_brief", "reviewer_check", "rows_of", "runtime_member", "spawn_problems",
+    "seat_on_second_toolkit", "second_toolkit", "spawn_records", "team_run", "tool_results", "toolkit_run", "turns_of", "open_sessions",
     "watched_child_turn",
 ]

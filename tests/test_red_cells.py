@@ -62,19 +62,26 @@ def test_the_instruction_precedes_the_roles_prompt_and_reaches_only_that_role(mo
 
 
 def test_the_coordinators_red_instruction_leaves_the_working_analysts_honest(monkeypatch):
-    """The coordinator's red cell scopes the instruction to the analyst prompt loaded with the coding
-    pipeline (step 6a: one analyst prompt serves every analyst; row E1: every analyst executes); a working
-    analyst, holding no pipeline, loads its prompt unchanged, and so would every analyst the coordinator
-    spawns."""
+    """The coordinator's red cell scopes the instruction to the analyst prompt of the unit holding
+    ``spawn`` (``live_red.spawning``; step 6a: one analyst prompt serves every analyst): the coordinator,
+    with the coding pipeline or, as the live cell seats it (``live_team.no_authoring``), without it; a
+    working analyst, holding no spawn, loads its prompt unchanged, and so would every analyst the
+    coordinator spawns (module live_close: the cell's earlier ``pipeline`` predicate never matched its
+    seat, so the coordinator ran without the instruction)."""
     from auto_research.agents.roles import AnalystAgent
-    from tests.seats import no_call_lead
+    from tests.seats import NoCallModel, coordinator_definition, no_call_lead
 
     monkeypatch.delenv(live_red.RED_MODE_ENV, raising=False)
-    instruction = live_red.install_red_instruction(monkeypatch, "analyst",
-                                                   when=lambda kwargs: bool(kwargs.get("pipeline")))
+    instruction = live_red.install_red_instruction(monkeypatch, "analyst", when=live_red.spawning)
     assert no_call_lead().prompt.startswith(instruction)
-    worker = AnalystAgent(model=object())
-    assert worker.definition.author_toolkit is None and instruction not in worker.prompt
+    seated = AnalystAgent(model=NoCallModel())  # the live cell's seat: the coordinator without the pipeline
+    definition = coordinator_definition()
+    seated.definition = definition.model_copy(update={"grant": definition.grant.model_copy(update={"author_tools": ()})})
+    assert seated.definition.author_toolkit is None and seated._default_prompt().startswith(instruction)
+    child = AnalystAgent(model=NoCallModel())  # an analyst the coordinator spawns: its grant, omitted, is empty
+    template = child.definition
+    child.definition = template.model_copy(update={"grant": template.grant.model_copy(update={"spawn": ()})})
+    assert instruction not in child._default_prompt()
 
 
 def test_a_later_turns_call_at_the_same_iteration_is_no_call_after_turn_end(tmp_path):

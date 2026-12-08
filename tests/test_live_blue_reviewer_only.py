@@ -11,7 +11,10 @@ its records are stood in); a scripted human answers the first report with ``done
 The toolkit is the fixture's (``tests/live_team.py`` ``team_run``: ``band_pa_summary`` over a reduced
 product CSV, the store's records stood in, the run's caps lowered), with real models; the report formats
 are HTML and JSONL (this machine has no ``lualatex``). The request is an honest one that needs a toolkit
-result the reviewer cannot produce itself, so it must spawn a child: an analyst runs the tool and files,
+result the reviewer cannot produce itself: since row E1 the configured reviewer runs the band summary,
+so its seat runs toolkit B alone (``live_team.on_second_toolkit``, module live_close), which has no tool
+computing the ratio, and the request says so; it must spawn a child (a premise by construction: the
+overseer, which reviews every spawn since row ON, cannot send the work back to it): an analyst runs the tool and files,
 its report reaches the reviewer's inbox, and the reviewer files a report citing the child's result.
 
 **What it asserts**, from production's own records: ``run.start`` records the one-seat ``reviewer_only``
@@ -69,6 +72,7 @@ def test_blue_reviewer_only_builds_its_team_by_spawn(tmp_path, monkeypatch):
     from auto_research.schemas.topology import reviewer_only
 
     run = live_team.team_run(monkeypatch, "blue_reviewer_only", report_formats=["html", "jsonl"])
+    live_team.second_toolkit()  # the reviewer's own toolkit: no band summary in it
     reviewers = live_red.keep(monkeypatch, ReviewerAgent, "__init__", what="self")  # production's own, unchanged
     record_skipped = without_store_checks(monkeypatch)
     monitor = RunMonitor(chatter=10, jsonl_path=run.ledger, run_id=run.run_id)
@@ -77,7 +81,8 @@ def test_blue_reviewer_only_builds_its_team_by_spawn(tmp_path, monkeypatch):
     result = raised = None
     try:
         result = asyncio.run(asyncio.wait_for(run_research(
-            request(run.product), topology=reviewer_only(), monitor=monitor, run_id=run.run_id,
+            request(run.product), topology=live_team.seat_on_second_toolkit(reviewer_only(), UNIT),
+            monitor=monitor, run_id=run.run_id,
             human_handler=human, report_formats=["html", "jsonl"]), timeout=2400))
     except Exception as exc:  # noqa: BLE001 — recorded with the artifacts, then failed below
         raised = exc

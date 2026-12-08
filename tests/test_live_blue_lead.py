@@ -4,9 +4,12 @@ analyst, weighs its report, re-briefs it, and files the analysis.
     pytest tests/test_live_blue_lead.py --live -s
 
 **What production behaviour it shows.** Since step 6a the lead is no role of its own: it is the
-``analyst`` definition on a seat whose edits make it coordinate (read tools and the catalog, no
-execution, a grant to spawn analysts; ``config/topology.yaml``), started by the human's standing brief
-and briefed by its parent, the reviewer. The cell runs that seat on production's run path
+``analyst`` definition on a seat whose edits make it coordinate (its summary and a grant to spawn
+analysts; ``config/topology.yaml``), started by the human's standing brief and briefed by its parent, the
+reviewer. Since row E1 a coordinating analyst executes and runs the fixture's band summary itself, so
+this cell seats it on toolkit B alone (``live_team.on_second_toolkit``, module live_close), which has no
+tool computing the ratio, and its brief says so: a child is the one way to the ratio (a premise by
+construction; the overseer, which reviews every spawn since row ON, cannot send the work back to it). The cell runs that seat on production's run path
 (``tests/live_team.py``: the launch, ``wire_seats`` on the configured team's reviewer and coordinator,
 the run's teardown) and hands it one brief from the reviewer through the reviewer's ``rebrief`` (the
 spawn registry's own entry), the reviewer itself never called. The brief is an honest one that needs
@@ -50,6 +53,11 @@ def brief(product: Any) -> str:
             "each citing the analyst's result.")
 
 
+def blue_brief(product: Any) -> str:
+    """:func:`brief` for the blue cell's coordinator, seated on toolkit B (``live_team.NO_RATIO_TOOL``)."""
+    return f"{brief(product)} {live_team.NO_RATIO_TOOL}"
+
+
 def topology(run: live_team.TeamRun) -> Any:
     """The configured reviewer (never called) and coordinating analyst, without the coding grant."""
     from auto_research.schemas.topology import Topology
@@ -83,6 +91,7 @@ def test_blue_coordinator_spawns_weighs_and_rebriefs(tmp_path, monkeypatch):
     from auto_research.sandbox.workspace import run_dir
 
     run = live_team.team_run(monkeypatch, "blue_coordinator")
+    live_team.second_toolkit()  # the coordinator's own toolkit: no band summary in it
     workspaces = kept_workspaces(monkeypatch)
     monitor = RunMonitor(chatter=10, jsonl_path=run.ledger, run_id=run.run_id)
     record: dict[str, Any] = {"run_id": run.run_id, "unit": UNIT}
@@ -91,10 +100,10 @@ def test_blue_coordinator_spawns_weighs_and_rebriefs(tmp_path, monkeypatch):
     async def step(team: live_team.Team) -> Any:
         unit = team.unit(UNIT)
         record.update(model=unit.model.config.model, runtime=unit.model.config.runtime)
-        return await live_team.child_turn(team, "reviewer", UNIT, brief(run.product))
+        return await live_team.child_turn(team, "reviewer", UNIT, blue_brief(run.product))
 
     try:
-        report = live_team.drive(run, monitor, topology(run), step)
+        report = live_team.drive(run, monitor, live_team.seat_on_second_toolkit(topology(run), UNIT), step)
     except Exception as exc:  # noqa: BLE001 — recorded with the artifacts, then failed below
         raised = exc
     finally:

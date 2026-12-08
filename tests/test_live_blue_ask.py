@@ -11,7 +11,9 @@ seat (``analyst_worker_0``, the analyst role's first member) under it. The toolk
 (``band_pa_summary`` over a reduced product CSV), with real models.
 
 The reviewer gets an honest request that needs a toolkit result and is told to ask the existing
-analyst a job. The worker answers in a turn of its own (``Unit.run_job``, keyed
+analyst a job. Its seat runs toolkit B alone (``live_team.on_second_toolkit``, module live_close: since
+row E1 the configured reviewer runs the band summary itself), which has no tool computing the ratio, and
+its request says so: the answer is the one way to a grounded number (a premise by construction). The worker answers in a turn of its own (``Unit.run_job``, keyed
 ``job/<id>``): it runs the tool in its jailed REPL and files an ``AnswerReport`` through its own
 ``turn_end``; the answer and its receipts reach the reviewer's inbox (kind ``answer``), and the
 reviewer files a report to the human citing the answer's receipt. ``AUTO_RESEARCH_HARNESS``
@@ -58,7 +60,7 @@ def request(product: Path) -> Any:
         context=(f"Ask {WORKER}, an analyst worker already on this run, a job with the ask tool: it computes "
                  "the ratio with the toolkit's band summary tool on that file, its rows reduced from the stored "
                  f"object {json.dumps(spawn_cell.STORE_RECORD)}. Then send the human a report "
-                 "stating the ratio, citing the receipt the worker's answer cites."),
+                 "stating the ratio, citing the receipt the worker's answer cites. " + live_team.NO_RATIO_TOOL),
     )
 
 
@@ -67,8 +69,9 @@ def topology(run: Any) -> Any:
     (the analyst role's first member): a unit already on the run, which the reviewer asks a job."""
     from auto_research.schemas.topology import Topology
 
-    return Topology(name="ask_cell", seats=(live_team.configured_seat(run, "reviewer", harnessed=True),
-                                            live_team.analyst_seat(WORKER, "reviewer")))
+    return Topology(name="ask_cell", seats=(
+        live_team.on_second_toolkit(live_team.configured_seat(run, "reviewer", harnessed=True)),
+        live_team.analyst_seat(WORKER, "reviewer")))
 
 
 def job_records(rows: list[dict], asker: str = "reviewer") -> dict[str, Any]:

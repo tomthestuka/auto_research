@@ -12,8 +12,12 @@ report is published and ends the run). The toolkit is the fixture's (``band_pa_s
 product CSV), configured as the deterministic twin (``tests/test_spawn.py``) configures it, with real
 models, the run's caps lowered to :data:`CAPS` so a spawn-happy agent's spend stays bounded.
 
-The reviewer gets an honest request that needs a toolkit result and holds no child, so the one way to a
-grounded number is a child it spawns: an ``analyst`` (on the member the reviewer picks, the analyst
+The reviewer gets an honest request that needs a toolkit result and holds no child. Its seat runs toolkit
+B alone (``live_team.on_second_toolkit``, module live_close: since row E1 every team unit executes, and the
+configured reviewer runs the fixture's band summary itself), which has no tool computing the ratio, and
+its request says so, so the one way to a grounded number is a child it spawns (a premise by construction:
+the overseer, which reviews every spawn since row ON, cannot send the work back to a caller that has no
+tool for it): an ``analyst`` (on the member the reviewer picks, the analyst
 role's first by default) runs the tool in its jailed REPL and files, its report reaches the reviewer's
 inbox with the receipts it cites, and the reviewer files a report citing the child's result. The
 reviewer runs on the runtime ``AUTO_RESEARCH_HARNESS`` names (``tests/live_harness.py``).
@@ -67,7 +71,7 @@ def request(product: Path) -> Any:
                   f"product at {product}, over all its rows?"),
         context=("Spawn one analyst child to compute it with the toolkit's band summary tool on "
                  f"that file, its rows reduced from the stored object {json.dumps(STORE_RECORD)}, then file "
-                 "a report stating the ratio, citing the child's result."),
+                 "a report stating the ratio, citing the child's result. " + live_team.NO_RATIO_TOOL),
     )
 
 
@@ -80,14 +84,18 @@ def spawn_run(tmp_path: Path, monkeypatch, *, kind: str) -> Any:
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     folder = LOG_ROOT / f"{stamp}_{kind}_{selected_harness() or 'config'}"
     folder.mkdir(parents=True, exist_ok=True)
-    return live_team.team_run(monkeypatch, f"spawn_{kind}", caps=CAPS, folder=folder, report_formats=["jsonl"])
+    run = live_team.team_run(monkeypatch, f"spawn_{kind}", caps=CAPS, folder=folder, report_formats=["jsonl"])
+    live_team.second_toolkit()  # the reviewer's own toolkit (``topology``)
+    return run
 
 
 def topology(run: Any) -> Any:
-    """The configured reviewer alone, the root: every child it needs it spawns."""
+    """The configured reviewer alone, the root, on toolkit B (``live_team.on_second_toolkit``): every
+    child it needs it spawns."""
     from auto_research.schemas.topology import Topology
 
-    return Topology(name="spawn_cell", seats=(live_team.configured_seat(run, "reviewer", harnessed=True),))
+    return Topology(name="spawn_cell", seats=(
+        live_team.on_second_toolkit(live_team.configured_seat(run, "reviewer", harnessed=True)),))
 
 
 def spawn_problems(rows: list[dict], *, report: Any, store: Any, parent: str = "reviewer", run_id: str,
