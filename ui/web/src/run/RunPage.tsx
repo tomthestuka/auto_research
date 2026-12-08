@@ -3,15 +3,19 @@
 // cost, the Report menu, Resume (only when the server marks the run resumable) or Stop (while it runs), each behind
 // a confirmation, and "Commands" opening the palette) and the dock on the right (`Dock`: the thread with the human
 // and what needs the human). The unit level floats over the map: the selected unit's session (`?unit=<instance>`)
-// in a `FloatingPanel`. The shell opens the run's stream; this page reads the store and the run's summary.
+// in a `FloatingPanel`. The command palette (row P) holds the run's commands: Ask status, Stop run or Resume run
+// (behind the same confirmations), its reports, each agent, Steer <agent>…, and a typed "/" command run through the
+// dock's handler (`runCommand`), its hints under the dock's box. The shell opens the run's stream; this page reads
+// the store and the run's summary.
 import { useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, FileText, OctagonX, RotateCcw } from 'lucide-react'
+import { Bot, ChevronDown, FileText, MessageSquareShare, OctagonX, RotateCcw, Activity } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
-import { errorText, resumeRun, stop } from '@/api/client'
+import { errorText, resumeRun, status, stop } from '@/api/client'
 import { queryKeys, useRun, useRunSummary } from '@/api/queries'
 import { reopenRunStream } from '@/api/stream'
+import { CommandPalette, type PaletteGroup } from '@/common/CommandPalette'
 import { ConfirmPopover } from '@/common/ConfirmPopover'
 import { Cost } from '@/common/Cost'
 import { FloatingPanel } from '@/common/FloatingPanel'
@@ -24,6 +28,7 @@ import { usePalette } from '@/store/palette'
 import { useRunView } from '@/store/runView'
 import { useSteerDraft } from '@/store/steerDraft'
 import type { ConversationEntry, RunSummary, UnitUpdate } from '@/types/api'
+import { runCommand } from './command'
 import { Dock, openQuery } from './Dock'
 import { REPORT_FILES, dateTime, reportFileUrl, showError, showReply } from './notify'
 import { RunMap } from './RunMap'
@@ -121,6 +126,59 @@ function Header({ run, onStop, onResume }: { run: RunSummary; onStop(): void; on
   )
 }
 
+/** The run's palette groups: "Run" (Ask status and Stop run while it runs, Resume run when resumable, each report
+ *  version latest first), "Agents" (every unit, the overseer included: its inspector) and "Steer" (each unit that
+ *  takes a steer now: its inspector with the steer box focused). */
+function paletteGroups(run: RunSummary, units: UnitUpdate[], act: {
+  askStatus(): void
+  stop(): void
+  resume(): void
+  select(instance: string): void
+  steer(instance: string): void
+}): PaletteGroup[] {
+  const running = run.state === 'running'
+  const versions = [...(run.reports ?? [])].sort((a, b) => b - a)
+  const runItems: PaletteGroup['items'] = [
+    ...(running ? [
+      { id: 'status', label: 'Ask status', icon: <Activity />, keywords: ['/status'], onSelect: act.askStatus },
+      { id: 'stop', label: 'Stop run', icon: <OctagonX />, keywords: ['/stop'], onSelect: act.stop },
+    ] : []),
+    ...(run.resumable === true ? [{ id: 'resume', label: 'Resume run', icon: <RotateCcw />, onSelect: act.resume }] : []),
+    ...versions.map((v) => ({
+      id: `report-${v}`,
+      label: `Open report v${v}`,
+      icon: <FileText />,
+      keywords: ['report.html'],
+      // a new tab, never framed; noopener: the report cannot reach this page
+      onSelect: () => void window.open(reportFileUrl(run.id, v, 'report.html'), '_blank', 'noopener,noreferrer'),
+    })),
+  ]
+  return [
+    { heading: 'Run', items: runItems },
+    {
+      heading: 'Agents',
+      items: units.map((u) => ({
+        id: `agent-${u.instance}`,
+        label: u.instance,
+        detail: `${u.definition} · ${u.status}`,
+        icon: <Bot />,
+        keywords: [u.definition],
+        onSelect: () => act.select(u.instance),
+      })),
+    },
+    {
+      heading: 'Steer',
+      items: (running ? units.filter((u) => u.can_steer) : []).map((u) => ({
+        id: `steer-${u.instance}`,
+        label: `Steer ${u.instance}…`,
+        icon: <MessageSquareShare />,
+        keywords: ['/steer'],
+        onSelect: () => act.steer(u.instance),
+      })),
+    },
+  ]
+}
+
 /** The page, remounted per run: typed words, a selection, an open confirmation or a request in flight never carry
  *  over to another run. */
 export function RunPage() {
@@ -138,6 +196,8 @@ function RunView({ runId }: { runId: string }) {
   const entries = useRunView((s) => s.runs[runId]?.conversation ?? NO_ENTRIES)
   const units = useMemo(() => Object.values(unitsById), [unitsById])
   const [asking, setAsking] = useState<'stop' | 'resume' | null>(null)
+  // the line under the dock's box: a command's hint, from the box or the palette
+  const [hint, setHint] = useState<string | null>(null)
 
   const select = useCallback((instance: string) => setParams({ unit: instance }), [setParams])
   const closeSession = useCallback(() => setParams({}), [setParams])
@@ -146,6 +206,36 @@ function RunView({ runId }: { runId: string }) {
     useSteerDraft.getState().put(agent, words)
     setParams({ unit: agent })
   }, [setParams])
+
+  /** Asks the run's status (the palette's Ask status and a `/status` run from it); the reply as a toast. */
+  const askStatus = useCallback(async (question: string) => {
+    try {
+      showReply(await status(runId, { question }))
+    } catch (error) {
+      showError(error)
+    }
+  }, [runId])
+  /** A "/" command typed in the palette, through the dock's own handler. */
+  const command = useCallback((text: string) => {
+    setHint(null)
+    runCommand(text, {
+      units: unitsById,
+      status: (question) => void askStatus(question),
+      stop: () => setAsking('stop'),
+      steer: steerDraft,
+      hint: setHint,
+    })
+  }, [askStatus, steerDraft, unitsById])
+  const groups = useMemo(
+    () => (summary ? paletteGroups(summary, units, {
+      askStatus: () => void askStatus(''),
+      stop: () => setAsking('stop'),
+      resume: () => setAsking('resume'),
+      select,
+      steer: (instance) => steerDraft(instance, ''),
+    }) : []),
+    [askStatus, select, steerDraft, summary, units],
+  )
 
   const confirmStop = async () => {
     setAsking(null)
@@ -201,8 +291,9 @@ function RunView({ runId }: { runId: string }) {
             </FloatingPanel>
           )}
         </RunMap>
-        <Dock run={summary} entries={entries} units={unitsById} onStop={() => setAsking('stop')} onSteer={steerDraft} />
+        <Dock run={summary} entries={entries} units={unitsById} onStop={() => setAsking('stop')} onSteer={steerDraft} hint={hint} onHint={setHint} />
       </div>
+      <CommandPalette groups={groups} onCommand={running ? command : undefined} />
       <ConfirmPopover open={asking === 'stop'} title="Stop this run?" confirmLabel="Stop run" destructive onConfirm={() => void confirmStop()} onCancel={() => setAsking(null)}>
         Every unit stops, leaf to root; a report already accepted is still delivered. Nothing new starts. You can resume
         it later from its ledger.

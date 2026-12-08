@@ -3,12 +3,13 @@
 // panel: the request, or the open seat's form. The browser decides nothing about validity: Check and Launch ask
 // the server, and its problems (JSON pointers into what was sent) are listed and placed on their seats.
 import { useQueryClient } from '@tanstack/react-query'
-import { AlertCircle, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, FileUp, History, LayoutTemplate, Loader2, MessageSquareText, Play, ShieldCheck, X } from 'lucide-react'
+import { AlertCircle, Armchair, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, FileUp, History, LayoutTemplate, Loader2, MessageSquareText, Play, ShieldCheck, X } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { ApiError, check as checkTeam, defaultTopology as fetchDefaultTopology, errorText, launchRun, resumeRun, runTopology } from '@/api/client'
 import { queryKeys, useDefaultTopology, useRuns, useTemplates } from '@/api/queries'
+import { CommandPalette, type PaletteGroup } from '@/common/CommandPalette'
 import { StatusDot } from '@/common/StatusDot'
 import { Button } from '@/components/ui/button'
 import {
@@ -383,6 +384,28 @@ function SidePanel() {
   )
 }
 
+/** The page's palette groups (row P): "Seats" (each seat: its form) and "Team" (Check, Launch: the header's own). */
+function DesignPalette({ onCheck, onLaunch, disabled }: { onCheck(): void; onLaunch(): void; disabled: boolean }) {
+  const seats = useDesign((s) => s.topology?.seats)
+  const select = useDesign((s) => s.select)
+  const groups = useMemo<PaletteGroup[]>(() => [
+    {
+      heading: 'Seats',
+      items: (seats ?? []).map((seat, i) => ({
+        id: `seat-${i}`, label: seat.name, detail: seat.definition, icon: <Armchair />, onSelect: () => select(i),
+      })),
+    },
+    {
+      heading: 'Team',
+      items: [
+        { id: 'check', label: 'Check', icon: <ShieldCheck />, disabled: !seats || disabled, onSelect: onCheck },
+        { id: 'launch', label: 'Launch', icon: <Play />, disabled: !seats || disabled, onSelect: onLaunch },
+      ],
+    },
+  ], [disabled, onCheck, onLaunch, seats, select])
+  return <CommandPalette groups={groups} />
+}
+
 function DesignView() {
   const store = useDesignStore()
   const topology = useDesign((s) => s.topology)
@@ -468,6 +491,7 @@ function DesignView() {
         </aside>
       </div>
       {dialog}
+      <DesignPalette onCheck={() => void runCheck()} onLaunch={() => void launch()} disabled={checking || busy} />
     </div>
   )
 }

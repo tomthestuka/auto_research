@@ -5,7 +5,8 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import { xtest } from '@/test/xfail'
 import { renderAt } from '@/test/render'
-import { message, openRun } from '@/test/openRun'
+import { conversation, message, openRun } from '@/test/openRun'
+import { useSidebarChoice } from '@/store/sidebar'
 import { requestsTo } from '@/test/server'
 
 const palette = () => screen.findByRole('dialog', { name: 'Commands' })
@@ -123,5 +124,46 @@ describe('row P — the command palette', () => {
     await user.keyboard('{Control>}k{/Control}')
     await user.click(await option('Check'))
     await waitFor(() => expect(requestsTo('POST', '/api/design/check')).toHaveLength(1))
+  })
+})
+
+describe('row P — added after the code', () => {
+  test('P7 a "/" command typed in the palette is its first item, selected, and runs through the dock\'s handler', async () => {
+    const { user } = await openRun('/runs/r-live')
+    await user.keyboard('{Control>}k{/Control}')
+    await user.keyboard('/status why so slow')
+    const first = within(await palette()).getAllByRole('option')[0]
+    expect(first).toHaveAccessibleName(/^Run \/status why so slow/)
+    expect(first).toHaveAttribute('aria-selected', 'true')
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/status')[0]?.body).toEqual({ question: 'why so slow' }))
+    expect(screen.queryByRole('dialog', { name: 'Commands' })).not.toBeInTheDocument()
+  })
+
+  test('P7 a palette command\'s hint shows under the dock\'s box; nothing sent', async () => {
+    const { user } = await openRun('/runs/r-live')
+    await user.keyboard('{Control>}k{/Control}')
+    await user.keyboard('/steer zz hello{Enter}')
+    expect(await within(await conversation()).findByRole('status')).toHaveTextContent(/No agent named zz/)
+    expect(requestsTo('POST', '/api/runs/r-live/steer')).toHaveLength(0)
+  })
+
+  test('P8 a run not running runs no typed command from the palette', async () => {
+    const { user } = await openRun('/runs/r-stopped')
+    await user.keyboard('{Control>}k{/Control}')
+    await user.keyboard('/status')
+    expect(within(await palette()).queryByRole('option', { name: /^Run / })).not.toBeInTheDocument()
+  })
+
+  test('P9 the sidebar choice is kept in this browser and the item says what it will do next', async () => {
+    useSidebarChoice.setState({ open: true })
+    const { user } = renderAt('/new')
+    await screen.findByRole('textbox', { name: 'Question' })
+    await user.keyboard('{Control>}k{/Control}')
+    await user.click(await option('Collapse sidebar'))
+    expect(window.localStorage.getItem('auto_research.sidebar')).toBe('closed')
+    await user.keyboard('{Control>}k{/Control}')
+    await user.click(await option('Expand sidebar'))
+    expect(window.localStorage.getItem('auto_research.sidebar')).toBe('open')
   })
 })

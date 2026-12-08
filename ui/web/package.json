@@ -24,6 +24,7 @@
     "@xyflow/react": "^13.0.3",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "cmdk": "^1.1.1",
     "lucide-react": "^1.88.0",
     "radix-ui": "^1.8.3",
     "react": "^19.3.1",
