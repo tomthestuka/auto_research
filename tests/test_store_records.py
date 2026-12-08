@@ -396,11 +396,11 @@ def test_a_bucket_request_has_no_key_and_a_header_is_no_request():
 
 
 def test_an_object_input_renders_with_its_store_and_version():
-    from auto_research.report.html import _input_html
+    from auto_research.report.html import _store_step
     from auto_research.schemas.artifacts import InputFile, StoreObject
 
     obj = StoreObject(store="db", bucket="data", key="k/s/a.dat", version_id="V1", size=3, sha256="0" * 64)
-    html = _input_html(InputFile(object=obj, sha256="0" * 64, basis="object"), {})
+    html = _store_step(InputFile(object=obj, sha256="0" * 64, basis="object"), full=True)
     assert "a.dat" in html and "data/k/s/a.dat" in html and "V1" in html
 
 
