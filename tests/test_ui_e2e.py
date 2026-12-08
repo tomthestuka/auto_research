@@ -52,10 +52,12 @@ def _run_link(page, state: str):
 # ── configure, check, launch, duplicate ─────────────────────────────────────────────────────
 
 
+@pytest.mark.xfail(strict=True, reason="row LV6b-P (ui_e2e): the launch ping recorded on a UI-only edge")
 def test_a_run_is_configured_checked_and_launched_from_the_design_view_and_a_duplicate_is_offered(
         tmp_path, monkeypatch, browser):
     """E2-1, E2-7: the default team loads; an edited seat field the launch check refuses is shown on its seat;
-    fixed, Check finds no problem; Launch opens the run's page; the same launch again opens the blocking
+    fixed, Check finds no problem; Launch opens the run's page, where the launch's channel ping is answered;
+    the same launch again opens the blocking
     duplicate popover, whose "Open it" goes to the running run."""
     from tests.ui_e2e import site, team
 
@@ -80,6 +82,15 @@ def test_a_run_is_configured_checked_and_launched_from_the_design_view_and_a_dup
         run_id = re.search(r"/runs/([^/?]+)", page.url)[1]
         expect(_run_link(page, "running")).to_be_visible(timeout=60_000)
         assert crew.running(run_id), "the launched run holds its run lock"
+        # Row LV6b-P (the user's ruling (a)): the launch's channel ping is a question on the page, answered
+        # there within its window; production's ``human_channel`` check then passes and the run starts.
+        talk = page.get_by_role("region", name="Conversation")
+        expect(talk.get_by_text(re.compile("confirm this run's human-response channel"))).to_be_visible(timeout=60_000)
+        talk.get_by_role("textbox", name="Message").fill("yes")
+        talk.get_by_role("button", name="Send").click()
+        checked = crew.wait_for(run_id, "preflight.human_channel")
+        assert checked["data"].get("ok") is True, checked["data"]
+        crew.wait_for(run_id, "run.start")
 
         page.get_by_role("navigation", name="Runs").get_by_role("link", name=re.compile("New run")).click()
         page.get_by_role("textbox", name="Question").fill(QUESTION)
