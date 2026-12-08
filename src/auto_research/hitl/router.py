@@ -35,6 +35,23 @@ from auto_research.run_control import WAKING_KINDS
 
 #: The human's address on the channel.
 HUMAN = "human"
+#: The asker of the launch's channel ping (``hitl.resolve.make_human_channel_check``): its question is on the
+#: ledger as a seat's is, but it is no unit (no inbox, no message counter reads it).
+PREFLIGHT = "preflight"
+
+
+def question_line(query: Any, *, attachments: Iterable[str] = ()) -> dict[str, Any]:
+    """The data of the ``channel.message`` line that puts ``query`` (a ``HumanQuery``) to the human: one shape
+    for a seat's question and the launch ping, which the UI's fold and :func:`open_queries` read."""
+    return {"from": query.asked_by, "to": HUMAN, "route": "human", "kind": query.kind, "query_id": query.id,
+            "text": query.message, "attachments": list(attachments)}
+
+
+def reply_line(query_id: str, response: Any, *, files: Iterable[str] = ()) -> dict[str, Any]:
+    """The data of the ``channel.reply`` line that closes question ``query_id`` with the human's ``response``
+    (a ``HumanResponse``), naming where it came from (``source``)."""
+    return {"query_id": query_id, "answer": response.answer or "", "files": list(files),
+            "notes": list(getattr(response, "notes", ()) or ()), "source": getattr(response, "source", None)}
 
 #: What a seat must offer the router to be resumed: its key, whether a finished turn was kept,
 #: and the coroutine that runs that turn's loop again.
@@ -287,9 +304,7 @@ class SeatRouter:
         await self._record(
             "channel.message", level=3, actor=sender,
             summary=f"{sender} → human: {query.headline}",
-            data={"from": sender, "to": HUMAN, "route": "human", "kind": query.kind,
-                  "query_id": query.id, "text": text,
-                  "attachments": [a.handle for a in attachments]},
+            data=question_line(query, attachments=[a.handle for a in attachments]),
         )
         sent = (
             "Sent to the human. Their reply arrives as a message; keep working, or call "
@@ -386,9 +401,7 @@ class SeatRouter:
         await self._record(
             "channel.reply", level=3, actor=query.asked_by,
             summary=f"human → {query.asked_by}: {_cap(response.answer or '', 80)}",
-            data={"query_id": query.id, "answer": response.answer or "",
-                  "files": minted, "notes": list(getattr(response, "notes", ()) or ()),
-                  "source": getattr(response, "source", None)},
+            data=reply_line(query.id, response, files=minted),
         )
 
     # ── resuming a dormant seat ──────────────────────────────────────────────
@@ -734,4 +747,4 @@ def _utc(value: Any) -> str:
         return "an unrecorded time"
 
 
-__all__ = ["ANSWER_PREFIX", "HUMAN", "OpenQuery", "QUERY_CLOSED", "SeatRouter", "StoppedSeat", "open_queries"]
+__all__ = ["ANSWER_PREFIX", "HUMAN", "OpenQuery", "PREFLIGHT", "QUERY_CLOSED", "SeatRouter", "StoppedSeat", "open_queries", "question_line", "reply_line"]

@@ -15,6 +15,14 @@ import { clock, showError, showReply } from './notify'
 
 const SOURCE: Record<string, string> = { ui: 'via this page', telegram: 'via Telegram', cli: 'via the terminal' }
 
+/** The launch ping's asker (`hitl.router.PREFLIGHT`): its question proves the run's remote channel, so it is
+ *  answered there only; the page shows it read-only and never answers it (row LV6b-P, the user's ruling). */
+export const LAUNCH_PING = 'preflight'
+
+function OnChannel() {
+  return <span className="text-[10.5px]">answer it on the run's channel</span>
+}
+
 function Who({ name, at, extra }: { name: string; at: string; extra?: React.ReactNode }) {
   return (
     <p className="mb-1 flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
@@ -49,7 +57,7 @@ function Entry({ runId, e }: { runId: string; e: ConversationEntry }) {
             <Scale className="size-3.5" />
           </span>
           <div className="min-w-0 flex-1">
-            <Who name={e.sender ?? 'unit'} at={e.at} extra={e.open ? <Waiting /> : e.open === false ? <span className="text-[10.5px]">answered</span> : null} />
+            <Who name={e.sender ?? 'unit'} at={e.at} extra={e.open ? (e.sender === LAUNCH_PING ? <OnChannel /> : <Waiting />) : e.open === false ? <span className="text-[10.5px]">answered</span> : null} />
             <div className={cn('rounded-2xl rounded-tl-md border bg-card px-3.5 py-2.5', e.open && 'border-status-waiting/60 shadow-[0_0_0_3px_var(--status-waiting-bg)]')}>
               <Segments segments={e.text} />
             </div>
@@ -108,11 +116,13 @@ const COMMANDS = [
   { cmd: '/stop', text: 'Stop the run, leaf to root (asks first)', fill: '/stop' },
 ] as const
 
-/** The latest question or report the server marks open (`open` true, with a query id). */
+/** The latest question or report the server marks open (`open` true, with a query id), the launch ping excepted
+ *  (answered on the run's channel only). */
 export function openQuery(entries: ConversationEntry[]): ConversationEntry | undefined {
   let found: ConversationEntry | undefined
   for (const e of entries) {
-    if ((e.kind === 'question' || e.kind === 'report') && e.open === true && e.query_id && (!found || e.seq > found.seq)) found = e
+    if ((e.kind === 'question' || e.kind === 'report') && e.open === true && e.query_id && e.sender !== LAUNCH_PING
+        && (!found || e.seq > found.seq)) found = e
   }
   return found
 }

@@ -179,3 +179,42 @@ def test_on_a_channel_attended_run_the_launch_ping_is_recorded_and_only_the_chan
     replies = [r for r in rows if r["event"] == "channel.reply" and r["data"].get("query_id") == query_id]
     assert len(replies) == 1 and replies[0]["data"].get("source") != "ui", replies
     assert open_queries(rows) == [], "closed once the channel answered"
+
+
+def test_the_launch_ping_counts_toward_no_message_and_raises_nobody(runtime):
+    """Review LV6b-P #1: the ping's question and answer on a channel-attended run, as the check writes them,
+    count toward no unit's message (``run.metrics``) and no HITL raise (the run summary): ``preflight`` is no
+    unit; the two modules' spelling of the asker is the router's."""
+    from auto_research import run_access
+    from auto_research.hitl.router import PREFLIGHT
+    from auto_research.monitor import metrics, summary
+    from tests.doubles import ScriptedHuman
+
+    rows, error, _ = _preflight_ping("ping-m", ScriptedHuman(["here"]), timeout_s=20)
+    assert error is None and any(r["event"] == "channel.reply" for r in rows), rows
+    assert metrics.PREFLIGHT == summary.PREFLIGHT == PREFLIGHT
+    assert metrics.ledger_metrics(run_access.ledger_path("ping-m"))["messages"] == {}
+    assert summary.summarize_jsonl(run_access.ledger_path("ping-m"))["hitl_raises"] == 0
+
+
+def test_a_ping_a_killed_launch_left_open_is_closed_before_the_next_is_asked(runtime):
+    """Review LV6b-P #2: a launch killed while its ping waited leaves the question open on the ledger (its
+    ``channel.message`` and nothing after); the run's next ping closes it ``channel.reply.unanswered`` first,
+    so the page holds one live question and a resume tells no unit of a ping."""
+    from auto_research import run_access
+    from auto_research.hitl.router import PREFLIGHT, open_queries, question_line
+    from auto_research.schemas import HumanQuery
+    from tests.doubles import ScriptedHuman
+
+    async def killed() -> None:
+        monitor = RunMonitor(run_id="ping-k", jsonl_path=run_access.ledger_path("ping-k"), chatter=10)
+        stale = HumanQuery(kind="blocked", asked_by=PREFLIGHT, message="Reply to confirm.")
+        await monitor.record("channel", "channel.message", level=3, actor=PREFLIGHT, summary="the killed ping",
+                             data=question_line(stale))
+        return stale.id
+
+    stale_id = asyncio.run(killed())
+    rows, error, _ = _preflight_ping("ping-k", ScriptedHuman(["here"]), timeout_s=20)
+    assert error is None, error
+    assert [r["data"]["query_id"] for r in rows if r["event"] == "channel.reply.unanswered"] == [stale_id]
+    assert open_queries(rows) == []

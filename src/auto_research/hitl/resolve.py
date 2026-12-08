@@ -208,40 +208,55 @@ def response_timeout_s() -> float:
 
 def make_human_channel_check(
     handler: HumanHandler, *, timeout_s: float | None = None
-) -> Callable[[], Awaitable[None]]:
+) -> Callable[[], Awaitable[str | None]]:
     """Build the launch-time preflight check that the human channel round-trips (#5).
 
     Returns an async zero-arg check that pings ``handler`` and **passes only when a non-empty
     reply comes back** within ``timeout_s``; raises otherwise so the launch fails before any
     model spend. Registered by the preflight only when a handler is resolved (non-headless).
 
-    The ping tests the channel itself (row T4, main's ruling 1): through a human edge it pings the edge's
-    channel, so a channel error fails the launch at once, naming it, and the UI never stands in for the
-    channel's test; a UI-only edge (no channel) is pinged as it is, its answer coming from the UI.
+    The ping proves the remote channel (the user's ruling, row LV6b-P of ui_e2e; row T4, main's ruling 1):
+    through a human edge it pings the edge's channel, so a channel error fails the launch at once, naming it.
+    The UI may see the ping but never answers it: on an edge with a channel the ping is also written on the
+    run's ledger as a seat's question is (``channel.message`` to ``human`` from :data:`~auto_research.hitl.
+    router.PREFLIGHT`, after the channel took the ask) and closed by the line that closes one (``channel.reply``
+    with the channel's source, ``channel.reply.timeout`` at the window, ``channel.reply.error`` otherwise, a
+    cancelled launch included), and the edge refuses a UI answer for it; a ping a killed launch of the run
+    left open is closed ``channel.reply.unanswered`` first. On ``ui`` alone (an edge with no channel) there is
+    no remote channel to prove: nothing is asked or written, and the check returns its note, "not
+    applicable". Not run once an earlier check failed (:attr:`check.not_run_after_failure`, main's #9).
     """
     from auto_research.hitl.edge import HumanEdge
 
     limit = timeout_s if timeout_s is not None else ping_timeout_s()
-    if isinstance(handler, HumanEdge) and handler.inner is not None:
-        handler = handler.inner
+    edge = handler if isinstance(handler, HumanEdge) else None
+    if edge is not None and edge.inner is None:
+        async def not_applicable() -> str:
+            return "not applicable: the run is attended on the UI alone, so there is no remote channel to prove"
+
+        not_applicable.not_run_after_failure = "not sent"  # type: ignore[attr-defined]
+        return not_applicable
+    channel = edge.inner if edge is not None else handler
 
     async def check() -> None:
+        from auto_research.hitl.router import PREFLIGHT, question_line, reply_line
+
         query = HumanQuery(
             kind="blocked",
-            asked_by="preflight",
+            asked_by=PREFLIGHT,
             message="Reply to confirm this run's human-response channel is live.",
         )
         # The connector's own start-up (Telegram: getMe, deleteWebhook, setMyCommands) runs before
         # the window, so the window measures only the human's reply, and a slow or failing start
         # says so itself (D2 ruling).
-        start = getattr(handler, "start", None)
+        start = getattr(channel, "start", None)
         if callable(start):
             try:
                 started = start()
                 if inspect.isawaitable(started):
                     await started
             except Exception as exc:  # noqa: BLE001 — named as the channel's start, not the human
-                closer = getattr(handler, "aclose", None)
+                closer = getattr(channel, "aclose", None)
                 if callable(closer):  # what the failed start opened is closed here (D1b)
                     try:
                         closed = closer()
@@ -259,23 +274,79 @@ def make_human_channel_check(
             f"reply to it to start the run (waiting up to {limit:.0f}s).",
             flush=True,
         )
+        ledger = edge.monitor if edge is not None else None
+        # The line that closes the recorded ping: the launch's own stop unless an outcome below replaces it.
+        closing: tuple[str, int, dict] = ("channel.reply.error", 2, {"error": "the launch stopped before a reply"})
+        if ledger is not None:
+            for stale in _open_pings(ledger):  # a killed launch's ping: the page holds one live question
+                await _record_ping(ledger, "channel.reply.unanswered", level=3, data={"query_id": stale},
+                                   summary="an earlier launch's ping closed unanswered: its process ended")
+        if edge is not None:
+            edge.pinging(query.id, True)
+        asked = asyncio.ensure_future(resolve_human(channel, query))
         try:
-            response = await asyncio.wait_for(resolve_human(handler, query), timeout=limit)
+            if ledger is not None:  # after the ask, as a seat's question is (hitl.router)
+                await _record_ping(ledger, "channel.message", level=3, data=question_line(query),
+                                   summary=f"preflight → human: {query.headline}")
+            response = await asyncio.wait_for(asked, timeout=limit)
+            closing = ("channel.reply", 3, reply_line(query.id, response.model_copy(
+                update={"source": response.source or channel_of(channel)})))
         except TimeoutError as exc:
+            closing = ("channel.reply.timeout", 3, {})
             raise RuntimeError(
                 f"the human-response channel did not reply within {limit:.0f}s. Confirm the "
                 "channel is reachable and someone replies to the launch ping; or set "
                 "human_channel='none' (headless) to skip the channel."
             ) from exc
         except Exception as exc:  # noqa: BLE001 — keep the connector's directive, add an escape hatch
+            closing = ("channel.reply.error", 2, {"error": repr(exc)})
             raise RuntimeError(
                 f"the human-response channel ping failed: {exc} "
                 "(or set human_channel='none' for a headless run, 'cli' for an attended terminal)."
             ) from exc
+        finally:
+            if not asked.done():
+                asked.cancel()
+            if edge is not None:
+                edge.pinging(query.id, False)
+            if ledger is not None:
+                event, level, data = closing
+                await _record_ping(ledger, event, level=level, summary=_CLOSED_SUMMARY[event],
+                                   data={"query_id": query.id, **data})
         if not response.answer.strip():
             raise RuntimeError(
                 "the human-response channel returned an empty reply; reply with any text to "
                 "confirm it is live, or set human_channel='none' to skip the channel."
             )
 
+    check.not_run_after_failure = "not sent"  # type: ignore[attr-defined]
     return check
+
+
+#: The summary of each line that closes the launch ping on the ledger.
+_CLOSED_SUMMARY = {
+    "channel.reply": "human → preflight: the launch ping answered on the channel",
+    "channel.reply.timeout": "no human reply to the launch ping within its window",
+    "channel.reply.error": "the launch ping closed without a reply",
+}
+
+
+def _open_pings(monitor: Any) -> list[str]:
+    """The ids of the launch pings the run's ledger holds open (``hitl.router.open_queries``, asked by
+    ``preflight``): a launch killed while its ping waited; none for a monitor writing no ledger file."""
+    from auto_research.hitl.router import PREFLIGHT, open_queries
+    from auto_research.monitor.events import read_rows
+
+    path = getattr(monitor, "jsonl_path", None)
+    if path is None or not Path(path).is_file():
+        return []
+    return [query.query_id for query in open_queries(read_rows(path)) if query.asked_by == PREFLIGHT]
+
+
+async def _record_ping(monitor: Any, event: str, *, level: int, summary: str, data: dict) -> None:
+    """One line of the launch ping on the run's ledger, actor ``preflight`` (its asker); shielded, so a
+    cancelled launch still closes the question it opened."""
+    from auto_research.hitl.router import PREFLIGHT
+
+    await asyncio.shield(monitor.record("channel", event, level=level, actor=PREFLIGHT,
+                                        summary=summary, data=data))

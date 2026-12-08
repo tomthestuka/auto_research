@@ -139,6 +139,20 @@ describe('row R — run view', () => {
     expect(requestsTo('POST', '/api/runs/r-live/answer')[0].body).toEqual({ query_id: 'q1', text: 'Use 2-8 keV.' })
   })
 
+  test('R5 the launch ping from preflight is shown read-only: no answer box takes it (row LV6b-P)', async () => {
+    const { conn, user } = await open('/runs/r-live')
+    conn.send('conversation', 200, { ...f.conversation[0], seq: 200, sender: 'preflight', query_id: 'ping1',
+      text: [{ type: 'plain', text: "Reply to confirm this run's human-response channel is live." }] })
+    const conv = await conversation()
+    await within(conv).findByText(/confirm this run's human-response channel/)
+    expect(conv).toHaveTextContent(/answer it on the run's channel/)
+    expect(within(conv).queryByText(/answers preflight/)).not.toBeInTheDocument()
+    expect(await message()).not.toHaveAttribute('placeholder', expect.stringMatching(/preflight/))
+    await user.type(await message(), 'Use 2-8 keV.{Enter}')
+    await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/answer')).toHaveLength(1))
+    expect(requestsTo('POST', '/api/runs/r-live/answer')[0].body).toEqual({ query_id: 'q1', text: 'Use 2-8 keV.' })
+  })
+
   test('R5 a refused answer shows its reason', async () => {
     server.use(http.post('*/api/runs/:runId/answer', () => HttpResponse.json({ reason: 'the question is no longer open' }, { status: 409 })))
     const { user } = await open('/runs/r-live')
