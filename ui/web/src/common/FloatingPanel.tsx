@@ -74,8 +74,8 @@ export function FloatingPanel({ label, title, closeLabel, onClose, children }: F
       // nowheel / nopan / nodrag: a scroll or a drag inside the panel stays in it, the map does not move; its foot
       // stays clear of the zoom controls (bottom right). Inline: React Flow's panel CSS is unlayered.
       // from xl over the map's right part; below it, over the dock (fixed to the window's right edge, under the top
-      // bar, the dock's width less its margin), so the map keeps its whole width (main's finding, 2026-12-08)
-      className="nowheel nopan nodrag flex w-[336px] max-xl:fixed! max-xl:top-14! max-xl:right-0! max-xl:bottom-0! max-xl:z-30 xl:w-[400px] xl:max-w-[calc(100%-1.5rem)]"
+      // bar, exactly the dock's 360px), so the map keeps its whole width (main's finding, 2026-12-08)
+      className="nowheel nopan nodrag flex w-[360px] max-xl:fixed! max-xl:top-14! max-xl:right-0! max-xl:bottom-0! max-xl:m-0! max-xl:z-30 xl:w-[400px] xl:max-w-[calc(100%-1.5rem)]"
       style={{ margin: 12, bottom: '5.5rem' }}
     >
       <section
