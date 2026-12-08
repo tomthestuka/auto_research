@@ -171,6 +171,7 @@ def test_a_run_is_watched_steered_and_answered_from_the_run_view(tmp_path, monke
 # ── stop, resume ────────────────────────────────────────────────────────────────────────────
 
 
+@pytest.mark.xfail(strict=True, reason="row LV6b-R (ui_e2e): run.start and run.resume name who asked")
 def test_a_run_is_stopped_and_resumed_from_the_browser(tmp_path, monkeypatch, browser):
     """E2-5, E2-6 (``ui_hold``): leg 1's root holds its model call; Stop behind its popover stops the run and
     its units; Resume behind its popover runs leg 2, whose root files; "done" finishes it."""
@@ -201,6 +202,10 @@ def test_a_run_is_stopped_and_resumed_from_the_browser(tmp_path, monkeypatch, br
         conversation.get_by_role("textbox", name="Message").fill("done")
         conversation.get_by_role("button", name="Send").click()
         expect(_run_link(page, "finished")).to_be_visible(timeout=120_000)
+        # Row LV6b-R: the launch and the resume went through the UI server's path (``run_access``): ``ui``.
+        rows = crew.ledger(run_id)
+        assert [r["data"].get("requested_by") for r in rows if r["event"] == "run.start"] == ["ui", "ui"]
+        assert [r["data"].get("requested_by") for r in rows if r["event"] == "run.resume"] == ["ui"]
 
 
 def test_a_resume_of_a_run_recorded_in_an_older_shape_is_refused_with_why(tmp_path, monkeypatch):

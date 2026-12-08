@@ -844,6 +844,7 @@ def test_a_resume_attended_otherwise_than_its_launch_is_refused_naming_the_chann
 
 
 @pytest.mark.slow  # two detached backends, two spawned children
+@pytest.mark.xfail(strict=True, reason="row LV6b-R (ui_e2e): run.start and run.resume name who asked")
 def test_a_reviewer_only_run_builds_its_team_by_spawn_is_killed_and_resumes_to_the_human(tmp_path, monkeypatch):
     """Step 6a row X: a topology launched from code, the reviewer alone (``schemas.topology.reviewer_only``),
     through production's CLI and its launch checks: the reviewer spawns a librarian and an analyst, which
@@ -866,6 +867,9 @@ def test_a_reviewer_only_run_builds_its_team_by_spawn_is_killed_and_resumes_to_t
     starts = _of(rows, "run.start")  # each life records its start, on the topology the launch recorded
     assert len(starts) == 2 and all(r["data"]["topology"] == starts[0]["data"]["topology"] for r in starts)
     assert starts[0]["data"]["topology"]["name"] == "reviewer_only" and len(starts[0]["data"]["topology"]["seats"]) == 1
+    # Row LV6b-R: who asked, on the launch and the resume: code (``run_research_nohup``) is ``python``.
+    assert [r["data"].get("requested_by") for r in starts] == ["python", "python"], starts
+    assert [r["data"].get("requested_by") for r in _of(rows, "run.resume")] == ["python"]
     summaries = _of(rows, "preflight.summary")
     assert len(summaries) == 2 and all(not r["data"]["failed"] for r in summaries)
     # Each child opened once, by its spawn, under its parent and spawning call (a kill leaves it open; the
@@ -882,3 +886,37 @@ def test_a_reviewer_only_run_builds_its_team_by_spawn_is_killed_and_resumes_to_t
     (report,) = [r["data"] for r in _of(rows, "spawn.report") if r["data"]["instance"] == TABULATOR]
     assert report["handles"] and report["handles"][0] in " ".join(done.verdict.key_findings)
     assert [r["event"] for r in rows].count("run.finish") == 1 and len(_of(rows, "run.resume")) == 1
+
+
+@pytest.mark.xfail(strict=True, reason="row LV6b-R (ui_e2e): run.start and run.resume name who asked")
+def test_a_run_typed_at_the_shell_records_that_the_cli_asked(tmp_path, monkeypatch):
+    """Row LV6b-R: ``python -m auto_research`` typed by a person (no launcher's word on its command line) records
+    ``requested_by: cli`` on ``run.start``. The backend is production's CLI through ``tests.resume_backend`` (the
+    run's outside faked), started here as a shell starts it; stopped by SIGTERM once it started."""
+    import os
+    import signal
+    import time
+
+    from auto_research import run_access
+    from tests.resume_backend import RELEASE_ENV, prepare
+
+    prepare(tmp_path, monkeypatch)
+    run_id = "typed-at-the-shell"
+    (tmp_path / "release").mkdir()
+    env = {**os.environ, "AR_RESUME_SCENARIO": "ui_hold", "AR_RESUME_LEG": "1", "AR_RESUME_KILL": "",
+           "AR_RESUME_CALLS": str(tmp_path / "calls.jsonl"), RELEASE_ENV: str(tmp_path / "release")}
+    process = subprocess.Popen([sys.executable, "-m", "tests.resume_backend", QUESTION, "--run-id", run_id,
+                                "--human", "none"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    try:
+        deadline = time.monotonic() + 240
+        starts: list = []
+        while not starts and time.monotonic() < deadline and process.poll() is None:
+            path = run_access.ledger_path(run_id)
+            starts = _of(_rows(path), "run.start") if path.is_file() else []
+            time.sleep(0.5)
+        assert starts, "the run started"
+        assert starts[0]["data"].get("requested_by") == "cli", starts[0]["data"]
+    finally:
+        if process.poll() is None:
+            process.send_signal(signal.SIGTERM)
+            process.wait(timeout=120)
