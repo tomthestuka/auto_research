@@ -6,6 +6,7 @@ import { server, resetRecorded } from './server'
 import { resetStreams } from './stream'
 import { resetRunViewStore } from '@/store/runView'
 import { usePalette } from '@/store/palette'
+import { SIDEBAR_KEY, useSidebarChoice } from '@/store/sidebar'
 import { useSteerDraft } from '@/store/steerDraft'
 import { useAuth } from '@/store/auth'
 
@@ -18,7 +19,9 @@ afterEach(() => {
   resetRecorded()
   resetStreams()
   resetRunViewStore()
-  usePalette.setState({ open: false })
+  usePalette.setState({ open: false, text: '' })
+  window.localStorage.removeItem(SIDEBAR_KEY)
+  useSidebarChoice.setState({ open: null })
   useSteerDraft.setState({ drafts: {} })
   useAuth.setState({ signedOut: false })
 })

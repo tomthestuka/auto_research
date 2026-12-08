@@ -4,9 +4,11 @@
 // dividers; a steer's lines stay with the unit, in its inspector), and one message box. While a question or a
 // report awaits the human (`openQuery`), it is pinned at the top as region "Needs you", holding the message box;
 // otherwise the box sits at the dock's foot: one box at a time (main's ruling 2). Plain text answers the pinned
-// entry by its query id; "/" in the empty box opens the command palette; `/status [q]` and `/stop` are parsed on
-// Send, and `/steer <agent> <text>` opens that agent's inspector with the words in its steer box, unsent (main's
-// ruling 3). Which entry is open is the server's flag; the browser only picks the latest.
+// entry by its query id; "/" in the empty box opens the command palette holding "/" (call C-1: a command typed on
+// lands there); a command sent from the box runs through `runCommand` (run/command.ts), the palette's handler too:
+// `/status [q]` asks, `/stop` confirms, `/steer <agent> <text>` opens that agent's inspector with the words in its
+// steer box, unsent (main's ruling 3); its hints show under the box. Which entry is open is the server's flag; the
+// browser only picks the latest.
 import { ArrowUp, CircleCheck, ExternalLink, MessageCircleQuestion, MessagesSquare, Pin, Scale, Send } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { answer, reportUrl, status } from '@/api/client'
@@ -16,6 +18,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import { usePalette } from '@/store/palette'
 import type { ConversationEntry, RunSummary, TalkReply, UnitUpdate } from '@/types/api'
+import { COMMAND_WORDS, runCommand } from './command'
 import { clock, showError, showReply } from './notify'
 
 const SOURCE: Record<string, string> = { ui: 'via this page', telegram: 'via Telegram', cli: 'via the terminal' }
@@ -41,9 +44,6 @@ export function openQuery(entries: ConversationEntry[]): ConversationEntry | und
 export function waitingCount(entries: ConversationEntry[]): number {
   return entries.filter(awaitsHuman).length
 }
-
-/** The commands the box parses, named in its hints. */
-const COMMAND_WORDS = 'The commands are /status [question], /steer <agent> <text> and /stop; ⌘K lists every command.'
 
 function OnChannel() {
   return <span className="text-[10.5px]">answer it on the run's channel</span>
@@ -213,9 +213,12 @@ export interface DockProps {
   onStop(): void
   /** Opens `agent`'s inspector with `words` placed in its steer box, unsent. */
   onSteer(agent: string, words: string): void
+  /** The line under the box (a command's hint), the page's so the palette's commands answer here too. */
+  hint: string | null
+  onHint(hint: string | null): void
 }
 
-export function Dock({ run, entries, units, onStop, onSteer }: DockProps) {
+export function Dock({ run, entries, units, onStop, onSteer, hint, onHint: setHint }: DockProps) {
   const running = run.state === 'running'
   const open = openQuery(entries)
   // only a running run can take an answer: a run not running draws every entry in the thread
@@ -223,12 +226,9 @@ export function Dock({ run, entries, units, onStop, onSteer }: DockProps) {
   const thread = entries.filter((e) => e.command !== 'steer')
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
-  const [hint, setHint] = useState<string | null>(null)
   const box = useRef<HTMLTextAreaElement>(null)
   const dock = useRef<HTMLElement>(null)
   const end = useRef<HTMLDivElement>(null)
-  /** A "/" opened the palette and was not inserted; the box kept focus, so the next words typed are a command. */
-  const slash = useRef(false)
   /** The query the box's words were begun against (null: none was open), so words typed for one question never
    *  answer the next one that replaced it in the card. */
   const typedFor = useRef<string | null>(null)
@@ -271,24 +271,20 @@ export function Dock({ run, entries, units, onStop, onSteer }: DockProps) {
   const send = () => {
     const t = text.trim()
     if (!t || !running || busy) return
-    const word = /^\/([A-Za-z]+)(?=\s|$)/.exec(t)?.[1]
-    if (word !== undefined) {
-      if (word === 'status') return void sending(() => status(run.id, { question: t.slice('/status'.length).trim() }), text)
-      if (word === 'stop') {
-        if (t !== '/stop') return setHint('Usage: /stop (it asks first).')
+    const command = runCommand(t, {
+      units,
+      status: (question) => void sending(() => status(run.id, { question }), text),
+      stop: () => {
         setText('')
-        return onStop()
-      }
-      if (word === 'steer') {
-        const m = /^\/steer\s+(\S+)(?:\s+([\s\S]*\S))?$/.exec(t)
-        if (!m) return setHint('Usage: /steer <agent> <text>. Press ⌘K to pick an agent.')
-        const [, agent, words = ''] = m
-        if (!Object.hasOwn(units, agent)) return setHint(`No agent named ${agent} in this run. Press ⌘K to pick one.`)
+        onStop()
+      },
+      steer: (agent, words) => {
         setText('')
-        return onSteer(agent, words)
-      }
-      return setHint(`Unknown command /${word}. ${COMMAND_WORDS}`)
-    }
+        onSteer(agent, words)
+      },
+      hint: setHint,
+    })
+    if (command) return
     if (!open?.query_id) return setHint(`Nothing is waiting for your answer. ${COMMAND_WORDS}`)
     const queryId = open.query_id
     if (typedFor.current !== null && typedFor.current !== queryId) {
@@ -321,31 +317,17 @@ export function Dock({ run, entries, units, onStop, onSteer }: DockProps) {
         value={text}
         disabled={!running}
         onChange={(e) => {
-          let value = e.target.value
-          if (slash.current) {
-            slash.current = false
-            if (value !== '' && !value.startsWith('/')) value = `/${value}`
-          }
+          const value = e.target.value
           if (text === '' && value !== '') typedFor.current = open?.query_id ?? null
           if (value === '') typedFor.current = null
           setText(value)
           setHint(null)
         }}
-        onBlur={() => {
-          slash.current = false
-        }}
-        onPaste={() => {
-          // pasted words are what they are: no "/" put back
-          slash.current = false
-        }}
         onKeyDown={(e) => {
-          // a key that types nothing (Backspace, Escape, an arrow) disarms the "/" the palette took
-          if (e.key.length > 1 && e.key !== 'Enter') slash.current = false
           if (e.key === '/' && text === '' && !e.metaKey && !e.ctrlKey && !e.altKey) {
-            // "/" opens the palette; typed on in this box, the words are a command and the "/" comes back
+            // "/" opens the palette holding it: the command typed on lands there, its first item runs it (C-1)
             e.preventDefault()
-            slash.current = true
-            usePalette.getState().setOpen(true)
+            usePalette.getState().setOpen(true, '/')
             return
           }
           if (e.key === 'Enter' && !e.shiftKey) {

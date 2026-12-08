@@ -34,15 +34,17 @@ ui/web/
     api/                client.ts (contract C calls), events.ts (the SSE stream), queries.ts (react-query
                         hooks and keys), stream.ts (one run's stream wired to the store)
     store/              zustand: runView.ts (the open runs' views), auth.ts (signed out), theme.ts (light/dark),
-                        palette.ts (the command palette open), steerDraft.ts (words waiting for a steer box)
+                        palette.ts (the command palette open, its text), steerDraft.ts (words waiting for a steer
+                        box), sidebar.ts (the person's open/collapsed sidebar choice)
     layout/             AppShell (sidebar + page), Attention (what waits for the human: title, sidebar),
                         SignInPage, ErrorBoundary
     map/                AgentMap (React Flow), StatusNode, layoutGraph (dagre), the map's types
     common/             Segments (markdown with boxes), ValueBox, StatusDot + StatusPill, Cost, ConfirmPopover,
-                        FloatingPanel (a React Flow Panel over the map)
+                        FloatingPanel (a React Flow Panel over the map), CommandPalette (⌘K)
     components/ui/      shadcn/ui components, copied by its CLI (button, card, badge, input, textarea, label,
                         select, popover, alert-dialog, dropdown-menu, collapsible, scroll-area, separator,
-                        tooltip, tabs), and sonner.tsx (shadcn's Toaster on the app's theme store, as the mockup)
+                        tooltip, tabs, dialog, command (cmdk); `CommandDialog` gains `contentProps` and `commandProps`
+                        and holds its sr-only title inside the content), and sonner.tsx (shadcn's Toaster on the app's theme store, as the mockup)
     lib/utils.ts        cn (clsx + tailwind-merge), shadcn's helper
     types/api.ts        generated from the OpenAPI file; never edited by hand
     types/view.ts       names for parts of it (Segment, BoxKind, UnitStatus, RunState, UnitKind, DesignCheck,
@@ -369,7 +371,17 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   while `running` (the page's one "Stop"). Both behind a `ConfirmPopover` ("Resume" / "Stop run"); resume →
   `resumeRun` (202), `reopenRunStream`, the run and runs-list queries refetched; stop → `stop`; each reply or
   refusal a toast (`showReply` / `showError`). "Commands" (its ⌘K hint, `aria-keyshortcuts`; the word visible
-  from `xl`) sets `usePalette.open` (the palette itself is row P's).
+  from `xl`) opens the palette.
+- The palette (`CommandPalette`, row P) with the page's groups: "Run" ("Ask status" while running: `status({question:
+  ''})`, the reply a toast; "Stop run" while running and "Resume run" when `resumable`, each the top bar's own
+  confirmation; "Open report v<n>" per version, latest first: `window.open(reportFileUrl(.., 'report.html'),
+  '_blank', 'noopener,noreferrer')`), "Agents" (every unit, the overseer included, named "<instance> <definition> ·
+  <status>": `?unit=<instance>`), "Steer" ("Steer <instance>…" for each unit whose `can_steer` while the run runs:
+  `useSteerDraft.put(instance, '')` and `?unit=`, so the steer box takes focus); and, while the run runs,
+  `onCommand`: a "/" text typed in the palette runs through `runCommand` as the box's does, its hints in the dock;
+  a text that is no command ("/", "/tmp/x") reads "<text> is not a command." with the commands, never silently.
+  Search keywords: Ask status `/status`, Stop run `/stop`, Steer `/steer`, a report `report.html`, an agent its
+  definition.
 - `RunMap({run, units, selected, onSelect, asker, children})`: `AgentMap direction="LR"` ("Team map") over
   `treeOf(units, attended, asker)` (the top unit marked root when a person attends; the unit named `asker`, the
   sender of `openQuery` while the run runs, marked `attention`): units of kind `unit` and `colead` (a co-lead
@@ -424,8 +436,10 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   the pinned entry by its `query_id` (none pinned: an inline hint, nothing sent); words begun while one query was
   pinned never answer another that replaced it: the first Send then shows a hint and sends nothing, the next
   answers the query now pinned. "/" typed into the empty box opens
-  the palette (`usePalette`), not inserted; typed on in the box while it keeps focus, the "/" comes back, so a
-  command can still be typed (a key that types nothing, such as Backspace, a paste or leaving the box disarms it). On Send: `/status [question]` asks (the reply a toast); `/stop` opens the page's stop
+  the palette holding "/" (`usePalette.setOpen(true, '/')`), not inserted in the box: the command typed on lands in
+  the palette, whose first item runs it (call C-1); erasing that "/" closes the palette and focus returns to the box.
+  A command sent from the box, or the palette's "Run <text>", goes through one handler, `runCommand`
+  (`run/command.ts`); the hint line is the page's (`Dock`'s `hint`/`onHint`), so both answer under the box. On Send: `/status [question]` asks (the reply a toast); `/stop` opens the page's stop
   confirmation; `/steer <agent> [text]` puts the text in `useSteerDraft` and opens `?unit=<agent>`, unsent, the box
   emptied; an agent the run does not hold → "No agent named <x> in this run. Press ⌘K to pick one."; another
   `/word` → "Unknown command /<word>." naming the commands; each hint inline under the box (`role="status"`,
@@ -440,7 +454,27 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   (render it inside `AgentMap`'s `children`), a region named `label`, a header with `title` and a close button
   named `closeLabel`; Escape (a window keydown, bubbling) closes it unless a Radix layer above already used the key
   (`defaultPrevented`); in a text field of the panel holding words, Escape leaves the field and a second closes; `nowheel nopan nodrag`, so the map does not move under it.
-- `store/palette.ts` `usePalette {open, setOpen}`; `store/steerDraft.ts` `useSteerDraft {drafts, put(instance,
+- `run/command.ts` `runCommand(text, {units, status(question), stop(), steer(agent, words), hint(text)}) → boolean`
+  (false: not a command, nothing done), `COMMAND_WORDS`.
+- `common/CommandPalette({groups, onCommand?})`, `PaletteGroup {heading, items: PaletteItem[]}`, `PaletteItem {id (React's
+  key and cmdk's value, so two equal labels stay two items), label, detail?, keywords?, icon?, disabled?,
+  onSelect()}` (found by its id, label, detail and keywords): shadcn's `CommandDialog`
+  (cmdk), non-modal (`modal={false}`: no overlay, the page stays in the accessibility tree, so the box a "/" came
+  from is still read; outside a click or focus closes it), named "Commands", the cmdk input its combobox. Open while
+  `usePalette.open`; ⌘K / Ctrl+K (a window keydown) toggles it, except while an alertdialog (a confirmation)
+  holds the page; Escape closes it; it opens with the caret after its
+  text (Radix would select it); on close focus returns where it was unless the chosen item put it somewhere (an
+  inspector's steer box, a confirmation). After the page's groups (empty ones not drawn) it adds "View" ("Light
+  theme", "Dark theme", "Collapse sidebar" or "Expand sidebar" from `useSidebarChoice`) and "Go" ("New run" →
+  `/new`). With `onCommand` and a text starting with "/": a first group "Command" holding "Run <text>", which the
+  filter scores above every match (so it is shown, counted, first and selected); choosing it closes the palette and
+  calls `onCommand(text)`. A palette opened with "/" whose text becomes empty closes. One per page (RunPage,
+  NewRunPage).
+- `store/sidebar.ts` `useSidebarChoice {open: boolean | null, setOpen(open)}` (localStorage `SIDEBAR_KEY`
+  "auto_research.sidebar", "open" | "closed"; null: no choice yet), `sidebarOpen(choice)` (the choice, else
+  `matchMedia(WIDE)`, 1280px): the palette's item reads it, row C's sidebar draws from it.
+- `store/palette.ts` `usePalette {open, text, setOpen(open, text = ''), setText}` (the text emptied on every
+  open/close but the one given); `store/steerDraft.ts` `useSteerDraft {drafts, put(instance,
   text), take(instance) → text ('' when none)}`.
 - `layout/Attention.tsx`: `useWaiting(openRun) → {of(run), total}` (the open run's count from its stream once it
   told anything, 0 unless it runs; every other run's the list's `waiting`; an open run the list does not hold yet
@@ -451,7 +485,10 @@ floating panel) with heading <instance>, tabs "Activity", "Brief", "Details", to
 (`aria-expanded`), "Brief received", "Show raw" (`aria-pressed`), "System prompt" (`aria-expanded`), "Steer
 <instance>" (textbox and button) with its reply `role="status"`, and "Close session"; region "Conversation" with region "Needs you" (while pinned), textbox "Message", button "Send", separators
 "Run <state> at <time>", an inline hint `role="status"`; top bar buttons "Report v<n>" (menuitems
-"report.html|pdf|tex"), "Resume", "Stop", "Commands"; alertdialogs "Stop this run?" ("Stop run", "Cancel") and
+"report.html|pdf|tex"), "Resume", "Stop", "Commands"; dialog "Commands" (combobox, options "Run <text>", "Ask
+status", "Stop run", "Resume run", "Open report v<n>", "<instance> …", "Steer <instance>…", "Light theme", "Dark
+theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<seat> <definition>", "Check",
+"Launch"); alertdialogs "Stop this run?" ("Stop run", "Cancel") and
 "Resume this run?" ("Resume", "Cancel"). No "Conversation" tab, no "Status" or "Stop" chip on the box.
 
 ## Dependencies
@@ -466,7 +503,7 @@ floating panel) with heading <instance>, tabs "Activity", "Brief", "Details", to
   destructive).
 - **Packages** (`package.json`, locked by `package-lock.json`): react / react-dom 19.3.1, react-router 8.5.3,
   @tanstack/react-query 5.108.6, zustand 5.1.0, @xyflow/react 13.0.3, @dagrejs/dagre 3.1.4, streamdown 2.8.1,
-  radix-ui 1.8.3, class-variance-authority 0.7.1, clsx 2.1.1, tailwind-merge 3.7.3, lucide-react 1.88.0, sonner
+  radix-ui 1.8.3, cmdk 1.1.1 (shadcn's command), class-variance-authority 0.7.1, clsx 2.1.1, tailwind-merge 3.7.3, lucide-react 1.88.0, sonner
   2.0.8, @fontsource-variable/inter and /jetbrains-mono 5.3.1; build:
   vite 8.4.1, @vitejs/plugin-react 6.3.1, tailwindcss and @tailwindcss/vite 4.3.5, tw-animate-css 1.4.0, shadcn
   4.24.1 (CLI, and its `tailwind.css` variants), typescript 7.0.2; tests: vitest 5.1.2, jsdom 31, msw 3.0.9,
@@ -522,7 +559,11 @@ floating panel) with heading <instance>, tabs "Activity", "Brief", "Details", to
 | `Tabs`, `TabsList`, `TabsTrigger`, `TabsContent`, `tabsListVariants` | components/ui/tabs.tsx | shadcn tabs (Radix) |
 | `Dock`, `DockProps`, `openQuery`, `awaitsHuman`, `waitingCount`, `LAUNCH_PING` | run/Dock.tsx | the run's dock: thread, Needs you, the message box and commands |
 | `FloatingPanel`, `FloatingPanelProps` | common/FloatingPanel.tsx | a panel floating over the map |
-| `usePalette`, `PaletteState` | store/palette.ts | whether the command palette is open |
+| `usePalette`, `PaletteState` | store/palette.ts | whether the command palette is open, and its text |
+| `useSidebarChoice`, `SidebarChoice`, `sidebarOpen`, `SIDEBAR_KEY`, `WIDE` | store/sidebar.ts | the person's sidebar choice, else the width's |
+| `CommandPalette`, `CommandPaletteProps`, `PaletteGroup`, `PaletteItem` | common/CommandPalette.tsx | the ⌘K palette |
+| `runCommand`, `CommandActions`, `COMMAND_WORDS` | run/command.ts | the run's typed commands, one handler for the box and the palette |
+| `Command…`, `Dialog…` | components/ui/command.tsx, dialog.tsx | shadcn's command (cmdk) and dialog |
 | `useSteerDraft`, `SteerDraftState` | store/steerDraft.ts | words waiting for a unit's steer box |
 | `Attention`, `useWaiting`, `Waits`, `APP_TITLE` | layout/Attention.tsx | the title's count and each run's "needs you" |
 | `showReply`, `showError`, `REPORT_FILES`, `reportFileUrl`, `clock`, `dateTime` | run/notify.ts | notices, report links, local times |
@@ -627,3 +668,14 @@ floating panel) with heading <instance>, tabs "Activity", "Brief", "Details", to
 - 2026-12-08 — Row I review (`logs/dev/reviews/ui_attention_I.md`) fixed: Activity kept mounted behind the other
   tabs (opened calls and the reading place survive a switch, F3); new entries no longer pull a reader who scrolled
   up (F4); the clock every 5 s (F8); tests for a stopped unit's missing time (F1) and a call staying open (F3).
+- 2026-12-08 — Module ui_attention row P: the ⌘K command palette (`common/CommandPalette.tsx` on shadcn's
+  `command` (cmdk 1.1.1) and `dialog`, non-modal so the page stays readable): the run page's "Run", "Agents" and
+  "Steer" groups, the new-run page's "Seats" and "Team" (Check, Launch), and everywhere "View" (theme, sidebar) and
+  "Go" (New run); "/" in the empty box opens it holding "/", its "Run <text>" item runs the box's own handler
+  (`run/command.ts` `runCommand`, factored out of `Dock`; the hint line lifted to the page), erasing the "/" goes
+  back to the box (call C-1; the box's "/"-rearm logic removed); `store/sidebar.ts`; `usePalette` holds its text;
+  `src/test/setup.ts` resets the palette's text and the sidebar choice; tests P7–P9 added after the code.
+- 2026-12-08 — Row P review (`logs/dev/reviews/ui_attention_P.md`) fixed: a palette "Run <text>" that is no command
+  says so under the box (F1); ⌘K waits while a confirmation is open (F3); cmdk's value is the item's id, so equal
+  labels stay two items (F4); tests P10–P13 and P3's exact `noopener,noreferrer` added after the code (F6); DOCS
+  names the items' keywords (F7).
