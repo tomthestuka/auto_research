@@ -432,7 +432,6 @@ def test_the_template_carries_every_key_of_the_shipped_configuration():
     assert not shipped - template, sorted(shipped - template)
 
 
-@pytest.mark.xfail(strict=True, reason="row LV6b-P (ui_e2e): no launch ping after an earlier check failed (main's #9)")
 def test_the_launch_ping_is_not_sent_once_an_earlier_check_failed(tmp_path):
     """Main's ruling #9 (2026-12-08): a launch an earlier check already refused proves nothing by its ping, so
     the person is not asked: the channel receives nothing and the ``human_channel`` line says why, naming the

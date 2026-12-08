@@ -80,10 +80,6 @@ def test_an_answer_through_the_socket_reaches_the_asker_once(runtime):
 # ledger, so the page shows it read-only; only the channel's reply counts and an answer from the UI is refused.
 # On ``ui`` alone there is no remote channel to prove: no ping; the check passes as not applicable.
 
-#: The launch ping's ruling built (``tmp_plan_module_ui_e2e.md`` row LV6b-P).
-PING = pytest.mark.xfail(strict=True, reason="row LV6b-P (ui_e2e): the launch ping proves a remote channel only")
-
-
 def _preflight_ping(run_id: str, inner: object, *, timeout_s: float, during=None) -> tuple[list[dict], BaseException | None, float]:
     """Production's launch checklist holding only the ``human_channel`` check, built as
     ``preflight.build_default_preflight`` builds it (``make_human_channel_check``) over a human edge with
@@ -131,7 +127,6 @@ def _preflight_ping(run_id: str, inner: object, *, timeout_s: float, during=None
     return list(read_rows(run_access.ledger_path(run_id))), error, time.monotonic() - started
 
 
-@PING
 def test_on_ui_alone_the_launch_ping_is_not_applicable(runtime):
     """``--human ui`` alone has no remote channel to prove: nothing is put to the edge or the ledger as a
     question, the check passes at once (well inside its window) and its ledger line names it not applicable."""
@@ -144,7 +139,6 @@ def test_on_ui_alone_the_launch_ping_is_not_applicable(runtime):
     assert "not applicable" in json.dumps(line[0]["data"]), line[0]["data"]
 
 
-@PING
 def test_on_a_channel_attended_run_the_launch_ping_is_recorded_and_only_the_channel_answers_it(runtime):
     """With an inner channel the ping goes to the channel as today and is written on the ledger as a question
     (``channel.message`` to ``human`` from ``preflight``, its query id), so the page shows it; an answer from
