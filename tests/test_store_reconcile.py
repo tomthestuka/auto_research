@@ -1588,11 +1588,9 @@ def test_starting_a_running_store_brings_its_catalog_to_this_codes_schema(env, m
 
 # ---------------------------------------------------------------- a unit retires a product (module retire, RT2)
 
-RT2 = pytest.mark.xfail(strict=True, reason="RT2: the shared retire core, a unit's retire, its completion at launch")
 UNIT_RETIRE = {"run": "t-unit-retire", "instance": "reviewer"}
 
 
-@RT2
 def test_a_units_retire_through_the_shared_core_frees_its_bytes_and_records_it_done(env):
     """User ruling Q6: the runtime's reconciler login retires for a unit through the same core as the
     human's command (``store.retire.retire_product``): the pointer moves off it, every version goes (an
@@ -1625,7 +1623,6 @@ def test_a_units_retire_through_the_shared_core_frees_its_bytes_and_records_it_d
     assert not any(_versions(env, k) for k in keys)
 
 
-@RT2
 def test_a_unit_retire_cut_short_flags_nothing_and_the_runs_launch_completes_it(env, tmp_path, monkeypatch):
     """A delete the store refuses leaves the retire's deletion unrecorded (``Retired.left`` names it); the
     reconciler flags nothing about the product meanwhile; the next run's launch step
@@ -1693,7 +1690,6 @@ def test_a_unit_retire_cut_short_flags_nothing_and_the_runs_launch_completes_it(
     assert not any(_versions(env, o["key"]) for o in recorded)
 
 
-@RT2
 def test_a_recipe_a_unit_retired_is_made_again_and_the_reconciler_verifies_and_promotes_it(env):
     """User ruling Q1: the same tool makes a unit-retired recipe again (a new generation, its own
     folder); the reconciler verifies it with no finding (the retired versions are no orphans and no

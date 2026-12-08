@@ -13,11 +13,8 @@ from auto_research.config_paths import CONFIG_DIR_ENV
 from tests.fixtures.reach import own_runtime_dir
 from tests.fixtures.runs import run_ledger
 
-RT2 = pytest.mark.xfail(strict=True, reason="RT2: the retire settings reader (store.retire)")
-RT3 = pytest.mark.xfail(strict=True, reason="RT3: the reviewer's tool set retire (store_space, retire_product)")
 
 
-@RT3
 def test_unfinished_runs_are_the_running_ones_and_those_this_runtime_can_resume(tmp_path, monkeypatch):
     """Main's ruling Q2: unfinished = running (its run lock held), or started, not ended ``finished``, and
     resumable by this runtime (its ledger format current). A run ended ``finished``, one recorded in an
@@ -37,7 +34,6 @@ def test_unfinished_runs_are_the_running_ones_and_those_this_runtime_can_resume(
     assert sorted(unfinished_runs()) == ["run-died", "run-failed", "run-stopped"]
 
 
-@RT2
 def test_the_retire_settings_are_read_at_each_use_and_a_bad_value_takes_its_default(tmp_path, monkeypatch):
     """Main's ruling Q7: ``store_min_free_gib`` (10) and ``store_space_lines`` (50), from
     ``orchestration.yaml`` at each use; a missing, malformed or non-positive value takes its default."""
@@ -55,7 +51,6 @@ def test_the_retire_settings_are_read_at_each_use_and_a_bad_value_takes_its_defa
     assert (retire_settings().min_free_gib, retire_settings().space_lines) == (10.0, 50)
 
 
-@RT3
 def test_the_reviewer_template_holds_the_retire_tool_set_and_no_other_template_does():
     """User ruling Q5: every ``reviewer`` instance may retire; the set is ``store_space`` and
     ``retire_product``."""
@@ -67,7 +62,6 @@ def test_the_reviewer_template_holds_the_retire_tool_set_and_no_other_template_d
     assert [name for name, d in sorted(definitions.items()) if "retire" in d.tool_sets] == ["reviewer"]
 
 
-@RT3
 def test_a_definition_holding_the_retire_set_with_no_store_in_its_reach_is_refused(tmp_path):
     import shutil
 
@@ -84,7 +78,6 @@ def test_a_definition_holding_the_retire_set_with_no_store_in_its_reach_is_refus
         load_definitions(folder)
 
 
-@RT3
 def test_the_reviewer_reads_how_to_retire_and_a_unit_without_the_set_does_not():
     """The prompt describes ``retire_product`` only for a unit holding the set (span term ``retire``)."""
     from auto_research.agents.prompts import SPAN_TERMS, load_prompt

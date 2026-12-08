@@ -739,7 +739,6 @@ def test_check_schema_refuses_roles_outside_the_catalog(db):
 
 #: Who a unit's retire names (``catalog.retire``'s ``unit``): the run and the unit instance.
 UNIT = {"run": "run1", "instance": "reviewer"}
-RT1 = pytest.mark.xfail(strict=True, reason="RT1: catalog v3 (a unit's retire, retired_object, a reproduce claim)")
 
 
 async def _retire_event(db: Db, h: str) -> dict:
@@ -757,7 +756,6 @@ async def _object_rows(db: Db, table: str, h: str) -> list[dict]:
             return await cur.fetchall()
 
 
-@RT1
 def test_a_units_retire_runs_as_the_reconcilers_login_and_records_the_unit(db):
     """User ruling Q6 (2026-12-08): the runtime's reconciler login retires on a unit's behalf; the
     ``retire`` event's actor is that login and its detail names the unit (``by``); ``retirement`` reads
@@ -778,7 +776,6 @@ def test_a_units_retire_runs_as_the_reconcilers_login_and_records_the_unit(db):
     asyncio.run(body())
 
 
-@RT1
 @pytest.mark.parametrize("caller, unit, refusal", [
     ("producer", UNIT, errors.InsufficientPrivilege),
     ("reader", UNIT, errors.InsufficientPrivilege),
@@ -809,7 +806,6 @@ def test_only_the_reconciler_retires_for_a_unit_and_only_the_human_without_one(d
     asyncio.run(body())
 
 
-@RT1
 @pytest.mark.parametrize("who", ["unit", "human"])
 def test_a_retire_moves_the_products_versions_out_of_catalog_object(db, who):
     """User ruling Q1 and coordinator's call C1: every retire moves its product's object rows into
@@ -846,7 +842,6 @@ def test_a_retire_moves_the_products_versions_out_of_catalog_object(db, who):
     asyncio.run(body())
 
 
-@RT1
 def test_a_unit_may_not_retire_what_the_human_ingested(db):
     """Ruling Q4's second wall: a product the human ingested (provenance ``human-ingest``) cannot be made
     again, so the catalog refuses a unit's retire of it; the human's own retire of it stands."""
@@ -864,7 +859,6 @@ def test_a_unit_may_not_retire_what_the_human_ingested(db):
     asyncio.run(body())
 
 
-@RT1
 def test_a_recipe_a_unit_retired_is_made_again_and_reused_with_only_its_new_versions(db):
     """User ruling Q1: after a unit's retire, ``claim`` starts a new production of the recipe (generation +
     1, event ``claim.reproduce``, a production-starting action for recency); once it commits, ``reuse``
@@ -902,7 +896,6 @@ def test_a_recipe_the_human_retired_is_never_claimed_again(db):
     asyncio.run(body())
 
 
-@RT1
 def test_retire_done_follows_the_latest_retire_and_its_callers_kind(db):
     """A unit's retire is recorded done by the reconciler's login for that unit, never by the human (and
     the human's never by the reconciler); "already recorded" reads the latest retire, so a product made
@@ -936,7 +929,6 @@ def test_retire_done_follows_the_latest_retire_and_its_callers_kind(db):
     asyncio.run(body())
 
 
-@RT1
 def test_a_version_2_catalog_upgrades_moving_its_retired_products_rows(server, db):
     """Coordinator's call C1: the v3 upgrade moves the rows of a product the human retired under v2 into
     ``retired_object``, under its ``retire`` event; the upgraded catalog equals a fresh install."""

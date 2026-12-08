@@ -439,7 +439,6 @@ def test_a_shown_table_computed_only_from_choices_is_a_choice_and_not_refused(tm
 
 # -- the products retired in the run (module retire, row RT5) ------------------------------------
 
-RT5 = pytest.mark.xfail(strict=True, reason="RT5: the report to the human lists the run's retirements")
 
 
 def _retirements():
@@ -454,7 +453,6 @@ def _retirements():
                        subject="01002901", size=2048, reason="superseded", at=datetime(2026, 12, 8, tzinfo=UTC))]
 
 
-@RT5
 def test_every_view_of_the_report_lists_the_runs_retirements_each_under_its_unit(store, tmp_path):
     """User rulings Q5, Q8 (2026-12-08): the runtime draws the run's retirements into the report to the
     human, from the catalog (never the model's text): a LaTeX section, the HTML page's titled card, the
@@ -483,7 +481,6 @@ def test_every_view_of_the_report_lists_the_runs_retirements_each_under_its_unit
     assert "Products retired" not in render_report(_final(), store, tmp_path / "tex0", run_id="r1").tex_path.read_text()
 
 
-@RT5
 def test_the_render_reads_the_retirements_at_each_attempt_and_its_record_keeps_them(store, tmp_path):
     """``ReviewerRender.retirements`` is read at each render attempt (the list as the report was accepted);
     the turn's record keeps it, so a resumed version sends and publishes the same list."""

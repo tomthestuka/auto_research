@@ -872,9 +872,6 @@ def test_the_humans_login_is_made_again_on_an_existing_catalog_and_no_other_logi
 
 # ---------------------------------------------------------------- the reviewer retires (module retire)
 
-RT2 = pytest.mark.xfail(strict=True, reason="RT2: the store's readers by retired version, the shared retire core")
-RT3 = pytest.mark.xfail(strict=True, reason="RT3: the reviewer's tool set retire (store_space, retire_product)")
-RT4 = pytest.mark.xfail(strict=True, reason="RT4: a storing call refused for space, naming the retirers")
 #: Who retires in these tests: the run's reviewer (``catalog.retire``'s ``unit``).
 REVIEWER = "reviewer"
 
@@ -909,7 +906,6 @@ def _set_config(**values) -> None:
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
 
 
-@RT2
 def test_a_version_a_unit_retired_is_refused_naming_the_unit_and_made_again_by_the_same_tool(world):
     """User ruling Q1: a read of a version the reviewer retired is refused in the store's words, naming
     the unit and its run and saying the product can be made again; the tool that made it makes it again
@@ -936,7 +932,6 @@ def test_a_version_a_unit_retired_is_refused_naming_the_unit_and_made_again_by_t
     assert world.records.version_problem("data", _record(fresh)) is None
 
 
-@RT2
 def test_a_retired_ancestors_flag_still_reaches_a_reader_through_the_recipe(world, tmp_path):
     """A unit's retire moves the ancestor's rows out of ``catalog.object``; a reader of its descendant
     still carries the ancestor's live flag (the lineage reads the retired versions too)."""
@@ -1031,7 +1026,6 @@ def _state_of(world, recipe_hash: str) -> str:
         return conn.execute("SELECT state FROM catalog.product WHERE recipe_hash = %s", (recipe_hash,)).fetchone()[0]
 
 
-@RT3
 def test_store_space_shows_free_space_and_each_product_largest_first_with_why_it_stays(world, tmp_path, monkeypatch):
     """User ruling (2026-11-30): the reviewer sees the free disk space and the products' sizes; each line
     says whether the product may be retired or why it stays (an unfinished run reads it, it cannot be
@@ -1061,7 +1055,6 @@ def test_store_space_shows_free_space_and_each_product_largest_first_with_why_it
     assert len(folded) == 4 and re.match(r"… 2 more products \(", folded[-1]), folded
 
 
-@RT3
 def test_retire_product_retires_for_the_reviewer_records_it_and_the_tool_makes_it_again(world, tmp_path, monkeypatch):
     """User rulings Q1, Q6: the reviewer retires a product nobody unfinished reads (a finished run's
     evidence included); the catalog records the reviewer's instance and run, the runtime's reconciler
@@ -1092,7 +1085,6 @@ def test_retire_product_retires_for_the_reviewer_records_it_and_the_tool_makes_i
     assert _product_of(world, again.writes[0].key) == recipe_hash and _state_of(world, recipe_hash) == "committed"
 
 
-@RT3
 def test_retire_product_refuses_by_rule_and_records_each_refusal(world, tmp_path, monkeypatch):
     """The rules, each refused with its fact and a ``store.retire.refused`` line, the product unchanged:
     a store outside the reviewer's reach, an unknown product, one being made, one ingested by the human,
@@ -1145,7 +1137,6 @@ def test_retire_product_refuses_by_rule_and_records_each_refusal(world, tmp_path
 # -- the space floor (RT4) -------------------------------------------------------------------------
 
 
-@RT4
 def test_a_storing_call_is_refused_under_the_space_floor_naming_the_retirers(world):
     """User ruling (2026-11-30; main's Q7): a toolkit call that writes a local store is refused when the
     store's disk has less free space than ``store_min_free_gib``, naming the units that may retire
@@ -1178,7 +1169,6 @@ def test_a_storing_call_is_refused_under_the_space_floor_naming_the_retirers(wor
     assert not out.is_error, out.text
 
 
-@pytest.mark.xfail(strict=True, reason="RT5: the report to the human lists the run's retirements")
 def test_the_runs_retirements_are_read_from_the_catalog_each_under_its_unit(world):
     """User ruling Q5: the report lists every unit retire of the run (the catalog's ``retire`` events whose
     ``by`` names the run), in order, with its product, size and reason; another run's and the human's are
