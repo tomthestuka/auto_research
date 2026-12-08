@@ -230,7 +230,7 @@ def _reads(state: str) -> Any:
 
 
 def _conversation(page: Any) -> Any:
-    page.get_by_role("button", name="Conversation").click()
+    # ui_attention row A: the dock holds the thread beside an open inspector, never behind a tab
     return page.get_by_role("region", name="Conversation")
 
 
