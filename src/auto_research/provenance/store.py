@@ -92,6 +92,7 @@ NOT_EVIDENCE_NAMES = {
     "human_reply": "a file the human sent", "report_renderer": "an earlier published report",
     "search_literature": "a search result",
     "list_env": "an environment listing", "catalog_query": "a catalog listing",
+    "store_space": "a store's space listing", "retire_product": "a retire record",
 }
 
 #: Every producer the runtime mints that is not a toolkit tool. ``mcp`` stands for every MCP kind

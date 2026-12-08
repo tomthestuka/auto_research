@@ -5,7 +5,7 @@ source: rev                      # receipt handles rev:dN …; absent, the sourc
 model: reviewer                  # models.yaml role
 prompt: reviewer.md              # prompts/; conventions.md is loaded before it
 report: reviewer_report
-tool_sets: [read_file, web, papers]
+tool_sets: [read_file, web, papers, retire]
 execution: true                  # its REPL and shell (it reproduces a disputed value)
 toolkits: [research_toolkit]     # orchestration.yaml `toolkits:` names
 grant:                           # its allow-list (CLAUDE.md §9.7); a child's is set by its parent at the spawn

@@ -918,6 +918,44 @@ async def _wire_execution(unit: Any, instance: str, run: RunContext, held: Any |
     return tmp
 
 
+def retirers(run: RunContext) -> list[str]:
+    """The run's instances whose definition holds the ``retire`` tool set (``run.run_table``, the
+    instance table; none without one): the units a space refusal names (module retire, RT4)."""
+    table = run.run_table
+    if table is None:
+        return []
+    return [name for name, held in table.instances.items()
+            if held.definition is not None and "retire" in held.definition.tool_sets]
+
+
+def _wire_retire(unit: Any, instance: str, run: RunContext) -> None:
+    """Module retire: an executing unit's space check on its storing calls (``unit.space``: the run's store
+    by name through ``store.retire.space_refusal``, naming :func:`retirers`), and, for a definition holding
+    the ``retire`` tool set, its retire context (``unit.retire_context``: its run and instance, the run's
+    stores its reach names, the runtime's reconciler login to each, the run's monitor)."""
+    from auto_research.agents.retire_tools import RetireContext
+
+    def bound(name: str) -> Any | None:
+        return next((store for store in run.stores if store.name == name), None)
+
+    definition = unit.definition
+    if definition.execution:
+        def space(name: str) -> str | None:
+            from auto_research.store.retire import space_refusal
+
+            store = bound(name)
+            return space_refusal(store, retirers(run)) if store is not None else None
+
+        unit.space = space
+    if "retire" in definition.tool_sets:
+        held = {name: bound(name) for name, _role in definition.reach.stores}
+        unit.retire_context = RetireContext(
+            run_id=run.run_id, instance=instance,
+            stores={name: store for name, store in held.items() if store is not None},
+            reconciler=lambda name: run_reconciler(run.keys, name) if run.keys is not None else None,
+            monitor=run.monitor)
+
+
 async def wire_unit(unit: Any, instance: str, run: RunContext) -> None:
     """Wire ``unit`` as instance ``instance`` of ``run`` (a starting seat's name, or the name a spawned
     one's parent gave it), from its definition's fields alone, so any definition is wired the same way:
@@ -929,7 +967,9 @@ async def wire_unit(unit: Any, instance: str, run: RunContext) -> None:
        (``run.stores``); refused (``RuntimeError`` naming the instance and the store) when the run
        holds no ``keys`` or issues it none, so no unit runs without the store its definition names;
     4. with ``execution``: its shell, registry and REPL (:func:`_wire_execution`), none started:
-       every process of a unit starts at its first turn (``Unit._react``; user ruling Q7);
+       every process of a unit starts at its first turn (``Unit._react``; user ruling Q7); its storing
+       calls' space check and, holding the ``retire`` tool set, its retire context (:func:`_wire_retire`,
+       module retire);
     5. its opener over its reach (:func:`unit_opener`; its ``/tmp`` when it executes);
     6. its paper knowledge base and web source (``run.retrieval``, ``run.web_source``), which its turns'
        tools read (every team unit executes, user ruling 2026-12-04; the overseer runs no tool);
@@ -969,6 +1009,7 @@ async def wire_unit(unit: Any, instance: str, run: RunContext) -> None:
             raise RuntimeError(f"{instance}: its definition ({definition.name}) names store {names} in "
                                f"reach.stores, which the run binds, but {why}")
     tmp = await _wire_execution(unit, instance, run, held) if definition.execution else None
+    _wire_retire(unit, instance, run)
     opener = unit_opener(unit, run_id=run.run_id, instance=instance, tmp=tmp)
     # Its paper knowledge base and web source, read by its role's tools each turn (``Unit.execution_source``).
     unit.retrieval, unit.web_source = run.retrieval, run.web_source

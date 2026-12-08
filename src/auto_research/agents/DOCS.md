@@ -64,7 +64,10 @@ every *registry* tool `defer_loading: true` so its schema loads on demand via th
 tool search, while the harness tools it appends stay resident — see `models/DOCS.md`.
 Live-verified 2026-07-28 and enabled; `store_roles`: a tool whose manifest `writes` a store where the
 unit holds `reader` keys is refused before it runs, "this tool writes store <s>, where you hold reader
-keys; brief or ask an analyst that produces it", the tool staying declared), `ReadOnlyToolProvider`
+keys; brief or ask an analyst that produces it", the tool staying declared; `space` (module retire, RT4):
+`store name -> refusal text | None`, read at each call of a tool whose manifest `writes` that store, its text
+the refusal (`store.retire.space_refusal`: under `store_min_free_gib`, naming the run's units that may retire
+products, or the human's command), `ReadOnlyToolProvider`
 (the co-lead, the overseer's review source and the benchmark's `drive_authoring` — in-process
 `read_file`, and `list_dir` for the co-lead and the authoring driver alone (`list_dir=True`, the default;
 a team unit's provider is built with `list_dir=False`, row D1), answered by the unit's **opener** (`opener=`, `sandbox.opener.Opener`, step 3):
@@ -576,7 +579,7 @@ named validators (`analyst_report_problems`, `reviewer_turn_problems`,
 
 ## Interfaces / Contracts
 Prompt loading:
-- `load_prompt(role, root=None, runtime=None, tools=(), pipeline=False, channel=None, execution=False) -> str`
+- `load_prompt(role, root=None, runtime=None, tools=(), pipeline=False, channel=None, retire=False) -> str`
   loads `prompts/<role>.md` — for a unit role
   (`UNIT_ROLES`: `reviewer`, `librarian_io`, `analyst`; the overseer, in `UNIT_PROMPT_ROLES` beside them, reads its
   own file alone) `prompts/conventions.md` first, then, for a unit
@@ -733,7 +736,7 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   runtime prompts must not reference.
 - `prompts_dir(root=None)` — returns an injected prompt root or the repository's
   top-level `prompts/` directory.
-- `load_prompt(role, root=None, runtime=None, tools=(), pipeline=False, channel=None)` — loads and validates one runtime prompt (a unit on an agent SDK: its runtime note after the conventions, rendered for `tools`; every file rendered for the channel tools `channel` the unit holds, `None` all of them, and for `pipeline` → `author_tools`). `render_channel(text, held=None, *, extra=())` replaces each span `<?<condition> <text>?>` (`|` any, `&` all, `!` not held, over `SPAN_TERMS`: `CHANNEL_TOOLS` = `spawn` and `rebrief` (row 6a X), plus `author_tools` given in `extra`; no span turns on `execution`, every team unit executing, row E1; `ask` and `message` every unit holds, user ruling 2026-11-30) by its text when the condition holds, else by nothing; a condition naming another term or an unclosed span raises `ValueError`. `render_note(text, tools)` keeps each `- [<tool>] ...` note line for a unit holding that tool (`- [any]` lines when any was kept). `runtime_filename(runtime)`, `OWN_RUNTIME`.
+- `load_prompt(role, root=None, runtime=None, tools=(), pipeline=False, channel=None, retire=False)` — loads and validates one runtime prompt (a unit on an agent SDK: its runtime note after the conventions, rendered for `tools`; every file rendered for the channel tools `channel` the unit holds, `None` all of them, for `pipeline` → `author_tools` and for `retire` → `retire`, its tool sets holding `retire`). `render_channel(text, held=None, *, extra=())` replaces each span `<?<condition> <text>?>` (`|` any, `&` all, `!` not held, over `SPAN_TERMS`: `CHANNEL_TOOLS` = `spawn` and `rebrief` (row 6a X), plus `author_tools` and `retire` given in `extra`; no span turns on `execution`, every team unit executing, row E1; `ask` and `message` every unit holds, user ruling 2026-11-30) by its text when the condition holds, else by nothing; a condition naming another term or an unclosed span raises `ValueError`. `render_note(text, tools)` keeps each `- [<tool>] ...` note line for a unit holding that tool (`- [any]` lines when any was kept). `runtime_filename(runtime)`, `OWN_RUNTIME`.
 - `CallableModel` — protocol for injected model handles in role tests and
   runtime wrappers.
 - `AgentRole` — the bare loop host (the co-lead, the status monitor) and the base `Unit` extends:
@@ -791,6 +794,34 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   this loop), `hits`, `paper_ids`, `written_report`, `turn_problems()`. Constants
   `SEARCH_LITERATURE_TOOL`, `READ_PAPER_TOOL`, `WEB_FETCH_TOOL`, `TEXT_SEARCH_TOOL`,
   `READ_WINDOW_CHARS = 24_000` (its free tools are its unit's, `Unit.free_tools`).
+- `agents/retire_tools.py` (module retire, RT3): the `retire` tool set, extra tools of a unit's
+  provider (`Unit.execution_source`, for a definition holding the set). `STORE_SPACE_TOOL = "store_space"`,
+  `RETIRE_PRODUCT_TOOL = "retire_product"`. `RetireContext(run_id, instance, stores, reconciler, monitor=None,
+  tools=<the declared toolkits' manifest keys>)`: `stores` the bound stores of its reach by name,
+  `reconciler(store) -> Credentials | None` the runtime's reconciler login (`units.wiring.run_reconciler`),
+  through which it reads the catalog and acts (Q6). `retire_tools(context, scope) -> list[ExtraTool]`, each
+  answer minted `Mint("result")` under `scope` (a record of where it looked, never evidence; producers
+  `store_space`, `retire_product` in `provenance.store.NOT_EVIDENCE_NAMES`).
+  - `store_space {store}`: line 1 the free space of the disk holding a local store's data and the floor
+    (`store_min_free_gib`; a remote store: "free space not known"); then every product not retired,
+    largest first, `<hash12> <bucket>/<kind>/<subject> <state> <size>[ current] — retirable` or `— kept:
+    being made` / `— kept: not re-producible (<why>)` / `— kept: read by unfinished run <ids>`, at most
+    `store_space_lines`, the rest `… <n> more products (<size>)`.
+  - `retire_product {store, recipe, reason}` (`recipe` a whole hash or a unique prefix of ≥ 12 hex
+    characters): the rules in order, each an `is_error` naming its fact and a ledger line
+    `store.retire.refused {instance, store, recipe, rule, detail}`: `reach`, `unknown`, `retired`,
+    `claimed` (a live claim), `not_reproducible` (`store.retire.reproducible_problem` over the declared
+    tools), `in_use` (`store.retire.products_in_use` over :func:`versions_in_use` of
+    :func:`unfinished_runs`); then `store.retire.retire_product(…, unit={run, instance})` (a
+    `RetireRefused` the catalog raises at the retire mapped to its rule, `ingested` → `not_reproducible`),
+    the ledger line `store.retire {instance, run, store, recipe, bucket, kind, subject, size, reason,
+    previous_state, pointer, deleted, absent, left, completed}` (actor the instance), and the answer
+    `retired <hash12> (<bucket>/<kind>/<subject>, <size>): <reason>`, the pointer line, `deleted <n>
+    version(s)`, and that the report to the human lists it.
+  - `unfinished_runs() -> list[str]` (Q2): every run under the runtime dir (`run_access.runs`) that is
+    running, or started, not ended `finished` and resumable here (`graph.router.resume_refusal` `None`).
+  - `versions_in_use(store_name, runs) -> {(store, bucket, key, version): runs}` (Q3): each run's
+    receipts, read-only (`run_access.receipts`), `inputs[].object` and `writes[]` of that store.
 - `AnalystAgent(*, sandbox=None, registry=None, human_handler=None, model=None, ...)` — the one analyst (step 6a row S).
   - Its turn from a brief (`Unit.run_brief` → `_brief_turn`): opens with its earlier turns rebuilt
     from the ledger (`Unit._history_seed`), then its brief and its catalogue (`_catalogue`: the tools of
@@ -1183,3 +1214,7 @@ Rulings in force (detail in the body where it states current behaviour):
 - 2026-12-07 — Row T4 (module ui_runtime, main's ruling 5): `roles._for_reader` reads back the text
   `bindings.print_segments(json_segments(...))` prints, so it and a delivery share one path (its own walk over
   `render_values` gone).
+- 2026-12-08 — Module retire, rows RT3, RT4: `agents/retire_tools.py` (`store_space`, `retire_product`,
+  `RetireContext`, `retire_tools`, `unfinished_runs`, `versions_in_use`); `SandboxToolProvider(space=)`
+  refuses a storing call under the store's space floor; `load_prompt(..., retire=)` and the span term
+  `retire`; `provenance.store.NOT_EVIDENCE_NAMES` names the two producers.

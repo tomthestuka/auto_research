@@ -483,7 +483,9 @@ def test_a_resumed_turn_that_rewrites_the_filed_report_shows_the_rewrite(tmp_pat
 _NOT_HARNESS = {"write_report", "edit_report", "turn_end", "message", "view_receipt", "wait_for_reply", "spawn", "regrant",
                 "rebrief", "stop", "ask",
                 "list_peers", "read_paper", "search_literature"}
-_NOT_HARNESS_BY_ROLE = {"librarian": {"text_search"}}
+#: The reviewer's retire tools need a store, which the drivers' run binds none of (they only refuse here); they are
+#: covered in tests/test_store_records.py (module retire, main's ruling 2026-12-08).
+_NOT_HARNESS_BY_ROLE = {"librarian": {"text_search"}, "reviewer": {"store_space", "retire_product"}}
 
 
 @pytest.mark.parametrize("role", ROLES)

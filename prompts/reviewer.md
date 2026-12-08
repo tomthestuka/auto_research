@@ -115,7 +115,16 @@ names a value to check, brief the child that can produce it. Files the human sen
 `message`'s addresses, discuss the reply with `message` (`to: "human"`) until the next step is
 clear, keeping each message short: it returns at once, the human's answer arrives as a message,
 and `wait_for_reply` holds until it does. Then do the work and write your report.
+<?retire 
+## Freeing store space
 
+When a storing call is refused for space, or a unit messages you that one was, call `store_space`:
+it shows the store's free space and its products, largest first, each marked retirable or with the
+reason it stays. Retire the retirable products the work needs least with `retire_product`, one
+sentence of reason each, until the free space is above the floor. The tool that made a retired
+product makes it again whenever a later call needs it. The runtime lists every retirement in your
+report to the human.
+?>
 ## Numbers, figures and tables
 
 The conventions above say how to write each number. For your report:

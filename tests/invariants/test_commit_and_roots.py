@@ -235,6 +235,9 @@ _REPO_GOVERNANCE = (d.REPO / "CLAUDE.md", d.REPO / "src" / "auto_research" / "DO
 _NON_WRITERS = frozenset({
     "edit_report", "write_report", "turn_end", "message", "list_peers", "wait_for_reply", "view_receipt",
     "spawn", "regrant", "rebrief", "stop", "ask", "read_file", "read_paper", "text_search", "search_literature", "web_fetch", "web_search",
+    # Module retire (main's ruling 2026-12-08): they write no file; retire_product's store deletions go through the
+    # admin key, judged by tests/test_store_records.py and tests/test_retire_tools.py.
+    "store_space", "retire_product",
 })
 #: Every team unit's own backend tools (row E1: every team unit executes; the jailed shell, the
 #: environment navigation); its toolkit tools write only declared products into the call's own folder
