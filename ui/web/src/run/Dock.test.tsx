@@ -1,0 +1,170 @@
+// Row A of module ui_attention (tmp_plan_module_ui_attention.md, "Two levels, two places"): the right dock is the
+// run level, always: the thread with the human, never tabbed with a unit. An open question or a report awaiting
+// a reply pins a "Needs you" card at the dock's top holding the one composer; the root node, the run's sidebar
+// entry and the document title carry it. Run dividers from the server's `run` entries; steer notices stay out of
+// the thread; the composer's chips go; "/" opens the palette; a typed `/steer` opens the agent's inspector with
+// the words placed, unsent (main's ruling 3).
+import { screen, waitFor, within } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
+import { usePalette } from '@/store/palette'
+import { xtest } from '@/test/xfail'
+import { conversation, message, openRun, unitNode } from '@/test/openRun'
+import { requestsTo, server } from '@/test/server'
+import * as f from '@/test/fixtures'
+
+const question = f.conversation[0]
+const report = f.conversation[1]
+const needsYou = () => screen.queryByRole('region', { name: 'Needs you' })
+const location = () => screen.getByTestId('location').textContent
+
+describe('row A — the dock and what needs you', () => {
+  xtest('A1 the dock holds the thread while a unit is open: no Conversation tab', async () => {
+    await openRun('/runs/r-live?unit=a1')
+    expect(await screen.findByRole('region', { name: 'Session a1' })).toBeInTheDocument()
+    expect(await conversation()).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Conversation' })).not.toBeInTheDocument()
+  })
+
+  xtest('A2 an open question pins "Needs you" with the one composer in it, focused', async () => {
+    await openRun('/runs/r-live')
+    await within(await conversation()).findByText(/now try 2-8 keV/)
+    const card = await screen.findByRole('region', { name: 'Needs you' })
+    expect(within(await conversation()).getByRole('region', { name: 'Needs you' })).toBe(card)
+    expect(card).toHaveTextContent('Which energy band should the fit use?')
+    expect(card).toHaveTextContent('reviewer')
+    expect(within(card).getByRole('textbox', { name: 'Message' })).toHaveFocus()
+    expect(screen.getAllByRole('textbox', { name: 'Message' })).toHaveLength(1)
+  })
+
+  xtest('A2 once nothing awaits the human the card goes; the composer sits at the dock\'s foot, still one', async () => {
+    const { conn } = await openRun('/runs/r-live')
+    await screen.findByRole('region', { name: 'Needs you' })
+    conn.send('conversation', 300, { ...question, open: false })
+    await waitFor(() => expect(needsYou()).not.toBeInTheDocument())
+    expect(screen.getAllByRole('textbox', { name: 'Message' })).toHaveLength(1)
+    expect(within(await conversation()).getByRole('textbox', { name: 'Message' })).toBeEnabled()
+  })
+
+  xtest('A3 a report awaiting the human\'s reply pins the card with its version and Open link', async () => {
+    const { conn, user } = await openRun('/runs/r-live')
+    await screen.findByRole('region', { name: 'Needs you' })
+    conn.send('conversation', 300, { ...question, open: false })
+    conn.send('conversation', 301, { ...report, open: true })
+    await waitFor(() => expect(needsYou()).toHaveTextContent('Report v1'))
+    const card = needsYou()!
+    expect(within(card).getByRole('link', { name: /Open/ })).toHaveAttribute('href', expect.stringContaining('/reports/1/report.html'))
+    await user.type(within(card).getByRole('textbox', { name: 'Message' }), 'done{Enter}')
+    await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/answer')[0]?.body).toEqual({ query_id: 'report-v1', text: 'done' }))
+  })
+
+  xtest('A4 the launch ping never pins the card (answered on the run\'s channel only)', async () => {
+    const { conn } = await openRun('/runs/r-live')
+    await screen.findByRole('region', { name: 'Needs you' })
+    conn.send('conversation', 300, { ...question, open: false })
+    conn.send('conversation', 301, { ...question, seq: 301, sender: 'preflight', query_id: 'ping1',
+      text: [{ type: 'plain', text: "Reply to confirm this run's human-response channel is live." }] })
+    const conv = await conversation()
+    await within(conv).findByText(/confirm this run's human-response channel/)
+    expect(conv).toHaveTextContent(/answer it on the run's channel/)
+    await waitFor(() => expect(needsYou()).not.toBeInTheDocument())
+  })
+
+  xtest('A5 the composer holds no Status or Stop chip; Stop lives in the top bar', async () => {
+    await openRun('/runs/r-live')
+    const conv = await conversation()
+    await within(conv).findByText(/now try 2-8 keV/)
+    expect(within(conv).queryByRole('button', { name: 'Status' })).not.toBeInTheDocument()
+    expect(within(conv).queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Stop' })).toHaveLength(1)
+  })
+
+  xtest('A6 "/" typed into the empty composer opens the palette, the box stays empty', async () => {
+    const { user } = await openRun('/runs/r-live')
+    await user.type(await message(), '/')
+    await waitFor(() => expect(usePalette.getState().open).toBe(true))
+    expect(await message()).toHaveValue('')
+  })
+
+  xtest('A7 a typed /steer opens the agent\'s inspector with the words in its steer box, sending nothing', async () => {
+    const { user } = await openRun('/runs/r-live')
+    await user.type(await message(), '/steer a1 use 2-8 keV{Enter}')
+    await waitFor(() => expect(location()).toBe('/runs/r-live?unit=a1'))
+    const panel = await screen.findByRole('region', { name: 'Session a1' })
+    expect(within(panel).getByRole('textbox', { name: 'Steer a1' })).toHaveValue('use 2-8 keV')
+    expect(requestsTo('POST', '/api/runs/r-live/steer')).toHaveLength(0)
+    expect(await message()).toHaveValue('')
+  })
+
+  xtest('A7 /steer naming no agent of the run is answered under the box, pointing to the palette; nothing sent', async () => {
+    const { user } = await openRun('/runs/r-live')
+    await user.type(await message(), '/steer zz hello{Enter}')
+    const hint = await within(await conversation()).findByRole('status')
+    expect(hint).toHaveTextContent(/No agent named zz/)
+    expect(hint).toHaveTextContent(/⌘K/)
+    expect(requestsTo('POST', '/api/runs/r-live/steer')).toHaveLength(0)
+    expect(location()).toBe('/runs/r-live')
+  })
+
+  xtest('A7 an unknown command is answered under the box, naming the commands', async () => {
+    const { user } = await openRun('/runs/r-live')
+    await user.type(await message(), '/foo{Enter}')
+    const hint = await within(await conversation()).findByRole('status')
+    expect(hint).toHaveTextContent(/Unknown command \/foo/)
+    expect(hint).toHaveTextContent(/\/status/)
+    expect(requestsTo('POST', /\/api\/runs\/r-live\//)).toHaveLength(0)
+  })
+
+  xtest('A8 the run\'s own lines are dividers in the thread', async () => {
+    const { conn } = await openRun('/runs/r-live')
+    const at = '2026-12-07T11:00:00Z'
+    conn.send('conversation', 400, { seq: 400, kind: 'run', run: 'stopped', at, sender: 'run', text: [], open: null, query_id: null, source: null, version: null, command: null, to: null })
+    conn.send('conversation', 401, { seq: 401, kind: 'run', run: 'resumed', at, sender: 'run', text: [], open: null, query_id: null, source: null, version: null, command: null, to: null })
+    const conv = await conversation()
+    expect(await within(conv).findByRole('separator', { name: /Run stopped/ })).toBeInTheDocument()
+    expect(within(conv).getByRole('separator', { name: /Run resumed/ })).toBeInTheDocument()
+  })
+
+  xtest('A9 a steer\'s lines stay out of the thread; a status answer stays in it', async () => {
+    const { conn } = await openRun('/runs/r-live')
+    const at = '2026-12-07T11:00:00Z'
+    const notice = { kind: 'notice' as const, at, open: null, query_id: null, source: null, version: null }
+    conn.send('conversation', 500, { ...notice, seq: 500, sender: 'human', source: 'ui', command: 'steer', to: 'a1', text: [{ type: 'plain', text: 'use 2-8 keV' }] })
+    conn.send('conversation', 501, { ...notice, seq: 501, sender: 'run', command: 'steer', to: 'a1', text: [{ type: 'plain', text: 'Steer queued for a1' }] })
+    conn.send('conversation', 502, { ...notice, seq: 502, sender: 'run', command: 'status', to: null, text: [{ type: 'plain', text: 'All units are working.' }] })
+    const conv = await conversation()
+    await within(conv).findByText('All units are working.')
+    expect(within(conv).queryByText('Steer queued for a1')).not.toBeInTheDocument()
+    expect(within(conv).queryByText('use 2-8 keV')).not.toBeInTheDocument()
+  })
+
+  xtest('A10 the root node says it needs you while its question is open', async () => {
+    const { conn } = await openRun('/runs/r-live')
+    await waitFor(async () => expect(await unitNode('reviewer')).toHaveAccessibleName('reviewer, waiting, needs you'))
+    expect(await unitNode('a1')).toHaveAccessibleName('a1, working')
+    conn.send('conversation', 300, { ...question, open: false })
+    await waitFor(async () => expect(await unitNode('reviewer')).toHaveAccessibleName('reviewer, waiting'))
+  })
+
+  xtest('A11 the sidebar marks each run waiting on you; the title counts them', async () => {
+    const other = { ...f.runById('r-live'), id: 'r-b', question: 'A second running run', waiting: 2 }
+    server.use(http.get('*/api/runs', () => HttpResponse.json([...f.runs, other])))
+    const { conn } = await openRun('/runs/r-live')
+    const nav = await screen.findByRole('navigation', { name: 'Runs' })
+    await waitFor(() => expect(within(nav).getByRole('link', { name: /A second running run/ })).toHaveAccessibleName(/needs you/))
+    await waitFor(() => expect(within(nav).getByRole('link', { name: new RegExp(f.runById('r-live').question!.slice(0, 20)) })).toHaveAccessibleName(/needs you/))
+    expect(within(nav).getByRole('link', { name: new RegExp(f.runById('r-stopped').question!) })).not.toHaveAccessibleName(/needs you/)
+    await waitFor(() => expect(document.title).toBe('(3) auto_research'))
+    // the open run's count is the stream's (its question closed), not the list's
+    conn.send('conversation', 300, { ...question, open: false })
+    await waitFor(() => expect(document.title).toBe('(2) auto_research'))
+  })
+
+  xtest('A11 with nothing waiting the title is the app\'s name', async () => {
+    server.use(http.get('*/api/runs', () => HttpResponse.json(f.runs.map((r) => ({ ...r, waiting: 0 })))))
+    document.title = 'stale'
+    const { conn } = await openRun('/runs/r-live')
+    conn.send('conversation', 300, { ...question, open: false })
+    await within(await conversation()).findByText(/now try 2-8 keV/)
+    await waitFor(() => expect(document.title).toBe('auto_research'))
+  })
+})

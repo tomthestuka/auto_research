@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll } from 'vitest'
 import { server, resetRecorded } from './server'
 import { resetStreams } from './stream'
 import { resetRunViewStore } from '@/store/runView'
+import { usePalette } from '@/store/palette'
 import { useAuth } from '@/store/auth'
 
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }))
@@ -16,6 +17,7 @@ afterEach(() => {
   resetRecorded()
   resetStreams()
   resetRunViewStore()
+  usePalette.setState({ open: false })
   useAuth.setState({ signedOut: false })
 })
 afterAll(() => server.close())

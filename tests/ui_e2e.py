@@ -210,11 +210,11 @@ class Team:
     # -- the seat form ----------------------------------------------------------------------------
 
     def _toolkit_field(self, seat: Any) -> Any:
-        return seat.get_by_role("textbox", name="Author Tools-1*", exact=True)
+        return seat.get_by_role("textbox", name="Author tools", exact=True)
 
     def refuse_in_seat(self, seat: Any) -> None:
-        """Set the open seat form's first author-tools toolkit to one the run's contract lacks (the launch
-        check refuses it: a pipeline target no toolkit of the run is)."""
+        """Set the open seat form's author tools (comma-separated, ui_attention row D) to one toolkit the run's
+        contract lacks (the launch check refuses it: a pipeline target no toolkit of the run is)."""
         field = self._toolkit_field(seat)
         self._seat_toolkit = field.input_value()
         field.fill(NO_TOOLKIT)

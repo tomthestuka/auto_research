@@ -52,6 +52,7 @@ def _run_link(page, state: str):
 # ── configure, check, launch, duplicate ─────────────────────────────────────────────────────
 
 
+@pytest.mark.xfail(strict=True, reason="row D of ui_attention: the hand-built seat form's \"Author tools\"")
 def test_a_run_is_configured_checked_and_launched_from_the_design_view_and_a_duplicate_is_offered(
         tmp_path, monkeypatch, browser):
     """E2-1, E2-7: the default team loads; an edited seat field the launch check refuses is shown on its seat;
@@ -101,6 +102,7 @@ def test_a_run_is_configured_checked_and_launched_from_the_design_view_and_a_dup
 # ── watch, steer, answer ────────────────────────────────────────────────────────────────────
 
 
+@pytest.mark.xfail(strict=True, reason="rows SV, A, I of ui_attention: needs you, the inspector's steer reply")
 def test_a_run_is_watched_steered_and_answered_from_the_run_view(tmp_path, monkeypatch, browser):
     """E2-2, E2-3, E2-4, E2-10 on one run (``ui_watch``): the root spawns ``ui_worker``, which runs its tool and
     holds its next model call until it is steered (a ``/status`` asked meanwhile, answered by the status
@@ -142,6 +144,9 @@ def test_a_run_is_watched_steered_and_answered_from_the_run_view(tmp_path, monke
         session.get_by_role("textbox", name="Steer ui_worker").fill(steer)
         session.get_by_role("button", name="Steer ui_worker").click()
         crew.wait_for(run_id, "hitl.command", text="steer")
+        # ui_attention row I: the steer's reply shows under its box in the inspector, never in the thread
+        expect(session.get_by_role("status")).to_contain_text(re.compile("queued|delivered", re.I), timeout=60_000)
+        expect(page.get_by_role("region", name="Conversation")).not_to_contain_text(re.compile("queued", re.I))
         assert [(r["data"]["command"], r["data"].get("source")) for r in crew.ledger(run_id)
                 if r["event"] == "hitl.command"] == [("status", "ui"), ("steer", "ui")]
         expect(_node(page, "ui_worker")).to_have_attribute("data-status", "filed", timeout=60_000)
@@ -149,9 +154,13 @@ def test_a_run_is_watched_steered_and_answered_from_the_run_view(tmp_path, monke
         assert any(steer in call["text"] for call in crew.calls_of("w0")), "the worker's next call held the steer"
 
         # E2-4: the root's question reaches the page; the answer reaches the root.
-        page.get_by_role("button", name="Conversation").click()  # the side panel's tab, back from the session
+        # ui_attention row A: the dock holds the thread beside the inspector (no tab to go back to); the open
+        # question is pinned as "Needs you", the run's sidebar entry and the page's title carry it
         conversation = page.get_by_role("region", name="Conversation")
-        expect(conversation.get_by_text(re.compile("Which energy band"))).to_be_visible(timeout=60_000)
+        needs = conversation.get_by_role("region", name="Needs you")
+        expect(needs.get_by_text(re.compile("Which energy band"))).to_be_visible(timeout=60_000)
+        expect(page.get_by_role("navigation", name="Runs").get_by_role("link", name=re.compile("needs you"))).to_be_visible()
+        expect(page).to_have_title(re.compile(r"^\(1\) auto_research$"))
         answer = "Use 2-8 keV and report the ratio."
         conversation.get_by_role("textbox", name="Message").fill(answer)
         conversation.get_by_role("button", name="Send").click()
@@ -171,6 +180,7 @@ def test_a_run_is_watched_steered_and_answered_from_the_run_view(tmp_path, monke
 # ── stop, resume ────────────────────────────────────────────────────────────────────────────
 
 
+@pytest.mark.xfail(strict=True, reason="rows SV, A of ui_attention: run dividers, needs you")
 def test_a_run_is_stopped_and_resumed_from_the_browser(tmp_path, monkeypatch, browser):
     """E2-5, E2-6 (``ui_hold``): leg 1's root holds its model call; Stop behind its popover stops the run and
     its units; Resume behind its popover runs leg 2, whose root files; "done" finishes it."""
@@ -196,8 +206,11 @@ def test_a_run_is_stopped_and_resumed_from_the_browser(tmp_path, monkeypatch, br
         conversation = page.get_by_role("region", name="Conversation")
         expect(conversation.get_by_role("textbox", name="Message")).to_be_enabled(timeout=120_000)
         crew.wait_for(run_id, "run.human.sent")
-        # the page holds the report open before it answers it (the stream may trail the ledger)
-        expect(conversation.get_by_text("waiting for you")).to_be_visible(timeout=60_000)
+        # the page holds the report open before it answers it (the stream may trail the ledger): pinned as
+        # "Needs you" (ui_attention row A); the run's stop and resume are dividers in the thread (rows SV, A)
+        expect(conversation.get_by_role("region", name="Needs you")).to_be_visible(timeout=60_000)
+        expect(conversation.get_by_role("separator", name=re.compile("Run stopped"))).to_be_visible()
+        expect(conversation.get_by_role("separator", name=re.compile("Run resumed"))).to_be_visible()
         conversation.get_by_role("textbox", name="Message").fill("done")
         conversation.get_by_role("button", name="Send").click()
         expect(_run_link(page, "finished")).to_be_visible(timeout=120_000)
