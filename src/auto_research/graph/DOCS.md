@@ -80,7 +80,7 @@ nothing re-spawns recursively.
   names who asked for this launch or resume, one of `REQUESTERS` (`ui`: the UI server's `run_access`; `cli`:
   `python -m auto_research` typed by a person; `python`: code or a notebook, the default), recorded on
   `run.start` and `run.resume` as told (the detached backend by its `--requested-by`), never read from the
-  environment; record only (a resume compares nothing on it; a ledger without it reads `unknown`); another
+  environment; record only (a resume compares nothing on it; nothing reads it yet; a ledger without it, older than this row, reads `unknown` to a reader); another
   value raises `ValueError` before anything is written. Resolves the human channel
   (`hitl.resolve_handler`), builds the `RunMonitor` before the preflight (each check lands as
   `preflight.<name>`), installs the run's cost meter, binds the toolkit contract, the stores and the

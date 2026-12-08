@@ -1336,8 +1336,9 @@ async def run_research(
     ``requested_by`` names who asked for this launch or resume, one of :data:`REQUESTERS`: ``python`` (code
     or a notebook calling this, the default), ``cli`` (``python -m auto_research`` typed by a person), ``ui``
     (the UI server's ``run_access``); the detached backend is told it on its command line by whoever started
-    it. It is recorded on ``run.start`` and ``run.resume`` (record only: a resume compares nothing on it; a
-    ledger without it reads ``unknown``). Another value raises ``ValueError`` before anything is written.
+    it. It is recorded on ``run.start`` and ``run.resume`` (record only: a resume compares nothing on it;
+    nothing reads it yet, and a ledger without it, older than row LV6b-R, reads ``unknown`` to a reader).
+    Another value raises ``ValueError`` before anything is written.
     """
     from auto_research.run_access import new_run_id
 
