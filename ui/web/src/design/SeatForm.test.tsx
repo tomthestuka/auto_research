@@ -4,7 +4,6 @@
 // Agents, Depth; one help line each), and "More fields" keeping the schema's form for the other edits only (main's
 // ruling 4). An untouched control writes nothing into the seat's edits.
 import { screen, waitFor, within } from '@testing-library/react'
-import { xtest } from '@/test/xfail'
 import { renderAt } from '@/test/render'
 import { requestsTo } from '@/test/server'
 import * as f from '@/test/fixtures'
@@ -21,7 +20,7 @@ const checked = async (user: ReturnType<typeof renderAt>['user']) => {
 const seatOf = (seats: SeatSpec[], name: string) => seats.find((s) => s.name === name)!
 
 describe('row D — the seat inspector and the request dock', () => {
-  xtest('D1 a seat opens over the canvas; the request stays in the dock, untabbed', async () => {
+  test('D1 a seat opens over the canvas; the request stays in the dock, untabbed', async () => {
     const { user } = renderAt('/new')
     await user.click(await seatNode('analyst_lead'))
     expect(await within(await map()).findByRole('region', { name: 'Seat analyst_lead' })).toBeInTheDocument()
@@ -31,7 +30,7 @@ describe('row D — the seat inspector and the request dock', () => {
     expect(screen.queryByRole('button', { name: /^Request$/ })).not.toBeInTheDocument()
   })
 
-  xtest('D1 Escape closes the seat', async () => {
+  test('D1 Escape closes the seat', async () => {
     const { user } = renderAt('/new')
     await user.click(await seatNode('analyst_lead'))
     await seatForm('analyst_lead')
@@ -39,7 +38,7 @@ describe('row D — the seat inspector and the request dock', () => {
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Seat analyst_lead' })).not.toBeInTheDocument())
   })
 
-  xtest('D2 the form reads the seat: each field by its label, each with one line of help', async () => {
+  test('D2 the form reads the seat: each field by its label, each with one line of help', async () => {
     const { user } = renderAt('/new')
     await user.click(await seatNode('analyst_lead'))
     const form = await seatForm('analyst_lead')
@@ -69,7 +68,7 @@ describe('row D — the seat inspector and the request dock', () => {
     expect(within(form).queryByRole('switch', { name: 'Human edge' })).not.toBeInTheDocument()
   })
 
-  xtest('D2 the root holds the human edge and has no parent', async () => {
+  test('D2 the root holds the human edge and has no parent', async () => {
     const { user } = renderAt('/new')
     await user.click(await seatNode('reviewer'))
     const form = await seatForm('reviewer')
@@ -87,7 +86,7 @@ describe('row D — the seat inspector and the request dock', () => {
     expect(await checked(user)).toEqual(f.defaultTopology.seats)
   })
 
-  xtest('D3 a model chosen is the seat\'s model edit', async () => {
+  test('D3 a model chosen is the seat\'s model edit', async () => {
     const { user } = renderAt('/new')
     await user.click(await seatNode('analyst_lead'))
     await user.click(within(await seatForm('analyst_lead')).getByRole('combobox', { name: 'Model' }))
@@ -95,7 +94,7 @@ describe('row D — the seat inspector and the request dock', () => {
     expect(seatOf(await checked(user), 'analyst_lead').edits).toMatchObject({ model: 'analyst/gpt_5_6' })
   })
 
-  xtest('D3 a spawn unticked writes the whole grant, the template\'s other parts kept', async () => {
+  test('D3 a spawn unticked writes the whole grant, the template\'s other parts kept', async () => {
     const { user } = renderAt('/new')
     await user.click(await seatNode('librarian_io'))
     const form = await seatForm('librarian_io')
@@ -106,7 +105,7 @@ describe('row D — the seat inspector and the request dock', () => {
     })
   })
 
-  xtest('D3 author tools are read comma-separated into the seat\'s grant', async () => {
+  test('D3 author tools are read comma-separated into the seat\'s grant', async () => {
     const { user } = renderAt('/new')
     await user.click(await seatNode('analyst_lead'))
     const tools = within(await seatForm('analyst_lead')).getByRole('textbox', { name: 'Author tools' })
@@ -115,14 +114,14 @@ describe('row D — the seat inspector and the request dock', () => {
       .toEqual(['research_toolkit', 'other_kit'])
   })
 
-  xtest('D3 the human edge moves with the switch on the root only', async () => {
+  test('D3 the human edge moves with the switch on the root only', async () => {
     const { user } = renderAt('/new')
     await user.click(await seatNode('reviewer'))
     await user.click(within(await seatForm('reviewer')).getByRole('switch', { name: 'Human edge' }))
     expect(seatOf(await checked(user), 'reviewer').human).toBe(false)
   })
 
-  xtest('D4 "More fields" holds the other edits only, closed until asked', async () => {
+  test('D4 "More fields" holds the other edits only, closed until asked', async () => {
     const { user } = renderAt('/new')
     await user.click(await seatNode('analyst_lead'))
     const form = await seatForm('analyst_lead')
