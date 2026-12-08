@@ -2,10 +2,11 @@
 // Sidebar: nav "Runs" holding the "New run" link and one link per run (name = its question, a StatusDot of its
 // state, aria-current="page" when open), grouped Today / Yesterday / Earlier, "No runs yet" when empty; the open
 // run's entry shows its live state and cost from the stream, "listening" / "Reconnecting…" / "Disconnected" and
-// the reason of a stream the server ended with an error; a footer with the
+// the reason of a stream the server ended with an error; "needs you" on a run whose question or report waits for
+// the human (module ui_attention row A, `Attention`), which also keeps the page title's count; a footer with the
 // server's address and the light/dark switch.
 // The shell opens the event stream of the run in the URL (useRunStream), so pages never open one.
-import { Moon, Plus, Radio, Sun, Waypoints } from 'lucide-react'
+import { MessageCircleQuestion, Moon, Plus, Radio, Sun, Waypoints } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { NavLink, Outlet, useLocation, useMatch } from 'react-router'
 import { errorText } from '@/api/client'
@@ -18,6 +19,7 @@ import { cn } from '@/lib/utils'
 import { useRunView } from '@/store/runView'
 import { useTheme, type Theme } from '@/store/theme'
 import type { RunSummary } from '@/types/api'
+import { Attention, useWaiting } from './Attention'
 import { ErrorBoundary } from './ErrorBoundary'
 
 export function AppShell({ children }: { children?: ReactNode }) {
@@ -26,6 +28,7 @@ export function AppShell({ children }: { children?: ReactNode }) {
   const { pathname } = useLocation()
   return (
     <div className="flex h-svh w-full overflow-hidden bg-background text-foreground">
+      <Attention openRun={runId} />
       <Sidebar openRun={runId} connection={connection} />
       <main className="flex min-w-0 flex-1 overflow-auto">
         <ErrorBoundary resetKey={pathname}>{children ?? <Outlet />}</ErrorBoundary>
@@ -60,6 +63,7 @@ function grouped(runs: RunSummary[]): [Day, RunSummary[]][] {
 
 function Sidebar({ openRun, connection }: { openRun: string | undefined; connection: Connection }) {
   const runs = useRuns()
+  const waiting = useWaiting(openRun)
   return (
     <aside className="flex h-full w-[232px] shrink-0 flex-col xl:w-[264px] border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
       <div className="flex h-14 items-center gap-2.5 px-4">
@@ -91,7 +95,7 @@ function Sidebar({ openRun, connection }: { openRun: string | undefined; connect
           {/* the open run before the list holds it (just launched): drawn on its own, so its state shows */}
           {runs.data && openRun !== undefined && !runs.data.some((r) => r.id === openRun) && (
             <div className="mt-3">
-              <OpenRunEntry run={{ id: openRun, state: 'absent' }} connection={connection} />
+              <OpenRunEntry run={{ id: openRun, state: 'absent' }} connection={connection} waiting={waiting.of({ id: openRun })} />
             </div>
           )}
           {runs.data && grouped(runs.data).map(([day, list], i) => (
@@ -100,7 +104,9 @@ function Sidebar({ openRun, connection }: { openRun: string | undefined; connect
               <ul className="space-y-px">
                 {list.map((run) => (
                   <li key={run.id}>
-                    {run.id === openRun ? <OpenRunEntry run={run} connection={connection} /> : <RunEntry run={run} />}
+                    {run.id === openRun
+                      ? <OpenRunEntry run={run} connection={connection} waiting={waiting.of(run)} />
+                      : <RunEntry run={run} waiting={waiting.of(run)} />}
                   </li>
                 ))}
               </ul>
@@ -115,14 +121,30 @@ function Sidebar({ openRun, connection }: { openRun: string | undefined; connect
 
 /** The open run's entry: its state and cost as the stream last told them, and why its stream ended if the server
  *  ended it with an error. */
-function OpenRunEntry({ run, connection }: { run: RunSummary; connection: Connection }) {
+function OpenRunEntry({ run, connection, waiting }: { run: RunSummary; connection: Connection; waiting: number }) {
   const streamed = useRunView((s) => s.runs[run.id]?.run ?? null)
   const live = useRunSummary(run.id) ?? { ...run, ...streamed }
   const streamError = useRunView((s) => s.runs[run.id]?.streamError ?? null)
-  return <RunEntry run={live} connection={connection} streamError={streamError} />
+  return <RunEntry run={live} connection={connection} streamError={streamError} waiting={waiting} />
 }
 
-function RunEntry({ run, connection, streamError }: { run: RunSummary; connection?: Connection; streamError?: string | null }) {
+/** "needs you" on a run's entry: part of the link's name, so a screen reader hears it with the question. */
+function NeedsYou({ count }: { count: number }) {
+  return (
+    <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-status-waiting-bg px-1.5 text-[10.5px] leading-4 font-medium text-status-waiting-fg">
+      <MessageCircleQuestion aria-hidden="true" className="size-3" />
+      needs you{count > 1 ? ` (${count})` : ''}
+    </span>
+  )
+}
+
+function RunEntry({ run, connection, streamError, waiting = 0 }: {
+  run: RunSummary
+  connection?: Connection
+  streamError?: string | null
+  /** Questions and reports of this run waiting for the human. */
+  waiting?: number
+}) {
   const note =
     connection === 'reconnecting' ? 'Reconnecting…'
       : connection === 'closed' ? 'Disconnected'
@@ -144,7 +166,8 @@ function RunEntry({ run, connection, streamError }: { run: RunSummary; connectio
             <span className={cn('block truncate text-[13px] leading-5', isActive ? 'font-medium text-sidebar-accent-foreground' : 'text-sidebar-foreground/90')}>
               {run.question ?? run.id}
             </span>
-            <span className="flex items-center gap-1.5 text-[11px] leading-4 text-muted-foreground">
+            {/* wraps on a narrow sidebar: "needs you" and the stream's note keep whole */}
+            <span className="flex flex-wrap items-center gap-x-1.5 text-[11px] leading-4 text-muted-foreground">
               <span className="capitalize">{statusWords(run.state)}</span>
               {run.cost_usd != null && (
                 <>
@@ -152,6 +175,7 @@ function RunEntry({ run, connection, streamError }: { run: RunSummary; connectio
                   <span className="tabular-nums">{formatCost(run.cost_usd)}</span>
                 </>
               )}
+              {waiting > 0 && <NeedsYou count={waiting} />}
               {note && (
                 <span
                   role={note === 'listening' ? undefined : 'status'}

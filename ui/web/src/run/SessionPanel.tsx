@@ -1,7 +1,9 @@
 // One unit's session (row R, after ui/mockup's session-panel.tsx and session-items.tsx): its turns as the server
 // rebuilt them from the ledger, each entry drawn by its kind (texts it received, its model's text as markdown
 // with server-drawn boxes, a tool call that opens on its arguments and its result), the session's cost, and the
-// "Steer <unit>" box. Whether a steer can be sent is the server's flag (`can_steer`) and the run's state.
+// "Steer <unit>" box. Whether a steer can be sent is the server's flag (`can_steer`) and the run's state. Drawn
+// inside the run page's FloatingPanel, which is the region "Session <instance>" (module ui_attention row A); a
+// `/steer` typed in the thread leaves its words for the box in `store/steerDraft`.
 import { ArrowUp, ChevronRight, CircleX, FileText, Navigation, Sparkles, Wrench } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { errorText, steer } from '@/api/client'
@@ -13,6 +15,7 @@ import { ValueBox } from '@/common/ValueBox'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
+import { useSteerDraft } from '@/store/steerDraft'
 import type { UnitSessionEntry, UnitSessionTurn, UnitUpdate } from '@/types/api'
 import { isBox, type Segment } from '@/types/view'
 import { showError, showReply } from './notify'
@@ -144,7 +147,29 @@ function steerOff(unit: UnitUpdate, running: boolean): string {
 }
 
 function SteerBox({ runId, unit, running }: { runId: string; unit: UnitUpdate; running: boolean }) {
-  const [text, setText] = useState('')
+  // words a `/steer` in the thread left for this unit: shown at once, taken from the store after the draw
+  const [seeded] = useState(() => useSteerDraft.getState().drafts[unit.instance] ?? '')
+  const [text, setText] = useState(seeded)
+  const draft = useSteerDraft((s) => s.drafts[unit.instance])
+  const box = useRef<HTMLTextAreaElement>(null)
+  const fresh = useRef(true)
+  // words not sent stay for the unit when the panel closes or another unit opens: given back to the store
+  const unsent = useRef(text)
+  unsent.current = text
+  useEffect(() => () => {
+    if (unsent.current.trim()) useSteerDraft.getState().put(unit.instance, unsent.current)
+  }, [unit.instance])
+  useEffect(() => {
+    if (draft === undefined) return
+    const words = useSteerDraft.getState().take(unit.instance)
+    // the draft the box was drawn with is already in it; a later one (the inspector open, a `/steer` typed again)
+    // is added after what the box holds, and a `/steer <agent>` with no words wipes nothing
+    const drawnWith = fresh.current && words === seeded
+    fresh.current = false
+    // (a box already ending with the words, as React's development double mount hands them back, keeps them once)
+    if (words && !drawnWith) setText((current) => (!current.trim() ? words : current.trimEnd().endsWith(words) ? current : `${current.trimEnd()}\n${words}`))
+    box.current?.focus()
+  }, [draft, unit.instance])
   const [busy, setBusy] = useState(false)
   const reachable = running && unit.can_steer
   const name = `Steer ${unit.instance}`
@@ -169,6 +194,7 @@ function SteerBox({ runId, unit, running }: { runId: string; unit: UnitUpdate; r
     <div className="border-t bg-background p-3">
       <div className={cn('rounded-xl border bg-card shadow-xs focus-within:ring-2 focus-within:ring-ring/40', !reachable && 'opacity-60')}>
         <Textarea
+          ref={box}
           aria-label={name}
           value={text}
           disabled={!reachable}
@@ -213,7 +239,7 @@ export function SessionPanel({ runId, unit, running }: { runId: string; unit: Un
     end.current?.scrollIntoView?.({ block: 'end' })
   }, [unit.instance, count])
   return (
-    <section aria-label={`Session ${unit.instance}`} className="flex h-full min-h-0 flex-col">
+    <div className="flex h-full min-h-0 flex-col">
       <div className="border-b px-4 pt-3 pb-3">
         <div className="flex items-center gap-2">
           <h2 className="truncate text-[15px] font-semibold">{unit.instance}</h2>
@@ -245,6 +271,6 @@ export function SessionPanel({ runId, unit, running }: { runId: string; unit: Un
         <div ref={end} className="h-2" />
       </div>
       <SteerBox key={unit.instance} runId={runId} unit={unit} running={running} />
-    </section>
+    </div>
   )
 }

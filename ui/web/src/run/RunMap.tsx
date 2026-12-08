@@ -1,8 +1,9 @@
 // The run's instance tree (row R, after ui/mockup's instance-map.tsx): every team unit and co-lead the stream sent,
 // left to right under its parent; the overseer as a card beside the tree (it reviews every spawn and holds no
-// edge); a status legend with counts; a banner naming a state that is not running.
+// edge); a status legend with counts; a banner naming a state that is not running. The unit whose question or
+// report waits for the human is marked (`attention`); `children` float over the map (the inspector).
 import { Eye } from 'lucide-react'
-import { useMemo } from 'react'
+import { useMemo, type ReactNode } from 'react'
 import { Cost } from '@/common/Cost'
 import { StatusDot, statusWords } from '@/common/StatusDot'
 import { cn } from '@/lib/utils'
@@ -13,8 +14,9 @@ import type { UnitStatus } from '@/types/view'
 
 const STATUSES: UnitStatus[] = ['not_started', 'working', 'waiting', 'filed', 'failed', 'stopped']
 
-/** The tree's nodes and edges: units of kind `unit` and `colead` (a co-lead under its holder, its parent). */
-export function treeOf(units: UnitUpdate[], attended = true): { nodes: MapNode[]; edges: MapEdge[] } {
+/** The tree's nodes and edges: units of kind `unit` and `colead` (a co-lead under its holder, its parent); `asker`,
+ *  the sender of the question or report that waits for the human (`openQuery`), is marked `attention`. */
+export function treeOf(units: UnitUpdate[], attended = true, asker: string | null = null): { nodes: MapNode[]; edges: MapEdge[] } {
   const tree = units.filter((u) => u.kind === 'unit' || u.kind === 'colead')
   const nodes = tree.map((u): MapNode => ({
     id: u.instance,
@@ -26,6 +28,7 @@ export function treeOf(units: UnitUpdate[], attended = true): { nodes: MapNode[]
     definition: u.kind === 'colead' ? 'colead' : u.definition,
     // the top unit holds the human edge: "you" when a person attends the run
     root: attended && u.kind === 'unit' && !u.parent,
+    attention: asker !== null && u.instance === asker,
   }))
   const edges = tree.filter((u) => u.parent).map((u) => ({ from: u.parent as string, to: u.instance, kind: 'solid' as const }))
   return { nodes, edges }
@@ -92,15 +95,19 @@ function Banner({ run }: { run: RunSummary }) {
   )
 }
 
-export function RunMap({ run, units, selected, onSelect }: {
+export function RunMap({ run, units, selected, onSelect, asker = null, children }: {
   run: RunSummary
   units: UnitUpdate[]
   selected: string | null
   onSelect(id: string): void
+  /** The unit waiting on the human (`openQuery`'s sender), if any. */
+  asker?: string | null
+  /** Floats over the map, inside React Flow (the inspector's `FloatingPanel`). */
+  children?: ReactNode
 }) {
   const live = run.state === 'running'
   const attended = run.attended !== false && run.channel !== 'none'
-  const { nodes, edges } = useMemo(() => treeOf(units, attended), [units, attended])
+  const { nodes, edges } = useMemo(() => treeOf(units, attended, asker), [units, attended, asker])
   const overseer = units.find((u) => u.kind === 'overseer')
   const counts = useMemo(() => {
     const n: Partial<Record<UnitStatus, number>> = {}
@@ -109,7 +116,9 @@ export function RunMap({ run, units, selected, onSelect }: {
   }, [nodes])
   return (
     <div className="relative h-full min-w-0 flex-1 bg-canvas">
-      <AgentMap nodes={nodes} edges={edges} selected={selected} onSelect={onSelect} label="Team map" direction="LR" live={live} />
+      <AgentMap nodes={nodes} edges={edges} selected={selected} onSelect={onSelect} label="Team map" direction="LR" live={live}>
+        {children}
+      </AgentMap>
       <Banner run={run} />
       {/* bottom left, one column: the overseer card above the legend, so a legend that wraps on a narrow map pushes
           the card up instead of running under it; clear of the zoom controls on the right */}

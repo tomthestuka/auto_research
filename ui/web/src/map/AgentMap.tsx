@@ -1,12 +1,13 @@
 // The map shared by the design and run views (row F; drawn as ui/mockup's maps, row F2). Each node is a React
 // Flow custom node (StatusNode) with role="button", an accessible name starting with its id, `data-status` when
-// it has a status, and keyboard select. A ghost node (what a seat may spawn) is role="note".
+// it has a status, and keyboard select. A ghost node (what a seat may spawn) is role="note". `children` are drawn
+// inside React Flow (a `Panel` such as `common/FloatingPanel`).
 import {
   Background, BackgroundVariant, Controls, Handle, MarkerType, Position, ReactFlow, useReactFlow, useViewportStore,
   type Edge, type FitViewOptions, type Node, type NodeProps,
 } from '@xyflow/react'
-import { BookOpen, FlaskConical, GitBranch, Scale, User, type LucideIcon } from 'lucide-react'
-import { memo, useEffect, useMemo } from 'react'
+import { BookOpen, FlaskConical, GitBranch, MessageCircleQuestion, Scale, User, type LucideIcon } from 'lucide-react'
+import { memo, useEffect, useMemo, type ReactNode } from 'react'
 import { Cost } from '@/common/Cost'
 import { StatusPill, statusVar, statusWords } from '@/common/StatusDot'
 import { cn } from '@/lib/utils'
@@ -24,6 +25,8 @@ export interface AgentMapProps {
   direction?: Direction
   /** Whether the statuses are live (a running run): a working node pulses only then. Default true. */
   live?: boolean
+  /** Drawn inside React Flow, over the map: a `Panel` (the run's inspector). */
+  children?: ReactNode
 }
 
 interface StatusNodeData extends Record<string, unknown> {
@@ -36,11 +39,12 @@ interface StatusNodeData extends Record<string, unknown> {
   onSelect(id: string): void
 }
 
-/** "<label>[, <status words>][, <n> problem(s)]": the node's accessible name (plan §4b). */
+/** "<label>[, <status words>][, <n> problem(s)][, needs you]": the node's accessible name (plan §4b). */
 export function nodeName(node: MapNode): string {
   const parts = [node.label]
   if (node.status) parts.push(statusWords(node.status))
   if (node.problems) parts.push(`${node.problems} problem${node.problems === 1 ? '' : 's'}`)
+  if (node.attention) parts.push('needs you')
   return parts.join(', ')
 }
 
@@ -106,6 +110,7 @@ export const StatusNode = memo(function StatusNode({ data }: NodeProps<Node<Stat
         node.definition === 'colead' && 'border-dashed',
         selected && 'ring-2 ring-ring ring-offset-2 ring-offset-canvas',
         node.problems ? 'border-destructive/60' : undefined,
+        node.attention && 'shadow-[0_0_0_3px_var(--status-waiting-bg)]',
       )}
       style={status ? { borderColor: `color-mix(in oklch, ${statusVar(status)} ${status === 'not_started' ? 45 : 70}%, transparent)` } : undefined}
     >
@@ -128,11 +133,18 @@ export const StatusNode = memo(function StatusNode({ data }: NodeProps<Node<Stat
             <Cost usd={node.costUsd} className="ml-auto shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground" />
           )}
         </div>
+
         {node.sublabel && <p className={cn('truncate font-mono text-[11px] text-muted-foreground', status ? 'mt-1' : 'mt-1.5')}>{node.sublabel}</p>}
         {node.detail && <p className="mt-0.5 truncate text-[11.5px] text-muted-foreground">{node.detail}</p>}
         {status && (
           <StatusPill value={status} live={live} className="mt-2 flex w-full rounded-md px-1.5 py-1 text-[11.5px]">
             <span className="truncate">{node.stoppedBy ? `stopped by ${node.stoppedBy}` : statusWords(status)}</span>
+            {node.attention && (
+              // the card's height is fixed (layout's NODE_SIZE): the badge rides in the status row
+              <span aria-hidden="true" className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full bg-background/70 px-1.5 text-[10.5px] leading-4 font-semibold text-status-waiting-fg">
+                <MessageCircleQuestion className="size-3" /> needs you
+              </span>
+            )}
           </StatusPill>
         )}
       </div>
@@ -173,7 +185,7 @@ const FIT_PADDING: Record<Direction, Padding> = {
   LR: { top: '56px', bottom: '104px', x: '32px' },
 }
 
-export function AgentMap({ nodes, edges, selected = null, onSelect, label, direction = 'TB', live = true }: AgentMapProps) {
+export function AgentMap({ nodes, edges, selected = null, onSelect, label, direction = 'TB', live = true, children }: AgentMapProps) {
   const placed = useMemo(() => layoutGraph(nodes, edges, direction), [nodes, edges, direction])
   const flowNodes = useMemo<Node<StatusNodeData>[]>(() => {
     const labels = new Map(nodes.map((n) => [n.id, n.label]))
@@ -229,6 +241,7 @@ export function AgentMap({ nodes, edges, selected = null, onSelect, label, direc
         <Background variant={BackgroundVariant.Dots} gap={18} size={1.2} color="var(--canvas-dot)" />
         <Controls showInteractive={false} position="bottom-right" />
         <FitOnChange ids={nodes.map((n) => n.id).join('\n')} padding={FIT_PADDING[direction]} />
+        {children}
       </ReactFlow>
     </section>
   )

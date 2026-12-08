@@ -33,10 +33,13 @@ ui/web/
     fonts.css           Inter and JetBrains Mono (Latin, Greek) from @fontsource-variable, bundled
     api/                client.ts (contract C calls), events.ts (the SSE stream), queries.ts (react-query
                         hooks and keys), stream.ts (one run's stream wired to the store)
-    store/              zustand: runView.ts (the open runs' views), auth.ts (signed out), theme.ts (light/dark)
-    layout/             AppShell (sidebar + page), SignInPage, ErrorBoundary
+    store/              zustand: runView.ts (the open runs' views), auth.ts (signed out), theme.ts (light/dark),
+                        palette.ts (the command palette open), steerDraft.ts (words waiting for a steer box)
+    layout/             AppShell (sidebar + page), Attention (what waits for the human: title, sidebar),
+                        SignInPage, ErrorBoundary
     map/                AgentMap (React Flow), StatusNode, layoutGraph (dagre), the map's types
-    common/             Segments (markdown with boxes), ValueBox, StatusDot + StatusPill, Cost, ConfirmPopover
+    common/             Segments (markdown with boxes), ValueBox, StatusDot + StatusPill, Cost, ConfirmPopover,
+                        FloatingPanel (a React Flow Panel over the map)
     components/ui/      shadcn/ui components, copied by its CLI (button, card, badge, input, textarea, label,
                         select, popover, alert-dialog, dropdown-menu, collapsible, scroll-area, separator,
                         tooltip), and sonner.tsx (shadcn's Toaster on the app's theme store, as the mockup)
@@ -89,9 +92,10 @@ channels, topologies) lives in react-query's cache. The open run's live view com
   throws while drawing shows the error in the shell (`ErrorBoundary`, cleared on navigation), and one around the
   whole shell catches the shell's own. A 4xx answer is not retried by react-query (it would not change); a 5xx or
   a dropped connection is retried twice (`createQueryClient`, used by `main.tsx`).
-- **Widths** (row E3 of ui_e2e): from Tailwind's `xl` (1280px) the sidebar, the run's side panel and the new-run
+- **Widths** (row E3 of ui_e2e): from Tailwind's `xl` (1280px) the sidebar, the run's dock and the new-run
   side panel are the mockup's 264, 440 and 400px; below it 232, 360 and 340px, so a 1024px window keeps a usable
-  map. Below `xl` a problem's pointer stacks above its message. The run map's overseer card and status legend share
+  map. The run's floating inspector (`FloatingPanel`) is 400px from `xl`, 380px below (at most the map's width
+  less its margins), its foot 5.5rem above the map's bottom, clear of the zoom controls. Below `xl` a problem's pointer stacks above its message. The run map's overseer card and status legend share
   one column at its bottom left (a legend that wraps pushes the card up), clear of the zoom controls.
 - **The sidebar** (the mockup's): "New run", then the runs in the server's order (newest first) cut into
   Today / Yesterday / Earlier (local days of `started`), each with its state dot, state word and cost; the open
@@ -120,8 +124,9 @@ channels, topologies) lives in react-query's cache. The open run's live view com
   bottom and 32px left to right, widened on the sides the overlays hold; React Flow 13 reads a bare number as
   pixels). A node is a `StatusNode` drawn as the mockup's unit
   card (its definition's icon, label, the root's "root" badge in a design or "you" chip in an attended run, cost,
-  sublabel, a design seat's summary line, status stripe and pill or "stopped by X", a problem count badge on the
-  card's corner; a co-lead's card dashed), every addition `aria-hidden`, so the name stays
+  sublabel, a design seat's summary line, status stripe and pill or "stopped by X", a "needs you" badge in the
+  status row while the unit's question or report waits for the human (`attention`; the card's height is fixed),
+  a problem count badge on the card's corner; a co-lead's card dashed), every addition `aria-hidden`, so the name stays
   `nodeName`'s; with `role="button"`, its own click
   and Enter/Space handling and `aria-pressed` when selected; React Flow's own selection, dragging and node focus
   are off. A ghost node (what a seat may spawn, the target of a dashed edge) is `role="note"`, its label split
@@ -186,7 +191,7 @@ list refetched after a launch answered 500 (the run shows at the 10 s poll anywa
 
 **The launch ping** (the user's ruling, 2026-12-08, row LV6b-P): it proves the run's remote channel, so the page
 shows a question from `preflight` read-only ("answer it on the run's channel"); `openQuery` never picks it, so the
-message box answers the next open question instead (`ConversationPanel.LAUNCH_PING`). A run on `ui` alone has no
+message box answers the next open question instead (`Dock.LAUNCH_PING`). A run on `ui` alone has no
 ping. Driven live from the browser by `tests/test_live_blue_ui.py` (row LV6b: launch on `ui` alone, the ping not applicable; steer, `/status`, Stop, Resume, Stop on real models). **Residual** (ruled): a run's page and its link name its question only from `run.start` on, so a launch
 waiting on its channel's ping and a refused launch show the run id where the question goes.
 
@@ -275,11 +280,13 @@ tooltips, the Toaster at top-centre: a view raises a notice with `toast(...)` fr
 
 **Stable accessible names** (module plan §4b; the Vitest tests and the later Playwright module rely on them):
 nav "Runs"; link "New run"; one link per run named by its question, holding a `StatusDot` (`role="img"`, the
-state in words), `aria-current="page"` when open, its text "listening", "Reconnecting…" or "Disconnected"; "No
+state in words), `aria-current="page"` when open, its text "listening", "Reconnecting…" or "Disconnected", and
+"needs you" ("needs you (n)" past one) while the run waits for the human; the page title "(n) auto_research" (n
+the sum over runs), "auto_research" at 0; "No
 runs yet"; a failed runs list `role="alert"`; no `banner` (each page owns its header); buttons "Light theme" and
 "Dark theme" (`aria-pressed`); heading
 "Sign in" with "the link the UI server printed"; a map is a region named by its `label` ("Team map"); a node
-button is named "<label>[, <status words>][, <n> problem(s)]" with `data-status` and `aria-pressed`; a ghost
+button is named "<label>[, <status words>][, <n> problem(s)][, needs you]" with `data-status` and `aria-pressed`; a ghost
 node is `role="note"` named "<from label> may spawn <label>"; a box is `[data-box=<kind>]` showing its value, its
 accessible description "<kind>, <handle>"; a `ConfirmPopover` is an `alertdialog` named by its title with
 buttons `confirmLabel` and "Cancel". Rows D and R add theirs (plan §4b).
@@ -350,47 +357,82 @@ past run", runs by question, "Back"), file input "Topology file", "Save", "Check
 problems found"), region "Seat <name>" with "Close seat", "Add child" (menuitems by definition), "Remove seat",
 alertdialog with "Open it", "Launch as new run", "Resume it", "Cancel".
 
-**`run/`** (row R, the run view, on the mockup's run page) — `RunPage()` (route `/runs/:runId`) renders
-`RunView` keyed by the run id, so typed words, the selection, an open confirmation or a request in flight never
-carry over to another run. It reads the store (`useRunView`: units, conversation) and `useRunSummary`; it opens
-no stream (the shell does). Selection is the URL's `?unit=<instance>` (a node, the overseer card; "Close
-session" or the Conversation tab clears it).
-- Header (in `<main>`): the question as `h1`, a state pill (`StatusDot` of the run state), run id, started, the
-  channel in words, cost; "Report v<latest>" (`ReportMenu`, disabled with no reports): every version latest
-  first, each `report.html` / `report.pdf` / `report.tex` a menuitem link (`reportFileUrl`, `target="_blank"`,
-  `rel="noopener noreferrer"`); "Resume" only when the summary's `resumable` is true; "Stop" while `running`.
-  Both behind a `ConfirmPopover` ("Resume" / "Stop run"); resume → `resumeRun` (202), `reopenRunStream`, the run
-  and runs-list queries refetched; stop → `stop`; each reply or refusal a toast (`showReply` / `showError`).
-- `RunMap({run, units, selected, onSelect})`: `AgentMap direction="LR"` ("Team map") over `treeOf(units, attended)`
-  (the top unit marked root when a person attends): units
-  of kind `unit` and `colead` (a co-lead under its holder, its `parent`), sublabel `definition · model`, status,
-  cost, "stopped by X"; the overseer (kind `overseer`) a region "Overseer" beside it (its `StatusDot`, cost, a
-  button opening its session); the status legend with counts of the tree's units; a banner for a run not running
-  (`role="status"`, the summary's `error` appended; two lines shown, the whole text on hover).
-- `SessionPanel({runId, unit, running})`, keyed by instance: region "Session <instance>"; `useSession` (the shell
-  invalidates it on that unit's `activity`); each turn's entries by kind: `system` a collapsed "System prompt",
-  `user` "Received", `assistant` through `Segments`, `tool_call` a button named by the tool with `aria-expanded`,
-  opening on its arguments (JSON) and the `tool_result` of its `call_id` in the same turn (plain text with boxes
-  drawn; `is_error` marked "error", the result headed "Error"), a result with no call drawn on its own; the
-  session's `cost_usd`. Steer box: textbox and button "Steer <instance>", enabled only when the run is running and
-  the unit's `can_steer`, else disabled with the reason as placeholder; posts `steer({to, text})`.
-- `ConversationPanel({run, entries, onStop})`: region "Conversation"; entries in the store's seq order: question
-  (sender, "waiting for you" when `open`), report (its version, an "Open" link to its `report.html`), reply (its
-  `source`: "via Telegram", "via this page", "via the terminal"; the query it answers), notice; text through
-  `Segments`. One textbox "Message" and "Send" (Enter sends, Shift+Enter a newline): plain text answers
-  `openQuery(entries)`, the open question or report (`open` true, a `query_id`; never the launch ping) of the highest seq, by its
-  `query_id` (no open entry: a notice, nothing sent); "/" lists buttons "/status", "/steer", "/stop";
-  `/status [question]`, `/steer <unit> <text>`, `/stop` (the page's stop confirmation); another `/word` is refused
-  as an unknown command; "Status" sends an empty question. One request at a time; the box is emptied only when the
-  server took the request (`ok`) and still holds what was sent, so a refused or failed text stays. A run not
-  running: the box disabled, its placeholder the read-only text.
+**`run/`** (row R, the run view, on the mockup's run page; laid out by module ui_attention row A, "one level, one
+place": the run level in fixed chrome, the unit level floating over the map) — `RunPage()` (route `/runs/:runId`)
+renders `RunView` keyed by the run id, so typed words, the selection, an open confirmation or a request in flight
+never carry over to another run. It reads the store (`useRunView`: units, conversation) and `useRunSummary`; it
+opens no stream (the shell does). Three parts: the top bar, the map, the dock.
+- Top bar (`<header>` in `<main>`): the question as `h1`, a state pill (`StatusDot` of the run state), run id,
+  started, the channel in words, cost; "Report v<latest>" (`ReportMenu`, disabled with no reports): every version
+  latest first, each `report.html` / `report.pdf` / `report.tex` a menuitem link (`reportFileUrl`,
+  `target="_blank"`, `rel="noopener noreferrer"`); "Resume" only when the summary's `resumable` is true; "Stop"
+  while `running` (the page's one "Stop"). Both behind a `ConfirmPopover` ("Resume" / "Stop run"); resume →
+  `resumeRun` (202), `reopenRunStream`, the run and runs-list queries refetched; stop → `stop`; each reply or
+  refusal a toast (`showReply` / `showError`). "Commands" (its ⌘K hint, `aria-keyshortcuts`; the word visible
+  from `xl`) sets `usePalette.open` (the palette itself is row P's).
+- `RunMap({run, units, selected, onSelect, asker, children})`: `AgentMap direction="LR"` ("Team map") over
+  `treeOf(units, attended, asker)` (the top unit marked root when a person attends; the unit named `asker`, the
+  sender of `openQuery` while the run runs, marked `attention`): units of kind `unit` and `colead` (a co-lead
+  under its holder, its `parent`), sublabel `definition · model`, status, cost, "stopped by X"; the overseer (kind
+  `overseer`) a region "Overseer" beside it (its `StatusDot`, cost, a button opening its session); the status
+  legend with counts of the tree's units; a banner for a run not running (`role="status"`, the summary's `error`
+  appended; two lines shown, the whole text on hover). `children` are drawn inside React Flow.
+- Selection is the URL's `?unit=<instance>` (a node, the overseer card): the unit's session floats over the map in
+  a `FloatingPanel` (region "Session <instance>", header its `StatusDot` and name, "Close session" and Escape clear
+  the selection; one at a time; an instance the run does not hold yet reads "No unit named X in this run yet.").
+- `SessionPanel({runId, unit, running})`, keyed by instance (inside the panel; row I rebuilds it): `useSession`
+  (the shell invalidates it on that unit's `activity`); each turn's entries by kind: `system` a collapsed "System
+  prompt", `user` "Received", `assistant` through `Segments`, `tool_call` a button named by the tool with
+  `aria-expanded`, opening on its arguments (JSON) and the `tool_result` of its `call_id` in the same turn (plain
+  text with boxes drawn; `is_error` marked "error", the result headed "Error"), a result with no call drawn on its
+  own; the session's `cost_usd`. Steer box: textbox and button "Steer <instance>", enabled only when the run is
+  running and the unit's `can_steer`, else disabled with the reason as placeholder; posts `steer({to, text})`; it
+  takes a draft `useSteerDraft` holds for its instance (at mount, and whenever one is put, added after the words
+  it holds), focused; words not sent go back to the store when the box unmounts (the panel closed, another unit
+  opened), so they come back with the unit.
+- `Dock({run, entries, units, onStop, onSteer})`: `<aside>` holding region "Conversation", always there, never
+  tabbed. The thread, in the store's seq order: question (sender, "waiting for you" when `open`), report (its
+  version, an "Open" link to its `report.html`), reply (its `source`: "via Telegram", "via this page", "via the
+  terminal"; the query it answers), notice, text through `Segments`; a `run` entry is a divider (`role="separator"`
+  named "Run started|resumed|finished|stopped|failed at <time>"); every entry whose `command` is `steer` is left
+  out (the steer and its reply belong to the unit). While the run runs and `openQuery(entries)` holds an entry (the
+  latest question or report with `open` true and a `query_id`, never the launch ping), region "Needs you" is pinned
+  at the dock's top: the asker, the question or "Report v<n>" with its "Open" link, the text, and the message box;
+  the thread shows a one-line mark where that entry stands. Otherwise the box sits at the dock's foot. One box at a
+  time (its words are the dock's, so they survive the move); it takes focus entering the card when nothing holds
+  focus or focus was in the dock, and moving back to the foot when nothing holds focus.
+- The message box: textbox "Message" and button "Send" (Enter sends, Shift+Enter a newline). Plain text answers
+  the pinned entry by its `query_id` (none pinned: an inline hint, nothing sent); words begun while one query was
+  pinned never answer another that replaced it: the first Send then shows a hint and sends nothing, the next
+  answers the query now pinned. "/" typed into the empty box opens
+  the palette (`usePalette`), not inserted; typed on in the box while it keeps focus, the "/" comes back, so a
+  command can still be typed (a key that types nothing, such as Backspace, a paste or leaving the box disarms it). On Send: `/status [question]` asks (the reply a toast); `/stop` opens the page's stop
+  confirmation; `/steer <agent> [text]` puts the text in `useSteerDraft` and opens `?unit=<agent>`, unsent, the box
+  emptied; an agent the run does not hold → "No agent named <x> in this run. Press ⌘K to pick one."; another
+  `/word` → "Unknown command /<word>." naming the commands; each hint inline under the box (`role="status"`,
+  cleared by the next keystroke), nothing sent. One request at a time; the box is emptied only when the server took
+  the request (`ok`) and still holds what was sent, so a refused or failed text stays. A run not running: the box
+  disabled, its placeholder the read-only text.
+- `awaitsHuman(entry)`, `waitingCount(entries)` (Dock.tsx): an entry waiting for the human (question or report,
+  `open` true, not the launch ping) and their count, what `layout/Attention` reads from the open run's stream.
 - `notify.ts`: `showReply(reply)` (an error toast when `ok` is false), `showError(error)` (`errorText`),
   `REPORT_FILES`, `reportFileUrl(runId, version, file)`, `clock(iso)`, `dateTime(iso)`.
-Run-view names (plan §4b, as built): region "Team map", region "Overseer", region "Session <instance>" with
-"Steer <instance>" (textbox and button) and tool-call buttons (`aria-expanded`), "Close session", region
-"Conversation" with textbox "Message", buttons "Send", "Status", "Stop" and the command buttons, header buttons
-"Report v<n>" (menuitems "report.html|pdf|tex"), "Resume", "Stop", alertdialogs "Stop this run?" ("Stop run",
-"Cancel") and "Resume this run?" ("Resume", "Cancel").
+- `common/FloatingPanel({label, title, closeLabel, onClose, children})`: React Flow's `<Panel position="top-right">`
+  (render it inside `AgentMap`'s `children`), a region named `label`, a header with `title` and a close button
+  named `closeLabel`; Escape (a window keydown, bubbling) closes it unless a Radix layer above already used the key
+  (`defaultPrevented`); in a text field of the panel holding words, Escape leaves the field and a second closes; `nowheel nopan nodrag`, so the map does not move under it.
+- `store/palette.ts` `usePalette {open, setOpen}`; `store/steerDraft.ts` `useSteerDraft {drafts, put(instance,
+  text), take(instance) → text ('' when none)}`.
+- `layout/Attention.tsx`: `useWaiting(openRun) → {of(run), total}` (the open run's count from its stream once it
+  told anything, 0 unless it runs; every other run's the list's `waiting`; an open run the list does not hold yet
+  counts too); `Attention({openRun})`, rendered by `AppShell`, keeps `document.title` "(n) auto_research", else
+  "auto_research"; the sidebar's run entries show "needs you" from `useWaiting`.
+Run-view names (plan §4b, as built): region "Team map", region "Overseer", region "Session <instance>" (the
+floating panel) with "Steer <instance>" (textbox and button), tool-call buttons (`aria-expanded`) and "Close
+session"; region "Conversation" with region "Needs you" (while pinned), textbox "Message", button "Send", separators
+"Run <state> at <time>", an inline hint `role="status"`; top bar buttons "Report v<n>" (menuitems
+"report.html|pdf|tex"), "Resume", "Stop", "Commands"; alertdialogs "Stop this run?" ("Stop run", "Cancel") and
+"Resume this run?" ("Resume", "Cancel"). No "Conversation" tab, no "Status" or "Stop" chip on the box.
 
 ## Dependencies
 
@@ -457,7 +499,11 @@ Run-view names (plan §4b, as built): region "Team map", region "Overseer", regi
 | `RunPage`, `RunView` | run/RunPage.tsx | the run view, remounted per run |
 | `RunMap`, `treeOf` | run/RunMap.tsx | the instance tree, overseer card, legend, banner |
 | `SessionPanel` | run/SessionPanel.tsx | one unit's session and its steer box |
-| `ConversationPanel`, `openQuery` | run/ConversationPanel.tsx | the human edge, the message box and commands |
+| `Dock`, `DockProps`, `openQuery`, `awaitsHuman`, `waitingCount`, `LAUNCH_PING` | run/Dock.tsx | the run's dock: thread, Needs you, the message box and commands |
+| `FloatingPanel`, `FloatingPanelProps` | common/FloatingPanel.tsx | a panel floating over the map |
+| `usePalette`, `PaletteState` | store/palette.ts | whether the command palette is open |
+| `useSteerDraft`, `SteerDraftState` | store/steerDraft.ts | words waiting for a unit's steer box |
+| `Attention`, `useWaiting`, `Waits`, `APP_TITLE` | layout/Attention.tsx | the title's count and each run's "needs you" |
 | `showReply`, `showError`, `REPORT_FILES`, `reportFileUrl`, `clock`, `dateTime` | run/notify.ts | notices, report links, local times |
 
 ## Changelog
@@ -539,3 +585,16 @@ Run-view names (plan §4b, as built): region "Team map", region "Overseer", regi
   `UnitSessionTurn`, `UnitSessionEntry`; `UnitUpdate.since`; `ConversationEntry.run`, `.command`, `.to`) and the
   imports moved to them (`SessionView`, `SessionEntry`, `SessionTurn` are no longer in `types/api.ts`);
   `scripts/gen-types.mjs` keeps a field named `title`.
+- 2026-12-08 — Module ui_attention row A ("two levels, two places"): the run page is a top bar (with "Commands",
+  ⌘K), the map and the dock; the dock is the thread, region "Conversation", never tabbed (`run/ConversationPanel.tsx`
+  → `run/Dock.tsx`); an open question or report pins region "Needs you" holding the one message box; `run`
+  entries as dividers, steer lines out of the thread, the Status/Stop chips gone; "/" opens the palette store, a
+  typed `/steer` opens the agent's inspector with its words (`store/steerDraft.ts`), hints inline; the session
+  floats over the map in `common/FloatingPanel` (Escape closes it); "needs you" on the asking node, each run's
+  sidebar entry and the title's count (`layout/Attention.tsx`); `tests/test_live_blue_ui.py::_conversation` no
+  longer clicks the tab.
+- 2026-12-08 — Row A review (`logs/dev/reviews/ui_attention_A.md`) fixed: words typed for one question never answer
+  its replacement (a hint first); Escape in the steer box holding words leaves the box first, and words not sent
+  come back with the unit; a `/steer` into an open inspector adds its words; the "/" the palette took disarmed by a
+  key that types nothing or a paste; `/steer` names checked with `Object.hasOwn`; tests F1–F8 added after the code;
+  `src/test/setup.ts` resets `useSteerDraft` between tests.

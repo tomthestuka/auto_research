@@ -6,6 +6,7 @@ import { server, resetRecorded } from './server'
 import { resetStreams } from './stream'
 import { resetRunViewStore } from '@/store/runView'
 import { usePalette } from '@/store/palette'
+import { useSteerDraft } from '@/store/steerDraft'
 import { useAuth } from '@/store/auth'
 
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }))
@@ -18,6 +19,7 @@ afterEach(() => {
   resetStreams()
   resetRunViewStore()
   usePalette.setState({ open: false })
+  useSteerDraft.setState({ drafts: {} })
   useAuth.setState({ signedOut: false })
 })
 afterAll(() => server.close())
