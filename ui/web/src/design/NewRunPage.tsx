@@ -281,8 +281,8 @@ function ProblemsBar() {
     <section aria-label="Problems" className={cn('max-h-[38%] shrink-0 overflow-y-auto border-t bg-background', problems.length > 0 && 'border-destructive/30')}>
       {problems.length === 0 ? (
         <p className="flex items-center gap-2 px-4 py-2.5 text-[13px]">
-          <CheckCircle2 className="size-4 text-status-filed" /> <span>No problems found</span>
-          <span className="text-muted-foreground">: the team is ready to launch.</span>
+          <CheckCircle2 className="size-4 shrink-0 text-status-filed" />
+          <span><span>No problems found</span><span className="text-muted-foreground">: the team is ready to launch.</span></span>
         </p>
       ) : (
         <>
@@ -292,8 +292,8 @@ function ProblemsBar() {
           <ul className="divide-y">
             {problems.map((p, i) => (
               <li key={`${p.path}-${i}`}>
-                <button type="button" className="flex w-full gap-4 px-4 py-2 text-left hover:bg-muted/60" onClick={() => select(problemSeat(p))}>
-                  <span className="w-56 shrink-0 truncate pt-px font-mono text-[11.5px] text-muted-foreground">{p.path}</span>
+                <button type="button" className="flex w-full flex-col gap-0.5 px-4 py-2 text-left hover:bg-muted/60 xl:flex-row xl:gap-4" onClick={() => select(problemSeat(p))}>
+                  <span className="shrink-0 pt-px font-mono text-[11.5px] leading-snug break-all text-muted-foreground xl:w-60">{p.path}</span>
                   <span className="text-[12.5px] leading-snug">{p.message}</span>
                 </button>
               </li>
@@ -356,7 +356,7 @@ function SidePanel() {
       {open && (
         <span className="flex h-9 min-w-0 items-center gap-1.5 border-b-2 border-foreground pr-1 pl-3 text-[13px] font-medium">
           <span className="truncate">Seat · {seat.name}</span>
-          {count > 0 && <span className="grid h-4 min-w-4 place-items-center rounded-full bg-destructive px-1 text-[10px] font-semibold text-primary-foreground">{count}</span>}
+          {count > 0 && <span className="grid h-4 min-w-4 place-items-center rounded-full bg-destructive px-1 text-[10px] font-semibold text-destructive-foreground">{count}</span>}
           <button type="button" onClick={() => select(null)} aria-label="Close seat" className="grid size-6 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground">
             <X className="size-3.5" />
           </button>
@@ -445,7 +445,7 @@ function DesignView() {
             ) : (
               <TeamMap />
             )}
-            <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-4 rounded-md bg-canvas/85 px-2 py-1 text-[11px] text-muted-foreground backdrop-blur">
+            <div className="pointer-events-none absolute top-3 left-3 flex max-w-[calc(100%-250px)] flex-wrap items-center gap-x-4 gap-y-1 rounded-md bg-canvas/85 px-2 py-1 text-[11px] text-muted-foreground backdrop-blur">
               <span className="flex items-center gap-1.5">
                 <svg width="22" height="6" aria-hidden="true"><line x1="0" y1="3" x2="22" y2="3" stroke="currentColor" strokeWidth="1.5" /></svg>
                 starting child
@@ -460,7 +460,7 @@ function DesignView() {
           </div>
           <ProblemsBar />
         </section>
-        <aside className="flex w-[400px] shrink-0 flex-col border-l bg-background">
+        <aside className="flex w-[340px] shrink-0 flex-col border-l bg-background xl:w-[400px]">
           <SidePanel />
         </aside>
       </div>

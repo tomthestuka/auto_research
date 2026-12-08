@@ -93,6 +93,7 @@ export function SeatPanel({ index }: { index: number }) {
         ) : !schema.data ? (
           <p className="text-[13px] text-muted-foreground">Loading the seat form…</p>
         ) : (
+          <div className="seat-form">
           <Form
             // a new seat or a new topology starts the form over; a rename keeps it (the seat is held by index)
             key={`${generation}:${index}`}
@@ -109,6 +110,7 @@ export function SeatPanel({ index }: { index: number }) {
               if (event.formData) editSeat(index, event.formData as SeatSpec)
             }}
           />
+          </div>
         )}
       </div>
       <div className="flex items-center gap-1 border-t px-4 py-2.5">

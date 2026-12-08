@@ -86,7 +86,8 @@ function Entry({ entry, results }: { entry: SessionEntry; results: Map<string, S
           <p className="mb-1 flex items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground">
             <FileText aria-hidden="true" className="size-3.5" /> Received
           </p>
-          <Segments segments={segments} />
+          {/* a brief can run to pages: it keeps its own scroll, so the turn's work stays in view */}
+          <Segments segments={segments} className="max-h-72 overflow-y-auto pr-1" />
         </div>
       )
     case 'assistant':

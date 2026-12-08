@@ -61,7 +61,7 @@ function grouped(runs: RunSummary[]): [Day, RunSummary[]][] {
 function Sidebar({ openRun, connection }: { openRun: string | undefined; connection: Connection }) {
   const runs = useRuns()
   return (
-    <aside className="flex h-full w-[264px] shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
+    <aside className="flex h-full w-[232px] shrink-0 flex-col xl:w-[264px] border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
       <div className="flex h-14 items-center gap-2.5 px-4">
         <span className="grid size-7 place-items-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
           <Waypoints aria-hidden="true" className="size-4" />
