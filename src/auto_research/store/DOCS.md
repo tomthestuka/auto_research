@@ -987,7 +987,10 @@ a unit's retire (agents.retire_tools, row RT3)                                (t
     reproducible_problem(conn, product, tools) -> str | None` (the human ingested it, its tool is no manifest
     tool of `tools`, or a recipe input version is not in `object`; main's ruling Q4); `async
     run_retirements(conn, run_id) -> [{instance, recipe_hash, bucket, kind, subject, size, reason, at}]`
-    (every unit retire of the run, in event order, for the report, row RT5).
+    (every unit retire of the run, in event order); `retirements(run_id) -> [schemas.report.Retirement]`
+    (the same, sync, over every configured store with its admin login through `catalog.connect`, a 10 s
+    statement timeout; a catalog that does not answer raises `StoreUnreachable`: the report's list, row RT5);
+    `size_text(n)` (the one size printer of the retire tools and the report).
   - The CLI (`__main__._retire`) is a client of `retire_product`; its lines and refusals are unchanged.
     Dates are UTC in the CLI and in the read refusal.
 - Residuals. A remote store (no read record) gives a unit's call bracketed during a retire every removed
@@ -1247,3 +1250,4 @@ current behaviour; this list keeps each one-line.
 - 2026-12-07 — Row L (module ui_runtime): a run is dead when its lock file exists and no process holds it
   (`run_lock.gone`); `revoke --run` refuses only a run holding its lock (`run_lock.held`); `runtime.json` retired.
 - 2026-12-08 — Module retire, rows RT1 and RT2 (user ruling 2026-11-30 option A; main's rulings Q1–Q7; coordinator's calls C1, C2): catalog version 3 (`catalog_3.sql`): `retired_object` (append-only, SELECT for reader), every retire moving its product's `object` rows there under its `retire` event (`object`'s DELETE passes only inside `catalog.retire`, `catalog.retiring`); `catalog.retire`/`retire_done` gain `unit` (the runtime's reconciler login acting for `{run, instance}`, `by` on the event and the answer; a unit's retire of a human ingest refused; the 4-/3-argument forms dropped); `claim` makes a unit-retired recipe again (`claim.reproduce`, in `PRODUCTION_ACTIONS` and `records.WINDOW_ACTIONS`); the v2 → v3 upgrade moves already retired products' rows; `apply_schema` records each upgraded version. `store/retire.py`: the shared core (`retire_product`, `complete_unit_retires`; `RETIRE_ATTEMPTS`, `_retire_in_catalog`, `_delete_retired` moved from `__main__`, whose `_retire` is its client) and what a unit reads (`free_space`, `retire_settings`, `space_refusal`, `products_in_use`, `reproducible_problem`, `run_retirements`). `records.retired` reads `retired_object` (a unit's text names it, its run and the way back); `_lineage_flags`, `_recorded_by`, `_stamp` read `object` ∪ `retired_object`. The reconciler never sweeps a retired version and its qualifier's lineage reads both tables. The launch step completes a unit's cut-short retire (`store.retire.completed`). Tests adapted for C1: the human's cut-short retire reads `retired_objects`; the record check's liveness guard locks `retired_object`.
+- 2026-12-08 — Module retire, row RT5: `retirements(run_id)` (sync, `Retirement` records for the report) and `size_text`; one query shared with `run_retirements`.

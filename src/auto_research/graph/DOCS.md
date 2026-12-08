@@ -229,7 +229,7 @@ nothing re-spawns recursively.
   `RUN_FINISH`, `RAN_PREFIXES`, `END_REPLY = "done"`, `HUMAN_SENT`, `HUMAN_REPLY`, `HUMAN_ENDS`;
   `route_key(n)` (`route@<n>`); `RouteState` (`n`, `started`, `reply`, `files`, `replies`,
   `published`, `ended`, `sent`, `human_end`) and `route_replay(rows) -> RouteState`; `RouteResult`; `Router`;
-  `version_dir(run_id, k)` (`report/v<k>/` with `figures/`; `version_path(run_id, k)` the same folder, made by nothing); `report_message(report, *, attached)`;
+  `version_dir(run_id, k)` (`report/v<k>/` with `figures/`; `version_path(run_id, k)` the same folder, made by nothing); `report_message(report, *, attached, retired=())` (the run's retirements as lines after the attachment line);
   `FORMAT_CHANGES`; `resume_refusal(rows, run_id)`; `recorded_launch(rows)`;
   `launch_mismatch(launched, *, request, topology, report_formats)`; `topology_sha256(topology)` (the
   canonical hash: the serialized mapping, keys sorted); `topology_difference(recorded, given) -> str |
@@ -470,3 +470,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-08 — Row LV6b-R (module ui_e2e): `run.start` and `run.resume` record `requested_by` (`ui`, `cli`, `python`; `REQUESTERS`): `run_research(requested_by='python')`, the detached launcher's `--requested-by` (`run_research_nohup` `python`, `run_access` `ui`); record only, an older ledger reads `unknown` (user ruling).
 - 2026-12-08 — Row LV6b-R D1 (module ui_e2e): `requested_by` a required keyword of `_backend_argv` and `_default_launcher`, no default (main's ruling D1: a launcher that forgets it fails instead of recording `python`).
 - 2026-12-08 — Module retire, row RT2: `start_run_stores` completes a unit's cut-short retire after the reconcile pass (`store.retire.complete_unit_retires` on the run's reconciler login), each a `store.retire.completed` line.
+- 2026-12-08 — Module retire, row RT5: the router's render reads the run's retirements (`store.retire.retirements`, when the run bound stores) at each attempt; `_publish` passes them to `publish_report(retired=)`, `_human` to `report_message(retired=)`.

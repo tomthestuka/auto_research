@@ -235,8 +235,16 @@ class Router:
         """The ``ReviewerRender`` of report ``version`` (its folder ``report/v<version>/``)."""
         from auto_research.agents.reviewer_tools import ReviewerRender
 
+        from functools import partial
+
+        from auto_research.graph.runtime import bound_stores
+        from auto_research.store.retire import retirements
+
+        # The run's retirements, read at each render from the catalog (module retire, row RT5).
+        read = partial(retirements, self.run_id) if bound_stores() else None
         return ReviewerRender(report_dir=version_dir(self.run_id, version), run_id=self.run_id,
-                              formats=tuple(self.formats), ledger=getattr(self.monitor, "jsonl_path", None))
+                              formats=tuple(self.formats), ledger=getattr(self.monitor, "jsonl_path", None),
+                              retirements=read)
 
     async def _renderer_errors(self, render: Any) -> None:
         """A report accepted with a format's file missing: the renderer's defect, recorded loudly (it
@@ -282,7 +290,7 @@ class Router:
         published = publish_report(report, store=self.receipts, run_id=self.run_id,
                                    request_question=self.request.question, report_dir=version_dir(self.run_id, version),
                                    formats=self.formats, tex_path=tex, pdf_path=pdf, html_path=html,
-                                   own_source=getattr(self.root, "source", "rev"))
+                                   own_source=getattr(self.root, "source", "rev"), retired=render.retired)
         result.artifacts = dict(published.artifacts)
         if published.research_report is not None:
             result.research_report, result.report_jsonl = published.research_report, published.jsonl_path
@@ -321,7 +329,8 @@ class Router:
             extra["attachments"] = attachments
         reply_dir = _ledger_dir(self.run_id) / "human_replies" / f"v{version}"
         reply_dir.mkdir(parents=True, exist_ok=True)
-        query = HumanQuery(kind="report", message=report_message(report, attached=bool(extra)),
+        query = HumanQuery(kind="report", message=report_message(report, attached=bool(extra),
+                                                                 retired=getattr(self.render, "retired", ())),
                            asked_by=_actor(self.root), model=_model_label(self.root),
                            # Outside every role's reach, beside the ledger: a file the human sends is read
                            # through its receipt, never re-read from disk and re-minted as the root's own.
@@ -371,10 +380,16 @@ def version_dir(run_id: str, version: int) -> Path:
     return d
 
 
-def report_message(report: Any, *, attached: bool) -> str:
-    """The message the human receives with the report: its title, abstract and how to answer."""
+def report_message(report: Any, *, attached: bool, retired: Sequence[Any] = ()) -> str:
+    """The message the human receives with the report: its title, abstract, the store products a unit of the
+    run retired (``retired``, module retire) and how to answer."""
     where = "The report is attached." if attached else "The report's text follows."
     body = [f"**{report.title}**", "", report.abstract, "", where]
+    if retired:
+        from auto_research.store.retire import size_text
+
+        body += ["", f"Products retired in this run ({len(retired)}):"]
+        body += [f"- {r.instance}: {r.bucket}/{r.kind}/{r.subject} ({size_text(r.size)}): {r.reason}" for r in retired]
     if not attached:
         for section in report.sections:
             body += ["", f"**{section.heading}**", "", section.body]

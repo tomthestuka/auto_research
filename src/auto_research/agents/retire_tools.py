@@ -123,10 +123,9 @@ def _name(row: Mapping[str, Any]) -> str:
 
 
 def _size(n: int) -> str:
-    for unit, scale in (("GiB", 1 << 30), ("MiB", 1 << 20), ("KiB", 1 << 10)):
-        if n >= scale:
-            return f"{n / scale:.1f} {unit}"
-    return f"{n} B"
+    from auto_research.store.retire import size_text
+
+    return size_text(n)
 
 
 def _being_made(row: Mapping[str, Any]) -> bool:

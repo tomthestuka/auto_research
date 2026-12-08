@@ -708,7 +708,7 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   every citation in the report's claims (`reviewer_claims`: every prose field) that does not stand,
   an earlier published report (`report_renderer`) being a record cited for nothing
   (`check_report_fields`); then whatever `render` returns.
-- `ReviewerRender(report_dir, run_id, formats=("tex",), ledger=None)` — callable used as
+- `ReviewerRender(report_dir, run_id, formats=("tex",), ledger=None, retirements=None)` — callable used as
   `render(report, lookup)`: each listed format runs its own path (`tex`: render + compile;
   `html`: `report.html.render_html`, every cited value in its box, arguments rebuilt from `ledger`);
   returns model-fixable problems and keeps the last `render`/`compile`/`html` result,
@@ -1218,3 +1218,4 @@ Rulings in force (detail in the body where it states current behaviour):
   `RetireContext`, `retire_tools`, `unfinished_runs`, `versions_in_use`); `SandboxToolProvider(space=)`
   refuses a storing call under the store's space floor; `load_prompt(..., retire=)` and the span term
   `retire`; `provenance.store.NOT_EVIDENCE_NAMES` names the two producers.
+- 2026-12-08 — Module retire, row RT5: `ReviewerRender.retirements` (read at each attempt into `retired`, every format, before the formats' early return) passed to both renderers; `roles._render_record`/`_render_restore` keep `retired`, so a resumed version sends and publishes the same list.

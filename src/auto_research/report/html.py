@@ -50,6 +50,7 @@ from auto_research.report.render import (
     BOX_LETTER, BOX_MEANING, MAX_TABLE_ROWS, receipt_box, report_attributions,
 )
 from auto_research.schemas.artifacts import InputFile, Receipt
+from auto_research.schemas.report import Retirement
 from auto_research.schemas.review import ReviewerReport
 from auto_research.toolkit_contract import is_toolkit_producer
 
@@ -863,13 +864,15 @@ def render_html(
     ledger: Path | None,
     own_source: str = "rev",
     write: bool = True,
+    retired: Sequence[Retirement] = (),
 ) -> HtmlResult:
     """Write ``report_dir/report.html`` from a verified report.
 
     Every value and quote the report cites is drawn in its box (``provenance.boxes.box_of``); a
     number written outside a citation is text. ``ledger`` is the run's ``monitor.jsonl``: the arguments each call ran with are rebuilt from it.
     Nothing is written while a model-fixable problem stands, nor with ``write=False`` (another
-    format of the same attempt has one); a written page the check refuses is removed.
+    format of the same attempt has one); a written page the check refuses is removed. ``retired``, the store
+    products a unit of the run retired, is the card before the references (module retire).
     """
     ledger_error = None
     try:
@@ -915,6 +918,15 @@ def render_html(
     if problems or not write:
         return HtmlResult(html_path=None, problems=list(dict.fromkeys(problems)))
 
+    if retired:
+        from auto_research.store.retire import size_text
+
+        items = "".join(f"<li>{escape(r.instance)} retired {escape(f'{r.bucket}/{r.kind}/{r.subject}')} "
+                        f"(<code>{escape(r.recipe_hash[:12])}</code>, {escape(size_text(r.size))}): "
+                        f"{escape(r.reason)}</li>" for r in retired)
+        parts.append('<section class="card retired"><h2>Products retired in this run</h2><ul>'
+                     f"{items}</ul><p class=\"muted\">Removed from the data store during this run to free space; "
+                     "the tool that made each can make it again.</p></section>")
     references = [r for h in prose.cited if (r := lookup.get(h)) is not None and r.kind in ("paper", "web")]
     if references:
         items = "".join(

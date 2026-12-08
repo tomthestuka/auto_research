@@ -25,7 +25,7 @@ What ``turn_end`` refuses, and why each is here:
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,6 +33,7 @@ from pathlib import Path
 from auto_research.provenance import ReceiptLookup, check_report_fields
 from auto_research.report.html import HtmlResult, render_html
 from auto_research.report.render import CompileResult, RenderResult, compile_report, render_report
+from auto_research.schemas.report import Retirement
 from auto_research.schemas.review import ReviewerReport
 
 #: The reviewer's receipt source key: its own opened papers and its rendered reports are ``rev:``.
@@ -68,6 +69,8 @@ class ReviewerRender:
     stops another's. ``render``, ``compile`` and ``html`` hold the last attempt, so after the loop
     the graph reads the files and any renderer error from here rather than rendering again.
     ``ledger`` is the run's ``monitor.jsonl``, from which the page rebuilds each call's arguments.
+    ``retirements`` reads the store products a unit of the run retired (``store.retire.retirements``), at
+    each attempt, into ``retired``, which both formats list (module retire; none read without it).
     """
 
     report_dir: Path
@@ -78,8 +81,12 @@ class ReviewerRender:
     compile: CompileResult | None = None
     html: HtmlResult | None = None
     attempts: int = 0
+    retirements: Callable[[], list[Retirement]] | None = None
+    retired: list[Retirement] = field(default_factory=list)
 
     def __call__(self, report: ReviewerReport, lookup: ReceiptLookup) -> list[str]:
+        # Read first, for every format: the message to the human and the JSONL list them too.
+        self.retired = list(self.retirements()) if self.retirements is not None else []
         if not {"tex", "html"} & set(self.formats):
             return []
         self.attempts += 1
@@ -88,7 +95,7 @@ class ReviewerRender:
             self.compile = None
             try:
                 self.render = render_report(report, lookup, self.report_dir, run_id=self.run_id,
-                                            own_source=_own_source(lookup))
+                                            own_source=_own_source(lookup), retired=self.retired)
                 if self.render.problems:
                     problems.extend(self.render.problems)
                 else:
@@ -103,7 +110,7 @@ class ReviewerRender:
                 # a report the turn has not accepted.
                 self.html = render_html(report, lookup, self.report_dir, run_id=self.run_id,
                                         ledger=self.ledger, own_source=_own_source(lookup),
-                                        write=not problems)
+                                        write=not problems, retired=self.retired)
                 problems.extend(self.html.problems)
             except Exception as exc:  # noqa: BLE001 — a renderer fault is recorded, never the model's
                 self.html = HtmlResult(html_path=None, errors=[f"the HTML renderer raised {type(exc).__name__}: {exc}"])

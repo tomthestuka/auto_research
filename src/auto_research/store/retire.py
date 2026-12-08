@@ -309,19 +309,58 @@ async def reproducible_problem(conn: Any, product: dict, tools: Collection[str])
     return None
 
 
+#: A run's unit retires, in event order (``run_retirements``, ``retirements``): the ``retire`` events whose
+#: ``by`` names the run, with the product's place and the bytes of the versions each retired.
+_RUN_RETIREMENTS = """
+    SELECT e.detail->'by'->>'instance' AS instance, e.recipe_hash, p.bucket, p.kind, p.subject,
+           (SELECT coalesce(sum((o->>'size')::bigint), 0) FROM jsonb_array_elements(e.detail->'objects') o)::bigint
+             AS size, e.detail->>'reason' AS reason, e.at
+      FROM catalog.event e JOIN catalog.product p USING (recipe_hash)
+     WHERE e.action = 'retire' AND e.detail->'by'->>'run' = %s ORDER BY e.id"""
+
+
 async def run_retirements(conn: Any, run_id: str) -> list[dict[str, Any]]:
     """Every retire a unit of run ``run_id`` made, in event order: ``{instance, recipe_hash, bucket, kind,
     subject, size, reason, at}`` (``size`` the bytes of the versions it retired)."""
     async with conn.cursor(row_factory=dict_row) as cur:
-        await cur.execute("""
-            SELECT e.detail->'by'->>'instance' AS instance, e.recipe_hash, p.bucket, p.kind, p.subject,
-                   (SELECT coalesce(sum((o->>'size')::bigint), 0) FROM jsonb_array_elements(e.detail->'objects') o)::bigint
-                     AS size, e.detail->>'reason' AS reason, e.at
-              FROM catalog.event e JOIN catalog.product p USING (recipe_hash)
-             WHERE e.action = 'retire' AND e.detail->'by'->>'run' = %s ORDER BY e.id""", (run_id,))
+        await cur.execute(_RUN_RETIREMENTS, (run_id,))
         return await cur.fetchall()
+
+
+def retirements(run_id: str) -> list[Any]:
+    """Every retire a unit of run ``run_id`` made, in every configured store, as ``schemas.report.Retirement``
+    (the report to the human lists them, row RT5), read with the store's admin login through
+    ``catalog.connect`` (a statement timeout of 10 s); a catalog that does not answer raises
+    ``records.StoreUnreachable`` (a run incident), a refusal it answered is raised as itself."""
+    import psycopg
+
+    from auto_research.schemas.report import Retirement
+    from auto_research.store.config import stores
+    from auto_research.store.records import StoreUnreachable
+
+    found: list[Retirement] = []
+    for store in stores():
+        with catalog.connect(store.admin_dsn(), autocommit=True, options="-c statement_timeout=10000") as conn:
+            try:
+                with conn.cursor(row_factory=dict_row) as cur:
+                    rows = cur.execute(_RUN_RETIREMENTS, (run_id,)).fetchall()
+            except psycopg.OperationalError as exc:
+                if conn.broken:  # psycopg's own signal: the server stopped answering
+                    raise StoreUnreachable(f"the catalog of store {store.name} did not answer the run's "
+                                           "retirements") from exc
+                raise
+        found += [Retirement(store=store.name, **row) for row in rows]
+    return found
+
+
+def size_text(n: int) -> str:
+    """Bytes as one short figure (GiB, MiB, KiB or B), the one size printer of the retire tools and the report."""
+    for unit, scale in (("GiB", 1 << 30), ("MiB", 1 << 20), ("KiB", 1 << 10)):
+        if n >= scale:
+            return f"{n / scale:.1f} {unit}"
+    return f"{n} B"
 
 
 __all__ = ["RETIRE_ATTEMPTS", "RetireRefused", "RetireSettings", "Retired", "complete_unit_retires",
            "free_space", "products_in_use", "reproducible_problem", "retire_product", "retire_settings",
-           "run_retirements", "space_refusal"]
+           "retirements", "run_retirements", "size_text", "space_refusal"]

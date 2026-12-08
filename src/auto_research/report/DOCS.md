@@ -27,7 +27,9 @@ text the model wrote.
   PDFs" appendix (`report_attributions`). `compile_report` runs
   lualatex twice and separates missing glyphs (the model's to fix) from errors (the renderer's).
   Both run **inside the reviewer's `turn_end`** (`agents/reviewer_tools.ReviewerRender`), so the
-  final report is validated at the role's edge rather than composed after it.
+  final report is validated at the role's edge rather than composed after it. `render_report(...,
+  retired=())` lists the store products a unit of the run retired as `\section{Products retired in this
+  run}` after the verify list (module retire, row RT5; nothing for none).
 - `html.py` — with `html` in `report_formats`, `render_html` writes one self-contained
   `report.html` (also inside the reviewer's `turn_end`). Every value and quote the prose cites is a
   button in its box (`provenance.boxes.box_of`: `class="num box box-<box>"`, `data-box`, an
@@ -281,3 +283,4 @@ Compacted 2026-10-19 (every entry), 2026-11-30 and 2026-12-02 (by period); detai
   `tests/test_report_html_browser.py` (slow: a popover inside the window at 1440, 1024 and 390 px).
   Review (`logs/dev/reviews/report_polish.md`): F1–F9 and F11 fixed with tests; F10 (page size grows with values ×
   chain length, the copy code repeated per value popover, as `check_page` validates it on each button) a residual.
+- 2026-12-08 — Module retire, row RT5: "Products retired in this run" (runtime-drawn from the catalog): `render_report(retired=)` a LaTeX section and longtable after the verify list; `render_html(retired=)` the generic `card` (`<section class="card retired">`, every word escaped) before the references; `publish_report(retired=)` fills `ResearchReport.retired`.
