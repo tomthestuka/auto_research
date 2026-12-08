@@ -261,12 +261,19 @@ class _Ticket:
 #: The catalog events by which a call's own products are found in its window: every claim (a new one, a
 #: retry, a takeover, a restart, a renew), a commit, a fail; a product stored and never committed is
 #: named by its claim.
-WINDOW_ACTIONS = ("claim", "claim.retry", "claim.takeover", "claim.restart", "claim.renew", "commit", "fail")
+WINDOW_ACTIONS = ("claim", "claim.retry", "claim.takeover", "claim.restart", "claim.renew", "claim.reproduce",
+                  "commit", "fail")
 
 
 class RetiredText(str):
-    """A store's answer that a record belongs to a product the human retired (``StoreRecords.retired``):
+    """A store's answer that a record is a version a retire took out of the store (``StoreRecords.retired``):
     text a caller passes on as written."""
+
+
+#: The versions a catalog records, retired or not (``object`` ∪ ``retired_object``): a version's product
+#: and its lineage are read here, so a retired ancestor's flags still reach a reader.
+_RECORDED = ("(SELECT store, bucket, key, version_id, recipe_hash FROM catalog.object UNION ALL "
+             "SELECT store, bucket, key, version_id, recipe_hash FROM catalog.retired_object)")
 
 
 class StoreRecords:
@@ -333,12 +340,13 @@ class StoreRecords:
         return str(head["VersionId"])
 
     def retired(self, store: str, bucket: str, key: str, version_id: str | None = None) -> RetiredText | None:
-        """Why the object read here is gone on purpose: ``"<store> <bucket>/<key> version <v> was retired
-        by the human on <date>: <reason>"`` when the catalog records the version (any version of the key
-        when ``version_id`` is None) for a product the human retired (``catalog.retire``); else None.
-        Read through the catalog login this view holds (:meth:`_dsn`, ``catalog.connect``); a catalog that
-        does not answer raises :class:`StoreUnreachable`, a run incident; a refusal it answered is raised as
-        itself."""
+        """Why the object read here is gone on purpose, when ``catalog.retired_object`` records the version
+        (any version of the key when ``version_id`` is None): ``"<store> <bucket>/<key> version <v> was
+        retired by the human on <date>: <reason>; read another product …"``, or for a unit's retire ``"… was
+        retired by <instance> of run <run> on <date>: <reason>; make it again with the tool that made it, or
+        read another product …"``; else None. Read through the catalog login this view holds (:meth:`_dsn`,
+        ``catalog.connect``); a catalog that does not answer raises :class:`StoreUnreachable`, a run
+        incident; a refusal it answered is raised as itself."""
         import psycopg
 
         from auto_research.store import catalog
@@ -346,11 +354,10 @@ class StoreRecords:
         with catalog.connect(self._dsn(store), autocommit=True, options="-c statement_timeout=10000") as conn:
             try:
                 row = conn.execute(
-                    "SELECT o.version_id, p.reason, (SELECT e.at FROM catalog.event e WHERE e.action = 'retire'"
-                    "  AND e.recipe_hash = p.recipe_hash ORDER BY e.id DESC LIMIT 1)"
-                    " FROM catalog.object o JOIN catalog.product p USING (recipe_hash)"
-                    " WHERE p.state = 'retired' AND o.store = %s AND o.bucket = %s AND o.key = %s"
-                    " AND (%s::text IS NULL OR o.version_id = %s) ORDER BY o.id DESC LIMIT 1",
+                    "SELECT r.version_id, e.detail->>'reason', e.at, nullif(e.detail->'by', 'null'::jsonb)"
+                    " FROM catalog.retired_object r JOIN catalog.event e ON e.id = r.retire_event"
+                    " WHERE r.store = %s AND r.bucket = %s AND r.key = %s"
+                    " AND (%s::text IS NULL OR r.version_id = %s) ORDER BY r.id DESC LIMIT 1",
                     (store, bucket, key, version_id, version_id)).fetchone()
             except psycopg.OperationalError as exc:
                 if conn.broken:  # psycopg's own signal: the server stopped answering
@@ -358,10 +365,14 @@ class StoreRecords:
                 raise
         if row is None:
             return None
-        version, reason, at = row
-        when = at.astimezone(timezone.utc).strftime("%Y-%m-%d") if at is not None else "an unrecorded date"
-        return RetiredText(f"{store} {bucket}/{key} version {version} was retired by the human on {when}: "
-                           f"{reason}; read another product (the catalog lists the ones it holds)")
+        version, reason, at, unit = row
+        when = at.astimezone(timezone.utc).strftime("%Y-%m-%d")
+        if unit is None:
+            return RetiredText(f"{store} {bucket}/{key} version {version} was retired by the human on {when}: "
+                               f"{reason}; read another product (the catalog lists the ones it holds)")
+        return RetiredText(f"{store} {bucket}/{key} version {version} was retired by {unit['instance']} of run "
+                           f"{unit['run']} on {when}: {reason}; make it again with the tool that made it, or read "
+                           "another product (the catalog lists the ones it holds)")
 
     def version_problem(self, argument: str, record: Mapping[str, str]) -> str | None:
         """Why a record naming its ``version_id`` cannot be read (coordinator ruling d), in words the
@@ -532,7 +543,7 @@ class StoreRecords:
                window: tuple[dict[str, int], dict[str, int]] | None) -> None:
         with self._catalog(store) as conn:
             hashes = {row[0] for o in objects for row in conn.execute(
-                "SELECT recipe_hash FROM catalog.object WHERE store = %s AND bucket = %s AND key = %s "
+                f"SELECT recipe_hash FROM {_RECORDED} r WHERE store = %s AND bucket = %s AND key = %s "
                 "AND version_id = %s", (o.store, o.bucket, o.key, o.version_id)).fetchall()}
             if window is not None and store in window[0] and store in window[1]:
                 # a window the catalog did not close (it did not answer after the call) is searched for
@@ -573,17 +584,17 @@ class StoreRecords:
         with self._catalog(store) as conn:
             rows = conn.execute(
                 "WITH RECURSIVE lineage(recipe_hash) AS ("
-                " SELECT o.recipe_hash FROM catalog.object o"
+                f" SELECT o.recipe_hash FROM {_RECORDED} o"
                 "  WHERE o.store = %s AND o.bucket = %s AND o.key = %s AND o.version_id = %s"
                 " UNION"
                 " SELECT o.recipe_hash FROM lineage l JOIN catalog.product p ON p.recipe_hash = l.recipe_hash"
                 "  CROSS JOIN LATERAL jsonb_array_elements(coalesce(p.recipe->'inputs', '[]'::jsonb)) i"
-                "  JOIN catalog.object o ON o.store = i->>'store' AND o.bucket = i->>'bucket'"
+                f"  JOIN {_RECORDED} o ON o.store = i->>'store' AND o.bucket = i->>'bucket'"
                 "   AND o.key = i->>'key' AND o.version_id = i->>'version_id')"
                 " SELECT p.recipe_hash, p.state, p.recipe,"
                 "  (SELECT coalesce(array_agg(DISTINCT f.flag), '{}') FROM catalog.live_flag f"
                 "    WHERE f.recipe_hash = p.recipe_hash),"
-                "  (SELECT coalesce(array_agg(DISTINCT o.store || '/' || o.bucket), '{}') FROM catalog.object o"
+                f"  (SELECT coalesce(array_agg(DISTINCT o.store || '/' || o.bucket), '{{}}') FROM {_RECORDED} o"
                 "    WHERE o.recipe_hash = p.recipe_hash)"
                 " FROM lineage l JOIN catalog.product p ON p.recipe_hash = l.recipe_hash",
                 (store, bucket, key, version)).fetchall()
@@ -603,7 +614,7 @@ class StoreRecords:
     def _recorded_by(self, store: str, obj: tuple[str, str, str]) -> str | None:
         """The product whose ``object`` row records this version (the one a read names)."""
         with self._catalog(store) as conn:
-            row = conn.execute("SELECT recipe_hash FROM catalog.object WHERE store = %s AND bucket = %s AND key = %s "
+            row = conn.execute(f"SELECT recipe_hash FROM {_RECORDED} r WHERE store = %s AND bucket = %s AND key = %s "
                                "AND version_id = %s", (store, *obj)).fetchone()
         return row[0] if row else None
 

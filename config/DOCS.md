@@ -225,6 +225,12 @@ uninstalled configuration rather than silently falling back here.
     ingest keeps 1: a retried completion is answered without its version id). Once they are spent,
     botocore's transport errors read as the store not answering and a 5xx as the store failing (both an
     outage, a run incident); a 4xx is its answer.
+  - `store_min_free_gib` (10) — the free space (GiB) of the disk holding a local store's `root` under which a
+    unit's toolkit call that writes that store is refused, naming the units that may retire products, or the
+    human's `retire` command when none may (main's ruling Q7, module retire; a remote store's space is not
+    known, so never refused). Read at each check by `store.retire.retire_settings`.
+  - `store_space_lines` (50) — the products the reviewer's `store_space` lists, largest first, before the
+    rest fold into one count line (keeps the answer within a turn's context). Read at each call.
   - `ui_check_timeout_s` (60) — the UI's launch check (`run_access.check`: `python -m auto_research --check`,
     no model call) answers within this, or the check raises "did not answer" (a hung check never hangs a UI
     request; main's approval, step 6b row B2).
@@ -597,3 +603,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-12-07 — Row L (module ui_runtime): `run_launch_wait_s` (120), a detached launch's wait for its backend to hold
   the run's lock (`env.RuntimeTimeouts.run_launch_wait_s`; a backend that exits first ends the wait at once).
 - 2026-12-07 — Row T4 (module ui_runtime): docs: `human_channel` names the channel table's names (`ui`, `telegram` were missing); `human_response_timeout_s` described; the ping tests the channel itself.
+- 2026-12-08 — Module retire (row RT2): `store_min_free_gib` (10) and `store_space_lines` (50), read at each use by `store.retire.retire_settings` (a missing, malformed or non-positive value takes its default).
