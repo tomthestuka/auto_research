@@ -119,7 +119,7 @@ fabrication, no silent hang: with no handler wired `human` is not an address, an
   maps `run.start`'s recorded class name (or a name) back. `make_human_channel_check` builds the
   launch-time preflight ping (decision #5): it pings the channel itself (through an edge, the edge's channel;
   row T4, main's ruling 1), so a channel error fails the launch at once, naming it, and the UI never stands
-  in for the channel's test; a UI-only edge is pinged as it is, the UI answering. Every attended handler leaves `resolve_handler` wrapped in
+  in for the channel's test; on `ui` alone there is no ping (not applicable; see `make_human_channel_check` below). Every attended handler leaves `resolve_handler` wrapped in
   one `HumanEdge` (an edge is kept as it is; `None` stays `None`).
 - **`edge.py`** — the human edge on two front-ends (step 6b row H, user ruling 2026-12-07):
   `HumanEdge(inner, *, monitor=None, run_control=None)` is every attended run's handler. Its call registers
@@ -515,3 +515,4 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
 - 2026-12-08 — Row LV6b-P (module ui_e2e; the user's ruling, refined): the launch ping proves the remote channel: with a channel, pinged there and recorded on the ledger (`question_line`, `reply_line`, `PREFLIGHT`), a UI answer for it refused, a killed launch's ping closed `.unanswered`; on `ui` alone not applicable; not sent after an earlier check failed (main's #9); two accepted residuals.
 - 2026-12-08 — Row LV6b-P review 2 (module ui_e2e): `tell_unanswered` skips a launch ping (no unit; the resume's own ping closes it); the not-applicable check is run after a failed check too.
 - 2026-12-08 — Row LV6b-P2 (module ui_e2e; main's ruling on review 2 #2): a killed launch's ping is closed in one place, `close_killed_pings`, at the start of every launch and resume before the preflight, whatever the channel (the check no longer closes it).
+- 2026-12-08 — Module ui_e2e row LV6b (the live cell): the stale line "a UI-only edge is pinged, the UI answering" corrected to the ruled rule (no ping on `ui` alone); the live cell `tests/test_live_blue_ui.py` drives the launch-ping rules end to end on real models.

@@ -114,6 +114,49 @@ def _wait(run_id: str, found: Any, *, timeout: float, cap: float = HARD_USD) -> 
         time.sleep(3)
 
 
+# ── the verdict (production's records) ───────────────────────────────────────────────────────
+
+
+def _model_turns(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A unit's model call recorded (``<team>.<kind>.model_turn``): a resumed unit goes on in the turn it
+    stopped in (CLAUDE.md §9.7), so a model turn, never a new ``unit.turn.start``, shows a resumed run at work."""
+    return [r for r in rows if str(r.get("event", "")).endswith("model_turn")]
+
+
+def ledger_verdict(rows: list[dict[str, Any]]) -> dict[str, bool]:
+    """The cell's story read from a run's ledger alone (callable on a saved ``monitor.jsonl``): each step's
+    claim, true when the ledger shows it. Steps 6-8 read the run's first two stops and the resume between."""
+    def commands(part: list[dict], name: str) -> list[dict]:
+        return [r["data"] for r in _events(part, "hitl.command") if (r.get("data") or {}).get("command") == name]
+
+    def replies(part: list[dict], name: str) -> list[dict]:
+        return [r["data"] for r in _events(part, "hitl.command.reply") if (r.get("data") or {}).get("command") == name]
+
+    def stopped(part: list[dict]) -> bool:
+        return (any(c.get("source") == "ui" for c in commands(part, "stop"))
+                and any(r["data"].get("status") == "stopped" for r in _events(part, "run.end"))
+                and any((r.get("data") or {}).get("reason") == "the run was stopped" for r in _events(part, "unit.end")))
+
+    ends = [i for i, r in enumerate(rows) if r.get("event") == "run.end" and (r.get("data") or {}).get("status") == "stopped"]
+    resumes = [i for i, r in enumerate(rows) if r.get("event") == "run.resume"]
+    first = rows[:ends[0] + 1] if ends else rows
+    channel = _events(rows, "preflight.human_channel")
+    verdict = {
+        "1 launched on ui alone, the ping not applicable": bool(_events(rows, "run.start")) and bool(channel)
+        and "not applicable" in str(channel[0].get("data")),
+        "2 a starting seat worked": any(r.get("actor") in SEATS for r in _events(first, "unit.turn.start")),
+        "3 a steer from the UI accepted": any(c.get("source") == "ui" for c in commands(first, "steer"))
+        and any(d.get("accepted") for d in replies(first, "steer")),
+        "4 /status from the UI answered": any(c.get("source") == "ui" for c in commands(first, "status"))
+        and any(d.get("accepted") for d in replies(first, "status")),
+        "6 stop 1 from the UI": bool(ends) and stopped(first),
+        "7 resumed and went on": bool(ends) and bool(resumes) and resumes[0] > ends[0]
+        and bool(_model_turns(rows[resumes[0] + 1:])),
+        "8 stop 2 from the UI": len(ends) > 1 and bool(resumes) and stopped(rows[resumes[0]:ends[1] + 1]),
+    }
+    return verdict
+
+
 # ── the watchdog (its own process) ─────────────────────────────────────────────────────────────
 
 
@@ -416,8 +459,7 @@ def test_a_real_run_is_launched_watched_steered_stopped_and_resumed_from_the_bro
             expect(_run_link(page, run_id)).to_have_accessible_name(_reads("running"), timeout=120_000)
             snap(page, "resumed")
             mark = _last_seq(rows)
-            went_on, rows = _wait(run_id, lambda rows: [r for r in _events(_since(rows, mark), "unit.turn.start")]
-                                  or [r for r in _since(rows, mark) if r.get("event", "").endswith("model_turn")],
+            went_on, rows = _wait(run_id, lambda rows: _model_turns(_since(rows, mark)),
                                   timeout=1800, cap=STOP2_USD)
             check(bool(went_on), f"7 the resumed run goes on ({went_on[0]['event']}/{went_on[0].get('actor')})"
                   if went_on else "7 the resumed run goes on (no turn)")
@@ -458,6 +500,8 @@ def test_a_real_run_is_launched_watched_steered_stopped_and_resumed_from_the_bro
                 rows = _rows(run_id)
                 shutil.copy(run_access.ledger_path(run_id), log / "monitor.jsonl")
                 note(f"spend total {spend(rows):.2f} USD; run state {run_access.run_summary(run_id).state}")
+                for claim, shown in ledger_verdict(_all_rows(run_id)).items():
+                    note(f"ledger verdict: {'PASS' if shown else 'FAIL'} {claim}")
                 assert spend(rows) <= 10.0, f"spend {spend(rows):.2f} over the $10 cap"
             if dog is not None:
                 dog.wait(timeout=60)
@@ -526,10 +570,10 @@ def test_a_stopped_real_run_is_resumed_and_stopped_again_from_the_browser(monkey
             expect(_run_link(page, run_id)).to_have_accessible_name(_reads("running"), timeout=120_000)
             snap(page, "resumed")
             after = _last_seq(rows)
-            went_on, rows = _wait(run_id, lambda rows: _events(_since(rows, after), "unit.turn.start"),
+            went_on, rows = _wait(run_id, lambda rows: _model_turns(_since(rows, after)),
                                   timeout=1800, cap=RESUME_STOP_USD)
-            check(bool(went_on), f"7 a unit's turn after run.resume ({went_on[0].get('actor')})" if went_on
-                  else f"7 a unit's turn after run.resume (none; ledger total {spend(rows):.2f})")
+            check(bool(went_on), f"7 a model turn after run.resume ({went_on[0].get('actor')})" if went_on
+                  else f"7 a model turn after run.resume (none; ledger total {spend(rows):.2f})")
             snap(page, "going-on")
             # 8. Stop again.
             before = _last_seq(_all_rows(run_id))
@@ -576,6 +620,8 @@ def test_a_stopped_real_run_is_resumed_and_stopped_again_from_the_browser(monkey
             shutil.copy(run_access.ledger_path(run_id), log / "monitor.jsonl")
             total = spend(_all_rows(run_id))
             note(f"ledger total {total:.3f} USD (this leg {total - start_total:.3f}); run state {run_access.run_summary(run_id).state}")
+            for claim, shown in ledger_verdict(_all_rows(run_id)).items():
+                note(f"ledger verdict: {'PASS' if shown else 'FAIL'} {claim}")
             dog.wait(timeout=60)
     assert spend(_all_rows(run_id)) <= 9.9, "the cap"
     assert not failures, failures
