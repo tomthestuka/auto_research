@@ -1401,8 +1401,10 @@ def test_a_retire_cut_short_leaves_nothing_flagged_or_readable_and_running_it_ag
     with pytest.raises(_Killed, match="died mid-deletion"):
         _retire("--recipe", h, "--reason", "free space", *pw)
     monkeypatch.setattr(store_config.LocalStore, "admin_client", real)
-    left = [o for o in asyncio.run(_objects(env, h)) if _versions(env, o["key"])]
-    gone = [o for o in asyncio.run(_objects(env, h)) if not _versions(env, o["key"])]
+    moved = asyncio.run(_retired(env, h))  # coordinator's call C1: a retire moves its rows to retired_object
+    assert moved and asyncio.run(_objects(env, h)) == []
+    left = [o for o in moved if _versions(env, o["key"])]
+    gone = [o for o in moved if not _versions(env, o["key"])]
     assert len(left) == 1 and len(gone) == 1 and _versions(env, stray["key"])
     assert asyncio.run(_events(env, h, "retire.deleted")) == []
 
@@ -1562,6 +1564,11 @@ async def _objects(env: Env, recipe_hash: str) -> list[dict]:
         return await catalog.objects(conn, recipe_hash)
 
 
+async def _retired(env: Env, recipe_hash: str) -> list[dict]:
+    async with await env.admin() as conn:
+        return await catalog.retired_objects(conn, recipe_hash)
+
+
 def test_starting_a_running_store_brings_its_catalog_to_this_codes_schema(env, monkeypatch):
     """``launch.start`` on a set that already serves (every run's launch step) applies the schema, so a
     catalog at an older version is upgraded without a restart (the upgrade itself:
@@ -1714,3 +1721,49 @@ def test_a_recipe_a_unit_retired_is_made_again_and_the_reconciler_verifies_and_p
                                       "AND key ~ '^[^/]+/[^/]+/[^/]+/recipe\\.json$'", (h,))
             assert (await cur.fetchone())[0] == 1
     asyncio.run(go())
+
+
+def test_a_version_a_cut_short_unit_retire_left_is_no_finding_once_its_product_is_made_again(env, monkeypatch):
+    """API row RT2: a listed version ``retired_object`` records is never an orphan, a second version or a
+    nondeterministic finding, also once its product is made again (the product is no longer ``retired``,
+    so ``_flag`` no longer passes over it): a unit's retire cut short leaves one version, the recipe is
+    claimed again and committed, and a reconciler pass verifies it with no finding."""
+    from botocore.exceptions import ClientError
+
+    from auto_research.store import retire as store_retire
+
+    real = store_config.LocalStore.admin_client
+
+    def refusing(self, service="s3"):
+        client = real(self, service)
+        if service == "s3":
+            def refuse(**kwargs):
+                raise ClientError({"Error": {"Code": "InternalError", "Message": "disk busy"}}, "DeleteObject")
+            client.delete_object = refuse
+        return client
+
+    async def setup():
+        subject = _subject()
+        async with Producer(env) as w:
+            h, obj = await w.product(subject, b"left behind")
+        await reconcile.reconcile(env.store, run="t-unit-left")
+        return subject, h, obj
+    subject, h, obj = asyncio.run(setup())
+    monkeypatch.setattr(store_config.LocalStore, "admin_client", refusing)
+
+    async def cut():
+        async with reconcile.reconciler_session(env.store, run="t-unit-left") as conn:
+            return await store_retire.retire_product(env.store, h, "frees space", conn=conn, unit=UNIT_RETIRE)
+    done = asyncio.run(cut())
+    monkeypatch.setattr(store_config.LocalStore, "admin_client", real)
+    assert done.left and _versions(env, obj["key"])
+
+    async def again():
+        async with Producer(env) as w:
+            assert await w.claim(subject) == h
+            made = w.put(h, b"made again")
+            await w.commit(h, [made, w.finish(h, [made])])
+        return await reconcile.reconcile(env.store, run="t-unit-left")
+    report = asyncio.run(again())
+    assert h in report.verified and not _flags(report, h), report.flags
+    assert _versions(env, obj["key"])  # the cut-short retire's version is still stored, recorded as retired

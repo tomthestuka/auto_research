@@ -277,12 +277,15 @@ async def start_run_stores(run_id: str, keys: Any, monitor: Any) -> None:
     (:func:`sweep_dead_runs`); and the store is reconciled (``store.reconcile.reconcile``) as the
     runtime's own reconciler login, issued here into ``keys`` (a ``store.keys.RunKeys``), its S3 key
     signing the pass (``s3=``), so on-disk edits are marked and "current" moved back before the
-    preflight's checks. A store the configuration refuses is left to the preflight, which names why. A
+    preflight's checks; then every retire a unit made whose deletion is unrecorded (cut short) is completed
+    on that login (``store.retire.complete_unit_retires``), each a ``store.retire.completed`` line. A store
+    the configuration refuses is left to the preflight, which names why. A
     failure is recorded (``store.launch.error``) and raised; servers that do not start or answer are
     raised as :class:`StoreNotReady`."""
     from auto_research.store import catalog, health, launch
     from auto_research.store.config import LocalStore
     from auto_research.store.reconcile import reconcile
+    from auto_research.store.retire import complete_unit_retires
 
     for store in bound_stores():
         try:
@@ -304,8 +307,15 @@ async def start_run_stores(run_id: str, keys: Any, monitor: Any) -> None:
             credentials = await keys.issue(store, RECONCILER_UNIT, "reconciler")
             async with await catalog.aconnect(credentials.dsn(), autocommit=True) as conn:
                 report = await reconcile(store, run=run_id, conn=conn, s3=credentials)
-            await _record(monitor, "store.reconcile", level=2, summary=f"Store {store.name} reconciled",
-                          data={"store": store.name, "report": _plain(report)})
+                await _record(monitor, "store.reconcile", level=2, summary=f"Store {store.name} reconciled",
+                              data={"store": store.name, "report": _plain(report)})
+                for done in await complete_unit_retires(store, conn=conn):
+                    await _record(monitor, "store.retire.completed", level=2,
+                                  summary=f"Store {store.name}: the retire of {done.recipe_hash[:12]} by "
+                                          f"{done.unit['instance']} of run {done.unit['run']} completed"
+                                          + (f", {len(done.left)} version(s) left" if done.left else ""),
+                                  data={"store": store.name, "recipe": done.recipe_hash, "unit": done.unit,
+                                        "deleted": done.deleted, "absent": done.absent, "left": done.left})
         except Exception as exc:
             await _record(monitor, "store.launch.error", level=1,
                           summary=f"Store {store.name}: the run's launch step failed: {exc}",

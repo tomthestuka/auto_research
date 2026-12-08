@@ -2,8 +2,9 @@
 -- credentials, events) in one Postgres schema, `catalog`. Bytes and version ids live in S3.
 --
 -- Version 1. Applied by `auto_research.store.catalog.apply_schema` on a superuser connection, in one
--- transaction, followed by `catalog_2.sql` (version 2: a retired product, `catalog.claim`); a version-1
--- catalog gets `catalog_2.sql` alone. That function records the schema version afterwards. Roles are cluster-wide:
+-- transaction, followed by `catalog_2.sql` (version 2: a retired product) and `catalog_3.sql` (version 3: a
+-- unit's retire, `retired_object`, `catalog.claim`); an older catalog gets the upgrades past its version.
+-- That function records the schema version afterwards. Roles are cluster-wide:
 --   owner      the human; owns the schema, every table and every function (NOLOGIN group role)
 --   reader     SELECT on every table
 --   producer   reader + claim / commit / fail
@@ -304,7 +305,7 @@ END $$;
 
 -- ---------------------------------------------------------------- producer
 
--- catalog.claim: in catalog_2.sql (schema version 2 answers a retired recipe).
+-- catalog.claim: in catalog_3.sql (it answers a retired recipe, or makes a unit-retired one again).
 
 -- Record the objects a claimed recipe produced, in one transaction; the caller holds the claim.
 CREATE FUNCTION catalog.commit(hash text, objects jsonb, toolkit_commit text, env_fingerprint text)

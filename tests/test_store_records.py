@@ -477,13 +477,14 @@ def test_a_catalog_statement_did_not_answer_only_when_psycopg_marks_its_connecti
     statement ends with its connection broken (``terminated``: its backend ended, 57P01) is the store's
     outage, ``StoreUnreachable``; one the server ended itself with the connection intact (``timed_out``:
     the check's own ``statement_timeout``, 57014) is the server's answer, raised as psycopg's own error.
-    The statement is held behind a lock another session takes on ``catalog.object``."""
+    The statement is held behind a lock another session takes on ``catalog.retired_object``, the table the
+    check reads (coordinator's call C1: a retire moves its versions there)."""
     import psycopg
 
     from auto_research.store.records import StoreUnreachable
     from tests.test_store_servers import ended_while_it_waits_on
 
-    with ended_while_it_waits_on(world.store, "catalog.object", end=ending == "terminated"):
+    with ended_while_it_waits_on(world.store, "catalog.retired_object", end=ending == "terminated"):
         with pytest.raises(StoreUnreachable if ending == "terminated" else psycopg.errors.QueryCanceled):
             world.records.retired("db", "data", "k/s10e/x.txt")
 

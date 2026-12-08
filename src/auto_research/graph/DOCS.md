@@ -193,7 +193,7 @@ nothing re-spawns recursively.
   `run.summary`, `run.metrics`, `unit.spawn`/`unit.end` for the starting units, `unit.seat`,
   `unit.seat.refused`, `reviewer.compose_report.renderer_error` / `.no_store`,
   `pipeline.session.pruned` / `prune_error`, `toolkit.view.pruned` / `prune_error` / `release_error`,
-  `store.launch`, `store.launch.error`, `store.reconcile`, `store.credentials.sweep` / `sweep_error`,
+  `store.launch`, `store.launch.error`, `store.reconcile`, `store.retire.completed`, `store.credentials.sweep` / `sweep_error`,
   `env.fingerprint.error`.
 - Live verification is opt-in (`--live`): the role cells drive `run_research` through the router
   (`run_research(topology=…)`; the reviewer-only topology too, `tests/test_live_blue_reviewer_only.py`).
@@ -299,7 +299,9 @@ nothing re-spawns recursively.
   shares it (and the toolkits' CI declarations the running runs bound). `bind_run_report_jobs`.
 - `async start_run_stores(run_id, keys, monitor)` — per bound store: started when local
   (`store.launch`), required ready, the dead runs' keys swept (`sweep_dead_runs`), then reconciled as
-  the run's own reconciler login (`RECONCILER_UNIT`, `store.reconcile`); a failure recorded
+  the run's own reconciler login (`RECONCILER_UNIT`, `store.reconcile`), then, on that login, every
+  retire a unit made whose deletion is unrecorded completed (`store.retire.complete_unit_retires`, one
+  `store.retire.completed {store, recipe, unit, deleted, absent, left}` each); a failure recorded
   (`store.launch.error`) and raised. `StoreNotReady(RuntimeError)` — a store's servers are not running
   here, in the store's own words; the live cells skip on it and fail on a configuration defect.
 - `async check_launch(payload) -> list[{path, message}]` — the launch's model-free checks (the CLI's `--check`,
@@ -467,3 +469,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-08 — Row LV6b-P2 (module ui_e2e): `run_research`'s launch and resume close a killed launch's ping (`hitl.resolve.close_killed_pings`) after the UI socket opens and before `RunLaunch.start` and the preflight.
 - 2026-12-08 — Row LV6b-R (module ui_e2e): `run.start` and `run.resume` record `requested_by` (`ui`, `cli`, `python`; `REQUESTERS`): `run_research(requested_by='python')`, the detached launcher's `--requested-by` (`run_research_nohup` `python`, `run_access` `ui`); record only, an older ledger reads `unknown` (user ruling).
 - 2026-12-08 — Row LV6b-R D1 (module ui_e2e): `requested_by` a required keyword of `_backend_argv` and `_default_launcher`, no default (main's ruling D1: a launcher that forgets it fails instead of recording `python`).
+- 2026-12-08 — Module retire, row RT2: `start_run_stores` completes a unit's cut-short retire after the reconcile pass (`store.retire.complete_unit_retires` on the run's reconciler login), each a `store.retire.completed` line.
