@@ -3,15 +3,16 @@
 Beside the ``.tex`` when ``report_formats`` lists ``html``. Every value and quote the prose cites is
 drawn in its box (``provenance.boxes.box_of``: evidence, choice, fixed, paper; a number written
 outside a citation is text) and opens (tap, or hover with a mouse) what its box means, then the
-chain that produced it, drawn as a two-column z-chain, data | tool:
+chain that produced it as steps, newest first, ending where the store held the data:
 
-    <input data> ─► <toolkit root>/<package>.<function>  (commit, environment, arguments)
-    <output data> ◄─(environment)─┘ ─► <next tool> … ─► the receipt holding the number
+    value -> <toolkit> · <package>.<function> (commit, environment, arguments) -> its inputs
+          -> the earlier call ... -> store object (key, version, short hash)
 
-The page gives a reader what they need to reproduce a number themselves — the tool under its
-toolkit root, the commit, the environment, the exact arguments (rebuilt from the run ledger and
-proven by the receipt's hash), the inputs with their hashes — and a "copy reproduce code" button
-per tool. The runtime re-runs nothing (user ruling 2026-10-16: replay is the human's).
+The page gives a reader what they need to reproduce a number themselves — the tool, the commit,
+the environment, the exact arguments (rebuilt from the run ledger and proven by the receipt's
+hash), the inputs with their hashes, the toolkit's root path in each step's folded detail — and a
+"copy reproduce code" button per tool. The runtime re-runs nothing (user ruling 2026-10-16: replay
+is the human's). Its look is the agent map's (``ui/theme``'s tokens under the same names).
 
 Text from the model, a tool or a receipt reaches the page only through :func:`html.escape`, so no
 written text can draw a box; the page loads nothing external and carries one script of its own.

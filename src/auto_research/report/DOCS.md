@@ -34,20 +34,35 @@ text the model wrote.
   `aria-label` naming the box; evidence green, choice blue, fixed grey, paper amber, each also with
   its own border style and its letter E, C, F, P drawn by CSS `::before`), opening (tap, or hover with a mouse) a popover that says what the box
   means and why (an evidence value's chain to the store object it reaches, a choice's chooser and
-  reason, a fixed value's default and commit, a paper value's place), then a button to the chain
-  behind its receipt; a legend under the title. A table or figure shown from a toolkit receipt
+  reason, a fixed value's default and commit, a paper value's place), where it is read, then the
+  chain behind its receipt as steps back to the store (below) and a button to the full chain. The
+  page (module report_polish, 2026-12-08) reads as an article in the agent map's look: a header
+  (title, run), the legend as four chips each with its one line (`BOX_SHORT`, the page only; the full
+  `BOX_MEANING` folded under "What the boxes mean"; the typed-number line), the abstract as a lead,
+  the key findings as a card under it (the .tex keeps its order), the sections, figures on a white
+  plate with a "Figure n." caption and their box, tables with "Table n." and right-aligned number
+  columns, references, the values to verify, and the provenance table. A table or figure shown from a toolkit receipt
   carries its box on its reference button (`class="cite box box-evidence"`, a popover with the
   store object its chain reaches). A whole-receipt cite is an unboxed `cite`
   button; a citation `box_of` gives no box is drawn unboxed with the reason; a number written
-  outside a citation is text (ruling 2026-11-28). The chain is a two-column
-  z-chain, data | tool: each step's inputs (an in-run file named by the step that made it, an
-  store object version, a raw file with its hash) → the tool as `<toolkit root>/<package>.<fn>`
-  with its commit, the arguments it was sent (rebuilt from the run ledger,
-  `provenance.calls.ledger_calls`, and proven by the receipt's hash) and a "copy reproduce code"
-  button → its outputs, `◄─(environment)`. Replay is the reader's (user ruling 2026-10-16): the
+  outside a citation is text (ruling 2026-11-28). **The chain is steps, newest first**
+  (`_Chains.stepper`): the cited value (its field, argument or quote) → the call that made it, its
+  tool named `<toolkit> · <package>.<function>` (main's D7: the toolkit's root path is folded into
+  the step's verify detail and the provenance row's detail), its commit and environment, the
+  arguments it was sent (rebuilt from the run ledger, `provenance.calls.ledger_calls`, and proven by
+  the receipt's hash) → what it read (a result or file an earlier step made, a raw file with its
+  hash, a store object last: key, version, short hash) → the earlier call … A value's popover holds
+  these steps compactly (arguments on one line without the call's outputs, a store record by its
+  object's name, the cited step's "copy reproduce code" button); the full chain, one click further
+  and the target of a whole cite, a figure, a table, a reference and a provenance handle, holds every
+  argument, each toolkit step's copy button, its outputs and a folded verify section (main's D5 b). Replay is the reader's (user ruling 2026-10-16): the
   runtime re-runs nothing. Model, tool and receipt text reach the page only through
   `html.escape`, so no written text can draw a box; the page loads nothing external and carries one
-  script of its own. Paragraph line breaks are kept; a quote's locator is shown only for a paper
+  script of its own. The script places a value's popover beside its value (below or above as the
+  room is, scrolling inside past the window), turns every popover into a sheet along the window's
+  bottom under 640 px, moves focus to the popover's close button when the keyboard or a tap opened
+  it and back at Esc, and opens a value's popover on a mouse's hover; without it every popover opens
+  as the browser's centred one. A print stylesheet prints light, without popovers or buttons. Paragraph line breaks are kept; a quote's locator is shown only for a paper
   attribution (as in the .tex). Tables go through `render.check_table`, the check the `.tex` uses (now also refusing a
   quote split across cells). The copy-reproduce code names the call's working folder and says that
   output arguments point into the run's folders and that a tool needing an earlier call's session
@@ -138,11 +153,25 @@ The router (`graph.router.Router`) calls `publish_report` once the root's `turn_
 - `BOX_MEANING` (`render.py`) — each `provenance.boxes.Box` in the words both views print (the
   popovers, both legends). `BOX_LATEX` — each box's `xcolor` name and macro and its colour (the
   page's light values: evidence `0A7D33`, choice `0B57D0`, fixed `6B6B70`, paper `9A5400`).
-- The page's colour tokens (`html._CSS`): `--box-<box>` and `--box-<box>-bg` on `:root`, redefined
-  for dark mode under `@media (prefers-color-scheme: dark)` guarded by
-  `:root:not([data-theme="light"])` and again under `:root[data-theme="dark"]`; border styles
-  solid / dashed / dotted / double (evidence, choice, fixed, paper). Paper's light colour is
-  `#9a5400` (the plan's `#b06000` is 4.2:1 on its tint, under WCAG AA); every pair ≥ 4.6:1.
+- The page's tokens (`html._LIGHT`, `_DARK`, `_FIXED`, written into `html._CSS`): the agent map's
+  (`ui/theme/theme.css`) under the same names (`--background`, `--foreground`, `--card`,
+  `--popover`, `--muted`, `--muted-foreground`, `--border`, `--ring`, `--destructive`, `--radius`,
+  `--font-sans`, `--font-mono`, and `--box-<box>`, `--box-<box>-bg`), held equal by
+  `test_the_pages_colours_radius_and_fonts_are_the_agent_maps_tokens`; light on `:root`, dark under
+  `@media (prefers-color-scheme: dark)` guarded by `:root:not([data-theme="light"])` and again under
+  `:root[data-theme="dark"]`, light again under `@media print`; fonts are the theme's system stacks
+  (the report's CSP loads no font, main's D1); border styles solid / dashed / dotted / double
+  (evidence, choice, fixed, paper). Paper's light colour is `#9a5400` (the plan's `#b06000` is
+  4.2:1 on its tint, under WCAG AA); every pair ≥ 4.6:1.
+- `BOX_SHORT` (`html.py`) — each box in one line, for the legend's chips (main's D4): evidence
+  "computed by a toolkit tool from stored data", choice "chosen, not measured from data", fixed "a
+  tool's default or constant", paper "attributed to a paper: check the PDF".
+- The page's components (class names): `head` (header), `legend` (`chip`, `legend-more`), `lead`
+  (abstract), **`card`** (a titled list: the key findings; the one generic section a runtime-drawn
+  section reuses, e.g. module retire's "retired products", row RT5: `<section class="card …"><h2>…</h2>
+  <ul>…</ul></section>`), `fig` + `plate`, `table` (`n` number cells), `provenance` + `prov`, popovers
+  `pop` (`anchored` for a value's, `full` for a chain) with `pop-head`, `pop-body`, `steps` of
+  `step value | tool | data | file | store`.
 - `MAIN_FONT` (`DejaVu Serif`), `FALLBACK_FONTS`, `LATEX_COMPILER` (`lualatex`), `TEX_NAME`
   (`report.tex`), `MAX_TABLE_ROWS` (60; further rows are counted in a note naming the receipt),
   `JSONL_NAME` (`report.jsonl`).
@@ -233,4 +262,15 @@ Compacted 2026-10-19 (every entry), 2026-11-30 and 2026-12-02 (by period); detai
 - 2026-12-07 — Row E3b of ui_e2e: the provenance table's "Produced by" cell carries class `produced` (the page CSS gives
   it `overflow-wrap:anywhere` beside `.data,.tool`), so the table fits a wide page with its Flags column, scrolling
   only on narrow windows; what the cell prints is unchanged. Residual: the cell prints the toolkit's root path
-  (`<toolkit root>/<package>.<function>`), not its name; printing the name is a behaviour change, outside that module.
+  (`<toolkit root>/<package>.<function>`), not its name; printing the name was ruled look-only (main's D7) and done by module report_polish (2026-12-08).
+- 2026-12-08 — Module report_polish (rows P0–P7; main's rulings D1–D11): the page in the agent map's look (its
+  tokens under the same names, system fonts, an article column, a header, the abstract as a lead, key findings as a
+  `card`, a print stylesheet); the legend as four chips (`BOX_SHORT`); box chips with a letter badge, tabular figures
+  and a focus ring; the chain as steps, newest first, to the store object (`_Chains.stepper`), compact in a value's
+  popover with the cited step's copy button, whole in the full chain (the z-chain retired); one script placing a
+  value's popover beside it, a sheet under 640 px, focus to close and back; tools named
+  `<toolkit> · <package>.<function>` with the root path folded (main's D7, look only: this closes E3b's residual, the
+  name printed; the reproduce code and `check_page` unchanged); figures on a white plate; number columns
+  right-aligned; the provenance table fixed to the column, each handle opening its chain. `scripts/report_look.py`
+  shoots a fixture report or a given one. Tests: `tests/test_report_html.py` (look rows),
+  `tests/test_report_html_browser.py` (slow: a popover inside the window at 1440, 1024 and 390 px).
