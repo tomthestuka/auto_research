@@ -18,11 +18,14 @@ from auto_research.schemas import UnitDefinition
 # A text as segments, a run's state and a refusal's problem are contract B's (``schemas.run_view``,
 # main's ruling 2): one model each, the same in the run views and the stream.
 from auto_research.schemas.run_view import BoxSegment, PlainSegment, Problem, RunState, Segment
+# What the list and a session extend (row SV of ui_attention): the runtime's models stay as run_access returns them.
+from auto_research.schemas.run_view import RunSummary, SessionEntry
 
-__all__ = ["Activity", "AnswerBody", "BoxSegment", "CheckBody", "ConversationEntry", "DesignSchemas", "Duplicate",
-           "LaunchBody", "Launched", "Models", "PlainSegment", "Problem", "Problems", "Refused", "RunState",
-           "RunUpdate", "Segment", "StatusBody", "SteerBody", "StreamError", "StreamEvent", "TalkReply", "Templates",
-           "UnitKind", "UnitStatus", "UnitUpdate"]
+__all__ = ["Activity", "AnswerBody", "BoxSegment", "CheckBody", "Command", "ConversationEntry", "DesignSchemas",
+           "Duplicate", "LaunchBody", "Launched", "Models", "PlainSegment", "Problem", "Problems", "Refused",
+           "RunListItem", "RunMark", "RunState", "RunUpdate", "Segment", "StatusBody", "SteerBody", "StreamError",
+           "StreamEvent", "TalkReply", "Templates", "UnitKind", "UnitSession", "UnitSessionEntry", "UnitSessionTurn",
+           "UnitStatus", "UnitUpdate"]
 
 #: A unit's box colour (contract C): grey, blue pulse, amber, green, red, dark grey.
 UnitStatus = Literal["not_started", "working", "waiting", "filed", "failed", "stopped"]
@@ -55,10 +58,18 @@ class UnitUpdate(_Model):
     stopped_by: str | None = Field(default=None, description="The parent whose stop ended it; None otherwise.")
     can_steer: bool = Field(description="A steer to it can be sent now: the run runs and it is a team unit "
                                         "not stopped.")
+    since: str | None = Field(default=None, description="When the status shown began: the ledger time (ISO 8601) "
+                                                        "of the row that set it; a status shown only because the "
+                                                        "run reads dead keeps the time of the last row that set "
+                                                        "one.")
 
 
-ConversationKind = Literal["question", "report", "reply", "notice"]
+ConversationKind = Literal["question", "report", "reply", "notice", "run"]
 ReplySource = Literal["ui", "telegram", "cli"]
+#: A run's own line in the conversation (row SV): its first start, each resume, its deciding end.
+RunMark = Literal["started", "resumed", "finished", "stopped", "failed"]
+#: A human's command (``hitl.commands``; ``/`` alone is ``help``).
+Command = Literal["status", "steer", "stop", "help"]
 
 
 class ConversationEntry(_Model):
@@ -76,6 +87,12 @@ class ConversationEntry(_Model):
     source: ReplySource | None = Field(default=None, description="A reply: the front-end it came from.")
     version: int | None = Field(default=None, description="A report: its version (its files under "
                                                           "`/api/runs/{id}/reports/{version}/`).")
+    run: RunMark | None = Field(default=None, description="A `run` entry: what the run's line records (its first "
+                                                         "start, a resume, the status its deciding end names).")
+    command: Command | None = Field(default=None, description="A notice of the human's command or of the run's "
+                                                              "reply to it: the command.")
+    to: str | None = Field(default=None, description="A steer's notice (the command and its reply): the unit it "
+                                                     "went to.")
 
 
 class Activity(_Model):
@@ -100,6 +117,45 @@ class StreamEvent(_Model):
     type: Literal["run", "unit", "conversation", "activity", "end", "error"]
     seq: int
     data: RunUpdate | UnitUpdate | ConversationEntry | Activity | StreamError
+
+
+class RunListItem(RunSummary):
+    """One run of ``GET /api/runs``: its summary (``run_access.run_summary``) and what awaits the human."""
+
+    waiting: int = Field(default=0, description="The questions and reports awaiting the human's reply "
+                                                "(``run_access.open_questions``, the launch ping excluded), "
+                                                "counted only while the run's process holds its lock; 0 "
+                                                "otherwise.")
+
+
+class UnitSessionEntry(SessionEntry):
+    """One item of a unit's conversation (``run_access.session``'s), with what the agent map shows of it."""
+
+    brief: list[Segment] | None = Field(default=None, description="A `user` entry that is a task: the brief in "
+                                                                   "it, as its receiver read it.")
+    title: str | None = Field(default=None, description="A toolkit tool's call or result: the tool's own name "
+                                                        "(the last part of its manifest key, as its receipt "
+                                                        "records it); None for any other entry, and for a call "
+                                                        "whose result minted no toolkit receipt.")
+
+
+class UnitSessionTurn(_Model):
+    """One turn of a unit (``run_access.session``'s ``SessionTurn``)."""
+
+    id: str
+    event: str
+    task_receipt: str | None = None
+    entries: list[UnitSessionEntry] = Field(default_factory=list)
+
+
+class UnitSession(_Model):
+    """A unit's whole recorded conversation (``run_access.session``'s ``SessionView``), each entry a
+    :class:`UnitSessionEntry`."""
+
+    run_id: str
+    instance: str
+    cost_usd: float = 0.0
+    turns: list[UnitSessionTurn] = Field(default_factory=list)
 
 
 class Problems(_Model):

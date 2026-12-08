@@ -1,27 +1,35 @@
-// Route `/runs/:runId` (row R, on ui/mockup's run page): a header with the question, state, run id, start,
-// channel and cost, the Report menu (every version, latest first), Resume (only when the server marks the run
-// resumable) and Stop (while it runs), each behind a confirmation; the instance tree left to right with the
-// overseer as a card beside it; a side panel holding the Conversation or the selected unit's session
-// (`?unit=<instance>`). The shell opens the run's stream; this page reads the store and the run's summary.
+// Route `/runs/:runId` (row R, on ui/mockup's run page; laid out by module ui_attention row A: "one level, one
+// place"). The run level lives in fixed chrome: the top bar (the question, state, run id, start, channel and
+// cost, the Report menu, Resume (only when the server marks the run resumable) or Stop (while it runs), each behind
+// a confirmation, and "Commands" opening the palette) and the dock on the right (`Dock`: the thread with the human
+// and what needs the human). The unit level floats over the map: the selected unit's session (`?unit=<instance>`)
+// in a `FloatingPanel`. The command palette (row P) holds the run's commands: Ask status, Stop run or Resume run
+// (behind the same confirmations), its reports, each agent, Steer <agent>…, and a typed "/" command run through the
+// dock's handler (`runCommand`), its hints under the dock's box. The shell opens the run's stream; this page reads
+// the store and the run's summary.
 import { useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, FileText, MessagesSquare, OctagonX, RotateCcw, X } from 'lucide-react'
+import { Bot, ChevronDown, FileText, MessageSquareShare, OctagonX, RotateCcw, Activity } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
-import { errorText, resumeRun, stop } from '@/api/client'
+import { errorText, resumeRun, status, stop } from '@/api/client'
 import { queryKeys, useRun, useRunSummary } from '@/api/queries'
 import { reopenRunStream } from '@/api/stream'
+import { CommandPalette, type PaletteGroup } from '@/common/CommandPalette'
 import { ConfirmPopover } from '@/common/ConfirmPopover'
 import { Cost } from '@/common/Cost'
+import { FloatingPanel } from '@/common/FloatingPanel'
 import { RunStatePill, StatusDot } from '@/common/StatusDot'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { cn } from '@/lib/utils'
+import { usePalette } from '@/store/palette'
 import { useRunView } from '@/store/runView'
+import { draftKey, useSteerDraft } from '@/store/steerDraft'
 import type { ConversationEntry, RunSummary, UnitUpdate } from '@/types/api'
-import { ConversationPanel } from './ConversationPanel'
+import { commandOf, runCommand } from './command'
+import { Dock, openQuery } from './Dock'
 import { REPORT_FILES, dateTime, reportFileUrl, showError, showReply } from './notify'
 import { RunMap } from './RunMap'
 import { SessionPanel } from './SessionPanel'
@@ -102,9 +110,73 @@ function Header({ run, onStop, onResume }: { run: RunSummary; onStop(): void; on
             <OctagonX /> Stop
           </Button>
         )}
+        <Button
+          variant="ghost"
+          size="sm"
+          className="text-muted-foreground"
+          aria-keyshortcuts="Meta+K Control+K"
+          onClick={() => usePalette.getState().setOpen(true)}
+        >
+          {/* the word only from xl: a narrow top bar keeps the hint; the name stays "Commands" */}
+          <span className="sr-only xl:not-sr-only">Commands</span>
+          <kbd aria-hidden="true" className="ml-0.5 rounded border bg-muted px-1 font-mono text-[10.5px] leading-4">⌘K</kbd>
+        </Button>
       </div>
     </header>
   )
+}
+
+/** The run's palette groups: "Run" (Ask status and Stop run while it runs, Resume run when resumable, each report
+ *  version latest first), "Agents" (every unit, the overseer included: its inspector) and "Steer" (each unit that
+ *  takes a steer now: its inspector with the steer box focused). */
+function paletteGroups(run: RunSummary, units: UnitUpdate[], act: {
+  askStatus(): void
+  stop(): void
+  resume(): void
+  select(instance: string): void
+  steer(instance: string): void
+}): PaletteGroup[] {
+  const running = run.state === 'running'
+  const versions = [...(run.reports ?? [])].sort((a, b) => b - a)
+  const runItems: PaletteGroup['items'] = [
+    ...(running ? [
+      { id: 'status', label: 'Ask status', icon: <Activity />, keywords: ['/status'], onSelect: act.askStatus },
+      { id: 'stop', label: 'Stop run', icon: <OctagonX />, keywords: ['/stop'], onSelect: act.stop },
+    ] : []),
+    ...(run.resumable === true ? [{ id: 'resume', label: 'Resume run', icon: <RotateCcw />, onSelect: act.resume }] : []),
+    ...versions.map((v) => ({
+      id: `report-${v}`,
+      label: `Open report v${v}`,
+      icon: <FileText />,
+      keywords: ['report.html'],
+      // a new tab, never framed; noopener: the report cannot reach this page
+      onSelect: () => void window.open(reportFileUrl(run.id, v, 'report.html'), '_blank', 'noopener,noreferrer'),
+    })),
+  ]
+  return [
+    { heading: 'Run', items: runItems },
+    {
+      heading: 'Agents',
+      items: units.map((u) => ({
+        id: `agent-${u.instance}`,
+        label: u.instance,
+        detail: `${u.definition} · ${u.status}`,
+        icon: <Bot />,
+        keywords: [u.definition],
+        onSelect: () => act.select(u.instance),
+      })),
+    },
+    {
+      heading: 'Steer',
+      items: (running ? units.filter((u) => u.can_steer) : []).map((u) => ({
+        id: `steer-${u.instance}`,
+        label: `Steer ${u.instance}…`,
+        icon: <MessageSquareShare />,
+        keywords: ['/steer'],
+        onSelect: () => act.steer(u.instance),
+      })),
+    },
+  ]
 }
 
 /** The page, remounted per run: typed words, a selection, an open confirmation or a request in flight never carry
@@ -124,9 +196,51 @@ function RunView({ runId }: { runId: string }) {
   const entries = useRunView((s) => s.runs[runId]?.conversation ?? NO_ENTRIES)
   const units = useMemo(() => Object.values(unitsById), [unitsById])
   const [asking, setAsking] = useState<'stop' | 'resume' | null>(null)
+  // the line under the dock's box: a command's hint, from the box or the palette
+  const [hint, setHint] = useState<string | null>(null)
+  // a "/" text the palette handed to the dock that names no command (the dock sends it as its answer)
+  const [handed, setHanded] = useState<{ text: string; seq: number } | null>(null)
 
   const select = useCallback((instance: string) => setParams({ unit: instance }), [setParams])
-  const closeSession = () => setParams({})
+  const closeSession = useCallback(() => setParams({}), [setParams])
+  /** A `/steer <agent> <text>` typed in the thread: the agent's inspector opens with the words in its steer box. */
+  const steerDraft = useCallback((agent: string, words: string) => {
+    useSteerDraft.getState().put(draftKey(runId, agent), words)
+    setParams({ unit: agent })
+  }, [runId, setParams])
+
+  /** Asks the run's status (the palette's Ask status and a `/status` run from it); the reply as a toast. */
+  const askStatus = useCallback(async (question: string) => {
+    try {
+      showReply(await status(runId, { question }))
+    } catch (error) {
+      showError(error)
+    }
+  }, [runId])
+  /** A "/" command typed in the palette, through the dock's own handler; a text that is no command is said so
+   *  under the box (the palette has closed, so it never passes silently). */
+  const command = useCallback((text: string) => {
+    setHint(null)
+    const ran = runCommand(text, {
+      units: unitsById,
+      status: (question) => void askStatus(question),
+      stop: () => setAsking('stop'),
+      steer: steerDraft,
+      hint: setHint,
+    })
+    // no command: the box's words, sent as the box sends them (main's ruling, 2026-12-08)
+    if (!ran) setHanded((last) => ({ text, seq: (last?.seq ?? 0) + 1 }))
+  }, [askStatus, steerDraft, unitsById])
+  const groups = useMemo(
+    () => (summary ? paletteGroups(summary, units, {
+      askStatus: () => void askStatus(''),
+      stop: () => setAsking('stop'),
+      resume: () => setAsking('resume'),
+      select,
+      steer: (instance) => steerDraft(instance, ''),
+    }) : []),
+    [askStatus, select, steerDraft, summary, units],
+  )
 
   const confirmStop = async () => {
     setAsking(null)
@@ -159,51 +273,32 @@ function RunView({ runId }: { runId: string }) {
   }
   const running = summary.state === 'running'
   const unit = selected === null ? undefined : unitsById[selected]
+  // the unit whose question or report waits for the human, while the run can take an answer
+  const asker = running ? (openQuery(entries)?.sender ?? null) : null
 
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col">
       <Header run={summary} onStop={() => setAsking('stop')} onResume={() => setAsking('resume')} />
       <div className="flex min-h-0 flex-1">
-        <RunMap run={summary} units={units} selected={selected} onSelect={select} />
-        <aside className="flex w-[360px] shrink-0 flex-col border-l bg-background xl:w-[440px]">
-          <div className="flex h-11 shrink-0 items-end gap-1 border-b px-2">
-            <button
-              type="button"
-              onClick={closeSession}
-              aria-current={selected === null ? 'page' : undefined}
-              className={cn(
-                'flex h-9 items-center gap-1.5 rounded-t-md border-b-2 border-transparent px-3 text-[13px] text-muted-foreground transition-colors hover:text-foreground',
-                selected === null && 'border-foreground font-medium text-foreground',
-              )}
+        <RunMap run={summary} units={units} selected={selected} onSelect={select} asker={asker}>
+          {selected !== null && (
+            <FloatingPanel
+              label={`Session ${selected}`}
+              closeLabel="Close session"
+              onClose={closeSession}
+              title={<>{unit && <StatusDot value={unit.status} live={running} />}<span className="truncate text-foreground">{selected}</span></>}
             >
-              <MessagesSquare aria-hidden="true" className="size-4" /> Conversation
-            </button>
-            {selected !== null && (
-              <span className="flex h-9 items-center gap-1.5 rounded-t-md border-b-2 border-foreground pr-1 pl-3 text-[13px] font-medium">
-                {unit && <StatusDot value={unit.status} live={running} />}
-                {selected}
-                <button
-                  type="button"
-                  onClick={closeSession}
-                  aria-label="Close session"
-                  className="grid size-6 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
-                >
-                  <X aria-hidden="true" className="size-3.5" />
-                </button>
-              </span>
-            )}
-          </div>
-          <div className="min-h-0 flex-1">
-            {selected === null ? (
-              <ConversationPanel run={summary} entries={entries} onStop={() => setAsking('stop')} />
-            ) : unit ? (
-              <SessionPanel key={unit.instance} runId={runId} unit={unit} running={running} />
-            ) : (
-              <p className="px-4 py-3 text-[13px] text-muted-foreground">No unit named {selected} in this run yet.</p>
-            )}
-          </div>
-        </aside>
+              {unit ? (
+                <SessionPanel key={unit.instance} runId={runId} unit={unit} running={running} />
+              ) : (
+                <p className="px-4 py-3 text-[13px] text-muted-foreground">No unit named {selected} in this run yet.</p>
+              )}
+            </FloatingPanel>
+          )}
+        </RunMap>
+        <Dock run={summary} entries={entries} units={unitsById} onStop={() => setAsking('stop')} onSteer={steerDraft} hint={hint} onHint={setHint} handed={handed} />
       </div>
+      <CommandPalette groups={groups} onCommand={running ? command : undefined} verb={(text) => (commandOf(text) ? 'Run' : 'Send')} />
       <ConfirmPopover open={asking === 'stop'} title="Stop this run?" confirmLabel="Stop run" destructive onConfirm={() => void confirmStop()} onCancel={() => setAsking(null)}>
         Every unit stops, leaf to root; a report already accepted is still delivered. Nothing new starts. You can resume
         it later from its ledger.

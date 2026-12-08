@@ -82,9 +82,11 @@ python -m ui.server            # prints a sign-in link for your browser
 ```
 
 The browser shows the team as a map. Before a run, you set the question and arrange the team: which agents start,
-who reports to whom, which model each one uses, what each may start. During a run, each agent shows its state and
-its spend; click one to read what it is doing and to steer it. When the team needs you, its question arrives with
-an answer box. Stop and resume from the same page; closing the browser leaves the run running.
+who reports to whom, which model each one uses, what each may start. During a run, each agent shows its state, how
+long it has been in it, and its spend; click one to open a panel over the map with what it is doing, its brief and a
+box to steer it. When the team needs you, its question is pinned at the top of the conversation with the answer box,
+and the run's entry and the tab's title say so. Press ⌘K (Ctrl+K) for every command: status, stop or resume, a
+report, any agent, the theme. Closing the browser leaves the run running.
 
 ## How it got this way
 

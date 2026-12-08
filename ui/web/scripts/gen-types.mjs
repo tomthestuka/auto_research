@@ -17,11 +17,13 @@ const text = JSON.stringify(doc.components?.schemas ?? {}).replaceAll('#/compone
 // only the named models keep their titles. A field holding a model is `{$ref, description}`, which the compiler
 // would copy into a second type (`TopologyCaps1`): a `$ref` keeps only itself, so each model is one type (that
 // field's description is dropped on purpose; the model's own description stays on its type).
-const untitled = (node) => {
-  if (Array.isArray(node)) return node.map(untitled)
+// A `properties` map's keys are field names, kept whatever they are (a field named `title`, row SV).
+const untitled = (node, fields = false) => {
+  if (Array.isArray(node)) return node.map((item) => untitled(item))
   if (node === null || typeof node !== 'object') return node
-  if (typeof node.$ref === 'string') return { $ref: node.$ref }
-  return Object.fromEntries(Object.entries(node).filter(([k]) => k !== 'title').map(([k, v]) => [k, untitled(v)]))
+  if (!fields && typeof node.$ref === 'string') return { $ref: node.$ref }
+  return Object.fromEntries(Object.entries(node).filter(([k]) => fields || k !== 'title')
+    .map(([k, v]) => [k, untitled(v, !fields && k === 'properties')]))
 }
 const defs = Object.fromEntries(Object.entries(JSON.parse(text)).map(([name, schema]) => [name, { ...untitled(schema), title: name }]))
 const root = { title: 'ApiSchemas', type: 'object', additionalProperties: false, properties: {}, $defs: defs }

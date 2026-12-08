@@ -49,6 +49,26 @@ def _run_link(page, state: str):
         "link", name=re.compile(rf"{re.escape(QUESTION[:40])}.*{state}.*\$\s?\d", re.S))
 
 
+#: A run node's width at zoom 1 (``map/layout.ts`` ``RUN_NODE_SIZE``) and the zoom below which its words do not read.
+RUN_NODE_WIDTH, READABLE_ZOOM = 196, 0.8
+
+
+def _clear_of_the_panel(page, panel, width: int) -> None:
+    """Every node of the map lies inside the map's visible part, clear of the open ``panel``, drawn at least at the
+    readable zoom (ui_attention: the refit leaves the inspector's room)."""
+    box = panel.bounding_box()
+    canvas = page.locator(".react-flow").first.bounding_box()
+    nodes = [n.bounding_box() for n in page.locator(".react-flow__node").all()]
+    assert box and canvas and nodes, (box, canvas, nodes)
+    for node in nodes:
+        apart = (node["x"] + node["width"] <= box["x"] + 1 or node["x"] >= box["x"] + box["width"] - 1
+                 or node["y"] + node["height"] <= box["y"] + 1 or node["y"] >= box["y"] + box["height"] - 1)
+        inside = (node["x"] >= canvas["x"] - 1 and node["x"] + node["width"] <= canvas["x"] + canvas["width"] + 1
+                  and node["y"] >= canvas["y"] - 1 and node["y"] + node["height"] <= canvas["y"] + canvas["height"] + 1)
+        assert apart and inside, (width, node, box, canvas)
+        assert node["width"] >= READABLE_ZOOM * RUN_NODE_WIDTH - 1, (width, node["width"])
+
+
 # ── configure, check, launch, duplicate ─────────────────────────────────────────────────────
 
 
@@ -136,12 +156,26 @@ def test_a_run_is_watched_steered_and_answered_from_the_run_view(tmp_path, monke
         expect(session).to_be_visible()
         expect(session.get_by_role("button", name=re.compile("spawn|band_pa_summary|turn", re.I))).not_to_have_count(
             0, timeout=60_000)  # its turn's entries (the tool call once its activity refetched the session)
+        # ui_attention (main's finding on the after-shots): with the inspector open, every node lies clear of it,
+        # inside the map, at a readable zoom, at 1440 and 1024 wide
+        for width, height in ((1440, 900), (1024, 768)):
+            page.set_viewport_size({"width": width, "height": height})
+            page.wait_for_timeout(1_000)  # the map refits on a resize
+            _clear_of_the_panel(page, session, width)
+        page.set_viewport_size({"width": 1280, "height": 720})  # Playwright's default, the rest of the test's
 
         # E2-3: a steer reaches the unit's next model call, recorded with its source.
         steer = "Use the 2-8 keV band for every ratio."
         session.get_by_role("textbox", name="Steer ui_worker").fill(steer)
         session.get_by_role("button", name="Steer ui_worker").click()
         crew.wait_for(run_id, "hitl.command", text="steer")
+        # ui_attention row I: the steer's reply shows under its box in the inspector, never in the thread
+        expect(session.get_by_role("status")).to_contain_text(re.compile("queued|delivered", re.I), timeout=60_000)
+        # the reply's ledger line, then time for the stream to carry it: only then can its absence from the thread
+        # tell (review ui_attention.md finding 8)
+        crew.wait_for(run_id, "hitl.command.reply", text="steer")
+        page.wait_for_timeout(3_000)
+        expect(page.get_by_role("region", name="Conversation")).not_to_contain_text(re.compile("queued", re.I))
         assert [(r["data"]["command"], r["data"].get("source")) for r in crew.ledger(run_id)
                 if r["event"] == "hitl.command"] == [("status", "ui"), ("steer", "ui")]
         expect(_node(page, "ui_worker")).to_have_attribute("data-status", "filed", timeout=60_000)
@@ -149,9 +183,13 @@ def test_a_run_is_watched_steered_and_answered_from_the_run_view(tmp_path, monke
         assert any(steer in call["text"] for call in crew.calls_of("w0")), "the worker's next call held the steer"
 
         # E2-4: the root's question reaches the page; the answer reaches the root.
-        page.get_by_role("button", name="Conversation").click()  # the side panel's tab, back from the session
+        # ui_attention row A: the dock holds the thread beside the inspector (no tab to go back to); the open
+        # question is pinned as "Needs you", the run's sidebar entry and the page's title carry it
         conversation = page.get_by_role("region", name="Conversation")
-        expect(conversation.get_by_text(re.compile("Which energy band"))).to_be_visible(timeout=60_000)
+        needs = conversation.get_by_role("region", name="Needs you")
+        expect(needs.get_by_text(re.compile("Which energy band"))).to_be_visible(timeout=60_000)
+        expect(page.get_by_role("navigation", name="Runs").get_by_role("link", name=re.compile("needs you"))).to_be_visible()
+        expect(page).to_have_title(re.compile(r"^\(1\) auto_research$"))
         answer = "Use 2-8 keV and report the ratio."
         conversation.get_by_role("textbox", name="Message").fill(answer)
         conversation.get_by_role("button", name="Send").click()
@@ -196,8 +234,11 @@ def test_a_run_is_stopped_and_resumed_from_the_browser(tmp_path, monkeypatch, br
         conversation = page.get_by_role("region", name="Conversation")
         expect(conversation.get_by_role("textbox", name="Message")).to_be_enabled(timeout=120_000)
         crew.wait_for(run_id, "run.human.sent")
-        # the page holds the report open before it answers it (the stream may trail the ledger)
-        expect(conversation.get_by_text("waiting for you")).to_be_visible(timeout=60_000)
+        # the page holds the report open before it answers it (the stream may trail the ledger): pinned as
+        # "Needs you" (ui_attention row A); the run's stop and resume are dividers in the thread (rows SV, A)
+        expect(conversation.get_by_role("region", name="Needs you")).to_be_visible(timeout=60_000)
+        expect(conversation.get_by_role("separator", name=re.compile("Run stopped"))).to_be_visible()
+        expect(conversation.get_by_role("separator", name=re.compile("Run resumed"))).to_be_visible()
         conversation.get_by_role("textbox", name="Message").fill("done")
         conversation.get_by_role("button", name="Send").click()
         expect(_run_link(page, "finished")).to_be_visible(timeout=120_000)

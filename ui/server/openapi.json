@@ -167,12 +167,32 @@
             "title": "At",
             "type": "string"
           },
+          "command": {
+            "anyOf": [
+              {
+                "enum": [
+                  "status",
+                  "steer",
+                  "stop",
+                  "help"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "A notice of the human's command or of the run's reply to it: the command.",
+            "title": "Command"
+          },
           "kind": {
             "enum": [
               "question",
               "report",
               "reply",
-              "notice"
+              "notice",
+              "run"
             ],
             "title": "Kind",
             "type": "string"
@@ -202,6 +222,26 @@
             "default": null,
             "description": "A question's or report's query id (answer it by this id); a reply's: the query it answers.",
             "title": "Query Id"
+          },
+          "run": {
+            "anyOf": [
+              {
+                "enum": [
+                  "started",
+                  "resumed",
+                  "finished",
+                  "stopped",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "A `run` entry: what the run's line records (its first start, a resume, the status its deciding end names).",
+            "title": "Run"
           },
           "sender": {
             "anyOf": [
@@ -258,6 +298,19 @@
             },
             "title": "Text",
             "type": "array"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "A steer's notice (the command and its reply): the unit it went to.",
+            "title": "To"
           },
           "version": {
             "anyOf": [
@@ -640,6 +693,118 @@
         "title": "ResearchRequest",
         "type": "object"
       },
+      "RunListItem": {
+        "additionalProperties": false,
+        "description": "One run of ``GET /api/runs``: its summary (``run_access.run_summary``) and what awaits the human.",
+        "properties": {
+          "attended": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attended"
+          },
+          "channel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question"
+          },
+          "reports": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Reports",
+            "type": "array"
+          },
+          "resumable": {
+            "default": false,
+            "title": "Resumable",
+            "type": "boolean"
+          },
+          "started": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "finished",
+              "stopped",
+              "failed",
+              "died",
+              "absent"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "waiting": {
+            "default": 0,
+            "description": "The questions and reports awaiting the human's reply (``run_access.open_questions``, the launch ping excluded), counted only while the run's process holds its lock; 0 otherwise.",
+            "title": "Waiting",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "state"
+        ],
+        "title": "RunListItem",
+        "type": "object"
+      },
       "RunSummary": {
         "additionalProperties": false,
         "description": "One run: its question, where it stands, who attends it, what it spent and the report versions it published.",
@@ -831,158 +996,6 @@
           "definition"
         ],
         "title": "SeatSpec",
-        "type": "object"
-      },
-      "SessionEntry": {
-        "additionalProperties": false,
-        "description": "One item of a unit's conversation: a message (its text as segments), a tool call or a tool result.",
-        "properties": {
-          "arguments": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Arguments"
-          },
-          "call_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Call Id"
-          },
-          "is_error": {
-            "default": false,
-            "title": "Is Error",
-            "type": "boolean"
-          },
-          "kind": {
-            "enum": [
-              "system",
-              "user",
-              "assistant",
-              "tool_call",
-              "tool_result"
-            ],
-            "title": "Kind",
-            "type": "string"
-          },
-          "name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name"
-          },
-          "segments": {
-            "items": {
-              "discriminator": {
-                "mapping": {
-                  "box": "#/components/schemas/BoxSegment",
-                  "plain": "#/components/schemas/PlainSegment"
-                },
-                "propertyName": "type"
-              },
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/PlainSegment"
-                },
-                {
-                  "$ref": "#/components/schemas/BoxSegment"
-                }
-              ]
-            },
-            "title": "Segments",
-            "type": "array"
-          }
-        },
-        "required": [
-          "kind"
-        ],
-        "title": "SessionEntry",
-        "type": "object"
-      },
-      "SessionTurn": {
-        "additionalProperties": false,
-        "description": "One turn of a unit, rebuilt from the ledger (``agents.history.turns_for``).",
-        "properties": {
-          "entries": {
-            "items": {
-              "$ref": "#/components/schemas/SessionEntry"
-            },
-            "title": "Entries",
-            "type": "array"
-          },
-          "event": {
-            "title": "Event",
-            "type": "string"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "task_receipt": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Task Receipt"
-          }
-        },
-        "required": [
-          "id",
-          "event"
-        ],
-        "title": "SessionTurn",
-        "type": "object"
-      },
-      "SessionView": {
-        "additionalProperties": false,
-        "description": "A unit's whole recorded conversation in a run, turn by turn, and what its model calls cost.",
-        "properties": {
-          "cost_usd": {
-            "default": 0.0,
-            "title": "Cost Usd",
-            "type": "number"
-          },
-          "instance": {
-            "title": "Instance",
-            "type": "string"
-          },
-          "run_id": {
-            "title": "Run Id",
-            "type": "string"
-          },
-          "turns": {
-            "items": {
-              "$ref": "#/components/schemas/SessionTurn"
-            },
-            "title": "Turns",
-            "type": "array"
-          }
-        },
-        "required": [
-          "run_id",
-          "instance"
-        ],
-        "title": "SessionView",
         "type": "object"
       },
       "StatusBody": {
@@ -1312,6 +1325,199 @@
         "title": "UnitDefinition",
         "type": "object"
       },
+      "UnitSession": {
+        "additionalProperties": false,
+        "description": "A unit's whole recorded conversation (``run_access.session``'s ``SessionView``), each entry a\n:class:`UnitSessionEntry`.",
+        "properties": {
+          "cost_usd": {
+            "default": 0.0,
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "instance": {
+            "title": "Instance",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "turns": {
+            "items": {
+              "$ref": "#/components/schemas/UnitSessionTurn"
+            },
+            "title": "Turns",
+            "type": "array"
+          }
+        },
+        "required": [
+          "run_id",
+          "instance"
+        ],
+        "title": "UnitSession",
+        "type": "object"
+      },
+      "UnitSessionEntry": {
+        "additionalProperties": false,
+        "description": "One item of a unit's conversation (``run_access.session``'s), with what the agent map shows of it.",
+        "properties": {
+          "arguments": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arguments"
+          },
+          "brief": {
+            "anyOf": [
+              {
+                "items": {
+                  "discriminator": {
+                    "mapping": {
+                      "box": "#/components/schemas/BoxSegment",
+                      "plain": "#/components/schemas/PlainSegment"
+                    },
+                    "propertyName": "type"
+                  },
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PlainSegment"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoxSegment"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A `user` entry that is a task: the brief in it, as its receiver read it.",
+            "title": "Brief"
+          },
+          "call_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Call Id"
+          },
+          "is_error": {
+            "default": false,
+            "title": "Is Error",
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "system",
+              "user",
+              "assistant",
+              "tool_call",
+              "tool_result"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "segments": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "box": "#/components/schemas/BoxSegment",
+                  "plain": "#/components/schemas/PlainSegment"
+                },
+                "propertyName": "type"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/PlainSegment"
+                },
+                {
+                  "$ref": "#/components/schemas/BoxSegment"
+                }
+              ]
+            },
+            "title": "Segments",
+            "type": "array"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A toolkit tool's call or result: the tool's own name (the last part of its manifest key, as its receipt records it); None for any other entry, and for a call whose result minted no toolkit receipt.",
+            "title": "Title"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "UnitSessionEntry",
+        "type": "object"
+      },
+      "UnitSessionTurn": {
+        "additionalProperties": false,
+        "description": "One turn of a unit (``run_access.session``'s ``SessionTurn``).",
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/UnitSessionEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "event": {
+            "title": "Event",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "task_receipt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Receipt"
+          }
+        },
+        "required": [
+          "id",
+          "event"
+        ],
+        "title": "UnitSessionTurn",
+        "type": "object"
+      },
       "UnitUpdate": {
         "additionalProperties": false,
         "description": "One unit instance's box in the run's tree.",
@@ -1367,6 +1573,19 @@
             ],
             "description": "The instance it reports to; None for a top node.",
             "title": "Parent"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "When the status shown began: the ledger time (ISO 8601) of the row that set it; a status shown only because the run reads dead keeps the time of the last row that set one.",
+            "title": "Since"
           },
           "status": {
             "enum": [
@@ -1649,7 +1868,7 @@
     },
     "/api/runs": {
       "get": {
-        "description": "Every run with a ledger, newest started first.",
+        "description": "Every run with a ledger, newest started first, each with what awaits the human (:func:`_waiting`).",
         "operationId": "list_runs_api_runs_get",
         "responses": {
           "200": {
@@ -1657,7 +1876,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "$ref": "#/components/schemas/RunSummary"
+                    "$ref": "#/components/schemas/RunListItem"
                   },
                   "title": "Response List Runs Api Runs Get",
                   "type": "array"
@@ -2349,7 +2568,7 @@
     },
     "/api/runs/{run_id}/units/{instance}/session": {
       "get": {
-        "description": "A unit's whole recorded conversation, turn by turn (no turns for an instance the run never had).",
+        "description": "A unit's whole recorded conversation, turn by turn (no turns for an instance the run never had):\n``run_access.session``'s, each task's brief and each toolkit tool's name added (:func:`_unit_session`).",
         "operationId": "session_api_runs__run_id__units__instance__session_get",
         "parameters": [
           {
@@ -2376,7 +2595,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SessionView"
+                  "$ref": "#/components/schemas/UnitSession"
                 }
               }
             },

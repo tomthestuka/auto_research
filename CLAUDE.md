@@ -595,7 +595,10 @@ as SSE by sequence; talks through the run's UI socket; checks a topology with `p
 (errors by JSON pointer, shown on the seat they concern); launches or resumes a detached run (`--human ui` unless a
 channel is named; a duplicate refused naming the run; one typed launch failure, `run_access.LaunchFailed`). Its
 browser tests (`tests/test_ui_e2e.py`, slow) drive Playwright's Chromium against production's detached backend on
-scripted models.
+scripted models. The run view has two levels in two places (module ui_attention, 2026-12-08): the run level in
+fixed chrome (top bar, the dock holding the thread with the human, a pinned "Needs you" card holding the one answer
+box, a ⌘K palette; only `/status`, `/stop`, `/steer` typed there are commands), a unit in a panel floating over the
+map (Activity, Brief, Details, its own steer box), the map fitted beside it.
 
 ## 9. Phase 3 — generalize the MTA unit (the active phase)
 
@@ -1877,9 +1880,13 @@ leak stands as ruled.
 - The browser does not test the runs-list refetch after a launch answered 500 (Vitest does; the run shows at the
   10 s poll anyway).
 - Look gaps against the mockup bound by the contract: no "You" node above the root in the design map; run and
-  overseer cards show status only; the seat form's union pickers read "<field> option 1"; stop and resume
+  overseer cards show status only; stop and resume
   confirmations are centred dialogs; the read-only composer keeps its disabled controls. `report.html`'s provenance
   prints the toolkit's root path (wrapped).
+- ui_attention residuals (`logs/dev/reviews/ui_attention.md`): a team too wide to read beside an open panel at
+  1280 px and up shows the selected node at zoom 0.8, the rest a pan away; below 1280 px the panel covers the
+  thread (needs you stays on the node, the sidebar and the title); a refused steer sent from Telegram or the
+  terminal shows its reply on that channel only; a session read scans the ledger twice.
 - The full non-live suite takes 13:52 at `-n 4` (over the 10-minute target; the browser tests ~1 min at `-n 2`).
 - Launch ping (`hitl/DOCS.md`): an edge whose run control is already stopped passes the ping with the stop text
   (one edge reused across `run_research` calls only); an answer at the window's last instant is followed by
@@ -2228,3 +2235,12 @@ periods, one clause per ruling; detail in git history.
   listing retirements). Rulings (user): only unfinished runs protect a product (11-30 kept); a reviewer's retire is
   re-made by re-downloading or re-processing, with no toolkit edit. Main's: every retire, the human's too, moves its
   versions out of `catalog.object`; a product an open call names is kept (F2b); F5, F7–F10, R1–R7 residuals.
+- 2026-12-08 — **Module ui_attention merged** (user choice "Two levels, two places"): the run level in fixed chrome
+  (top bar, a dock with the thread and a pinned Needs-you card holding the one answer box, a ⌘K palette), a unit in
+  a panel floating over the map (Activity, Brief, Details, its steer); needs you on the node, the run's entry and the
+  title; compact nodes with time in state; the sidebar a rail; a hand-built seat form; reads added in ui/server only
+  (`since`, run dividers, a command's `command`/`to`, the list's `waiting`, a session's `brief`/`title`). Main's
+  rulings: the five reads; one moving composer; `/steer` from the thread opens the panel unsent; only the three
+  command names parse, other `/` text is an answer; More fields keeps RJSF; the sidebar folds below xl and while a
+  panel is open unless chosen; the map fits beside the panel at a readable zoom; `scripts/ui_look.py` tracked; the
+  merge shipped untracked bundle files, caught on main and guarded (`test_every_file_the_bundle_loads_is_committed`).
