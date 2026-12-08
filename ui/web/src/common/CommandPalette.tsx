@@ -120,7 +120,7 @@ export function CommandPalette({ groups, onCommand }: CommandPaletteProps) {
       commandProps={{
         loop: true,
         vimBindings: false,
-        // "Run <text>" stays shown and first whatever the text; the rest as cmdk filters
+        // "Run <text>" always matches, best; the rest as cmdk filters
         filter: (value, search, keywords) => (value === RUN ? 2 : defaultFilter(value, search, keywords)),
       }}
     >
@@ -141,11 +141,15 @@ export function CommandPalette({ groups, onCommand }: CommandPaletteProps) {
       <CommandList className="max-h-[min(420px,60vh)]">
         <CommandEmpty>No command matches.</CommandEmpty>
         {typed !== null && (
-          <CommandItem value={RUN} forceMount onSelect={() => choose(() => onCommand?.(typed))}>
-            <SquareTerminal />
-            <span className="truncate">Run <span className="font-mono">{typed}</span></span>
-            <CommandShortcut>↵</CommandShortcut>
-          </CommandItem>
+          // in a group of its own: the filter scores it above any other match, so cmdk shows it, counts it and
+          // orders its group first
+          <CommandGroup heading="Command">
+            <CommandItem value={RUN} onSelect={() => choose(() => onCommand?.(typed))}>
+              <SquareTerminal />
+              <span className="truncate">Run <span className="font-mono">{typed}</span></span>
+              <CommandShortcut>↵</CommandShortcut>
+            </CommandItem>
+          </CommandGroup>
         )}
         {all.filter((g) => g.items.length > 0).map((g) => (
           <CommandGroup key={g.heading} heading={g.heading}>

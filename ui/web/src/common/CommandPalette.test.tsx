@@ -135,9 +135,23 @@ describe('row P — added after the code', () => {
     const first = within(await palette()).getAllByRole('option')[0]
     expect(first).toHaveAccessibleName(/^Run \/status why so slow/)
     expect(first).toHaveAttribute('aria-selected', 'true')
+    expect(within(await palette()).queryByText('No command matches.')).not.toBeInTheDocument()
     await user.keyboard('{Enter}')
     await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/status')[0]?.body).toEqual({ question: 'why so slow' }))
     expect(screen.queryByRole('dialog', { name: 'Commands' })).not.toBeInTheDocument()
+  })
+
+  test('P7 "Run <text>" stays first over an item the text also finds; /stop asks first', async () => {
+    const { user } = await openRun('/runs/r-live')
+    await user.keyboard('{Control>}k{/Control}')
+    await user.keyboard('/stop')
+    expect(await option('Stop run')).toBeInTheDocument()
+    const first = within(await palette()).getAllByRole('option')[0]
+    expect(first).toHaveAccessibleName(/^Run \/stop/)
+    expect(first).toHaveAttribute('aria-selected', 'true')
+    await user.keyboard('{Enter}')
+    expect(await screen.findByRole('alertdialog', { name: 'Stop this run?' })).toBeInTheDocument()
+    expect(requestsTo('POST', '/api/runs/r-live/stop')).toHaveLength(0)
   })
 
   test('P7 a palette command\'s hint shows under the dock\'s box; nothing sent', async () => {
