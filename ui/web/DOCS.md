@@ -34,7 +34,8 @@ ui/web/
     api/                client.ts (contract C calls), events.ts (the SSE stream), queries.ts (react-query
                         hooks and keys), stream.ts (one run's stream wired to the store)
     store/              zustand: runView.ts (the open runs' views), auth.ts (signed out), theme.ts (light/dark),
-                        palette.ts (the command palette open), steerDraft.ts (words waiting for a steer box)
+                        palette.ts (the command palette open), steerDraft.ts (words waiting for a steer box),
+                        sidebar.ts (the sidebar open or closed, the person's choice)
     layout/             AppShell (sidebar + page), Attention (what waits for the human: title, sidebar),
                         SignInPage, ErrorBoundary
     map/                AgentMap (React Flow), StatusNode, layoutGraph (dagre), the map's types
@@ -42,7 +43,8 @@ ui/web/
                         FloatingPanel (a React Flow Panel over the map)
     components/ui/      shadcn/ui components, copied by its CLI (button, card, badge, input, textarea, label,
                         select, popover, alert-dialog, dropdown-menu, collapsible, scroll-area, separator,
-                        tooltip), and sonner.tsx (shadcn's Toaster on the app's theme store, as the mockup)
+                        tooltip, sidebar (cut to what the shell uses: no cookie, mobile sheet or shortcut)),
+                        and sonner.tsx (shadcn's Toaster on the app's theme store, as the mockup)
     lib/utils.ts        cn (clsx + tailwind-merge), shadcn's helper
     types/api.ts        generated from the OpenAPI file; never edited by hand
     types/view.ts       names for parts of it (Segment, BoxKind, UnitStatus, RunState, UnitKind, DesignCheck,
@@ -92,12 +94,23 @@ channels, topologies) lives in react-query's cache. The open run's live view com
   throws while drawing shows the error in the shell (`ErrorBoundary`, cleared on navigation), and one around the
   whole shell catches the shell's own. A 4xx answer is not retried by react-query (it would not change); a 5xx or
   a dropped connection is retried twice (`createQueryClient`, used by `main.tsx`).
-- **Widths** (row E3 of ui_e2e): from Tailwind's `xl` (1280px) the sidebar, the run's dock and the new-run
-  side panel are the mockup's 264, 440 and 400px; below it 232, 360 and 340px, so a 1024px window keeps a usable
-  map. The run's floating inspector (`FloatingPanel`) is 400px from `xl`, 380px below (at most the map's width
-  less its margins), its foot 5.5rem above the map's bottom, clear of the zoom controls. Below `xl` a problem's pointer stacks above its message. The run map's overseer card and status legend share
-  one column at its bottom left (a legend that wraps pushes the card up), clear of the zoom controls.
-- **The sidebar** (the mockup's): "New run", then the runs in the server's order (newest first) cut into
+- **Widths** (row E3 of ui_e2e; the sidebar module ui_attention row C): the sidebar is shadcn's 16rem (256px)
+  open and a 3rem icon rail collapsed; with no choice made it is open from Tailwind's `xl` (1280px) and collapsed
+  below. From `xl` the run's dock and the new-run side panel are the mockup's 440 and 400px; below it 360 and
+  340px, so a 1024px window keeps a usable map. The run's floating inspector (`FloatingPanel`) is 400px from `xl`,
+  380px below (at most the map's width less its margins), its foot 5.5rem above the map's bottom, clear of the
+  zoom controls. Below `xl` a problem's pointer stacks above its message. The run map's overseer chip sits at its
+  top left, the banner centred in the room beside it; the status legend at its bottom left, clear of the zoom
+  controls.
+- **The sidebar** (the mockup's, on shadcn's `Sidebar collapsible="icon"`, row C): a header with the app's name
+  and the button "Collapse sidebar" / "Expand sidebar"; open or collapsed is the person's choice, kept in
+  localStorage under `auto_research.sidebar` ("open" | "closed", `store/sidebar.ts`, read again when the shell
+  mounts), else open from 1280px and collapsed below (matchMedia `(min-width: 1280px)`, followed live while nothing
+  is chosen; main's ruling 5); shadcn's cookie is not used. Collapsed to its icon rail the DOM is the same: every
+  link keeps its whole name (question, state word, cost, "needs you", "listening"…) with the words visually hidden
+  (`sr-only`), a run drawn as its state dot with a needs-you mark, its question (and a stream error) in a tooltip
+  on hover and focus; "New run" a plus with its tooltip; the day labels fade; the theme switch stacks. Then: "New
+  run", then the runs in the server's order (newest first) cut into
   Today / Yesterday / Earlier (local days of `started`), each with its state dot, state word and cost; the open
   run's entry draws its state and cost from the stream (`useRunSummary`) and "listening" while live,
   "Reconnecting…" or "Disconnected" (`role="status"`), and a terminal error's reason; an open run the list does
@@ -119,15 +132,22 @@ channels, topologies) lives in react-query's cache. The open run's live view com
   any other is plain text (`isBox`).
 - **The map** (`AgentMap`) lays nodes out with dagre, top to bottom (`TB`, the new-run map) or left to right
   (`LR`, the run's tree), from the nodes and edges alone (no stored positions, ruling round 3 (d)); nodes are
-  not draggable, the view fits the graph and refits when nodes come or go or the pane resizes; a dot grid and
-  zoom controls as the mockup; the fit keeps a margin around the graph (`FIT_PADDING`: the mockup's 40px top to
-  bottom and 32px left to right, widened on the sides the overlays hold; React Flow 13 reads a bare number as
-  pixels). A node is a `StatusNode` drawn as the mockup's unit
-  card (its definition's icon, label, the root's "root" badge in a design or "you" chip in an attended run, cost,
-  sublabel, a design seat's summary line, status stripe and pill or "stopped by X", a "needs you" badge in the
-  status row while the unit's question or report waits for the human (`attention`; the card's height is fixed),
-  a problem count badge on the card's corner; a co-lead's card dashed), every addition `aria-hidden`, so the name stays
-  `nodeName`'s; with `role="button"`, its own click
+  not draggable, the view fits the graph and refits when nodes come or go, the pane resizes or a floating panel
+  opens or closes; a dot grid and floating zoom controls as the mockup; the fit keeps a margin around the graph
+  (`fitPadding`: the mockup's 40px top to bottom and 32px left to right, widened on the sides the overlays hold;
+  React Flow 13 reads a bare number as pixels, so the unit is written). **Room for a floating panel** (call C-2):
+  `AgentMap`'s `rightInset` (px; `RunMap` passes `PANEL_INSET`, 424, while its `children` hold the inspector) is
+  added to the right margin, as far as the laid-out graph still fits at a readable zoom (0.7, or its full fit's
+  zoom when that is lower); past that the panel covers the graph's right part rather than shrinking every card
+  under reading size. A node is a `StatusNode`. **A run's unit** (a node with a status; module ui_attention row
+  C) is a compact card, `RUN_NODE_SIZE` 196×60: its definition's icon, label and cost; the status stripe, the
+  status's dot and word (or "stopped by X") with its time in state "· 4m" (`durationSince(since)`, moving with
+  `useNow`; none once stopped); a "needs you" badge in the waiting colour while its question or report waits for
+  the human (`attention`, the root's; it replaces the old "you" chip); its definition and model (and "Talks with
+  you" on an attended root) in a tooltip on hover and keyboard focus, not on the card. **A design's seat** keeps
+  its card, `NODE_SIZE` 220×92: icon, label, "root" badge, sublabel, summary line, a problem count badge on the
+  card's corner. A co-lead's card is dashed; a selected card has a ring. Every addition is `aria-hidden`, so the
+  name stays `nodeName`'s; with `role="button"`, its own click
   and Enter/Space handling and `aria-pressed` when selected; React Flow's own selection, dragging and node focus
   are off. A ghost node (what a seat may spawn, the target of a dashed edge) is `role="note"`, its label split
   on commas into chips under "may spawn".
@@ -183,8 +203,8 @@ the design view sends them typed as `DesignCheck` / `DesignLaunch` (`types/view.
 `Topology` in their place).
 
 **Accepted gaps against the mockup** (module ui_e2e row E3, main's ruling: contract-bound, kept): the design map
-draws no "You" node above the root; run and overseer cards show their status only (contract C carries no age or
-review counts); the seat form's union pickers read "<Field> option 1" (the uiSchema only orders fields); stop and
+draws no "You" node above the root; the overseer chip shows its status only (no review counts; a run's unit shows
+its time in state since module ui_attention, SV's `since`); the seat form's union pickers read "<Field> option 1" (the uiSchema only orders fields); stop and
 resume confirmations are centred alertdialogs, not anchored popovers; the read-only composer keeps its disabled
 controls (their names are the tests' contract). The browser tests (`tests/test_ui_e2e.py`) do not cover the runs
 list refetched after a launch answered 500 (the run shows at the 10 s poll anyway); Vitest guards it.
@@ -252,15 +272,26 @@ summary through `useRunSummary`), `units` (by instance), `conversation` (in seq 
 `conversation` upserts by entry `seq` in seq order, `activity` only moves `lastSeq` (the highest seq applied). **`store/auth.ts`** — `useAuth {signedOut, setSignedOut}`. **`store/theme.ts`** —
 `useTheme {theme: light | dark, setTheme}`, `applyTheme()`, `THEME_KEY` (the key `public/theme-init.js` reads).
 
-**`layout/`** — `AppShell({children?})` (the routed page through `<Outlet/>` when no children), `dayOf(iso)`;
+**`layout/`** — `AppShell({children?})` (the routed page through `<Outlet/>` when no children; the sidebar on
+shadcn's `SidebarProvider` driven by `useSidebarChoice`, else the breakpoint), `dayOf(iso)`,
+`SIDEBAR_WIDE_QUERY` (`(min-width: 1280px)`); **`store/sidebar.ts`** — `useSidebarChoice {open: boolean | null,
+setOpen(open)}` (null: nothing chosen; `setOpen` keeps the choice), `readSidebarChoice()`, `SIDEBAR_KEY`
+(`auto_research.sidebar`, "open" | "closed"); **`components/ui/sidebar.tsx`** — shadcn's `SidebarProvider` (`open`,
+`onOpenChange`; no cookie), `Sidebar` (`collapsible` `icon` | `offcanvas`), `SidebarTrigger` (named by its caller),
+`SidebarHeader`, `SidebarFooter`, `SidebarContent`, `SidebarGroup`, `SidebarGroupLabel`, `SidebarMenu`,
+`SidebarMenuItem`, `SidebarMenuButton` (`tooltip` shown on the rail only), `useSidebar`;
 `SignInPage`; `ErrorBoundary({children, resetKey?})` (a new `resetKey` clears the error without a remount).
 
-**`map/`** — `AgentMap({nodes, edges, selected?, onSelect(id), label, direction?: TB | LR, live?})` (`live`
-false: a working node does not pulse, as for a run no longer running); `MapNode {id, label, sublabel?,
-status?, costUsd?, stoppedBy?, ghost?, problems?, definition?, root?, detail?}` (the last three look only: the icon,
-the root marker, a design's third line); `MapEdge {from, to, kind: solid | dashed}`; `StatusNode`;
-`nodeName(node)`; `layoutGraph(nodes, edges, direction = 'TB') → Placed[] {id, x, y (top-left), width,
-height}`; `Direction`; `NODE_SIZE`, `GHOST_SIZE`. An edge naming an unknown node is not drawn (the node lays out as a root until its parent
+**`map/`** — `AgentMap({nodes, edges, selected?, onSelect(id), label, direction?: TB | LR, live?, children?,
+rightInset?})` (`live` false: a working node does not pulse, as for a run no longer running; `rightInset` the px
+a floating panel covers on the right, default 0); `fitPadding(direction, rightInset, width, height, graph)` (the
+fit's padding, above); `MapNode {id, label, sublabel?, status?, costUsd?, stoppedBy?, ghost?, problems?,
+definition?, root?, detail?, attention?, since?}` (`definition`, `root`, `detail` look only: the icon, the root
+marker or the run root's tooltip line, a design's third line; `since` a run unit's time in state); `MapEdge {from,
+to, kind: solid | dashed}`; `StatusNode`; `nodeName(node)`; `layoutGraph(nodes, edges, direction = 'TB') →
+Placed[] {id, x, y (top-left), width, height}`; `Direction`; `NODE_SIZE` (a design's seat), `RUN_NODE_SIZE` (a
+node with a status), `GHOST_SIZE`. The map holds its own TooltipProvider (the app's 250 ms delay), so it works
+outside AppProviders. An edge naming an unknown node is not drawn (the node lays out as a root until its parent
 arrives). A ghost is named after the one seat whose dashed edge reaches it, so give each (seat, definition) its
 own ghost id; edge ids are `<from>-><to>:<kind>`. Siblings are placed in the order of `nodes`.
 
@@ -373,11 +404,14 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
 - `RunMap({run, units, selected, onSelect, asker, children})`: `AgentMap direction="LR"` ("Team map") over
   `treeOf(units, attended, asker)` (the top unit marked root when a person attends; the unit named `asker`, the
   sender of `openQuery` while the run runs, marked `attention`): units of kind `unit` and `colead` (a co-lead
-  under its holder, its `parent`), sublabel `definition · model`, status, cost, "stopped by X"; the overseer (kind
-  `overseer`) a region "Overseer" beside it (its `StatusDot`, cost, a button opening its session); the status
-  legend with counts of the tree's units; a banner for a run not running (`role="status"`, the summary's `error`
-  appended; two lines shown, the whole text on hover). `children` are drawn inside React Flow.
-- Selection is the URL's `?unit=<instance>` (a node, the overseer card): the unit's session floats over the map in
+  under its holder, its `parent`), sublabel `definition · model` (the card's tooltip), status, `since`, cost,
+  "stopped by X"; the overseer (kind `overseer`) a small chip at the map's top left, region "Overseer" (its
+  `StatusDot`, name, cost, one button opening its session, `aria-pressed` when open; what it does on hover); the
+  status legend (list "Status legend") with only the states the tree holds, each "<State> <count>"; a banner for a
+  run not running (`role="status"`, the summary's `error` appended; two lines shown, the whole text on hover),
+  centred in the room beside the chip. `children` are drawn inside React Flow; while they hold a panel the fit
+  leaves `PANEL_INSET` free (`AgentMap`'s `rightInset`) and the chip and banner row ends clear of it.
+- Selection is the URL's `?unit=<instance>` (a node, the overseer chip): the unit's session floats over the map in
   a `FloatingPanel` (region "Session <instance>", header its `StatusDot` and name, "Close session" and Escape clear
   the selection; one at a time; an instance the run does not hold yet reads "No unit named X in this run yet.").
 - `SessionPanel({runId, unit, running})`, keyed by instance (inside the panel; row I rebuilds it): `useSession`
@@ -478,13 +512,15 @@ session"; region "Conversation" with region "Needs you" (while pinned), textbox 
 | `AppShell` | layout/AppShell.tsx | sidebar and page; opens the stream |
 | `SignInPage` | layout/SignInPage.tsx | shown after a 401 |
 | `ErrorBoundary` | layout/ErrorBoundary.tsx | a page's drawing error, shown |
-| `AgentMap`, `AgentMapProps`, `StatusNode`, `nodeName` | map/AgentMap.tsx | the map and its node |
-| `layoutGraph`, `Placed`, `Direction`, `NODE_SIZE`, `GHOST_SIZE` | map/layout.ts | dagre layout |
+| `AgentMap`, `AgentMapProps`, `StatusNode`, `nodeName`, `fitPadding` | map/AgentMap.tsx | the map, its node, the fit's room for a panel |
+| `layoutGraph`, `Placed`, `Direction`, `NODE_SIZE`, `RUN_NODE_SIZE`, `GHOST_SIZE` | map/layout.ts | dagre layout |
 | `MapNode`, `MapEdge` | map/types.ts | the map's input |
 | `Segments`, `segmentsMarkdown` | common/Segments.tsx | markdown with server-drawn boxes |
 | `ValueBox`, `BOX_LETTER`, `BOX_MEANING`, `boxSource` | common/ValueBox.tsx | one value box |
 | `StatusDot`, `StatusPill`, `statusWords`, `statusVar` | common/StatusDot.tsx | a status as a dot or a pill |
-| `dayOf`, `Day` | layout/AppShell.tsx | a run's sidebar group |
+| `dayOf`, `Day`, `SIDEBAR_WIDE_QUERY` | layout/AppShell.tsx | a run's sidebar group; the viewport the sidebar opens from |
+| `useSidebarChoice`, `SidebarChoice`, `readSidebarChoice`, `SIDEBAR_KEY` | store/sidebar.ts | the sidebar open or closed, as the person chose |
+| `SidebarProvider`, `Sidebar`, `SidebarTrigger`, `SidebarMenuButton`, `useSidebar`, … | components/ui/sidebar.tsx | shadcn's sidebar, cut to the shell's use |
 | `Toaster` | components/ui/sonner.tsx | notices |
 | `Cost`, `formatCost` | common/Cost.tsx | dollars |
 | `ConfirmPopover`, `ConfirmPopoverProps` | common/ConfirmPopover.tsx | a blocking confirmation |
@@ -497,7 +533,7 @@ session"; region "Conversation" with region "Needs you" (while pinned), textbox 
 | `toRequest`, `RequestDraft`, `sendable`, `spawnOf`, `modelOf`, `problemSeat`, `teamMap`, `seatNodeId`, `freeName`, `addChild`, `removeSeat`, `childrenOf`, `replaceSeat` | design/team.ts | reads and edits of a topology |
 | `CfworkerValidator`, `seatValidator` | design/validator.ts | RJSF's validator over @cfworker/json-schema |
 | `RunPage`, `RunView` | run/RunPage.tsx | the run view, remounted per run |
-| `RunMap`, `treeOf` | run/RunMap.tsx | the instance tree, overseer card, legend, banner |
+| `RunMap`, `treeOf`, `PANEL_INSET` | run/RunMap.tsx | the instance tree, overseer chip, legend, banner; what an open inspector covers |
 | `SessionPanel` | run/SessionPanel.tsx | one unit's session and its steer box |
 | `Dock`, `DockProps`, `openQuery`, `awaitsHuman`, `waitingCount`, `LAUNCH_PING` | run/Dock.tsx | the run's dock: thread, Needs you, the message box and commands |
 | `FloatingPanel`, `FloatingPanelProps` | common/FloatingPanel.tsx | a panel floating over the map |
@@ -598,3 +634,9 @@ session"; region "Conversation" with region "Needs you" (while pinned), textbox 
   come back with the unit; a `/steer` into an open inspector adds its words; the "/" the palette took disarmed by a
   key that types nothing or a paste; `/steer` names checked with `Object.hasOwn`; tests F1–F8 added after the code;
   `src/test/setup.ts` resets `useSteerDraft` between tests.
+- 2026-12-08 — Row C of module ui_attention: a run's unit a compact card (time in state, definition and model in a
+  tooltip, "needs you" in place of the "you" chip; `RUN_NODE_SIZE`); the legend lists only held states; the overseer
+  a chip at the map's top left, the banner beside it; the fit leaves room for an open floating panel down to a
+  readable zoom (`rightInset`, `fitPadding`, call C-2); the sidebar on shadcn's `Sidebar` collapsing to an icon rail,
+  the choice in localStorage (`store/sidebar.ts`), collapsed below 1280px with none (main's ruling 5); `AgentMap.test`
+  F5 edited (no definition or model on a run card); tests C1–C5 and `fitPadding.test.ts`.
