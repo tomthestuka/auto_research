@@ -1685,6 +1685,24 @@ commands on Telegram/Slack only.
   as "did not answer"; an IAM outage reaches a run only as a tool's own error (pre-call reads use the admin key);
   whether the set runs on another host is read from `servers.json` alone, so a hostname changed while it runs makes
   `start` and `stop` refuse.
+- **Store access and discipline: an infrastructure piece to redo** (user rulings 2026-12-08; not built, its own
+  module after Phase 3):
+  - **Sync is in the wrong place.** S3 and the Postgres catalog are kept in step by the toolkit's helper inside a
+    tool call (`storelib`: claim → upload → commit, through our SQL functions under the agent's login), and checked
+    only by our reconciler at each launch and resume. S3 + Postgres is a common production setup: the sync belongs
+    to the store's side (a wheel or the server's own mechanism, e.g. bucket event notifications feeding the
+    catalog), never to toolkit code. Wheel first (§1) when this module is planned.
+  - **Agents' shells get their own store keys** (`PG*`, `AWS_*`, `TOOLKIT_STORE`) in all three shells (our shell
+    server, the Claude CLI's Bash, Codex's shell), so an agent queries the catalog and the store directly; today
+    the keys reach only the REPL (`units/wiring.py`, `sandbox/persistent.py`), so `data_catalog` is the only way in.
+  - **Laundering hazard** once a shell holds a producer login: an agent can upload a file it found online and call
+    `catalog.claim`/`catalog.commit` itself from `psql`, typing any tool, toolkit commit and environment fingerprint
+    (`catalog.sql:310`); the reconciler then verifies the bytes by hash and may move "current" to it, so web data
+    enters the trusted store as a toolkit product. A fix proposed, not ruled: every claim or commit by an agent login
+    outside all of its recorded call windows is flagged `undeclared_write`, at the next call's close and at reconcile.
+  - **Read attribution:** a call's store reads are the agent key's access-log lines inside the call's window
+    (`store/records.py` `bracket`), so a shell command reading the store while a toolkit call runs (a background job;
+    Codex keeps background shell sessions by design) adds a false parent to that call's receipt.
 
 **Strict schemas** (2026-11-30): Anthropic's limits (20 strict tools, 24 optional and 16 union-typed parameters per
 request) are checked by the quick tier only (`tests/test_schema_limits.py`, every seat and the worst case of every strict
@@ -2194,3 +2212,7 @@ periods, one clause per ruling; detail in git history.
   ping closed at every launch and resume (found live: a `--human ui` launch from the browser was refused by an
   unanswerable ping); `run.start`/`run.resume` name who asked (`requested_by`: ui, cli, python), required on the
   detached launcher.
+- 2026-12-08 — Rulings (user): store access and discipline is an important infrastructure piece, recorded as a loose
+  end for its own module (§13 Data store): S3–catalog sync belongs to the store's side, not to toolkit code (a common
+  setup, wheel first); agents' shells get their own store keys; the laundering hazard (an agent storing web data as a
+  toolkit product from its shell) and shell reads inside a call's window noted with it.
