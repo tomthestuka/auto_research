@@ -68,6 +68,8 @@ store_stop_timeout_s: 60          # a local store's servers' time to exit on a s
 store_connect_timeout_s: 5        # every store probe and connection's connect timeout (S3, catalog, liveness)
 store_catalog_retry_s: 30         # the catalog's time to answer a connection before the store is unreachable
 store_s3_attempts: 3              # every S3 request's attempts in all (botocore standard mode)
+store_min_free_gib: 10            # a call that stores into a local store is refused under this free space, GiB
+store_space_lines: 50             # products store_space lists before folding the rest into a count
 ui_check_timeout_s: 60            # the UI's no-model launch check (a subprocess), seconds
 run_launch_wait_s: 120            # a detached launch's wait for its backend to hold the run's lock
 

@@ -766,7 +766,8 @@ def _render_record(render: Any) -> dict[str, Any]:
     def path(value: Any) -> str | None:
         return str(value) if value is not None else None
 
-    out: dict[str, Any] = {"attempts": render.attempts}
+    out: dict[str, Any] = {"attempts": render.attempts,
+                           "retired": [r.model_dump(mode="json") for r in getattr(render, "retired", None) or []]}
     if render.render is not None:
         out["render"] = {"tex_path": path(render.render.tex_path), "problems": list(render.render.problems)}
     if render.compile is not None:
@@ -788,6 +789,9 @@ def _render_restore(render: Any, data: Mapping[str, Any]) -> None:
         return Path(value) if value else None
 
     render.attempts = int(data.get("attempts") or 0)
+    from auto_research.schemas.report import Retirement
+
+    render.retired = [Retirement.model_validate(r) for r in data.get("retired") or []]
     if data.get("render") is not None:
         render.render = RenderResult(tex_path=path(data["render"]["tex_path"]),
                                      problems=list(data["render"]["problems"]))

@@ -19,7 +19,7 @@ from auto_research.provenance import ReceiptStore, parse_bindings
 from auto_research.report.writers import write_report_jsonl
 from auto_research.schemas.artifacts import Receipt
 from auto_research.report.render import report_attributions
-from auto_research.schemas.report import ResearchReport
+from auto_research.schemas.report import ResearchReport, Retirement
 from auto_research.schemas.review import ReviewerReport
 
 JSONL_NAME = "report.jsonl"
@@ -68,8 +68,10 @@ def publish_report(
     pdf_path: Path | None = None,
     html_path: Path | None = None,
     own_source: str = "rev",
+    retired: Sequence[Retirement] = (),
 ) -> PublishResult:
-    """Mint receipts for the rendered files and write the JSONL handle when ``jsonl`` is configured."""
+    """Mint receipts for the rendered files and write the JSONL handle when ``jsonl`` is configured, listing
+    ``retired``, the store products a unit of the run retired (module retire)."""
     cited = cited_handles(report, own_source=own_source)
     result = PublishResult()
     for fmt, path in (("tex", tex_path), ("pdf", pdf_path), ("html", html_path)):
@@ -86,6 +88,7 @@ def publish_report(
             receipts=receipt_closure(store, cited),
             artifacts=dict(result.artifacts),
             paper_attributions=report_attributions(report, store, own_source=own_source),
+            retired=list(retired),
         )
         result.jsonl_path = write_report_jsonl(machine, report_dir / JSONL_NAME)
         result.research_report = machine

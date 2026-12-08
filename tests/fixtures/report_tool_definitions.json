@@ -20,6 +20,8 @@
    "use_env",
    "read_paper",
    "text_search",
+   "store_space",
+   "retire_product",
    "message",
    "list_peers",
    "view_receipt",
@@ -91,7 +93,7 @@
     }
    }
   ],
-  "tools_sha256": "e955843dcec2f101899828588d7e3356db1b08146802dd172c12fa9a4ed14285"
+  "tools_sha256": "63b22e205c17a3bde42d07a3387c1ad17645541fa65651dbb0ff9fface454dba"
  },
  "librarian": {
   "names": [

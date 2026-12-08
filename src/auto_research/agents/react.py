@@ -3701,9 +3701,14 @@ class SandboxToolProvider:
         store_records: Any | None = None,
         opener: Any | None = None,
         store_roles: Mapping[str, str] | None = None,
+        space: Callable[[str], str | None] | None = None,
     ) -> None:
         self.registry = registry
         self.sandbox = sandbox
+        # The storing calls' space check (module retire, RT4): ``store name -> refusal text | None``
+        # (``store.retire.space_refusal`` over the run's store, ``units.wiring.wire_unit``), read at each
+        # call of a tool whose manifest ``writes`` that store. ``None``: no check.
+        self.space = space
         # The store role the unit's keys hold in each store (its definition's ``reach.stores``): a tool
         # whose manifest ``writes`` a store where it holds ``reader`` keys is refused before it runs
         # (:meth:`refused`; user ruling 2026-12-04, D8). Empty: no store role is known, nothing refused.
@@ -3862,12 +3867,17 @@ class SandboxToolProvider:
         (:attr:`store_roles`), refused before anything is prepared (the tool stays declared, CLAUDE.md
         §3; user ruling 2026-12-04, D8): its keys could not write, so the call would only fail inside
         the store. Nothing else is refused here: ``bash_exec`` runs in the unit's shell server, whose
-        jail is its fence, and a toolkit tool's paths are checked by its jail."""
+        jail is its fence, and a toolkit tool's paths are checked by its jail. A tool that writes a store
+        whose disk has less free space than the floor is refused too, naming the units that may retire
+        products (:attr:`space`; module retire, RT4)."""
         roles = getattr(self, "store_roles", None) or {}  # a provider built without __init__ (tests): none
+        space = getattr(self, "space", None)
         for store in entry.writes:
             if roles.get(store) == "reader":
                 return ToolOutcome(text=(f"this tool writes store {store}, where you hold reader keys; brief or "
                                          "ask an analyst that produces it"), is_error=True)
+            if space is not None and (text := space(store)) is not None:
+                return ToolOutcome(text=text, is_error=True)
         return None
 
     async def shell_environment(self) -> tuple[Any | None, ToolOutcome | None]:

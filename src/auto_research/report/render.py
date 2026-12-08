@@ -45,6 +45,7 @@ from auto_research.toolkit_contract import is_toolkit_receipt
 from auto_research.report.figures import stage_figure_receipts
 from auto_research.report.writers import _errors_with_context
 from auto_research.schemas.artifacts import PaperAttribution, Receipt
+from auto_research.schemas.report import Retirement
 from auto_research.schemas.review import ReviewerReport, ReviewerTable
 
 #: The text font, and the fonts luaotfload falls back to for a glyph it lacks. DejaVu Serif carries
@@ -462,6 +463,27 @@ def _verify_list(attributions: list[PaperAttribution], ctx: "_Context") -> str:
     )
 
 
+def _retired_list(retired: Sequence[Retirement]) -> str:
+    """The store products a unit of the run retired (module retire), drawn by the runtime from the catalog."""
+    if not retired:
+        return ""
+    from auto_research.store.retire import size_text
+
+    rows = "\n".join(
+        f"{latex_escape(r.instance)} & {latex_escape(f'{r.bucket}/{r.kind}/{r.subject}')} "
+        f"({latex_escape(r.recipe_hash[:12])}) & {latex_escape(size_text(r.size))} & {latex_escape(r.reason)} \\\\"
+        for r in retired
+    )
+    return (
+        "\\section{Products retired in this run}\n"
+        "Each product below was removed from the data store during this run to free space; the tool that "
+        "made it can make it again.\n\n"
+        "{\\small\n\\begin{longtable}{p{0.14\\linewidth}p{0.36\\linewidth}p{0.1\\linewidth}p{0.3\\linewidth}}\n"
+        "\\toprule\nUnit & Product & Size & Reason \\\\\n\\midrule\n\\endhead\n" + rows
+        + "\n\\bottomrule\n\\end{longtable}\n}"
+    )
+
+
 def _letter(box: Box) -> str:
     """A box's letter as LaTeX: small, sans serif, before the value."""
     return f"\\begingroup\\scriptsize\\sffamily {BOX_LETTER[box]}\\endgroup\\,"
@@ -524,8 +546,10 @@ def render_report(
     *,
     run_id: str,
     own_source: str = "rev",
+    retired: Sequence[Retirement] = (),
 ) -> RenderResult:
-    """Write ``report_dir/report.tex`` from a verified report.
+    """Write ``report_dir/report.tex`` from a verified report; ``retired``, the store products a unit of the
+    run retired, is listed after the verify list (module retire).
 
     Nothing is written while a model-fixable problem stands, so a stale ``.tex`` is never mistaken
     for this report's rendering.
@@ -587,6 +611,7 @@ def render_report(
         body.append(f"\\section*{{References}}\n\\begin{{description}}\n{entries}\n\\end{{description}}")
     body.append(_appendix(ctx.cited, lookup))
     body.append(_verify_list(report_attributions(report, lookup, own_source=own_source), ctx))
+    body.append(_retired_list(retired))
     body.append("\\end{document}\n")
     if ctx.problems:
         return RenderResult(tex_path=None, problems=list(dict.fromkeys(ctx.problems)))

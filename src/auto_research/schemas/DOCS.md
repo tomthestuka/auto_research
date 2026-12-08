@@ -281,6 +281,8 @@ carried by **reference** (`FigureRef`), never embedded
   list[Receipt], artifacts: dict[str, Handle])` (`report.py`) — the machine handle
   (`report.jsonl`), written by the runtime after the final review: the filed report, every receipt
   it cites with their ancestors, the handles of the other published files by format, and
+  `retired: list[Retirement(instance, store, recipe_hash, bucket, kind, subject, size, reason, at)]` — every
+  store product a unit of the run retired, read from the catalog (module retire, row RT5), and
   `paper_attributions: list[PaperAttribution(handle, value, locator)]` — every value the report
   attributes to a paper, for a human to verify against the PDF.
 - `ToolKind` — a plain string naming the tool a call runs: a harness producer (`mcp.builtin.bash_exec`,
@@ -522,3 +524,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   `execution`'s description names the co-lead.
 - 2026-12-07 — Row B (module ui_runtime): `schemas.run_view`, exported from `auto_research.schemas`.
 - 2026-12-07 — Row H (module ui_runtime): `HumanResponse.source` (where the answer came from).
+- 2026-12-08 — Module retire, row RT5: `Retirement` and `ResearchReport.retired`.

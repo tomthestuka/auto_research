@@ -39,6 +39,7 @@ from auto_research.agents.react import (
     WEB_SEARCH_TOOL,
 )
 from auto_research.agents.report_edit import LIBRARIAN_BLOCKS
+from auto_research.agents.retire_tools import RETIRE_PRODUCT_TOOL, STORE_SPACE_TOOL
 from auto_research.agents.reviewer_tools import (
     REVIEWER_REPORT_FIELDS,
     REVIEWER_STATUS_VALUES,
@@ -95,12 +96,15 @@ REPORTS: Mapping[str, ReportKind] = {
 #: implementation, run in-process: the librarian's ``read_paper``, ``web_fetch`` and ``text_search``
 #: are its own provider's, so they form ``literature``, apart from ``papers`` and ``web``. A unit lists
 #: folders in its shell (``ls``) and finds stored data through its toolkit's ``data_catalog`` tool, so
-#: no set lists folders or queries a store's catalog (row D1, user ruling 2026-12-04).
+#: no set lists folders or queries a store's catalog (row D1, user ruling 2026-12-04). ``retire``
+#: (``agents.retire_tools``, module retire) shows a store's space and retires a product no unfinished
+#: run needs; it needs a store in the definition's ``reach.stores``.
 TOOL_SETS: Mapping[str, tuple[str, ...]] = {
     "read_file": (READ_FILE_TOOL,),
     "web": (WEB_SEARCH_TOOL, WEB_FETCH_TOOL),
     "papers": (TEXT_SEARCH_TOOL, READ_PAPER_TOOL),
     "literature": (SEARCH_LITERATURE_TOOL, READ_PAPER_TOOL, WEB_FETCH_TOOL, TEXT_SEARCH_TOOL),
+    "retire": (STORE_SPACE_TOOL, RETIRE_PRODUCT_TOOL),
 }
 
 #: The tool sets whose tools reach the network from the orchestrator's process, which no jail holds:
@@ -250,6 +254,8 @@ def resolve_problems(definition: UnitDefinition, toolkit_names: Callable[[], fro
     if (problem := pipeline_grant_problem(definition)) is not None:
         problems.append(problem)
     problems += reach_problems(definition.reach)
+    if "retire" in definition.tool_sets and not definition.reach.stores:
+        problems.append("tool_sets: retire needs a store in reach.stores (the store whose products it retires)")
     if definition.reach.stores:
         declared_stores = _store_names()
         for name, _role in definition.reach.stores:

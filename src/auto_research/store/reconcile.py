@@ -191,13 +191,16 @@ async def reconcile(store: Store, *, run: str, conn: psycopg.AsyncConnection | N
     s3 = _client(store, s3)
     listed_upto = await _last_object(conn)  # rows past this id were recorded after the listing began
     listed = await asyncio.to_thread(_list_versions, s3, store.buckets)
-    await _sweep_orphans(conn, s3, store, listed, await _rows(conn, store.name), report)
+    await _sweep_orphans(conn, s3, store, listed, await _rows(conn, store.name) + await _retired_rows(conn, store.name),
+                         report)
     await _check_products(conn, s3, store, listed, listed_upto, await _rows(conn, store.name), report)
     await _promote(conn, store, _Qualifier(conn, store), report)
     return report
 
 
 async def _sweep_orphans(conn, s3, store: Store, listed: dict, rows: list[dict], report: Report) -> None:
+    """``rows``: every recorded version, a retired one's (``retired_object``) included, so a version a retire
+    left in the store is never an orphan, a second version or nondeterministic (its deletion is the retire's)."""
     recorded = {(r["bucket"], r["key"], r["version_id"]) for r in rows}
     by_hash: dict[str | None, list[tuple[tuple[str, str, str], dict]]] = defaultdict(list)
     for where in sorted(set(listed) - recorded):
@@ -603,9 +606,12 @@ def _registered_tools() -> dict:
 
 
 async def _producer_of(conn, record: dict) -> dict | None:
-    """The product that recorded object ``record`` ({store, bucket, key, version_id}), or None."""
+    """The product that recorded object ``record`` ({store, bucket, key, version_id}), or None; a version a
+    retire moved (``retired_object``) still names its product, so a retired ancestor stays in the lineage."""
     async with conn.cursor(row_factory=dict_row) as cur:
-        await cur.execute("SELECT p.recipe_hash, p.recipe, p.state FROM catalog.object o JOIN catalog.product p "
+        await cur.execute("SELECT p.recipe_hash, p.recipe, p.state FROM (SELECT store, bucket, key, version_id, "
+                          "recipe_hash FROM catalog.object UNION ALL SELECT store, bucket, key, version_id, "
+                          "recipe_hash FROM catalog.retired_object) o JOIN catalog.product p "
                           "USING (recipe_hash) WHERE o.store = %s AND o.bucket = %s AND o.key = %s "
                           "AND o.version_id = %s",
                           (record["store"], record["bucket"], record["key"], record["version_id"]))
@@ -663,6 +669,13 @@ async def _rows(conn, store_name: str) -> list[dict]:
         return await cur.fetchall()
 
 
+async def _retired_rows(conn, store_name: str) -> list[dict]:
+    """Every version of ``store_name`` a retire took out of ``catalog.object`` (``catalog.retired_object``)."""
+    async with conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute("SELECT bucket, key, version_id FROM catalog.retired_object WHERE store = %s", (store_name,))
+        return await cur.fetchall()
+
+
 async def _checks(conn, store_name: str) -> dict[tuple[str, str, str], dict]:
     """The latest recorded hash of each version of ``store_name`` (``catalog.object_check``)."""
     async with conn.cursor(row_factory=dict_row) as cur:
@@ -713,8 +726,8 @@ async def _verdict(conn, report: Report, recipe_hash: str, outcome: str, reason:
 
 
 async def _flag(conn, report: Report, action: str, recipe_hash: str | None, detail: dict) -> None:
-    """Log a finding (``catalog.flag``) and add it to ``report``; none about a product the human
-    retired (its objects are deleted on purpose, present or gone)."""
+    """Log a finding (``catalog.flag``) and add it to ``report``; none about a retired product (its
+    objects are deleted on purpose, present or gone)."""
     if recipe_hash is not None:
         cur = await conn.execute("SELECT state FROM catalog.product WHERE recipe_hash = %s", (recipe_hash,))
         row = await cur.fetchone()

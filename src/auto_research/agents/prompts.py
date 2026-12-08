@@ -108,9 +108,9 @@ def render_note(text: str, tools: Iterable[str]) -> str:
 CHANNEL_TOOLS: frozenset[str] = frozenset({"spawn", "rebrief"})
 #: Every term a span's condition may name: the channel tools a grant decides, and what else a definition
 #: decides that one prompt describes for some units only (step 6a row S, one ``analyst.md``):
-#: ``author_tools`` (the unit holds a coding pipeline). Every team unit executes (user ruling 2026-12-04
-#: 1), so no span turns on its backend.
-SPAN_TERMS: frozenset[str] = CHANNEL_TOOLS | {"author_tools"}
+#: ``author_tools`` (the unit holds a coding pipeline) and ``retire`` (its tool sets include ``retire``,
+#: module retire). Every team unit executes (user ruling 2026-12-04 1), so no span turns on its backend.
+SPAN_TERMS: frozenset[str] = CHANNEL_TOOLS | {"author_tools", "retire"}
 #: A span's condition (``|`` any of, ``&`` all of, ``!`` not held) and its text, after one space.
 _SPAN = re.compile(r"<\?([a-z_!&|]+) (.*?)\?>", re.DOTALL)
 
@@ -151,7 +151,8 @@ def _once(lines: list[str]) -> list[str]:
 
 
 def load_prompt(role: PromptRole, *, root: Path | None = None, runtime: str | None = None,
-                tools: Iterable[str] = (), pipeline: bool = False, channel: Iterable[str] | None = None) -> str:
+                tools: Iterable[str] = (), pipeline: bool = False, channel: Iterable[str] | None = None,
+                retire: bool = False) -> str:
     """Load one runtime prompt and reject build-time governance references.
 
     A unit role's prompt is ``conventions.md`` followed by the role's own file: what every unit
@@ -162,7 +163,8 @@ def load_prompt(role: PromptRole, *, root: Path | None = None, runtime: str | No
     granted the coding pipeline (``pipeline``, its definition's ``grant.author_tools``) reads
     ``coding_pipeline.md`` after its role's file. Every file is rendered for the channel tools the unit
     holds (``channel``, ``units.spawn.channel_tools``; ``None``: all of them, :func:`render_channel`),
-    with ``author_tools`` held when ``pipeline``.
+    with ``author_tools`` held when ``pipeline`` and ``retire`` held when ``retire`` (the unit's tool sets
+    include ``retire``).
     """
 
     note = [runtime_filename(runtime)] if role in UNIT_ROLES and runtime not in (None, OWN_RUNTIME) else []
@@ -175,7 +177,7 @@ def load_prompt(role: PromptRole, *, root: Path | None = None, runtime: str | No
     for name in names:
         prompt_path = prompts_dir(root) / name
         try:
-            extra = ["author_tools"] if pipeline else []
+            extra = (["author_tools"] if pipeline else []) + (["retire"] if retire else [])
             content = render_channel(prompt_path.read_text(encoding="utf-8"), channel, extra=extra).strip()
         except ValueError as exc:
             raise ValueError(f"Runtime prompt {prompt_path}: {exc}") from None

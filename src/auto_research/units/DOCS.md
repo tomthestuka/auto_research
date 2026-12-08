@@ -35,7 +35,7 @@ further (`units.seats`).
 | `model` | `models.yaml` role, or `<role>/<member>` | every role (`reviewer`, `librarian_io`, `analyst`); the coordinating seat `analyst/claude_opus_5` |
 | `prompt` | file in `prompts/` (a unit role's) | every role (`conventions.md` is loaded before each) |
 | `report` | report kind name | every role: `reviewer_report`, `literature_report`, `analyst_report` (`AnalystReport`) |
-| `tool_sets` | names | reviewer `[read_file, web, papers]` vs librarian `[literature]` vs analyst `[read_file, web]` (the coordinating seat's edits `[read_file, web]`) |
+| `tool_sets` | names | reviewer `[read_file, web, papers, retire]` vs librarian `[literature]` vs analyst `[read_file, web]` (the coordinating seat's edits `[read_file, web]`) |
 | `execution` | strict bool | analyst `true` (REPL + the builtin shell server's `bash_exec`; the coordinating seat's edits `false`) vs the others `false` |
 | `toolkits` | `toolkits:` names | analyst `[research_toolkit]` vs the others `[]` (the coordinating seat's edits `[]`) |
 | `caps.react_loop` | `orchestration.yaml` key | librarian `librarian_react_loop_cap` vs the others `react_loop_cap` |
@@ -532,7 +532,8 @@ a child (the name its parent gave it), then opens the instance on the ledger its
  retrieval · web_source · router               4 execution → fresh /tmp, its shell (not started), its toolkit's
  registries {instance} · sandboxes [REPL]         registry (its own, row K7), its REPL, store_records, aborter; every
                                                   REPL starts at the unit's first turn (R2g), its
-                                                  shell, built then, at its first shell call (TT)
+                                                  shell, built then, at its first shell call (TT);
+                                                  its storing calls' space check, the retire context
                                                5 unit_opener over its reach
                                                6 unit.retrieval, unit.web_source (the run's)
                                                7 processes.adopt(instance): REPL, driver, opener, /tmp
@@ -1505,7 +1506,7 @@ with no overseer seat, gate or line.
   (checked only when the configuration declares stores: a run without stores issues no keys), more
   than one store, a role other than `reader`/`producer`; `network: false` beside
   a `NETWORK_TOOL_SETS` set or a store on an executing unit; `environments` (non-empty or `all`)
-  without `execution`.
+  without `execution`; the `retire` tool set with no store in `reach.stores`.
 - `resolve_reach(definition, *, run_id, instance) -> Reach(read, write, stores, network, environments)`
   (`units.reach`): the instance's folders, each once, in place order, then its own toolkits'
   checkouts; `stores` as `(store, role)` pairs, as the definition holds them (hashable); `network` as
@@ -1598,13 +1599,16 @@ with no overseer seat, gate or line.
     `agent_key`, else its role);
   - what the unit runs on comes from its definition (C3): with no `model` given, the members of the
     definition's `model` role (`_model_role`); with no `prompt`, its `prompt` file after the
-    conventions (`_default_prompt`, `load_prompt(UNIT_PROMPTS[prompt])`); `report_kind` =
+    conventions (`_default_prompt`, `load_prompt(UNIT_PROMPTS[prompt])`, with `retire=` when its tool sets
+    hold `retire`); `report_kind` =
     `REPORTS[definition.report]`, whose class, fields and statuses every report workspace takes;
   - `run_turn(TurnTask) -> TurnEnd` — one fresh turn; raises `RuntimeError` before any model call
     when the source declares a tool the definition does not grant; the budget's honest failure
     (`ReactBudgetExhausted`) and contained failures (`UnitTurnFailed`) propagate as from the loop;
   - `seed(history, payload) -> list`, `execution_source(**turn)` (every team unit's one provider; `turn`
-    may hold `extra_tools`, a role's own tools),
+    may hold `extra_tools`, a role's own tools, followed by the `retire` set's tools
+    (`agents.retire_tools.retire_tools` over `retire_context`, else a context with no store, each call
+    refused for reach) for a definition holding the set; `space=` the unit's `space`, module retire),
     `free_tools() -> frozenset[str]`, `validate(UnitTurn) -> list[Problem]` (row RC0),
     `granted_tools(source) -> frozenset[str]` (``source``'s registry's tools, else the unit's own
     registry's (the librarian's provider holds its backend's tools as extra tools), but another declared toolkit's, by
@@ -1996,7 +2000,9 @@ with no overseer seat, gate or line.
   `("tool_request",)`).
 - `TOOL_SETS` — `read_file` (`read_file`), `web` (`web_search`, `web_fetch`), `papers`
   (`text_search`, `read_paper`), `literature` (`search_literature`, `read_paper`, `web_fetch`,
-  `text_search`).
+  `text_search`), `retire` (`store_space`, `retire_product`; `agents.retire_tools`, module retire: a
+  definition holding it with no store in `reach.stores` is refused at load, "tool_sets: retire needs a
+  store in reach.stores").
 - `EXECUTION_TOOLS` — `mcp_builtin_bash_exec` (the registry's served name of `mcp.builtin.bash_exec`),
   `list_env`, `use_env`.
 - `CODING_PIPELINE_TOOLS` — `author_chain`, `submit_for_review`, `respond_to_review`.
@@ -2066,6 +2072,16 @@ with no overseer seat, gate or line.
   - `async issue_unit_keys(keys, units, monitor, *, stores) -> {instance: Credentials}` — `stores`: the
     run's bound stores (the run path's `graph.runtime.bound_stores()`); otherwise as before.
   - `store_records(credentials, reconciler=None)`, `run_reconciler(keys, store)`, `RECONCILER_UNIT`.
+  - `retirers(run) -> list[str]` — the run's live instances whose definition holds `retire` (module
+    retire): holders from the instance table (`run.run_table`), live by the run's quick channel
+    (`run.router`: on it, `stopped_by` None), so a unit its parent stopped, or one never on the channel
+    (its wiring failed), is not named (review F6); without a channel the table alone.
+    `_wire_retire(unit, instance, run)` (wiring step 4): an executing unit's `unit.space` (`store name ->
+    store.retire.space_refusal(<the run's store>, retirers(run), own=<it holds retire>)`: a holder is told
+    to call `store_space` itself, review F6; `None` for a store the run does not bind; read at each
+    storing call, RT4), and for a
+    definition holding `retire` its `unit.retire_context` (`agents.retire_tools.RetireContext`: run,
+    instance, the run's stores its reach names, `run_reconciler` per store, the run's monitor; RT3).
   - `bind_definition(unit)` — its definition loaded and its driver built at wiring; `run_on_seat(unit, seat)` — the
     unit runs from its seat file (the definition, and a changed model role's first member or prompt).
   - `channel_router(*, run_id, run_control, human_handler=None, monitor=None, orch=None)`,
@@ -2274,3 +2290,8 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   and put them with it (`add_steer(segments=)`, recorded on `inbox.put`) for the run's view.
 - 2026-12-07 — Row T4 (module ui_runtime, main's ruling 3): the restart alert on a human channel that posts nothing is recorded once (`recorded` on the refusal line, read as alerted at a resume).
 - 2026-12-07 — Row T4 review: `alerted_notices(rows)` factored out of the restore (a `recorded` alert read as raised, tested).
+- 2026-12-08 — Module retire, rows RT3, RT4: `TOOL_SETS["retire"]` (`store_space`, `retire_product`), refused at load
+  without a store in `reach.stores`; the reviewer template holds it; `Unit.execution_source` appends its tools and
+  passes `space`; `Unit._default_prompt` passes `retire=`; `units.wiring` `_wire_retire` (wiring step 9: the space
+  check on every executing unit's storing calls, the retire context) and `retirers(run)`.
+- 2026-12-08 — Module retire, review fixes F1, F2a, F3, F4, F6: `retirers(run)` names only holders live on the run's quick channel (neither stopped nor unwired), and a storing call refused for space in a unit holding `retire` tells it to call `store_space` (`space_refusal(..., own=)`; F6). F1, F2a, F3, F4 are the store's and the tools' (`store/DOCS.md`, `agents/DOCS.md`).

@@ -481,6 +481,12 @@ class Unit(AgentRole):
     #: the run's); ``None``: each tool builds its default (``SqliteRetrievalBackend``, ``WebSource``).
     retrieval: Any | None = None
     web_source: Any | None = None
+    #: What its ``retire`` tools act with (``agents.retire_tools.RetireContext``), set by
+    #: ``units.wiring.wire_unit`` for a definition holding the set; ``None``: a context with no store
+    #: (each call refused for reach). ``space``: ``store name -> refusal text | None``, the storing
+    #: calls' space check (``SandboxToolProvider``'s ``space``, RT4), set at wiring; ``None``: none.
+    retire_context: Any | None = None
+    space: Any | None = None
     #: A spawned instance's parent (its instance name) and its own receipt source, set by the run's
     #: spawn registry (``units.spawn``, step 5); ``None`` for a starting unit, whose parent is the
     #: graph's (``guard.channel._parent_of``) and whose source is its definition's or its name.
@@ -593,7 +599,7 @@ class Unit(AgentRole):
         return roles.load_prompt(UNIT_PROMPTS[self.definition.prompt], runtime=runtime_name(self),
                                  tools=note_tools(self.definition),
                                  pipeline=bool(self.definition.author_toolkit),
-                                 channel=held_channel(self))
+                                 channel=held_channel(self), retire="retire" in self.definition.tool_sets)
 
     @property
     def pipeline(self) -> Any:
@@ -1655,11 +1661,15 @@ class Unit(AgentRole):
         tools when the definition grants ``web`` (the unit's web source), minting under the unit's
         store and source, refusing a store-writing tool where the unit holds reader keys (its
         ``reach.stores``); ``turn`` holds the turn's fields (``figure_sink``, ``report_workspace``,
-        ``extra_tools``: a role's own tools). Its reads and input hashing go through the unit's opener
+        ``extra_tools``: a role's own tools), followed by the ``retire`` set's tools when the definition
+        holds it (``agents.retire_tools``); a storing tool is refused under the store's space floor
+        (``space``, set at its wiring). Its reads and input hashing go through the unit's opener
         (``unit.opener``, set at its wiring)."""
         from auto_research.agents import roles
 
         web = "web" in self.definition.tool_sets
+        if "retire" in self.definition.tool_sets:
+            turn["extra_tools"] = [*turn.get("extra_tools", ()), *self._retire_tools()]
         return roles.SandboxToolProvider(
             self.registry, self.sandbox, cwd=self.report_dir, opener=getattr(self, "opener", None),
             web_source=(self.web_source or roles.WebSource()) if web else None,
@@ -1667,8 +1677,21 @@ class Unit(AgentRole):
             receipt_source=self.source if self.receipts is not None else None,
             store_records=self.store_records,
             store_roles=dict(self.definition.reach.stores),
+            space=self.space,
             **turn,
         )
+
+    def _retire_tools(self) -> list[Any]:
+        """The ``retire`` set's tools over the unit's retire context, each answer receipted under its
+        source."""
+        from auto_research.agents.retire_tools import RetireContext, retire_tools
+        from auto_research.guard.inputs import Scope
+
+        context = self.retire_context or RetireContext(
+            run_id="", instance=self.agent_key or self.definition.name, stores={}, reconciler=lambda _store: None)
+        scope = Scope(store=self.receipts, source=self.source if self.receipts is not None else None,
+                      opener=getattr(self, "opener", None))
+        return retire_tools(context, scope)
 
     def free_tools(self) -> frozenset[str]:
         """The tools that cost the unit no budget: the report tools, free on every graph loop

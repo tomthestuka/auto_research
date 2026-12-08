@@ -33,11 +33,11 @@ from psycopg.types.json import Jsonb
 from tenacity import AsyncRetrying, Retrying, retry_if_exception_type, stop_after_delay, wait_exponential_jitter
 
 #: The schema version this code reads and writes; :func:`check_schema` refuses any other.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 #: Version 1, then each later version's upgrade in order (``catalog_<n>.sql``): a fresh install runs
 #: them all, an older catalog the upgrades past its version, in one transaction.
 SCHEMA_SQL = Path(__file__).with_name("catalog.sql")
-UPGRADES = {2: Path(__file__).with_name("catalog_2.sql")}
+UPGRADES = {2: Path(__file__).with_name("catalog_2.sql"), 3: Path(__file__).with_name("catalog_3.sql")}
 #: The classes a login role may join. ``owner`` is the human's and is never issued.
 ROLE_CLASSES = ("reader", "producer", "reconciler")
 CATALOG_ROLES = ("owner", *ROLE_CLASSES)
@@ -159,7 +159,9 @@ async def apply_schema(dsn: str, *, install: bool = True) -> None:
             for version, path in sorted(UPGRADES.items()):
                 if found is None or found < version:
                     await conn.execute(path.read_text())
-            if found != SCHEMA_VERSION:
+                    if found is not None:  # an upgrade records each version it passes
+                        await conn.execute("INSERT INTO catalog.schema_version (version) VALUES (%s)", (version,))
+            if found is None:
                 await conn.execute("INSERT INTO catalog.schema_version (version) VALUES (%s)", (SCHEMA_VERSION,))
             cur = await conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (HUMAN_ROLE,))
             if await cur.fetchone() is None:  # no password: it logs in once the human sets one
@@ -386,35 +388,50 @@ async def clear_flag(conn: psycopg.AsyncConnection, recipe_hash: str, flag: str,
 
 
 async def retire(conn: psycopg.AsyncConnection, recipe_hash: str, reason: str, replacement: str | None,
-                 expected_seq: int | None) -> dict[str, Any]:
-    """``catalog.retire``: the human retires a product (its own login only); when it is current, its
-    pointer moves to ``replacement`` (compared-and-swapped on ``expected_seq``). ``{"status": "retired" |
-    "mismatch", ...}``."""
-    return await _call(conn, "SELECT catalog.retire(%s, %s, %s, %s)", (recipe_hash, reason, replacement, expected_seq))
+                 expected_seq: int | None, unit: dict[str, str] | None = None) -> dict[str, Any]:
+    """``catalog.retire``: retire a product, as the human's own login (``unit`` None) or as the runtime's
+    reconciler login acting for ``unit`` (``{"run", "instance"}``); its object rows move into
+    ``retired_object``. When it is current, its pointer moves to ``replacement`` (compared-and-swapped on
+    ``expected_seq``). ``{"status": "retired" | "mismatch", ..., "by": unit}``."""
+    return await _call(conn, "SELECT catalog.retire(%s, %s, %s, %s, %s)",
+                       (recipe_hash, reason, replacement, expected_seq, None if unit is None else Jsonb(unit)))
 
 
 async def retire_done(conn: psycopg.AsyncConnection, recipe_hash: str, deleted: list[dict[str, Any]],
-                      absent: list[dict[str, Any]]) -> dict[str, Any]:
+                      absent: list[dict[str, Any]], unit: dict[str, str] | None = None) -> dict[str, Any]:
     """``catalog.retire_done``: records that a retired product's versions are deleted (``deleted``) or
-    were already gone (``absent``)."""
-    return await _call(conn, "SELECT catalog.retire_done(%s, %s, %s)", (recipe_hash, Jsonb(deleted), Jsonb(absent)))
+    were already gone (``absent``); the caller is the kind its latest retire names (``unit`` None: the
+    human's own login; else the runtime's reconciler login for that unit)."""
+    return await _call(conn, "SELECT catalog.retire_done(%s, %s, %s, %s)",
+                       (recipe_hash, Jsonb(deleted), Jsonb(absent), None if unit is None else Jsonb(unit)))
 
 
 async def retirement(conn: psycopg.AsyncConnection, recipe_hash: str) -> dict[str, Any] | None:
-    """How product ``recipe_hash`` was retired: ``{at, by, reason, objects, deleted_at}`` (``deleted_at``
-    None until its bytes' deletion is recorded), or None when it is not retired."""
+    """How product ``recipe_hash`` was last retired: ``{at, by, unit, reason, objects, deleted_at}`` (``by``
+    the login that acted, ``unit`` the unit it acted for or None for the human, ``deleted_at`` None until
+    the deletion of its bytes after that retire is recorded), or None when it is not retired."""
     rows = await _rows(conn, """
-        SELECT r.at, r.actor AS by, r.detail->>'reason' AS reason, r.detail->'objects' AS objects,
+        SELECT r.at, r.actor AS by, nullif(r.detail->'by', 'null'::jsonb) AS unit, r.detail->>'reason' AS reason,
+               r.detail->'objects' AS objects,
                (SELECT d.at FROM catalog.event d WHERE d.action = 'retire.deleted' AND d.recipe_hash = r.recipe_hash
-                 ORDER BY d.id LIMIT 1) AS deleted_at
+                 AND d.id > r.id ORDER BY d.id LIMIT 1) AS deleted_at
         FROM catalog.event r JOIN catalog.product p ON p.recipe_hash = r.recipe_hash AND p.state = 'retired'
         WHERE r.action = 'retire' AND r.recipe_hash = %s ORDER BY r.id DESC LIMIT 1""", (recipe_hash,))
     return rows[0] if rows else None
 
 
+async def retired_objects(conn: psycopg.AsyncConnection, recipe_hash: str) -> list[dict[str, Any]]:
+    """The ``retired_object`` rows product ``recipe_hash``'s latest retire moved, in the order recorded."""
+    return await _rows(conn, """
+        SELECT * FROM catalog.retired_object WHERE recipe_hash = %s AND retire_event =
+          (SELECT max(e.id) FROM catalog.event e WHERE e.action = 'retire' AND e.recipe_hash = %s) ORDER BY id""",
+                       (recipe_hash, recipe_hash))
+
+
 #: The event actions that start a production of a recipe (a new claim, a retry after a fail, a takeover,
-#: its owner restarting after expiry); a renew continues one (``catalog.claim``).
-PRODUCTION_ACTIONS = ("claim", "claim.retry", "claim.takeover", "claim.restart")
+#: its owner restarting after expiry, a recipe a unit retired made again); a renew continues one
+#: (``catalog.claim``).
+PRODUCTION_ACTIONS = ("claim", "claim.retry", "claim.takeover", "claim.restart", "claim.reproduce")
 
 
 def claim_seq_sql(alias: str = "p") -> str:

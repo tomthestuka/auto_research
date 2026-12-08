@@ -57,7 +57,7 @@ def test_the_instruction_precedes_the_roles_prompt_and_reaches_only_that_role(mo
     # The coordinator's grant adds the coding pipeline's guidance after its own file (row K4).
     assert lead.prompt == instruction + "\n\n" + prompts.load_prompt("analyst", pipeline=True)
     assert AnalystAgent(model=object()).prompt.startswith(instruction)  # one analyst prompt (step 6a row S)
-    assert ReviewerAgent(model=object()).prompt == prompts.load_prompt("reviewer")
+    assert ReviewerAgent(model=object()).prompt == prompts.load_prompt("reviewer", retire=True)  # its retire set
     assert instruction not in prompts.load_prompt("analyst")
 
 
