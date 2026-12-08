@@ -177,6 +177,13 @@ design routes answer the runtime's own models (`Topology`, `SeatSpec`, `Topology
 the design view sends them typed as `DesignCheck` / `DesignLaunch` (`types/view.ts`: `ResearchRequest` and
 `Topology` in their place).
 
+**Accepted gaps against the mockup** (module ui_e2e row E3, main's ruling: contract-bound, kept): the design map
+draws no "You" node above the root; run and overseer cards show their status only (contract C carries no age or
+review counts); the seat form's union pickers read "<Field> option 1" (the uiSchema only orders fields); stop and
+resume confirmations are centred alertdialogs, not anchored popovers; the read-only composer keeps its disabled
+controls (their names are the tests' contract). The browser tests (`tests/test_ui_e2e.py`) do not cover the runs
+list refetched after a launch answered 500 (the run shows at the 10 s poll anyway); Vitest guards it.
+
 **Commands** (in `ui/web/`, Node 22 from `.nvmrc`): `npm ci` (install scripts off, `.npmrc`), `npm run build`
 (type check, then the bundle), `npx vitest run` (the suite), `npm run dev` (Vite's dev server),
 `npx shadcn@4.24.1 add <component>` (then point its `cn` import at `@/lib/utils`: the CLI's own `cn` package
@@ -514,3 +521,4 @@ Run-view names (plan §4b, as built): region "Team map", region "Overseer", regi
 - 2026-12-07 — Row E3b of ui_e2e: notices at top-centre (the mockup's bottom-left covered the overseer card and legend);
   the duplicate dialog reads "Started 5 minutes ago" (`common/relativeTime.ts`, `now` a parameter; no line without a
   `started`); the report page's provenance "Produced by" cell wraps (see `src/auto_research/report/DOCS.md`).
+- 2026-12-07 — Module ui_e2e row E4: the accepted gaps against the mockup listed under Architecture.
