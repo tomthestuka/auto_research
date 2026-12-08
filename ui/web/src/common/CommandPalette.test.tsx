@@ -170,6 +170,8 @@ describe('row P — added after the code', () => {
   })
 
   test('P9 the sidebar choice is kept in this browser and the item says what it will do next', async () => {
+    // the choice as the browser keeps it: the shell re-reads it at mount (row C)
+    window.localStorage.setItem('auto_research.sidebar', 'open')
     useSidebarChoice.setState({ open: true })
     const { user } = renderAt('/new')
     await screen.findByRole('textbox', { name: 'Question' })
