@@ -34,12 +34,13 @@ def test_a_definition_naming_a_dropped_tool_set_is_refused_at_load(tmp_path, dro
     assert f"tool_sets: unknown name '{dropped}'" in str(refused.value), refused.value
 
 
-def test_the_tool_sets_are_the_four_left_and_execution_brings_the_shell_and_environments():
+def test_the_tool_sets_are_the_four_left_and_retire_and_execution_brings_the_shell_and_environments():
     from auto_research.sandbox.registry import ToolkitRegistry
     from auto_research.units.definitions import EXECUTION_TOOLS, TOOL_SETS
     from auto_research.units.runtimes import BASIC_SETS
 
-    assert set(TOOL_SETS) == {"read_file", "web", "papers", "literature"}
+    # The four left after row D1, and module retire's ``retire`` (store_space, retire_product).
+    assert set(TOOL_SETS) == {"read_file", "web", "papers", "literature", "retire"}
     assert EXECUTION_TOOLS == (ToolkitRegistry._function_name("mcp.builtin.bash_exec"), "list_env", "use_env")
     assert "list_dir" not in BASIC_SETS
 

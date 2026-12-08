@@ -142,7 +142,8 @@ logic here.
 - Read at: agent construction; `session_compactor.md` at each compaction.
 
 ## Dictionary-level reference
-- `reviewer.md` — system prompt for the reviewer role.
+- `reviewer.md` — system prompt for the reviewer role (a span on `retire`: freeing store space with
+  `store_space` and `retire_product`, for a unit whose tool sets hold `retire`).
 - `librarian_io.md` — system prompt for the librarian (research loop → `turn_end`).
 - `analyst.md` — system prompt for the one analyst role (spans for `spawn`, `author_tools`).
 - `coding_pipeline.md` — how a unit granted the coding pipeline plans, briefs and drives it
@@ -243,3 +244,8 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-12-04 — Row C1 (module unit_repl): `analyst_colead.md` names its shell over the submitted tree
   (`bash_exec`, no network, the tree read-only on its Python path), `read_file`, and the task's `ci_store`;
   its web and directory-listing tools are gone. The co-lead's prompt is a unit definition's, read alone.
+- 2026-12-08 — Module retire, row RT3: `reviewer.md` gains a `<?retire …?>` section, "Freeing store space": when a
+  storing call is refused for space (or a unit says one was), `store_space`, then `retire_product` on retirable
+  products the work needs least, one sentence of reason each, until the space is above the floor; the tool that
+  made a retired product makes it again; the runtime lists every retirement in the report to the human. Span term
+  `retire` (`agents.prompts.SPAN_TERMS`), held when the unit's tool sets include `retire`.
