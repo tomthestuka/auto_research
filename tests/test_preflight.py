@@ -430,3 +430,31 @@ def test_the_template_carries_every_key_of_the_shipped_configuration():
     shipped, template = (set(yaml.safe_load((config / name).read_text(encoding="utf-8")) or {})
                          for name in ("orchestration.yaml", "orchestration.yaml.example"))
     assert not shipped - template, sorted(shipped - template)
+
+
+@pytest.mark.xfail(strict=True, reason="row LV6b-P (ui_e2e): no launch ping after an earlier check failed (main's #9)")
+def test_the_launch_ping_is_not_sent_once_an_earlier_check_failed(tmp_path):
+    """Main's ruling #9 (2026-12-08): a launch an earlier check already refused proves nothing by its ping, so
+    the person is not asked: the channel receives nothing and the ``human_channel`` line says why, naming the
+    checks that failed; the launch fails with those checks' errors."""
+    from auto_research.hitl.edge import HumanEdge
+    from auto_research.hitl.resolve import make_human_channel_check
+    from auto_research.monitor import RunMonitor
+    from auto_research.monitor.events import read_rows
+    from tests.doubles import ScriptedHuman
+
+    def broken() -> None:
+        raise RuntimeError("the store does not answer")
+
+    channel = ScriptedHuman(["here"], optional=True)
+    ledger = tmp_path / "monitor.jsonl"
+    monitor = RunMonitor(run_id="r9", jsonl_path=ledger, chatter=10)
+    preflight = Preflight()
+    preflight.register("store_servers", broken)
+    preflight.register("human_channel", make_human_channel_check(HumanEdge(channel, monitor=monitor), timeout_s=5))
+    with pytest.raises(PreflightError) as refused:
+        asyncio.run(preflight.run_checklist(monitor=monitor))
+    assert channel.queries == [], "no ping was sent"
+    line = [r for r in read_rows(ledger) if r["event"] == "preflight.human_channel"]
+    assert len(line) == 1 and "not sent: an earlier check failed (store_servers)" in str(line[0]["data"]), line
+    assert "store does not answer" in str(refused.value)
