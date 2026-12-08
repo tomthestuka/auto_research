@@ -21,6 +21,7 @@ raises on a race is answered by its rule too; a store that does not answer is a 
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
@@ -80,17 +81,64 @@ def unfinished_runs() -> list[str]:
     return out
 
 
+def _records(value: Any) -> list[Mapping[str, Any]]:
+    """Every store record a call's arguments name (``{store, bucket, key[, version_id]}``, at any depth:
+    a ``record`` argument is typed, never a reference, CLAUDE.md §7)."""
+    if isinstance(value, Mapping):
+        if all(isinstance(value.get(part), str) for part in ("store", "bucket", "key")):
+            return [value]
+        return [r for v in value.values() for r in _records(v)]
+    if isinstance(value, list):
+        return [r for v in value for r in _records(v)]
+    return []
+
+
+def open_call_records(rows: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """The store records named by a run's toolkit calls still in flight on its ledger ``rows`` (main's ruling
+    F2(b)): each door ``tool_call`` line (``guard.server``, its arguments as written) with no ``tool_result``
+    line of the same unit and call id; a record naming no version names its key."""
+    from auto_research.harness.loop import TOOL_CALL_EVENT
+
+    started: dict[tuple[str, str], str] = {}
+    answered: set[tuple[str, str]] = set()
+    for row in rows:
+        event, data = str(row.get("event") or ""), row.get("data") or {}
+        if not isinstance(data, Mapping):
+            continue
+        call = (str(row.get("actor")), str(data.get("tool_call_id")))
+        if event.endswith("." + TOOL_CALL_EVENT):
+            started[call] = str(data.get("args") or "{}")
+        elif event.endswith(".tool_result"):
+            answered.add(call)
+    found: list[Mapping[str, Any]] = []
+    for call, args in started.items():
+        if call in answered:
+            continue
+        try:
+            found += _records(json.loads(args))
+        except ValueError:  # arguments the door could not write as JSON name no record it can read
+            continue
+    return found
+
+
 def versions_in_use(store_name: str,
-                    runs: Sequence[str]) -> tuple[dict[tuple[str, str, str, str], set[str]], list[str]]:
+                    runs: Sequence[str]) -> tuple[dict[tuple[str, str, str, str | None], set[str]], list[str]]:
     """Each (store, bucket, key, version) of store ``store_name`` that a receipt of one of ``runs`` read
-    (``inputs[].object``) or wrote (``writes[]``), with the runs that did (main's ruling Q3); each run's
-    receipts read-only (``run_access.receipts``). Second: the runs whose receipts cannot be read (a damaged
-    record, an unreadable file; review F4), which may read any product."""
+    (``inputs[].object``) or wrote (``writes[]``) (main's ruling Q3), or that one of its toolkit calls still
+    in flight names (:func:`open_call_records`, ruling F2(b); version ``None``: every version of the key),
+    with the runs that did; each run's receipts read-only (``run_access.receipts``). Second: the runs whose
+    receipts cannot be read (a damaged record, an unreadable file; review F4), which may read any product."""
     from auto_research import run_access
 
-    found: dict[tuple[str, str, str, str], set[str]] = {}
+    found: dict[tuple[str, str, str, str | None], set[str]] = {}
     unreadable: list[str] = []
     for run_id in runs:
+        rows, _end = run_access.rows_from(run_id, 0)
+        for record in open_call_records(rows):
+            if record["store"] == store_name:
+                version = record.get("version_id")
+                found.setdefault((record["store"], record["bucket"], record["key"],
+                                  version if isinstance(version, str) else None), set()).add(run_id)
         try:
             receipts = run_access.receipts(run_id).receipts()
         except (OSError, ValueError):  # a damaged record refuses its replay (``ReceiptStore._load``)

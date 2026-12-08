@@ -324,17 +324,17 @@ _RECORDED = ("(SELECT store, bucket, key, version_id, recipe_hash FROM catalog.o
              "SELECT store, bucket, key, version_id, recipe_hash FROM catalog.retired_object)")
 
 
-async def products_in_use(conn: Any, versions: Mapping[tuple[str, str, str, str], set[str]]) -> dict[str, set[str]]:
+async def products_in_use(conn: Any, versions: Mapping[tuple[str, str, str, str | None], set[str]]) -> dict[str, set[str]]:
     """Recipe hash → the runs using it: every product recording one of the (store, bucket, key,
-    version) ``versions`` (in ``object`` or ``retired_object``), each with the runs ``versions`` names, and,
-    recursively, every product named by such a product's recipe inputs."""
+    version) ``versions`` (in ``object`` or ``retired_object``; version ``None``: any version of the key), each
+    with the runs ``versions`` names, and, recursively, every product named by such a product's recipe inputs."""
     asked = [{"store": s, "bucket": b, "key": k, "version_id": v, "runs": sorted(runs)}
              for (s, b, k, v), runs in versions.items()]
     rows = await catalog._rows(conn, f"""
         WITH RECURSIVE used(recipe_hash, runs) AS (
           SELECT r.recipe_hash, a.v -> 'runs' FROM jsonb_array_elements(%s) a(v)
             JOIN {_RECORDED} r ON r.store = a.v->>'store' AND r.bucket = a.v->>'bucket' AND r.key = a.v->>'key'
-             AND r.version_id = a.v->>'version_id'
+             AND (a.v->>'version_id' IS NULL OR r.version_id = a.v->>'version_id')
           UNION
           SELECT r.recipe_hash, u.runs FROM used u JOIN catalog.product p ON p.recipe_hash = u.recipe_hash
             CROSS JOIN LATERAL jsonb_array_elements(coalesce(p.recipe->'inputs', '[]'::jsonb)) i
