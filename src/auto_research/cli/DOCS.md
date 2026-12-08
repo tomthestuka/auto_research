@@ -37,6 +37,10 @@ the run, and prints the root's last report (whether it was accepted, and its rat
   running"). How the run ended is its ledger's last line, `run.end {status}` (`finished`, `stopped`: exit
   130, `failed`: a crash, re-raised, `refused`: a refused resume or launch, re-raised), written by
   `run_research`; no `result.json` (retired, row L). Exit codes are unchanged.
+- `--requested-by {ui,cli,python}` (default `cli`, `graph.runtime.REQUESTERS`): who asked for this launch or
+  resume, passed as `run_research(requested_by=…)` and recorded on `run.start` and `run.resume`. A launcher
+  names itself on the backend's command line (`graph.detached._backend_argv`: `run_access` `ui`,
+  `run_research_nohup` `python`); a person typing the command records `cli`.
 - `--check FILE.json` (row C): the launch's no-model checks of `{request, topology, channel}`
   (`graph.runtime.check_launch`), printed as `[{path, message}]` (a JSON pointer into the file); exit 0 when
   none, 1 otherwise; runs nothing and writes nothing. `run_access.check` runs it as a subprocess.
@@ -97,3 +101,4 @@ the run, and prints the root's last report (whether it was accepted, and its rat
   (`hitl.resolve.CHANNELS`); `--check` refuses at `/channel` `auto`, an unknown name, a channel a detached run cannot
   use (`cli`) and one whose variables are unset (`hitl.resolve.channel_problem`, the one implementation).
 - 2026-12-07 — Row T4 (module ui_runtime): docs: `--check` described under Interfaces (it was only in the changelog).
+- 2026-12-08 — Row LV6b-R (module ui_e2e): `--requested-by {ui,cli,python}` (default `cli`), recorded on `run.start` and `run.resume` (user ruling).
