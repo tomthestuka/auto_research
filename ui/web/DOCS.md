@@ -302,7 +302,8 @@ so nothing of a draft outlives the page.
   `DuplicateDialog` (alertdialog: "Open it", "Launch as new run" posting the same body with `new_id: true`, "Resume
   it" only for `run_state` stopped, failed or died, then `resumeRun` and navigate, "Cancel"); 422 `Problems` listed
   as Check's (unless the draft changed meanwhile); any other refusal (a 500 `{reason}`: a backend past its launch wait
-  may still start) toasts its reason and refetches the runs list at once (main's ruling F2). Load, Check and Launch are disabled while a check or launch runs.
+  may still start) toasts its reason and refetches the runs list at once (main's ruling F2; guarded by Vitest only: in the browser the run shows up at the
+  10 s poll anyway, so no browser test can tell the refetch apart, main's ruling R1). Load, Check and Launch are disabled while a check or launch runs.
 - `validator.ts`: `CfworkerValidator` implements RJSF's `ValidatorType` over @cfworker/json-schema (Ajv's code
   generation is refused by the CSP): one cfworker `Validator` per (root, schema), built from deep copies (cfworker
   marks the objects it reads), each `#…` reference resolved against the root registered under a fixed base URI,
@@ -480,3 +481,4 @@ Run-view names (plan §4b, as built): region "Team map", region "Overseer", regi
   page (the session's and conversation's scroll effects returned Chromium's `scrollIntoView` Promise as their
   cleanup: "destroy_ is not a function"); a launch answered 500 refetches the runs list at once (main's
   ruling F2); a Vitest test each; the bundle rebuilt.
+- 2026-12-07 — Module ui_e2e ruling R1: the browser test of F2's refetch removed (it could not fail: the run appears at the 10 s poll); the Vitest test is its guard.

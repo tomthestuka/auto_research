@@ -29,7 +29,7 @@ Faked, and nothing else (the boundaries the in-process slow tests fake too):
 
 Environment: ``AR_RESUME_SCENARIO`` (a name in :data:`SCENARIOS`), ``AR_RESUME_LEG`` (1, 2, ...),
 ``AR_RESUME_KILL`` (JSON or empty), ``AR_RESUME_CALLS`` (a JSONL path), ``AR_UI_RELEASE`` (the folder
-:func:`released` watches), ``AR_UI_START_DELAY`` (seconds slept before the CLI starts); the configuration,
+:func:`released` watches); the configuration,
 runtime folder and stand-in keys as any process of a run reads them. The run's product CSV
 (``<run>/inputs/product.csv``) is written before the first leg's CLI starts, so a run launched from the
 browser, whose id is not known ahead, has it too.
@@ -446,8 +446,6 @@ ASK = "Which energy band should the ratio use?"
 REPLIED = "[Reply from the human]"
 #: The folder :func:`released` watches (``Team.release`` writes ``<folder>/<run id>``).
 RELEASE_ENV = "AR_UI_RELEASE"
-#: Seconds the backend sleeps before production's CLI starts (``late_backend``: past the launcher's wait).
-START_DELAY_ENV = "AR_UI_START_DELAY"
 
 
 def in_order(*steps: tuple[str | None, Any], spare: int = 20) -> list[Any]:
@@ -818,10 +816,6 @@ def install(argv: list[str]) -> None:
 
 
 if __name__ == "__main__":
-    if os.environ.get(START_DELAY_ENV):
-        import time
-
-        time.sleep(float(os.environ[START_DELAY_ENV]))
     install(sys.argv[1:])
     sys.argv = ["auto_research", *sys.argv[1:]]
     runpy.run_module("auto_research", run_name="__main__", alter_sys=True)

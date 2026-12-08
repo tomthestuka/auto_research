@@ -9,7 +9,8 @@ Playwright's Chromium, the UI server on loopback in this process, and a team of 
 - ``team(tmp_path, monkeypatch, scenario) -> Team``: production's detached runs on the fixture toolkit through
   ``tests/resume_backend.py``'s scenario ``scenario`` (one scaffold with ``tests/test_resume_e2e.py``:
   ``resume_backend.prepare``), the human channel production's ``ui`` (the backend keeps production's handler
-  for a run attended on ``ui``: the browser is the person), report formats ``jsonl`` and ``html``, the
+  for a run attended on ``ui``: the browser is the person; on any other channel its scripted connector
+  answers, and serves the legs of a scenario that name no human), report formats ``jsonl`` and ``html``, the
   human's window long enough for a person; every run it started is stopped (``/stop`` through its socket,
   else SIGTERM to its backend) and its lock released when its ``site`` closes; at the process's exit every
   backend it spawned that still lives gets SIGTERM (by pid, checked to be ours: a test that failed before its
@@ -33,9 +34,6 @@ Playwright's Chromium, the UI server on loopback in this process, and a team of 
   (every page of a ``Site.open`` context is watched from its creation).
 - ``older_request_run(team) -> run_id``: a stopped run whose ``run.start`` recorded a request today's
   ``ResearchRequest`` does not read (written through production's monitor).
-- ``late_backend(team, monkeypatch)``: the launcher's wait (``run_launch_wait_s``, 1 s) shorter than the
-  scripted backend's start (it sleeps 6 s before production's CLI), so the launch answers 500 while the
-  backend goes on to hold its lock.
 """
 
 from __future__ import annotations
@@ -72,6 +70,7 @@ _WATCH = ("document.addEventListener('securitypolicyviolation', (e) => console.e
 _TEAMS: list["Team"] = []
 
 
+# Module scope, not session: an open sync Playwright makes asyncio.run fail in later files on the same worker.
 @pytest.fixture(scope="module")
 def browser() -> Iterator[Any]:
     """Playwright's Chromium, headless: the pinned build, else ``$CHROMIUM``; skipped naming why."""
@@ -205,7 +204,7 @@ class Team:
             if not _gone(run_id, 60):
                 for pid in self.pids:
                     _terminate(pid)
-        for pid in self.pids:  # a backend not yet holding its lock (``late_backend``'s, asleep); checked ours
+        for pid in self.pids:  # a backend not yet holding its lock; checked ours
             _terminate(pid)
 
     # -- the seat form ----------------------------------------------------------------------------
@@ -410,15 +409,3 @@ def older_request_run(team: Team) -> str:
     _in_thread(write())
     assert run_access.run_summary(run_id).state == "stopped"
     return run_id
-
-
-def late_backend(team: Team, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The launcher waits 1 s for the backend's lock (``run_launch_wait_s``); the backend sleeps 6 s first."""
-    import yaml
-
-    from tests.resume_backend import START_DELAY_ENV
-
-    path = team.config / "orchestration.yaml"
-    settings = yaml.safe_load(path.read_text(encoding="utf-8"))
-    path.write_text(yaml.safe_dump({**settings, "run_launch_wait_s": 1}, sort_keys=False), encoding="utf-8")
-    monkeypatch.setenv(START_DELAY_ENV, "6")

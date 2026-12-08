@@ -201,23 +201,6 @@ def test_a_resume_of_a_run_recorded_in_an_older_shape_is_refused_with_why(tmp_pa
     assert not crew.running(run_id)
 
 
-def test_a_launch_that_fails_refreshes_the_runs_list(tmp_path, monkeypatch, browser):
-    """Main's ruling F2 (E1 review): a launch answered 500 (a backend past ``run_launch_wait_s`` may still
-    start) shows its reason and refetches the runs list at once, so a run that did start appears without a
-    second launch."""
-    from tests.ui_e2e import late_backend, site, team
-
-    expect = _expect()
-    crew = team(tmp_path, monkeypatch, "ui_hold")
-    late_backend(crew, monkeypatch)  # the backend takes its lock only after the launcher's wait gave up
-    with site(crew) as ui:
-        page = ui.open(browser, "/new")
-        page.get_by_role("textbox", name="Question").fill(QUESTION)
-        page.get_by_role("button", name="Launch").click()
-        expect(page.get_by_text(re.compile("held no run lock|may still be starting"))).to_be_visible(timeout=120_000)
-        expect(_run_link(page, "running")).to_be_visible(timeout=60_000)
-
-
 # ── the browser and the UI server come and go; the run does not ────────────────────────────
 
 
