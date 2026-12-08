@@ -635,10 +635,9 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
 | `RunMap`, `treeOf` | run/RunMap.tsx | the instance tree, overseer card, legend, banner |
 | `SessionPanel` | run/SessionPanel.tsx | the unit inspector: header, Activity / Brief / Details, the steer box and its reply |
 | `Tabs`, `TabsList`, `TabsTrigger`, `TabsContent`, `tabsListVariants` | components/ui/tabs.tsx | shadcn tabs (Radix) |
-| `RunMap`, `treeOf`, `PANEL_INSET` | run/RunMap.tsx | the instance tree, overseer chip, legend, banner; what an open inspector covers |
-| `SessionPanel` | run/SessionPanel.tsx | one unit's session and its steer box |
+| `RunMap`, `treeOf` | run/RunMap.tsx | the instance tree, overseer chip, legend, banner |
 | `Dock`, `DockProps`, `openQuery`, `awaitsHuman`, `waitingCount`, `LAUNCH_PING` | run/Dock.tsx | the run's dock: thread, Needs you, the message box and commands |
-| `FloatingPanel`, `FloatingPanelProps` | common/FloatingPanel.tsx | a panel floating over the map |
+| `FloatingPanel`, `FloatingPanelProps`, `PANEL_INSET` | common/FloatingPanel.tsx | a panel floating over the map; the room a map leaves for it (`AgentMap`'s `rightInset`) |
 | `usePalette`, `PaletteState` | store/palette.ts | whether the command palette is open, and its text |
 | `useSidebarChoice`, `SidebarChoice`, `sidebarOpen`, `SIDEBAR_KEY`, `WIDE` | store/sidebar.ts | the person's sidebar choice, else the width's |
 | `CommandPalette`, `CommandPaletteProps`, `PaletteGroup`, `PaletteItem` | common/CommandPalette.tsx | the ⌘K palette |
