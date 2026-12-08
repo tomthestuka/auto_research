@@ -1,24 +1,29 @@
-// One unit's session (row R, after ui/mockup's session-panel.tsx and session-items.tsx): its turns as the server
-// rebuilt them from the ledger, each entry drawn by its kind (texts it received, its model's text as markdown
-// with server-drawn boxes, a tool call that opens on its arguments and its result), the session's cost, and the
-// "Steer <unit>" box. Whether a steer can be sent is the server's flag (`can_steer`) and the run's state. Drawn
-// inside the run page's FloatingPanel, which is the region "Session <instance>" (module ui_attention row A); a
-// `/steer` typed in the thread leaves its words for the box in `store/steerDraft`.
-import { ArrowUp, ChevronRight, CircleX, FileText, Navigation, Sparkles, Wrench } from 'lucide-react'
+// One unit's inspector (module ui_attention row I, after the Figma / tldraw inspector): drawn inside the run page's
+// FloatingPanel, which is the region "Session <instance>" over the map's right part. A header (name, status, how
+// long in it, cost, model); tabs "Activity" (the turns as the server rebuilt them from the ledger, in plain words:
+// the model's text as markdown with server-drawn boxes, each tool call a collapsed line named by its short name,
+// each task one line "Brief received" opening the Brief tab), "Brief" (a task's brief as its receiver read it, the
+// text as sent behind "Show raw"; main's call C-3) and "Details" (definition, parent, instance, turns, the system
+// prompt collapsed); and at its foot the "Steer <unit>" box, whose reply shows under it (never a toast, never in
+// the thread). Whether a steer can be sent is the server's flag (`can_steer`) and the run's state; a `/steer`
+// typed in the thread leaves its words for the box in `store/steerDraft` (row A).
+import { ArrowUp, ChevronRight, FileText, MessageSquare, Navigation, Sparkles, Wrench } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { errorText, steer } from '@/api/client'
 import { useSession } from '@/api/queries'
 import { Cost } from '@/common/Cost'
+import { durationSince, useNow } from '@/common/relativeTime'
 import { Segments } from '@/common/Segments'
 import { StatusPill, statusWords } from '@/common/StatusDot'
 import { ValueBox } from '@/common/ValueBox'
 import { Button } from '@/components/ui/button'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import { useSteerDraft } from '@/store/steerDraft'
-import type { UnitSessionEntry, UnitSessionTurn, UnitUpdate } from '@/types/api'
+import type { UnitSession, UnitSessionEntry, UnitSessionTurn, UnitUpdate } from '@/types/api'
 import { isBox, type Segment } from '@/types/view'
-import { showError, showReply } from './notify'
 
 /** Segments as preformatted text: plain words as they read, boxes drawn (a tool's output is not markdown). */
 function Plain({ segments }: { segments: Segment[] }) {
@@ -30,66 +35,94 @@ function Label({ children }: { children: React.ReactNode }) {
 }
 
 const pre = 'overflow-x-auto rounded-md bg-muted/60 p-2 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap break-all'
+const chevron = 'size-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]/row:rotate-90'
+
+/** A task is a `user` entry the server read a brief from (row SV). */
+const isTask = (e: UnitSessionEntry) => e.kind === 'user' && e.brief != null
+
+/** A task with the turn it opened, numbered in the session's order (the Brief tab shows one of them). */
+interface Task { index: number; turn: string; entry: UnitSessionEntry }
+
+function tasksOf(session: UnitSession | undefined): Task[] {
+  const out: Task[] = []
+  for (const turn of session?.turns ?? []) {
+    for (const entry of turn.entries ?? []) if (isTask(entry)) out.push({ index: out.length, turn: turn.id, entry })
+  }
+  return out
+}
+
+// ---------- Activity ----------
 
 function ToolCall({ call, result }: { call: UnitSessionEntry; result: UnitSessionEntry | undefined }) {
-  const [open, setOpen] = useState(false)
   const name = call.name ?? '(unnamed tool)'
-  const toolkit = name.includes('.')
+  const shown = call.title ?? name
+  const toolkit = call.title != null || name.includes('.')
   const failed = result?.is_error === true
   return (
-    <div className={cn('rounded-lg border bg-card', failed && 'border-destructive/50')}>
-      <button type="button" className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left" onClick={() => setOpen(!open)} aria-expanded={open}>
-        <ChevronRight aria-hidden="true" className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
+    <Collapsible className={cn('group/row rounded-lg border bg-card', failed && 'border-destructive/50')}>
+      <CollapsibleTrigger className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
+        <ChevronRight aria-hidden="true" className={chevron} />
         {toolkit
           ? <Wrench aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
           : <Navigation aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />}
-        <span className="truncate font-mono text-[12px]">{name}</span>
-        {failed && <span className="ml-auto shrink-0 text-[10.5px] font-medium text-destructive">error</span>}
-        {!result && <span className="ml-auto shrink-0 text-[10.5px] text-muted-foreground">no result</span>}
-      </button>
-      {open && (
-        <div className="space-y-2 border-t px-3 py-2.5">
+        <span className="truncate font-mono text-[12px]">{shown}</span>
+        {failed && <span className="ml-auto shrink-0 text-[10.5px] font-medium text-destructive">failed</span>}
+        {!result && <span className="ml-auto shrink-0 text-[10.5px] text-muted-foreground">no result yet</span>}
+      </CollapsibleTrigger>
+      <CollapsibleContent className="space-y-2 border-t px-3 py-2.5">
+        {shown !== name && (
           <div>
-            <Label>Arguments</Label>
-            <pre className={pre}>{JSON.stringify(call.arguments ?? {}, null, 2)}</pre>
+            <Label>Tool</Label>
+            <p className="font-mono text-[11.5px] break-all text-muted-foreground">{name}</p>
           </div>
-          <div>
-            <Label>{failed ? 'Error' : 'Result'}</Label>
-            {result
-              ? <pre className={cn(pre, 'max-h-64 overflow-auto', failed && 'text-destructive')}><Plain segments={result.segments ?? []} /></pre>
-              : <p className="text-[12px] text-muted-foreground">No result recorded for this call.</p>}
-          </div>
+        )}
+        <div>
+          <Label>Arguments</Label>
+          <pre className={pre}>{JSON.stringify(call.arguments ?? {}, null, 2)}</pre>
         </div>
-      )}
-    </div>
+        <div>
+          <Label>{failed ? 'Error' : 'Result'}</Label>
+          {result
+            ? <pre className={cn(pre, 'max-h-64 overflow-auto', failed && 'text-destructive')}><Plain segments={result.segments ?? []} /></pre>
+            : <p className="text-[12px] text-muted-foreground">No result recorded for this call.</p>}
+        </div>
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
 
-function SystemText({ segments }: { segments: Segment[] }) {
-  const [open, setOpen] = useState(false)
-  return (
-    <div className="rounded-lg border bg-muted/30">
-      <button type="button" className="flex w-full items-center gap-1.5 px-3 py-1.5 text-left text-[11.5px] font-medium text-muted-foreground" onClick={() => setOpen(!open)} aria-expanded={open}>
-        <ChevronRight aria-hidden="true" className={cn('size-3.5 transition-transform', open && 'rotate-90')} /> System prompt
-      </button>
-      {open && <Segments segments={segments} className="border-t px-3 py-2.5" />}
-    </div>
-  )
-}
-
-/** One entry; a tool result is drawn inside its call (by `call_id`), so only a result with no call reaches here. */
-function Entry({ entry, results }: { entry: UnitSessionEntry; results: Map<string, UnitSessionEntry> }) {
+/** One Activity entry; a tool result is drawn inside its call (by `call_id`), so only a result with no call
+ *  reaches here. A system prompt and a task's text never do (Details and Brief hold them). */
+function Entry({ entry, results, task, onBrief }: {
+  entry: UnitSessionEntry
+  results: Map<string, UnitSessionEntry>
+  task: Task | undefined
+  onBrief(task: Task): void
+}) {
   const segments = entry.segments ?? []
+  if (task) {
+    return (
+      <button
+        type="button"
+        onClick={() => onBrief(task)}
+        className="flex w-full items-center gap-2 rounded-lg border border-l-2 border-l-foreground/40 bg-muted/30 px-2.5 py-1.5 text-left text-[12px] font-medium outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring/50"
+      >
+        <FileText aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+        Brief received
+        <ChevronRight aria-hidden="true" className="ml-auto size-3.5 shrink-0 text-muted-foreground" />
+      </button>
+    )
+  }
   switch (entry.kind) {
     case 'system':
-      return <SystemText segments={segments} />
+      return null
     case 'user':
       return (
-        <div className="rounded-lg border border-l-2 border-l-foreground/40 bg-muted/30 px-3 py-2.5">
+        <div className="rounded-lg border bg-muted/30 px-3 py-2.5">
           <p className="mb-1 flex items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground">
-            <FileText aria-hidden="true" className="size-3.5" /> Received
+            <MessageSquare aria-hidden="true" className="size-3.5" /> Received
           </p>
-          {/* a brief can run to pages: it keeps its own scroll, so the turn's work stays in view */}
+          {/* a text can run to pages: it keeps its own scroll, so the turn's work stays in view */}
           <Segments segments={segments} className="max-h-72 overflow-y-auto pr-1 [overflow-wrap:anywhere]" />
         </div>
       )
@@ -97,7 +130,7 @@ function Entry({ entry, results }: { entry: UnitSessionEntry; results: Map<strin
       return (
         <div className="flex gap-2.5">
           <Sparkles aria-hidden="true" className="mt-1 size-3.5 shrink-0 text-muted-foreground" />
-          <Segments segments={segments} className="min-w-0 flex-1" />
+          <Segments segments={segments} className="min-w-0 flex-1 [overflow-wrap:anywhere]" />
         </div>
       )
     case 'tool_call':
@@ -105,37 +138,143 @@ function Entry({ entry, results }: { entry: UnitSessionEntry; results: Map<strin
     case 'tool_result':
       return (
         <div className={cn('rounded-lg border bg-card px-3 py-2', entry.is_error && 'border-destructive/50')}>
-          <Label>
-            {entry.is_error && <CircleX aria-hidden="true" className="mr-1 inline size-3 text-destructive" />}
-            {entry.is_error ? 'Error' : 'Result'} of {entry.name ?? 'a call'}
-          </Label>
-          <pre className={cn(pre, entry.is_error && 'text-destructive')}><Plain segments={segments} /></pre>
+          <Label>{entry.is_error ? 'Failed' : 'Result of'} {entry.title ?? entry.name ?? 'a call'}</Label>
+          <pre className={cn(pre, 'max-h-64 overflow-auto', entry.is_error && 'text-destructive')}><Plain segments={segments} /></pre>
         </div>
       )
   }
 }
 
-function Turn({ turn }: { turn: UnitSessionTurn }) {
+function Turn({ turn, tasks, onBrief }: { turn: UnitSessionTurn; tasks: Map<UnitSessionEntry, Task>; onBrief(task: Task): void }) {
   const entries = turn.entries ?? []
   const calls = new Set(entries.filter((e) => e.kind === 'tool_call' && e.call_id).map((e) => e.call_id as string))
   const results = new Map<string, UnitSessionEntry>()
   for (const e of entries) if (e.kind === 'tool_result' && e.call_id && calls.has(e.call_id)) results.set(e.call_id, e)
   return (
-    <section className="pb-2">
-      <div className="sticky top-0 z-10 flex items-center gap-2 border-b bg-background/95 px-4 py-1.5 text-[11.5px] backdrop-blur">
-        <span className="font-mono font-medium">{turn.id}</span>
-        {turn.task_receipt && <span className="font-mono text-muted-foreground">{turn.task_receipt}</span>}
+    <section aria-label={`Turn ${turn.id}`} className="space-y-3 px-4 pt-3 pb-1">
+      <div className="flex items-center gap-2 text-[10.5px] text-muted-foreground" aria-hidden="true">
+        <span className="h-px flex-1 bg-border" />
+        <span className="font-mono">{turn.id}</span>
+        <span className="h-px flex-1 bg-border" />
       </div>
-      <div className="space-y-3 px-4 pt-3">
-        {entries.map((entry, i) =>
-          entry.kind === 'tool_result' && entry.call_id && results.get(entry.call_id) === entry
-            ? null
-            : <Entry key={i} entry={entry} results={results} />,
-        )}
-      </div>
+      {entries.map((entry, i) =>
+        entry.kind === 'system' || (entry.kind === 'tool_result' && entry.call_id && results.get(entry.call_id) === entry)
+          ? null
+          : <Entry key={i} entry={entry} results={results} task={tasks.get(entry)} onBrief={onBrief} />,
+      )}
     </section>
   )
 }
+
+function Activity({ unit, session, tasks, onBrief }: {
+  unit: UnitUpdate
+  session: ReturnType<typeof useSession>
+  tasks: Task[]
+  onBrief(task: Task): void
+}) {
+  const turns = session.data?.turns ?? []
+  const byEntry = new Map(tasks.map((t) => [t.entry, t]))
+  const scroller = useRef<HTMLDivElement>(null)
+  const count = turns.reduce((n, t) => n + (t.entries?.length ?? 0), 0)
+  // to the end on new entries; a block body (DOCS "Effects return nothing"), and the scroller itself moved, so
+  // no ancestor (the map's own box) is scrolled
+  useEffect(() => {
+    const box = scroller.current
+    if (box) box.scrollTop = box.scrollHeight
+  }, [unit.instance, count])
+  return (
+    <div ref={scroller} className="h-full overflow-y-auto pb-3">
+      {session.isPending && <p className="px-4 py-3 text-[13px] text-muted-foreground">Loading the session…</p>}
+      {session.isError && <p role="alert" className="px-4 py-3 text-[13px] text-destructive">{errorText(session.error)}</p>}
+      {session.isSuccess && turns.length === 0 && (
+        <div className="grid h-full place-items-center px-8 text-center">
+          <div>
+            <p className="text-sm font-medium">No turns yet</p>
+            <p className="mt-1 text-[13px] text-muted-foreground">{unit.instance} starts when its parent briefs it. Its turns appear here as they happen.</p>
+          </div>
+        </div>
+      )}
+      {turns.map((turn, i) => <Turn key={`${i}:${turn.id}`} turn={turn} tasks={byEntry} onBrief={onBrief} />)}
+    </div>
+  )
+}
+
+// ---------- Brief ----------
+
+function Brief({ unit, session, task }: { unit: UnitUpdate; session: ReturnType<typeof useSession>; task: Task | undefined }) {
+  const [raw, setRaw] = useState(false)
+  if (!task) {
+    return (
+      <p className="px-4 py-3 text-[13px] text-muted-foreground">
+        {session.isPending ? 'Loading the session…' : `No brief yet: ${unit.instance} has not been briefed.`}
+      </p>
+    )
+  }
+  return (
+    <div className="h-full overflow-y-auto px-4 py-3">
+      <div className="mb-2 flex items-center gap-2">
+        <p className="min-w-0 flex-1 truncate text-[11.5px] text-muted-foreground">
+          Received in turn <span className="font-mono">{task.turn}</span>
+        </p>
+        <Button variant="outline" size="sm" className="h-6 px-2 text-[11px]" aria-pressed={raw} onClick={() => setRaw(!raw)}>
+          Show raw
+        </Button>
+      </div>
+      {raw
+        ? <pre className={pre}><Plain segments={task.entry.segments ?? []} /></pre>
+        : <Segments segments={task.entry.brief ?? []} className="[overflow-wrap:anywhere]" />}
+    </div>
+  )
+}
+
+// ---------- Details ----------
+
+function Fact({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="grid grid-cols-[6.5rem_1fr] gap-2 py-1">
+      <dt className="text-[11.5px] text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 text-[12px] font-medium break-all">{children}</dd>
+    </div>
+  )
+}
+
+function Details({ unit, session }: { unit: UnitUpdate; session: ReturnType<typeof useSession> }) {
+  const turns = session.data?.turns ?? []
+  // the latest turn's system prompt: what the unit reads now
+  const system = turns.flatMap((t) => t.entries ?? []).filter((e) => e.kind === 'system').at(-1)
+  return (
+    <div className="h-full space-y-3 overflow-y-auto px-4 py-3">
+      <dl>
+        <Fact label="Definition">{unit.definition}</Fact>
+        <Fact label="Parent">{unit.parent ?? 'none'}</Fact>
+        <Fact label="Instance"><span className="font-mono">{unit.instance}</span></Fact>
+        <Fact label="Turns">
+          {turns.length === 0
+            ? <span className="font-normal text-muted-foreground">{session.isPending ? 'loading…' : 'none yet'}</span>
+            : (
+              <ul className="space-y-0.5 font-mono font-normal">
+                {turns.map((t, i) => (
+                  <li key={`${i}:${t.id}`}>{t.id}{t.task_receipt && <span className="text-muted-foreground"> · {t.task_receipt}</span>}</li>
+                ))}
+              </ul>
+            )}
+        </Fact>
+      </dl>
+      {system && (
+        <Collapsible className="group/row rounded-lg border bg-muted/30">
+          <CollapsibleTrigger className="flex w-full items-center gap-1.5 rounded-lg px-3 py-1.5 text-left text-[11.5px] font-medium text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
+            <ChevronRight aria-hidden="true" className={chevron} /> System prompt
+          </CollapsibleTrigger>
+          <CollapsibleContent className="border-t px-3 py-2.5">
+            <Segments segments={system.segments ?? []} className="[overflow-wrap:anywhere]" />
+          </CollapsibleContent>
+        </Collapsible>
+      )}
+    </div>
+  )
+}
+
+// ---------- Steer ----------
 
 /** Why the steer box is off, in words (the decision is `can_steer` and the run's state). */
 function steerOff(unit: UnitUpdate, running: boolean): string {
@@ -171,6 +310,8 @@ function SteerBox({ runId, unit, running }: { runId: string; unit: UnitUpdate; r
     box.current?.focus()
   }, [draft, unit.instance])
   const [busy, setBusy] = useState(false)
+  // the server's answer to the last steer, shown under the box (ok or refused)
+  const [reply, setReply] = useState<{ ok: boolean; text: string } | null>(null)
   const reachable = running && unit.can_steer
   const name = `Steer ${unit.instance}`
   const send = async () => {
@@ -178,20 +319,21 @@ function SteerBox({ runId, unit, running }: { runId: string; unit: UnitUpdate; r
     const t = sent.trim()
     if (!t || !reachable || busy) return
     setBusy(true)
+    setReply(null)
     try {
-      const reply = await steer(runId, { to: unit.instance, text: t })
-      showReply(reply)
+      const answer = await steer(runId, { to: unit.instance, text: t })
+      setReply({ ok: answer.ok, text: answer.text })
       // emptied only when the server took it and the box still holds what was sent
-      if (reply.ok) setText((current) => (current === sent ? '' : current))
+      if (answer.ok) setText((current) => (current === sent ? '' : current))
     } catch (error) {
       // the words stay in the box
-      showError(error)
+      setReply({ ok: false, text: errorText(error) })
     } finally {
       setBusy(false)
     }
   }
   return (
-    <div className="border-t bg-background p-3">
+    <div className="shrink-0 border-t bg-background p-3">
       <div className={cn('rounded-xl border bg-card shadow-xs focus-within:ring-2 focus-within:ring-ring/40', !reachable && 'opacity-60')}>
         <Textarea
           ref={box}
@@ -207,7 +349,7 @@ function SteerBox({ runId, unit, running }: { runId: string; unit: UnitUpdate; r
           }}
           placeholder={reachable ? `${name}…` : steerOff(unit, running)}
           rows={1}
-          className="min-h-11 resize-none border-0 bg-transparent px-3 py-2.5 text-[13px] shadow-none focus-visible:ring-0 dark:bg-transparent"
+          className="max-h-32 min-h-11 resize-none border-0 bg-transparent px-3 py-2.5 text-[13px] shadow-none focus-visible:ring-0 dark:bg-transparent"
         />
         <div className="flex items-center justify-between px-2 pb-2">
           <span className="pl-1 text-[11px] text-muted-foreground">{reachable ? 'Direction, not evidence: it mints no receipt.' : ''}</span>
@@ -216,60 +358,83 @@ function SteerBox({ runId, unit, running }: { runId: string; unit: UnitUpdate; r
           </Button>
         </div>
       </div>
+      {reply && (
+        <p role="status" className={cn('mt-1.5 px-1 text-[12px] [overflow-wrap:anywhere]', reply.ok ? 'text-muted-foreground' : 'text-destructive')}>
+          {reply.text}
+        </p>
+      )}
     </div>
   )
 }
 
-function Fact({ label, children }: { label: string; children: React.ReactNode }) {
+// ---------- the inspector ----------
+
+type Tab = 'activity' | 'brief' | 'details'
+
+function Header({ unit, running, cost }: { unit: UnitUpdate; running: boolean; cost: number }) {
+  const now = useNow()
+  // a stopped unit shows no time: a unit read stopped because the run died keeps its last working row's time (row SV)
+  const since = unit.status === 'stopped' ? null : durationSince(unit.since, now)
   return (
-    <div className="min-w-0">
-      <p className="text-[10.5px] text-muted-foreground">{label}</p>
-      <p className="text-[12px] font-medium whitespace-nowrap">{children}</p>
+    <div className="shrink-0 border-b px-4 pt-3 pb-2.5">
+      <div className="flex items-center gap-2">
+        <h2 className="min-w-0 truncate text-[15px] font-semibold">{unit.instance}</h2>
+        <StatusPill value={unit.status} live={running}>
+          {unit.status === 'stopped' && unit.stopped_by
+            ? `stopped by ${unit.stopped_by}`
+            : <span className="inline-block first-letter:uppercase">{statusWords(unit.status)}</span>}
+        </StatusPill>
+        {since && <span className="shrink-0 text-[11.5px] text-muted-foreground tabular-nums">for {since}</span>}
+        <Cost usd={cost} className="ml-auto shrink-0 font-mono text-[13px] font-medium" />
+      </div>
+      {unit.model && <p className="mt-1 truncate font-mono text-[11.5px] text-muted-foreground" title="Model">{unit.model}</p>}
     </div>
   )
 }
 
 export function SessionPanel({ runId, unit, running }: { runId: string; unit: UnitUpdate; running: boolean }) {
   const session = useSession(runId, unit.instance)
-  const turns = session.data?.turns ?? []
-  const end = useRef<HTMLDivElement>(null)
-  const count = turns.reduce((n, t) => n + (t.entries?.length ?? 0), 0)
-  // a block body: Chromium's scrollIntoView answers a Promise, which an arrow would hand React as a cleanup
-  useEffect(() => {
-    end.current?.scrollIntoView?.({ block: 'end' })
-  }, [unit.instance, count])
+  const tasks = tasksOf(session.data)
+  const [tab, setTab] = useState<Tab>('activity')
+  // the task the Brief tab shows: the one a "Brief received" line opened, else the latest
+  const [chosen, setChosen] = useState<number | null>(null)
+  const task = (chosen === null ? undefined : tasks[chosen]) ?? tasks.at(-1)
+  const trigger = 'flex-none px-2.5 text-[12.5px]'
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="border-b px-4 pt-3 pb-3">
-        <div className="flex items-center gap-2">
-          <h2 className="truncate text-[15px] font-semibold">{unit.instance}</h2>
-          <StatusPill value={unit.status} live={running}>
-            {unit.status === 'stopped' && unit.stopped_by
-              ? `stopped by ${unit.stopped_by}`
-              : <span className="inline-block first-letter:uppercase">{statusWords(unit.status)}</span>}
-          </StatusPill>
-          <Cost usd={session.data?.cost_usd ?? unit.cost_usd} className="ml-auto font-mono text-[13px] font-medium" />
-        </div>
-        <div className="mt-2.5 flex flex-wrap gap-x-6 gap-y-2">
-          <Fact label="Definition">{unit.definition}</Fact>
-          {unit.model && <Fact label="Model">{unit.model}</Fact>}
-          <Fact label="Parent">{unit.parent ?? 'none'}</Fact>
-        </div>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {session.isPending && <p className="px-4 py-3 text-[13px] text-muted-foreground">Loading the session…</p>}
-        {session.isError && <p role="alert" className="px-4 py-3 text-[13px] text-destructive">{errorText(session.error)}</p>}
-        {session.isSuccess && turns.length === 0 && (
-          <div className="grid h-full place-items-center px-8 text-center">
-            <div>
-              <p className="text-sm font-medium">No turns yet</p>
-              <p className="mt-1 text-[13px] text-muted-foreground">{unit.instance} starts when its parent briefs it. Its turns appear here as they happen.</p>
-            </div>
-          </div>
-        )}
-        {turns.map((turn, i) => <Turn key={`${i}:${turn.id}`} turn={turn} />)}
-        <div ref={end} className="h-2" />
-      </div>
+      <Header unit={unit} running={running} cost={session.data?.cost_usd ?? unit.cost_usd} />
+      <Tabs
+        value={tab}
+        onValueChange={(value) => {
+          // a tab chosen by hand shows the latest brief
+          setChosen(null)
+          setTab(value as Tab)
+        }}
+        className="min-h-0 flex-1 gap-0"
+      >
+        <TabsList variant="line" className="h-9 w-full shrink-0 justify-start rounded-none border-b px-2">
+          <TabsTrigger value="activity" className={trigger}>Activity</TabsTrigger>
+          <TabsTrigger value="brief" className={trigger}>Brief</TabsTrigger>
+          <TabsTrigger value="details" className={trigger}>Details</TabsTrigger>
+        </TabsList>
+        <TabsContent value="activity" className="min-h-0">
+          <Activity
+            unit={unit}
+            session={session}
+            tasks={tasks}
+            onBrief={(t) => {
+              setChosen(t.index)
+              setTab('brief')
+            }}
+          />
+        </TabsContent>
+        <TabsContent value="brief" className="min-h-0">
+          <Brief key={task?.index ?? -1} unit={unit} session={session} task={task} />
+        </TabsContent>
+        <TabsContent value="details" className="min-h-0">
+          <Details unit={unit} session={session} />
+        </TabsContent>
+      </Tabs>
       <SteerBox key={unit.instance} runId={runId} unit={unit} running={running} />
     </div>
   )
