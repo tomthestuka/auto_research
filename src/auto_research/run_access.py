@@ -633,7 +633,7 @@ def launch(request: Any, topology: Any, *, channel: str = "ui", run_id: str | No
     directory = run_dir(rid)
     try:
         _default_launcher(request, rid, directory, chatter=10, report_formats=None, human_channel=channel,
-                          topology=topology_file(directory, topology))
+                          topology=topology_file(directory, topology), requested_by="ui")
     except _start_errors() as exc:
         raise _start_failure(exc) from exc
     return rid
@@ -672,7 +672,7 @@ def resume(run_id: str) -> None:
     before, log_before = ledger_end(path), (log.stat().st_size if log.is_file() else 0)
     try:
         _default_launcher(request, run_id, run_dir(run_id), chatter=10, report_formats=None, human_channel=channel,
-                          resume=True)
+                          resume=True, requested_by="ui")
     except RunDied as exc:
         reason = _logged_refusal(log, log_before)
         if reason is not None:

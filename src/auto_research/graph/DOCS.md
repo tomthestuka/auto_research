@@ -70,13 +70,18 @@ nothing re-spawns recursively.
 ## Interfaces / Contracts
 - `async run_research(request, *, topology=None, retrieval=None, chatter=10, monitor=None,
   monitor_jsonl=None, report_formats=None, human_handler=None, human_channel=None, run_id=None,
-  resume=False, install_signal_handlers=False) -> ResearchRun` — the monitored
+  resume=False, install_signal_handlers=False, requested_by='python') -> ResearchRun` — the monitored
   entry. `topology`: a `Topology`, its serialized mapping, or a YAML/JSON file's path (default the
   configuration's, `configured_topology`), filled by `launch_topology`; checked at launch before any
   model call (`check_seat_topology`, recorded `unit.seat.refused`), its seats held for the preflight
   (`units.definitions.launch_seats`: the checks reading grants, toolkits and stores read each seat with
   its edits beside the templates), recorded on `run.start` (`topology`,
-  `request`, `report_formats`, `report_jobs`, `ledger_format`, `overseer`). Resolves the human channel
+  `request`, `report_formats`, `report_jobs`, `ledger_format`, `overseer`, `requested_by`). `requested_by`
+  names who asked for this launch or resume, one of `REQUESTERS` (`ui`: the UI server's `run_access`; `cli`:
+  `python -m auto_research` typed by a person; `python`: code or a notebook, the default), recorded on
+  `run.start` and `run.resume` as told (the detached backend by its `--requested-by`), never read from the
+  environment; record only (a resume compares nothing on it; nothing reads it yet; a ledger without it, older than this row, reads `unknown` to a reader); another
+  value raises `ValueError` before anything is written. Resolves the human channel
   (`hitl.resolve_handler`), builds the `RunMonitor` before the preflight (each check lands as
   `preflight.<name>`), installs the run's cost meter, binds the toolkit contract, the stores and the
   report jobs, prunes dead coding sessions and pinned toolkit views, wires the seats (`wire_seats`)
@@ -166,7 +171,9 @@ nothing re-spawns recursively.
   run's `monitor.jsonl`; output is rebuilt from the ledger (`run_outcome(run_dir)`: the deciding
   `run.end`, the last not `refused`, and the `run.finish` before it; `reconstruct_run`: `stopped` raises
   `UserInterruptionError`, `failed` or only `refused` ends raise `RunDied`). The launcher
-  (`_default_launcher`) spawns `_backend_argv(...)` orphaned and returns its pid once the backend holds
+  (`_default_launcher`, `requested_by='python'`) spawns `_backend_argv(...)` (always naming
+  `--requested-by`: `python` from `run_research_nohup`, launch and resume alike; `ui` from `run_access`)
+  orphaned and returns its pid once the backend holds
   the run's lock (`await_backend_lock`: a backend that exits first raises `RunDied` naming its log at
   once; none within `run_launch_wait_s`, `env.RuntimeTimeouts`, raises `RunDied` too). `human_channel='cli'` is rejected (no stdin). `resume=True` re-launches a dead,
   failed or stopped backend under `--resume` (its argv names no request, topology or format; a
@@ -458,3 +465,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   `resolve_run_id` holds a named run to.
 - 2026-12-07 — Row T4 (module ui_runtime): `_tell_human_of_fault` notices a fault once (`HarnessFault.noticed`, main's ruling 3); docs: `check_launch` in the dictionary.
 - 2026-12-08 — Row LV6b-P2 (module ui_e2e): `run_research`'s launch and resume close a killed launch's ping (`hitl.resolve.close_killed_pings`) after the UI socket opens and before `RunLaunch.start` and the preflight.
+- 2026-12-08 — Row LV6b-R (module ui_e2e): `run.start` and `run.resume` record `requested_by` (`ui`, `cli`, `python`; `REQUESTERS`): `run_research(requested_by='python')`, the detached launcher's `--requested-by` (`run_research_nohup` `python`, `run_access` `ui`); record only, an older ledger reads `unknown` (user ruling).

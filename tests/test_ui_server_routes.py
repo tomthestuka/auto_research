@@ -431,7 +431,6 @@ def test_a_resume_whose_start_fails_is_500_with_why(tmp_path, monkeypatch):
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="row LV6b-R (ui_e2e): run.start and run.resume name who asked")
 def test_a_run_started_from_python_records_that_python_asked(tmp_path, monkeypatch):
     """Row LV6b-R: ``run_research`` called from code (here a scripted run, ``tests/ui_server_runs.py``) records
     ``requested_by: python`` on ``run.start``."""

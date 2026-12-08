@@ -459,6 +459,24 @@ def test_a_resume_reopens_the_channel_its_launch_recorded(runtime, launched, att
     assert [(c["run_id"], c["human_channel"], c["resume"]) for c in launched] == [("r8", channel, True)]
 
 
+def test_a_launch_and_a_resume_tell_the_backend_the_ui_asked(runtime, launched):
+    """Row LV6b-R (review D2): ``run_access`` names itself to the launcher (``requested_by="ui"``), which puts it
+    on the backend's command line (``--requested-by``), so ``run.start``/``run.resume`` record ``ui`` (the
+    browser test pins the ledger; this pins the path at the quick tier)."""
+    from auto_research import run_access
+    from auto_research.graph import detached
+
+    rid = run_access.launch(ResearchRequest(question="q"), None, channel="none", new_id=True)
+    monitor = _started("r9", attended=False)
+    _record(monitor, "run.end", {"status": "stopped"})
+    run_access.resume("r9")
+    assert [(c["run_id"], c.get("requested_by")) for c in launched] == [(rid, "ui"), ("r9", "ui")]
+    for resume in (False, True):
+        argv = detached._backend_argv("q", "r", chatter=10, report_formats=None, human_channel="none",
+                                      resume=resume, requested_by="ui")
+        assert argv[argv.index("--requested-by") + 1] == "ui"
+
+
 @pytest.mark.parametrize(("code", "out", "problems"), [
     (0, "[]", []), (1, '[{"path": "/channel", "message": "unset"}]', [("/channel", "unset")]),
     (1, "", None), (1, "[]", None), (0, '[{"path": "/x", "message": "m"}]', None), (2, "[]", None), (0, "oops", None)])

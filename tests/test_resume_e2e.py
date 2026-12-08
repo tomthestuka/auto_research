@@ -844,7 +844,6 @@ def test_a_resume_attended_otherwise_than_its_launch_is_refused_naming_the_chann
 
 
 @pytest.mark.slow  # two detached backends, two spawned children
-@pytest.mark.xfail(strict=True, reason="row LV6b-R (ui_e2e): run.start and run.resume name who asked")
 def test_a_reviewer_only_run_builds_its_team_by_spawn_is_killed_and_resumes_to_the_human(tmp_path, monkeypatch):
     """Step 6a row X: a topology launched from code, the reviewer alone (``schemas.topology.reviewer_only``),
     through production's CLI and its launch checks: the reviewer spawns a librarian and an analyst, which
@@ -888,7 +887,6 @@ def test_a_reviewer_only_run_builds_its_team_by_spawn_is_killed_and_resumes_to_t
     assert [r["event"] for r in rows].count("run.finish") == 1 and len(_of(rows, "run.resume")) == 1
 
 
-@pytest.mark.xfail(strict=True, reason="row LV6b-R (ui_e2e): run.start and run.resume name who asked")
 def test_a_run_typed_at_the_shell_records_that_the_cli_asked(tmp_path, monkeypatch):
     """Row LV6b-R: ``python -m auto_research`` typed by a person (no launcher's word on its command line) records
     ``requested_by: cli`` on ``run.start``. The backend is production's CLI through ``tests.resume_backend`` (the

@@ -1278,6 +1278,7 @@ async def run_research(
     run_id: str | None = None,
     resume: bool = False,
     install_signal_handlers: bool = False,
+    requested_by: str = "python",
 ) -> ResearchRun:
     """Run ``request`` on ``topology`` and return the root's last report, the final state and the monitor.
 
@@ -1331,9 +1332,18 @@ async def run_research(
     (``monitor.events.RUN_END``): ``finished``, ``stopped`` (a stop), ``failed`` (after ``run.start``) or
     ``refused`` (before it: a refused resume, topology, preflight, store or UI socket). The run's UI socket
     (``hitl.ui.RunSocket``, contract A) serves from before the preflight to just before ``run.end``.
+
+    ``requested_by`` names who asked for this launch or resume, one of :data:`REQUESTERS`: ``python`` (code
+    or a notebook calling this, the default), ``cli`` (``python -m auto_research`` typed by a person), ``ui``
+    (the UI server's ``run_access``); the detached backend is told it on its command line by whoever started
+    it. It is recorded on ``run.start`` and ``run.resume`` (record only: a resume compares nothing on it;
+    nothing reads it yet, and a ledger without it, older than row LV6b-R, reads ``unknown`` to a reader).
+    Another value raises ``ValueError`` before anything is written.
     """
     from auto_research.run_access import new_run_id
 
+    if requested_by not in REQUESTERS:
+        raise ValueError(f"requested_by {requested_by!r}: one of {', '.join(REQUESTERS)}")
     run_id = run_id or new_run_id()
     with hold_run(run_id, resume=resume):
         ending = _RunEnd(monitor=monitor)
@@ -1343,7 +1353,7 @@ async def run_research(
                 request, topology=topology, retrieval=retrieval, chatter=chatter, monitor=monitor,
                 monitor_jsonl=monitor_jsonl, report_formats=report_formats, human_handler=human_handler,
                 human_channel=human_channel, run_id=run_id, resume=resume,
-                install_signal_handlers=install_signal_handlers, ending=ending,
+                install_signal_handlers=install_signal_handlers, ending=ending, requested_by=requested_by,
             )
             status = "finished"
             return run
@@ -1356,6 +1366,12 @@ async def run_research(
             raise
         finally:
             await _end_ledger(ending, run_id, monitor_jsonl, status, error)
+
+
+#: Who may ask for a launch or resume (``run.start``/``run.resume`` ``requested_by``, row LV6b-R): the UI
+#: server (``run_access``), a person at the shell (``python -m auto_research``), code (``run_research``,
+#: ``run_research_nohup``).
+REQUESTERS = ("ui", "cli", "python")
 
 
 @dataclass
@@ -1426,6 +1442,7 @@ async def _run_research(
     resume: bool,
     install_signal_handlers: bool,
     ending: _RunEnd,
+    requested_by: str,
 ) -> ResearchRun:
     """:func:`run_research`'s body, inside the run's lock; ``ending`` takes what its end reads."""
     # The `.env` first ([F31]): a connector reads its variables when it is built, so a channel configured
@@ -1677,6 +1694,8 @@ async def _run_research(
                 # attended otherwise is refused.
                 "human_attended": human_handler is not None,
                 "human_channel": _channel_name(human_handler),
+                # Who asked for this launch or resume (row LV6b-R): ui, cli or python; record only.
+                "requested_by": requested_by,
                 # Whether the run holds the overseer (row ON: every launch does); a resume runs as recorded.
                 "overseer": overseer,
                 # The litellm price map the run is priced at (preflight `model_prices`); a resume
@@ -1752,7 +1771,7 @@ async def _run_research(
                     summary=(f"Resuming at the root's turn {start.n}" if start.resumed
                              else "Resume requested but the root never started — starting fresh"),
                     data={"run_id": run_id, "route_turn": start.n, "reply": start.reply is not None,
-                          "ended": start.ended},
+                          "ended": start.ended, "requested_by": requested_by},
                 )
                 if start.ended is None:  # an ended route resumes nothing: the run only ends (review S1 3)
                     await _start_resumed(wired)
