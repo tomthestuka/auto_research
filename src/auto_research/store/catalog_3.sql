@@ -111,9 +111,18 @@ CREATE FUNCTION catalog._latest_retire(hash text, OUT id bigint, OUT unit jsonb)
    WHERE e.action = 'retire' AND e.recipe_hash = hash ORDER BY e.id DESC LIMIT 1
 $$;
 
+-- Whether the deletion of a product's latest retire is recorded (a `retire.deleted` event after it).
+CREATE FUNCTION catalog._retire_deleted(hash text) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT FROM catalog.event e WHERE e.action = 'retire.deleted' AND e.recipe_hash = hash
+                    AND e.id > coalesce((catalog._latest_retire(hash)).id, 0))
+$$;
+
 -- Claim a recipe before running it (catalog_2.sql's, with one change): a product a unit retired
--- (its latest `retire` event names a unit) is made again: claimed by the caller, generation + 1, event
--- `claim.reproduce`. A product the human retired still answers `retired`: it is never made again.
+-- (its latest `retire` event names a unit) is made again once that retire's deletion is recorded:
+-- claimed by the caller, generation + 1, event `claim.reproduce`; until then it answers `retired`, its
+-- reason saying the deletion is under way (a deletion lists the store for versions naming the recipe, so
+-- a production started before it ends would lose its uploads; review F1). A product the human retired
+-- still answers `retired`: it is never made again.
 CREATE OR REPLACE FUNCTION catalog.claim(recipe jsonb, lease interval DEFAULT interval '1 hour') RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = catalog, pg_temp AS $$
 DECLARE
@@ -153,6 +162,11 @@ BEGIN
     -- product the human retired stays retired
     PERFORM catalog._log('claim.' || p.state, h, '{}');
     RETURN jsonb_build_object('status', p.state, 'recipe_hash', h, 'reason', p.reason);
+  ELSIF p.state = 'retired' AND NOT catalog._retire_deleted(h) THEN
+    PERFORM catalog._log('claim.retired', h, jsonb_build_object('deletion', 'under way'));
+    RETURN jsonb_build_object('status', 'retired', 'recipe_hash', h, 'reason',
+      format('%s; the deletion of its bytes is under way, and it is made again once that deletion is recorded '
+             '(the next launch completes a deletion cut short)', p.reason));
   ELSIF p.state = 'claimed' AND p.owner <> me AND p.lease_until > clock_timestamp() THEN
     PERFORM catalog._log('claim.in_progress', h, jsonb_build_object('owner', p.owner));
     RETURN jsonb_build_object('status', 'in_progress', 'recipe_hash', h, 'owner', p.owner,
@@ -187,7 +201,8 @@ DROP FUNCTION catalog.retire_done(text, jsonb, jsonb);
 -- `unit` ({run, instance}; `_retire_caller`). State 'retired', its reason kept, one `retire` event (reason,
 -- previous state, every object it recorded, the pointer move, `by`: the unit or null), and its object rows
 -- moved into `retired_object` under that event. A unit's retire of a product the human ingested
--- (`toolkit_commit` 'human-ingest') is refused: it cannot be made again. Refused as well: a blank reason,
+-- (`toolkit_commit` 'human-ingest') is refused: it cannot be made again; so is a unit's retire of a
+-- product the reconciler found nondeterministic: the human decides it (review F3). Refused as well: a blank reason,
 -- an unknown or already retired product, a live claim (an expired claim may be retired: its owner's late
 -- commit or fail, and the reconciler's adopt_orphan, all need the claimed state). When the product is
 -- current for its (bucket, kind, subject), the pointer moves in the same transaction to `replacement` (a
@@ -221,6 +236,10 @@ BEGIN
   IF p.state = 'claimed' AND p.lease_until > clock_timestamp() THEN
     RAISE EXCEPTION 'retire refused: product % is being made (claimed by % until %); retire it once it is committed, failed or its claim has expired',
       retire.hash, p.owner, p.lease_until USING ERRCODE = 'invalid_parameter_value';
+  END IF;
+  IF unit IS NOT NULL AND p.state = 'nondeterministic' THEN
+    RAISE EXCEPTION 'retire refused: the reconciler found product % nondeterministic, so the human decides what becomes of it',
+      retire.hash USING ERRCODE = 'invalid_parameter_value';
   END IF;
   IF unit IS NOT NULL AND p.toolkit_commit = 'human-ingest' THEN
     RAISE EXCEPTION 'retire refused: product % was ingested by the human, so no tool makes it again; the human retires it',
@@ -288,8 +307,7 @@ BEGIN
       CASE WHEN latest.unit IS NULL THEN 'the human''s own login' ELSE 'the runtime''s reconciler login' END
       USING ERRCODE = 'insufficient_privilege';
   END IF;
-  IF EXISTS (SELECT FROM catalog.event e WHERE e.action = 'retire.deleted' AND e.recipe_hash = retire_done.hash
-             AND e.id > coalesce(latest.id, 0)) THEN
+  IF catalog._retire_deleted(retire_done.hash) THEN
     RAISE EXCEPTION 'retire_done refused: the deletion of product % is already recorded', retire_done.hash
       USING ERRCODE = 'invalid_parameter_value';
   END IF;
@@ -310,6 +328,7 @@ REVOKE ALL ON FUNCTION catalog._move_retired(text, bigint) FROM PUBLIC;
 REVOKE ALL ON FUNCTION catalog._as_reconciler() FROM PUBLIC;
 REVOKE ALL ON FUNCTION catalog._retire_caller(text, jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION catalog._latest_retire(text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION catalog._retire_deleted(text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION catalog.retire(text, text, text, bigint, jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION catalog.retire_done(text, jsonb, jsonb, jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION catalog.retire(text, text, text, bigint, jsonb) TO reconciler;

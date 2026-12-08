@@ -1134,6 +1134,124 @@ def test_retire_product_refuses_by_rule_and_records_each_refusal(world, tmp_path
                      "not_reproducible", "retired"]
 
 
+def _line_of(lines: list[str], recipe_hash: str) -> str:
+    return next(line for line in lines if line.startswith(recipe_hash[:12]))
+
+
+def _subject_hash(world, subject: str) -> str:
+    import psycopg
+
+    with psycopg.connect(world.store.admin_dsn(), autocommit=True) as conn:
+        return conn.execute("SELECT recipe_hash FROM catalog.product WHERE subject = %s", (subject,)).fetchone()[0]
+
+
+def test_a_product_the_reconciler_found_nondeterministic_is_kept_and_its_retire_refused(world, tmp_path, monkeypatch):
+    """Review F3: a unit's retire would let ``claim`` make a nondeterministic recipe again, bypassing the
+    human's decision; ``store_space`` shows it kept and ``retire_product`` refuses it (``not_reproducible``)."""
+    import psycopg
+
+    reviewer = _Reviewer(world, tmp_path, monkeypatch)
+    _out, made = world.call(PRODUCE, {"subject": "s100"})
+    h = _product_of(world, made.writes[0].key)
+    with psycopg.connect(world.reconciler.dsn(), autocommit=True) as conn:
+        conn.execute("SELECT catalog.verify(%s, 'nondeterministic', 'two outputs')", (h,))
+    line = _line_of(reviewer.text("store_space", {"store": "db"}).splitlines(), h)
+    assert line.endswith("kept: not re-producible (the reconciler found it nondeterministic; the human "
+                         "decides)"), line
+    out = reviewer.call("retire_product", {"store": "db", "recipe": h, "reason": "frees space"})
+    assert out.is_error and "nondeterministic" in out.text, out.text
+    assert _state_of(world, h) == "nondeterministic"
+    assert [line["data"]["rule"] for line in reviewer.lines("store.retire.refused")] == ["not_reproducible"]
+
+
+def test_a_product_a_live_claim_is_made_from_is_kept_and_its_retire_refused(world, tmp_path, monkeypatch):
+    """Review F2(a): a product whose production is under way (a live claim, no receipt minted yet) reads
+    its recipe inputs; each of them, and their recipe ancestors, is kept ("being made from it", naming the
+    product being made) and refused (``in_use``)."""
+    reviewer = _Reviewer(world, tmp_path, monkeypatch)
+    _out, raw = world.call(PRODUCE, {"subject": "s110"})
+    _out, reduced = world.call(PRODUCE, {"subject": "s111", "src": _record(raw.writes[0])})
+    world.call(PRODUCE, {"subject": "s112", "src": _record(reduced.writes[0]), "commit": False})  # being made
+    _out, free = world.call(PRODUCE, {"subject": "s113"})
+    making = _subject_hash(world, "s112")
+    hashes = {name: _product_of(world, made.writes[0].key) for name, made in (
+        ("raw", raw), ("reduced", reduced), ("free", free))}
+    lines = reviewer.text("store_space", {"store": "db"}).splitlines()
+    for name in ("raw", "reduced"):
+        assert _line_of(lines, hashes[name]).endswith(f"kept: product {making[:12]} is being made from it"), lines
+    assert _line_of(lines, hashes["free"]).endswith("retirable")
+    out = reviewer.call("retire_product", {"store": "db", "recipe": hashes["raw"], "reason": "frees space"})
+    assert out.is_error and f"product {making[:12]} is being made from it" in out.text, out.text
+    assert _state_of(world, hashes["raw"]) == "committed"
+    assert [line["data"]["rule"] for line in reviewer.lines("store.retire.refused")] == ["in_use"]
+
+
+@pytest.mark.parametrize("race", ["retired", "claimed"])
+def test_a_retire_raced_by_another_retire_or_a_claim_is_refused_by_its_rule(world, tmp_path, monkeypatch, race):
+    """Review F4: between the core's read of the product and the catalog's retire, another reviewer retires
+    it or its expired claim is taken again; the catalog's refusal is answered by its rule (the product read
+    again) with its ``store.retire.refused`` line, never raised out of the tool (a fault ending the turn)."""
+    import psycopg
+    from psycopg.types.json import Jsonb
+
+    from auto_research.store import reconcile
+
+    reviewer = _Reviewer(world, tmp_path, monkeypatch)
+    recipe = {"kind": "k", "subject": "s121", "tool": PRODUCE, "algorithm_version": "1", "settings": {},
+              "inputs": []}
+    if race == "retired":
+        _out, made = world.call(PRODUCE, {"subject": "s120"})
+        h = _product_of(world, made.writes[0].key)
+    else:
+        with psycopg.connect(world.credentials.dsn(), autocommit=True) as conn:
+            h = conn.execute("SELECT catalog.claim(%s, '1 second'::interval)", (Jsonb(recipe),)).fetchone()[0][
+                "recipe_hash"]
+        time.sleep(1.2)  # its claim has expired: the tool's own checks let it through
+    real, raced_once = reconcile._products, []
+
+    async def raced(conn, hashes):
+        rows = await real(conn, hashes)  # the core's read; the race lands before the catalog's retire
+        if not raced_once:
+            raced_once.append(True)
+            if race == "retired":  # another reviewer instance retires it meanwhile
+                async with await psycopg.AsyncConnection.connect(world.reconciler.dsn(), autocommit=True) as other:
+                    await catalog.retire(other, h, "another reviewer's", None, None,
+                                         unit={"run": RUN, "instance": "rev_2"})
+            else:  # its producer claims it again: being made once more
+                async with await psycopg.AsyncConnection.connect(world.credentials.dsn(), autocommit=True) as other:
+                    await other.execute("SELECT catalog.claim(%s)", (Jsonb(recipe),))
+        return rows
+
+    monkeypatch.setattr(reconcile, "_products", raced)
+    out = reviewer.call("retire_product", {"store": "db", "recipe": h, "reason": "frees space"})
+    assert out.is_error, out.text
+    assert ("already retired" if race == "retired" else "is being made") in out.text, out.text
+    assert [line["data"]["rule"] for line in reviewer.lines("store.retire.refused")] == [race]
+
+
+def test_an_unfinished_runs_unreadable_receipts_keep_every_product_and_are_named_once(world, tmp_path, monkeypatch):
+    """Review F4: an unfinished run whose receipt record cannot be replayed (a damaged line before its end)
+    may read any product, so every product counts as in use by it: ``store_space`` names it once and marks
+    no product retirable, and ``retire_product`` refuses (``in_use``) naming it; neither fails."""
+    reviewer = _Reviewer(world, tmp_path, monkeypatch)
+    _out, first = world.call(PRODUCE, {"subject": "s130"})
+    _out, second = world.call(PRODUCE, {"subject": "s131"})
+    _out, free = world.call(PRODUCE, {"subject": "s132"})
+    folder = run_ledger(reviewer.runtime_dir, "run-torn", reads=[first.writes[0], second.writes[0]])
+    record = folder / "receipts" / "receipts.jsonl"
+    head, rest = record.read_bytes().split(b"\n", 1)
+    record.write_bytes(head + b"\n" + b'{"torn\n' + rest)  # a damaged line a whole line follows
+    h = _product_of(world, free.writes[0].key)
+    lines = reviewer.text("store_space", {"store": "db"}).splitlines()
+    assert sum("run run-torn's receipts cannot be read" in line for line in lines) == 1, lines
+    assert not any(line.endswith("retirable") for line in lines), lines
+    assert "kept" in _line_of(lines, h)
+    out = reviewer.call("retire_product", {"store": "db", "recipe": h, "reason": "frees space"})
+    assert out.is_error and "run run-torn's receipts cannot be read" in out.text, out.text
+    assert [line["data"]["rule"] for line in reviewer.lines("store.retire.refused")] == ["in_use"]
+    assert _state_of(world, h) == "committed"
+
+
 # -- the space floor (RT4) -------------------------------------------------------------------------
 
 
@@ -1167,6 +1285,39 @@ def test_a_storing_call_is_refused_under_the_space_floor_naming_the_retirers(wor
     out, _ = world.call(MAKE, {"src": {"store": "db", "bucket": "data", "key": "in/raw.dat", "version_id": key},
                                "key": "out/stored.dat"})
     assert not out.is_error, out.text
+
+
+def test_a_space_refusal_names_only_live_retirers_and_tells_a_retirer_to_call_store_space(world):
+    """Review F6: the units a space refusal names are the run's live holders of ``retire``: one its parent
+    stopped (the channel refuses a text to it) and one never on the channel (its wiring failed) are not
+    named; a unit that holds ``retire`` itself is told to call store_space, not to message itself."""
+    from types import SimpleNamespace
+
+    from auto_research.hitl.router import SeatRouter
+    from auto_research.units import load_definitions
+    from auto_research.units.run import Run
+    from auto_research.units.wiring import RunContext, _wire_retire
+
+    definitions = load_definitions()
+    run = RunContext(run_id=RUN, stores=[world.store], run_table=Run.from_config(),
+                     router=SeatRouter(None, mirror=False))
+    units = {}
+    for name, definition in (("reviewer", "reviewer"), ("rev_2", "reviewer"), ("rev_3", "reviewer"),
+                             ("analyst_1", "analyst")):
+        run.run_table.start(definitions[definition], instance=name)
+        units[name] = SimpleNamespace(definition=definitions[definition], stopped_by=None, agent_key=name)
+    for name in ("reviewer", "rev_2", "analyst_1"):  # rev_3 never joined the channel: its wiring failed
+        run.router.register(name, units[name])
+    units["rev_2"].stopped_by = "reviewer"  # its parent's stop marks the unit (units.spawn.Spawner.stop)
+    for name in ("analyst_1", "reviewer"):
+        _wire_retire(units[name], name, run)
+    _set_config(store_min_free_gib=10 ** 9)
+    told = units["analyst_1"].space("db")
+    assert told.endswith(" reviewer may retire products to free space: message it."), told
+    assert "rev_2" not in told and "rev_3" not in told
+    own = units["reviewer"].space("db")
+    assert own.endswith(" you may retire products to free space: call store_space, then retire_product."), own
+    assert "message" not in own
 
 
 def test_the_runs_retirements_are_read_from_the_catalog_each_under_its_unit(world):

@@ -919,18 +919,25 @@ async def _wire_execution(unit: Any, instance: str, run: RunContext, held: Any |
 
 
 def retirers(run: RunContext) -> list[str]:
-    """The run's instances whose definition holds the ``retire`` tool set (``run.run_table``, the
-    instance table; none without one): the units a space refusal names (module retire, RT4)."""
+    """The run's live instances whose definition holds the ``retire`` tool set: the units a space refusal
+    names (module retire, RT4), each one a text reaches. ``run.run_table`` (the instance
+    table; none without one) names the holders; the run's quick channel (``run.router``) says which live:
+    a unit on it that no parent's stop ended (review F6: one stopped, or never on the channel because its
+    wiring failed, would refuse the text the refusal asks for). Without a channel the table alone."""
     table = run.run_table
     if table is None:
         return []
+    router = run.router
+    live = None if router is None else {name for name in router.directory(None) if router.stopped_by(name) is None}
     return [name for name, held in table.instances.items()
-            if held.definition is not None and "retire" in held.definition.tool_sets]
+            if held.definition is not None and "retire" in held.definition.tool_sets
+            and (live is None or name in live)]
 
 
 def _wire_retire(unit: Any, instance: str, run: RunContext) -> None:
     """Module retire: an executing unit's space check on its storing calls (``unit.space``: the run's store
-    by name through ``store.retire.space_refusal``, naming :func:`retirers`), and, for a definition holding
+    by name through ``store.retire.space_refusal``, naming :func:`retirers`, or telling a unit that holds
+    the set to call ``store_space`` itself, review F6), and, for a definition holding
     the ``retire`` tool set, its retire context (``unit.retire_context``: its run and instance, the run's
     stores its reach names, the runtime's reconciler login to each, the run's monitor)."""
     from auto_research.agents.retire_tools import RetireContext
@@ -939,15 +946,17 @@ def _wire_retire(unit: Any, instance: str, run: RunContext) -> None:
         return next((store for store in run.stores if store.name == name), None)
 
     definition = unit.definition
+    holds = "retire" in definition.tool_sets
     if definition.execution:
         def space(name: str) -> str | None:
             from auto_research.store.retire import space_refusal
 
             store = bound(name)
-            return space_refusal(store, retirers(run)) if store is not None else None
+            return (space_refusal(store, retirers(run), own=holds) if store is not None
+                    else None)
 
         unit.space = space
-    if "retire" in definition.tool_sets:
+    if holds:
         held = {name: bound(name) for name, _role in definition.reach.stores}
         unit.retire_context = RetireContext(
             run_id=run.run_id, instance=instance,
