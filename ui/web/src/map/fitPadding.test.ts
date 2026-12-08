@@ -1,28 +1,56 @@
-// Row C of module ui_attention, call C-2 (added after the code): the map's fit leaves room on the right for an open
-// floating panel, as far as the graph still reads.
-import { fitPadding } from './AgentMap'
+// The map's view beside an open floating panel (module ui_attention; main's finding on the after-shots, 2026-12-08,
+// replacing row C's `fitPadding`, which gave the panel's room up to keep a 0.7 zoom and so left nodes under the
+// panel at an unreadable size): the graph fits the part of the pane left of the panel when it reads there; else it is
+// drawn at the readable zoom with the selected node in view, the rest a pan away.
+import { READABLE_ZOOM, panelView, type Box } from './AgentMap'
 
-const px = (v: unknown) => Number(String(v).replace('px', ''))
+const margin = { top: 60, bottom: 52, x: 32 }
+const pane = { width: 952, height: 844 }
+const inset = 424
+/** The part of the pane the view may use: right of the left margin, left of the panel and its margin. */
+const free = { left: margin.x, right: pane.width - inset - margin.x, top: margin.top, bottom: pane.height - margin.bottom }
+const onScreen = (b: Box, v: { x: number; y: number; zoom: number }) =>
+  ({ left: b.x * v.zoom + v.x, right: (b.x + b.width) * v.zoom + v.x, top: b.y * v.zoom + v.y, bottom: (b.y + b.height) * v.zoom + v.y })
 
-test('C-2 no panel: the margins alone', () => {
-  expect(fitPadding('LR', 0, 1000, 800, { width: 400, height: 200 })).toEqual({ top: '60px', bottom: '52px', left: '32px', right: '32px' })
+test('no panel: the whole graph fits and is centred, never above zoom 1', () => {
+  const graph = { x: 0, y: 0, width: 476, height: 240 }
+  const v = panelView({ pane, inset: 0, margin, graph })
+  expect(v.zoom).toBe(1)
+  const s = onScreen(graph, v)
+  expect(s.left - margin.x).toBeCloseTo(pane.width - margin.x - s.right, 5)
 })
 
-test('C-2 a panel on a wide map: its whole width is left free', () => {
-  const p = fitPadding('LR', 424, 1400, 800, { width: 600, height: 200 }) as Record<string, string>
-  expect(px(p.right)).toBe(32 + 424)
+test('a panel open: a graph that reads beside it lies wholly left of it', () => {
+  const graph = { x: 16, y: 16, width: 476, height: 240 }
+  const v = panelView({ pane, inset, margin, graph })
+  expect(v.zoom).toBeGreaterThanOrEqual(READABLE_ZOOM)
+  const s = onScreen(graph, v)
+  expect(s.left).toBeGreaterThanOrEqual(free.left - 1e-6)
+  expect(s.right).toBeLessThanOrEqual(free.right + 1e-6)
+  expect(s.top).toBeGreaterThanOrEqual(free.top - 1e-6)
+  expect(s.bottom).toBeLessThanOrEqual(free.bottom + 1e-6)
 })
 
-test('C-2 a panel on a narrow map: the room shrinks so the graph keeps a readable zoom (0.7)', () => {
-  const p = fitPadding('LR', 424, 745, 800, { width: 700, height: 200 }) as Record<string, string>
-  const free = 745 - px(p.left) - px(p.right)
-  expect(free).toBeCloseTo(0.7 * 700, 5)
-  expect(px(p.right)).toBeGreaterThan(32)
+test('a panel open: a graph too wide to read beside it is drawn readable, the selected node in view', () => {
+  const graph = { x: 0, y: 0, width: 1200, height: 240 }
+  const selected = { x: 700, y: 90, width: 196, height: 60 }
+  const v = panelView({ pane, inset, margin, graph, focus: selected })
+  expect(v.zoom).toBe(READABLE_ZOOM)
+  const s = onScreen(selected, v)
+  expect(s.left).toBeGreaterThanOrEqual(free.left - 1e-6)
+  expect(s.right).toBeLessThanOrEqual(free.right + 1e-6)
 })
 
-test('C-2 a graph already under the readable zoom keeps its full fit; an unmeasured pane takes the whole inset', () => {
-  // full fit is 0.5 (height-bound): the panel may take what leaves the graph at that zoom
-  const p = fitPadding('LR', 424, 700, 312, { width: 600, height: 400 }) as Record<string, string>
-  expect(700 - 64 - (px(p.right) - 32)).toBeCloseTo(0.5 * 600, 5)
-  expect(px((fitPadding('LR', 424, 0, 0, { width: 600, height: 400 }) as Record<string, string>).right)).toBe(32 + 424)
+test('a panel open, nothing selected: a graph too wide is drawn readable from its left edge (the root)', () => {
+  const graph = { x: 10, y: 0, width: 1200, height: 240 }
+  const v = panelView({ pane, inset, margin, graph })
+  expect(v.zoom).toBe(READABLE_ZOOM)
+  expect(onScreen(graph, v).left).toBeCloseTo(free.left, 5)
+})
+
+test('a selected node near the graph\'s edge leaves no empty band beside the graph', () => {
+  const graph = { x: 0, y: 0, width: 1200, height: 240 }
+  const first = { x: 0, y: 90, width: 196, height: 60 }
+  const v = panelView({ pane, inset, margin, graph, focus: first })
+  expect(onScreen(graph, v).left).toBeCloseTo(free.left, 5)
 })

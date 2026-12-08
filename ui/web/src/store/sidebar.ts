@@ -23,6 +23,10 @@ export interface SidebarChoice {
   /** The choice made in this browser; null: none yet. */
   open: boolean | null
   setOpen(open: boolean): void
+  /** Folded for an open floating panel (module ui_attention: the map gets the room beside the panel); never kept,
+   *  and the person's own open or close ends it. */
+  folded: boolean
+  setFolded(folded: boolean): void
 }
 
 export const useSidebarChoice = create<SidebarChoice>((set) => ({
@@ -33,11 +37,13 @@ export const useSidebarChoice = create<SidebarChoice>((set) => ({
     } catch {
       // a browser without storage keeps the choice for this page only
     }
-    set({ open })
+    set({ open, folded: false })
   },
+  folded: false,
+  setFolded: (folded) => set({ folded }),
 }))
 
-/** Whether the sidebar is open: the choice, else the window's width. */
-export function sidebarOpen(choice: boolean | null): boolean {
-  return choice ?? (window.matchMedia?.(WIDE).matches ?? true)
+/** Whether the sidebar is open: folded for a panel, else the choice, else the window's width. */
+export function sidebarOpen(choice: boolean | null, folded = false): boolean {
+  return !folded && (choice ?? (window.matchMedia?.(WIDE).matches ?? true))
 }

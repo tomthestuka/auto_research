@@ -49,6 +49,26 @@ def _run_link(page, state: str):
         "link", name=re.compile(rf"{re.escape(QUESTION[:40])}.*{state}.*\$\s?\d", re.S))
 
 
+#: A run node's width at zoom 1 (``map/layout.ts`` ``RUN_NODE_SIZE``) and the zoom below which its words do not read.
+RUN_NODE_WIDTH, READABLE_ZOOM = 196, 0.8
+
+
+def _clear_of_the_panel(page, panel, width: int) -> None:
+    """Every node of the map lies inside the map's visible part, clear of the open ``panel``, drawn at least at the
+    readable zoom (ui_attention: the refit leaves the inspector's room)."""
+    box = panel.bounding_box()
+    canvas = page.locator(".react-flow").first.bounding_box()
+    nodes = [n.bounding_box() for n in page.locator(".react-flow__node").all()]
+    assert box and canvas and nodes, (box, canvas, nodes)
+    for node in nodes:
+        apart = (node["x"] + node["width"] <= box["x"] + 1 or node["x"] >= box["x"] + box["width"] - 1
+                 or node["y"] + node["height"] <= box["y"] + 1 or node["y"] >= box["y"] + box["height"] - 1)
+        inside = (node["x"] >= canvas["x"] - 1 and node["x"] + node["width"] <= canvas["x"] + canvas["width"] + 1
+                  and node["y"] >= canvas["y"] - 1 and node["y"] + node["height"] <= canvas["y"] + canvas["height"] + 1)
+        assert apart and inside, (width, node, box, canvas)
+        assert node["width"] >= READABLE_ZOOM * RUN_NODE_WIDTH - 1, (width, node["width"])
+
+
 # ── configure, check, launch, duplicate ─────────────────────────────────────────────────────
 
 
@@ -136,6 +156,13 @@ def test_a_run_is_watched_steered_and_answered_from_the_run_view(tmp_path, monke
         expect(session).to_be_visible()
         expect(session.get_by_role("button", name=re.compile("spawn|band_pa_summary|turn", re.I))).not_to_have_count(
             0, timeout=60_000)  # its turn's entries (the tool call once its activity refetched the session)
+        # ui_attention (main's finding on the after-shots): with the inspector open, every node lies clear of it,
+        # inside the map, at a readable zoom, at 1440 and 1024 wide
+        for width, height in ((1440, 900), (1024, 768)):
+            page.set_viewport_size({"width": width, "height": height})
+            page.wait_for_timeout(1_000)  # the map refits on a resize
+            _clear_of_the_panel(page, session, width)
+        page.set_viewport_size({"width": 1280, "height": 720})  # Playwright's default, the rest of the test's
 
         # E2-3: a steer reaches the unit's next model call, recorded with its source.
         steer = "Use the 2-8 keV band for every ratio."

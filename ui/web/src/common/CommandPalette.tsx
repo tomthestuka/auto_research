@@ -51,7 +51,7 @@ export function CommandPalette({ groups, onCommand, verb }: CommandPaletteProps)
   const open = usePalette((s) => s.open)
   const text = usePalette((s) => s.text)
   const navigate = useNavigate()
-  const sidebar = sidebarOpen(useSidebarChoice((s) => s.open))
+  const sidebar = sidebarOpen(useSidebarChoice((s) => s.open), useSidebarChoice((s) => s.folded))
   // what held focus when the palette opened, and the text it opened with
   const before = useRef<HTMLElement | null>(null)
   const openedWith = useRef('')

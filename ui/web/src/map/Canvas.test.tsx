@@ -82,3 +82,29 @@ describe('row C — the sidebar rail', () => {
     expect(await screen.findByRole('button', { name: 'Collapse sidebar' })).toBeInTheDocument()
   })
 })
+
+describe('module ui_attention — the map\'s room beside an open panel (main\'s finding, 2026-12-08)', () => {
+  beforeEach(() => window.localStorage.removeItem(SIDEBAR_KEY))
+
+  test('an open panel folds the sidebar to its rail; closing it gives the sidebar back; the choice kept is untouched', async () => {
+    viewport(1440)
+    window.localStorage.setItem(SIDEBAR_KEY, 'open')
+    const { user } = await openRun('/runs/r-live')
+    expect(await screen.findByRole('button', { name: 'Collapse sidebar' })).toBeInTheDocument()
+    await user.click(await unitNode('a1'))
+    await screen.findByRole('region', { name: 'Session a1' })
+    expect(await screen.findByRole('button', { name: 'Expand sidebar' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Close session' }))
+    expect(await screen.findByRole('button', { name: 'Collapse sidebar' })).toBeInTheDocument()
+    expect(window.localStorage.getItem(SIDEBAR_KEY)).toBe('open')
+  })
+
+  test('the person may open the sidebar again while a panel is open', async () => {
+    viewport(1440)
+    const { user } = await openRun('/runs/r-live?unit=a1')
+    await screen.findByRole('region', { name: 'Session a1' })
+    await user.click(await screen.findByRole('button', { name: 'Expand sidebar' }))
+    expect(await screen.findByRole('button', { name: 'Collapse sidebar' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Session a1' })).toBeInTheDocument()
+  })
+})

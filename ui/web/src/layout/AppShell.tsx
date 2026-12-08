@@ -58,16 +58,18 @@ function subscribeWide(onChange: () => void): () => void {
   }
 }
 
-/** Whether the sidebar is open: the person's choice, else whether the viewport is `xl` wide (followed live); and
+/** Whether the sidebar is open: folded while a floating panel is open (until the person opens it), else the person's
+ *  choice, else whether the viewport is `xl` wide (followed live); and
  *  the setter, which keeps the choice. The kept choice is read again when the shell mounts. */
 function useSidebarOpen(): [boolean, (open: boolean) => void] {
   const choice = useSidebarChoice((s) => s.open)
+  const folded = useSidebarChoice((s) => s.folded)
   const setOpen = useSidebarChoice((s) => s.setOpen)
   const wide = useSyncExternalStore(subscribeWide, () => window.matchMedia?.(WIDE).matches ?? true)
   useLayoutEffect(() => {
     useSidebarChoice.setState({ open: readSidebarChoice() })
   }, [])
-  return [choice ?? wide, setOpen]
+  return [!folded && (choice ?? wide), setOpen]
 }
 
 export type Day = 'Today' | 'Yesterday' | 'Earlier'

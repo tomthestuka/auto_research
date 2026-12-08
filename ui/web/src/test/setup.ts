@@ -21,7 +21,7 @@ afterEach(() => {
   resetRunViewStore()
   usePalette.setState({ open: false, text: '' })
   window.localStorage.removeItem(SIDEBAR_KEY)
-  useSidebarChoice.setState({ open: null })
+  useSidebarChoice.setState({ open: null, folded: false })
   useSteerDraft.setState({ drafts: {} })
   useAuth.setState({ signedOut: false })
 })

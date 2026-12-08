@@ -146,13 +146,16 @@ channels, topologies) lives in react-query's cache. The open run's live view com
   (`LR`, the run's tree), from the nodes and edges alone (no stored positions, ruling round 3 (d)); nodes are
   not draggable, the view fits the graph and refits when nodes come or go, the pane resizes or a floating panel
   opens or closes; a dot grid and floating zoom controls as the mockup; the fit keeps a margin around the graph
-  (`fitPadding`: the mockup's 40px top to bottom and 32px left to right, widened on the sides the overlays hold;
-  React Flow 13 reads a bare number as pixels, so the unit is written). **Room for a floating panel** (call C-2):
-  `AgentMap`'s `rightInset` (px; `RunMap` passes `PANEL_INSET`, 424, while its `children` hold the inspector) is
-  added to the right margin, as far as the laid-out graph still fits at a readable zoom (0.7, or its full fit's
-  zoom when that is lower); past that the panel covers the graph's right part rather than shrinking every card
-  under reading size. The fit runs again when the panel opens or closes, so a zoom the person set is replaced then
-  (as when a node comes or goes; review finding 2, awaiting main's ruling). A node is a `StatusNode`. **A run's unit** (a node with a status; module ui_attention row
+  (`FIT_MARGIN`: the mockup's 40px top to bottom and 32px left to right, widened on the sides the overlays hold).
+  **Room for a floating panel** (main's finding on the look shots, 2026-12-08, replacing row C's `fitPadding`):
+  `AgentMap`'s `rightInset` (px; both maps pass `usePanelInset(open)`: `PANEL_INSET`, 424, from `xl`, else 0) and
+  `panelView` set the view: the whole graph in the room left of the panel, at most zoom 1, when it reads there
+  (`READABLE_ZOOM` 0.8); else at 0.8 with the selected node in that room and no empty band beside the graph, the
+  rest a pan away. While a panel is open the sidebar folds to its rail (`useSidebarChoice.folded`, never kept; the
+  person may open it again), so at 1440px a two-column run tree fits whole beside the inspector. Below `xl` the
+  panel covers the dock (fixed to the window's right edge) and the map keeps its width. The view is set again when
+  the panel opens or closes, the pane resizes, nodes come or go, or (a panel open) the selection moves, so a zoom
+  the person set is replaced then. A node is a `StatusNode`. **A run's unit** (a node with a status; module ui_attention row
   C) is a compact card, `RUN_NODE_SIZE` 196×60: its definition's icon, label and cost; the status stripe, the
   status's dot and word (or "stopped by X") with its time in state "· 4m" (`durationSince(since)`, moving with
   `useNow`, each second in its first minute, then every 30 s; none once stopped); a "needs you" badge in the waiting colour while its question or report waits for
@@ -300,8 +303,8 @@ setOpen(open)}` (null: nothing chosen; `setOpen` keeps the choice), `readSidebar
 
 **`map/`** — `AgentMap({nodes, edges, selected?, onSelect(id), label, direction?: TB | LR, live?, children?,
 rightInset?})` (`live` false: a working node does not pulse, as for a run no longer running; `rightInset` the px
-a floating panel covers on the right, default 0); `fitPadding(direction, rightInset, width, height, graph)` (the
-fit's padding, above); `MapNode {id, label, sublabel?, status?, costUsd?, stoppedBy?, ghost?, problems?,
+a floating panel covers on the right, default 0); `panelView({pane, inset, margin, graph, focus?})` (the view beside a panel, above),
+`READABLE_ZOOM`, `Box`; `MapNode {id, label, sublabel?, status?, costUsd?, stoppedBy?, ghost?, problems?,
 definition?, root?, detail?, attention?, since?}` (`definition`, `root`, `detail` look only: the icon, the root
 marker or the run root's tooltip line, a design's third line; `since` a run unit's time in state); `MapEdge {from,
 to, kind: solid | dashed}`; `StatusNode`; `nodeName(node)`; `layoutGraph(nodes, edges, direction = 'TB') →
@@ -461,7 +464,7 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   status legend (list "Status legend") with only the states the tree holds, each "<State> <count>"; a banner for a
   run not running (`role="status"`, the summary's `error` appended; two lines shown, the whole text on hover),
   centred in the room beside the chip. `children` are drawn inside React Flow; while they hold a panel the fit
-  leaves `PANEL_INSET` free (`AgentMap`'s `rightInset`) and the chip and banner row ends clear of it.
+  leaves `usePanelInset`'s room free (`AgentMap`'s `rightInset`) and the chip and banner row ends clear of it.
 - Selection is the URL's `?unit=<instance>` (a node, the overseer chip): the unit's session floats over the map in
   a `FloatingPanel` (region "Session <instance>", header its `StatusDot` and name, "Close session" and Escape clear
   the selection; one at a time; an instance the run does not hold yet reads "No unit named X in this run yet.").
@@ -608,7 +611,7 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
 | `AppShell` | layout/AppShell.tsx | sidebar and page; opens the stream |
 | `SignInPage` | layout/SignInPage.tsx | shown after a 401 |
 | `ErrorBoundary` | layout/ErrorBoundary.tsx | a page's drawing error, shown |
-| `AgentMap`, `AgentMapProps`, `StatusNode`, `nodeName`, `fitPadding` | map/AgentMap.tsx | the map, its node, the fit's room for a panel |
+| `AgentMap`, `AgentMapProps`, `StatusNode`, `nodeName`, `panelView`, `READABLE_ZOOM`, `Box` | map/AgentMap.tsx | the map, its node, the view beside a panel |
 | `layoutGraph`, `Placed`, `Direction`, `NODE_SIZE`, `RUN_NODE_SIZE`, `GHOST_SIZE` | map/layout.ts | dagre layout |
 | `MapNode`, `MapEdge` | map/types.ts | the map's input |
 | `Segments`, `segmentsMarkdown` | common/Segments.tsx | markdown with server-drawn boxes |
@@ -636,7 +639,7 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
 | `Tabs`, `TabsList`, `TabsTrigger`, `TabsContent`, `tabsListVariants` | components/ui/tabs.tsx | shadcn tabs (Radix) |
 | `RunMap`, `treeOf` | run/RunMap.tsx | the instance tree, overseer chip, legend, banner |
 | `Dock`, `DockProps`, `openQuery`, `awaitsHuman`, `waitingCount`, `LAUNCH_PING` | run/Dock.tsx | the run's dock: thread, Needs you, the message box and commands |
-| `FloatingPanel`, `FloatingPanelProps`, `PANEL_INSET` | common/FloatingPanel.tsx | a panel floating over the map; the room a map leaves for it (`AgentMap`'s `rightInset`) |
+| `FloatingPanel`, `FloatingPanelProps`, `PANEL_INSET`, `usePanelInset` | common/FloatingPanel.tsx | a panel floating over the map (over the dock below `xl`); the room a map leaves for it |
 | `usePalette`, `PaletteState` | store/palette.ts | whether the command palette is open, and its text |
 | `useSidebarChoice`, `SidebarChoice`, `sidebarOpen`, `SIDEBAR_KEY`, `WIDE` | store/sidebar.ts | the person's sidebar choice, else the width's |
 | `CommandPalette`, `CommandPaletteProps`, `PaletteGroup`, `PaletteItem` | common/CommandPalette.tsx | the ⌘K palette |
@@ -783,3 +786,13 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
   words is the field's; steer drafts keyed by run and unit (`draftKey`); a steer naming no unit the run holds stays in
   the thread; the empty state when the thread holds only dividers (module review `logs/dev/reviews/ui_attention.md`);
   look shots by `scripts/ui_look.py` in `logs/dev/ui-look/ui_attention-{before,after}-*/`.
+- 2026-12-08 — Main's finding on the look shots: with the inspector open the map's nodes sat under it at zoom 0.7.
+  `panelView` replaces `fitPadding`: the graph fits the room left of the panel when it reads there (zoom ≥ 0.8), else
+  0.8 with the selected node in that room; the sidebar folds while a panel is open (`folded`, never kept); below `xl`
+  the panel covers the dock and the map keeps its width (`usePanelInset`). Tests first: `fitPadding.test.ts` rewritten
+  for `panelView`, two Canvas tests (fold, open again), and the e2e watched test's check that every node lies clear of
+  the inspector, inside the map, at zoom ≥ 0.8, at 1440 and 1024 (mutation-checked: no fold fails at 1440, no
+  below-`xl` placement fails at 1024).
+- 2026-12-08 — Main's ruling on "/" answers: only `/status`, `/stop`, `/steer` are commands (`run/command.ts`
+  `COMMAND_NAMES`, `commandOf`); any other text starting with "/" is the answer, sent unchanged; the palette's item
+  reads "Send <text>" for it and hands it to the dock (`Dock`'s `handed`).

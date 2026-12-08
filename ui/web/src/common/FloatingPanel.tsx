@@ -7,11 +7,25 @@
 // ui_attention_D finding 1); from an empty field it closes the panel. One at a time: the caller renders one.
 import { Panel } from '@xyflow/react'
 import { X } from 'lucide-react'
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react'
+import { WIDE, useSidebarChoice } from '@/store/sidebar'
 
 /** The room a map leaves on its right for an open panel (its width at xl, 400px, and its 12px margin twice), so the
  *  fit keeps the graph clear of it (call C-2): `AgentMap`'s `rightInset`. */
 export const PANEL_INSET = 424
+
+function subscribeWide(onChange: () => void): () => void {
+  const query = window.matchMedia?.(WIDE)
+  query?.addEventListener?.('change', onChange)
+  return () => query?.removeEventListener?.('change', onChange)
+}
+
+/** The room the map leaves for an open panel: PANEL_INSET from `xl`; none below it, where the panel covers the
+ *  dock instead of the map (main's finding, 2026-12-08: a 1024px window leaves the map too little room beside it). */
+export function usePanelInset(open: boolean): number {
+  const wide = useSyncExternalStore(subscribeWide, () => window.matchMedia?.(WIDE).matches ?? true)
+  return open && wide ? PANEL_INSET : 0
+}
 
 /** A field a person types in: its Escape is its own. */
 function typing(target: EventTarget | null): target is HTMLElement {
@@ -34,6 +48,11 @@ export function FloatingPanel({ label, title, closeLabel, onClose, children }: F
   const close = useRef(onClose)
   close.current = onClose
   const panel = useRef<HTMLElement>(null)
+  // the map takes the sidebar's room while a panel is open (main's finding, 2026-12-08); the person may open it again
+  useEffect(() => {
+    useSidebarChoice.getState().setFolded(true)
+    return () => useSidebarChoice.getState().setFolded(false)
+  }, [])
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       // bubbling, so a Radix layer (capture phase on the document) has had its turn and marked what it used
@@ -54,7 +73,9 @@ export function FloatingPanel({ label, title, closeLabel, onClose, children }: F
       position="top-right"
       // nowheel / nopan / nodrag: a scroll or a drag inside the panel stays in it, the map does not move; its foot
       // stays clear of the zoom controls (bottom right). Inline: React Flow's panel CSS is unlayered.
-      className="nowheel nopan nodrag flex w-[380px] max-w-[calc(100%-1.5rem)] xl:w-[400px]"
+      // from xl over the map's right part; below it, over the dock (fixed to the window's right edge, under the top
+      // bar), so the map keeps its whole width (main's finding, 2026-12-08)
+      className="nowheel nopan nodrag flex w-[380px] max-xl:fixed! max-xl:top-14! max-xl:right-0! max-xl:bottom-0! max-xl:z-30 xl:w-[400px] xl:max-w-[calc(100%-1.5rem)]"
       style={{ margin: 12, bottom: '5.5rem' }}
     >
       <section

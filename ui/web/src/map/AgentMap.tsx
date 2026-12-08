@@ -7,7 +7,7 @@
 // `common/FloatingPanel`); `rightInset` keeps the fitted graph clear of such a panel.
 import {
   Background, BackgroundVariant, Controls, Handle, MarkerType, Position, ReactFlow, useReactFlow, useViewportStore,
-  type Edge, type FitViewOptions, type Node, type NodeProps,
+  type Edge, type Node, type NodeProps,
 } from '@xyflow/react'
 import { BookOpen, FlaskConical, GitBranch, MessageCircleQuestion, Scale, type LucideIcon } from 'lucide-react'
 import { memo, useEffect, useMemo, useState, type HTMLAttributes, type ReactNode } from 'react'
@@ -219,26 +219,28 @@ function RunCard({ node, status, Icon, live, direction, frame, card }: {
 
 const nodeTypes = { status: StatusNode }
 
-/** Fits the view when nodes come or go (a unit spawned, a seat added), the pane resizes or a floating panel
- *  opens or closes (`rightInset`); a status change keeps the view. */
-type Padding = NonNullable<FitViewOptions['padding']>
-
-function FitOnChange({ ids, direction, rightInset, graph }: {
+/** Fits the view when nodes come or go (a unit spawned, a seat added), the pane resizes, or a floating panel opens or
+ *  closes (`rightInset`); with a panel open, also when the selection moves (its node is kept in view). A status
+ *  change keeps the view. */
+function FitOnChange({ ids, direction, rightInset, bounds, focus }: {
   ids: string
   direction: Direction
   rightInset: number
-  graph: { width: number; height: number }
+  bounds: Box
+  focus: Box | null
 }) {
   const flow = useReactFlow()
   const width = useViewportStore((s) => s.width)
   const height = useViewportStore((s) => s.height)
-  const padding = fitPadding(direction, rightInset, width, height, graph)
-  const key = JSON.stringify(padding)
+  const target = rightInset > 0 ? JSON.stringify(focus) : ''
+  const key = JSON.stringify(bounds)
   useEffect(() => {
-    const frame = requestAnimationFrame(() => void flow.fitView({ padding, maxZoom: 1, duration: 0 }))
+    if (width <= 0 || height <= 0 || bounds.width <= 0) return
+    const view = panelView({ pane: { width, height }, inset: rightInset, margin: FIT_MARGIN[direction], graph: bounds, focus })
+    const frame = requestAnimationFrame(() => void flow.setViewport(view, { duration: 0 }))
     return () => cancelAnimationFrame(frame)
-    // `key` stands for `padding` by value: a new object of the same margins refits nothing
-  }, [ids, width, height, flow, key])
+    // `key` and `target` stand for `bounds` and `focus` by value
+  }, [ids, width, height, flow, rightInset, direction, key, target])
   return null
 }
 
@@ -250,35 +252,71 @@ const FIT_MARGIN: Record<Direction, { top: number; bottom: number; x: number }> 
   LR: { top: 60, bottom: 52, x: 32 },
 }
 
-/** The zoom below which a card's words are too small to read: a panel's room is given up before the fit goes under it. */
-const READABLE_ZOOM = 0.7
+/** The zoom below which a card's words do not read (main's finding, 2026-12-08: 0.7 was too small). */
+export const READABLE_ZOOM = 0.8
+/** The smallest zoom a fit with no panel takes (React Flow's `minZoom`). */
+const MIN_ZOOM = 0.3
 
-/** The fit's padding: the margin, plus on the right what a floating panel covers (`rightInset`), as far as the graph
- *  (`graph`, its laid-out size) still fits at a readable zoom in the pane (`width` × `height`); past that the panel
- *  overlaps the graph's right part rather than shrinking every card under reading size. An unmeasured pane takes
- *  the whole inset. React Flow reads a bare number as pixels, so the unit is written. */
-export function fitPadding(direction: Direction, rightInset: number, width: number, height: number, graph: { width: number; height: number }): Padding {
-  const m = FIT_MARGIN[direction]
-  let inset = Math.max(0, rightInset)
-  if (width > 0 && height > 0 && graph.width > 0 && graph.height > 0) {
-    const free = width - 2 * m.x
-    const full = Math.min(1, free / graph.width, (height - m.top - m.bottom) / graph.height)
-    inset = Math.min(inset, Math.max(0, free - Math.min(full, READABLE_ZOOM) * graph.width))
+/** A box in flow or screen coordinates. */
+export interface Box { x: number; y: number; width: number; height: number }
+
+/** The view (`x`, `y` translate, `zoom`) that draws `graph` (flow coordinates) in a pane `pane` wide and high,
+ *  within `margin`, left of a floating panel `inset` pixels wide on the right:
+ *  - the whole graph centred in that room, at most zoom 1, when it reads there (zoom ≥ READABLE_ZOOM; with no
+ *    panel, the whole graph at any zoom from MIN_ZOOM);
+ *  - else at READABLE_ZOOM with `focus` (the selected node; none: the graph's left edge, the root) in the room, and
+ *    no empty band where the graph could be. */
+export function panelView({ pane, inset, margin, graph, focus = null }: {
+  pane: { width: number; height: number }
+  inset: number
+  margin: { top: number; bottom: number; x: number }
+  graph: Box
+  focus?: Box | null
+}): { x: number; y: number; zoom: number } {
+  const left = margin.x
+  const top = margin.top
+  const fw = Math.max(1, pane.width - Math.max(0, inset) - 2 * margin.x)
+  const fh = Math.max(1, pane.height - margin.top - margin.bottom)
+  const fit = Math.min(1, fw / graph.width, fh / graph.height)
+  const centre = (from: number, room: number, start: number, size: number, z: number) => from + (room - size * z) / 2 - start * z
+  if (inset <= 0 || fit >= READABLE_ZOOM) {
+    const zoom = inset <= 0 ? Math.max(MIN_ZOOM, fit) : fit
+    return { zoom, x: centre(left, fw, graph.x, graph.width, zoom), y: centre(top, fh, graph.y, graph.height, zoom) }
   }
-  return { top: `${m.top}px`, bottom: `${m.bottom}px`, left: `${m.x}px`, right: `${m.x + inset}px` }
+  const zoom = READABLE_ZOOM
+  /** One axis: the focus centred (else the graph's start at the room's start), then the graph held against the
+   *  room's edges so no empty band shows where the graph could be. */
+  const axis = (from: number, room: number, start: number, size: number, f: [number, number] | null) => {
+    if (size * zoom <= room) return centre(from, room, start, size, zoom)
+    let t = f ? centre(from, room, f[0], f[1], zoom) : from - start * zoom
+    t = Math.min(t, from - start * zoom) // the graph's start not right of (below) the room's start
+    t = Math.max(t, from + room - (start + size) * zoom) // its end not left of (above) the room's end
+    return t
+  }
+  return {
+    zoom,
+    x: axis(left, fw, graph.x, graph.width, focus ? [focus.x, focus.width] : null),
+    y: axis(top, fh, graph.y, graph.height, focus ? [focus.y, focus.height] : null),
+  }
 }
 
-/** The laid-out graph's width and height. */
-function extent(placed: Placed[]): { width: number; height: number } {
-  if (placed.length === 0) return { width: 0, height: 0 }
+/** The laid-out graph's box (flow coordinates). */
+function extent(placed: Placed[]): Box {
+  if (placed.length === 0) return { x: 0, y: 0, width: 0, height: 0 }
   const xs = placed.flatMap((p) => [p.x, p.x + p.width])
   const ys = placed.flatMap((p) => [p.y, p.y + p.height])
-  return { width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) }
+  const x = Math.min(...xs)
+  const y = Math.min(...ys)
+  return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y }
 }
 
 export function AgentMap({ nodes, edges, selected = null, onSelect, label, direction = 'TB', live = true, children, rightInset = 0 }: AgentMapProps) {
   const placed = useMemo(() => layoutGraph(nodes, edges, direction), [nodes, edges, direction])
   const graph = useMemo(() => extent(placed), [placed])
+  const focus = useMemo(() => {
+    const at = selected === null ? -1 : nodes.findIndex((n) => n.id === selected)
+    return at < 0 ? null : { x: placed[at].x, y: placed[at].y, width: placed[at].width, height: placed[at].height }
+  }, [nodes, placed, selected])
   const flowNodes = useMemo<Node<StatusNodeData>[]>(() => {
     const labels = new Map(nodes.map((n) => [n.id, n.label]))
     const spawner = new Map(edges.filter((e) => e.kind === 'dashed').map((e) => [e.to, labels.get(e.from)]))
@@ -327,14 +365,14 @@ export function AgentMap({ nodes, edges, selected = null, onSelect, label, direc
         edgesFocusable={false}
         elementsSelectable={false}
         fitView
-        fitViewOptions={{ padding: fitPadding(direction, 0, 0, 0, graph), maxZoom: 1 }}
-        minZoom={0.3}
+        fitViewOptions={{ padding: { top: `${FIT_MARGIN[direction].top}px`, bottom: `${FIT_MARGIN[direction].bottom}px`, left: `${FIT_MARGIN[direction].x}px`, right: `${FIT_MARGIN[direction].x}px` }, maxZoom: 1 }}
+        minZoom={MIN_ZOOM}
         maxZoom={1.6}
         proOptions={{ hideAttribution: true }}
       >
         <Background variant={BackgroundVariant.Dots} gap={18} size={1.2} color="var(--canvas-dot)" />
         <Controls showInteractive={false} position="bottom-right" />
-        <FitOnChange ids={nodes.map((n) => n.id).join('\n')} direction={direction} rightInset={rightInset} graph={graph} />
+        <FitOnChange ids={nodes.map((n) => n.id).join('\n')} direction={direction} rightInset={rightInset} bounds={graph} focus={focus} />
         {children}
       </ReactFlow>
     </section>
