@@ -31,7 +31,7 @@ export function AppProviders({ client, children }: { client: QueryClient; childr
       <TooltipProvider delayDuration={250}>
         {children}
         {/* notices: a view raises one with sonner's toast(...) */}
-        <Toaster position="bottom-left" />
+        <Toaster position="top-center" />
       </TooltipProvider>
     </QueryClientProvider>
   )

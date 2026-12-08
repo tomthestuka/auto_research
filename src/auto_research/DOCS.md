@@ -205,7 +205,7 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   its name (`none` unattended; the recorded handler class mapped by the channel table, a handler's own
   `channel_name` first; `ui` is row H's `hitl.edge.HumanEdge`), cost the last row's `cost_usd_total`,
   `resumable` = not running, not finished, a `run.start`, a channel a detached resume reopens and
-  `graph.router.resume_refusal` None, `reports` the `run.report` versions; `runs()` every run with a ledger,
+  `graph.router.resume_refusal` None and a recorded request today's `ResearchRequest` reads, `reports` the `run.report` versions; `runs()` every run with a ledger,
   newest started first. Content: `rows_from(run_id, offset) -> (rows, next_offset)` (`read_rows` bounded at
   `ledger_end`: a follower reads only complete new lines); `open_questions(run_id)` (seat questions,
   `channel.message` to the human, open per `hitl.router.open_queries`; report questions, `run.human.sent`,
@@ -238,11 +238,17 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   lock (held before the launch's checks, which take minutes); else `graph.detached`'s launcher, which returns once the
   backend holds its lock, a topology given as data written by `detached.topology_file`); `resume(run_id)`
   (`ResumeRefusedError {reason}`: a run still holding its lock, as for a launch; never started, `resume_refusal`'s reason;
+  a recorded request today's `ResearchRequest` does not read, "recorded in an older shape", main's ruling F9;
   re-launched under `--resume` on the channel `run.start` recorded, mapped back by the connector table; it returns
   once the backend decided past the ledger's end at the call: its `run.start` (taken up), or its `run.end`,
   `refused` raising with the error the backend wrote (review L-2), or its exit with neither, raising with the
   `ResumeRefused` line its `backend.log` printed (also when the launcher's `RunDied` names a backend that
   exited before its lock), else naming the log; bounded by `run_launch_wait_s`, past which it returns).
+  `LaunchFailed {reason}` (a `RuntimeError`, `str` its reason; row E1 of ui_e2e): raised by `launch` and `resume`
+  when the backend does not start, for every way the start fails: the launcher's `RunDied` (its own words: died
+  before its lock, or no lock within `run_launch_wait_s`, when it may still be starting; a resume whose log names a refused resume stays
+  `ResumeRefusedError`), an `OSError`, the start helper's `CalledProcessError` (its exit and stderr) or its 60 s
+  `TimeoutExpired`; `LaunchDuplicate`, `LaunchRefused` and `ResumeRefusedError` unchanged.
   `report_folder(run_id, version)` the router's folder of that report version (`graph.router.version_path`,
   creating nothing; an unsafe id a `ValueError`, `detached.check_run_id`); `connect(run_id)` an
   `httpx.AsyncClient` over the run's UI socket, its own async context manager, reaching it through its folder's
@@ -602,3 +608,8 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   `async with`'s exit too (F1); the run-id refusal reads only the id rule (F3); a delivery's recorded segment
   this runtime cannot read shows its text plain (F11); tests patch the launcher and pin the resume's
   decision branches, the printed text over odd shapes, the recipient filter and the restored segments.
+- 2026-12-07 — Row E1 (module ui_e2e): `run_access.LaunchFailed {reason}`, one type for every way a launch's or
+  resume's backend does not start (`RunDied`, `OSError`, `CalledProcessError`, `TimeoutExpired`).
+- 2026-12-07 — Row E2 (module ui_e2e): `run_access.resume` refuses a run whose recorded request today's
+  `ResearchRequest` does not read with `ResumeRefusedError` ("recorded in an older shape"; the UI's 409), never a
+  raw `ValidationError` (main's ruling F9); such a run's `run_summary` reads `resumable` false (review F3).

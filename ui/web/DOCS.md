@@ -42,7 +42,8 @@ ui/web/
                         tooltip), and sonner.tsx (shadcn's Toaster on the app's theme store, as the mockup)
     lib/utils.ts        cn (clsx + tailwind-merge), shadcn's helper
     types/api.ts        generated from the OpenAPI file; never edited by hand
-    types/view.ts       names for parts of it (Segment, BoxKind, UnitStatus, RunState, UnitKind) and isBox
+    types/view.ts       names for parts of it (Segment, BoxKind, UnitStatus, RunState, UnitKind, DesignCheck,
+                        DesignLaunch) and isBox
     design/  run/       rows D and R
     test/               Vitest helpers: MSW server and fixtures, a controllable event stream, renderAt
 ```
@@ -88,6 +89,10 @@ channels, topologies) lives in react-query's cache. The open run's live view com
   throws while drawing shows the error in the shell (`ErrorBoundary`, cleared on navigation), and one around the
   whole shell catches the shell's own. A 4xx answer is not retried by react-query (it would not change); a 5xx or
   a dropped connection is retried twice (`createQueryClient`, used by `main.tsx`).
+- **Widths** (row E3 of ui_e2e): from Tailwind's `xl` (1280px) the sidebar, the run's side panel and the new-run
+  side panel are the mockup's 264, 440 and 400px; below it 232, 360 and 340px, so a 1024px window keeps a usable
+  map. Below `xl` a problem's pointer stacks above its message. The run map's overseer card and status legend share
+  one column at its bottom left (a legend that wraps pushes the card up), clear of the zoom controls.
 - **The sidebar** (the mockup's): "New run", then the runs in the server's order (newest first) cut into
   Today / Yesterday / Earlier (local days of `started`), each with its state dot, state word and cost; the open
   run's entry draws its state and cost from the stream (`useRunSummary`) and "listening" while live,
@@ -111,8 +116,13 @@ channels, topologies) lives in react-query's cache. The open run's live view com
 - **The map** (`AgentMap`) lays nodes out with dagre, top to bottom (`TB`, the new-run map) or left to right
   (`LR`, the run's tree), from the nodes and edges alone (no stored positions, ruling round 3 (d)); nodes are
   not draggable, the view fits the graph and refits when nodes come or go or the pane resizes; a dot grid and
-  zoom controls as the mockup. A node is a `StatusNode` drawn as the mockup's unit card (status stripe, label,
-  cost, sublabel, status pill or "stopped by X", a problem count badge), with `role="button"`, its own click
+  zoom controls as the mockup; the fit keeps a margin around the graph (`FIT_PADDING`: the mockup's 40px top to
+  bottom and 32px left to right, widened on the sides the overlays hold; React Flow 13 reads a bare number as
+  pixels). A node is a `StatusNode` drawn as the mockup's unit
+  card (its definition's icon, label, the root's "root" badge in a design or "you" chip in an attended run, cost,
+  sublabel, a design seat's summary line, status stripe and pill or "stopped by X", a problem count badge on the
+  card's corner; a co-lead's card dashed), every addition `aria-hidden`, so the name stays
+  `nodeName`'s; with `role="button"`, its own click
   and Enter/Space handling and `aria-pressed` when selected; React Flow's own selection, dragging and node focus
   are off. A ghost node (what a seat may spawn, the target of a dashed edge) is `role="note"`, its label split
   on commas into chips under "may spawn".
@@ -126,6 +136,9 @@ on radix-ui, class-variance-authority, clsx, tailwind-merge, lucide-react, tw-an
 @fontsource-variable/inter and /jetbrains-mono (the theme's fonts, bundled: the CSP loads nothing from another
 origin); Tailwind v4 through @tailwindcss/vite. Tests: Vitest on jsdom, Testing Library, MSW 3 (the server mocked at the network edge),
 `eventsource` (EventSource for jsdom). Types: json-schema-to-typescript (Q1).
+
+**Effects return nothing or a cleanup.** An effect with an arrow body returns its expression's value, which React
+calls at unmount; Chromium's `scrollIntoView` answers a Promise, so the scroll effects use a block body.
 
 **Tests** (`src/test/`, the coordinator's; CLAUDE.md §3 tests first). Every app-level test renders production's
 `AppProviders` + `AppRoutes` at a path (`renderAt`); the server is mocked only at the network edge by MSW 3
@@ -155,9 +168,21 @@ symlink is skipped). Both sides hash every file on disk, untracked ones included
 scans only that set (`src/index.css`: `source(none)`, then `src/` without its tests, and streamdown's classes), so
 an edit to this file or a test does not change the built CSS.
 
-**Types.** `npm run types` regenerates `src/types/api.ts` from `ui/server/openapi.json` (the hand-kept
-`src/test/openapi.fixture.json` until the server commits its file); its second line names the source and its
-SHA-256, which `tests/test_ui_web.py` checks.
+**Types.** `npm run types` regenerates `src/types/api.ts` from `ui/server/openapi.json`, its one source (write it
+first with `python -m ui.server --openapi`); its second line names the source and its SHA-256, which
+`tests/test_ui_web.py` checks. Each component schema is one exported type under its own name: the generator keeps a
+`$ref` alone (pydantic writes a field's description beside it, which the compiler would copy into `<Name>1`). The
+design routes answer the runtime's own models (`Topology`, `SeatSpec`, `TopologyCaps`, `UnitDefinition` in
+`Templates`, `Models`, `DesignSchemas`); the check and launch bodies take `request` and `topology` as mappings, so
+the design view sends them typed as `DesignCheck` / `DesignLaunch` (`types/view.ts`: `ResearchRequest` and
+`Topology` in their place).
+
+**Accepted gaps against the mockup** (module ui_e2e row E3, main's ruling: contract-bound, kept): the design map
+draws no "You" node above the root; run and overseer cards show their status only (contract C carries no age or
+review counts); the seat form's union pickers read "<Field> option 1" (the uiSchema only orders fields); stop and
+resume confirmations are centred alertdialogs, not anchored popovers; the read-only composer keeps its disabled
+controls (their names are the tests' contract). The browser tests (`tests/test_ui_e2e.py`) do not cover the runs
+list refetched after a launch answered 500 (the run shows at the 10 s poll anyway); Vitest guards it.
 
 **Commands** (in `ui/web/`, Node 22 from `.nvmrc`): `npm ci` (install scripts off, `.npmrc`), `npm run build`
 (type check, then the bundle), `npx vitest run` (the suite), `npm run dev` (Vite's dev server),
@@ -170,13 +195,14 @@ is not used; revert any package it adds).
 out; `credentials: 'same-origin'`.
 - `RUNS_REFETCH_MS = 10_000`; `class ApiError {status, body}` (body parsed JSON, else the text);
   `apiUrl(path)`.
-- `listRuns()`, `getRun(runId)`, `getSession(runId, instance)`, `launchRun(LaunchBody)` (201 `Launched`;
+- `listRuns()`, `getRun(runId)`, `getSession(runId, instance)`, `launchRun(DesignLaunch)` (201 `Launched`;
   409 ApiError with a `Duplicate` body; 422 with `Problems`), `resumeRun(runId)` (202 `Launched`; a refusal 404
   or 409 `{reason}`), `answer(runId, AnswerBody)`, `steer(runId, SteerBody)`, `status(runId, StatusBody)`,
-  `stop(runId)` (each a `Reply`); design reads `designSchemas()` (`{Topology, SeatSpec, UnitDefinition}`),
+  `stop(runId)` (each a `TalkReply`); design reads `designSchemas()` (`{Topology, SeatSpec, UnitDefinition}`),
   `seatSchema()` (`/api/design/seat-schema`), `templates()` (keyed by name), `models()` (`{role: [members]}`),
   `channels()` (`[{name, available, why}]`), `defaultTopology()`, `runTopology(runId)`
-  (`/api/design/runs/{id}/topology`); `check(CheckBody)` (`Problem[]`).
+  (`/api/design/runs/{id}/topology`; 409 `{reason}` for a topology recorded in an older shape); `check(DesignCheck)`
+  (`Problem[]`).
 - Any non-2xx rejects with `ApiError`; any 401 also sets `useAuth.signedOut`.
 - `reportUrl(runId, version)` → `<origin>/api/runs/<id>/reports/<version>/report.html`.
 - `errorText(error)`: the body's `detail` (a string, or FastAPI's list of `{msg}` joined), `text` or `reason`;
@@ -215,7 +241,8 @@ summary through `useRunSummary`), `units` (by instance), `conversation` (in seq 
 
 **`map/`** — `AgentMap({nodes, edges, selected?, onSelect(id), label, direction?: TB | LR, live?})` (`live`
 false: a working node does not pulse, as for a run no longer running); `MapNode {id, label, sublabel?,
-status?, costUsd?, stoppedBy?, ghost?, problems?}`; `MapEdge {from, to, kind: solid | dashed}`; `StatusNode`;
+status?, costUsd?, stoppedBy?, ghost?, problems?, definition?, root?, detail?}` (the last three look only: the icon,
+the root marker, a design's third line); `MapEdge {from, to, kind: solid | dashed}`; `StatusNode`;
 `nodeName(node)`; `layoutGraph(nodes, edges, direction = 'TB') → Placed[] {id, x, y (top-left), width,
 height}`; `Direction`; `NODE_SIZE`, `GHOST_SIZE`. An edge naming an unknown node is not drawn (the node lays out as a root until its parent
 arrives). A ghost is named after the one seat whose dashed edge reaches it, so give each (seat, definition) its
@@ -225,12 +252,14 @@ own ghost id; edge ids are `<from>-><to>:<kind>`. Siblings are placed in the ord
 tokens; one TooltipProvider per text); `ValueBox({box})` (under a TooltipProvider), `BOX_LETTER`, `BOX_MEANING`, `boxSource(box)`; `StatusDot({value, live?,
 className?})` (a run state takes its status's colour: running → working, finished → filed, died → failed (a
 ring), absent → not started (a ring)), `StatusPill({value, live?, children?})`, `statusWords(value)`,
-`statusVar(status, part)`; `Cost({usd, className?})`, `formatCost(usd)` ("$1.23", "<$0.01" under a
-cent, "$0.00"); `ConfirmPopover({open, title, children?, confirmLabel, onConfirm, onCancel})` (the caller owns
-`open`; confirm calls only `onConfirm`, Cancel and Escape only `onCancel`).
+`statusVar(status, part)`, `RunStatePill({value, live?, className?})` (a run state in its status's tint, the words
+capitalised by CSS only: the run header and the duplicate dialog); `Cost({usd, className?})`, `formatCost(usd)` ("$1.23", "<$0.01" under a
+cent, "$0.00"); `ConfirmPopover({open, title, children?, confirmLabel, onConfirm, onCancel, destructive?})` (the caller owns
+`open`; confirm calls only `onConfirm`, Cancel and Escape only `onCancel`; drawn as the mockup's small card, Cancel a
+ghost button, the confirm destructive for a stop).
 
 **`app.tsx`** — `createQueryClient()` (production's retry rules), `AppProviders({client, children})` (react-query,
-tooltips, the Toaster: a view raises a notice with `toast(...)` from sonner), `AppRoutes()`: `/` → `/new`, `/new` → `NewRunPage`,
+tooltips, the Toaster at top-centre: a view raises a notice with `toast(...)` from sonner), `AppRoutes()`: `/` → `/new`, `/new` → `NewRunPage`,
 `/runs/:runId` → `RunPage`, anything else → `/new`, all inside `AppShell`; while signed out, `SignInPage` only.
 
 **Stable accessible names** (module plan §4b; the Vitest tests and the later Playwright module rely on them):
@@ -268,7 +297,9 @@ so nothing of a draft outlives the page.
   when blank, constraints the non-empty trimmed lines. `SeatPanel({index})`: the seat's problems, then RJSF
   (`@rjsf/shadcn`) over `useSeatSchema()` as sent (unions keep their branches); the uiSchema only orders fields
   (`name, definition, parent, human, brief, edits`; edits `model, summary, grant, …`), makes the brief's text branch
-  a text area, keeps a cleared name, parent or brief as `''` (`ui:emptyValue`: RJSF's `undefined` would switch the
+  a text area (the form sits in `.seat-form`, whose rules in `index.css` set it on the app's type scale: the
+  mockup's, plus the root's title, the schema's class name, hidden, anyOf branches in a quiet well, nested titles
+  as section labels, compact array buttons), keeps a cleared name, parent or brief as `''` (`ui:emptyValue`: RJSF's `undefined` would switch the
   union to null mid-typing; an emptied brief is sent and saved as `null`, `sendable`), shows template strings as placeholders and the template's `grant`, `reach`, `caps` as
   descriptions (an edited object replaces the template's whole object); `noValidate`, no live validation, no error
   list, no submit button; `emptyObjectFields: 'skipDefaults'`, so no default is written into a seat. **Add child**
@@ -289,9 +320,12 @@ so nothing of a draft outlives the page.
   an empty question toasts "Write a question first." and sends nothing; else it checks; an edit during that check
   aborts ("The team or request changed while it was checked; press Launch again."); problems stop it; else it posts
   exactly the checked body: 201 navigates to `/runs/<id>` (the runs list refetched); 409 `Duplicate` opens
-  `DuplicateDialog` (alertdialog: "Open it", "Launch as new run" posting the same body with `new_id: true`, "Resume
+  `DuplicateDialog` (alertdialog: a line "Started <relative time>" from that run's listed `started` (none when absent;
+  `common/relativeTime.ts` `relativeAgo(iso, now)`, `Intl.RelativeTimeFormat`, the app's one relative-time format), "Open it", "Launch as new run" posting the same body with `new_id: true`, "Resume
   it" only for `run_state` stopped, failed or died, then `resumeRun` and navigate, "Cancel"); 422 `Problems` listed
-  as Check's (unless the draft changed meanwhile). Load, Check and Launch are disabled while a check or launch runs.
+  as Check's (unless the draft changed meanwhile); any other refusal (a 500 `{reason}`: a backend past its launch wait
+  may still start) toasts its reason and refetches the runs list at once (main's ruling F2; guarded by Vitest only: in the browser the run shows up at the
+  10 s poll anyway, so no browser test can tell the refetch apart, main's ruling R1). Load, Check and Launch are disabled while a check or launch runs.
 - `validator.ts`: `CfworkerValidator` implements RJSF's `ValidatorType` over @cfworker/json-schema (Ajv's code
   generation is refused by the CSP): one cfworker `Validator` per (root, schema), built from deep copies (cfworker
   marks the objects it reads), each `#…` reference resolved against the root registered under a fixed base URI,
@@ -316,11 +350,12 @@ session" or the Conversation tab clears it).
   `rel="noopener noreferrer"`); "Resume" only when the summary's `resumable` is true; "Stop" while `running`.
   Both behind a `ConfirmPopover` ("Resume" / "Stop run"); resume → `resumeRun` (202), `reopenRunStream`, the run
   and runs-list queries refetched; stop → `stop`; each reply or refusal a toast (`showReply` / `showError`).
-- `RunMap({run, units, selected, onSelect})`: `AgentMap direction="LR"` ("Team map") over `treeOf(units)`: units
+- `RunMap({run, units, selected, onSelect})`: `AgentMap direction="LR"` ("Team map") over `treeOf(units, attended)`
+  (the top unit marked root when a person attends): units
   of kind `unit` and `colead` (a co-lead under its holder, its `parent`), sublabel `definition · model`, status,
   cost, "stopped by X"; the overseer (kind `overseer`) a region "Overseer" beside it (its `StatusDot`, cost, a
   button opening its session); the status legend with counts of the tree's units; a banner for a run not running
-  (`role="status"`, the summary's `error` appended).
+  (`role="status"`, the summary's `error` appended; two lines shown, the whole text on hover).
 - `SessionPanel({runId, unit, running})`, keyed by instance: region "Session <instance>"; `useSession` (the shell
   invalidates it on that unit's `activity`); each turn's entries by kind: `system` a collapsed "System prompt",
   `user` "Received", `assistant` through `Segments`, `tool_call` a button named by the tool with `aria-expanded`,
@@ -383,7 +418,7 @@ Run-view names (plan §4b, as built): region "Team map", region "Overseer", regi
 | `useRuns` … `useDefaultTopology`, `useRun`, `useRunSummary`, `useSeatSchema`, `useModels` | api/queries.ts | react-query hooks; the open run's summary |
 | `createQueryClient` | app.tsx | the app's query client |
 | `useRunStream`, `reopenRunStream` | api/stream.ts | the open run's stream into the store; open it again |
-| `Segment`, `BoxKind`, `UnitStatus`, `RunState`, `UnitKind`, `isBox` | types/view.ts | names for parts of the contract types |
+| `Segment`, `BoxKind`, `UnitStatus`, `RunState`, `UnitKind`, `DesignCheck`, `DesignLaunch`, `isBox` | types/view.ts | names for parts of the contract types |
 | `useTheme`, `applyTheme`, `Theme` | store/theme.ts | light or dark |
 | `useRunView`, `RunViewState`, `RunViewStore`, `emptyRunView`, `resetRunViewStore` | store/runView.ts | live run views |
 | `useAuth` | store/auth.ts | signed-out flag |
@@ -461,3 +496,29 @@ Run-view names (plan §4b, as built): region "Team map", region "Overseer", regi
   none and a blank one is refused); the form keeps `''`, so its text box stays (`team.sendable`).
 - 2026-12-07 — Module close (coordinator): rows F, F2, F3, F4, D, R merged on `module-ui_web`; the tests'
   harness documented (Architecture, "Tests"); Vitest 127 passed, tsc and the build clean, pytest `test_ui_web` 5.
+- 2026-12-07 — Row E1 of ui_e2e: the types generated from `ui/server/openapi.json` alone (`openapi.fixture.json`
+  deleted), one type per component (a `$ref` kept alone); `Reply` -> `TalkReply`; the design routes' answers the
+  runtime's models; `DesignCheck` / `DesignLaunch`; a guard that each component is one generated type; Vitest 127
+  passed, tsc clean, the bundle rebuilt.
+- 2026-12-07 — Row E2 of ui_e2e (the browser end to end): leaving a run page no longer fails to draw the next
+  page (the session's and conversation's scroll effects returned Chromium's `scrollIntoView` Promise as their
+  cleanup: "destroy_ is not a function"); a launch answered 500 refetches the runs list at once (main's
+  ruling F2); a Vitest test each; the bundle rebuilt.
+- 2026-12-07 — Module ui_e2e ruling R1: the browser test of F2's refetch removed (it could not fail: the run appears at the 10 s poll); the Vitest test is its guard.
+- 2026-12-07 — Row E3 of ui_e2e (the look pass, shots in `logs/dev/ui-look/`): the real UI brought to the mockup's
+  polish, styling only (names, roles, data attributes, routes and calls unchanged): the seat form on the app's type
+  scale (`.seat-form`); map cards with the definition's icon, the root marker and a design seat's summary, the problem
+  badge on the corner, the fit's margin in pixels (it was 0); `RunStatePill` in the run header and the duplicate
+  dialog, the run id cut to its head; the legend capitalised and stacked with the overseer card; the problems'
+  pointer whole; the conversation's empty state centred and its read-only composer a quiet strip; a long brief and a
+  long banner bounded; the confirmation a compact card with a destructive stop; the sign-in page with the app's mark;
+  narrower panes below 1280px.
+- 2026-12-07 — Row E3 review (`logs/dev/reviews/ui_e2e_E3.md`) fixed: the red badges keep `primary-foreground`
+  (white on red in light, dark on red in dark: 4.5:1 or better in both); the confirmation's width
+  (`data-[size=default]:sm:max-w-sm`); a seat's summary line at full muted contrast; the fit's margin per side,
+  clear of the overlays; a pointer wraps after a slash; a received brief wraps long paths; the session pill
+  capitalised; the seat panel's line with its definition's icon; `treeOf`'s root flag tested (`run/treeOf.test.ts`).
+- 2026-12-07 — Row E3b of ui_e2e: notices at top-centre (the mockup's bottom-left covered the overseer card and legend);
+  the duplicate dialog reads "Started 5 minutes ago" (`common/relativeTime.ts`, `now` a parameter; no line without a
+  `started`); the report page's provenance "Produced by" cell wraps (see `src/auto_research/report/DOCS.md`).
+- 2026-12-07 — Module ui_e2e row E4: the accepted gaps against the mockup listed under Architecture.

@@ -1,4 +1,6 @@
-"""The detached backend of ``tests/test_resume_e2e.py``: production's CLI with the run's outside faked.
+"""The detached backend of ``tests/test_resume_e2e.py`` and ``tests/test_ui_e2e.py``: production's CLI with
+the run's outside faked. The parent's side is :func:`prepare` (one scaffold for both files: configuration,
+fixture toolkit, stand-in keys, the spawner swap).
 
 Run as ``python -m tests.resume_backend <the CLI's argv>`` in place of ``python -m auto_research``
 (the test swaps the module name in the argv production's launcher builds, ``graph.detached``), it
@@ -19,14 +21,20 @@ Faked, and nothing else (the boundaries the in-process slow tests fake too):
   harness does not start; the CI leftovers notice runs);
 - the data store's records: every unit's view is the stand-in (``tests.fixtures.store_records``), as
   the in-process slow tests have it;
+- the ``/status`` reporter's model (member ``status``): :func:`status_monitor`, answering from what its own
+  tool read of the run's log, unless a scenario scripts it;
 - the person at the human channel (``resolve_handler``): a connector answering from this leg's script,
-  taking the run's commands as Telegram's does (so ``/stop`` goes through ``dispatch_command``);
+  taking the run's commands as Telegram's does (so ``/stop`` goes through ``dispatch_command``); a run
+  attended on ``ui`` keeps production's handler (the browser is the person: the ``ui_*`` scenarios);
 - the process's death: ``AR_RESUME_KILL`` names a ledger event (its suffix, actor and a text its data
   holds, the n-th such line); right after that line is written the process SIGKILLs itself.
 
 Environment: ``AR_RESUME_SCENARIO`` (a name in :data:`SCENARIOS`), ``AR_RESUME_LEG`` (1, 2, ...),
-``AR_RESUME_KILL`` (JSON or empty), ``AR_RESUME_CALLS`` (a JSONL path); the configuration, runtime
-folder and stand-in keys as any process of a run reads them.
+``AR_RESUME_KILL`` (JSON or empty), ``AR_RESUME_CALLS`` (a JSONL path), ``AR_UI_RELEASE`` (the folder
+:func:`released` watches); the configuration,
+runtime folder and stand-in keys as any process of a run reads them. The run's product CSV
+(``<run>/inputs/product.csv``) is written before the first leg's CLI starts, so a run launched from the
+browser, whose id is not known ahead, has it too.
 """
 
 from __future__ import annotations
@@ -429,10 +437,246 @@ def subtree_stop_pipeline(leg: int, product: Path, human: "Human") -> dict[str, 
     return {"rev": [_write("reviewer"), END], "coder": [], "human": ["done"]}
 
 
+def status_monitor(answers: int = 20) -> list[Any]:
+    """The ``/status`` reporter's script (``hitl.commands``, the bare-harness ``StatusMonitorAgent``), up to
+    ``answers`` questions: it reads the run's spawns through its own tool (``brief_history``, filtered to
+    ``unit.spawn``), then answers from what that tool returned: "<instance> was spawned" for each row
+    (the row's actor), so its answer holds only what the log it was sent says."""
+
+    def step(sent: Any) -> Any:
+        results = getattr(sent.messages[-1], "results", None) or ()
+        if not results:
+            return ("brief_history", {"event_prefix": "unit.spawn", "order": "head"})
+        rows = [line.split(" · ") for result in results for line in str(result.content).splitlines()
+                if line.startswith("#")]
+        return "From the run's log: " + "; ".join(f"{row[5]} was spawned" for row in rows if len(row) > 5) + "."
+
+    return [step] * (2 * answers)
+
+
+# ── the browser's scenarios (``tests/test_ui_e2e.py``): the person is production's ``ui`` channel ──────
+
+
+#: The analyst the root spawns in the ``ui_*`` scenarios (its name and receipt source).
+UI_WORKER = "ui_worker"
+#: The root's question to the human in :func:`ui_watch`.
+ASK = "Which energy band should the ratio use?"
+#: How a human's reply reaches a unit (``run_control``): the head of its inbox text.
+REPLIED = "[Reply from the human]"
+#: The folder :func:`released` watches (``Team.release`` writes ``<folder>/<run id>``).
+RELEASE_ENV = "AR_UI_RELEASE"
+
+
+def in_order(*steps: tuple[str | None, Any], spare: int = 20) -> list[Any]:
+    """A unit's script of ``(marker, item)`` steps: each item answers once a call's text holds its marker
+    (``None``: at once), the calls before it waiting (``wait_for_reply``), so how many waits come first is
+    the run's, never the script's. ``spare``: waits allowed."""
+    done: list[int] = [0]
+
+    def step(sent: Any) -> Any:
+        marker, item = steps[done[0]]
+        if marker is not None and marker not in sent.user_text():
+            return WAIT
+        done[0] += 1
+        return item(sent) if callable(item) else item
+
+    return [step] * (len(steps) + spare)
+
+
+def released(then: Any) -> Callable[[Any], Any]:
+    """A model call held until the test releases the run (``Team.release``: a file named after the run in
+    the folder :data:`RELEASE_ENV` names), then answering ``then``."""
+
+    async def item(sent: Any) -> Any:
+        flag = Path(os.environ[RELEASE_ENV]) / str(RUN_ID)
+        while not flag.exists():
+            await asyncio.sleep(0.2)
+        return then(sent) if callable(then) else then
+
+    return item
+
+
+def _ui_spawn(product: Path) -> tuple[str, dict]:
+    return ("spawn", {"definition": "analyst", "name": UI_WORKER,
+                      "brief": f"Run the band position-angle summary on {product} and report the band ratio."})
+
+
+def _ui_summary(product: Path) -> Callable[[Any], Any]:
+    from tests.invariants.drivers import tool_named
+
+    return lambda sent: (tool_named(sent, "band_pa_summary"), {"csv_path": str(product), "src": dict(stored_record())})
+
+
+def _ratio(handles: list[str]) -> str:
+    return f"{{{{{handles[0]}#/ratio}}}}"
+
+
+def _ui_worker_report(*, figure: bool = False) -> Callable[[Any], Any]:
+    """The worker's report citing its summary's band ratio (``figure``: placing its first figure)."""
+    from tests.invariants.drivers import handles_shown, report_content
+
+    def item(sent: Any) -> Any:
+        text = report_content("worker", claim=f"The band ratio is {_ratio(handles_shown(sent, UI_WORKER, 'r'))}.")
+        return ("write_report", {"content": text + ("# figures\n- [self:1]\n" if figure else "")})
+
+    return item
+
+
+def ui_hold(leg: int, product: Path, human: "Human") -> dict[str, Any]:
+    """Leg 1: the root's first model call holds until the test releases the run, then it spawns
+    ``ui_worker`` (whose call holds) and waits. Leg 2 (a resume): the root files its report to the human."""
+    if leg == 1:
+        return {"rev": [released(_ui_spawn(product)), *[WAIT] * 20], "w0": [hold]}
+    return {"rev": [_write("reviewer"), END]}
+
+
+def ui_watch(leg: int, product: Path, human: "Human") -> dict[str, Any]:
+    """The root spawns ``ui_worker``, which runs its toolkit tool; its next model call holds until the
+    ledger records the human's steer, then writes its report (its last call carries the steer) and files;
+    once the worker's report is in, the root asks the human :data:`ASK` and waits; answered, it files a report on the band ratio that
+    restates the human's words. The person is the browser."""
+    from tests.invariants.drivers import handles_in, report_content
+
+    def report(sent: Any) -> Any:
+        text = sent.user_text()
+        said = text[text.rindex(REPLIED) + len(REPLIED):].strip().splitlines()[0]
+        claim = f"The band ratio is {_ratio(handles_in(text, UI_WORKER, 'r'))}, in the band the human chose: {said}"
+        return ("write_report", {"content": report_content("reviewer", claim=claim)})
+
+    return {"rev": in_order((None, _ui_spawn(product)),
+                            (f"[Report from {UI_WORKER}]", ("message", {"to": "human", "text": ASK})),
+                            (REPLIED, report), (None, END)),
+            "w0": [_ui_summary(product), after(("hitl.command", None, "steer"), then=_ui_worker_report()), END]}
+
+
+def ui_report(leg: int, product: Path, human: "Human") -> dict[str, Any]:
+    """The root spawns ``ui_worker``, which runs its toolkit's value tool and its figure tool (the ratio by
+    reference) and files a report citing the value and placing the figure; the root files a report citing
+    the value and showing the figure. The person is the browser."""
+    from tests.invariants.drivers import handles_in, handles_shown, report_content, tool_named
+
+    def plot(sent: Any) -> Any:
+        return (tool_named(sent, "plot_band_ratio"),
+                {"ratios": [{"$ref": f"{handles_shown(sent, UI_WORKER, 'r')[0]}#/ratio"}]})
+
+    def report(sent: Any) -> Any:
+        text = sent.user_text()
+        claim = f"The band ratio is {_ratio(handles_in(text, UI_WORKER, 'r'))} (Figure 1)."
+        figure = handles_in(text, UI_WORKER, "f")[0]
+        return ("write_report", {"content": report_content("reviewer", claim=claim) + f"# figures\n- {figure}\n"})
+
+    return {"rev": in_order((None, _ui_spawn(product)), (f"[Report from {UI_WORKER}]", report), (None, END)),
+            "w0": [_ui_summary(product), plot, _ui_worker_report(figure=True), END]}
+
+
 SCENARIOS: dict[str, Callable[[int, Path, "Human"], dict[str, Any]]] = {
     "coordinated": coordinated, "spawn": spawn, "human_query": human_query, "stale_kept": stale_kept, "job": job,
     "job_queued": job_queued, "pipeline": pipeline, "rebrief": rebrief, "reviewer_only": reviewer_only,
-    "subtree_stop": subtree_stop, "subtree_stop_pipeline": subtree_stop_pipeline}
+    "subtree_stop": subtree_stop, "subtree_stop_pipeline": subtree_stop_pipeline,
+    "ui_hold": ui_hold, "ui_watch": ui_watch, "ui_report": ui_report}
+
+
+# ── the parent's side: one scaffold for every detached scripted run ─────────────────────────────
+
+
+#: The repository root (on the backend's ``PYTHONPATH``, so ``-m tests.resume_backend`` imports).
+REPO = Path(__file__).resolve().parents[1]
+#: Each role's members, named so the backend's scripted network answers each seat from its own script: the
+#: analysts a parent spawns run on the role's first member (``w0``); the coordinating seat names ``lead``; a
+#: spawn naming ``analyst/w1`` runs on its own script (row S5's grandchild).
+MEMBERS = {"reviewer": ["rev"], "librarian_io": ["lib"], "analyst": ["w0", "lead", "w1"],
+           # Every run holds the overseer (row ON); the backend approves each spawn on its script.
+           "overseer": ["overseer"],
+           # The /status reporter (``hitl.commands``): answers from the run's log on its script.
+           "status_monitor": ["status"]}
+#: The run's topology (``config/topology.yaml`` of the run's configuration): the default team, each seat
+#: naming its member.
+SEAT_MEMBERS = {"reviewer": "reviewer/rev", "librarian_io": "librarian_io/lib", "analyst_lead": "analyst/lead"}
+
+
+def prepare(tmp_path: Path, monkeypatch: Any, *, pipeline: bool = False, config: dict[str, Any] | None = None,
+            spawned: Callable[[int], None] | None = None) -> Path:
+    """Set up this process so production's detached launcher (``graph.detached``) starts this module's
+    backend in place of ``python -m auto_research``, and return the fixture toolkit's root. Skipped
+    without the bwrap jail. Through ``monkeypatch``: the runtime folder ``<tmp_path>/runtime``; the stand-in
+    keys (and every key the launch's ``required_env`` asks for), tracing off; the backend's
+    ``PYTHONPATH``; the fixture toolkit (``pipeline``: without its store tools, for the coding pipeline's
+    CI; else its data tool handed the stored object) and its configuration ``<tmp_path>/config``
+    (``drivers._DEFAULT_CONFIG`` and ``config`` over it; :data:`MEMBERS`, the default topology on
+    :data:`SEAT_MEMBERS`); the spawner swap (``spawned`` is told each backend's pid). The scenario, leg,
+    kill point and call log are the caller's to set (``AR_RESUME_*``)."""
+    import pytest
+    import yaml
+
+    from auto_research.config_paths import CONFIG_DIR_ENV, repo_config_dir
+    from auto_research.env import RUNTIME_DIR_ENV
+    from auto_research.graph import detached
+    from auto_research.graph.runtime import read_topology
+    from auto_research.models import registry
+    from auto_research.sandbox.jail import jail_available
+    from tests.conftest import TRACING_OFF
+    from tests.fixtures import toolkit as fixture
+    from tests.invariants import drivers
+
+    ok, why = jail_available()
+    if not ok:
+        pytest.skip(f"a detached scripted run needs the bwrap jail ({why})")
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    for name, value in {**drivers._STAND_IN_KEYS, **TRACING_OFF}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, [str(REPO), os.environ.get("PYTHONPATH")])))
+    prefix = Path(sys.prefix)
+    root = fixture.build_toolkit(tmp_path / "toolkit", env_base=prefix.name)
+    if pipeline:
+        # The coding pipeline's CI judges a tree with no store tool (no store runs here).
+        drivers._drop_store_tools(root)
+    else:
+        drivers._read_a_record(root)  # the worker's data tool is handed the stored object (value boxes row 6)
+    folder = fixture.write_config(tmp_path / "config", root, analysis_prefix=prefix,
+                                  **{**drivers._DEFAULT_CONFIG, **(config or {})})
+    # Every member a model the capability table knows (its media checks are production's), named so
+    # the backend's scripted network answers each seat from its own script.
+    # The roles no seat of these runs calls keep the repository's first member (renamed), so the
+    # launch checks that read them (the author/co-lead decorrelation, the coder's runtime) pass.
+    repo = yaml.safe_load((repo_config_dir() / "models.yaml").read_text(encoding="utf-8"))["roles"]
+    roles = {role: {"members": [{"name": name, "provider": "anthropic", "model": "claude-sonnet-5"}
+                                for name in MEMBERS[role]]
+                    if role in MEMBERS else [{**repo[role]["members"][0], "name": f"unused_{role}"}]}
+             for role in sorted(registry.REQUIRED_ROLES)}
+    if pipeline:
+        # Three vendors (CLAUDE.md §9.7 Kind B): the coder (the scripted Claude SDK client), holder, co-lead.
+        roles["coder"] = {"members": [{"name": "coder", "provider": "anthropic", "model": "claude-sonnet-5",
+                                       "harness": "claude-agent-sdk"}]}
+        roles["analyst"]["members"][1] = {"name": "lead", "provider": "deepseek", "model": "deepseek-flash"}
+        roles["analyst_colead"] = {"members": [{"name": "colead", "provider": "openai", "model": "gpt-5.6-sol"}]}
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "freeze-deepseek_api_key")
+    (folder / "models.yaml").write_text(yaml.safe_dump({"roles": roles}, sort_keys=False), encoding="utf-8")
+    # The run's team: the configured default topology, each seat on its own scripted member.
+    team = read_topology(repo_config_dir() / "topology.yaml")
+    team = team.model_copy(update={"seats": tuple(
+        seat.model_copy(update={"edits": {**seat.edits, "model": SEAT_MEMBERS[seat.name]}}) for seat in team.seats)})
+    (folder / "topology.yaml").write_text(yaml.safe_dump(team.model_dump(mode="json"), sort_keys=False),
+                                          encoding="utf-8")
+    (folder / "model_capabilities.yaml").write_bytes((repo_config_dir() / "model_capabilities.yaml").read_bytes())
+    monkeypatch.setenv(CONFIG_DIR_ENV, str(folder))
+    # Every key the launch's required_env asks of this configuration, a stand-in (the networks are
+    # faked), so the run reads no person's .env.
+    from auto_research import env as app_env
+
+    for group in (*app_env._REQUIRED, *app_env._model_key_groups()[0]):
+        if not any(os.environ.get(name) for name in group):
+            monkeypatch.setenv(group[0], f"freeze-{group[0].lower()}")
+    real = detached._spawn_orphaned
+
+    def spawn(argv: list[str], log: Path, env: dict[str, str] | None = None) -> int:
+        assert argv[1:3] == ["-m", "auto_research"], argv  # production's launcher argv
+        pid = real([argv[0], "-m", "tests.resume_backend", *argv[3:]], log, env)
+        if spawned is not None:
+            spawned(pid)
+        return pid
+
+    monkeypatch.setattr(detached, "_spawn_orphaned", spawn)
+    return root
 
 
 # ── the fakes ───────────────────────────────────────────────────────────────────────────────
@@ -548,8 +792,12 @@ def install(argv: list[str]) -> None:
     global RUN_ID
     leg = int(os.environ["AR_RESUME_LEG"])
     run_id = RUN_ID = argv[argv.index("--run-id") + 1]
+    product = run_dir(run_id) / "inputs" / "product.csv"
+    if not product.exists():  # the run's product, written before its first leg (a UI launch names no id ahead)
+        product.parent.mkdir(parents=True, exist_ok=True)
+        product.write_text(drivers._PRODUCT_CSV, encoding="utf-8")
     human = Human()
-    scripts = SCENARIOS[os.environ["AR_RESUME_SCENARIO"]](leg, run_dir(run_id) / "inputs" / "product.csv", human)
+    scripts = SCENARIOS[os.environ["AR_RESUME_SCENARIO"]](leg, product, human)
     human.replies = list(scripts.pop("human", ()))
     coder = scripts.pop("coder", None)
     if coder is not None:
@@ -561,8 +809,10 @@ def install(argv: list[str]) -> None:
         author = _CoderScript()
         author.load(coder)
         merge_flow._default_sdk_client_factory = lambda options: ScriptedCoderClient(options, author)
-    # The overseer (every run holds it, row ON) approves every spawn, unless the scenario scripts it.
+    # The overseer (every run holds it, row ON) approves every spawn, unless the scenario scripts it; the
+    # status monitor answers each /status from the run's log.
     scripts.setdefault("overseer", drivers.approving_overseer().script)
+    scripts.setdefault("status", status_monitor())
     network = Network(leg, scripts, Path(os.environ["AR_RESUME_CALLS"]))
     registry.provider_for = lambda vendor: network
     downloads.download_pdf = drivers._download
@@ -579,7 +829,10 @@ def install(argv: list[str]) -> None:
     from tests.doubles import StoreRecordsStandIn
 
     stand_in_every_unit(setattr, StoreRecordsStandIn(held=(drivers.STORE_RECORD, drivers.VALIDATION_RECORD)))
-    runtime.resolve_handler = lambda handler=None, channel=None: human
+    # The person: the scripted connector, unless the run is attended on ``ui`` (the browser is the person:
+    # production's channel serves the run's UI socket).
+    if "--human" not in argv or argv[argv.index("--human") + 1] != "ui":
+        runtime.resolve_handler = lambda handler=None, channel=None: human
     kill = os.environ.get("AR_RESUME_KILL")
     if kill:
         _kill_at(json.loads(kill))

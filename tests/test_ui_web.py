@@ -59,15 +59,24 @@ def test_the_app_takes_its_colours_from_the_theme():
 
 
 def test_the_types_come_from_the_ui_servers_openapi_file():
-    """Guard: `src/types/api.ts` names the OpenAPI file it was generated from and that file's hash; the server's
-    `ui/server/openapi.json` once it exists, the hand-kept fixture until then."""
+    """`src/types/api.ts` names the server's `ui/server/openapi.json` as its source and that file's hash; no
+    hand-kept OpenAPI fixture remains beside it (one source of the contract's types)."""
     header = (WEB / "src" / "types" / "api.ts").read_text().splitlines()[1]
     match = re.fullmatch(r"// source: (\S+) sha256:([0-9a-f]{64})", header)
     assert match, header
     server = UI / "server" / "openapi.json"
-    expected = server if server.is_file() else WEB / "src" / "test" / "openapi.fixture.json"
-    assert match[1] == expected.relative_to(UI).as_posix(), "regenerate: `npm run types` in ui/web"
-    assert match[2] == hashlib.sha256(expected.read_bytes()).hexdigest(), "regenerate: `npm run types` in ui/web"
+    assert match[1] == server.relative_to(UI).as_posix(), "regenerate: `npm run types` in ui/web"
+    assert match[2] == hashlib.sha256(server.read_bytes()).hexdigest(), "regenerate: `npm run types` in ui/web"
+    assert not (WEB / "src" / "test" / "openapi.fixture.json").exists(), "the hand-kept fixture is retired"
+
+
+def test_each_contract_model_is_one_generated_type():
+    """Guard (row E1): `src/types/api.ts` exports exactly the OpenAPI's component schemas, each under its own name
+    (beside the generator's root `ApiSchemas`): a field holding a model refers to its type, never to a copy
+    (`TopologyCaps1`) the compiler makes of a `$ref` with a description beside it."""
+    exported = set(re.findall(r"^export (?:interface|type) (\w+)", (WEB / "src" / "types" / "api.ts").read_text(), re.M))
+    components = set(json.loads((UI / "server" / "openapi.json").read_text())["components"]["schemas"])
+    assert exported - {"ApiSchemas"} == components
 
 
 def test_the_packaging_is_reproducible_and_runs_no_install_scripts():
@@ -94,4 +103,18 @@ def test_the_web_apps_own_suite_passes():
         pytest.skip("ui/web/node_modules is absent: run `npm ci` in ui/web")
     env = {k: v for k, v in os.environ.items() if k != "XFAIL_OFF"}
     done = subprocess.run([npx, "vitest", "run"], cwd=WEB, env=env, capture_output=True, text=True, timeout=600)
+    assert done.returncode == 0, done.stdout[-4000:] + done.stderr[-4000:]
+
+
+@pytest.mark.slow
+def test_the_web_app_type_checks():
+    """Guard (row E1): TypeScript accepts the app and its tests against the generated types (`tsc --noEmit`,
+    the build's own first step); skipped, naming why, without Node or the installed packages."""
+    npx = shutil.which("npx")
+    if npx is None:
+        pytest.skip("Node is not on PATH (the type check needs it; running the UI does not)")
+    if not (WEB / "node_modules").is_dir():
+        pytest.skip("ui/web/node_modules is absent: run `npm ci` in ui/web")
+    done = subprocess.run([npx, "tsc", "--noEmit", "-p", "tsconfig.json"], cwd=WEB, capture_output=True, text=True,
+                          timeout=600)
     assert done.returncode == 0, done.stdout[-4000:] + done.stderr[-4000:]

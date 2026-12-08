@@ -12,6 +12,12 @@ export interface MapNode {
   ghost?: boolean
   /** Problems the last check found at this node: a red badge with the count. */
   problems?: number
+  /** Its definition, drawn as an icon beside the label (the mockup's: reviewer, analyst, librarian, co-lead). */
+  definition?: string
+  /** The root: a design's seat with no parent ("root" badge), or a run's top unit when a person attends ("you" chip). */
+  root?: boolean
+  /** A third line in a design: the seat's summary. */
+  detail?: string
 }
 
 export interface MapEdge { from: string; to: string; kind: 'solid' | 'dashed' }

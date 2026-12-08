@@ -846,3 +846,16 @@ def test_each_box_carries_its_letter_on_the_page():
     for box, letter in (("evidence", "E"), ("choice", "C"), ("fixed", "F"), ("paper", "P")):
         assert f'.box-{box}::before{{content:"{letter}"}}' in _CSS
     assert "button.box::before,.tag::before{" in _CSS
+
+
+def test_the_provenance_table_wraps_its_produced_by_cell(tmp_path, run):
+    """Row E3b: the cell prints a full toolkit path; it wraps (a class, `overflow-wrap:anywhere`) so the table fits."""
+    store, ledger, root, _ = run
+    problems, render = _render(tmp_path, store, ledger, _report())
+    assert problems == [] and render.html_errors == []
+    page = render.html.html_path.read_text()
+    table = page[page.index("<h2>Provenance</h2>"):]
+    cell = re.search(r'<td class="([^"]*)">([^<]*/tk\.fit)</td>', table)
+    assert cell is not None, f"the Produced-by cell carries a class: {table[:900]}"
+    rule = re.search(r"\.%s\b[^{]*\{([^}]*)\}" % re.escape(cell.group(1).split()[0]), page)
+    assert rule is not None and "overflow-wrap:anywhere" in rule.group(1)

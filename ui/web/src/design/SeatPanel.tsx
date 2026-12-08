@@ -5,13 +5,14 @@
 import Form from '@rjsf/shadcn'
 import type { IChangeEvent } from '@rjsf/core'
 import type { RJSFSchema, UiSchema } from '@rjsf/utils'
-import { AlertCircle, Plus, Trash2 } from 'lucide-react'
+import { AlertCircle, FlaskConical, Plus, Trash2 } from 'lucide-react'
 import { useMemo } from 'react'
 import { useSeatSchema, useTemplates } from '@/api/queries'
+import { DEFINITION_ICON } from '@/map/AgentMap'
 import { errorText } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import type { Problem, SeatSpec, Templates } from '@/types/api'
+import type { Problem, SeatSpec, Templates, UnitDefinition } from '@/types/api'
 import { useDesign, useDesignStore } from './store'
 import { addChild, problemSeat, removeSeat, spawnOf } from './team'
 import { seatValidator } from './validator'
@@ -23,7 +24,7 @@ const PLACEHOLDER_FIELDS = ['summary', 'model', 'prompt', 'report', 'source'] as
 const OBJECT_FIELDS = ['grant', 'reach', 'caps'] as const
 
 function seatUiSchema(seat: SeatSpec, templates: Templates | undefined): UiSchema {
-  const template = templates?.[seat.definition] ?? {}
+  const template: Partial<UnitDefinition> = templates?.[seat.definition] ?? {}
   const edits: UiSchema = {
     'ui:order': ['model', 'summary', 'grant', '*'],
     'ui:description': `Edits over the ${seat.definition} template: a field left empty keeps the template's value; an object field (grant, reach, caps) you edit replaces the template's whole object, its unset parts taking their defaults.`,
@@ -80,11 +81,13 @@ export function SeatPanel({ index }: { index: number }) {
   const problems = check.state === 'done' ? check.problems.filter((p) => problemSeat(p) === index) : []
   const children = spawnOf(seat, templates.data).filter((d) => templates.data?.[d] !== undefined)
   const isRoot = seat.parent == null
+  const Icon = DEFINITION_ICON[seat.definition] ?? FlaskConical
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <p className="border-b px-4 py-2.5 text-[12px] text-muted-foreground">
-        {isRoot ? 'The root: it holds the human edge.' : `Starting child of ${seat.parent}.`}
+      <p className="flex items-center gap-2 border-b px-4 py-2.5 text-[12px] text-muted-foreground">
+        <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+        <span>{isRoot ? 'The root: it holds the human edge.' : `Starting child of ${seat.parent}.`}</span>
       </p>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
         <SeatProblems problems={problems} />
@@ -93,6 +96,7 @@ export function SeatPanel({ index }: { index: number }) {
         ) : !schema.data ? (
           <p className="text-[13px] text-muted-foreground">Loading the seat form…</p>
         ) : (
+          <div className="seat-form">
           <Form
             // a new seat or a new topology starts the form over; a rename keeps it (the seat is held by index)
             key={`${generation}:${index}`}
@@ -109,6 +113,7 @@ export function SeatPanel({ index }: { index: number }) {
               if (event.formData) editSeat(index, event.formData as SeatSpec)
             }}
           />
+          </div>
         )}
       </div>
       <div className="flex items-center gap-1 border-t px-4 py-2.5">

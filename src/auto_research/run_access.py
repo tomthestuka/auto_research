@@ -79,6 +79,41 @@ class ResumeRefusedError(RuntimeError):
         super().__init__(reason)
 
 
+class LaunchFailed(RuntimeError):
+    """A launch or resume whose detached backend was not seen taking the run up: the start helper failed
+    (``OSError``), exited non-zero (``subprocess.CalledProcessError``) or did not answer within its 60 s
+    (``subprocess.TimeoutExpired``), or the backend died before it held the run's lock, or held none within
+    ``run_launch_wait_s`` (``graph.detached.RunDied``; then it may still be starting, and the runs list will
+    show it). ``reason`` says why; ``str(exc)`` is ``reason``. The one type for every way the start fails
+    (main's ruling, ui_server review S4b F2)."""
+
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
+        super().__init__(reason)
+
+
+def _start_failure(exc: BaseException) -> LaunchFailed:
+    """``exc``, raised starting a detached backend, as :class:`LaunchFailed` with why."""
+    if isinstance(exc, subprocess.TimeoutExpired):
+        return LaunchFailed(f"the run's backend did not start: its start helper did not answer within "
+                            f"{exc.timeout:g} s")
+    if isinstance(exc, subprocess.CalledProcessError):
+        said = (exc.stderr or exc.stdout or "")
+        said = said.decode("utf-8", errors="replace") if isinstance(said, bytes) else said
+        return LaunchFailed(f"the run's backend did not start: its start helper exited {exc.returncode}"
+                            + (f": {said.strip()[-2000:]}" if said.strip() else ""))
+    if isinstance(exc, OSError):
+        return LaunchFailed(f"the run's backend did not start: {exc}")
+    return LaunchFailed(str(exc))  # ``RunDied``: its own words, naming the run, why and its log
+
+
+def _start_errors() -> tuple[type[BaseException], ...]:
+    """What starting a detached backend raises when it does not start (each read as :class:`LaunchFailed`)."""
+    from auto_research.graph.detached import RunDied
+
+    return (RunDied, OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired)
+
+
 # -- paths and identity ----------------------------------------------------------------------------
 
 
@@ -195,6 +230,19 @@ def _state(rows: Sequence[Mapping[str, Any]], started: bool) -> tuple[str, str |
     return "failed", ends[-1].get("error")
 
 
+def _recorded_request(launched: Mapping[str, Any]) -> Any:
+    """The ``ResearchRequest`` a run's ``run.start`` recorded, or ``None`` when today's model does not read it (a
+    request recorded in an older shape: no resume reruns it, main's ruling F9)."""
+    from pydantic import ValidationError
+
+    from auto_research.schemas import ResearchRequest
+
+    try:
+        return ResearchRequest.model_validate(launched.get("request") or {})
+    except ValidationError:
+        return None
+
+
 def run_summary(run_id: str) -> RunSummary:
     """One run as its process and ledger say (module docstring); ``absent`` with no ledger."""
     from auto_research.graph.router import REPORT_EVENT, recorded_launch, resume_refusal
@@ -220,7 +268,8 @@ def run_summary(run_id: str) -> RunSummary:
         cost_usd=rows[-1].get("cost_usd_total") if rows else None,
         error=error,
         resumable=(not running and state != "finished" and launched is not None
-                   and _channel_of(launched) is not None and resume_refusal(rows, run_id) is None),
+                   and _channel_of(launched) is not None and resume_refusal(rows, run_id) is None
+                   and _recorded_request(launched) is not None),
         reports=[int(row["data"]["version"]) for row in rows
                  if row.get("event") == REPORT_EVENT and (row.get("data") or {}).get("version") is not None],
     )
@@ -555,8 +604,9 @@ def launch(request: Any, topology: Any, *, channel: str = "ui", run_id: str | No
     given (``graph.detached.resolve_run_id``'s rule: path-safe, ``auto`` the request's own), else a fresh
     one (``new_id``), else :func:`run_id_for`. Raises :class:`LaunchRefused` for an unsafe ``run_id``
     (``/run_id``) or a channel a detached run cannot be attended on (``/channel``, ``hitl.resolve.channel_problem``), and :class:`LaunchDuplicate` when a run already
-    holds that id (its ledger has a ``run.start``, or its process holds the lock). A request given as its
-    mapping is read as ``ResearchRequest`` first (a mapping that does not read raises pydantic's error)."""
+    holds that id (its ledger has a ``run.start``, or its process holds the lock), and :class:`LaunchFailed`
+    when the backend does not start. A request given as its mapping is read as ``ResearchRequest`` first (a
+    mapping that does not read raises pydantic's error)."""
     from auto_research.graph.detached import _default_launcher, check_run_id, resolve_run_id, topology_file
     from auto_research.graph.router import recorded_launch
     from auto_research.hitl.resolve import channel_problem
@@ -581,8 +631,11 @@ def launch(request: Any, topology: Any, *, channel: str = "ui", run_id: str | No
     if recorded_launch(_rows(rid)) is not None:
         raise LaunchDuplicate("finished", rid, run_summary(rid).state)
     directory = run_dir(rid)
-    _default_launcher(request, rid, directory, chatter=10, report_formats=None, human_channel=channel,
-                      topology=topology_file(directory, topology))
+    try:
+        _default_launcher(request, rid, directory, chatter=10, report_formats=None, human_channel=channel,
+                          topology=topology_file(directory, topology))
+    except _start_errors() as exc:
+        raise _start_failure(exc) from exc
     return rid
 
 
@@ -590,11 +643,12 @@ def resume(run_id: str) -> None:
     """Re-launch a stopped or died run under ``--resume`` on the human channel its launch recorded, and
     return once its backend took the run up (:func:`_await_resumed`). Raises :class:`ResumeRefusedError`
     while it runs, for a run that never started, with production's reason (``graph.router.resume_refusal``:
-    a finished run, another ledger format), and with the backend's own reason when it refuses the resume
-    (its ``run.end`` refused, or its log; review L-2)."""
+    a finished run, another ledger format), for a recorded request today's ``ResearchRequest`` does not read
+    ("recorded in an older shape"), and with the backend's own reason when it refuses the resume
+    (its ``run.end`` refused, or its log; review L-2); raises :class:`LaunchFailed` when the backend does not
+    start (a death its log names as a refused resume stays :class:`ResumeRefusedError`)."""
     from auto_research.graph.detached import RunDied, _default_launcher
     from auto_research.graph.router import recorded_launch, resume_refusal
-    from auto_research.schemas import ResearchRequest
 
     if is_running(run_id):
         raise ResumeRefusedError(f"run {run_id} is still running")
@@ -605,6 +659,10 @@ def resume(run_id: str) -> None:
     reason = resume_refusal(rows, run_id)
     if reason is not None:
         raise ResumeRefusedError(reason)
+    request = _recorded_request(launched)
+    if request is None:  # main's ruling F9 (ui_e2e review E1): a 409 with why, never a raw 500
+        raise ResumeRefusedError(f"run {run_id}'s request was recorded in an older shape that this runtime does "
+                                 "not read, so it cannot resume; start it again as a new run")
     channel = _channel_of(launched)
     if channel is None:
         raise ResumeRefusedError(f"the run was launched on the human channel {launched.get('human_channel')}, "
@@ -613,13 +671,15 @@ def resume(run_id: str) -> None:
     log = resolve_record(run_id, _BACKEND_LOG)
     before, log_before = ledger_end(path), (log.stat().st_size if log.is_file() else 0)
     try:
-        _default_launcher(ResearchRequest.model_validate(launched.get("request") or {}), run_id, run_dir(run_id),
-                          chatter=10, report_formats=None, human_channel=channel, resume=True)
+        _default_launcher(request, run_id, run_dir(run_id), chatter=10, report_formats=None, human_channel=channel,
+                          resume=True)
     except RunDied as exc:
         reason = _logged_refusal(log, log_before)
         if reason is not None:
             raise ResumeRefusedError(reason) from exc
-        raise
+        raise _start_failure(exc) from exc
+    except _start_errors() as exc:
+        raise _start_failure(exc) from exc
     _await_resumed(run_id, before, log, log_before)
 
 
@@ -677,7 +737,7 @@ _RESUME_POLL_S = 0.05
 
 
 __all__ = [
-    "LaunchDuplicate", "LaunchRefused", "ResumeRefusedError", "channels", "check", "connect", "default_topology",
+    "LaunchDuplicate", "LaunchFailed", "LaunchRefused", "ResumeRefusedError", "channels", "check", "connect", "default_topology",
     "is_running", "launch", "ledger_path", "models", "new_run_id", "open_questions", "receipts", "report_folder",
     "reports", "resume", "rows_from", "run_id_for", "run_summary", "run_topology", "runs", "schemas", "seat_schema",
     "segments", "session", "socket_path", "templates",

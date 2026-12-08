@@ -1,7 +1,7 @@
 // Pure reads and edits of a topology for the new-run page (row D). Nothing here decides what is valid: the server's
 // check does; these only draw the team and keep the tree whole while a person edits it.
 import type { MapEdge, MapNode } from '@/map/types'
-import type { Problem, ResearchRequest, SeatSpec, Templates, Topology } from '@/types/api'
+import type { Problem, ResearchRequest, SeatSpec, Templates, Topology, UnitDefinition } from '@/types/api'
 
 /** The request panel's fields as typed: constraints one per line. */
 export interface RequestDraft { question: string; context: string; constraints: string }
@@ -22,8 +22,9 @@ export function sendable(topology: Topology): Topology {
   return { ...topology, seats: topology.seats.map((s) => (s.brief === '' ? { ...s, brief: null } : s)) }
 }
 
-/** A template's field, as the server sent it (templates are plain dicts by definition name). */
-function templateField(templates: Templates | undefined, definition: string, field: string): unknown {
+/** A template's field, as the server sent it (the unit definitions by name). */
+function templateField<K extends keyof UnitDefinition>(templates: Templates | undefined, definition: string,
+  field: K): UnitDefinition[K] | undefined {
   return templates?.[definition]?.[field]
 }
 
@@ -38,7 +39,7 @@ export function spawnOf(seat: SeatSpec, templates: Templates | undefined): strin
     const grant = edits.grant as { spawn?: unknown } | null | undefined
     return stringList(grant?.spawn)
   }
-  const grant = templateField(templates, seat.definition, 'grant') as { spawn?: unknown } | null | undefined
+  const grant = templateField(templates, seat.definition, 'grant')
   return stringList(grant?.spawn)
 }
 
@@ -69,7 +70,11 @@ export function teamMap(topology: Topology, templates: Templates | undefined, pr
   const index = new Map(seats.map((s, i) => [s.name, i]))
   const nodes: MapNode[] = seats.map((s, i) => {
     const model = modelOf(s, templates)
-    return { id: seatNodeId(i), label: s.name, sublabel: model ? `${s.definition} · ${model}` : s.definition, problems: counts.get(i) }
+    const summary = s.edits?.summary ?? templates?.[s.definition]?.summary
+    return {
+      id: seatNodeId(i), label: s.name, sublabel: model ? `${s.definition} · ${model}` : s.definition, problems: counts.get(i),
+      definition: s.definition, root: s.parent == null, detail: typeof summary === 'string' ? summary : undefined,
+    }
   })
   const edges: MapEdge[] = []
   seats.forEach((s, i) => {

@@ -254,3 +254,24 @@ describe('row R — added after the code (review ui_web_R.md)', () => {
     await waitFor(() => expect(openConnections('r-stopped')).toHaveLength(1))
   })
 })
+
+describe('row E2 of ui_e2e — found in a real browser', () => {
+  // Chromium (159) answers Element.scrollIntoView with a Promise; an effect returning it handed React a cleanup
+  // that is not a function, so leaving the run page threw ("destroy_ is not a function") and the next page
+  // failed to draw.
+  test('leaving the run page draws the next page where scrollIntoView answers a Promise', async () => {
+    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(
+      () => Promise.resolve() as unknown as undefined)
+    try {
+      const { user } = await open('/runs/r-live?unit=a1')
+      await screen.findByRole('region', { name: 'Session a1' })
+      await user.click(screen.getByRole('button', { name: 'Close session' }))
+      await conversation()
+      await user.click(within(screen.getByRole('navigation', { name: 'Runs' })).getByRole('link', { name: /New run/ }))
+      expect(await screen.findByRole('textbox', { name: 'Question' })).toBeInTheDocument()
+      expect(screen.queryByText('This page failed to draw.')).not.toBeInTheDocument()
+    } finally {
+      scroll.mockRestore()
+    }
+  })
+})

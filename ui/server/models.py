@@ -11,15 +11,18 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, RootModel
+
+from auto_research.schemas import UnitDefinition
 
 # A text as segments, a run's state and a refusal's problem are contract B's (``schemas.run_view``,
 # main's ruling 2): one model each, the same in the run views and the stream.
 from auto_research.schemas.run_view import BoxSegment, PlainSegment, Problem, RunState, Segment
 
-__all__ = ["Activity", "AnswerBody", "BoxSegment", "CheckBody", "ConversationEntry", "Duplicate", "LaunchBody",
-           "Launched", "PlainSegment", "Problem", "Problems", "Refused", "RunState", "RunUpdate", "Segment",
-           "StatusBody", "SteerBody", "StreamError", "StreamEvent", "TalkReply", "UnitKind", "UnitStatus", "UnitUpdate"]
+__all__ = ["Activity", "AnswerBody", "BoxSegment", "CheckBody", "ConversationEntry", "DesignSchemas", "Duplicate",
+           "LaunchBody", "Launched", "Models", "PlainSegment", "Problem", "Problems", "Refused", "RunState",
+           "RunUpdate", "Segment", "StatusBody", "SteerBody", "StreamError", "StreamEvent", "TalkReply", "Templates",
+           "UnitKind", "UnitStatus", "UnitUpdate"]
 
 #: A unit's box colour (contract C): grey, blue pulse, amber, green, red, dark grey.
 UnitStatus = Literal["not_started", "working", "waiting", "filed", "failed", "stopped"]
@@ -168,3 +171,18 @@ class Refused(_Model):
     the run refused. A talk call the run itself answers passes the run's ``{ok, text}`` (``TalkReply``)."""
 
     reason: str
+
+
+# ── design (row E1 of ui_e2e: names for the runtime's own shapes, never copies) ─────────────────
+
+
+class Templates(RootModel[dict[str, UnitDefinition]]):
+    """Each definition a seat may instantiate, by name (``run_access.templates``)."""
+
+
+class Models(RootModel[dict[str, list[str]]]):
+    """Each model role and its members' names, in order (``run_access.models``)."""
+
+
+class DesignSchemas(RootModel[dict[str, dict[str, Any]]]):
+    """The JSON Schemas of a topology, a seat and a unit definition, by model name (``run_access.schemas``)."""

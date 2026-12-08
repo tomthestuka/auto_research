@@ -14,15 +14,18 @@ import type { UnitStatus } from '@/types/view'
 const STATUSES: UnitStatus[] = ['not_started', 'working', 'waiting', 'filed', 'failed', 'stopped']
 
 /** The tree's nodes and edges: units of kind `unit` and `colead` (a co-lead under its holder, its parent). */
-export function treeOf(units: UnitUpdate[]): { nodes: MapNode[]; edges: MapEdge[] } {
+export function treeOf(units: UnitUpdate[], attended = true): { nodes: MapNode[]; edges: MapEdge[] } {
   const tree = units.filter((u) => u.kind === 'unit' || u.kind === 'colead')
-  const nodes = tree.map((u) => ({
+  const nodes = tree.map((u): MapNode => ({
     id: u.instance,
     label: u.instance,
     sublabel: u.model ? `${u.definition} · ${u.model}` : u.definition,
     status: u.status,
     costUsd: u.cost_usd,
     stoppedBy: u.stopped_by ?? null,
+    definition: u.kind === 'colead' ? 'colead' : u.definition,
+    // the top unit holds the human edge: "you" when a person attends the run
+    root: attended && u.kind === 'unit' && !u.parent,
   }))
   const edges = tree.filter((u) => u.parent).map((u) => ({ from: u.parent as string, to: u.instance, kind: 'solid' as const }))
   return { nodes, edges }
@@ -83,7 +86,8 @@ function Banner({ run }: { run: RunSummary }) {
         borderColor: `color-mix(in oklch, var(--status-${tone}) 35%, transparent)`,
       }}
     >
-      <span className="leading-snug">{text}</span>
+      {/* a run's error can carry paths and a ledger name: two lines on the map, the whole text on hover */}
+      <span className="line-clamp-2 leading-snug" title={text}>{text}</span>
     </div>
   )
 }
@@ -95,7 +99,8 @@ export function RunMap({ run, units, selected, onSelect }: {
   onSelect(id: string): void
 }) {
   const live = run.state === 'running'
-  const { nodes, edges } = useMemo(() => treeOf(units), [units])
+  const attended = run.attended !== false && run.channel !== 'none'
+  const { nodes, edges } = useMemo(() => treeOf(units, attended), [units, attended])
   const overseer = units.find((u) => u.kind === 'overseer')
   const counts = useMemo(() => {
     const n: Partial<Record<UnitStatus, number>> = {}
@@ -106,20 +111,24 @@ export function RunMap({ run, units, selected, onSelect }: {
     <div className="relative h-full min-w-0 flex-1 bg-canvas">
       <AgentMap nodes={nodes} edges={edges} selected={selected} onSelect={onSelect} label="Team map" direction="LR" live={live} />
       <Banner run={run} />
-      {overseer && (
-        <div className="absolute bottom-10 left-3 z-10">
-          <OverseerCard unit={overseer} selected={selected === overseer.instance} onSelect={onSelect} live={live} />
-        </div>
-      )}
-      <ul aria-label="Status legend" className="pointer-events-none absolute bottom-3 left-3 z-10 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-canvas/85 px-2 py-1 text-[11px] text-muted-foreground backdrop-blur">
-        {STATUSES.map((s) => (
-          <li key={s} className={cn('flex items-center gap-1.5', !counts[s] && 'opacity-45')}>
-            <span aria-hidden="true" className="inline-flex"><StatusDot value={s} live={false} /></span>
-            {statusWords(s)}
-            {counts[s] ? <span className="tabular-nums">{counts[s]}</span> : null}
-          </li>
-        ))}
-      </ul>
+      {/* bottom left, one column: the overseer card above the legend, so a legend that wraps on a narrow map pushes
+          the card up instead of running under it; clear of the zoom controls on the right */}
+      <div className="pointer-events-none absolute bottom-3 left-3 z-10 flex max-w-[calc(100%-4.5rem)] flex-col items-start gap-2">
+        {overseer && (
+          <div className="pointer-events-auto">
+            <OverseerCard unit={overseer} selected={selected === overseer.instance} onSelect={onSelect} live={live} />
+          </div>
+        )}
+        <ul aria-label="Status legend" className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-canvas/85 px-2 py-1 text-[11px] text-muted-foreground backdrop-blur">
+          {STATUSES.map((s) => (
+            <li key={s} className={cn('flex items-center gap-1.5', !counts[s] && 'opacity-45')}>
+              <span aria-hidden="true" className="inline-flex"><StatusDot value={s} live={false} /></span>
+              <span className="first-letter:uppercase">{statusWords(s)}</span>
+              {counts[s] ? <span className="tabular-nums">{counts[s]}</span> : null}
+            </li>
+          ))}
+        </ul>
+      </div>
     </div>
   )
 }

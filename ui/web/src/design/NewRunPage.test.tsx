@@ -300,3 +300,18 @@ describe('row D — main\'s ruling D3: a rename carries its children', () => {
     expect(seats.map((s) => [s.name, s.parent])).toEqual([['rev', null], ['librarian_io', 'rev'], ['analyst_lead', 'rev']])
   })
 })
+
+describe('row E2 of ui_e2e — main\'s ruling F2: a launch answered 500', () => {
+  test('F2 a launch answered 500 shows its reason and refetches the runs list at once', async () => {
+    server.use(http.post('*/api/runs', () => HttpResponse.json(
+      { reason: 'the backend (pid 7) held no run lock within 1 s; it may still be starting' }, { status: 500 })))
+    const { user } = renderAt('/new')
+    await typeQuestion(user)
+    await waitFor(() => expect(requestsTo('GET', '/api/runs')).toHaveLength(1))
+    await user.click(button('Launch'))
+    expect(await screen.findByText(/held no run lock/)).toBeInTheDocument()
+    // the list is asked again now, not at its next 10 s refetch: a run that did start shows at once
+    await waitFor(() => expect(requestsTo('GET', '/api/runs')).toHaveLength(2))
+    expect(location()).toBe('/new')
+  })
+})

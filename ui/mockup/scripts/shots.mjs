@@ -1,8 +1,11 @@
 // Screenshot every screen and state of the built mockup (dist/index.html, opened from disk) in light
 // and dark.  Usage: node scripts/shots.mjs <out-dir> [only-substring]
-// CHROMIUM may name a Chromium binary (else Playwright's own).
+// CHROMIUM may name a Chromium binary (else Playwright's own build, else the newest one installed under
+// ~/.cache/ms-playwright or $PLAYWRIGHT_BROWSERS_PATH: Playwright cleans the build it pinned once a newer one
+// is installed).
 import { chromium } from "playwright";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync } from "node:fs";
+import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -100,7 +103,10 @@ const shots = [
   ["29-sidebar-empty-session", "#/run/e5512b07/analyst_lead", async () => {}],
 ];
 
-const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
+const builds = process.env.PLAYWRIGHT_BROWSERS_PATH || `${homedir()}/.cache/ms-playwright`;
+const newest = existsSync(builds) && readdirSync(builds).filter((n) => /^chromium-\d+$/.test(n)).sort((a, b) => b.slice(9) - a.slice(9))[0];
+const executablePath = process.env.CHROMIUM || (existsSync(chromium.executablePath()) ? undefined : newest && `${builds}/${newest}/chrome-linux64/chrome`);
+const browser = await chromium.launch(executablePath ? { executablePath } : {});
 const errors = [];
 for (const theme of ["light", "dark"]) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, colorScheme: theme });

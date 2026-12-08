@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -35,17 +34,6 @@ import yaml
 
 REPO = Path(__file__).resolve().parents[1]
 QUESTION = "Tabulate the band ratios of the reduced product and state what they show."
-#: Each role's members, named so the backend's scripted network answers each seat from its own script: the
-#: analysts a parent spawns run on the role's first member (``w0``); the coordinating seat names ``lead``; a
-#: spawn naming ``analyst/w1`` runs on its own script (row S5's grandchild).
-MEMBERS = {"reviewer": ["rev"], "librarian_io": ["lib"], "analyst": ["w0", "lead", "w1"],
-           # Every run holds the overseer (row ON); the backend approves each spawn on its script.
-           "overseer": ["overseer"]}
-#: The run's topology (``config/topology.yaml`` of the run's configuration): the default team, each seat
-#: naming its member.
-SEAT_MEMBERS = {"reviewer": "reviewer/rev", "librarian_io": "librarian_io/lib", "analyst_lead": "analyst/lead"}
-
-
 def _rows(path: Path) -> list[dict[str, Any]]:
     from auto_research.monitor.events import read_rows
 
@@ -63,79 +51,13 @@ class _Run:
 
     def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario: str, *,
                  pipeline: bool = False, topology: Any = None) -> None:
-        from auto_research.config_paths import CONFIG_DIR_ENV, repo_config_dir
-        from auto_research.env import RUNTIME_DIR_ENV
-        from auto_research.graph import detached
-        from auto_research.models import registry
-        from auto_research.sandbox.jail import jail_available
-        from auto_research.sandbox.workspace import resolve_record, run_dir
-        from tests.conftest import TRACING_OFF
-        from tests.fixtures import toolkit as fixture
-        from tests.invariants import drivers
+        from auto_research.sandbox.workspace import resolve_record
+        from tests.resume_backend import prepare
 
-        ok, why = jail_available()
-        if not ok:
-            pytest.skip(f"the resume checkpoint needs the bwrap jail ({why})")
         self.monkeypatch, self.scenario, self.run_id = monkeypatch, scenario, f"resume-{scenario.replace('_', '-')}"
-        monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
-        for name, value in {**drivers._STAND_IN_KEYS, **TRACING_OFF}.items():
-            monkeypatch.setenv(name, value)
-        monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, [str(REPO), os.environ.get("PYTHONPATH")])))
-        prefix = Path(sys.prefix)
-        root = fixture.build_toolkit(tmp_path / "toolkit", env_base=prefix.name)
-        self.toolkit_root = root
-        if pipeline:
-            # The coding pipeline's CI judges a tree with no store tool (no store runs here).
-            drivers._drop_store_tools(root)
-        else:
-            drivers._read_a_record(root)  # the worker's data tool is handed the stored object (value boxes row 6)
-        config = fixture.write_config(tmp_path / "config", root, analysis_prefix=prefix, **drivers._DEFAULT_CONFIG)
-        # Every member a model the capability table knows (its media checks are production's), named so
-        # the backend's scripted network answers each seat from its own script.
-        # The roles no seat of these runs calls keep the repository's first member (renamed), so the
-        # launch checks that read them (the author/co-lead decorrelation, the coder's runtime) pass.
-        repo = yaml.safe_load((repo_config_dir() / "models.yaml").read_text(encoding="utf-8"))["roles"]
-        roles = {role: {"members": [{"name": name, "provider": "anthropic", "model": "claude-sonnet-5"}
-                                    for name in MEMBERS[role]]
-                        if role in MEMBERS else [{**repo[role]["members"][0], "name": f"unused_{role}"}]}
-                 for role in sorted(registry.REQUIRED_ROLES)}
-        if pipeline:
-            # Three vendors (CLAUDE.md §9.7 Kind B): the coder (the scripted Claude SDK client), holder, co-lead.
-            roles["coder"] = {"members": [{"name": "coder", "provider": "anthropic", "model": "claude-sonnet-5",
-                                           "harness": "claude-agent-sdk"}]}
-            roles["analyst"]["members"][1] = {"name": "lead", "provider": "deepseek", "model": "deepseek-flash"}
-            roles["analyst_colead"] = {"members": [{"name": "colead", "provider": "openai", "model": "gpt-5.6-sol"}]}
-            monkeypatch.setenv("DEEPSEEK_API_KEY", "freeze-deepseek_api_key")
-        (config / "models.yaml").write_text(yaml.safe_dump({"roles": roles}, sort_keys=False), encoding="utf-8")
-        # The run's team: the configured default topology, each seat on its own scripted member.
-        from auto_research.graph.runtime import read_topology
-
-        team = read_topology(repo_config_dir() / "topology.yaml")
-        team = team.model_copy(update={"seats": tuple(
-            seat.model_copy(update={"edits": {**seat.edits, "model": SEAT_MEMBERS[seat.name]}}) for seat in team.seats)})
-        (config / "topology.yaml").write_text(yaml.safe_dump(team.model_dump(mode="json"), sort_keys=False),
-                                              encoding="utf-8")
-        (config / "model_capabilities.yaml").write_bytes((repo_config_dir() / "model_capabilities.yaml").read_bytes())
-        monkeypatch.setenv(CONFIG_DIR_ENV, str(config))
-        # Every key the launch's required_env asks of this configuration, a stand-in (the networks are
-        # faked), so the run reads no person's .env.
-        from auto_research import env as app_env
-
-        for group in (*app_env._REQUIRED, *app_env._model_key_groups()[0]):
-            if not any(os.environ.get(name) for name in group):
-                monkeypatch.setenv(group[0], f"freeze-{group[0].lower()}")
-        product = run_dir(self.run_id) / "inputs" / "product.csv"
-        product.parent.mkdir(parents=True, exist_ok=True)
-        product.write_text(drivers._PRODUCT_CSV, encoding="utf-8")
+        self.toolkit_root = prepare(tmp_path, monkeypatch, pipeline=pipeline)
         self.calls = tmp_path / "calls.jsonl"
         self.ledger = resolve_record(self.run_id, "monitor.jsonl")
-        real = detached._spawn_orphaned
-
-        def spawn(argv: list[str], log: Path, env: dict[str, str] | None = None) -> int:
-            assert argv[1:3] == ["-m", "auto_research"], argv  # production's launcher argv
-            return real([argv[0], "-m", "tests.resume_backend", *argv[3:]], log, env)
-
-        monkeypatch.setattr(detached, "_spawn_orphaned", spawn)
         self.marks: list[int] = []
         #: The topology the first leg is launched with (``run_research_nohup(topology=)``); a resumed leg
         #: gives none, as the shell's ``--resume`` does, and runs the one its launch recorded. ``None``: the

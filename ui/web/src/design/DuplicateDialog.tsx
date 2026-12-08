@@ -2,7 +2,8 @@
 // offered only for a run the server says stopped, failed or died (`run_state`).
 import { useRuns } from '@/api/queries'
 import { Cost } from '@/common/Cost'
-import { StatusDot, statusWords } from '@/common/StatusDot'
+import { relativeAgo } from '@/common/relativeTime'
+import { RunStatePill } from '@/common/StatusDot'
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader,
   AlertDialogTitle,
@@ -25,6 +26,7 @@ export function DuplicateDialog({ dup, busy, onClose, onOpen, onResume, onNew }:
   const listed = useRuns().data?.find((r) => r.id === dup?.run_id)
   const running = dup?.run_state === 'running' || (dup?.run_state == null && dup?.duplicate === 'running')
   const resumable = dup?.run_state != null && RESUMABLE.has(dup.run_state)
+  const ago = relativeAgo(listed?.started)
   const state = dup?.run_state ?? listed?.state
   return (
     <AlertDialog open={dup !== null} onOpenChange={(open) => !open && onClose()}>
@@ -40,12 +42,13 @@ export function DuplicateDialog({ dup, busy, onClose, onOpen, onResume, onNew }:
           </AlertDialogDescription>
         </AlertDialogHeader>
         {dup && (
-          <div className="rounded-lg border bg-muted/40 p-3">
+          <div className="min-w-0 rounded-lg border bg-muted/40 p-3">
             <div className="flex items-center gap-2 text-[12px]">
-              {state && <><StatusDot value={state} live={false} /> <span>{statusWords(state)}</span></>}
-              <span className="font-mono text-[11px] text-muted-foreground">{dup.run_id}</span>
-              {listed?.cost_usd != null && <Cost usd={listed.cost_usd} className="ml-auto text-xs tabular-nums text-muted-foreground" />}
+              {state && <RunStatePill value={state} live={false} />}
+              <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground" title={dup.run_id}>{dup.run_id}</span>
+              {listed?.cost_usd != null && <Cost usd={listed.cost_usd} className="ml-auto shrink-0 text-xs tabular-nums text-muted-foreground" />}
             </div>
+            {ago && <p className="mt-2 text-[12px] text-muted-foreground">Started {ago}</p>}
             {listed?.question && <p className="mt-2 text-[13px] leading-snug">{listed.question}</p>}
           </div>
         )}
