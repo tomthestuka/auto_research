@@ -199,12 +199,13 @@ describe('row P — added after the code', () => {
     await waitFor(() => expect(box).toHaveFocus())
   })
 
-  test('P11 a "Run <text>" that is no command says so under the box (review F1)', async () => {
+  // main's ruling (2026-12-08): a "/" text naming no command is the answer, sent unchanged (was: "says so under the box")
+  test('P11 a "/" text in the palette naming no command is sent as the answer, unchanged', async () => {
     const { user } = await openRun('/runs/r-live')
     await user.keyboard('{Control>}k{/Control}')
-    await user.keyboard('/tmp/x{Enter}')
-    expect(await within(await conversation()).findByRole('status')).toHaveTextContent(/\/tmp\/x is not a command/)
-    expect(requestsTo('POST', /\/api\/runs\/r-live\//)).toHaveLength(0)
+    await user.keyboard('/tmp is full{Enter}')
+    await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/answer')[0]?.body).toEqual({ query_id: 'q1', text: '/tmp is full' }))
+    expect(within(await conversation()).queryByText(/is not a command/)).not.toBeInTheDocument()
   })
 
   test('P12 Ctrl+K waits while a confirmation holds the page; it toggles the palette closed (review F3)', async () => {

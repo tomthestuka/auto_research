@@ -40,12 +40,14 @@ export interface CommandPaletteProps {
   groups: PaletteGroup[]
   /** Runs a typed "/" command (the run page's handler); absent, the palette offers no "Run <text>". */
   onCommand?(text: string): void
+  /** The word the "/" item reads for `text` ("Run" a command, "Send" an answer); "Run" when absent. */
+  verb?(text: string): string
 }
 
 /** cmdk's value of the "Run <text>" item. */
 const RUN = '\u0000run'
 
-export function CommandPalette({ groups, onCommand }: CommandPaletteProps) {
+export function CommandPalette({ groups, onCommand, verb }: CommandPaletteProps) {
   const open = usePalette((s) => s.open)
   const text = usePalette((s) => s.text)
   const navigate = useNavigate()
@@ -148,7 +150,7 @@ export function CommandPalette({ groups, onCommand }: CommandPaletteProps) {
           <CommandGroup heading="Command">
             <CommandItem value={RUN} onSelect={() => choose(() => onCommand?.(typed))}>
               <SquareTerminal />
-              <span className="truncate">Run <span className="font-mono">{typed}</span></span>
+              <span className="truncate">{verb?.(typed) ?? 'Run'} <span className="font-mono">{typed}</span></span>
               <CommandShortcut>↵</CommandShortcut>
             </CommandItem>
           </CommandGroup>

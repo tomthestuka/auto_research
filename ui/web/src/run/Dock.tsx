@@ -216,9 +216,12 @@ export interface DockProps {
   /** The line under the box (a command's hint), the page's so the palette's commands answer here too. */
   hint: string | null
   onHint(hint: string | null): void
+  /** A text the palette handed over that names no command (its "Send <text>"): put in the box and sent as the box
+   *  sends it, the answer to the open question (main's ruling, 2026-12-08); `seq` tells one hand-over from the next. */
+  handed?: { text: string; seq: number } | null
 }
 
-export function Dock({ run, entries, units, onStop, onSteer, hint, onHint: setHint }: DockProps) {
+export function Dock({ run, entries, units, onStop, onSteer, hint, onHint: setHint, handed = null }: DockProps) {
   const running = run.state === 'running'
   const open = openQuery(entries)
   // only a running run can take an answer: a run not running draws every entry in the thread
@@ -270,7 +273,10 @@ export function Dock({ run, entries, units, onStop, onSteer, hint, onHint: setHi
     }
   }
 
-  const send = () => {
+  const send = () => submit(text)
+  /** Sends `raw` as the box's words: a command runs; anything else answers the open question. */
+  const submit = (raw: string) => {
+    const text = raw
     const t = text.trim()
     if (!t || !running || busy) return
     const command = runCommand(t, {
@@ -296,6 +302,16 @@ export function Dock({ run, entries, units, onStop, onSteer, hint, onHint: setHi
     }
     void sending(() => answer(run.id, { query_id: queryId, text: t }), text)
   }
+
+  // the palette's hand-over: once per `seq`, the words begun against the question open now
+  const handedSeq = useRef<number | null>(null)
+  useEffect(() => {
+    if (!handed || handed.seq === handedSeq.current) return
+    handedSeq.current = handed.seq
+    typedFor.current = open?.query_id ?? null
+    setText(handed.text)
+    submit(handed.text)
+  }, [handed])
 
   const placeholder = !running
     ? run.state === 'finished'

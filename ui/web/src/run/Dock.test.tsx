@@ -106,12 +106,23 @@ describe('row A — the dock and what needs you', () => {
     expect(location()).toBe('/runs/r-live')
   })
 
-  test('A7 an unknown command is answered under the box, naming the commands', async () => {
+  // main's ruling (2026-12-08): only /status, /stop and /steer are commands; any other text starting with "/" is an
+  // answer, sent unchanged, no hint (was: "an unknown command is answered under the box")
+  test('A7 a text starting with "/" that names no command is the answer: "/home is full" reaches the root', async () => {
     const { user } = await openRun('/runs/r-live')
+    await user.type(await message(), '/home is full{Enter}')
+    await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/answer')[0]?.body).toEqual({ query_id: 'q1', text: '/home is full' }))
+    expect(within(await conversation()).queryByText(/Unknown command|is not a command/)).not.toBeInTheDocument()
+  })
+
+  test('A7 such a text with nothing waiting is no command either: the box says nothing waits', async () => {
+    const { conn, user } = await openRun('/runs/r-live')
+    conn.send('conversation', 300, { ...question, open: false })
+    await waitFor(() => expect(needsYou()).not.toBeInTheDocument())
     await user.type(await message(), '/foo{Enter}')
     const hint = await within(await conversation()).findByRole('status')
-    expect(hint).toHaveTextContent(/Unknown command \/foo/)
-    expect(hint).toHaveTextContent(/\/status/)
+    expect(hint).toHaveTextContent(/Nothing is waiting for your answer/)
+    expect(hint).not.toHaveTextContent(/Unknown command/)
     expect(requestsTo('POST', /\/api\/runs\/r-live\//)).toHaveLength(0)
   })
 

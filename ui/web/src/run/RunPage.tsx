@@ -28,7 +28,7 @@ import { usePalette } from '@/store/palette'
 import { useRunView } from '@/store/runView'
 import { draftKey, useSteerDraft } from '@/store/steerDraft'
 import type { ConversationEntry, RunSummary, UnitUpdate } from '@/types/api'
-import { COMMAND_WORDS, runCommand } from './command'
+import { commandOf, runCommand } from './command'
 import { Dock, openQuery } from './Dock'
 import { REPORT_FILES, dateTime, reportFileUrl, showError, showReply } from './notify'
 import { RunMap } from './RunMap'
@@ -198,6 +198,8 @@ function RunView({ runId }: { runId: string }) {
   const [asking, setAsking] = useState<'stop' | 'resume' | null>(null)
   // the line under the dock's box: a command's hint, from the box or the palette
   const [hint, setHint] = useState<string | null>(null)
+  // a "/" text the palette handed to the dock that names no command (the dock sends it as its answer)
+  const [handed, setHanded] = useState<{ text: string; seq: number } | null>(null)
 
   const select = useCallback((instance: string) => setParams({ unit: instance }), [setParams])
   const closeSession = useCallback(() => setParams({}), [setParams])
@@ -226,7 +228,8 @@ function RunView({ runId }: { runId: string }) {
       steer: steerDraft,
       hint: setHint,
     })
-    if (!ran) setHint(`${text} is not a command. ${COMMAND_WORDS}`)
+    // no command: the box's words, sent as the box sends them (main's ruling, 2026-12-08)
+    if (!ran) setHanded((last) => ({ text, seq: (last?.seq ?? 0) + 1 }))
   }, [askStatus, steerDraft, unitsById])
   const groups = useMemo(
     () => (summary ? paletteGroups(summary, units, {
@@ -293,9 +296,9 @@ function RunView({ runId }: { runId: string }) {
             </FloatingPanel>
           )}
         </RunMap>
-        <Dock run={summary} entries={entries} units={unitsById} onStop={() => setAsking('stop')} onSteer={steerDraft} hint={hint} onHint={setHint} />
+        <Dock run={summary} entries={entries} units={unitsById} onStop={() => setAsking('stop')} onSteer={steerDraft} hint={hint} onHint={setHint} handed={handed} />
       </div>
-      <CommandPalette groups={groups} onCommand={running ? command : undefined} />
+      <CommandPalette groups={groups} onCommand={running ? command : undefined} verb={(text) => (commandOf(text) ? 'Run' : 'Send')} />
       <ConfirmPopover open={asking === 'stop'} title="Stop this run?" confirmLabel="Stop run" destructive onConfirm={() => void confirmStop()} onCancel={() => setAsking(null)}>
         Every unit stops, leaf to root; a report already accepted is still delivered. Nothing new starts. You can resume
         it later from its ledger.
