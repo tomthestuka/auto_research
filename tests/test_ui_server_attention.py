@@ -21,7 +21,6 @@ from tests.ui_server_runs import RUN_ID, human_run, run_process, socket_run, spa
 
 ORIGIN = {"origin": BASE}
 RID = "attend"
-SV = pytest.mark.xfail(strict=True, reason="row SV (module ui_attention): the server reads are not built yet")
 
 
 @pytest.fixture
@@ -67,7 +66,6 @@ def _units(rows):
 # ── quick ────────────────────────────────────────────────────────────────────────────────────
 
 
-@SV
 def test_a_commands_notices_name_the_command_and_a_steers_target(short_runtime):
     """A steer and a stop sent from the browser: the human's command line and the run's reply to it are notices
     naming their command; both of the steer's name the unit it went to (its reply's line names none, so the
@@ -86,7 +84,6 @@ def test_a_commands_notices_name_the_command_and_a_steers_target(short_runtime):
     assert all(e.command is None and e.to is None for e in others)
 
 
-@SV
 def test_the_runs_list_counts_what_awaits_the_human_while_the_run_lives(short_runtime):
     """``waiting`` counts the open questions of a live run (its lock held); the launch ping never counts; an
     answered question no longer counts; a run whose lock is not held reads 0 whatever its ledger holds."""
@@ -121,7 +118,6 @@ def test_the_runs_list_counts_what_awaits_the_human_while_the_run_lives(short_ru
         assert waiting() == 0
 
 
-@SV
 def test_a_resume_is_one_divider_and_a_refused_end_none():
     """Guard (added after its code): a run stopped, resumed (the resume's own ``run.start``, then its
     ``run.resume``), refused once and finished reads started, stopped, resumed, finished: the resume's
@@ -144,7 +140,6 @@ def test_a_resume_is_one_divider_and_a_refused_end_none():
 # ── slow: production's runs ──────────────────────────────────────────────────────────────────
 
 
-@SV
 @pytest.mark.slow
 def test_a_units_since_is_the_time_of_the_row_that_set_its_status(tmp_path, monkeypatch):
     """The worker's ``since`` is the time of the row that set what it shows: its turn's start while it works,
@@ -161,7 +156,6 @@ def test_a_units_since_is_the_time_of_the_row_that_set_its_status(tmp_path, monk
     assert (lead.status, lead.since) == ("not_started", opened["created_at"])
 
 
-@SV
 @pytest.mark.slow
 def test_the_runs_own_lines_are_dividers_in_the_conversation(tmp_path, monkeypatch):
     """A run started and finished: a ``run`` entry at its ``run.start`` (started) and at its ``run.end``
@@ -176,7 +170,6 @@ def test_the_runs_own_lines_are_dividers_in_the_conversation(tmp_path, monkeypat
     assert all(e.run is None for e in entries if e.kind != "run")
 
 
-@SV
 @pytest.mark.slow
 def test_a_sessions_task_carries_its_brief_and_a_toolkit_call_its_title(tmp_path, monkeypatch):
     """The worker's session: its brief turn's task entry holds the brief its parent wrote, as segments; its
