@@ -18,6 +18,8 @@ export interface MapNode {
   root?: boolean
   /** A third line in a design: the seat's summary. */
   detail?: string
+  /** A run's unit whose question or report waits for the human: "needs you" in its name and on its card. */
+  attention?: boolean
 }
 
 export interface MapEdge { from: string; to: string; kind: 'solid' | 'dashed' }
