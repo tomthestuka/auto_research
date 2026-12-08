@@ -382,10 +382,11 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   the selection; one at a time; an instance the run does not hold yet reads "No unit named X in this run yet.").
 - `SessionPanel({runId, unit, running})`, keyed by instance: the unit inspector inside the panel (row I; the
   Figma / tldraw inspector). `useSession` (the shell invalidates it on that unit's `activity`). Header: the name
-  (h2), its `StatusPill` ("stopped by X" when so), "for <duration>" (`durationSince(unit.since, useNow())`; none
+  (h2), its `StatusPill` ("stopped by X" when so), "for <duration>" (`durationSince(unit.since, useNow(5_000))`; none
   for a stopped unit, whose `since` may be the last working row's when the run reads dead), the session's
-  `cost_usd` (the unit's until it loads), the model. Tabs (shadcn `tabs`, controlled; only the active panel is
-  mounted, so its body is the one `tabpanel`): "Activity" (default), "Brief", "Details". The body of each scrolls;
+  `cost_usd` (the unit's until it loads), the model. Tabs (shadcn `tabs`, controlled; Activity stays mounted
+  behind the others, `hidden` while they show, so its opened calls and the reader's place survive a switch; Brief
+  and Details mount when shown; one visible `tabpanel` at a time): "Activity" (default), "Brief", "Details". The body of each scrolls;
   header, tab list and steer box stay. **Activity**: each turn (a region "Turn <id>" under a thin divider with its
   id) and its entries in order, except `system` and the task texts: a task (a `user` entry with a `brief`, row SV)
   is one line, button "Brief received", opening the Brief tab on that task; another `user` entry "Received" with
@@ -394,8 +395,9 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   the full tool name (when the title differs), the arguments (JSON) and the `tool_result` of its `call_id` in the
   same turn ("failed" and the result headed "Error" when `is_error`; "no result yet" without one); a result with
   no call drawn on its own ("Result of <title or name>"). The loading, error and "No turns yet" states live here;
-  new entries scroll it to the end (a block-bodied effect setting the scroller's own `scrollTop`, so no ancestor
-  such as the map's box moves). **Brief**: one task (the one a "Brief received" line opened, else the latest; a tab
+  new entries scroll it to the end while the reader is there (within 24 px), never while they scrolled up; the
+  place is kept while the tab is hidden and restored when it shows (a block-bodied layout effect setting the
+  scroller's own `scrollTop`, so no ancestor such as the map's box moves). **Brief**: one task (the one a "Brief received" line opened, else the latest; a tab
   chosen by hand shows the latest), "Received in turn <id>", its `brief` through `Segments` (as its receiver read
   it, main's call C-3); button "Show raw" (`aria-pressed`) shows the received text as sent (its `segments`,
   preformatted); "No brief yet" without a task. **Details**: a list of Definition, Parent ("none"), Instance and
@@ -621,4 +623,7 @@ floating panel) with heading <instance>, tabs "Activity", "Brief", "Details", to
   state (none when stopped), tabs Activity (humanized: system prompt and task texts out, tool calls collapsed under
   their short title, "Brief received" opening Brief), Brief (rendered, "Show raw"), Details (definition, parent,
   instance, turns, system prompt collapsed); the steer reply under its box (`role="status"`), no toast; shadcn
-  `tabs` added (its `cn` package declined).
+  `tabs` added (the CLI's `cn` package declined, as row F did: `cn` comes from `lib/utils`).
+- 2026-12-08 — Row I review (`logs/dev/reviews/ui_attention_I.md`) fixed: Activity kept mounted behind the other
+  tabs (opened calls and the reading place survive a switch, F3); new entries no longer pull a reader who scrolled
+  up (F4); the clock every 5 s (F8); tests for a stopped unit's missing time (F1) and a call staying open (F3).

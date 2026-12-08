@@ -1,1 +1,0 @@
-export{i as Mermaid}from"./index-B8WX5QTO.js";

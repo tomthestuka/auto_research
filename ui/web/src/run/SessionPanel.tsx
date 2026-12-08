@@ -8,7 +8,7 @@
 // the thread). Whether a steer can be sent is the server's flag (`can_steer`) and the run's state; a `/steer`
 // typed in the thread leaves its words for the box in `store/steerDraft` (row A).
 import { ArrowUp, ChevronRight, FileText, MessageSquare, Navigation, Sparkles, Wrench } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { errorText, steer } from '@/api/client'
 import { useSession } from '@/api/queries'
 import { Cost } from '@/common/Cost'
@@ -166,24 +166,38 @@ function Turn({ turn, tasks, onBrief }: { turn: UnitSessionTurn; tasks: Map<Unit
   )
 }
 
-function Activity({ unit, session, tasks, onBrief }: {
+/** Within this many pixels of the end, the reader is at the end, and new entries keep it there. */
+const AT_END_PX = 24
+
+function Activity({ unit, session, tasks, onBrief, shown }: {
   unit: UnitUpdate
   session: ReturnType<typeof useSession>
   tasks: Task[]
   onBrief(task: Task): void
+  /** Whether its tab is the one shown: it stays mounted behind the others, so opened calls stay open. */
+  shown: boolean
 }) {
   const turns = session.data?.turns ?? []
   const byEntry = new Map(tasks.map((t) => [t.entry, t]))
   const scroller = useRef<HTMLDivElement>(null)
   const count = turns.reduce((n, t) => n + (t.entries?.length ?? 0), 0)
-  // to the end on new entries; a block body (DOCS "Effects return nothing"), and the scroller itself moved, so
-  // no ancestor (the map's own box) is scrolled
-  useEffect(() => {
+  // where the reader is: at the end (new entries keep them there), else the offset they scrolled to, kept while
+  // the tab is hidden (a hidden box forgets its offset)
+  const place = useRef({ atEnd: true, top: 0 })
+  const onScroll = () => {
     const box = scroller.current
-    if (box) box.scrollTop = box.scrollHeight
-  }, [unit.instance, count])
+    if (!box || box.clientHeight === 0) return
+    place.current = { atEnd: box.scrollHeight - box.scrollTop - box.clientHeight <= AT_END_PX, top: box.scrollTop }
+  }
+  // to the end on new entries, unless the reader scrolled up; back where they were when the tab shows again. A
+  // block body (DOCS "Effects return nothing"), and the scroller itself moved, so no ancestor (the map's box) is
+  useLayoutEffect(() => {
+    const box = scroller.current
+    if (!box || !shown) return
+    box.scrollTop = place.current.atEnd ? box.scrollHeight : place.current.top
+  }, [unit.instance, count, shown])
   return (
-    <div ref={scroller} className="h-full overflow-y-auto pb-3">
+    <div ref={scroller} onScroll={onScroll} className="h-full overflow-y-auto pb-3">
       {session.isPending && <p className="px-4 py-3 text-[13px] text-muted-foreground">Loading the session…</p>}
       {session.isError && <p role="alert" className="px-4 py-3 text-[13px] text-destructive">{errorText(session.error)}</p>}
       {session.isSuccess && turns.length === 0 && (
@@ -372,7 +386,8 @@ function SteerBox({ runId, unit, running }: { runId: string; unit: UnitUpdate; r
 type Tab = 'activity' | 'brief' | 'details'
 
 function Header({ unit, running, cost }: { unit: UnitUpdate; running: boolean; cost: number }) {
-  const now = useNow()
+  // every 5 s, so a time in seconds moves too
+  const now = useNow(5_000)
   // a stopped unit shows no time: a unit read stopped because the run died keeps its last working row's time (row SV)
   const since = unit.status === 'stopped' ? null : durationSince(unit.since, now)
   return (
@@ -417,11 +432,13 @@ export function SessionPanel({ runId, unit, running }: { runId: string; unit: Un
           <TabsTrigger value="brief" className={trigger}>Brief</TabsTrigger>
           <TabsTrigger value="details" className={trigger}>Details</TabsTrigger>
         </TabsList>
-        <TabsContent value="activity" className="min-h-0">
+        {/* kept mounted (hidden when another tab shows), so calls opened and the place read survive a tab switch */}
+        <TabsContent value="activity" forceMount hidden={tab !== 'activity'} className="min-h-0">
           <Activity
             unit={unit}
             session={session}
             tasks={tasks}
+            shown={tab === 'activity'}
             onBrief={(t) => {
               setChosen(t.index)
               setTab('brief')

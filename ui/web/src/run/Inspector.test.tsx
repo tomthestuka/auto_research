@@ -52,6 +52,14 @@ describe('row I — the floating inspector', () => {
     expect(panel).toHaveTextContent('analyst/m')
   })
 
+  // added after the code (review F1): the stopped exemption had no test that could fail
+  test('I2 a stopped unit shows no time in state', async () => {
+    await openRun('/runs/r-live?unit=a2')
+    const panel = await inspector('a2')
+    await waitFor(() => expect(panel).toHaveTextContent('stopped by analyst_lead'))
+    expect(panel).not.toHaveTextContent(/for \d+[smhd]/)
+  })
+
   test('I3 Activity first: model text as markdown, tool calls collapsed under their short names, no system prompt', async () => {
     const { user } = await openRun('/runs/r-live?unit=a1')
     const panel = await inspector('a1')
@@ -72,6 +80,19 @@ describe('row I — the floating inspector', () => {
     // the task stands in Activity as one line that opens the Brief tab
     await user.click(within(activity).getByRole('button', { name: /Brief received/ }))
     expect(within(tabs).getByRole('tab', { name: 'Brief' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  // added after the code (review F3): Activity stays mounted behind the other tabs
+  test('I3 a call opened in Activity stays open across a tab switch', async () => {
+    const { user } = await openRun('/runs/r-live?unit=a1')
+    const panel = await inspector('a1')
+    await user.click(await within(panel).findByRole('button', { name: /^run_fit\b/ }))
+    await user.click(within(panel).getByRole('tab', { name: 'Details' }))
+    expect(within(panel).getAllByRole('tabpanel')).toHaveLength(1)
+    expect(within(panel).getByText('fit converged, chi2 1.02')).not.toBeVisible()
+    await user.click(within(panel).getByRole('tab', { name: 'Activity' }))
+    expect(within(panel).getByRole('button', { name: /^run_fit\b/ })).toHaveAttribute('aria-expanded', 'true')
+    expect(within(panel).getByText('fit converged, chi2 1.02')).toBeVisible()
   })
 
   test('I4 Brief: the task\'s brief rendered; the text as sent behind "Show raw"', async () => {
