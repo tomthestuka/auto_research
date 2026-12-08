@@ -401,3 +401,19 @@ def test_a_backend_holding_no_lock_within_the_wait_is_a_launch_failure_in_bounde
     pid = int(str(died.value).split("pid ")[1].split(")")[0])
     os.kill(pid, signal.SIGKILL)
 
+
+
+@pytest.mark.xfail(strict=True, reason="row LV6b-R D1 (ui_e2e): the launcher names who asked, no default")
+def test_a_launcher_call_that_does_not_say_who_asked_is_refused(tmp_path, monkeypatch):
+    """Main's ruling D1 (2026-12-08): ``requested_by`` is a required keyword of ``_backend_argv`` and
+    ``_default_launcher``, so a launcher that forgets to say who asked fails at once instead of recording
+    ``python`` silently; nothing is spawned."""
+    from auto_research.graph import detached as d
+
+    with pytest.raises(TypeError, match="requested_by"):
+        d._backend_argv("q", "rid", chatter=5, report_formats=None, human_channel="none")
+    spawned: list = []
+    monkeypatch.setattr(d, "_spawn_orphaned", lambda *a, **k: spawned.append(a) or 0)
+    with pytest.raises(TypeError, match="requested_by"):
+        d._default_launcher("q", "rid", tmp_path / "run", chatter=5, report_formats=None, human_channel="none")
+    assert spawned == [], "nothing was spawned"
