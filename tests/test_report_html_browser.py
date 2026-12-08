@@ -56,7 +56,6 @@ def _inside(box: dict, width: int, height: int) -> bool:
         and box["y"] + box["height"] <= height + 0.5
 
 
-@pytest.mark.xfail(strict=True, reason="report_polish P3: popovers placed beside their value, inside the window")
 @pytest.mark.parametrize("width,height", WIDTHS)
 def test_an_open_popover_lies_inside_the_window_beside_its_value(page_file, browser, width, height):  # noqa: F811
     context = browser.new_context(viewport={"width": width, "height": height})

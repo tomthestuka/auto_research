@@ -877,7 +877,6 @@ def _toolkit_name(store, handle: str) -> str:
     return receipt.toolkit or receipt.produced_by.split(".", 1)[0]
 
 
-@pytest.mark.xfail(strict=True, reason="report_polish P1: the page's tokens are the agent map's")
 def test_the_pages_colours_radius_and_fonts_are_the_agent_maps_tokens():
     """One look with the agent map: every token the page shares with ``ui/theme/theme.css`` holds the
     theme's value, light (`:root`) and dark (both dark selectors, against the theme's `.dark`), and the
@@ -897,7 +896,6 @@ def test_the_pages_colours_radius_and_fonts_are_the_agent_maps_tokens():
     assert re.search(r"^body\{[^}]*var\(--font-sans\)", _CSS, re.M) and "@font-face" not in _CSS and "Georgia" not in _CSS
 
 
-@pytest.mark.xfail(strict=True, reason="report_polish P1: a header, the abstract as lead, key findings as a card")
 def test_the_page_reads_header_abstract_findings_card_then_the_sections(tmp_path, run):
     """Main's D3: the key findings sit in a card right under the abstract (the HTML only), as the one
     generic card a runtime-drawn section reuses (module retire's RT5)."""
@@ -916,7 +914,6 @@ def test_the_page_reads_header_abstract_findings_card_then_the_sections(tmp_path
     assert re.search(r"(?:^|\})\.card\{[^}]+\}", _CSS, re.M)
 
 
-@pytest.mark.xfail(strict=True, reason="report_polish P1: the page prints without popovers or controls")
 def test_the_page_prints_without_its_popovers_and_controls():
     from auto_research.report.html import _CSS
 
@@ -925,7 +922,6 @@ def test_the_page_prints_without_its_popovers_and_controls():
     assert re.search(r"button\.copy[^{]*\{[^}]*display:none", printed)
 
 
-@pytest.mark.xfail(strict=True, reason="report_polish P2: the legend as four chips, the full meanings disclosed")
 def test_the_legend_is_four_chips_each_one_line_with_the_full_meanings_disclosed(tmp_path, boxed):
     """Main's D4: each box a chip with its one-line meaning (``BOX_SHORT``, the page only), the full
     meanings under "What the boxes mean", the typed-number line kept."""
@@ -953,7 +949,6 @@ def test_the_legend_is_four_chips_each_one_line_with_the_full_meanings_disclosed
     assert page.index('<section class="legend"') < page.index('<section class="abstract')
 
 
-@pytest.mark.xfail(strict=True, reason="report_polish P2: box chips keep tabular figures and a focus ring")
 def test_a_box_chip_has_tabular_figures_and_a_keyboard_focus_ring():
     from auto_research.report.html import _CSS
 
@@ -961,7 +956,6 @@ def test_a_box_chip_has_tabular_figures_and_a_keyboard_focus_ring():
     assert re.search(r"button[^{]*:focus-visible[^{]*\{[^}]*outline:", _CSS)
 
 
-@pytest.mark.xfail(strict=True, reason="report_polish P3: the value popover's step-by-step chain")
 def test_a_values_popover_steps_from_the_value_back_to_the_store_object(tmp_path, run):
     """Main's D5 (b): the popover reads value → tool (short name, commit, environment, arguments on one
     line, its copy button) → its inputs → the earlier tool → the store object (key, version, short
@@ -992,7 +986,6 @@ def test_a_values_popover_steps_from_the_value_back_to_the_store_object(tmp_path
     assert str(root.resolve()) not in re.sub(r'data-code="[^"]*"', "", pop)
 
 
-@pytest.mark.xfail(strict=True, reason="report_polish P3: the full chain as steps with every detail")
 def test_the_full_chain_is_the_same_steps_with_arguments_hashes_and_each_tools_copy_button(tmp_path, run):
     store, ledger, root, _ = run
     problems, render = _render(tmp_path, store, ledger, _report())
@@ -1009,7 +1002,6 @@ def test_the_full_chain_is_the_same_steps_with_arguments_hashes_and_each_tools_c
     assert re.search(r'<li class="step store">.*?demo/rows/s1/product\.csv', chain, re.S)
 
 
-@pytest.mark.xfail(strict=True, reason="report_polish P4: a tool reads <toolkit> · <package>.<function>")
 def test_a_tool_reads_by_its_toolkit_and_name_and_its_host_path_only_in_the_detail(tmp_path, run):
     """Main's D7 (look only): the page names a tool ``<toolkit> · <package>.<function>``; the toolkit's
     root path is printed only inside a disclosed detail and in the copy code."""
@@ -1023,7 +1015,6 @@ def test_a_tool_reads_by_its_toolkit_and_name_and_its_host_path_only_in_the_deta
     assert str(root.resolve()) in re.sub(r'data-code="[^"]*"', "", page)  # still one click away
 
 
-@pytest.mark.xfail(strict=True, reason="report_polish P5: figures on a plate with a labelled caption, numbers aligned")
 def test_a_figure_sits_on_a_plate_and_tables_align_their_numbers(tmp_path, boxed):
     from auto_research.report.html import _CSS, render_html
 
@@ -1044,7 +1035,6 @@ def test_a_figure_sits_on_a_plate_and_tables_align_their_numbers(tmp_path, boxed
     assert "<td>2-4</td><td class=\"n\">3.5</td>" in page
 
 
-@pytest.mark.xfail(strict=True, reason="report_polish P6: the provenance table fits, each handle opens its chain")
 def test_the_provenance_table_fits_and_each_handle_opens_its_chain(tmp_path, run):
     from auto_research.report.html import _CSS, _aid
 
