@@ -115,7 +115,10 @@ and keys it reads are module constants.
   turn writes no turn line). While the run reads dead (no end, its process gone: a kill writes no
   `unit.end`), a unit working or waiting reads `stopped`, `stopped_by` None, and reads as its rows left it
   once the process lives again (a resume; main's round-3 ruling 3); a parent's stop stays final. Spend: `cost.call`
-  `total_cost_usd` by `data.instance`. `can_steer`: the run runs, kind `unit`, not stopped.
+  `total_cost_usd` by `data.instance`. `can_steer`: the run runs, kind `unit`, not stopped. `since` (row SV of
+  ui_attention): the `created_at` of the row at which the status the rows give last changed; a status liveness
+  alone changes (`set_alive`: a working unit of a run reading dead shows `stopped`) keeps that row's time, so
+  liveness changes no `since` (a run with an end reads the same alive or not).
 - Run (row S1b, main's round-2 ruling 8): its state is `run_access.run_summary`'s, read from the rows alone.
   The run has an **end** when the last row read is a `run.end` (`monitor.events.RUN_END`, the line a run's
   process writes last): its state is then the last `run.end` whose `status` is not `refused` (`finished`,
@@ -141,7 +144,12 @@ and keys it reads are module constants.
   gives that version's report its message and query id, open (a new entry when no `run.report` came first);
   `run.human.reply`, `run.human.done` -> `reply`, report closed; `run.human.timeout`, `.unattended` ->
   `notice`, report closed; `hitl.command` -> `notice` (sender `human`); `hitl.command.reply` -> `notice`
-  (sender `run`). A question or report reads `open` only while the run runs (an end or a dead process
+  (sender `run`); both carry `command` (`status`, `steer`, `stop`, `help`; a bare `/` is `help`, an unknown
+  command None) and, for a steer, `to`: the command line's `to`, and on the reply (whose line names none) the
+  last steer line's. The run's own lines (row SV) are entries of kind `run` (sender `run`, no text, field
+  `run`): the first `run.start` `started` (a resume's own `run.start` adds none), each `run.resume` `resumed`, a
+  `run.end` whose status decides the state that status (`finished`, `stopped`, `failed`; one with no or an
+  unknown status `failed`; `refused` none). A question or report reads `open` only while the run runs (an end or a dead process
   closes it, a resume reopens it until its own rows close or re-send it; main's round-2 ruling 6): nothing
   awaits a reply otherwise.
 
@@ -180,9 +188,21 @@ ui_runtime row L's lock being held before the ledger's first line.
 **Runs, design, launch** (`routes.py`, row S4): thin routes over `run_access`, blocking ones as `def` routes in
 FastAPI's threadpool. Every refusal is `{"reason"}` (`Refused`), but a check's problems (422 `Problems`) and a
 duplicate (409 `Duplicate`).
-- `GET /api/runs` -> `list[RunSummary]`; `GET /api/runs/{run_id}` -> `RunSummary`, 404 for an absent run.
-- `GET /api/runs/{run_id}/units/{instance}/session` -> `SessionView` (no turns for an unknown instance); 404 for
-  an absent run.
+- `GET /api/runs` -> `list[RunListItem]` (row SV): each `RunSummary` and `waiting`, the questions and reports
+  awaiting the human (`run_access.open_questions`, `open` and not asked by `preflight`, the launch ping, answered
+  on its channel only), counted only while `run_access.is_running` (0 otherwise: a run that does not run has no
+  ledger read for it). `GET /api/runs/{run_id}` -> `RunSummary`, 404 for an absent run.
+- `GET /api/runs/{run_id}/units/{instance}/session` -> `UnitSession` (no turns for an unknown instance); 404 for
+  an absent run. It is `run_access.session`'s `SessionView`, each entry a `UnitSessionEntry` (its
+  `SessionEntry` plus two fields, row SV): `brief`, on a `user` entry whose text is a task the runtime sent (its
+  payload's JSON object, with `your_turn`) holding a string `brief`: that brief, one plain segment (the text the
+  receiver read: the runtime escaped ⟦ ⟧ and drew no box in it); `title`, on a `tool_call` or `tool_result`:
+  the tool's own name, the last part of the manifest key its result's receipt records as producer (the
+  receipt its ledger line names, `data.history.result_receipt`, when the receipt records a `toolkit`), found by
+  (turn, call id), or by call id alone for a call an earlier turn made (a turn's seed carries it) when one
+  result line of the unit names that id; None for a harness tool, a call with no toolkit receipt yet (in
+  flight, refused before running), and a call id that two entries of the same kind in the turn share (a
+  scripted model's ids repeat across turns, so which call it is cannot be told).
 - `GET /api/runs/{run_id}/reports/{version}/{path}` -> a file under published report `version`'s folder (a
   `run.report` line names the version; `run_access.report_folder` gives its folder), through
   `StaticFiles.get_response`, with the report CSP; 404 for no such run, an unpublished version (its folder may
@@ -245,8 +265,9 @@ A socket file is never read as a running run. Each call uses a fresh client and 
 - `security.PolicyHeaders`, `OriginCheck`, `SignedIn` — our ASGI walls; `security.walls(*, port)` — the middleware list,
   outermost first.
 - `fold.RunView`; constants `HUMAN`, `ANSWER_PREFIX`, `QUESTION_CLOSERS`, `RUN_END`, `END_STATES`, `RUN_START`,
-  `REPORT_NOTICES`,
-  `RUN_STOPPED`, `RUN_FAILED`, `RUN_ENDED`, `WAIT_TOOL`, `SOURCES`, `KINDS`.
+  `RUN_RESUME`, `REPORT_NOTICES`,
+  `RUN_STOPPED`, `RUN_FAILED`, `RUN_ENDED`, `WAIT_TOOL`, `SOURCES`, `KINDS`, `COMMANDS`, `STEER`;
+  `fold._command(data)` (a command line's command, `""` as `help`).
 - `stream.LEDGER_WAIT_S`, `LEDGER_POLL_S`, `ERROR_RETRY_MS`; `_ledger(run_id, request)` (the bounded wait);
   `_Follower.alive`, `_Follower.end()`; `_resent(updates, view)`; `_key(event)`; `_sse(event, *, retry, with_id)`.
 - `stream.router`; `stream.events` (the route); `stream.LIVENESS_MS`; `stream.open_streams()` (connections
@@ -260,6 +281,11 @@ A socket file is never read as a running run. Each call uses a fresh client and 
   `routes._problems(body)` (`run_access.check`, the channel included); `routes._report_folder(run_id,
   version)` (a published version's `run_access.report_folder`, else `None`); `routes._pointer`, `_READ_AS`,
   `_refused`, `_first_problem`; `routes._exists`, `_reason`, `_no_run`; `talk._unreachable(run_id)`.
+- `routes.PREFLIGHT` (`hitl.router.PREFLIGHT`, the launch ping's asker); `routes._waiting(run_id)`;
+  `routes._unit_session(run_id, instance)`, `_brief(entry)`, `_titles(run_id, instance)` (row SV).
+- `models.RunListItem` (`RunSummary` + `waiting`), `UnitSession`, `UnitSessionTurn`, `UnitSessionEntry`
+  (`SessionEntry` + `brief`, `title`): the runtime's models extended, never copied; `models.RunMark`,
+  `Command` (the literals of `ConversationEntry.run` and `.command`).
 - `models.Templates`, `Models`, `DesignSchemas` — `RootModel` names for the design routes' answers
   (`dict[str, UnitDefinition]`, `dict[str, list[str]]`, `dict[str, dict]`), the runtime's models, never copies.
 - `__main__.DEFAULT_PORT` (8765), `DIST` (`ui/web/dist`), `OPENAPI`, `openapi_document()`, `main(argv)`.
@@ -324,3 +350,8 @@ A socket file is never read as a running run. Each call uses a fresh client and 
 - 2026-12-07 — Row E1 of ui_e2e: the design routes typed with the runtime's models (`Topology`, `Templates`,
   `Models`, `DesignSchemas`), `ResearchRequest` in the components; a recorded topology in an older shape 409;
   `run_access.LaunchFailed` -> 500 on launch and resume (`_died`, the class-name match, deleted).
+- 2026-12-08 — Row SV of ui_attention (main's ruling 1): `UnitUpdate.since`; conversation entries of kind `run`
+  (started, resumed, the deciding end's status); `command` and `to` on command notices; `GET /api/runs` ->
+  `RunListItem` with `waiting` (live runs only, the launch ping excluded); the session route -> `UnitSession`
+  with each task's `brief` and each toolkit call's `title` (read from its result's receipt); the web's type
+  generator keeps a field named `title`.

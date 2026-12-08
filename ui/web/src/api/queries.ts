@@ -1,7 +1,7 @@
 // react-query hooks and keys (row F).
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { useRunView } from '@/store/runView'
-import type { Channel, DesignSchemas, Models, RunSummary, SessionView, Templates, Topology } from '@/types/api'
+import type { Channel, DesignSchemas, Models, RunListItem, RunSummary, Templates, Topology, UnitSession } from '@/types/api'
 import * as api from './client'
 
 export const queryKeys = {
@@ -13,7 +13,7 @@ export const queryKeys = {
 }
 
 /** Refetched every RUNS_REFETCH_MS and on window focus; newest first as the server sends them. */
-export function useRuns(): UseQueryResult<RunSummary[]> {
+export function useRuns(): UseQueryResult<RunListItem[]> {
   return useQuery({
     queryKey: queryKeys.runs,
     queryFn: api.listRuns,
@@ -38,7 +38,7 @@ export function useRunSummary(runId: string | undefined): RunSummary | null {
 }
 
 /** One unit's session; idle while no unit is chosen. The stream's `activity` for that unit invalidates it. */
-export function useSession(runId: string, instance: string | null): UseQueryResult<SessionView> {
+export function useSession(runId: string, instance: string | null): UseQueryResult<UnitSession> {
   return useQuery({
     queryKey: queryKeys.session(runId, instance ?? ''),
     queryFn: () => api.getSession(runId, instance as string),

@@ -121,6 +121,26 @@ def test_the_runs_list_counts_what_awaits_the_human_while_the_run_lives(short_ru
         assert waiting() == 0
 
 
+@SV
+def test_a_resume_is_one_divider_and_a_refused_end_none():
+    """Guard (added after its code): a run stopped, resumed (the resume's own ``run.start``, then its
+    ``run.resume``), refused once and finished reads started, stopped, resumed, finished: the resume's
+    ``run.start`` adds no entry and a refused end none. The rows are the run's own lines as
+    ``tests/test_ui_server_fold.py``'s ``END_LEDGERS`` write them."""
+    from ui.server.fold import RunView
+
+    lines = ["run.start", ("end", "stopped"), "run.start", "run.resume", ("end", "refused"), ("end", "finished")]
+    rows = []
+    for seq, line in enumerate(lines, start=1):
+        event, data = (line, {}) if isinstance(line, str) else ("run.end", {"status": line[1]})
+        rows.append({"sequence": seq, "event": event, "team": "run", "actor": "run", "data": data,
+                     "created_at": f"2026-12-07T00:00:{seq:02d}Z"})
+    view = RunView(segments=lambda text: [], alive=False)
+    view.apply(rows)
+    marks = [(e.data.seq, e.data.run) for e in view.snapshot() if e.type == "conversation"]
+    assert marks == [(1, "started"), (2, "stopped"), (4, "resumed"), (6, "finished")]
+
+
 # ── slow: production's runs ──────────────────────────────────────────────────────────────────
 
 

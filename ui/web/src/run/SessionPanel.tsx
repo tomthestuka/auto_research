@@ -13,7 +13,7 @@ import { ValueBox } from '@/common/ValueBox'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
-import type { SessionEntry, SessionTurn, UnitUpdate } from '@/types/api'
+import type { UnitSessionEntry, UnitSessionTurn, UnitUpdate } from '@/types/api'
 import { isBox, type Segment } from '@/types/view'
 import { showError, showReply } from './notify'
 
@@ -28,7 +28,7 @@ function Label({ children }: { children: React.ReactNode }) {
 
 const pre = 'overflow-x-auto rounded-md bg-muted/60 p-2 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap break-all'
 
-function ToolCall({ call, result }: { call: SessionEntry; result: SessionEntry | undefined }) {
+function ToolCall({ call, result }: { call: UnitSessionEntry; result: UnitSessionEntry | undefined }) {
   const [open, setOpen] = useState(false)
   const name = call.name ?? '(unnamed tool)'
   const toolkit = name.includes('.')
@@ -75,7 +75,7 @@ function SystemText({ segments }: { segments: Segment[] }) {
 }
 
 /** One entry; a tool result is drawn inside its call (by `call_id`), so only a result with no call reaches here. */
-function Entry({ entry, results }: { entry: SessionEntry; results: Map<string, SessionEntry> }) {
+function Entry({ entry, results }: { entry: UnitSessionEntry; results: Map<string, UnitSessionEntry> }) {
   const segments = entry.segments ?? []
   switch (entry.kind) {
     case 'system':
@@ -112,10 +112,10 @@ function Entry({ entry, results }: { entry: SessionEntry; results: Map<string, S
   }
 }
 
-function Turn({ turn }: { turn: SessionTurn }) {
+function Turn({ turn }: { turn: UnitSessionTurn }) {
   const entries = turn.entries ?? []
   const calls = new Set(entries.filter((e) => e.kind === 'tool_call' && e.call_id).map((e) => e.call_id as string))
-  const results = new Map<string, SessionEntry>()
+  const results = new Map<string, UnitSessionEntry>()
   for (const e of entries) if (e.kind === 'tool_result' && e.call_id && calls.has(e.call_id)) results.set(e.call_id, e)
   return (
     <section className="pb-2">

@@ -201,7 +201,10 @@ is not used; revert any package it adds).
 out; `credentials: 'same-origin'`.
 - `RUNS_REFETCH_MS = 10_000`; `class ApiError {status, body}` (body parsed JSON, else the text);
   `apiUrl(path)`.
-- `listRuns()`, `getRun(runId)`, `getSession(runId, instance)`, `launchRun(DesignLaunch)` (201 `Launched`;
+- `listRuns()` (`RunListItem[]`: a `RunSummary` and `waiting`, the questions and reports awaiting the human in a
+  live run, row SV), `getRun(runId)` (`RunSummary`), `getSession(runId, instance)` (`UnitSession`: turns of
+  `UnitSessionTurn`, entries of `UnitSessionEntry`, each with `brief`, a task's brief as segments, and `title`,
+  a toolkit tool's own name; row SV), `launchRun(DesignLaunch)` (201 `Launched`;
   409 ApiError with a `Duplicate` body; 422 with `Problems`), `resumeRun(runId)` (202 `Launched`; a refusal 404
   or 409 `{reason}`), `answer(runId, AnswerBody)`, `steer(runId, SteerBody)`, `status(runId, StatusBody)`,
   `stop(runId)` (each a `TalkReply`); design reads `designSchemas()` (`{Topology, SeatSpec, UnitDefinition}`),
@@ -215,7 +218,9 @@ out; `credentials: 'same-origin'`.
   else "the server answered <status>" (with a short plain-text body appended); a plain `Error`'s message.
 
 **`api/events.ts`** — `connectRunEvents(runId, {onEvent, onConnection}) → close()`; `eventsUrl(runId)`;
-named events `run` (`RunUpdate`), `unit` (`UnitUpdate`), `conversation` (`ConversationEntry`), `activity`
+named events `run` (`RunUpdate`), `unit` (`UnitUpdate`, with `since`, when its status began), `conversation`
+(`ConversationEntry`: kind `run` with `run` for the run's own lines, `command` and `to` on command notices; row
+SV), `activity`
 (`Activity`), and the terminal `end` (`RunUpdate`) and `error` (`StreamError {reason}`), each with `seq` = the
 SSE id. `Connection`: `connecting` (at open), `live` (open), `reconnecting` (a dropped connection the browser
 retries), `ended` (after `end`), `failed` (after `error`), both closed for good; `closed` (by `close()`, or
@@ -224,7 +229,7 @@ An event whose data is not JSON is logged to the console and skipped.
 
 **`api/queries.ts`** — `queryKeys` (`runs`, `run(id)`, `session(id, instance)`, `design(what)`,
 `runTopology(id)`; all run keys sit under `['runs']`, so invalidate `queryKeys.runs` with `exact: true` to refetch
-only the list); `useRuns()` (refetch every `RUNS_REFETCH_MS` and on focus), `useRun(runId?)`,
+only the list); `useRuns()` (`RunListItem[]`; refetch every `RUNS_REFETCH_MS` and on focus), `useRun(runId?)`,
 `useRunSummary(runId?) → RunSummary | null` (fetched, then listed, then the stream's update), `useSeatSchema()`,
 `useModels()`, `useSession(runId, instance |
 null)` (idle for null), `useDesignSchemas()`, `useTemplates()`, `useChannels()`, `useDefaultTopology()` (never
@@ -530,3 +535,7 @@ Run-view names (plan §4b, as built): region "Team map", region "Overseer", regi
 - 2026-12-07 — Module ui_e2e row E4: the accepted gaps against the mockup listed under Architecture.
 - 2026-12-08 — Row LV6b-P (module ui_e2e): the launch ping shown read-only (`LAUNCH_PING`, `openQuery` skips it); the residual that a run's page shows its run id where the question goes until `run.start`.
 - 2026-12-08 — Row LV6b (module ui_e2e): the live blue cell `tests/test_live_blue_ui.py` named beside the launch-ping rules.
+- 2026-12-08 — Row SV of module ui_attention: the server's new types (`RunListItem`, `UnitSession`,
+  `UnitSessionTurn`, `UnitSessionEntry`; `UnitUpdate.since`; `ConversationEntry.run`, `.command`, `.to`) and the
+  imports moved to them (`SessionView`, `SessionEntry`, `SessionTurn` are no longer in `types/api.ts`);
+  `scripts/gen-types.mjs` keeps a field named `title`.

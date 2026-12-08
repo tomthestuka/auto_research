@@ -6,7 +6,6 @@
 // /runs/<id>; the stream sends the server's snapshot.
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { renderAt } from '@/test/render'
 import { requestsTo, server } from '@/test/server'
 import { openConnections } from '@/test/stream'
 import { openRun as open } from '@/test/openRun'

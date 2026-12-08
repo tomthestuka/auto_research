@@ -5,7 +5,9 @@ status. A route that blocks is a plain ``def`` (FastAPI runs it in its threadpoo
 
 from __future__ import annotations
 
+import json
 import threading
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +20,7 @@ from starlette.staticfiles import StaticFiles
 
 from auto_research import run_access
 from auto_research.schemas import ResearchRequest, Topology
-from auto_research.schemas.run_view import Channel, Problem, RunSummary, SessionView
+from auto_research.schemas.run_view import Channel, PlainSegment, Problem, RunSummary, SessionEntry
 from ui.server.models import (
     CheckBody,
     DesignSchemas,
@@ -28,7 +30,11 @@ from ui.server.models import (
     Models,
     Problems,
     Refused,
+    RunListItem,
     Templates,
+    UnitSession,
+    UnitSessionEntry,
+    UnitSessionTurn,
 )
 
 router = APIRouter(prefix="/api")
@@ -55,10 +61,22 @@ def _exists(run_id: str) -> bool:
 # ── runs ─────────────────────────────────────────────────────────────────────────────────────
 
 
+#: Who asks the launch ping (``hitl.router.PREFLIGHT``): answered on its channel only, never awaiting the browser.
+PREFLIGHT = "preflight"
+
+
+def _waiting(run_id: str) -> int:
+    """What awaits the human in run ``run_id``: its open questions and reports but the launch ping, while its
+    process holds the run's lock; 0 otherwise, so a run that does not run has no ledger read for it."""
+    if not run_access.is_running(run_id):
+        return 0
+    return sum(1 for query in run_access.open_questions(run_id) if query.open and query.asked_by != PREFLIGHT)
+
+
 @router.get("/runs")
-def list_runs() -> list[RunSummary]:
-    """Every run with a ledger, newest started first."""
-    return run_access.runs()
+def list_runs() -> list[RunListItem]:
+    """Every run with a ledger, newest started first, each with what awaits the human (:func:`_waiting`)."""
+    return [RunListItem(**dict(summary), waiting=_waiting(summary.id)) for summary in run_access.runs()]
 
 
 @router.get("/runs/{run_id}", response_model=RunSummary, responses=_ABSENT)
@@ -67,10 +85,83 @@ def run_summary(run_id: str) -> Any:
     return _no_run(run_id) if summary.state == "absent" else summary
 
 
-@router.get("/runs/{run_id}/units/{instance}/session", response_model=SessionView, responses=_ABSENT)
+@router.get("/runs/{run_id}/units/{instance}/session", response_model=UnitSession, responses=_ABSENT)
 def session(run_id: str, instance: str) -> Any:
-    """A unit's whole recorded conversation, turn by turn (no turns for an instance the run never had)."""
-    return run_access.session(run_id, instance) if _exists(run_id) else _no_run(run_id)
+    """A unit's whole recorded conversation, turn by turn (no turns for an instance the run never had):
+    ``run_access.session``'s, each task's brief and each toolkit tool's name added (:func:`_unit_session`)."""
+    return _unit_session(run_id, instance) if _exists(run_id) else _no_run(run_id)
+
+
+#: The history part a tool result's ledger line carries (``agents.history``: ``data.history.part``).
+_RESULT_PART = "tool_result"
+
+
+def _unit_session(run_id: str, instance: str) -> UnitSession:
+    """``run_access.session`` with each entry's ``brief`` (:func:`_brief`) and ``title`` (:func:`_titles`)."""
+    view = run_access.session(run_id, instance)
+    titles, results = _titles(run_id, instance)
+
+    def title(turn: Any, entry: SessionEntry) -> str | None:
+        """A call's title by its own turn's result line; a call an earlier turn made (a turn's seed carries
+        it) by its call id, when one result line of the unit names that id. A call id twice in the turn's
+        entries (a scripted model's ids repeat across turns) has none: which call it is cannot be told."""
+        if entry.kind not in ("tool_call", "tool_result") or not entry.call_id:
+            return None
+        if sum(e.kind == entry.kind and e.call_id == entry.call_id for e in turn.entries) > 1:
+            return None
+        if (turn.id, entry.call_id) in titles:
+            return titles[(turn.id, entry.call_id)]
+        return titles.get((None, entry.call_id)) if results.get(entry.call_id) == 1 else None
+
+    return UnitSession(run_id=view.run_id, instance=view.instance, cost_usd=view.cost_usd, turns=[
+        UnitSessionTurn(id=turn.id, event=turn.event, task_receipt=turn.task_receipt, entries=[
+            UnitSessionEntry(**dict(entry), brief=_brief(entry), title=title(turn, entry))
+            for entry in turn.entries])
+        for turn in view.turns])
+
+
+def _brief(entry: SessionEntry) -> list[Any] | None:
+    """A task's brief as its receiver read it: a ``user`` entry whose text is the task the runtime sends (its
+    payload's JSON, ``agents.roles._payload_text``: an object with ``your_turn``) holding a ``brief``. The brief
+    is the text the receiver read there (a ⟦ ⟧ its writer typed already printed as a bracket; the runtime draws
+    no box in a brief), so it is one plain segment."""
+    if entry.kind != "user" or not entry.segments or not all(isinstance(s, PlainSegment) for s in entry.segments):
+        return None
+    try:
+        task = json.loads("".join(s.text for s in entry.segments))
+    except ValueError:
+        return None
+    if not isinstance(task, dict) or "your_turn" not in task or not isinstance(task.get("brief"), str) \
+            or not task["brief"]:
+        return None
+    return [PlainSegment(text=task["brief"])]
+
+
+def _titles(run_id: str, instance: str) -> tuple[dict[tuple[str | None, str], str | None], dict[str, int]]:
+    """Each tool call's own name in ``instance``'s turns, from its result's ledger line (a history part
+    ``tool_result``): by (turn, call id) and by ``(None, call id)``, and how many result lines name each call
+    id. The name is read from the receipt the line names (``data.history.result_receipt``), whose producer is
+    the tool's manifest key ``<toolkit>.<package>.<tool>`` when the receipt records its toolkit; any other
+    call (a harness tool, a result that minted no toolkit receipt) has none."""
+    rows, _ = run_access.rows_from(run_id, 0)
+    lookup = run_access.receipts(run_id)
+    titles: dict[tuple[str | None, str], str | None] = {}
+    results: dict[str, int] = {}
+    for row in rows:
+        data = row.get("data")
+        history = data.get("history") if isinstance(data, Mapping) else None
+        if row.get("actor") != instance or not isinstance(history, Mapping) or history.get("part") != _RESULT_PART \
+                or not data.get("tool_call_id"):
+            continue
+        call_id, turn = str(data["tool_call_id"]), history.get("turn")
+        handle = history.get("result_receipt")
+        receipt = lookup.get(str(handle)) if handle else None
+        name = receipt.produced_by.rsplit(".", 1)[-1] if receipt is not None and receipt.toolkit \
+            and receipt.produced_by.startswith(f"{receipt.toolkit}.") else None
+        titles[(str(turn) if turn else None, call_id)] = name
+        titles[(None, call_id)] = name
+        results[call_id] = results.get(call_id, 0) + 1
+    return titles, results
 
 
 def _report_folder(run_id: str, version: int) -> Path | None:

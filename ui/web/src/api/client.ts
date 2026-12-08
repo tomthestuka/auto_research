@@ -1,8 +1,8 @@
 // Contract C, one typed call per endpoint (row F). URLs are absolute, built on window.location.origin.
 import { useAuth } from '@/store/auth'
 import type {
-  AnswerBody, Channel, DesignSchemas, Launched, Models, Problem, RunSummary, SessionView, SteerBody, StatusBody,
-  TalkReply, Templates, Topology,
+  AnswerBody, Channel, DesignSchemas, Launched, Models, Problem, RunListItem, RunSummary, SteerBody, StatusBody,
+  TalkReply, Templates, Topology, UnitSession,
 } from '@/types/api'
 import type { DesignCheck, DesignLaunch } from '@/types/view'
 
@@ -56,9 +56,9 @@ async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Pr
 const get = <T>(path: string) => call<T>('GET', path)
 const post = <T>(path: string, body: unknown = {}) => call<T>('POST', path, body)
 
-export async function listRuns(): Promise<RunSummary[]> { return get('/api/runs') }
+export async function listRuns(): Promise<RunListItem[]> { return get('/api/runs') }
 export async function getRun(runId: string): Promise<RunSummary> { return get(`/api/runs/${seg(runId)}`) }
-export async function getSession(runId: string, instance: string): Promise<SessionView> {
+export async function getSession(runId: string, instance: string): Promise<UnitSession> {
   return get(`/api/runs/${seg(runId)}/units/${seg(instance)}/session`)
 }
 /** 201 → {run_id}; 409 → ApiError whose body is a `Duplicate`; 422 → ApiError whose body is `Problems`. */
