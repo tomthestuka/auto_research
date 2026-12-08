@@ -298,6 +298,8 @@ UI listens on 127.0.0.1 only and needs no Node to run (its built files are commi
   agent to read its session (turns, tool calls and results, briefs, reports) and steer it. The conversation panel
   holds the questions and reports sent to you, with an answer box; `/status`, `/steer` and `/stop` work there
   too. Report opens a version of the report in a new tab. Stop and Resume ask for confirmation.
+- A run launched for the browser alone starts at once; a run attended on Telegram, Slack or the terminal first asks
+  you there to confirm the channel works (the browser shows that question but cannot answer it).
 - Closing the browser or restarting the UI leaves the run running; reopen it and the page catches up. A run
   launched with `--human ui` is answered from the browser; on a Telegram run, an answer typed in the browser is
   echoed to the chat, and the first answer from either side counts.
