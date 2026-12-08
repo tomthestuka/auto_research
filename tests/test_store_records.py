@@ -975,15 +975,24 @@ class _Reviewer:
         self.monitor = RunMonitor(run_id=RUN, jsonl_path=self.ledger)
         context = RetireContext(run_id=RUN, instance=REVIEWER, stores={"db": world.store},
                                 reconciler=lambda store: world.reconciler, monitor=self.monitor)
-        scope = Scope(store=world.receipts, source=REVIEWER, opener=None)
+        receipts = ReceiptStore(tmp_path / "reviewer-receipts")  # its own: the world counts the unit's results
+        scope = Scope(store=receipts, source=REVIEWER, opener=None)
         work = tmp_path / "reviewer-work"
         work.mkdir(exist_ok=True)
-        self.provider = SandboxToolProvider(world.registry, world.sandbox, cwd=work, receipts=world.receipts,
+        self.provider = SandboxToolProvider(world.registry, world.sandbox, cwd=work, receipts=receipts,
                                             receipt_source=REVIEWER, store_records=world.records,
                                             opener=opener_for(tmp_path), extra_tools=retire_tools(context, scope))
 
     def call(self, tool: str, args: dict):
         return asyncio.run(self.provider.execute(tool, args))
+
+    def text(self, tool: str, args: dict) -> str:
+        """What the tool answered, below the label of the receipt the call minted (``[receipt <handle>]``)."""
+        out = self.call(tool, args)
+        assert not out.is_error, out.text
+        label, _, body = out.text.partition("\n")
+        assert label.startswith(f"[receipt {REVIEWER}:"), out.text
+        return body
 
     def lines(self, event: str) -> list[dict]:
         rows = [json.loads(line) for line in self.ledger.read_text(encoding="utf-8").splitlines() if line.strip()]
@@ -1037,9 +1046,7 @@ def test_store_space_shows_free_space_and_each_product_largest_first_with_why_it
     run_ledger(reviewer.runtime_dir, "run-open", reads=[used.writes[0]])
     making = _recipe_hash(world, {"kind": "k", "subject": "s62", "tool": PRODUCE, "algorithm_version": "1",
                                   "settings": {}, "inputs": []})
-    out = reviewer.call("store_space", {"store": "db"})
-    assert not out.is_error, out.text
-    lines = out.text.splitlines()
+    lines = reviewer.text("store_space", {"store": "db"}).splitlines()
     assert re.match(r"store db: [\d.]+ GiB free of [\d.]+ GiB on the disk holding its data; a storing call "
                     r"is refused under 10 GiB \(store_min_free_gib\)", lines[0]), lines[0]
     by_hash = {h: next(line for line in lines if line.startswith(h[:12])) for h in
@@ -1050,7 +1057,7 @@ def test_store_space_shows_free_space_and_each_product_largest_first_with_why_it
     assert "kept: being made" in by_hash[making]
     assert lines.index(by_hash[ingested]) == 1  # the largest product first
     _set_config(store_space_lines=2)
-    folded = reviewer.call("store_space", {"store": "db"}).text.splitlines()
+    folded = reviewer.text("store_space", {"store": "db"}).splitlines()
     assert len(folded) == 4 and re.match(r"… 2 more products \(", folded[-1]), folded
 
 
@@ -1066,9 +1073,8 @@ def test_retire_product_retires_for_the_reviewer_records_it_and_the_tool_makes_i
     (obj,) = made.writes
     recipe_hash = _product_of(world, obj.key)
     run_ledger(reviewer.runtime_dir, "run-done", reads=[obj], end="finished")
-    out = reviewer.call("retire_product", {"store": "db", "recipe": recipe_hash[:12], "reason": "frees 1 GiB"})
-    assert not out.is_error, out.text
-    assert out.text.startswith(f"retired {recipe_hash[:12]} (data/k/s70, ") and "frees 1 GiB" in out.text
+    text = reviewer.text("retire_product", {"store": "db", "recipe": recipe_hash[:12], "reason": "frees 1 GiB"})
+    assert text.startswith(f"retired {recipe_hash[:12]} (data/k/s70, ") and "frees 1 GiB" in text
     assert _state_of(world, recipe_hash) == "retired"
     assert not world.admin.list_object_versions(Bucket="data", Prefix=obj.key).get("Versions")
 
