@@ -629,9 +629,12 @@ def resume(run_id: str) -> None:
     """Re-launch a stopped or died run under ``--resume`` on the human channel its launch recorded, and
     return once its backend took the run up (:func:`_await_resumed`). Raises :class:`ResumeRefusedError`
     while it runs, for a run that never started, with production's reason (``graph.router.resume_refusal``:
-    a finished run, another ledger format), and with the backend's own reason when it refuses the resume
+    a finished run, another ledger format), for a recorded request today's ``ResearchRequest`` does not read
+    ("recorded in an older shape"), and with the backend's own reason when it refuses the resume
     (its ``run.end`` refused, or its log; review L-2); raises :class:`LaunchFailed` when the backend does not
     start (a death its log names as a refused resume stays :class:`ResumeRefusedError`)."""
+    from pydantic import ValidationError
+
     from auto_research.graph.detached import RunDied, _default_launcher
     from auto_research.graph.router import recorded_launch, resume_refusal
     from auto_research.schemas import ResearchRequest
@@ -645,6 +648,11 @@ def resume(run_id: str) -> None:
     reason = resume_refusal(rows, run_id)
     if reason is not None:
         raise ResumeRefusedError(reason)
+    try:
+        request = ResearchRequest.model_validate(launched.get("request") or {})
+    except ValidationError as exc:  # main's ruling F9 (ui_e2e review E1): a 409 with why, never a raw 500
+        raise ResumeRefusedError(f"run {run_id}'s request was recorded in an older shape that this runtime does "
+                                 "not read, so it cannot resume; start it again as a new run") from exc
     channel = _channel_of(launched)
     if channel is None:
         raise ResumeRefusedError(f"the run was launched on the human channel {launched.get('human_channel')}, "
@@ -653,8 +661,8 @@ def resume(run_id: str) -> None:
     log = resolve_record(run_id, _BACKEND_LOG)
     before, log_before = ledger_end(path), (log.stat().st_size if log.is_file() else 0)
     try:
-        _default_launcher(ResearchRequest.model_validate(launched.get("request") or {}), run_id, run_dir(run_id),
-                          chatter=10, report_formats=None, human_channel=channel, resume=True)
+        _default_launcher(request, run_id, run_dir(run_id), chatter=10, report_formats=None, human_channel=channel,
+                          resume=True)
     except RunDied as exc:
         reason = _logged_refusal(log, log_before)
         if reason is not None:

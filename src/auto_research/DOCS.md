@@ -238,6 +238,7 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   lock (held before the launch's checks, which take minutes); else `graph.detached`'s launcher, which returns once the
   backend holds its lock, a topology given as data written by `detached.topology_file`); `resume(run_id)`
   (`ResumeRefusedError {reason}`: a run still holding its lock, as for a launch; never started, `resume_refusal`'s reason;
+  a recorded request today's `ResearchRequest` does not read, "recorded in an older shape", main's ruling F9;
   re-launched under `--resume` on the channel `run.start` recorded, mapped back by the connector table; it returns
   once the backend decided past the ledger's end at the call: its `run.start` (taken up), or its `run.end`,
   `refused` raising with the error the backend wrote (review L-2), or its exit with neither, raising with the
@@ -609,3 +610,6 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   decision branches, the printed text over odd shapes, the recipient filter and the restored segments.
 - 2026-12-07 — Row E1 (module ui_e2e): `run_access.LaunchFailed {reason}`, one type for every way a launch's or
   resume's backend does not start (`RunDied`, `OSError`, `CalledProcessError`, `TimeoutExpired`).
+- 2026-12-07 — Row E2 (module ui_e2e): `run_access.resume` refuses a run whose recorded request today's
+  `ResearchRequest` does not read with `ResumeRefusedError` ("recorded in an older shape"; the UI's 409), never a
+  raw `ValidationError` (main's ruling F9).

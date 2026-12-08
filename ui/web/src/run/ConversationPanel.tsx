@@ -124,7 +124,10 @@ export function ConversationPanel({ run, entries, onStop }: { run: RunSummary; e
   const [busy, setBusy] = useState(false)
   const box = useRef<HTMLTextAreaElement>(null)
   const end = useRef<HTMLDivElement>(null)
-  useEffect(() => end.current?.scrollIntoView?.({ block: 'end' }), [entries.length])
+  // a block body: Chromium's scrollIntoView answers a Promise, which an arrow would hand React as a cleanup
+  useEffect(() => {
+    end.current?.scrollIntoView?.({ block: 'end' })
+  }, [entries.length])
 
   /** Sends `request` and shows the reply. The box is emptied only when the server took the request (`ok`) and the box still holds the text
    *  sent (`sent`), so a refused text stays to be resent and words typed meanwhile are kept. */
