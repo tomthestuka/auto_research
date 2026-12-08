@@ -70,12 +70,12 @@ def test_failed_result_plus_resume_recovers(rundir):
 
 def test_the_backend_argv_adds_the_resume_flag():
     argv = d._backend_argv("q", "rid_r", chatter=5, report_formats=None, human_channel="none",
-                           topology="team.yaml", resume=True)
+                           topology="team.yaml", resume=True, requested_by="python")
     # A resume runs on what its launch recorded: its argv names no request, topology or format.
     assert "--resume" in argv and "q" not in argv
     assert "--topology" not in argv
     argv = d._backend_argv("q", "rid_n", chatter=5, report_formats=None, human_channel="none",
-                           topology=None, resume=False)
+                           topology=None, resume=False, requested_by="python")
     assert "--resume" not in argv and "q" in argv
 
 

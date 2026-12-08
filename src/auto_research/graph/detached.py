@@ -347,12 +347,12 @@ def _backend_argv(
     human_channel: str | None,
     topology: str | None = None,
     resume: bool = False,
-    requested_by: str = "python",
+    requested_by: str,
 ) -> list[str]:
     """The backend's command line: ``python -m auto_research`` for ``run_id`` (``--resume`` continues it
     from its ledger, on the request, caps and report formats the ledger recorded: a resume's argv names
-    none of them). ``--requested-by`` always names who asked (``requested_by``: ``python`` for code, ``ui``
-    for ``run_access``), so the backend records it on ``run.start`` and ``run.resume``."""
+    none of them). ``--requested-by`` always names who asked (``requested_by``, required, no default: ``python``
+    for code, ``ui`` for ``run_access``), so the backend records it on ``run.start`` and ``run.resume``."""
     req = _normalize_request(request)
     argv = [sys.executable, "-m", "auto_research"]
     if not resume:
@@ -387,7 +387,7 @@ def _default_launcher(
     human_channel: str | None,
     topology: str | None = None,
     resume: bool = False,
-    requested_by: str = "python",
+    requested_by: str,
 ) -> int:
     """Spawn the backend (:func:`_backend_argv`) detached and orphaned (``_spawn_orphaned``, so neither a
     killed kernel nor a logout's tree-walking cleanup reaches it) and return its pid once it holds the

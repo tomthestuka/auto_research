@@ -372,7 +372,8 @@ def test_a_backend_that_ends_before_the_launcher_reads_its_lock_is_launched(rund
     monkeypatch.setattr(d, "_backend_argv", lambda *a, **k: [sys.executable, "-c", code])
     monkeypatch.setenv("PYTHONPATH", src)
     monkeypatch.setattr(d, "_LAUNCH_POLL_S", 5.0)  # the launcher reads again only after the backend ended
-    pid = d._default_launcher("q", "quick", rd, chatter=10, report_formats=None, human_channel="none")
+    pid = d._default_launcher("q", "quick", rd, chatter=10, report_formats=None, human_channel="none",
+                         requested_by="python")
     assert pid > 0 and run_status(rd) == "done"
 
 
@@ -396,7 +397,8 @@ def test_a_backend_holding_no_lock_within_the_wait_is_a_launch_failure_in_bounde
     monkeypatch.setattr(env, "runtime_timeouts", lambda: env.RuntimeTimeouts(run_launch_wait_s=1.0))
     started = time.monotonic()
     with pytest.raises(RunDied, match="run_launch_wait_s") as died:
-        d._default_launcher("q", "slow", rd, chatter=10, report_formats=None, human_channel="none")
+        d._default_launcher("q", "slow", rd, chatter=10, report_formats=None, human_channel="none",
+                            requested_by="python")
     assert 1.0 <= time.monotonic() - started < 10
     pid = int(str(died.value).split("pid ")[1].split(")")[0])
     os.kill(pid, signal.SIGKILL)

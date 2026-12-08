@@ -171,7 +171,7 @@ nothing re-spawns recursively.
   run's `monitor.jsonl`; output is rebuilt from the ledger (`run_outcome(run_dir)`: the deciding
   `run.end`, the last not `refused`, and the `run.finish` before it; `reconstruct_run`: `stopped` raises
   `UserInterruptionError`, `failed` or only `refused` ends raise `RunDied`). The launcher
-  (`_default_launcher`, `requested_by='python'`) spawns `_backend_argv(...)` (always naming
+  (`_default_launcher`, `requested_by` a required keyword, no default: a launcher that does not say who asked raises `TypeError`, nothing spawned) spawns `_backend_argv(...)` (always naming
   `--requested-by`: `python` from `run_research_nohup`, launch and resume alike; `ui` from `run_access`)
   orphaned and returns its pid once the backend holds
   the run's lock (`await_backend_lock`: a backend that exits first raises `RunDied` naming its log at
@@ -466,3 +466,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-07 — Row T4 (module ui_runtime): `_tell_human_of_fault` notices a fault once (`HarnessFault.noticed`, main's ruling 3); docs: `check_launch` in the dictionary.
 - 2026-12-08 — Row LV6b-P2 (module ui_e2e): `run_research`'s launch and resume close a killed launch's ping (`hitl.resolve.close_killed_pings`) after the UI socket opens and before `RunLaunch.start` and the preflight.
 - 2026-12-08 — Row LV6b-R (module ui_e2e): `run.start` and `run.resume` record `requested_by` (`ui`, `cli`, `python`; `REQUESTERS`): `run_research(requested_by='python')`, the detached launcher's `--requested-by` (`run_research_nohup` `python`, `run_access` `ui`); record only, an older ledger reads `unknown` (user ruling).
+- 2026-12-08 — Row LV6b-R D1 (module ui_e2e): `requested_by` a required keyword of `_backend_argv` and `_default_launcher`, no default (main's ruling D1: a launcher that forgets it fails instead of recording `python`).
