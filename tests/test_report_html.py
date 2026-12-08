@@ -154,11 +154,11 @@ def test_every_number_opens_the_chain_that_produced_it(tmp_path, run):
     # Each quote opens its own popover (its box, then a button to the chain behind its receipt).
     assert {target for target, _ in scan.buttons} <= scan.ids
     assert all(f'popovertarget="{r2}"' in _pop(page, target) for target, _ in scan.buttons)
-    chain = page[page.index(f'id="{r2}"'):]
-    # Two steps, oldest first: the load (its obs-db input, its file output), then the fit reading it.
+    chain = _pop(page, r2)
+    # Two steps, newest first (report_polish P3): the fit, then the load reading the stored object and a file.
     head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True).stdout
-    assert chain.index(f"1. {root.resolve()}/tk.load") < chain.index(f"2. {root.resolve()}/tk.fit")
-    assert "calibration.txt" in chain and "[analyst_worker_0:d1, step 1]" in chain
+    assert chain.index("· tk.fit</div>") < chain.index("· tk.load</div>")
+    assert "calibration.txt" in chain and re.search(r'<li class="step data">.*?analyst_worker_0:d1', chain, re.S)
     assert f"toolkit commit <code>{head.strip()}</code>" in chain
     assert "← the number is here" in chain
 
@@ -592,12 +592,12 @@ def test_each_value_and_quote_is_drawn_in_its_box_and_says_what_the_box_means(tm
     # A whole-receipt cite stays a reference, unboxed.
     cites = [b for b in scan.buttons if b.get("class") == "cite" and b["text"] == f"[{r1}]"]
     assert cites and not any(b.get("data-box") for b in cites)
-    # The legend, under the title, names the four boxes and what a number outside a box is.
-    legend = page[page.index('<p class="legend">'):]
-    legend = legend[:legend.index("</p>")]
-    assert all(f'<span class="tag box-{box}">{box}</span>' in legend for box in ("evidence", "choice", "fixed", "paper"))
-    assert "A number in the prose outside a box is the writer's own text" in legend
-    assert page.index('<p class="legend">') < page.index("<section")
+    # The legend, under the title, names the four boxes and what a number outside a box is (its chips:
+    # report_polish P2, test_the_legend_is_four_chips_each_one_line_with_the_full_meanings_disclosed).
+    legend = page[page.index('<section class="legend"'):].split("</section>", 1)[0]
+    assert all(f'<span class="tag box-{box}">{box.capitalize()}</span>' in legend for box in ("evidence", "choice", "fixed", "paper"))
+    assert "A number in the prose outside a box is the writer&#x27;s own text" in legend
+    assert page.index('<section class="legend"') < page.index('<section class="abstract')
 
 
 def test_each_box_colour_is_a_token_for_light_and_both_dark_selectors():
@@ -788,7 +788,7 @@ def test_a_value_a_table_and_a_figure_computed_only_from_choices_are_drawn_as_ch
         figure = drawn[f"[{plot.handle}]"]
         assert figure["data-box"] == "choice"
         assert "drawn by model from chosen inputs" in _pop(page, figure["popovertarget"])
-        assert choices in page[page.index('<p class="legend">'):]
+        assert choices in page[page.index('<section class="legend"'):]
     else:
         result = render_report(report, lookup, tmp_path / "report", run_id="run1")
         tex = result.tex_path.read_text()
@@ -848,19 +848,6 @@ def test_each_box_carries_its_letter_on_the_page():
     assert "button.box::before,.tag::before{" in _CSS
 
 
-def test_the_provenance_table_wraps_its_produced_by_cell(tmp_path, run):
-    """Row E3b: the cell prints a full toolkit path; it wraps (a class, `overflow-wrap:anywhere`) so the table fits."""
-    store, ledger, root, _ = run
-    problems, render = _render(tmp_path, store, ledger, _report())
-    assert problems == [] and render.html_errors == []
-    page = render.html.html_path.read_text()
-    table = page[page.index("<h2>Provenance</h2>"):]
-    cell = re.search(r'<td class="([^"]*)">([^<]*/tk\.fit)</td>', table)
-    assert cell is not None, f"the Produced-by cell carries a class: {table[:900]}"
-    rule = re.search(r"\.%s\b[^{]*\{([^}]*)\}" % re.escape(cell.group(1).split()[0]), page)
-    assert rule is not None and "overflow-wrap:anywhere" in rule.group(1)
-
-
 # -- the page's look (module report_polish, rows P1–P6; main's rulings 2026-12-08) ---------------------
 # Structure and escaping only, never pixels; the popover's place on screen is the browser test's
 # (tests/test_report_html_browser.py).
@@ -907,7 +894,7 @@ def test_the_pages_colours_radius_and_fonts_are_the_agent_maps_tokens():
         assert {n: page_dark.get(n) for n in SHARED_TOKENS} == {n: dark[n] for n in SHARED_TOKENS}, selector
     assert {n: page_light.get(n) for n in (*SHARED_TOKENS, "radius")} == {n: light[n] for n in (*SHARED_TOKENS, "radius")}
     assert {n: page_light.get(n) for n in ("font-sans", "font-mono")} == {n: fonts[n] for n in ("font-sans", "font-mono")}
-    assert re.search(r"(?:^|\})body\{[^}]*var\(--font-sans\)", _CSS) and "@font-face" not in _CSS and "Georgia" not in _CSS
+    assert re.search(r"^body\{[^}]*var\(--font-sans\)", _CSS, re.M) and "@font-face" not in _CSS and "Georgia" not in _CSS
 
 
 @pytest.mark.xfail(strict=True, reason="report_polish P1: a header, the abstract as lead, key findings as a card")

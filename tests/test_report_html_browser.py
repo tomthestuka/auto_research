@@ -73,14 +73,17 @@ def test_an_open_popover_lies_inside_the_window_beside_its_value(page_file, brow
             box.focus()
             page.keyboard.press("Enter")
             opened = page.locator("[popover]:popover-open")
+            # The popover's toggle event, which places it and moves focus, comes after the key press.
+            page.wait_for_function("() => document.activeElement.classList.contains('close') && "
+                                   "!!document.activeElement.closest('[popover]:popover-open')", timeout=3000)
             assert opened.count() == 1, f"value {which}: one popover opens"
             placed = opened.bounding_box()
             assert _inside(placed, width, height), (which, placed)
-            assert page.evaluate("() => document.activeElement.classList.contains('close') && "
-                                 "!!document.activeElement.closest('[popover]:popover-open')"), "focus on its close"
             at = box.bounding_box()
-            if width >= 640:  # beside its value: below it or above it, never over it
-                assert placed["y"] >= at["y"] + at["height"] - 1 or placed["y"] + placed["height"] <= at["y"] + 1, (placed, at)
+            if width >= 640:  # beside its value: just below it or just above it, never over it
+                below = placed["y"] - (at["y"] + at["height"])
+                above = at["y"] - (placed["y"] + placed["height"])
+                assert 0 <= below <= 12 or 0 <= above <= 12, (placed, at)
             else:  # a sheet along the window's bottom
                 assert abs(placed["y"] + placed["height"] - height) <= 1 and placed["x"] <= 0.5 \
                     and placed["width"] >= width - 1, placed
@@ -89,11 +92,13 @@ def test_an_open_popover_lies_inside_the_window_beside_its_value(page_file, brow
             more.focus()
             page.keyboard.press("Enter")
             chain = page.locator("[popover]:popover-open")
+            page.wait_for_function("() => document.querySelectorAll('[popover]:popover-open').length === 2 && "
+                                   "document.activeElement.closest('[popover]:popover-open') !== null", timeout=3000)
             assert chain.count() == 2
-            assert _inside(chain.nth(1).bounding_box(), width, height)
+            assert all(_inside(chain.nth(k).bounding_box(), width, height) for k in range(2))
             page.keyboard.press("Escape")
             page.keyboard.press("Escape")
+            page.wait_for_function("b => document.activeElement === b", arg=box.element_handle(), timeout=3000)
             assert page.locator("[popover]:popover-open").count() == 0
-            assert page.evaluate("b => document.activeElement === b", box.element_handle()), "focus back on the value"
     finally:
         context.close()
