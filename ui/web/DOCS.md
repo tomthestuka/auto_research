@@ -777,3 +777,9 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
   edit keeps it with "More fields" open and that a field written there joins the edits (finding 5, added after
   the code); out-of-range caps are left to the server's check (the browser judges nothing), a definition change
   keeps the seat's edits (the check refuses a stale pairing), `human` absent reads false (the schema's default).
+- 2026-12-08 — Module ui_attention close (coordinator): rows SV, A, I, P, C, D merged; `store/sidebar.ts` joins rows C
+  and P (`WIDE` the one breakpoint); `common/relativeTime.ts` `durationSince`/`useNow`; `PANEL_INSET` in
+  `common/FloatingPanel` (both maps leave room for the open panel); Escape typed in a field outside the panel holding
+  words is the field's; steer drafts keyed by run and unit (`draftKey`); a steer naming no unit the run holds stays in
+  the thread; the empty state when the thread holds only dividers (module review `logs/dev/reviews/ui_attention.md`);
+  look shots by `scripts/ui_look.py` in `logs/dev/ui-look/ui_attention-{before,after}-*/`.
