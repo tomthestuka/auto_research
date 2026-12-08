@@ -112,7 +112,8 @@ function Header({ run, onStop, onResume }: { run: RunSummary; onStop(): void; on
           aria-keyshortcuts="Meta+K Control+K"
           onClick={() => usePalette.getState().setOpen(true)}
         >
-          Commands
+          {/* the word only from xl: a narrow top bar keeps the hint; the name stays "Commands" */}
+          <span className="sr-only xl:not-sr-only">Commands</span>
           <kbd aria-hidden="true" className="ml-0.5 rounded border bg-muted px-1 font-mono text-[10.5px] leading-4">⌘K</kbd>
         </Button>
       </div>

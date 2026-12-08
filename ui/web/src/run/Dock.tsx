@@ -183,10 +183,10 @@ function NeedsYou({ runId, e, children }: { runId: string; e: ConversationEntry;
     >
       <div className="flex shrink-0 items-center gap-2 bg-status-waiting-bg px-3.5 py-2 text-[12px] text-status-waiting-fg">
         <MessageCircleQuestion aria-hidden="true" className="size-4 shrink-0" />
-        <span className="font-semibold">Needs you</span>
+        <span className="shrink-0 font-semibold whitespace-nowrap">Needs you</span>
         <span aria-hidden="true">·</span>
         <span className="min-w-0 truncate">
-          <span className="font-medium">{e.sender ?? 'the root'}</span> {report ? 'filed a report and waits for your reply' : 'asks'}
+          <span className="font-medium">{e.sender ?? 'the root'}</span> {report ? 'filed a report' : 'asks'}
         </span>
         <span className="ml-auto shrink-0 font-mono text-[10.5px] tabular-nums opacity-80">{clock(e.at)}</span>
       </div>

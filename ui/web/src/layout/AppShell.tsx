@@ -163,13 +163,11 @@ function RunEntry({ run, connection, streamError, waiting = 0 }: {
         <>
           <StatusDot value={run.state} className="mt-[7px]" />
           <span className="min-w-0 flex-1">
-            <span className="flex items-center gap-1.5">
-              <span className={cn('min-w-0 flex-1 truncate text-[13px] leading-5', isActive ? 'font-medium text-sidebar-accent-foreground' : 'text-sidebar-foreground/90')}>
-                {run.question ?? run.id}
-              </span>
-              {waiting > 0 && <NeedsYou count={waiting} />}
+            <span className={cn('block truncate text-[13px] leading-5', isActive ? 'font-medium text-sidebar-accent-foreground' : 'text-sidebar-foreground/90')}>
+              {run.question ?? run.id}
             </span>
-            <span className="flex items-center gap-1.5 text-[11px] leading-4 text-muted-foreground">
+            {/* wraps on a narrow sidebar: "needs you" and the stream's note keep whole */}
+            <span className="flex flex-wrap items-center gap-x-1.5 text-[11px] leading-4 text-muted-foreground">
               <span className="capitalize">{statusWords(run.state)}</span>
               {run.cost_usd != null && (
                 <>
@@ -177,6 +175,7 @@ function RunEntry({ run, connection, streamError, waiting = 0 }: {
                   <span className="tabular-nums">{formatCost(run.cost_usd)}</span>
                 </>
               )}
+              {waiting > 0 && <NeedsYou count={waiting} />}
               {note && (
                 <span
                   role={note === 'listening' ? undefined : 'status'}
