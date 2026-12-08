@@ -3,7 +3,7 @@
 // it has a status, and keyboard select. A ghost node (what a seat may spawn) is role="note".
 import {
   Background, BackgroundVariant, Controls, Handle, MarkerType, Position, ReactFlow, useReactFlow, useViewportStore,
-  type Edge, type Node, type NodeProps,
+  type Edge, type FitViewOptions, type Node, type NodeProps,
 } from '@xyflow/react'
 import { BookOpen, FlaskConical, GitBranch, Scale, User, type LucideIcon } from 'lucide-react'
 import { memo, useEffect, useMemo } from 'react'
@@ -45,7 +45,7 @@ export function nodeName(node: MapNode): string {
 }
 
 /** A definition's icon (the mockup's DEF_ICON); any other definition reads as an analyst. */
-const ICON: Record<string, LucideIcon> = { reviewer: Scale, librarian_io: BookOpen, analyst: FlaskConical, colead: GitBranch }
+export const DEFINITION_ICON: Record<string, LucideIcon> = { reviewer: Scale, librarian_io: BookOpen, analyst: FlaskConical, colead: GitBranch }
 
 const handle = '!size-1.5 !min-w-0 !min-h-0 !border-0 !bg-transparent'
 
@@ -83,7 +83,7 @@ export const StatusNode = memo(function StatusNode({ data }: NodeProps<Node<Stat
   const select = () => onSelect(node.id)
   const status = node.status
   const muted = status === 'stopped' || status === 'not_started'
-  const Icon = node.definition ? (ICON[node.definition] ?? FlaskConical) : null
+  const Icon = node.definition ? (DEFINITION_ICON[node.definition] ?? FlaskConical) : null
   return (
     <div
       role="button"
@@ -129,7 +129,7 @@ export const StatusNode = memo(function StatusNode({ data }: NodeProps<Node<Stat
           )}
         </div>
         {node.sublabel && <p className={cn('truncate font-mono text-[11px] text-muted-foreground', status ? 'mt-1' : 'mt-1.5')}>{node.sublabel}</p>}
-        {node.detail && <p className="mt-0.5 truncate text-[11.5px] text-muted-foreground/90">{node.detail}</p>}
+        {node.detail && <p className="mt-0.5 truncate text-[11.5px] text-muted-foreground">{node.detail}</p>}
         {status && (
           <StatusPill value={status} live={live} className="mt-2 flex w-full rounded-md px-1.5 py-1 text-[11.5px]">
             <span className="truncate">{node.stoppedBy ? `stopped by ${node.stoppedBy}` : statusWords(status)}</span>
@@ -138,7 +138,7 @@ export const StatusNode = memo(function StatusNode({ data }: NodeProps<Node<Stat
       </div>
       {node.problems ? (
         <span aria-hidden="true" className={cn(
-          'absolute grid h-5 min-w-5 place-items-center rounded-full bg-destructive px-1 text-[11px] font-semibold text-destructive-foreground shadow-sm',
+          'absolute grid h-5 min-w-5 place-items-center rounded-full bg-destructive px-1 text-[11px] font-semibold text-primary-foreground shadow-sm',
           status ? 'top-1 right-1' : '-top-2 -right-2',
         )}>
           {node.problems}
@@ -152,7 +152,9 @@ const nodeTypes = { status: StatusNode }
 
 /** Fits the view when nodes come or go (a unit spawned, a seat added) or the pane resizes (a side panel opens);
  *  a status change keeps the view. */
-function FitOnChange({ ids, padding }: { ids: string; padding: `${number}px` }) {
+type Padding = NonNullable<FitViewOptions['padding']>
+
+function FitOnChange({ ids, padding }: { ids: string; padding: Padding }) {
   const flow = useReactFlow()
   const width = useViewportStore((s) => s.width)
   const height = useViewportStore((s) => s.height)
@@ -163,9 +165,13 @@ function FitOnChange({ ids, padding }: { ids: string; padding: `${number}px` }) 
   return null
 }
 
-/** The margin a fitted map keeps around its graph (the mockup's): React Flow reads a bare number as pixels, so the
- *  unit is written. */
-const FIT_PADDING: Record<Direction, `${number}px`> = { TB: '40px', LR: '32px' }
+/** The margin a fitted map keeps around its graph (the mockup's 40px / 32px, widened where the overlays sit: the
+ *  design's legend and overseer note on top; the run's banner on top, its overseer card and legend at the bottom).
+ *  React Flow reads a bare number as pixels, so the unit is written. */
+const FIT_PADDING: Record<Direction, Padding> = {
+  TB: { top: '72px', bottom: '40px', x: '40px' },
+  LR: { top: '56px', bottom: '104px', x: '32px' },
+}
 
 export function AgentMap({ nodes, edges, selected = null, onSelect, label, direction = 'TB', live = true }: AgentMapProps) {
   const placed = useMemo(() => layoutGraph(nodes, edges, direction), [nodes, edges, direction])

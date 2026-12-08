@@ -22,7 +22,7 @@ export function ConfirmPopover({ open, title, children, confirmLabel, onConfirm,
   return (
     <AlertDialog open={open} onOpenChange={(next) => { if (!next) onCancel() }}>
       {/* the mockup's small confirmation card: compact, the body in the app's 13px muted text */}
-      <AlertDialogContent className="gap-0 p-4 sm:max-w-sm" {...(body ? {} : { 'aria-describedby': undefined })}>
+      <AlertDialogContent className="gap-0 p-4 data-[size=default]:sm:max-w-sm" {...(body ? {} : { 'aria-describedby': undefined })}>
         <AlertDialogHeader className="gap-0">
           <AlertDialogTitle className="text-sm font-semibold">{title}</AlertDialogTitle>
           {body && <AlertDialogDescription asChild><div className="mt-1.5 text-[13px] leading-relaxed">{children}</div></AlertDialogDescription>}

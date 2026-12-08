@@ -185,7 +185,8 @@ export function ConversationPanel({ run, entries, onStop }: { run: RunSummary; e
     <section aria-label="Conversation" className="flex h-full min-h-0 flex-col">
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4">
         {entries.length === 0 && (
-          <div className="grid h-full place-items-center">
+          // the scroller spaces its children by 1.25rem, the end marker included: the empty state leaves room for it
+          <div className="grid h-[calc(100%-1.25rem)] place-items-center">
             <div className="max-w-72 text-center">
               <MessagesSquare aria-hidden="true" className="mx-auto size-5 text-muted-foreground" />
               <p className="mt-3 text-sm font-medium">No messages yet</p>

@@ -116,8 +116,9 @@ channels, topologies) lives in react-query's cache. The open run's live view com
 - **The map** (`AgentMap`) lays nodes out with dagre, top to bottom (`TB`, the new-run map) or left to right
   (`LR`, the run's tree), from the nodes and edges alone (no stored positions, ruling round 3 (d)); nodes are
   not draggable, the view fits the graph and refits when nodes come or go or the pane resizes; a dot grid and
-  zoom controls as the mockup; the fit keeps the mockup's margin around the graph (`40px` top to bottom, `32px`
-  left to right: React Flow 13 reads a bare number as pixels). A node is a `StatusNode` drawn as the mockup's unit
+  zoom controls as the mockup; the fit keeps a margin around the graph (`FIT_PADDING`: the mockup's 40px top to
+  bottom and 32px left to right, widened on the sides the overlays hold; React Flow 13 reads a bare number as
+  pixels). A node is a `StatusNode` drawn as the mockup's unit
   card (its definition's icon, label, the root's "root" badge in a design or "you" chip in an attended run, cost,
   sublabel, a design seat's summary line, status stripe and pill or "stopped by X", a problem count badge on the
   card's corner; a co-lead's card dashed), every addition `aria-hidden`, so the name stays
@@ -503,4 +504,9 @@ Run-view names (plan §4b, as built): region "Team map", region "Overseer", regi
   dialog, the run id cut to its head; the legend capitalised and stacked with the overseer card; the problems'
   pointer whole; the conversation's empty state centred and its read-only composer a quiet strip; a long brief and a
   long banner bounded; the confirmation a compact card with a destructive stop; the sign-in page with the app's mark;
-  the red badges' text `destructive-foreground` (it was dark on red in dark mode); narrower panes below 1280px.
+  narrower panes below 1280px.
+- 2026-12-07 — Row E3 review (`logs/dev/reviews/ui_e2e_E3.md`) fixed: the red badges keep `primary-foreground`
+  (white on red in light, dark on red in dark: 4.5:1 or better in both); the confirmation's width
+  (`data-[size=default]:sm:max-w-sm`); a seat's summary line at full muted contrast; the fit's margin per side,
+  clear of the overlays; a pointer wraps after a slash; a received brief wraps long paths; the session pill
+  capitalised; the seat panel's line with its definition's icon; `treeOf`'s root flag tested (`run/treeOf.test.ts`).

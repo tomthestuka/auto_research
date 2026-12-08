@@ -5,9 +5,10 @@
 import Form from '@rjsf/shadcn'
 import type { IChangeEvent } from '@rjsf/core'
 import type { RJSFSchema, UiSchema } from '@rjsf/utils'
-import { AlertCircle, Plus, Trash2 } from 'lucide-react'
+import { AlertCircle, FlaskConical, Plus, Trash2 } from 'lucide-react'
 import { useMemo } from 'react'
 import { useSeatSchema, useTemplates } from '@/api/queries'
+import { DEFINITION_ICON } from '@/map/AgentMap'
 import { errorText } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -80,11 +81,13 @@ export function SeatPanel({ index }: { index: number }) {
   const problems = check.state === 'done' ? check.problems.filter((p) => problemSeat(p) === index) : []
   const children = spawnOf(seat, templates.data).filter((d) => templates.data?.[d] !== undefined)
   const isRoot = seat.parent == null
+  const Icon = DEFINITION_ICON[seat.definition] ?? FlaskConical
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <p className="border-b px-4 py-2.5 text-[12px] text-muted-foreground">
-        {isRoot ? 'The root: it holds the human edge.' : `Starting child of ${seat.parent}.`}
+      <p className="flex items-center gap-2 border-b px-4 py-2.5 text-[12px] text-muted-foreground">
+        <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+        <span>{isRoot ? 'The root: it holds the human edge.' : `Starting child of ${seat.parent}.`}</span>
       </p>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
         <SeatProblems problems={problems} />

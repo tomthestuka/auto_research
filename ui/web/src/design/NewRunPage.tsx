@@ -4,7 +4,7 @@
 // the server, and its problems (JSON pointers into what was sent) are listed and placed on their seats.
 import { useQueryClient } from '@tanstack/react-query'
 import { AlertCircle, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, FileUp, History, LayoutTemplate, Loader2, MessageSquareText, Play, ShieldCheck, X } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { ApiError, check as checkTeam, defaultTopology as fetchDefaultTopology, errorText, launchRun, resumeRun, runTopology } from '@/api/client'
@@ -293,7 +293,10 @@ function ProblemsBar() {
             {problems.map((p, i) => (
               <li key={`${p.path}-${i}`}>
                 <button type="button" className="flex w-full flex-col gap-0.5 px-4 py-2 text-left hover:bg-muted/60 xl:flex-row xl:gap-4" onClick={() => select(problemSeat(p))}>
-                  <span className="shrink-0 pt-px font-mono text-[11.5px] leading-snug break-all text-muted-foreground xl:w-60">{p.path}</span>
+                  <span className="shrink-0 pt-px font-mono text-[11.5px] leading-snug text-muted-foreground xl:w-60">
+                    {/* a long pointer wraps after a slash, never inside a name (the text stays the pointer) */}
+                    {p.path.split('/').map((part, k) => <Fragment key={k}>{k > 0 && <>/<wbr /></>}{part}</Fragment>)}
+                  </span>
                   <span className="text-[12.5px] leading-snug">{p.message}</span>
                 </button>
               </li>
@@ -356,7 +359,7 @@ function SidePanel() {
       {open && (
         <span className="flex h-9 min-w-0 items-center gap-1.5 border-b-2 border-foreground pr-1 pl-3 text-[13px] font-medium">
           <span className="truncate">Seat · {seat.name}</span>
-          {count > 0 && <span className="grid h-4 min-w-4 place-items-center rounded-full bg-destructive px-1 text-[10px] font-semibold text-destructive-foreground">{count}</span>}
+          {count > 0 && <span className="grid h-4 min-w-4 place-items-center rounded-full bg-destructive px-1 text-[10px] font-semibold text-primary-foreground">{count}</span>}
           <button type="button" onClick={() => select(null)} aria-label="Close seat" className="grid size-6 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground">
             <X className="size-3.5" />
           </button>

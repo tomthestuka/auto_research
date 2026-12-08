@@ -14,7 +14,7 @@ export interface MapNode {
   problems?: number
   /** Its definition, drawn as an icon beside the label (the mockup's: reviewer, analyst, librarian, co-lead). */
   definition?: string
-  /** The root (it holds the human edge): a "root" badge in a design, a "you" chip in a run. */
+  /** The root: a design's seat with no parent ("root" badge), or a run's top unit when a person attends ("you" chip). */
   root?: boolean
   /** A third line in a design: the seat's summary. */
   detail?: string
