@@ -49,6 +49,7 @@ ui/web/
                         and `commandProps` and holds its sr-only title inside the content), sidebar (cut to what the
                         shell uses: no cookie, mobile sheet or shortcut)), and sonner.tsx (shadcn's Toaster on the
                         app's theme store, as the mockup)
+                        tooltip, switch, checkbox), and sonner.tsx (shadcn's Toaster on the app's theme store, as the mockup)
     lib/utils.ts        cn (clsx + tailwind-merge), shadcn's helper
     types/api.ts        generated from the OpenAPI file; never edited by hand
     types/view.ts       names for parts of it (Segment, BoxKind, UnitStatus, RunState, UnitKind, DesignCheck,
@@ -116,6 +117,12 @@ channels, topologies) lives in react-query's cache. The open run's live view com
   on hover and focus; "New run" a plus with its tooltip; the day labels hide; the run list scrolls without a
   scrollbar; the theme switch stacks. Then: "New
   run", then the runs in the server's order (newest first) cut into
+- **Widths** (row E3 of ui_e2e): from Tailwind's `xl` (1280px) the sidebar, the run's dock and the new-run
+  dock are the mockup's 264, 440 and 400px; below it 232, 360 and 340px, so a 1024px window keeps a usable
+  map. The floating inspector (`FloatingPanel`: the run's session, the new-run page's seat) is 400px from `xl`, 380px below (at most the map's width
+  less its margins), its foot 5.5rem above the map's bottom, clear of the zoom controls. A problem's pointer sits above its message (the new-run dock is narrow); while a seat is open the design map's overseer card is hidden (the inspector sits there) and its legend keeps clear of the inspector, hidden below `xl`. The run map's overseer card and status legend share
+  one column at its bottom left (a legend that wraps pushes the card up), clear of the zoom controls.
+- **The sidebar** (the mockup's): "New run", then the runs in the server's order (newest first) cut into
   Today / Yesterday / Earlier (local days of `started`), each with its state dot, state word and cost; the open
   run's entry draws its state and cost from the stream (`useRunSummary`) and "listening" while live,
   "Reconnecting…" or "Disconnected" (`role="status"`), and a terminal error's reason; an open run the list does
@@ -213,6 +220,8 @@ the design view sends them typed as `DesignCheck` / `DesignLaunch` (`types/view.
 **Accepted gaps against the mockup** (module ui_e2e row E3, main's ruling: contract-bound, kept): the design map
 draws no "You" node above the root; the overseer chip shows its status only (no review counts; a run's unit shows
 its time in state since module ui_attention, SV's `since`); the seat form's union pickers read "<Field> option 1" (the uiSchema only orders fields); stop and
+draws no "You" node above the root; run and overseer cards show their status only (contract C carries no age or
+review counts); stop and
 resume confirmations are centred alertdialogs, not anchored popovers; the read-only composer keeps its disabled
 controls (their names are the tests' contract). The browser tests (`tests/test_ui_e2e.py`) do not cover the runs
 list refetched after a launch answered 500 (the run shows at the 10 s poll anyway); Vitest guards it.
@@ -345,21 +354,43 @@ so nothing of a draft outlives the page.
   spawn" box per seat whose spawn list is non-empty (`spawnOf`: when the seat's edits name `grant`, that grant's
   `spawn`, a null grant or one without `spawn` none; else its template's), the legend and the overseer card as
   overlays. A node's problem count is the problems whose pointer is `/topology/seats/<i>[/…]`.
-- Problems (under the map): "Checking…" (`role="status"`) while a check runs; region "Problems": "No problems
-  found", or one button per problem (path and message) opening the seat its pointer names, or the request panel.
-- Side panel: the "Request" tab or "Seat · <name>" with "Close seat"; a seat is region "Seat <name>" (tabs
-  included). `RequestPanel`: Question, Context, Constraints (one per line), Human channel (`useChannels`; an
+- Two levels, two places (module ui_attention row D): the dock on the right is the run level, always (`Dock`):
+  region "Request" (heading "Request", then `RequestPanel`), then region "Problems"; it is never tabbed with a
+  seat. A seat, the unit level, opens in `common/FloatingPanel` over the map's right part, inside `AgentMap`'s
+  `children` (`SeatInspector`): region "Seat <name>" (within region "Team map"), its header the definition's icon,
+  the name, "· the root" or "· under <parent>" and the seat's problem count; "Close seat" and Escape close it
+  (Escape in a text field holding words leaves the field first; a menu or select open inside takes it first).
+- Problems (in the dock, under the request): "Checking…" (`role="status"`) while a check runs; region "Problems":
+  "No problems found", or one button per problem (path and message) opening the seat its pointer names, or closing
+  the open seat for a request problem.
+- `RequestPanel`: Question, Context, Constraints (one per line), Human channel (`useChannels`; an
   unavailable channel disabled showing its `why`; default `ui`), Caps (Agents, Depth, Briefs per child into
   `topology.caps`, empty = null). `toRequest` types the request from the generated `ResearchRequest`: context null
-  when blank, constraints the non-empty trimmed lines. `SeatPanel({index})`: the seat's problems, then RJSF
-  (`@rjsf/shadcn`) over `useSeatSchema()` as sent (unions keep their branches); the uiSchema only orders fields
-  (`name, definition, parent, human, brief, edits`; edits `model, summary, grant, …`), makes the brief's text branch
-  a text area (the form sits in `.seat-form`, whose rules in `index.css` set it on the app's type scale: the
-  mockup's, plus the root's title, the schema's class name, hidden, anyOf branches in a quiet well, nested titles
-  as section labels, compact array buttons), keeps a cleared name, parent or brief as `''` (`ui:emptyValue`: RJSF's `undefined` would switch the
-  union to null mid-typing; an emptied brief is sent and saved as `null`, `sendable`), shows template strings as placeholders and the template's `grant`, `reach`, `caps` as
-  descriptions (an edited object replaces the template's whole object); `noValidate`, no live validation, no error
-  list, no submit button; `emptyObjectFields: 'skipDefaults'`, so no default is written into a seat. **Add child**
+  when blank, constraints the non-empty trimmed lines. `SeatPanel({index})`: the seat's problems, then `SeatForm`
+  (keyed by `generation:index`, so a load starts it over and a rename keeps it), then Add child and Remove seat.
+- `SeatForm({index})` (hand-built on shadcn Input, Textarea, Select, Switch, Checkbox, Label; each control's one
+  plain help line is its `aria-describedby`): "Name" (textbox), "Definition" (combobox: the templates), "Parent"
+  (combobox: the other seats; absent on the root, `parent` null), "Human edge" (switch, on the root only),
+  "Model" (combobox: "Template's (<template model>)", which removes the edit, then `useModels()` members of the
+  template's model role as `<role>/<member>`; an edit naming another is listed too), "Summary" (textbox, the
+  template's as placeholder; emptied, the edit is removed), "Brief" (textarea; emptied, `''`, sent and saved as
+  `null` by `sendable`), group "May spawn" (a checkbox per template definition, plus any the spawn list names
+  without a template, ticked by the effective spawn list), "Author tools" (textbox, comma-separated; the typed text
+  is kept while the list it reads is the grant's), "Agents" and "Depth" (number inputs: the grant's `max_agents`,
+  `max_depth`; empty = null). An untouched control writes nothing (each writes only on its change); touching any
+  grant control writes the whole `grant`, the effective one (`effectiveGrant`: the edit's when the edits name one,
+  a null grant as `{}`, else the template's) with the change, as RJSF did. Edits go through the store's
+  `editSeat`, so a rename carries its children and every edit clears the check.
+- "More fields" (a Radix Collapsible trigger, `aria-expanded`, closed by default; its content unmounted while
+  closed): RJSF (`@rjsf/shadcn`, main's ruling 4) over `otherEditsSchema`: the seat schema's `edits` without the
+  keys the hand-built form covers (`COVERED_EDITS`: model, summary, grant), its `$defs` kept so references resolve;
+  its value is the other edits, and a change writes them beside the covered ones (members holding `undefined`
+  dropped). Every union's branches are named in plain words through the uiSchema (`unionLabels`: "None", "Text",
+  "Number", "List", "Values", a constant's own value such as "all"; RJSF's own label is "<Field> option <n>"); the
+  template's prompt, report and source show as placeholders and its `reach`, `caps` as descriptions (an edited
+  object replaces the template's whole object); `.seat-form` styling (`index.css`), `seatValidator`, `noValidate`,
+  no live validation, no error list, no submit button; `emptyObjectFields: 'skipDefaults'`, so no default is
+  written into a seat. A seat whose edits hold such keys (a past run's `reach`) round-trips unchanged. **Add child**
   (a menu of the definitions the seat's effective spawn list names that have a template) adds `{name:
   <definition>_<n> (first free n from 1), definition, parent, human: false, brief: null, edits: {}}` and opens it;
   **Remove seat** (not on the root, `parent` null) hands its children to its parent.
@@ -393,7 +424,10 @@ so nothing of a draft outlives the page.
 New-run names (plan §4b, as built): region "Team map" (seat buttons, "may spawn" notes), textboxes "Question",
 "Context", "Constraints", combobox "Human channel", buttons "Load" (menuitems "Default team", "From a file…", "From a
 past run", runs by question, "Back"), file input "Topology file", "Save", "Check", "Launch", region "Problems" ("No
-problems found"), region "Seat <name>" with "Close seat", "Add child" (menuitems by definition), "Remove seat",
+problems found"), region "Request" (in the dock), region "Seat <name>" (floating, inside "Team map") with "Close
+seat", textboxes "Name", "Summary", "Brief", "Author tools", comboboxes "Definition", "Parent", "Model", switch
+"Human edge", group "May spawn" (a checkbox per definition), spinbuttons "Agents", "Depth", button "More fields",
+"Add child" (menuitems by definition), "Remove seat",
 alertdialog with "Open it", "Launch as new run", "Resume it", "Cancel".
 
 **`run/`** (row R, the run view, on the mockup's run page; laid out by module ui_attention row A, "one level, one
@@ -591,7 +625,9 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
 | `cn` | lib/utils.ts | class names, Tailwind conflicts resolved |
 | `sourceHash` | vite.config.ts | the bundle's source hash (Freshness) |
 | `NewRunPage` | design/NewRunPage.tsx | the new-run page, one draft per mount |
-| `RequestPanel`, `SeatPanel`, `DuplicateDialog` | design/*.tsx | the request, the open seat's form, the 409 dialog |
+| `RequestPanel`, `SeatPanel`, `DuplicateDialog` | design/*.tsx | the request, the open seat (problems, form, Add child, Remove seat), the 409 dialog |
+| `SeatForm`, `effectiveGrant`, `otherEditsSchema`, `COVERED_EDITS` | design/SeatForm.tsx | the hand-built seat form and "More fields"; the grant a seat runs with; the schema of the other edits; the edits the form covers |
+| `Switch`, `Checkbox` | components/ui/{switch,checkbox}.tsx | shadcn's, the seat form's human edge and spawn list |
 | `createDesignStore`, `DesignContext`, `useDesign`, `useDesignStore`, `DesignState`, `CheckState` | design/store.ts | the page's draft |
 | `toRequest`, `RequestDraft`, `sendable`, `spawnOf`, `modelOf`, `problemSeat`, `teamMap`, `seatNodeId`, `freeName`, `addChild`, `removeSeat`, `childrenOf`, `replaceSeat` | design/team.ts | reads and edits of a topology |
 | `CfworkerValidator`, `seatValidator` | design/validator.ts | RJSF's validator over @cfworker/json-schema |
@@ -734,3 +770,12 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
   keeps the needs-you halo; the rail's list scrolls without a scrollbar and its day labels hide; tests in
   `map/CanvasReview.test.tsx` added after the code (keyboard Escape, the overseer chip, the rail's state and names,
   the breakpoint followed, a stored choice winning).
+- 2026-12-08 — Module ui_attention row D: the design view's two levels: the dock holds region "Request" then
+  "Problems", never tabbed with a seat; a seat opens in the floating inspector over the map ("Close seat",
+  Escape); the seat form hand-built (`design/SeatForm.tsx`, shadcn `switch` and `checkbox` added) with one help line
+  per control, "More fields" keeping RJSF for the other edits only (main's ruling 4), its union branches named, which
+  closes the accepted gap "<Field> option 1".
+- 2026-12-08 — Row D review (`logs/dev/reviews/ui_attention_D.md`): a test that a seat holding a whole `reach`
+  edit keeps it with "More fields" open and that a field written there joins the edits (finding 5, added after
+  the code); out-of-range caps are left to the server's check (the browser judges nothing), a definition change
+  keeps the seat's edits (the check refuses a stale pairing), `human` absent reads false (the schema's default).

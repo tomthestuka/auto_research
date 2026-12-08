@@ -1,55 +1,14 @@
-// The open seat (row D): its form is RJSF over the server's seat schema as sent (never rewritten here: unions keep
-// their branches); a uiSchema orders the fields, makes the brief a text area and shows each template value as a
-// placeholder. No browser validation is shown: the server's check judges; the validator only tells RJSF which branch
-// of a union a value matches. Add child and Remove seat keep the tree.
-import Form from '@rjsf/shadcn'
-import type { IChangeEvent } from '@rjsf/core'
-import type { RJSFSchema, UiSchema } from '@rjsf/utils'
-import { AlertCircle, FlaskConical, Plus, Trash2 } from 'lucide-react'
-import { useMemo } from 'react'
-import { useSeatSchema, useTemplates } from '@/api/queries'
-import { DEFINITION_ICON } from '@/map/AgentMap'
-import { errorText } from '@/api/client'
+// The open seat (row D; module ui_attention row D), shown in the floating inspector over the team map: the problems
+// the last check placed on it, its form (`SeatForm`: hand-built, with "More fields" for the other edits), and Add
+// child and Remove seat, which keep the tree.
+import { AlertCircle, Plus, Trash2 } from 'lucide-react'
+import { useTemplates } from '@/api/queries'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import type { Problem, SeatSpec, Templates, UnitDefinition } from '@/types/api'
+import type { Problem } from '@/types/api'
+import { SeatForm } from './SeatForm'
 import { useDesign, useDesignStore } from './store'
-import { addChild, problemSeat, removeSeat, spawnOf } from './team'
-import { seatValidator } from './validator'
-
-/** Template fields shown as the placeholder of their (empty) edit. */
-const PLACEHOLDER_FIELDS = ['summary', 'model', 'prompt', 'report', 'source'] as const
-/** Object fields: an edit replaces the template's whole object (the server applies `{**template, **edits}`), so the
- *  template's value is shown beside the (empty) edit, which would otherwise read as the seat's value. */
-const OBJECT_FIELDS = ['grant', 'reach', 'caps'] as const
-
-function seatUiSchema(seat: SeatSpec, templates: Templates | undefined): UiSchema {
-  const template: Partial<UnitDefinition> = templates?.[seat.definition] ?? {}
-  const edits: UiSchema = {
-    'ui:order': ['model', 'summary', 'grant', '*'],
-    'ui:description': `Edits over the ${seat.definition} template: a field left empty keeps the template's value; an object field (grant, reach, caps) you edit replaces the template's whole object, its unset parts taking their defaults.`,
-  }
-  for (const field of PLACEHOLDER_FIELDS) {
-    const value = template[field]
-    if (typeof value === 'string') edits[field] = { 'ui:placeholder': value }
-  }
-  for (const field of OBJECT_FIELDS) {
-    if (field in template) {
-      edits[field] = { 'ui:description': `The template's ${field}, kept while this edit is empty: ${JSON.stringify(template[field])}. An edit replaces it whole.` }
-    }
-  }
-  return {
-    'ui:order': ['name', 'definition', 'parent', 'human', 'brief', 'edits', '*'],
-    'ui:submitButtonOptions': { norender: true },
-    // a cleared text stays text ('') in the form: RJSF's default (undefined) would switch a union to its null branch
-    // mid-typing; an emptied brief is sent as null (team.sendable),
-    // and a cleared name would drop the key (the server judges ''); the brief's text branch (the first) is a text area
-    name: { 'ui:emptyValue': '' },
-    parent: { anyOf: [{ 'ui:emptyValue': '' }, {}] },
-    brief: { anyOf: [{ 'ui:widget': 'textarea', 'ui:emptyValue': '' }, {}] },
-    edits,
-  }
-}
+import { addChild, problemSeat, spawnOf, removeSeat } from './team'
 
 function SeatProblems({ problems }: { problems: Problem[] }) {
   if (problems.length === 0) return null
@@ -70,51 +29,21 @@ export function SeatPanel({ index }: { index: number }) {
   const generation = useDesign((s) => s.generation)
   const check = useDesign((s) => s.check)
   const editTopology = useDesign((s) => s.editTopology)
-  const editSeat = useDesign((s) => s.editSeat)
   const select = useDesign((s) => s.select)
   const store = useDesignStore()
-  const schema = useSeatSchema()
   const templates = useTemplates()
-  const uiSchema = useMemo(() => (seat ? seatUiSchema(seat, templates.data) : {}), [seat, templates.data])
   if (!seat) return null
 
   const problems = check.state === 'done' ? check.problems.filter((p) => problemSeat(p) === index) : []
   const children = spawnOf(seat, templates.data).filter((d) => templates.data?.[d] !== undefined)
   const isRoot = seat.parent == null
-  const Icon = DEFINITION_ICON[seat.definition] ?? FlaskConical
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <p className="flex items-center gap-2 border-b px-4 py-2.5 text-[12px] text-muted-foreground">
-        <Icon aria-hidden="true" className="size-3.5 shrink-0" />
-        <span>{isRoot ? 'The root: it holds the human edge.' : `Starting child of ${seat.parent}.`}</span>
-      </p>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
         <SeatProblems problems={problems} />
-        {schema.isError ? (
-          <p role="alert" className="text-[13px] text-destructive">The seat form could not be read: {errorText(schema.error)}</p>
-        ) : !schema.data ? (
-          <p className="text-[13px] text-muted-foreground">Loading the seat form…</p>
-        ) : (
-          <div className="seat-form">
-          <Form
-            // a new seat or a new topology starts the form over; a rename keeps it (the seat is held by index)
-            key={`${generation}:${index}`}
-            schema={schema.data as RJSFSchema}
-            uiSchema={uiSchema}
-            formData={seat}
-            validator={seatValidator}
-            noValidate
-            liveValidate={false}
-            showErrorList={false}
-            // the form shows what the seat holds: no default is written into it
-            experimental_defaultFormStateBehavior={{ emptyObjectFields: 'skipDefaults' }}
-            onChange={(event: IChangeEvent<SeatSpec>) => {
-              if (event.formData) editSeat(index, event.formData as SeatSpec)
-            }}
-          />
-          </div>
-        )}
+        {/* a new seat or a new topology starts the form over; a rename keeps it (the seat is held by index) */}
+        <SeatForm key={`${generation}:${index}`} index={index} />
       </div>
       <div className="flex items-center gap-1 border-t px-4 py-2.5">
         <DropdownMenu>
