@@ -10,6 +10,8 @@ import { usePalette } from '@/store/palette'
 import { conversation, message, openRun, unitNode } from '@/test/openRun'
 import { requestsTo, server } from '@/test/server'
 import * as f from '@/test/fixtures'
+import { renderAt } from '@/test/render'
+import { openConnections } from '@/test/stream'
 
 const question = f.conversation[0]
 const report = f.conversation[1]
@@ -232,5 +234,28 @@ describe('row A — added after the code (review ui_attention_A.md)', () => {
     await waitFor(() => expect(needsYou()).not.toBeInTheDocument())
     await waitFor(async () => expect(await message()).toHaveFocus())
     expect(await message()).toHaveValue('draft')
+  })
+})
+
+describe('module ui_attention — added after the code (review ui_attention.md findings 2 and 4)', () => {
+  test('a steer naming no unit the run holds stays in the thread: no inspector would show it', async () => {
+    const { conn } = await openRun('/runs/r-live')
+    const notice = { kind: 'notice' as const, at: '2026-12-07T11:00:00Z', open: null, query_id: null, source: null, version: null }
+    conn.send('conversation', 600, { ...notice, seq: 600, sender: 'human', source: 'telegram', command: 'steer', to: 'zz', text: [{ type: 'plain', text: 'tighten the fit' }] })
+    conn.send('conversation', 601, { ...notice, seq: 601, sender: 'run', command: 'steer', to: null, text: [{ type: 'plain', text: 'No unit named zz.' }] })
+    const conv = await conversation()
+    expect(await within(conv).findByText('tighten the fit')).toBeInTheDocument()
+    expect(within(conv).getByText('No unit named zz.')).toBeInTheDocument()
+  })
+
+  test('a thread holding only the run\'s dividers shows its empty state', async () => {
+    renderAt('/runs/r-live')
+    await waitFor(() => expect(openConnections('r-live')).toHaveLength(1))
+    const conn = openConnections('r-live')[0]
+    conn.send('run', 1, f.runUpdate('r-live'))
+    conn.send('conversation', 2, { seq: 2, kind: 'run', run: 'started', at: '2026-12-07T10:00:00Z', sender: 'run', text: [], open: null, query_id: null, source: null, version: null, command: null, to: null })
+    const conv = await conversation()
+    expect(await within(conv).findByRole('separator', { name: /Run started/ })).toBeInTheDocument()
+    expect(within(conv).getByText('No messages yet')).toBeInTheDocument()
   })
 })

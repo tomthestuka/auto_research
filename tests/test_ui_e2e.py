@@ -144,6 +144,10 @@ def test_a_run_is_watched_steered_and_answered_from_the_run_view(tmp_path, monke
         crew.wait_for(run_id, "hitl.command", text="steer")
         # ui_attention row I: the steer's reply shows under its box in the inspector, never in the thread
         expect(session.get_by_role("status")).to_contain_text(re.compile("queued|delivered", re.I), timeout=60_000)
+        # the reply's ledger line, then time for the stream to carry it: only then can its absence from the thread
+        # tell (review ui_attention.md finding 8)
+        crew.wait_for(run_id, "hitl.command.reply", text="steer")
+        page.wait_for_timeout(3_000)
         expect(page.get_by_role("region", name="Conversation")).not_to_contain_text(re.compile("queued", re.I))
         assert [(r["data"]["command"], r["data"].get("source")) for r in crew.ledger(run_id)
                 if r["event"] == "hitl.command"] == [("status", "ui"), ("steer", "ui")]

@@ -290,10 +290,9 @@ summary through `useRunSummary`), `units` (by instance), `conversation` (in seq 
 `useTheme {theme: light | dark, setTheme}`, `applyTheme()`, `THEME_KEY` (the key `public/theme-init.js` reads).
 
 **`layout/`** — `AppShell({children?})` (the routed page through `<Outlet/>` when no children; the sidebar on
-shadcn's `SidebarProvider` driven by `useSidebarChoice`, else the breakpoint), `dayOf(iso)`,
-`SIDEBAR_WIDE_QUERY` (`(min-width: 1280px)`); **`store/sidebar.ts`** — `useSidebarChoice {open: boolean | null,
+shadcn's `SidebarProvider` driven by `useSidebarChoice`, else the breakpoint), `dayOf(iso)`; **`store/sidebar.ts`** — `useSidebarChoice {open: boolean | null,
 setOpen(open)}` (null: nothing chosen; `setOpen` keeps the choice), `readSidebarChoice()`, `SIDEBAR_KEY`
-(`auto_research.sidebar`, "open" | "closed"); **`components/ui/sidebar.tsx`** — shadcn's `SidebarProvider` (`open`,
+(`auto_research.sidebar`, "open" | "closed"), `WIDE` (`(min-width: 1280px)`, the one breakpoint), `sidebarOpen(choice)`; **`components/ui/sidebar.tsx`** — shadcn's `SidebarProvider` (`open`,
 `onOpenChange`; no cookie), `Sidebar` (`collapsible` `icon` | `offcanvas`), `SidebarTrigger` (named by its caller),
 `SidebarHeader`, `SidebarFooter`, `SidebarContent`, `SidebarGroup`, `SidebarGroupLabel`, `SidebarMenu`,
 `SidebarMenuItem`, `SidebarMenuButton` (`tooltip` shown on the rail only), `useSidebar`;
@@ -615,7 +614,7 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
 | `Segments`, `segmentsMarkdown` | common/Segments.tsx | markdown with server-drawn boxes |
 | `ValueBox`, `BOX_LETTER`, `BOX_MEANING`, `boxSource` | common/ValueBox.tsx | one value box |
 | `StatusDot`, `StatusPill`, `statusWords`, `statusVar` | common/StatusDot.tsx | a status as a dot or a pill |
-| `dayOf`, `Day`, `SIDEBAR_WIDE_QUERY` | layout/AppShell.tsx | a run's sidebar group; the viewport the sidebar opens from |
+| `dayOf`, `Day` | layout/AppShell.tsx | a run's sidebar group |
 | `useSidebarChoice`, `SidebarChoice`, `readSidebarChoice`, `SIDEBAR_KEY` | store/sidebar.ts | the sidebar open or closed, as the person chose |
 | `SidebarProvider`, `Sidebar`, `SidebarTrigger`, `SidebarMenuButton`, `useSidebar`, … | components/ui/sidebar.tsx | shadcn's sidebar, cut to the shell's use |
 | `Toaster` | components/ui/sonner.tsx | notices |

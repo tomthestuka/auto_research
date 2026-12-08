@@ -223,7 +223,9 @@ export function Dock({ run, entries, units, onStop, onSteer, hint, onHint: setHi
   const open = openQuery(entries)
   // only a running run can take an answer: a run not running draws every entry in the thread
   const pinned = running ? open : undefined
-  const thread = entries.filter((e) => e.command !== 'steer')
+  // a steer's lines go to the inspector of the unit it names; one naming no unit the run holds (refused, or its
+  // target unknown) stays in the thread, so no words are lost (review ui_attention.md finding 2)
+  const thread = entries.filter((e) => e.command !== 'steer' || !e.to || !Object.hasOwn(units, e.to))
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const box = useRef<HTMLTextAreaElement>(null)
@@ -373,7 +375,7 @@ export function Dock({ run, entries, units, onStop, onSteer, hint, onHint: setHi
           </NeedsYou>
         )}
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4">
-          {thread.length === 0 && (
+          {thread.every((e) => e.kind === 'run') && (
             // the scroller spaces its children by 1.25rem, the end marker included: the empty state leaves room for it
             <div className="grid h-[calc(100%-1.25rem)] place-items-center">
               <div className="max-w-72 text-center">

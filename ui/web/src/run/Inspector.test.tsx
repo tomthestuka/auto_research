@@ -8,6 +8,7 @@ import { http, HttpResponse } from 'msw'
 import { conversation, openRun, teamMap, unitNode } from '@/test/openRun'
 import { requestsTo, server } from '@/test/server'
 import * as f from '@/test/fixtures'
+import { openConnections } from '@/test/stream'
 
 const location = () => screen.getByTestId('location').textContent
 const inspector = (instance: string) => screen.findByRole('region', { name: `Session ${instance}` })
@@ -163,5 +164,24 @@ describe('module ui_attention — added after the code (review ui_attention_D fi
     await user.type(await screen.findByRole('textbox', { name: 'Message' }), 'later{Escape}')
     expect(location()).toBe('/runs/r-live?unit=a1')
     expect(screen.getByRole('region', { name: 'Session a1' })).toBeInTheDocument()
+  })
+})
+
+describe('module ui_attention — added after the code (review ui_attention.md finding 1)', () => {
+  test('words left in one run\'s steer box never appear in another run\'s box for a unit of the same name', async () => {
+    const B = { ...f.runById('r-live'), id: 'r-b', question: 'Second running run' }
+    server.use(
+      http.get('*/api/runs', () => HttpResponse.json([...f.runs, B])),
+      http.get('*/api/runs/r-b', () => HttpResponse.json(B)),
+    )
+    const { user } = await openRun('/runs/r-live?unit=a1')
+    await user.type(within(await inspector('a1')).getByRole('textbox', { name: 'Steer a1' }), 'half typed for A')
+    await user.click(await screen.findByRole('link', { name: /Second running run/ }))
+    await waitFor(() => expect(openConnections('r-b')).toHaveLength(1))
+    const b = openConnections('r-b')[0]
+    b.send('run', 1, { state: 'running', cost_usd: 1 })
+    for (const [i, u] of f.units.entries()) b.send('unit', 2 + i, u)
+    await user.click(await unitNode('a1'))
+    expect(within(await inspector('a1')).getByRole('textbox', { name: 'Steer a1' })).toHaveValue('')
   })
 })

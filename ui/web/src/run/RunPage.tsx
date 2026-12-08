@@ -26,7 +26,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { usePalette } from '@/store/palette'
 import { useRunView } from '@/store/runView'
-import { useSteerDraft } from '@/store/steerDraft'
+import { draftKey, useSteerDraft } from '@/store/steerDraft'
 import type { ConversationEntry, RunSummary, UnitUpdate } from '@/types/api'
 import { COMMAND_WORDS, runCommand } from './command'
 import { Dock, openQuery } from './Dock'
@@ -203,9 +203,9 @@ function RunView({ runId }: { runId: string }) {
   const closeSession = useCallback(() => setParams({}), [setParams])
   /** A `/steer <agent> <text>` typed in the thread: the agent's inspector opens with the words in its steer box. */
   const steerDraft = useCallback((agent: string, words: string) => {
-    useSteerDraft.getState().put(agent, words)
+    useSteerDraft.getState().put(draftKey(runId, agent), words)
     setParams({ unit: agent })
-  }, [setParams])
+  }, [runId, setParams])
 
   /** Asks the run's status (the palette's Ask status and a `/status` run from it); the reply as a toast. */
   const askStatus = useCallback(async (question: string) => {

@@ -21,7 +21,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
-import { useSteerDraft } from '@/store/steerDraft'
+import { draftKey, useSteerDraft } from '@/store/steerDraft'
 import type { UnitSession, UnitSessionEntry, UnitSessionTurn, UnitUpdate } from '@/types/api'
 import { isBox, type Segment } from '@/types/view'
 
@@ -300,21 +300,22 @@ function steerOff(unit: UnitUpdate, running: boolean): string {
 }
 
 function SteerBox({ runId, unit, running }: { runId: string; unit: UnitUpdate; running: boolean }) {
+  const key = draftKey(runId, unit.instance)
   // words a `/steer` in the thread left for this unit: shown at once, taken from the store after the draw
-  const [seeded] = useState(() => useSteerDraft.getState().drafts[unit.instance] ?? '')
+  const [seeded] = useState(() => useSteerDraft.getState().drafts[key] ?? '')
   const [text, setText] = useState(seeded)
-  const draft = useSteerDraft((s) => s.drafts[unit.instance])
+  const draft = useSteerDraft((s) => s.drafts[key])
   const box = useRef<HTMLTextAreaElement>(null)
   const fresh = useRef(true)
   // words not sent stay for the unit when the panel closes or another unit opens: given back to the store
   const unsent = useRef(text)
   unsent.current = text
   useEffect(() => () => {
-    if (unsent.current.trim()) useSteerDraft.getState().put(unit.instance, unsent.current)
-  }, [unit.instance])
+    if (unsent.current.trim()) useSteerDraft.getState().put(key, unsent.current)
+  }, [key])
   useEffect(() => {
     if (draft === undefined) return
-    const words = useSteerDraft.getState().take(unit.instance)
+    const words = useSteerDraft.getState().take(key)
     // the draft the box was drawn with is already in it; a later one (the inspector open, a `/steer` typed again)
     // is added after what the box holds, and a `/steer <agent>` with no words wipes nothing
     const drawnWith = fresh.current && words === seeded
@@ -322,7 +323,7 @@ function SteerBox({ runId, unit, running }: { runId: string; unit: UnitUpdate; r
     // (a box already ending with the words, as React's development double mount hands them back, keeps them once)
     if (words && !drawnWith) setText((current) => (!current.trim() ? words : current.trimEnd().endsWith(words) ? current : `${current.trimEnd()}\n${words}`))
     box.current?.focus()
-  }, [draft, unit.instance])
+  }, [draft, key])
   const [busy, setBusy] = useState(false)
   // the server's answer to the last steer, shown under the box (ok or refused)
   const [reply, setReply] = useState<{ ok: boolean; text: string } | null>(null)

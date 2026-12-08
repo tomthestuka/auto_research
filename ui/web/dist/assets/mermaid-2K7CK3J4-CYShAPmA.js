@@ -1,1 +1,0 @@
-export{i as Mermaid}from"./index-DRyxP2W0.js";

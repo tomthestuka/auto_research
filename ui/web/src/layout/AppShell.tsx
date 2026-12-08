@@ -25,7 +25,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { useRunView } from '@/store/runView'
-import { readSidebarChoice, useSidebarChoice } from '@/store/sidebar'
+import { WIDE, readSidebarChoice, useSidebarChoice } from '@/store/sidebar'
 import { useTheme, type Theme } from '@/store/theme'
 import type { RunSummary } from '@/types/api'
 import { Attention, useWaiting } from './Attention'
@@ -47,11 +47,8 @@ export function AppShell({ children }: { children?: ReactNode }) {
   )
 }
 
-/** The viewport from which the sidebar opens when the person has not chosen (Tailwind's `xl`). */
-export const SIDEBAR_WIDE_QUERY = '(min-width: 1280px)'
-
 function subscribeWide(onChange: () => void): () => void {
-  const query = window.matchMedia?.(SIDEBAR_WIDE_QUERY)
+  const query = window.matchMedia?.(WIDE)
   // Safari before 14 has only the older addListener
   if (query?.addEventListener) query.addEventListener('change', onChange)
   else query?.addListener?.(onChange)
@@ -66,7 +63,7 @@ function subscribeWide(onChange: () => void): () => void {
 function useSidebarOpen(): [boolean, (open: boolean) => void] {
   const choice = useSidebarChoice((s) => s.open)
   const setOpen = useSidebarChoice((s) => s.setOpen)
-  const wide = useSyncExternalStore(subscribeWide, () => window.matchMedia?.(SIDEBAR_WIDE_QUERY).matches ?? true)
+  const wide = useSyncExternalStore(subscribeWide, () => window.matchMedia?.(WIDE).matches ?? true)
   useLayoutEffect(() => {
     useSidebarChoice.setState({ open: readSidebarChoice() })
   }, [])
