@@ -1176,3 +1176,22 @@ def test_a_storing_call_is_refused_under_the_space_floor_naming_the_retirers(wor
     out, _ = world.call(MAKE, {"src": {"store": "db", "bucket": "data", "key": "in/raw.dat", "version_id": key},
                                "key": "out/stored.dat"})
     assert not out.is_error, out.text
+
+
+@pytest.mark.xfail(strict=True, reason="RT5: the report to the human lists the run's retirements")
+def test_the_runs_retirements_are_read_from_the_catalog_each_under_its_unit(world):
+    """User ruling Q5: the report lists every unit retire of the run (the catalog's ``retire`` events whose
+    ``by`` names the run), in order, with its product, size and reason; another run's and the human's are
+    not this run's."""
+    from auto_research.store.retire import retirements
+
+    _out, first = world.call(PRODUCE, {"subject": "s90"})
+    _out, second = world.call(PRODUCE, {"subject": "s91"})
+    one, two = (_product_of(world, made.writes[0].key) for made in (first, second))
+    _unit_retire(world, one, "frees space")
+    _unit_retire(world, two, "superseded")
+    found = retirements(RUN)
+    assert [(r.instance, r.recipe_hash, r.subject, r.reason, r.store) for r in found] == [
+        (REVIEWER, one, "s90", "frees space", "db"), (REVIEWER, two, "s91", "superseded", "db")]
+    assert found[0].size == first.writes[0].size and (found[0].bucket, found[0].kind) == ("data", "k")
+    assert retirements("another-run") == []

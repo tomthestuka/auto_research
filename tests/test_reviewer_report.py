@@ -435,3 +435,71 @@ def test_a_shown_table_computed_only_from_choices_is_a_choice_and_not_refused(tm
                                         ReviewerTable(caption="From a file", receipt=on_file.handle)]), unit.store)
     lineage = [p for p in problems if "its chain reaches no store object" in p]
     assert [p.split(" is evidence")[0] for p in lineage] == [f"Table 2, {{{{{on_file.handle}}}}},"], problems
+
+
+# -- the products retired in the run (module retire, row RT5) ------------------------------------
+
+RT5 = pytest.mark.xfail(strict=True, reason="RT5: the report to the human lists the run's retirements")
+
+
+def _retirements():
+    from datetime import UTC, datetime
+
+    from auto_research.schemas.report import Retirement
+
+    return [Retirement(instance="reviewer", store="db", recipe_hash="ab" * 32, bucket="ixpe", kind="raw",
+                       subject="01002901", size=3 * 2 ** 30, reason="frees 3 GiB <b>& more</b>",
+                       at=datetime(2026, 12, 8, tzinfo=UTC)),
+            Retirement(instance="rev_child", store="db", recipe_hash="cd" * 32, bucket="ixpe", kind="pcube",
+                       subject="01002901", size=2048, reason="superseded", at=datetime(2026, 12, 8, tzinfo=UTC))]
+
+
+@RT5
+def test_every_view_of_the_report_lists_the_runs_retirements_each_under_its_unit(store, tmp_path):
+    """User rulings Q5, Q8 (2026-12-08): the runtime draws the run's retirements into the report to the
+    human, from the catalog (never the model's text): a LaTeX section, the HTML page's titled card, the
+    message the human receives and the JSONL envelope; each names its unit, product, size and reason, its
+    words escaped. A run with none draws nothing."""
+    from auto_research.graph.router import report_message
+    from auto_research.report import publish_report
+    from auto_research.report.html import render_html
+
+    retired = _retirements()
+    tex = render_report(_final(), store, tmp_path / "tex", run_id="r1", retired=retired).tex_path.read_text()
+    assert "\\section{Products retired in this run}" in tex
+    assert "rev\\_child" in tex and latex_escape("frees 3 GiB <b>& more</b>") in tex and "ixpe/raw/01002901" in tex
+    page = render_html(_final(), store, tmp_path / "html", run_id="r1", ledger=None, retired=retired).html_path.read_text()
+    assert '<section class="card retired"><h2>Products retired in this run</h2><ul>' in page
+    assert "frees 3 GiB &lt;b&gt;&amp; more&lt;/b&gt;" in page and "rev_child" in page and "<b>&" not in page
+    message = report_message(_final(), attached=True, retired=retired)
+    assert "Products retired in this run (2):" in message
+    assert "- reviewer: ixpe/raw/01002901 (" in message and "superseded" in message
+    published = publish_report(_final(), store=store, run_id="r1", request_question="Q?", report_dir=tmp_path / "pub",
+                               formats=("jsonl",), retired=retired)
+    assert published.research_report.retired == retired
+    empty = render_html(_final(), store, tmp_path / "none", run_id="r1", ledger=None, retired=[]).html_path.read_text()
+    assert "Products retired" not in empty
+    assert "Products retired" not in report_message(_final(), attached=True, retired=[])
+    assert "Products retired" not in render_report(_final(), store, tmp_path / "tex0", run_id="r1").tex_path.read_text()
+
+
+@RT5
+def test_the_render_reads_the_retirements_at_each_attempt_and_its_record_keeps_them(store, tmp_path):
+    """``ReviewerRender.retirements`` is read at each render attempt (the list as the report was accepted);
+    the turn's record keeps it, so a resumed version sends and publishes the same list."""
+    from auto_research.agents.roles import _render_record, _render_restore
+
+    retired = _retirements()
+    calls = []
+
+    def read():
+        calls.append(1)
+        return list(retired[: len(calls)])
+
+    render = ReviewerRender(report_dir=tmp_path / "report", run_id="r1", formats=("html",), retirements=read)
+    assert _problems(_final(), store, render=render) == []
+    assert render.retired == retired[:1]
+    assert "rev_child" not in render.html.html_path.read_text()
+    restored = ReviewerRender(report_dir=tmp_path / "report", run_id="r1", formats=("html",))
+    _render_restore(restored, _render_record(render))
+    assert restored.retired == render.retired
