@@ -21,11 +21,6 @@ export interface CommandActions {
   hint(text: string): void
 }
 
-/** Whether `text` (trimmed) is a command: it starts with "/word". */
-export function isCommand(text: string): boolean {
-  return /^\/[A-Za-z]+(?=\s|$)/.test(text.trim())
-}
-
 /** Runs `text` when it is a command, through `actions`; false (and nothing done) when it is not one. */
 export function runCommand(text: string, actions: CommandActions): boolean {
   const t = text.trim()
