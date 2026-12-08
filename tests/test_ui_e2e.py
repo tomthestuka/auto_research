@@ -282,13 +282,12 @@ def test_a_killed_launchs_ping_is_closed_when_the_run_is_relaunched_on_ui_alone(
     """Main's ruling (review 2 #2): a launch killed while its channel ping waited left that question open on the
     ledger; the next launch of the run, here on ``ui`` alone (where no ping is sent), closes it
     ``channel.reply.unanswered`` at its start, before its preflight, so the page holds no question for ever."""
-    import asyncio
 
     from auto_research import run_access
     from auto_research.hitl.router import PREFLIGHT, open_queries, question_line
     from auto_research.monitor import RunMonitor
     from auto_research.schemas import HumanQuery, ResearchRequest
-    from tests.ui_e2e import team
+    from tests.ui_e2e import _in_thread, team
 
     crew = team(tmp_path, monkeypatch, "ui_hold")
     run_id = run_access.run_id_for(ResearchRequest(question=QUESTION), run_access.default_topology())
@@ -302,7 +301,7 @@ def test_a_killed_launchs_ping_is_closed_when_the_run_is_relaunched_on_ui_alone(
         await monitor.record("channel", "channel.message", level=3, actor=PREFLIGHT, summary="the launch ping",
                              data=question_line(ping))
 
-    asyncio.run(killed_launch())
+    _in_thread(killed_launch())  # on its own loop: a module's open Playwright reads as a running loop here
     assert [q.query_id for q in open_queries(crew.ledger(run_id))] == [ping.id], "premise: the ping is open"
     try:
         assert crew.launch(QUESTION) == run_id
