@@ -52,7 +52,6 @@ def _run_link(page, state: str):
 # ── configure, check, launch, duplicate ─────────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="row D of ui_attention: the hand-built seat form's \"Author tools\"")
 def test_a_run_is_configured_checked_and_launched_from_the_design_view_and_a_duplicate_is_offered(
         tmp_path, monkeypatch, browser):
     """E2-1, E2-7: the default team loads; an edited seat field the launch check refuses is shown on its seat;
@@ -102,7 +101,6 @@ def test_a_run_is_configured_checked_and_launched_from_the_design_view_and_a_dup
 # ── watch, steer, answer ────────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="rows SV, A, I of ui_attention: needs you, the inspector's steer reply")
 def test_a_run_is_watched_steered_and_answered_from_the_run_view(tmp_path, monkeypatch, browser):
     """E2-2, E2-3, E2-4, E2-10 on one run (``ui_watch``): the root spawns ``ui_worker``, which runs its tool and
     holds its next model call until it is steered (a ``/status`` asked meanwhile, answered by the status
@@ -180,7 +178,6 @@ def test_a_run_is_watched_steered_and_answered_from_the_run_view(tmp_path, monke
 # ── stop, resume ────────────────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="rows SV, A of ui_attention: run dividers, needs you")
 def test_a_run_is_stopped_and_resumed_from_the_browser(tmp_path, monkeypatch, browser):
     """E2-5, E2-6 (``ui_hold``): leg 1's root holds its model call; Stop behind its popover stops the run and
     its units; Resume behind its popover runs leg 2, whose root files; "done" finishes it."""
