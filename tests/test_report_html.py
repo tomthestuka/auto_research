@@ -859,3 +859,218 @@ def test_the_provenance_table_wraps_its_produced_by_cell(tmp_path, run):
     assert cell is not None, f"the Produced-by cell carries a class: {table[:900]}"
     rule = re.search(r"\.%s\b[^{]*\{([^}]*)\}" % re.escape(cell.group(1).split()[0]), page)
     assert rule is not None and "overflow-wrap:anywhere" in rule.group(1)
+
+
+# -- the page's look (module report_polish, rows P1–P6; main's rulings 2026-12-08) ---------------------
+# Structure and escaping only, never pixels; the popover's place on screen is the browser test's
+# (tests/test_report_html_browser.py).
+
+THEME = Path(__file__).resolve().parents[1] / "ui" / "theme" / "theme.css"
+#: The agent map's tokens the page uses under the same names (ui/theme/README.md): one look.
+SHARED_TOKENS = ("background", "foreground", "card", "popover", "muted", "muted-foreground", "border", "ring",
+                 "destructive", *(f"box-{b}{bg}" for b in ("evidence", "choice", "fixed", "paper") for bg in ("", "-bg")))
+
+
+def _tokens(block: str) -> dict[str, str]:
+    return {name: value.strip() for name, value in re.findall(r"--([\w-]+):\s*([^;}]+)", block)}
+
+
+def _css_block(css: str, opener: str) -> str:
+    """The body of the block ``opener`` opens (``opener`` ends with ``{``), braces matched."""
+    start = css.index(opener) + len(opener)
+    depth, end = 1, start
+    while depth:
+        depth += {"{": 1, "}": -1}.get(css[end], 0)
+        end += 1
+    return css[start:end - 1]
+
+
+def _toolkit_name(store, handle: str) -> str:
+    receipt = store.get(handle)
+    return receipt.toolkit or receipt.produced_by.split(".", 1)[0]
+
+
+@pytest.mark.xfail(strict=True, reason="report_polish P1: the page's tokens are the agent map's")
+def test_the_pages_colours_radius_and_fonts_are_the_agent_maps_tokens():
+    """One look with the agent map: every token the page shares with ``ui/theme/theme.css`` holds the
+    theme's value, light (`:root`) and dark (both dark selectors, against the theme's `.dark`), and the
+    fonts are the theme's stacks (system fonts only: the report's CSP loads no font)."""
+    from auto_research.report.html import _CSS
+
+    theme = THEME.read_text(encoding="utf-8")
+    light = _tokens(_css_block(theme, ":root {"))
+    dark = _tokens(_css_block(theme, "\n.dark {"))
+    fonts = _tokens(_css_block(theme, "@theme inline {"))
+    page_light = _tokens(_css_block(_CSS, ":root{"))
+    for selector in ('@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){', ':root[data-theme="dark"]{'):
+        page_dark = _tokens(_css_block(_CSS, selector))
+        assert {n: page_dark.get(n) for n in SHARED_TOKENS} == {n: dark[n] for n in SHARED_TOKENS}, selector
+    assert {n: page_light.get(n) for n in (*SHARED_TOKENS, "radius")} == {n: light[n] for n in (*SHARED_TOKENS, "radius")}
+    assert {n: page_light.get(n) for n in ("font-sans", "font-mono")} == {n: fonts[n] for n in ("font-sans", "font-mono")}
+    assert re.search(r"(?:^|\})body\{[^}]*var\(--font-sans\)", _CSS) and "@font-face" not in _CSS and "Georgia" not in _CSS
+
+
+@pytest.mark.xfail(strict=True, reason="report_polish P1: a header, the abstract as lead, key findings as a card")
+def test_the_page_reads_header_abstract_findings_card_then_the_sections(tmp_path, run):
+    """Main's D3: the key findings sit in a card right under the abstract (the HTML only), as the one
+    generic card a runtime-drawn section reuses (module retire's RT5)."""
+    from auto_research.report.html import _CSS
+
+    store, ledger, _, _ = run
+    problems, render = _render(tmp_path, store, ledger, _report())
+    assert problems == [] and render.html_errors == []
+    page = render.html.html_path.read_text()
+    assert re.search(r'<header class="head">.*?<h1>Cyg X-1 polarization</h1>.*?<code>run1</code>.*?</header>', page, re.S)
+    marks = ('<header class="head">', '<section class="abstract lead">', '<section class="card findings">', "<h2>Fit</h2>")
+    assert [page.index(m) for m in marks] == sorted(page.index(m) for m in marks)
+    card = page[page.index('<section class="card findings">'):].split("</section>", 1)[0]
+    assert "<h2>Key findings</h2><ul><li>" in card and card.count("<li>") == 1
+    assert page.count("<h2>Key findings</h2>") == 1
+    assert re.search(r"(?:^|\})\.card\{[^}]+\}", _CSS, re.M)
+
+
+@pytest.mark.xfail(strict=True, reason="report_polish P1: the page prints without popovers or controls")
+def test_the_page_prints_without_its_popovers_and_controls():
+    from auto_research.report.html import _CSS
+
+    printed = _css_block(_CSS, "@media print{")
+    assert re.search(r"\[popover\][^{]*\{[^}]*display:none", printed)
+    assert re.search(r"button\.copy[^{]*\{[^}]*display:none", printed)
+
+
+@pytest.mark.xfail(strict=True, reason="report_polish P2: the legend as four chips, the full meanings disclosed")
+def test_the_legend_is_four_chips_each_one_line_with_the_full_meanings_disclosed(tmp_path, boxed):
+    """Main's D4: each box a chip with its one-line meaning (``BOX_SHORT``, the page only), the full
+    meanings under "What the boxes mean", the typed-number line kept."""
+    from html import escape as esc
+
+    from auto_research.provenance.boxes import Box
+    from auto_research.report.html import BOX_SHORT
+    from auto_research.report.render import BOX_MEANING
+
+    assert BOX_SHORT == {Box.EVIDENCE: "computed by a toolkit tool from stored data",
+                         Box.CHOICE: "chosen, not measured from data", Box.FIXED: "a tool's default or constant",
+                         Box.PAPER: "attributed to a paper: check the PDF"}
+    store, r1, r2, paper, *_ = boxed
+    problems, render = _render(tmp_path, store, tmp_path / "absent.jsonl", _boxed_report(r1, r2, paper),
+                               admitted=(r1, r2, paper))
+    assert problems == [] and render.html_errors == []
+    page = render.html.html_path.read_text()
+    legend = page[page.index('<section class="legend"'):].split("</section>", 1)[0]
+    chips = re.findall(r'<li class="chip"><span class="tag box-(\w+)">(\w+)</span> <span class="short">([^<]*)</span></li>',
+                       legend)
+    assert chips == [(b.value, b.value.capitalize(), esc(BOX_SHORT[b])) for b in Box]
+    more = legend[legend.index('<details class="legend-more"><summary>What the boxes mean</summary>'):]
+    assert all(esc(BOX_MEANING[b]) in more for b in Box)
+    assert "A number in the prose outside a box is the writer&#x27;s own text." in legend
+    assert page.index('<section class="legend"') < page.index('<section class="abstract')
+
+
+@pytest.mark.xfail(strict=True, reason="report_polish P2: box chips keep tabular figures and a focus ring")
+def test_a_box_chip_has_tabular_figures_and_a_keyboard_focus_ring():
+    from auto_research.report.html import _CSS
+
+    assert re.search(r"button\.num[^{]*\{[^}]*font-variant-numeric:tabular-nums", _CSS)
+    assert re.search(r"button[^{]*:focus-visible[^{]*\{[^}]*outline:", _CSS)
+
+
+@pytest.mark.xfail(strict=True, reason="report_polish P3: the value popover's step-by-step chain")
+def test_a_values_popover_steps_from_the_value_back_to_the_store_object(tmp_path, run):
+    """Main's D5 (b): the popover reads value → tool (short name, commit, environment, arguments on one
+    line, its copy button) → its inputs → the earlier tool → the store object (key, version, short
+    hash); the full chain one click away; written text escaped; no host path but in the copy code."""
+    store, ledger, root, _ = run
+    problems, render = _render(tmp_path, store, ledger, _report())
+    assert problems == [] and render.html_errors == []
+    page = render.html.html_path.read_text()
+    scan = _Boxes()
+    scan.feed(page)
+    quote = next(b for b in scan.buttons if b.get("data-box") == "evidence" and b["text"] == "PD = 4.02 ± 0.21 %")
+    pop = _pop(page, quote["popovertarget"])
+    steps = re.findall(r'<li class="step (\w+)', pop)
+    assert steps[0] == "value" and steps[1] == "tool" and steps[-1] == "store" and steps.count("tool") == 2
+    tk = _toolkit_name(store, "analyst_worker_0:r2")
+    assert re.findall(r'<div class="tname">([^<]*)</div>', pop) == [f"{tk} · tk.fit", f"{tk} · tk.load"]
+    fit_step = pop[pop.index('<li class="step tool'):]
+    fit_step = fit_step[:fit_step.index('<li class="step', 1)]
+    head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    assert f"<code>{head[:12]}</code>" in fit_step
+    assert '<div class="argline">' in fit_step and "&lt;b&gt;tbabs&lt;/b&gt;" in fit_step and "spectrum.csv" in fit_step
+    assert fit_step.count('data-code="') == 1 and pop.count('data-code="') == 1  # the cited step's copy button only
+    data = re.search(r'<li class="step data">(.*?)</li>', pop, re.S).group(1)
+    assert "spectrum.csv" in data and "analyst_worker_0:d1" in data
+    stored = re.search(r'<li class="step store">(.*?)</li>', pop, re.S).group(1)
+    assert "demo/rows/s1/product.csv" in stored and "<code>v1</code>" in stored and re.search(r"<code>[0-9a-f]{12}</code>", stored)
+    assert f'class="more" popovertarget="{_pid("analyst_worker_0:r2")}"' in pop
+    assert str(root.resolve()) not in re.sub(r'data-code="[^"]*"', "", pop)
+
+
+@pytest.mark.xfail(strict=True, reason="report_polish P3: the full chain as steps with every detail")
+def test_the_full_chain_is_the_same_steps_with_arguments_hashes_and_each_tools_copy_button(tmp_path, run):
+    store, ledger, root, _ = run
+    problems, render = _render(tmp_path, store, ledger, _report())
+    assert problems == [] and render.html_errors == []
+    page = render.html.html_path.read_text()
+    chain = _pop(page, _pid("analyst_worker_0:r2"))
+    assert 'class="zchain"' not in chain and '<ol class="steps full">' in chain
+    tk = _toolkit_name(store, "analyst_worker_0:r2")
+    assert re.findall(r'<div class="tname">([^<]*)</div>', chain) == [f"{tk} · tk.fit", f"{tk} · tk.load"]
+    assert chain.count('data-code="') == 2 and chain.count('<details class="verify">') == 2
+    head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    assert f"toolkit commit <code>{head}</code>" in chain and f"<code>{root.resolve()}</code>" in chain
+    assert re.search(r'<span class="out final">analyst_worker_0:r2\b', chain)
+    assert re.search(r'<li class="step store">.*?demo/rows/s1/product\.csv', chain, re.S)
+
+
+@pytest.mark.xfail(strict=True, reason="report_polish P4: a tool reads <toolkit> · <package>.<function>")
+def test_a_tool_reads_by_its_toolkit_and_name_and_its_host_path_only_in_the_detail(tmp_path, run):
+    """Main's D7 (look only): the page names a tool ``<toolkit> · <package>.<function>``; the toolkit's
+    root path is printed only inside a disclosed detail and in the copy code."""
+    store, ledger, root, _ = run
+    problems, render = _render(tmp_path, store, ledger, _report())
+    assert problems == [] and render.html_errors == []
+    page = render.html.html_path.read_text()
+    shown = re.sub(r"<details.*?</details>", "", re.sub(r'data-code="[^"]*"', "", page), flags=re.S)
+    tk = _toolkit_name(store, "analyst_worker_0:r2")
+    assert f"{tk} · tk.fit" in shown and str(root.resolve()) not in shown
+    assert str(root.resolve()) in re.sub(r'data-code="[^"]*"', "", page)  # still one click away
+
+
+@pytest.mark.xfail(strict=True, reason="report_polish P5: figures on a plate with a labelled caption, numbers aligned")
+def test_a_figure_sits_on_a_plate_and_tables_align_their_numbers(tmp_path, boxed):
+    from auto_research.report.html import _CSS, render_html
+
+    store, r1, r2, paper, *_ = boxed
+    (table,) = [r for r in store.receipts(kind="data") if str(r.path).endswith("pd.csv")]
+    plot = store.mint(source="unit_a", kind="figure", produced_by="research_toolkit.pkg.plot", toolkit_commit=RECORDED_COMMIT,
+                      path=_png(tmp_path / "plot.png"), caption="PD vs <E>", mime_type="image/png", parents=[r1])
+    report = _boxed_report(r1, r2, paper, tables=[ReviewerTable(caption="PD per band", receipt=table.handle)],
+                           figures=[plot.handle])
+    lookup = ScopedLookup(store, own_source="rev", admitted=[r1, r2, paper, table.handle, plot.handle])
+    result = render_html(report, lookup, tmp_path / "report", run_id="run1", ledger=None)
+    assert result.problems == [] and result.errors == []
+    page = result.html_path.read_text()
+    assert re.search(r'<figure class="fig"><div class="plate"><img src="data:image/png;base64,[^"]+" alt="PD vs &lt;E&gt;">'
+                     r'</div><figcaption><span class="label">Figure 1.</span> PD vs &lt;E&gt; <button', page)
+    assert re.search(r"\.plate\{[^}]*background:#fff", _CSS)
+    assert '<figcaption><span class="label">Table 1.</span> PD per band' in page
+    assert "<td>2-4</td><td class=\"n\">3.5</td>" in page
+
+
+@pytest.mark.xfail(strict=True, reason="report_polish P6: the provenance table fits, each handle opens its chain")
+def test_the_provenance_table_fits_and_each_handle_opens_its_chain(tmp_path, run):
+    from auto_research.report.html import _CSS, _aid
+
+    store, ledger, root, _ = run
+    problems, render = _render(tmp_path, store, ledger, _report())
+    assert problems == [] and render.html_errors == []
+    page = render.html.html_path.read_text()
+    section = page[page.index('<section class="provenance">'):].split("</section>", 1)[0]
+    assert '<table class="prov">' in section
+    handle = "analyst_worker_0:r2"
+    row = re.search(rf'<tr id="{_aid(handle)}">(.*?)</tr>', section, re.S).group(1)
+    assert (f'<button type="button" class="cite" popovertarget="{_pid(handle)}" popovertargetaction="show">'
+            f"{handle}</button>") in row
+    assert f"{_toolkit_name(store, handle)} · tk.fit" in row
+    assert row.index("<details") < row.index(str(root.resolve())) and store.get(handle).sha256 in row
+    assert re.search(r"table\.prov\{[^}]*table-layout:fixed", _CSS)
