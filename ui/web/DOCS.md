@@ -89,6 +89,10 @@ channels, topologies) lives in react-query's cache. The open run's live view com
   throws while drawing shows the error in the shell (`ErrorBoundary`, cleared on navigation), and one around the
   whole shell catches the shell's own. A 4xx answer is not retried by react-query (it would not change); a 5xx or
   a dropped connection is retried twice (`createQueryClient`, used by `main.tsx`).
+- **Widths** (row E3 of ui_e2e): from Tailwind's `xl` (1280px) the sidebar, the run's side panel and the new-run
+  side panel are the mockup's 264, 440 and 400px; below it 232, 360 and 340px, so a 1024px window keeps a usable
+  map. Below `xl` a problem's pointer stacks above its message. The run map's overseer card and status legend share
+  one column at its bottom left (a legend that wraps pushes the card up), clear of the zoom controls.
 - **The sidebar** (the mockup's): "New run", then the runs in the server's order (newest first) cut into
   Today / Yesterday / Earlier (local days of `started`), each with its state dot, state word and cost; the open
   run's entry draws its state and cost from the stream (`useRunSummary`) and "listening" while live,
@@ -112,8 +116,13 @@ channels, topologies) lives in react-query's cache. The open run's live view com
 - **The map** (`AgentMap`) lays nodes out with dagre, top to bottom (`TB`, the new-run map) or left to right
   (`LR`, the run's tree), from the nodes and edges alone (no stored positions, ruling round 3 (d)); nodes are
   not draggable, the view fits the graph and refits when nodes come or go or the pane resizes; a dot grid and
-  zoom controls as the mockup. A node is a `StatusNode` drawn as the mockup's unit card (status stripe, label,
-  cost, sublabel, status pill or "stopped by X", a problem count badge), with `role="button"`, its own click
+  zoom controls as the mockup; the fit keeps a margin around the graph (`FIT_PADDING`: the mockup's 40px top to
+  bottom and 32px left to right, widened on the sides the overlays hold; React Flow 13 reads a bare number as
+  pixels). A node is a `StatusNode` drawn as the mockup's unit
+  card (its definition's icon, label, the root's "root" badge in a design or "you" chip in an attended run, cost,
+  sublabel, a design seat's summary line, status stripe and pill or "stopped by X", a problem count badge on the
+  card's corner; a co-lead's card dashed), every addition `aria-hidden`, so the name stays
+  `nodeName`'s; with `role="button"`, its own click
   and Enter/Space handling and `aria-pressed` when selected; React Flow's own selection, dragging and node focus
   are off. A ghost node (what a seat may spawn, the target of a dashed edge) is `role="note"`, its label split
   on commas into chips under "may spawn".
@@ -225,7 +234,8 @@ summary through `useRunSummary`), `units` (by instance), `conversation` (in seq 
 
 **`map/`** — `AgentMap({nodes, edges, selected?, onSelect(id), label, direction?: TB | LR, live?})` (`live`
 false: a working node does not pulse, as for a run no longer running); `MapNode {id, label, sublabel?,
-status?, costUsd?, stoppedBy?, ghost?, problems?}`; `MapEdge {from, to, kind: solid | dashed}`; `StatusNode`;
+status?, costUsd?, stoppedBy?, ghost?, problems?, definition?, root?, detail?}` (the last three look only: the icon,
+the root marker, a design's third line); `MapEdge {from, to, kind: solid | dashed}`; `StatusNode`;
 `nodeName(node)`; `layoutGraph(nodes, edges, direction = 'TB') → Placed[] {id, x, y (top-left), width,
 height}`; `Direction`; `NODE_SIZE`, `GHOST_SIZE`. An edge naming an unknown node is not drawn (the node lays out as a root until its parent
 arrives). A ghost is named after the one seat whose dashed edge reaches it, so give each (seat, definition) its
@@ -235,9 +245,11 @@ own ghost id; edge ids are `<from>-><to>:<kind>`. Siblings are placed in the ord
 tokens; one TooltipProvider per text); `ValueBox({box})` (under a TooltipProvider), `BOX_LETTER`, `BOX_MEANING`, `boxSource(box)`; `StatusDot({value, live?,
 className?})` (a run state takes its status's colour: running → working, finished → filed, died → failed (a
 ring), absent → not started (a ring)), `StatusPill({value, live?, children?})`, `statusWords(value)`,
-`statusVar(status, part)`; `Cost({usd, className?})`, `formatCost(usd)` ("$1.23", "<$0.01" under a
-cent, "$0.00"); `ConfirmPopover({open, title, children?, confirmLabel, onConfirm, onCancel})` (the caller owns
-`open`; confirm calls only `onConfirm`, Cancel and Escape only `onCancel`).
+`statusVar(status, part)`, `RunStatePill({value, live?, className?})` (a run state in its status's tint, the words
+capitalised by CSS only: the run header and the duplicate dialog); `Cost({usd, className?})`, `formatCost(usd)` ("$1.23", "<$0.01" under a
+cent, "$0.00"); `ConfirmPopover({open, title, children?, confirmLabel, onConfirm, onCancel, destructive?})` (the caller owns
+`open`; confirm calls only `onConfirm`, Cancel and Escape only `onCancel`; drawn as the mockup's small card, Cancel a
+ghost button, the confirm destructive for a stop).
 
 **`app.tsx`** — `createQueryClient()` (production's retry rules), `AppProviders({client, children})` (react-query,
 tooltips, the Toaster: a view raises a notice with `toast(...)` from sonner), `AppRoutes()`: `/` → `/new`, `/new` → `NewRunPage`,
@@ -278,7 +290,9 @@ so nothing of a draft outlives the page.
   when blank, constraints the non-empty trimmed lines. `SeatPanel({index})`: the seat's problems, then RJSF
   (`@rjsf/shadcn`) over `useSeatSchema()` as sent (unions keep their branches); the uiSchema only orders fields
   (`name, definition, parent, human, brief, edits`; edits `model, summary, grant, …`), makes the brief's text branch
-  a text area, keeps a cleared name, parent or brief as `''` (`ui:emptyValue`: RJSF's `undefined` would switch the
+  a text area (the form sits in `.seat-form`, whose rules in `index.css` set it on the app's type scale: the
+  mockup's, plus the root's title, the schema's class name, hidden, anyOf branches in a quiet well, nested titles
+  as section labels, compact array buttons), keeps a cleared name, parent or brief as `''` (`ui:emptyValue`: RJSF's `undefined` would switch the
   union to null mid-typing; an emptied brief is sent and saved as `null`, `sendable`), shows template strings as placeholders and the template's `grant`, `reach`, `caps` as
   descriptions (an edited object replaces the template's whole object); `noValidate`, no live validation, no error
   list, no submit button; `emptyObjectFields: 'skipDefaults'`, so no default is written into a seat. **Add child**
@@ -328,11 +342,12 @@ session" or the Conversation tab clears it).
   `rel="noopener noreferrer"`); "Resume" only when the summary's `resumable` is true; "Stop" while `running`.
   Both behind a `ConfirmPopover` ("Resume" / "Stop run"); resume → `resumeRun` (202), `reopenRunStream`, the run
   and runs-list queries refetched; stop → `stop`; each reply or refusal a toast (`showReply` / `showError`).
-- `RunMap({run, units, selected, onSelect})`: `AgentMap direction="LR"` ("Team map") over `treeOf(units)`: units
+- `RunMap({run, units, selected, onSelect})`: `AgentMap direction="LR"` ("Team map") over `treeOf(units, attended)`
+  (the top unit marked root when a person attends): units
   of kind `unit` and `colead` (a co-lead under its holder, its `parent`), sublabel `definition · model`, status,
   cost, "stopped by X"; the overseer (kind `overseer`) a region "Overseer" beside it (its `StatusDot`, cost, a
   button opening its session); the status legend with counts of the tree's units; a banner for a run not running
-  (`role="status"`, the summary's `error` appended).
+  (`role="status"`, the summary's `error` appended; two lines shown, the whole text on hover).
 - `SessionPanel({runId, unit, running})`, keyed by instance: region "Session <instance>"; `useSession` (the shell
   invalidates it on that unit's `activity`); each turn's entries by kind: `system` a collapsed "System prompt",
   `user` "Received", `assistant` through `Segments`, `tool_call` a button named by the tool with `aria-expanded`,
@@ -482,3 +497,16 @@ Run-view names (plan §4b, as built): region "Team map", region "Overseer", regi
   cleanup: "destroy_ is not a function"); a launch answered 500 refetches the runs list at once (main's
   ruling F2); a Vitest test each; the bundle rebuilt.
 - 2026-12-07 — Module ui_e2e ruling R1: the browser test of F2's refetch removed (it could not fail: the run appears at the 10 s poll); the Vitest test is its guard.
+- 2026-12-07 — Row E3 of ui_e2e (the look pass, shots in `logs/dev/ui-look/`): the real UI brought to the mockup's
+  polish, styling only (names, roles, data attributes, routes and calls unchanged): the seat form on the app's type
+  scale (`.seat-form`); map cards with the definition's icon, the root marker and a design seat's summary, the problem
+  badge on the corner, the fit's margin in pixels (it was 0); `RunStatePill` in the run header and the duplicate
+  dialog, the run id cut to its head; the legend capitalised and stacked with the overseer card; the problems'
+  pointer whole; the conversation's empty state centred and its read-only composer a quiet strip; a long brief and a
+  long banner bounded; the confirmation a compact card with a destructive stop; the sign-in page with the app's mark;
+  narrower panes below 1280px.
+- 2026-12-07 — Row E3 review (`logs/dev/reviews/ui_e2e_E3.md`) fixed: the red badges keep `primary-foreground`
+  (white on red in light, dark on red in dark: 4.5:1 or better in both); the confirmation's width
+  (`data-[size=default]:sm:max-w-sm`); a seat's summary line at full muted contrast; the fit's margin per side,
+  clear of the overlays; a pointer wraps after a slash; a received brief wraps long paths; the session pill
+  capitalised; the seat panel's line with its definition's icon; `treeOf`'s root flag tested (`run/treeOf.test.ts`).

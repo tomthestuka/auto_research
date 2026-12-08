@@ -3,8 +3,9 @@
 // it has a status, and keyboard select. A ghost node (what a seat may spawn) is role="note".
 import {
   Background, BackgroundVariant, Controls, Handle, MarkerType, Position, ReactFlow, useReactFlow, useViewportStore,
-  type Edge, type Node, type NodeProps,
+  type Edge, type FitViewOptions, type Node, type NodeProps,
 } from '@xyflow/react'
+import { BookOpen, FlaskConical, GitBranch, Scale, User, type LucideIcon } from 'lucide-react'
 import { memo, useEffect, useMemo } from 'react'
 import { Cost } from '@/common/Cost'
 import { StatusPill, statusVar, statusWords } from '@/common/StatusDot'
@@ -43,6 +44,9 @@ export function nodeName(node: MapNode): string {
   return parts.join(', ')
 }
 
+/** A definition's icon (the mockup's DEF_ICON); any other definition reads as an analyst. */
+export const DEFINITION_ICON: Record<string, LucideIcon> = { reviewer: Scale, librarian_io: BookOpen, analyst: FlaskConical, colead: GitBranch }
+
 const handle = '!size-1.5 !min-w-0 !min-h-0 !border-0 !bg-transparent'
 
 function Handles({ direction, target = true, source = true }: { direction: Direction; target?: boolean; source?: boolean }) {
@@ -79,6 +83,7 @@ export const StatusNode = memo(function StatusNode({ data }: NodeProps<Node<Stat
   const select = () => onSelect(node.id)
   const status = node.status
   const muted = status === 'stopped' || status === 'not_started'
+  const Icon = node.definition ? (DEFINITION_ICON[node.definition] ?? FlaskConical) : null
   return (
     <div
       role="button"
@@ -95,7 +100,10 @@ export const StatusNode = memo(function StatusNode({ data }: NodeProps<Node<Stat
       }}
       className={cn(
         // nopan: a press on a node selects it and starts no pan
-        'nopan relative h-full w-full cursor-pointer overflow-hidden rounded-xl border bg-card text-card-foreground shadow-xs outline-none transition-shadow hover:shadow-md focus-visible:ring-[3px] focus-visible:ring-ring/50',
+        'nopan relative h-full w-full cursor-pointer rounded-xl border bg-card text-card-foreground shadow-xs outline-none transition-shadow hover:shadow-md focus-visible:ring-[3px] focus-visible:ring-ring/50',
+        // the status stripe is clipped to the card's corners; a design card keeps its problem badge on the corner
+        status && 'overflow-hidden',
+        node.definition === 'colead' && 'border-dashed',
         selected && 'ring-2 ring-ring ring-offset-2 ring-offset-canvas',
         node.problems ? 'border-destructive/60' : undefined,
       )}
@@ -105,12 +113,23 @@ export const StatusNode = memo(function StatusNode({ data }: NodeProps<Node<Stat
       {status && <div className="absolute inset-y-0 left-0 w-1" style={{ background: statusVar(status) }} />}
       <div className={cn('py-2.5 pr-3', status ? 'pl-4' : 'pl-3')}>
         <div className="flex items-center gap-2">
+          {Icon && (status
+            ? <Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+            : <span aria-hidden="true" className="grid size-6 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground"><Icon className="size-3.5" /></span>)}
           <span className={cn('truncate text-[13px] font-semibold', muted && 'text-foreground/70')}>{node.label}</span>
+          {node.root && (status
+            ? (
+              <span aria-hidden="true" className="inline-flex shrink-0 items-center gap-0.5 rounded-full border px-1.5 text-[10px] leading-4 text-muted-foreground">
+                <User className="size-2.5" /> you
+              </span>
+            )
+            : <span aria-hidden="true" className="ml-auto shrink-0 rounded-full bg-primary px-1.5 py-px text-[10px] font-medium text-primary-foreground">root</span>)}
           {node.costUsd !== undefined && (
-            <Cost usd={node.costUsd} className="ml-auto shrink-0 font-mono text-[11px] text-muted-foreground" />
+            <Cost usd={node.costUsd} className="ml-auto shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground" />
           )}
         </div>
-        {node.sublabel && <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground">{node.sublabel}</p>}
+        {node.sublabel && <p className={cn('truncate font-mono text-[11px] text-muted-foreground', status ? 'mt-1' : 'mt-1.5')}>{node.sublabel}</p>}
+        {node.detail && <p className="mt-0.5 truncate text-[11.5px] text-muted-foreground">{node.detail}</p>}
         {status && (
           <StatusPill value={status} live={live} className="mt-2 flex w-full rounded-md px-1.5 py-1 text-[11.5px]">
             <span className="truncate">{node.stoppedBy ? `stopped by ${node.stoppedBy}` : statusWords(status)}</span>
@@ -118,7 +137,10 @@ export const StatusNode = memo(function StatusNode({ data }: NodeProps<Node<Stat
         )}
       </div>
       {node.problems ? (
-        <span aria-hidden="true" className="absolute top-1 right-1 grid h-5 min-w-5 place-items-center rounded-full bg-destructive px-1 text-[11px] font-semibold text-primary-foreground shadow-sm">
+        <span aria-hidden="true" className={cn(
+          'absolute grid h-5 min-w-5 place-items-center rounded-full bg-destructive px-1 text-[11px] font-semibold text-primary-foreground shadow-sm',
+          status ? 'top-1 right-1' : '-top-2 -right-2',
+        )}>
           {node.problems}
         </span>
       ) : null}
@@ -130,15 +152,25 @@ const nodeTypes = { status: StatusNode }
 
 /** Fits the view when nodes come or go (a unit spawned, a seat added) or the pane resizes (a side panel opens);
  *  a status change keeps the view. */
-function FitOnChange({ ids }: { ids: string }) {
+type Padding = NonNullable<FitViewOptions['padding']>
+
+function FitOnChange({ ids, padding }: { ids: string; padding: Padding }) {
   const flow = useReactFlow()
   const width = useViewportStore((s) => s.width)
   const height = useViewportStore((s) => s.height)
   useEffect(() => {
-    const frame = requestAnimationFrame(() => void flow.fitView({ padding: 0.12, maxZoom: 1, duration: 0 }))
+    const frame = requestAnimationFrame(() => void flow.fitView({ padding, maxZoom: 1, duration: 0 }))
     return () => cancelAnimationFrame(frame)
-  }, [ids, width, height, flow])
+  }, [ids, width, height, flow, padding])
   return null
+}
+
+/** The margin a fitted map keeps around its graph (the mockup's 40px / 32px, widened where the overlays sit: the
+ *  design's legend and overseer note on top; the run's banner on top, its overseer card and legend at the bottom).
+ *  React Flow reads a bare number as pixels, so the unit is written. */
+const FIT_PADDING: Record<Direction, Padding> = {
+  TB: { top: '72px', bottom: '40px', x: '40px' },
+  LR: { top: '56px', bottom: '104px', x: '32px' },
 }
 
 export function AgentMap({ nodes, edges, selected = null, onSelect, label, direction = 'TB', live = true }: AgentMapProps) {
@@ -189,14 +221,14 @@ export function AgentMap({ nodes, edges, selected = null, onSelect, label, direc
         edgesFocusable={false}
         elementsSelectable={false}
         fitView
-        fitViewOptions={{ padding: 0.12, maxZoom: 1 }}
+        fitViewOptions={{ padding: FIT_PADDING[direction], maxZoom: 1 }}
         minZoom={0.3}
         maxZoom={1.6}
         proOptions={{ hideAttribution: true }}
       >
         <Background variant={BackgroundVariant.Dots} gap={18} size={1.2} color="var(--canvas-dot)" />
         <Controls showInteractive={false} position="bottom-right" />
-        <FitOnChange ids={nodes.map((n) => n.id).join('\n')} />
+        <FitOnChange ids={nodes.map((n) => n.id).join('\n')} padding={FIT_PADDING[direction]} />
       </ReactFlow>
     </section>
   )

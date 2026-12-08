@@ -4,7 +4,7 @@
 // the server, and its problems (JSON pointers into what was sent) are listed and placed on their seats.
 import { useQueryClient } from '@tanstack/react-query'
 import { AlertCircle, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, FileUp, History, LayoutTemplate, Loader2, MessageSquareText, Play, ShieldCheck, X } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { ApiError, check as checkTeam, defaultTopology as fetchDefaultTopology, errorText, launchRun, resumeRun, runTopology } from '@/api/client'
@@ -281,8 +281,8 @@ function ProblemsBar() {
     <section aria-label="Problems" className={cn('max-h-[38%] shrink-0 overflow-y-auto border-t bg-background', problems.length > 0 && 'border-destructive/30')}>
       {problems.length === 0 ? (
         <p className="flex items-center gap-2 px-4 py-2.5 text-[13px]">
-          <CheckCircle2 className="size-4 text-status-filed" /> <span>No problems found</span>
-          <span className="text-muted-foreground">: the team is ready to launch.</span>
+          <CheckCircle2 className="size-4 shrink-0 text-status-filed" />
+          <span><span>No problems found</span><span className="text-muted-foreground">: the team is ready to launch.</span></span>
         </p>
       ) : (
         <>
@@ -292,8 +292,11 @@ function ProblemsBar() {
           <ul className="divide-y">
             {problems.map((p, i) => (
               <li key={`${p.path}-${i}`}>
-                <button type="button" className="flex w-full gap-4 px-4 py-2 text-left hover:bg-muted/60" onClick={() => select(problemSeat(p))}>
-                  <span className="w-56 shrink-0 truncate pt-px font-mono text-[11.5px] text-muted-foreground">{p.path}</span>
+                <button type="button" className="flex w-full flex-col gap-0.5 px-4 py-2 text-left hover:bg-muted/60 xl:flex-row xl:gap-4" onClick={() => select(problemSeat(p))}>
+                  <span className="shrink-0 pt-px font-mono text-[11.5px] leading-snug text-muted-foreground xl:w-60">
+                    {/* a long pointer wraps after a slash, never inside a name (the text stays the pointer) */}
+                    {p.path.split('/').map((part, k) => <Fragment key={k}>{k > 0 && <>/<wbr /></>}{part}</Fragment>)}
+                  </span>
                   <span className="text-[12.5px] leading-snug">{p.message}</span>
                 </button>
               </li>
@@ -445,7 +448,7 @@ function DesignView() {
             ) : (
               <TeamMap />
             )}
-            <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-4 rounded-md bg-canvas/85 px-2 py-1 text-[11px] text-muted-foreground backdrop-blur">
+            <div className="pointer-events-none absolute top-3 left-3 flex max-w-[calc(100%-250px)] flex-wrap items-center gap-x-4 gap-y-1 rounded-md bg-canvas/85 px-2 py-1 text-[11px] text-muted-foreground backdrop-blur">
               <span className="flex items-center gap-1.5">
                 <svg width="22" height="6" aria-hidden="true"><line x1="0" y1="3" x2="22" y2="3" stroke="currentColor" strokeWidth="1.5" /></svg>
                 starting child
@@ -460,7 +463,7 @@ function DesignView() {
           </div>
           <ProblemsBar />
         </section>
-        <aside className="flex w-[400px] shrink-0 flex-col border-l bg-background">
+        <aside className="flex w-[340px] shrink-0 flex-col border-l bg-background xl:w-[400px]">
           <SidePanel />
         </aside>
       </div>

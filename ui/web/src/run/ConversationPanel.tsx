@@ -2,7 +2,7 @@
 // human's replies (with the front-end each came by) and notices, in the ledger's order, and one message box.
 // Plain text answers the latest question or report the server marks open, by its query id; "/" offers the
 // commands /status, /steer and /stop. Which entry is open is the server's flag; the browser only picks the latest.
-import { Activity, ArrowUp, CircleCheck, ExternalLink, MessageCircleQuestion, OctagonX, Scale, Send } from 'lucide-react'
+import { Activity, ArrowUp, CircleCheck, ExternalLink, MessageCircleQuestion, MessagesSquare, OctagonX, Scale, Send } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { answer, reportUrl, status, steer } from '@/api/client'
@@ -185,12 +185,19 @@ export function ConversationPanel({ run, entries, onStop }: { run: RunSummary; e
     <section aria-label="Conversation" className="flex h-full min-h-0 flex-col">
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4">
         {entries.length === 0 && (
-          <p className="mt-8 text-center text-[12.5px] text-muted-foreground">The root's questions and reports appear here, and you answer here.</p>
+          // the scroller spaces its children by 1.25rem, the end marker included: the empty state leaves room for it
+          <div className="grid h-[calc(100%-1.25rem)] place-items-center">
+            <div className="max-w-72 text-center">
+              <MessagesSquare aria-hidden="true" className="mx-auto size-5 text-muted-foreground" />
+              <p className="mt-3 text-sm font-medium">No messages yet</p>
+              <p className="mt-1 text-[12.5px] leading-relaxed text-muted-foreground">The root's questions and reports appear here, and you answer here.</p>
+            </div>
+          </div>
         )}
         {entries.map((e) => <Entry key={e.seq} runId={run.id} e={e} />)}
         <div ref={end} />
       </div>
-      <div className="relative border-t bg-background p-3">
+      <div className={cn('relative border-t p-3', running ? 'bg-background' : 'bg-muted/30')}>
         {suggestions.length > 0 && (
           <div className="absolute right-3 bottom-full left-3 mb-1 overflow-hidden rounded-lg border bg-popover shadow-md">
             {suggestions.map((c) => (
@@ -209,7 +216,12 @@ export function ConversationPanel({ run, entries, onStop }: { run: RunSummary; e
             ))}
           </div>
         )}
-        <div className={cn('rounded-xl border bg-card shadow-xs focus-within:ring-2 focus-within:ring-ring/40', open && running && 'border-status-waiting/60', !running && 'opacity-60')}>
+        <div className={cn(
+          'rounded-xl border bg-card shadow-xs focus-within:ring-2 focus-within:ring-ring/40',
+          open && running && 'border-status-waiting/60',
+          // not running: the read-only text as a quiet strip, its disabled controls faint
+          !running && 'border-transparent bg-transparent shadow-none [&_button:disabled]:opacity-35 [&_textarea]:min-h-0 [&_textarea]:px-1 [&_textarea]:py-0.5 [&_textarea]:text-[12.5px] [&_textarea:disabled]:cursor-default [&_textarea:disabled]:opacity-100',
+        )}>
           <Textarea
             ref={box}
             aria-label="Message"

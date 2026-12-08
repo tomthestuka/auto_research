@@ -70,7 +70,11 @@ export function teamMap(topology: Topology, templates: Templates | undefined, pr
   const index = new Map(seats.map((s, i) => [s.name, i]))
   const nodes: MapNode[] = seats.map((s, i) => {
     const model = modelOf(s, templates)
-    return { id: seatNodeId(i), label: s.name, sublabel: model ? `${s.definition} · ${model}` : s.definition, problems: counts.get(i) }
+    const summary = s.edits?.summary ?? templates?.[s.definition]?.summary
+    return {
+      id: seatNodeId(i), label: s.name, sublabel: model ? `${s.definition} · ${model}` : s.definition, problems: counts.get(i),
+      definition: s.definition, root: s.parent == null, detail: typeof summary === 'string' ? summary : undefined,
+    }
   })
   const edges: MapEdge[] = []
   seats.forEach((s, i) => {

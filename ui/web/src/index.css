@@ -39,3 +39,66 @@
 .md :where(ol) {
   list-style: decimal;
 }
+/* The seat form (RJSF @rjsf/shadcn) on the app's type scale and rhythm (the mockup's rules, plus what the server's
+   schema adds: the root's title, anyOf branches, nested objects and arrays). Look only: no element is hidden from
+   assistive technology but the root's title, the schema's class name ("SeatSpec"), which the tab already names. */
+.seat-form #root__title {
+  display: none;
+}
+.seat-form .rjsf-field-object > .flex.flex-col.gap-2 > .flex.flex-col.gap-2 {
+  gap: 1.15rem;
+}
+.seat-form .rjsf-field .flex.flex-col.gap-2 {
+  gap: 0.4rem;
+}
+.seat-form label {
+  font-size: 13px;
+}
+.seat-form .p-0\.5 {
+  padding: 0;
+}
+.seat-form input,
+.seat-form textarea,
+.seat-form button[aria-haspopup="listbox"] {
+  font-size: 13px;
+  text-align: left;
+}
+.seat-form [id$="__description"] {
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.4;
+}
+/* a nested object's title (Edits, Grant, Reach): a section label, not a page heading */
+.seat-form h5 {
+  font-size: 13px;
+  font-weight: 600;
+}
+.seat-form [id$="__title"] {
+  margin: 0.35rem 0 0;
+}
+/* an anyOf (a value or none): its branch picker and value in a quiet well, not a shadowed card */
+.seat-form .p-4.border.rounded-md.bg-background.shadow-sm {
+  padding: 0.6rem;
+  box-shadow: none;
+  background: color-mix(in oklch, var(--muted) 45%, transparent);
+}
+.seat-form .p-4.border.rounded-md.bg-background.shadow-sm > .mb-4 {
+  margin-bottom: 0.5rem;
+}
+.seat-form .p-4.border.rounded-md.bg-background.shadow-sm label {
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+}
+/* arrays: compact items and a small add button */
+.seat-form .rjsf-array-item-add,
+.seat-form .rjsf-object-property-expand {
+  height: 1.75rem;
+  padding: 0 0.6rem;
+  font-size: 12px;
+}
+.seat-form .mb-2.flex.flex-row.flex-wrap.items-center {
+  margin-bottom: 0.35rem;
+}
+.seat-form #root__description {
+  margin-bottom: 0.25rem;
+}

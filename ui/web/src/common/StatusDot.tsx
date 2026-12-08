@@ -44,3 +44,18 @@ export function StatusPill({ value, live = true, children, className }: { value:
     </span>
   )
 }
+
+/** A run's state in its status's tint (the mockup's RunStatePill): the dot (its role and name as `StatusDot`) and the
+ *  state in words, capitalised by CSS only (the text stays the words). */
+export function RunStatePill({ value, live = true, className }: { value: RunState; live?: boolean; className?: string }) {
+  const colour = COLOUR[value] ?? 'not_started'
+  return (
+    <span
+      className={cn('inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-xs leading-4 font-medium', className)}
+      style={{ background: statusVar(colour, '-bg'), color: statusVar(colour, '-fg') }}
+    >
+      <StatusDot value={value} live={live} className="size-1.5" />
+      <span className="capitalize">{statusWords(value)}</span>
+    </span>
+  )
+}

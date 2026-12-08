@@ -13,7 +13,7 @@ import { queryKeys, useRun, useRunSummary } from '@/api/queries'
 import { reopenRunStream } from '@/api/stream'
 import { ConfirmPopover } from '@/common/ConfirmPopover'
 import { Cost } from '@/common/Cost'
-import { StatusDot, statusWords } from '@/common/StatusDot'
+import { RunStatePill, StatusDot } from '@/common/StatusDot'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -78,18 +78,16 @@ function Header({ run, onStop, onResume }: { run: RunSummary; onStop(): void; on
           {run.question ?? run.id}
         </h1>
         <p className="mt-0.5 flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5 rounded-full border px-2 py-px text-[11px] font-medium text-foreground/80">
-            <StatusDot value={run.state} live={running} />
-            {statusWords(run.state)}
-          </span>
-          <span className="font-mono text-[11px]">{run.id}</span>
+          <RunStatePill value={run.state} live={running} />
+          {/* a run id is a 32-character hash: its head identifies it at a glance, the whole id on hover */}
+          <span className="max-w-[12ch] truncate font-mono text-[11px]" title={run.id}>{run.id}</span>
           {run.started && <><span aria-hidden="true">·</span><span>started {dateTime(run.started)}</span></>}
           <span aria-hidden="true">·</span>
           <span>{channelWords(run)}</span>
         </p>
       </div>
       <div className="text-right">
-        <Cost usd={run.cost_usd ?? 0} className="block font-mono text-[15px] font-semibold" />
+        <Cost usd={run.cost_usd ?? 0} className="block font-mono text-[15px] font-semibold tabular-nums" />
         <p className="text-[11px] text-muted-foreground">spent</p>
       </div>
       <div className="flex items-center gap-2">
@@ -167,7 +165,7 @@ function RunView({ runId }: { runId: string }) {
       <Header run={summary} onStop={() => setAsking('stop')} onResume={() => setAsking('resume')} />
       <div className="flex min-h-0 flex-1">
         <RunMap run={summary} units={units} selected={selected} onSelect={select} />
-        <aside className="flex w-[440px] shrink-0 flex-col border-l bg-background">
+        <aside className="flex w-[360px] shrink-0 flex-col border-l bg-background xl:w-[440px]">
           <div className="flex h-11 shrink-0 items-end gap-1 border-b px-2">
             <button
               type="button"
@@ -206,7 +204,7 @@ function RunView({ runId }: { runId: string }) {
           </div>
         </aside>
       </div>
-      <ConfirmPopover open={asking === 'stop'} title="Stop this run?" confirmLabel="Stop run" onConfirm={() => void confirmStop()} onCancel={() => setAsking(null)}>
+      <ConfirmPopover open={asking === 'stop'} title="Stop this run?" confirmLabel="Stop run" destructive onConfirm={() => void confirmStop()} onCancel={() => setAsking(null)}>
         Every unit stops, leaf to root; a report already accepted is still delivered. Nothing new starts. You can resume
         it later from its ledger.
       </ConfirmPopover>

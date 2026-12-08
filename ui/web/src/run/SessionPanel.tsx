@@ -8,7 +8,7 @@ import { errorText, steer } from '@/api/client'
 import { useSession } from '@/api/queries'
 import { Cost } from '@/common/Cost'
 import { Segments } from '@/common/Segments'
-import { StatusPill } from '@/common/StatusDot'
+import { StatusPill, statusWords } from '@/common/StatusDot'
 import { ValueBox } from '@/common/ValueBox'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
@@ -86,7 +86,8 @@ function Entry({ entry, results }: { entry: SessionEntry; results: Map<string, S
           <p className="mb-1 flex items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground">
             <FileText aria-hidden="true" className="size-3.5" /> Received
           </p>
-          <Segments segments={segments} />
+          {/* a brief can run to pages: it keeps its own scroll, so the turn's work stays in view */}
+          <Segments segments={segments} className="max-h-72 overflow-y-auto pr-1 [overflow-wrap:anywhere]" />
         </div>
       )
     case 'assistant':
@@ -217,7 +218,9 @@ export function SessionPanel({ runId, unit, running }: { runId: string; unit: Un
         <div className="flex items-center gap-2">
           <h2 className="truncate text-[15px] font-semibold">{unit.instance}</h2>
           <StatusPill value={unit.status} live={running}>
-            {unit.status === 'stopped' && unit.stopped_by ? `stopped by ${unit.stopped_by}` : undefined}
+            {unit.status === 'stopped' && unit.stopped_by
+              ? `stopped by ${unit.stopped_by}`
+              : <span className="inline-block first-letter:uppercase">{statusWords(unit.status)}</span>}
           </StatusPill>
           <Cost usd={session.data?.cost_usd ?? unit.cost_usd} className="ml-auto font-mono text-[13px] font-medium" />
         </div>

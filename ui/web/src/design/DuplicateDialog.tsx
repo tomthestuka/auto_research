@@ -2,7 +2,7 @@
 // offered only for a run the server says stopped, failed or died (`run_state`).
 import { useRuns } from '@/api/queries'
 import { Cost } from '@/common/Cost'
-import { StatusDot, statusWords } from '@/common/StatusDot'
+import { RunStatePill } from '@/common/StatusDot'
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader,
   AlertDialogTitle,
@@ -40,11 +40,11 @@ export function DuplicateDialog({ dup, busy, onClose, onOpen, onResume, onNew }:
           </AlertDialogDescription>
         </AlertDialogHeader>
         {dup && (
-          <div className="rounded-lg border bg-muted/40 p-3">
+          <div className="min-w-0 rounded-lg border bg-muted/40 p-3">
             <div className="flex items-center gap-2 text-[12px]">
-              {state && <><StatusDot value={state} live={false} /> <span>{statusWords(state)}</span></>}
-              <span className="font-mono text-[11px] text-muted-foreground">{dup.run_id}</span>
-              {listed?.cost_usd != null && <Cost usd={listed.cost_usd} className="ml-auto text-xs tabular-nums text-muted-foreground" />}
+              {state && <RunStatePill value={state} live={false} />}
+              <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground" title={dup.run_id}>{dup.run_id}</span>
+              {listed?.cost_usd != null && <Cost usd={listed.cost_usd} className="ml-auto shrink-0 text-xs tabular-nums text-muted-foreground" />}
             </div>
             {listed?.question && <p className="mt-2 text-[13px] leading-snug">{listed.question}</p>}
           </div>
