@@ -5,6 +5,11 @@ import { renderAt } from '@/test/render'
 import { server } from '@/test/server'
 import * as f from '@/test/fixtures'
 
+const NOW = Date.parse('2026-12-07T12:00:00Z')
+
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NOW) })
+afterEach(() => { vi.useRealTimers() })
+
 async function dialogFor(started: string | null | undefined) {
   const run = { ...f.runs[2], id: 'r-dup', state: 'finished', started }
   server.use(
@@ -20,7 +25,7 @@ async function dialogFor(started: string | null | undefined) {
 
 describe('row E3b — duplicate dialog start time', () => {
   test('D2 a run started 5 minutes ago reads "Started 5 minutes ago" (row E3b)', async () => {
-    const dialog = await dialogFor(new Date(Date.now() - 5 * 60_000 - 2_000).toISOString())
+    const dialog = await dialogFor(new Date(NOW - 5 * 60_000 - 2_000).toISOString())
     expect(await within(dialog).findByText('Started 5 minutes ago')).toBeInTheDocument()
   })
   test('D2 a run with no start time shows no line (row E3b)', async () => {
