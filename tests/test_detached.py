@@ -405,7 +405,6 @@ def test_a_backend_holding_no_lock_within_the_wait_is_a_launch_failure_in_bounde
 
 
 
-@pytest.mark.xfail(strict=True, reason="row LV6b-R D1 (ui_e2e): the launcher names who asked, no default")
 def test_a_launcher_call_that_does_not_say_who_asked_is_refused(tmp_path, monkeypatch):
     """Main's ruling D1 (2026-12-08): ``requested_by`` is a required keyword of ``_backend_argv`` and
     ``_default_launcher``, so a launcher that forgets to say who asked fails at once instead of recording
