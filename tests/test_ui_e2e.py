@@ -278,7 +278,6 @@ def test_a_report_opens_in_a_new_tab_with_its_boxes_popovers_and_figure_under_it
         assert violations == [], violations
 
 
-@pytest.mark.xfail(strict=True, reason="row LV6b-P2 (ui_e2e): a killed launch's ping closed at every launch start")
 def test_a_killed_launchs_ping_is_closed_when_the_run_is_relaunched_on_ui_alone(tmp_path, monkeypatch):
     """Main's ruling (review 2 #2): a launch killed while its channel ping waited left that question open on the
     ledger; the next launch of the run, here on ``ui`` alone (where no ping is sent), closes it
