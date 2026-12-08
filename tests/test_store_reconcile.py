@@ -1577,3 +1577,140 @@ def test_starting_a_running_store_brings_its_catalog_to_this_codes_schema(env, m
     assert launch.start(env.store) is not None
     # upgrade only: a catalog gone from a serving store is reported, never installed afresh (test_store_keys)
     assert applied == [(env.store.admin_dsn(), {"install": False})]
+
+
+# ---------------------------------------------------------------- a unit retires a product (module retire, RT2)
+
+RT2 = pytest.mark.xfail(strict=True, reason="RT2: the shared retire core, a unit's retire, its completion at launch")
+UNIT_RETIRE = {"run": "t-unit-retire", "instance": "reviewer"}
+
+
+@RT2
+def test_a_units_retire_through_the_shared_core_frees_its_bytes_and_records_it_done(env):
+    """User ruling Q6: the runtime's reconciler login retires for a unit through the same core as the
+    human's command (``store.retire.retire_product``): the pointer moves off it, every version goes (an
+    unrecorded one carrying its recipe hash too), its deletion is recorded, and ``Retired`` says so."""
+    from auto_research.store import retire as store_retire
+
+    async def go():
+        subject = _subject()
+        async with Producer(env) as w:
+            h, _obj = await w.product(subject, b"unit bytes")
+            stray = w.put(h, b"an abandoned upload", name="stray.dat")
+        await reconcile.reconcile(env.store, run="t-unit-retire")
+        assert (await _current(env, subject))["recipe_hash"] == h
+        recorded = await _objects(env, h)
+        async with reconcile.reconciler_session(env.store, run="t-unit-retire") as conn:
+            done = await store_retire.retire_product(env.store, h, "frees space", conn=conn, unit=UNIT_RETIRE)
+        assert (done.recipe_hash, done.unit, done.reason, done.left, done.completed) == (
+            h, UNIT_RETIRE, "frees space", [], False)
+        assert (done.bucket, done.kind, done.subject) == (BUCKET, KIND, subject)
+        assert done.size == sum(o["size"] for o in recorded)
+        assert {d["key"] for d in done.deleted} == {o["key"] for o in recorded} | {stray["key"]}
+        assert (await _current(env, subject))["recipe_hash"] is None
+        async with await env.admin() as admin:
+            told = await catalog.retirement(admin, h)
+            assert await catalog.objects(admin, h) == []
+        assert (told["unit"], told["by"]) == (UNIT_RETIRE, reconcile._login_name("t-unit-retire"))
+        assert told["deleted_at"] is not None
+        return [o["key"] for o in recorded] + [stray["key"]]
+    keys = asyncio.run(go())
+    assert not any(_versions(env, k) for k in keys)
+
+
+@RT2
+def test_a_unit_retire_cut_short_flags_nothing_and_the_runs_launch_completes_it(env, tmp_path, monkeypatch):
+    """A delete the store refuses leaves the retire's deletion unrecorded (``Retired.left`` names it); the
+    reconciler flags nothing about the product meanwhile; the next run's launch step
+    (``graph.runtime.start_run_stores``) completes it and records ``store.retire.completed``."""
+    from botocore.exceptions import ClientError
+
+    from auto_research.graph import runtime
+    from auto_research.monitor.events import RunMonitor
+    from auto_research.store import retire as store_retire
+    from auto_research.store.keys import RunKeys, principal
+
+    real = store_config.LocalStore.admin_client
+
+    def refusing_after_one(self, service="s3"):
+        client = real(self, service)
+        if service == "s3":
+            done = []
+            delete = client.delete_object
+
+            def delete_once(**kwargs):
+                if done:
+                    raise ClientError({"Error": {"Code": "InternalError", "Message": "disk busy"}}, "DeleteObject")
+                done.append(kwargs)
+                return delete(**kwargs)
+            client.delete_object = delete_once
+        return client
+
+    async def setup():
+        async with Producer(env) as w:
+            h, _obj = await w.product(_subject(), b"bytes to free")
+        await reconcile.reconcile(env.store, run="t-unit-cut")
+        return h, await _objects(env, h)
+    h, recorded = asyncio.run(setup())
+    monkeypatch.setattr(store_config.LocalStore, "admin_client", refusing_after_one)
+
+    async def cut():
+        async with reconcile.reconciler_session(env.store, run="t-unit-cut") as conn:
+            return await store_retire.retire_product(env.store, h, "frees space", conn=conn, unit=UNIT_RETIRE)
+    done = asyncio.run(cut())
+    monkeypatch.setattr(store_config.LocalStore, "admin_client", real)
+    assert len(done.deleted) == 1 and len(done.left) == 1 and "disk busy" in done.left[0]
+    assert asyncio.run(_events(env, h, "retire.deleted")) == []
+    assert not _flags(asyncio.run(reconcile.reconcile(env.store, run="t-unit-cut")), h)
+
+    from tests.fixtures.reach import own_runtime_dir
+
+    own_runtime_dir(monkeypatch, tmp_path / "runtime")
+    ledger = tmp_path / "launch" / "monitor.jsonl"
+    keys = RunKeys("t-unit-cut-launch")
+    from auto_research.config_paths import load_orchestration_config
+
+    runtime.bind_run_stores(load_orchestration_config(), "t-unit-cut-launch")
+    try:
+        asyncio.run(runtime.start_run_stores("t-unit-cut-launch", keys, RunMonitor(jsonl_path=ledger)))
+    finally:
+        asyncio.run(keys.revoke_all())
+        runtime.release_run_stores("t-unit-cut-launch")
+    import json
+
+    rows = [json.loads(line) for line in ledger.read_text().splitlines() if line.strip()]
+    [completed] = [row for row in rows if row.get("event") == "store.retire.completed"]
+    assert (completed["data"]["recipe"], completed["data"]["unit"], completed["data"]["left"]) == (h, UNIT_RETIRE, [])
+    [deleted] = asyncio.run(_events(env, h, "retire.deleted"))
+    assert deleted["actor"] == principal("t-unit-cut-launch", "reconciler")  # the run's own reconciler login
+    assert not any(_versions(env, o["key"]) for o in recorded)
+
+
+@RT2
+def test_a_recipe_a_unit_retired_is_made_again_and_the_reconciler_verifies_and_promotes_it(env):
+    """User ruling Q1: the same tool makes a unit-retired recipe again (a new generation, its own
+    folder); the reconciler verifies it with no finding (the retired versions are no orphans and no
+    second versions) and points "current" at it again; ``catalog.object`` holds one recipe file for it,
+    as the toolkit's catalog tool reads it."""
+    from auto_research.store import retire as store_retire
+
+    async def go():
+        subject = _subject()
+        async with Producer(env) as w:
+            h, _obj = await w.product(subject, b"made once")
+        await reconcile.reconcile(env.store, run="t-unit-again")
+        async with reconcile.reconciler_session(env.store, run="t-unit-again") as conn:
+            await store_retire.retire_product(env.store, h, "frees space", conn=conn, unit=UNIT_RETIRE)
+        async with Producer(env) as w:
+            again = await w.claim(subject)
+            assert again == h and w.claims[h]["generation"] == 2
+            obj = w.put(h, b"made twice")
+            await w.commit(h, [obj, w.finish(h, [obj])])
+        report = await reconcile.reconcile(env.store, run="t-unit-again")
+        assert h in report.verified and not _flags(report, h)
+        assert (await _current(env, subject))["recipe_hash"] == h
+        async with await env.admin() as admin:
+            cur = await admin.execute("SELECT count(*) FROM catalog.object WHERE recipe_hash = %s "
+                                      "AND key ~ '^[^/]+/[^/]+/[^/]+/recipe\\.json$'", (h,))
+            assert (await cur.fetchone())[0] == 1
+    asyncio.run(go())

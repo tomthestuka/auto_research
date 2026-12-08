@@ -19,6 +19,7 @@ from pathlib import Path
 import psycopg
 import pytest
 from psycopg import errors
+from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from auto_research.store import catalog
@@ -180,7 +181,7 @@ def test_a_version_1_catalog_is_upgraded_in_place_to_what_a_fresh_install_holds(
         async with await old.connect() as admin:
             assert (await catalog.product(admin, h))["state"] == "committed"
             cur = await admin.execute("SELECT version FROM catalog.schema_version ORDER BY version")
-            assert [row[0] for row in await cur.fetchall()] == [1, 2]
+            assert [row[0] for row in await cur.fetchall()] == list(range(1, catalog.SCHEMA_VERSION + 1))
     asyncio.run(body())
 
     async def end_all():
@@ -732,3 +733,243 @@ def test_check_schema_refuses_roles_outside_the_catalog(db):
             finally:
                 await admin.execute("ALTER ROLE reader NOLOGIN")
     asyncio.run(body())
+
+
+# ---------------------------------------------------------------- a unit's retire (module retire, row RT1)
+
+#: Who a unit's retire names (``catalog.retire``'s ``unit``): the run and the unit instance.
+UNIT = {"run": "run1", "instance": "reviewer"}
+RT1 = pytest.mark.xfail(strict=True, reason="RT1: catalog v3 (a unit's retire, retired_object, a reproduce claim)")
+
+
+async def _retire_event(db: Db, h: str) -> dict:
+    async with await db.connect() as admin:
+        cur = await admin.execute("SELECT id, actor, detail FROM catalog.event WHERE action = 'retire' "
+                                  "AND recipe_hash = %s ORDER BY id DESC LIMIT 1", (h,))
+        event_id, actor, detail = await cur.fetchone()
+        return {"id": event_id, "actor": actor, **detail}
+
+
+async def _object_rows(db: Db, table: str, h: str) -> list[dict]:
+    async with await db.connect() as admin:
+        async with admin.cursor(row_factory=dict_row) as cur:
+            await cur.execute(f"SELECT * FROM catalog.{table} WHERE recipe_hash = %s ORDER BY id", (h,))
+            return await cur.fetchall()
+
+
+@RT1
+def test_a_units_retire_runs_as_the_reconcilers_login_and_records_the_unit(db):
+    """User ruling Q6 (2026-12-08): the runtime's reconciler login retires on a unit's behalf; the
+    ``retire`` event's actor is that login and its detail names the unit (``by``); ``retirement`` reads
+    both back."""
+    async def body():
+        async with await db.agent("producer", "wa") as p:
+            h = await committed_product(db, p)
+        rc = await db.agent("reconciler", "rc")
+        done = await catalog.retire(rc, h, "frees 2 GiB", None, None, unit=UNIT)
+        assert (done["status"], done["by"]) == ("retired", UNIT)
+        event = await _retire_event(db, h)
+        assert (event["actor"], event["by"], event["reason"]) == (f"rc_{db.tag}", UNIT, "frees 2 GiB")
+        async with await db.connect() as admin:
+            assert (await catalog.product(admin, h))["state"] == "retired"
+            told = await catalog.retirement(admin, h)
+        assert (told["by"], told["unit"], told["reason"], told["deleted_at"]) == (f"rc_{db.tag}", UNIT, "frees 2 GiB", None)
+        await rc.close()
+    asyncio.run(body())
+
+
+@RT1
+@pytest.mark.parametrize("caller, unit, refusal", [
+    ("producer", UNIT, errors.InsufficientPrivilege),
+    ("reader", UNIT, errors.InsufficientPrivilege),
+    ("admin", UNIT, errors.InsufficientPrivilege),  # the runtime's superuser is not its reconciler login
+    ("human", UNIT, errors.InsufficientPrivilege),  # the human retires as itself, never for a unit
+    ("reconciler", None, errors.InsufficientPrivilege),  # without a unit only the human retires
+    ("reconciler", {"run": "run1"}, errors.InvalidParameterValue),
+    ("reconciler", {"run": "", "instance": "reviewer"}, errors.InvalidParameterValue),
+    ("reconciler", {**UNIT, "extra": "x"}, errors.InvalidParameterValue),
+])
+def test_only_the_reconciler_retires_for_a_unit_and_only_the_human_without_one(db, caller, unit, refusal):
+    async def body():
+        async with await db.agent("producer", "wa") as p:
+            h = await committed_product(db, p)
+        if caller == "admin":
+            conn = await db.connect()
+        elif caller == "human":
+            conn = await db.connect(catalog.HUMAN_ROLE)
+        else:
+            conn = await db.agent(caller, "x")
+        try:
+            with pytest.raises(refusal):
+                await catalog.retire(conn, h, "x", None, None, unit=unit)
+        finally:
+            await conn.close()
+        async with await db.connect() as admin:
+            assert (await catalog.product(admin, h))["state"] == "committed"
+    asyncio.run(body())
+
+
+@RT1
+@pytest.mark.parametrize("who", ["unit", "human"])
+def test_a_retire_moves_the_products_versions_out_of_catalog_object(db, who):
+    """User ruling Q1 and coordinator's call C1: every retire moves its product's object rows into
+    ``catalog.retired_object`` under the ``retire`` event, so a reader of ``catalog.object`` (the
+    toolkit's catalog, ``_objects``, the reconciler) sees only live versions; nothing is lost (the rows
+    and the event name every version). Both tables stay append-only outside a retire."""
+    async def body():
+        async with await db.agent("producer", "wa") as p:
+            h = (await claim(p, recipe()))["recipe_hash"]
+            await commit(p, h, objects(h, 2))
+        before = await _object_rows(db, "object", h)
+        if who == "unit":
+            async with await db.agent("reconciler", "rc") as rc:
+                await catalog.retire(rc, h, "frees space", None, None, unit=UNIT)
+        else:
+            async with await db.connect(catalog.HUMAN_ROLE) as human:
+                await catalog.retire(human, h, "frees space", None, None)
+        event = await _retire_event(db, h)
+        assert await _object_rows(db, "object", h) == []
+        moved = await _object_rows(db, "retired_object", h)
+        keep = ("store", "bucket", "key", "version_id", "sha256", "size", "recipe_hash", "created_by")
+        assert [{k: r[k] for k in keep} for r in moved] == [{k: r[k] for k in keep} for r in before]
+        assert {r["retire_event"] for r in moved} == {event["id"]}
+        assert [o["version_id"] for o in event["objects"]] == [r["version_id"] for r in before]
+        async with await db.connect() as admin:
+            assert [r["version_id"] for r in await catalog.retired_objects(admin, h)] == [r["version_id"] for r in before]
+            await admin.execute("SET ROLE owner")
+            for query in ["DELETE FROM catalog.retired_object", "UPDATE catalog.retired_object SET size = 0",
+                          "TRUNCATE catalog.retired_object", "DELETE FROM catalog.object"]:
+                with pytest.raises(errors.InsufficientPrivilege, match="append-only"):
+                    await admin.execute(query)
+        async with await db.agent("reader", "lib") as reader:
+            assert await call(reader, "SELECT count(*) FROM catalog.retired_object WHERE recipe_hash = %s", h) == 2
+    asyncio.run(body())
+
+
+@RT1
+def test_a_unit_may_not_retire_what_the_human_ingested(db):
+    """Ruling Q4's second wall: a product the human ingested (provenance ``human-ingest``) cannot be made
+    again, so the catalog refuses a unit's retire of it; the human's own retire of it stands."""
+    async def body():
+        async with await db.agent("producer", "wa") as p:
+            h = (await claim(p, recipe(subject="ingested")))["recipe_hash"]
+            await commit(p, h, objects(h), toolkit="human-ingest", env="human-ingest")
+        async with await db.agent("reconciler", "rc") as rc:
+            with pytest.raises(errors.InvalidParameterValue, match="ingested by the human"):
+                await catalog.retire(rc, h, "frees space", None, None, unit=UNIT)
+        async with await db.connect() as admin:
+            assert (await catalog.product(admin, h))["state"] == "committed"
+        async with await db.connect(catalog.HUMAN_ROLE) as human:
+            assert (await catalog.retire(human, h, "the human's call", None, None))["status"] == "retired"
+    asyncio.run(body())
+
+
+@RT1
+def test_a_recipe_a_unit_retired_is_made_again_and_reused_with_only_its_new_versions(db):
+    """User ruling Q1: after a unit's retire, ``claim`` starts a new production of the recipe (generation +
+    1, event ``claim.reproduce``, a production-starting action for recency); once it commits, ``reuse``
+    answers only the new versions."""
+    async def body():
+        async with await db.agent("producer", "wa") as p:
+            h = await committed_product(db, p)
+            async with await db.agent("reconciler", "rc") as rc:
+                await catalog.retire(rc, h, "frees space", None, None, unit=UNIT)
+            again = await claim(p, recipe())
+            assert (again["status"], again["recipe_hash"], again["generation"]) == ("claimed", h, 2)
+            fresh = [{**o, "key": o["key"].replace("out", "again"), "version_id": "w" + o["version_id"]}
+                     for o in objects(h)]
+            assert (await commit(p, h, fresh))["status"] == "committed"
+            reuse = await claim(p, recipe())
+        assert reuse["status"] == "reuse"
+        assert [(o["key"], o["version_id"]) for o in reuse["objects"]] == [(o["key"], o["version_id"]) for o in fresh]
+        assert "claim.reproduce" in await actions(db)
+        assert "claim.reproduce" in catalog.PRODUCTION_ACTIONS
+        async with await db.connect() as admin:
+            assert (await catalog.product(admin, h))["state"] == "committed"
+            assert [r["version_id"] for r in await catalog.objects(admin, h)] == [o["version_id"] for o in fresh]
+    asyncio.run(body())
+
+
+def test_a_recipe_the_human_retired_is_never_claimed_again(db):
+    """Guard (user ruling Q1: the human's retire stays final): ``claim`` answers ``retired`` with its reason."""
+    async def body():
+        async with await db.agent("producer", "wa") as p:
+            h = await committed_product(db, p)
+            async with await db.connect(catalog.HUMAN_ROLE) as human:
+                await catalog.retire(human, h, "bad data", None, None)
+            answer = await claim(p, recipe())
+        assert (answer["status"], answer["reason"]) == ("retired", "bad data")
+    asyncio.run(body())
+
+
+@RT1
+def test_retire_done_follows_the_latest_retire_and_its_callers_kind(db):
+    """A unit's retire is recorded done by the reconciler's login for that unit, never by the human (and
+    the human's never by the reconciler); "already recorded" reads the latest retire, so a product made
+    again and retired again records its deletion again."""
+    async def body():
+        p = await db.agent("producer", "wa")
+        rc = await db.agent("reconciler", "rc")
+        human = await db.connect(catalog.HUMAN_ROLE)
+        h = await committed_product(db, p)
+        await catalog.retire(rc, h, "frees space", None, None, unit=UNIT)
+        with pytest.raises(errors.InsufficientPrivilege):
+            await catalog.retire_done(human, h, [], [])
+        await catalog.retire_done(rc, h, [{"bucket": "ixpe", "key": "k", "version_id": "v0"}], [], unit=UNIT)
+        with pytest.raises(errors.InvalidParameterValue, match="already recorded"):
+            await catalog.retire_done(rc, h, [], [], unit=UNIT)
+        await claim(p, recipe())
+        await commit(p, h, [{**o, "key": o["key"] + ".2", "version_id": "w0"} for o in objects(h)])
+        await catalog.retire(rc, h, "frees space again", None, None, unit=UNIT)
+        async with await db.connect() as admin:
+            assert (await catalog.retirement(admin, h))["deleted_at"] is None
+            await catalog.retire_done(rc, h, [], [], unit=UNIT)
+            told = await catalog.retirement(admin, h)
+        assert told["deleted_at"] is not None and told["reason"] == "frees space again"
+        h2 = await committed_product(db, p, recipe(subject="human"))
+        await catalog.retire(human, h2, "the human's", None, None)
+        with pytest.raises(errors.InsufficientPrivilege):
+            await catalog.retire_done(rc, h2, [], [], unit=UNIT)
+        await catalog.retire_done(human, h2, [], [])
+        for conn in (p, rc, human):
+            await conn.close()
+    asyncio.run(body())
+
+
+@RT1
+def test_a_version_2_catalog_upgrades_moving_its_retired_products_rows(server, db):
+    """Coordinator's call C1: the v3 upgrade moves the rows of a product the human retired under v2 into
+    ``retired_object``, under its ``retire`` event; the upgraded catalog equals a fresh install."""
+    name = "t" + uuid.uuid4().hex
+    with psycopg.connect(f"host={server} user=postgres dbname=postgres", autocommit=True) as conn:
+        conn.execute(f'CREATE DATABASE "{name}"')
+    old = Db(server, name)
+
+    async def body():
+        async with await old.connect() as admin:
+            async with admin.transaction():
+                await admin.execute(CATALOG_V1.read_text())
+                await admin.execute("INSERT INTO catalog.schema_version (version) VALUES (1)")
+                await admin.execute(catalog.UPGRADES[2].read_text())
+                await admin.execute("INSERT INTO catalog.schema_version (version) VALUES (2)")
+        producer = await old.agent("producer", "w")
+        h = await committed_product(old, producer)
+        kept = await committed_product(old, producer, recipe(subject="kept"))
+        await producer.close()
+        async with await old.connect(catalog.HUMAN_ROLE) as human:
+            await call(human, "SELECT catalog.retire(%s, %s, NULL, NULL)", h, "under v2")
+        await catalog.apply_schema(old.dsn())
+        await catalog.check_schema(old.dsn())
+        assert await _definitions(old) == await _definitions(db)
+        assert await _object_rows(old, "object", h) == []
+        moved = await _object_rows(old, "retired_object", h)
+        assert [r["version_id"] for r in moved] == [o["version_id"] for o in objects(h)]
+        assert {r["retire_event"] for r in moved} == {(await _retire_event(old, h))["id"]}
+        assert [r["version_id"] for r in await _object_rows(old, "object", kept)] == [o["version_id"] for o in objects(kept)]
+    asyncio.run(body())
+
+    async def end_all():
+        async with await old.connect() as admin:
+            for role in old.issued:
+                await catalog.end_role(admin, name=role)
+    asyncio.run(end_all())
