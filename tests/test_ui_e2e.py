@@ -276,3 +276,43 @@ def test_a_report_opens_in_a_new_tab_with_its_boxes_popovers_and_figure_under_it
         assert report.evaluate("(img) => img.complete && img.naturalWidth > 0", figure.element_handle()), \
             "the figure loaded"
         assert violations == [], violations
+
+
+@pytest.mark.xfail(strict=True, reason="row LV6b-P2 (ui_e2e): a killed launch's ping closed at every launch start")
+def test_a_killed_launchs_ping_is_closed_when_the_run_is_relaunched_on_ui_alone(tmp_path, monkeypatch):
+    """Main's ruling (review 2 #2): a launch killed while its channel ping waited left that question open on the
+    ledger; the next launch of the run, here on ``ui`` alone (where no ping is sent), closes it
+    ``channel.reply.unanswered`` at its start, before its preflight, so the page holds no question for ever."""
+    import asyncio
+
+    from auto_research import run_access
+    from auto_research.hitl.router import PREFLIGHT, open_queries, question_line
+    from auto_research.monitor import RunMonitor
+    from auto_research.schemas import HumanQuery, ResearchRequest
+    from tests.ui_e2e import team
+
+    crew = team(tmp_path, monkeypatch, "ui_hold")
+    run_id = run_access.run_id_for(ResearchRequest(question=QUESTION), run_access.default_topology())
+    path = run_access.ledger_path(run_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    ping = HumanQuery(kind="blocked", asked_by=PREFLIGHT, message="Reply to confirm this run's human-response "
+                                                                   "channel is live.")
+
+    async def killed_launch() -> None:  # what a launch killed during its channel ping leaves on the ledger
+        monitor = RunMonitor(run_id=run_id, jsonl_path=path, chatter=10)
+        await monitor.record("channel", "channel.message", level=3, actor=PREFLIGHT, summary="the launch ping",
+                             data=question_line(ping))
+
+    asyncio.run(killed_launch())
+    assert [q.query_id for q in open_queries(crew.ledger(run_id))] == [ping.id], "premise: the ping is open"
+    try:
+        assert crew.launch(QUESTION) == run_id
+        crew.wait_for(run_id, "run.start")
+        rows = crew.ledger(run_id)
+        closed = [i for i, r in enumerate(rows) if r["event"] == "channel.reply.unanswered"
+                  and r["data"].get("query_id") == ping.id]
+        first_check = next(i for i, r in enumerate(rows) if r["event"].startswith("preflight."))
+        assert len(closed) == 1 and closed[0] < first_check, (closed, first_check)
+        assert open_queries(rows) == []
+    finally:
+        crew.stop_all()
