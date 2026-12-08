@@ -45,3 +45,6 @@ notebooks/ixpe_research_database.json
 # The UI bundle is committed (running the UI needs no Node, step 6b); its packages are not.
 !ui/web/dist/
 ui/web/node_modules/
+
+# stray pip prefix (a tabulate METADATA landed here in e620792)
+/lib/
