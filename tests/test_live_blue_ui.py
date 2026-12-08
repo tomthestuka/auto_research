@@ -62,12 +62,23 @@ OVER_BUDGET = "OVER BUDGET"
 # ── the ledger ────────────────────────────────────────────────────────────────────────────────
 
 
-def _rows(run_id: str) -> list[dict[str, Any]]:
+#: Per run id, the ledger's last sequence before this cell's Launch: production's id for a request and team is
+#: fixed, so an earlier attempt's lines may share the ledger; the cell reads only what its own launch wrote.
+_LAUNCH_MARK: dict[str, int] = {}
+
+
+def _all_rows(run_id: str) -> list[dict[str, Any]]:
     from auto_research import run_access
     from auto_research.monitor.events import read_rows
 
     path = run_access.ledger_path(run_id)
     return list(read_rows(path)) if path.is_file() else []
+
+
+def _rows(run_id: str) -> list[dict[str, Any]]:
+    """The run's ledger lines past this cell's launch mark (every line when none is set)."""
+    mark = _LAUNCH_MARK.get(run_id, 0)
+    return [r for r in _all_rows(run_id) if int(r.get("sequence") or 0) > mark]
 
 
 def spend(rows: list[dict[str, Any]]) -> float:
@@ -132,7 +143,7 @@ def watchdog(run_id: str, log: str) -> None:
                     async with run_access.connect(run_id) as client:
                         await client.post("/stop", json={}, timeout=60)
 
-                asyncio.run(stop())
+                asyncio.run(stop())  # the watchdog's own process: no Playwright loop here
                 line += " ALERT watchdog sent /stop"
             except Exception as exc:  # noqa: BLE001 - logged; tried again next minute
                 line += f" ALERT watchdog /stop failed: {exc!r}"
@@ -267,9 +278,26 @@ def test_a_real_run_is_launched_watched_steered_stopped_and_resumed_from_the_bro
             page.get_by_role("button", name="Check").click()
             expect(page.get_by_text("No problems found")).to_be_visible(timeout=180_000)
             check(True, "1 configure: the default team checks clean")
+            from auto_research.schemas import ResearchRequest
+
+            expected = run_access.run_id_for(ResearchRequest(question=QUESTION), run_access.default_topology())
+            _LAUNCH_MARK[expected] = _last_seq(_all_rows(expected))
+            note(f"launch mark: {expected} seq {_LAUNCH_MARK[expected]} (an earlier attempt's lines before it)")
             page.get_by_role("button", name="Launch").click()
+            # An earlier attempt that reached run.start holds production's id for this request and team: the
+            # duplicate popover offers a new run (production's own path, new_id), which this cell takes.
+            fresh = page.get_by_role("alertdialog").get_by_role("button", name="Launch as new run")
+            try:
+                fresh.wait_for(timeout=20_000)
+                snap(page, "duplicate")
+                fresh.click()
+                note("the duplicate popover: launched as a new run")
+            except Exception:  # noqa: BLE001 - no earlier run under this id: Launch went straight on
+                pass
             page.wait_for_url(re.compile(r"/runs/[^/?]+"), timeout=300_000)
             run_id = re.search(r"/runs/([^/?]+)", page.url)[1]
+            if run_id != expected:
+                _LAUNCH_MARK[run_id] = 0
             note(f"run id {run_id}")
             dog = _start_watchdog(run_id, log)
             started, rows = _wait(run_id, lambda rows: _events(rows, "run.start") or [
@@ -400,17 +428,25 @@ def test_a_real_run_is_launched_watched_steered_stopped_and_resumed_from_the_bro
                 stop_through_page(page, "cap stop")
         finally:
             if run_id and run_access.is_running(run_id):
-                import asyncio
+                from tests.ui_e2e import _in_thread
 
                 async def stop() -> None:
                     async with run_access.connect(run_id) as client:
                         await client.post("/stop", json={}, timeout=60)
 
-                asyncio.run(stop())
+                try:  # a loop of its own: the open sync Playwright holds this thread's loop
+                    _in_thread(stop())
+                except Exception as exc:  # noqa: BLE001 - a run still starting takes no command: SIGTERM below
+                    note(f"finally: /stop through the socket failed ({exc!r})")
                 deadline = time.monotonic() + 300
                 while run_access.is_running(run_id) and time.monotonic() < deadline:
                     time.sleep(2)
-                note("finally: the run stopped through its socket")
+                if run_access.is_running(run_id):  # still starting: its process ended as a person ends it
+                    subprocess.run(["pkill", "-TERM", "-f", f"python -m auto_research .*--run-id {run_id}"], check=False)
+                    deadline = time.monotonic() + 120
+                    while run_access.is_running(run_id) and time.monotonic() < deadline:
+                        time.sleep(2)
+                note(f"finally: the run stopped (running now: {run_access.is_running(run_id)})")
             (log / "done").write_text("done\n")
             if run_id:
                 rows = _rows(run_id)
