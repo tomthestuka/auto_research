@@ -3,7 +3,6 @@
 // Stop run or Resume run (behind their confirmations), Open report v<n>, each agent (its inspector), Steer
 // <agent>…; everywhere: the theme, the sidebar, New run; on the new-run page: its seats, Check and Launch.
 import { screen, waitFor, within } from '@testing-library/react'
-import { xtest } from '@/test/xfail'
 import { renderAt } from '@/test/render'
 import { conversation, message, openRun } from '@/test/openRun'
 import { useSidebarChoice } from '@/store/sidebar'
@@ -14,7 +13,7 @@ const location = () => screen.getByTestId('location').textContent
 const option = async (name: string | RegExp) => within(await palette()).findByRole('option', { name })
 
 describe('row P — the command palette', () => {
-  xtest('P1 Ctrl+K and ⌘K open it; Escape closes it', async () => {
+  test('P1 Ctrl+K and ⌘K open it; Escape closes it', async () => {
     const { user } = await openRun('/runs/r-live')
     await screen.findByRole('heading', { level: 1 })
     await user.keyboard('{Control>}k{/Control}')
@@ -25,7 +24,7 @@ describe('row P — the command palette', () => {
     expect(await palette()).toBeInTheDocument()
   })
 
-  xtest('P1 the top bar\'s Commands button and "/" in the empty composer open it', async () => {
+  test('P1 the top bar\'s Commands button and "/" in the empty composer open it', async () => {
     const { user } = await openRun('/runs/r-live')
     await user.click(await screen.findByRole('button', { name: /^Commands/ }))
     expect(await palette()).toBeInTheDocument()
@@ -35,7 +34,7 @@ describe('row P — the command palette', () => {
     expect(await palette()).toBeInTheDocument()
   })
 
-  xtest('P2 a running run offers Ask status, Stop run and its reports, not Resume', async () => {
+  test('P2 a running run offers Ask status, Stop run and its reports, not Resume', async () => {
     const { user } = await openRun('/runs/r-live')
     await user.keyboard('{Control>}k{/Control}')
     expect(await option('Ask status')).toBeInTheDocument()
@@ -44,14 +43,14 @@ describe('row P — the command palette', () => {
     expect(within(await palette()).queryByRole('option', { name: 'Resume run' })).not.toBeInTheDocument()
   })
 
-  xtest('P2 Ask status asks the run', async () => {
+  test('P2 Ask status asks the run', async () => {
     const { user } = await openRun('/runs/r-live')
     await user.keyboard('{Control>}k{/Control}')
     await user.click(await option('Ask status'))
     await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/status')[0]?.body).toEqual({ question: '' }))
   })
 
-  xtest('P2 Stop run asks first, behind the same confirmation as the top bar', async () => {
+  test('P2 Stop run asks first, behind the same confirmation as the top bar', async () => {
     const { user } = await openRun('/runs/r-live')
     await user.keyboard('{Control>}k{/Control}')
     await user.click(await option('Stop run'))
@@ -61,7 +60,7 @@ describe('row P — the command palette', () => {
     await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/stop')).toHaveLength(1))
   })
 
-  xtest('P2 a stopped run offers Resume run, behind its confirmation, and no Stop run', async () => {
+  test('P2 a stopped run offers Resume run, behind its confirmation, and no Stop run', async () => {
     const { user } = await openRun('/runs/r-stopped')
     await user.keyboard('{Control>}k{/Control}')
     expect(within(await palette()).queryByRole('option', { name: 'Stop run' })).not.toBeInTheDocument()
@@ -69,7 +68,7 @@ describe('row P — the command palette', () => {
     expect(await screen.findByRole('alertdialog', { name: 'Resume this run?' })).toBeInTheDocument()
   })
 
-  xtest('P3 Open report v<n> opens its report.html in a new tab without an opener', async () => {
+  test('P3 Open report v<n> opens its report.html in a new tab without an opener', async () => {
     const opened = vi.spyOn(window, 'open').mockImplementation(() => null)
     try {
       const { user } = await openRun('/runs/r-live')
@@ -81,7 +80,7 @@ describe('row P — the command palette', () => {
     }
   })
 
-  xtest('P4 an agent opens its inspector; the overseer is one of them', async () => {
+  test('P4 an agent opens its inspector; the overseer is one of them', async () => {
     const { user } = await openRun('/runs/r-live')
     await user.keyboard('{Control>}k{/Control}')
     expect(await option(/^overseer\b/)).toBeInTheDocument()
@@ -90,7 +89,7 @@ describe('row P — the command palette', () => {
     expect(await screen.findByRole('region', { name: 'Session a1' })).toBeInTheDocument()
   })
 
-  xtest('P4 Steer <agent>… opens its inspector with the steer box focused; only steerable agents', async () => {
+  test('P4 Steer <agent>… opens its inspector with the steer box focused; only steerable agents', async () => {
     const { user } = await openRun('/runs/r-live')
     await user.keyboard('{Control>}k{/Control}')
     expect(within(await palette()).queryByRole('option', { name: /^Steer a2/ })).not.toBeInTheDocument()
@@ -99,7 +98,7 @@ describe('row P — the command palette', () => {
     await waitFor(() => expect(within(panel).getByRole('textbox', { name: 'Steer a1' })).toHaveFocus())
   })
 
-  xtest('P5 the theme and the sidebar from anywhere', async () => {
+  test('P5 the theme and the sidebar from anywhere', async () => {
     window.localStorage.removeItem('auto_research.theme')
     const { user } = renderAt('/new')
     await screen.findByRole('textbox', { name: 'Question' })
@@ -113,7 +112,7 @@ describe('row P — the command palette', () => {
     await waitFor(() => expect(document.documentElement).not.toHaveClass('dark'))
   })
 
-  xtest('P6 the new-run page offers its seats, Check and Launch', async () => {
+  test('P6 the new-run page offers its seats, Check and Launch', async () => {
     const { user } = renderAt('/new')
     await screen.findByRole('textbox', { name: 'Question' })
     await user.keyboard('{Control>}k{/Control}')
