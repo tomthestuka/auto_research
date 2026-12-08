@@ -94,7 +94,7 @@ def watch_team(s: Shooter, browser, root: Path) -> None:
             fresh = browser.new_context(base_url=ui.url)
             signin = fresh.new_page()
             signin.goto("/")
-            s.step("00-sign-in", lambda: (signin.get_by_role("heading", name="Sign in").wait_for(timeout=10_000),
+            s.step("00-sign-in", lambda: (signin.wait_for_load_state("networkidle"), signin.wait_for_timeout(1_500),
                                           s.shoot(signin, "00-sign-in")))
             fresh.close()
 
@@ -136,10 +136,10 @@ def watch_team(s: Shooter, browser, root: Path) -> None:
             talk = page.get_by_role("region", name="Conversation")
 
             def needs_you() -> None:
-                talk.get_by_text(re.compile("Which energy band")).first.wait_for(timeout=90_000)
                 close = page.get_by_role("button", name="Close session")
                 if close.count():
                     close.click()
+                talk.get_by_text(re.compile("Which energy band")).first.wait_for(timeout=90_000)
                 page.wait_for_timeout(800)
                 s.shoot(page, "16-needs-you")
 
