@@ -1,14 +1,16 @@
-// The person's choice of an open or collapsed sidebar (module ui_attention, rows P and C): kept in this browser
-// under SIDEBAR_KEY ("open" | "closed"); null until a choice is made, when the window's width decides
-// (`sidebarOpen`: open from WIDE, 1280px, main's ruling 5). The palette's "Collapse sidebar" / "Expand sidebar"
-// writes it; the sidebar (row C) draws from it.
+// Whether the runs sidebar is open (module ui_attention, rows C and P): the person's choice, kept in this browser
+// under SIDEBAR_KEY ("open" | "closed"); `open` is null while nothing is chosen, and the shell then follows the
+// breakpoint (`sidebarOpen`: open from WIDE, 1280px, main's ruling 5). The sidebar's own button and the palette's
+// "Collapse sidebar" / "Expand sidebar" write it; the sidebar (row C) draws from it.
 import { create } from 'zustand'
 
+/** The localStorage key of the choice. */
 export const SIDEBAR_KEY = 'auto_research.sidebar'
 /** The width from which the sidebar is open when no choice was made (Tailwind's `xl`). */
 export const WIDE = '(min-width: 1280px)'
 
-function stored(): boolean | null {
+/** The kept choice: true (open), false (closed) or null (none, or storage unreadable). */
+export function readSidebarChoice(): boolean | null {
   try {
     const value = window.localStorage.getItem(SIDEBAR_KEY)
     return value === 'open' ? true : value === 'closed' ? false : null
@@ -24,7 +26,7 @@ export interface SidebarChoice {
 }
 
 export const useSidebarChoice = create<SidebarChoice>((set) => ({
-  open: stored(),
+  open: readSidebarChoice(),
   setOpen: (open) => {
     try {
       window.localStorage.setItem(SIDEBAR_KEY, open ? 'open' : 'closed')

@@ -3,7 +3,7 @@ import type { UnitStatus } from '@/types/view'
 export interface MapNode {
   id: string
   label: string
-  /** Second line: definition and model in a run, the definition in a design. */
+  /** Definition and model: a design card's second line; a run card's hover and focus tooltip. */
   sublabel?: string
   status?: UnitStatus
   costUsd?: number
@@ -14,12 +14,15 @@ export interface MapNode {
   problems?: number
   /** Its definition, drawn as an icon beside the label (the mockup's: reviewer, analyst, librarian, co-lead). */
   definition?: string
-  /** The root: a design's seat with no parent ("root" badge), or a run's top unit when a person attends ("you" chip). */
+  /** The root: a design's seat with no parent ("root" badge), or a run's top unit when a person attends (its tooltip
+   *  says it talks with you). */
   root?: boolean
   /** A third line in a design: the seat's summary. */
   detail?: string
   /** A run's unit whose question or report waits for the human: "needs you" in its name and on its card. */
   attention?: boolean
+  /** When a run's unit entered its status (ISO): the card's time in state. */
+  since?: string | null
 }
 
 export interface MapEdge { from: string; to: string; kind: 'solid' | 'dashed' }

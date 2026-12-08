@@ -3,7 +3,6 @@
 // selected node ringed; the runs sidebar collapses to an icon rail (shadcn's Sidebar), the choice kept, collapsed
 // by default below 1280px unless the person chose otherwise (main's ruling 5).
 import { screen, waitFor, within } from '@testing-library/react'
-import { xtest } from '@/test/xfail'
 import { renderAt } from '@/test/render'
 import { openRun, unitNode } from '@/test/openRun'
 
@@ -21,7 +20,7 @@ function viewport(width: number) {
 }
 
 describe('row C — nodes and legend', () => {
-  xtest('C1 a run node is compact: name, status, time in state, cost; no definition or model on the card', async () => {
+  test('C1 a run node is compact: name, status, time in state, cost; no definition or model on the card', async () => {
     await openRun('/runs/r-live')
     const node = await unitNode('a1')
     await waitFor(() => expect(node).toHaveTextContent(/\b4m\b/))
@@ -30,20 +29,20 @@ describe('row C — nodes and legend', () => {
     expect(node).not.toHaveTextContent('analyst/m')
   })
 
-  xtest('C1 definition and model show on hover', async () => {
+  test('C1 definition and model show on hover', async () => {
     const { user } = await openRun('/runs/r-live')
     await user.hover(await unitNode('a1'))
     expect(await screen.findByRole('tooltip')).toHaveTextContent('analyst · analyst/m')
   })
 
-  xtest('C2 the root carries a "needs you" badge while its question is open, no "you" chip', async () => {
+  test('C2 the root carries a "needs you" badge while its question is open, no "you" chip', async () => {
     await openRun('/runs/r-live')
     const root = await unitNode('reviewer')
     await waitFor(() => expect(root).toHaveTextContent(/needs you/))
     expect(root.textContent!.replace('needs you', '')).not.toMatch(/\byou\b/)
   })
 
-  xtest('C3 the legend lists only the states the tree holds, with their counts', async () => {
+  test('C3 the legend lists only the states the tree holds, with their counts', async () => {
     await openRun('/runs/r-live')
     await unitNode('a2')
     const legend = screen.getByRole('list', { name: 'Status legend' })
@@ -55,7 +54,7 @@ describe('row C — nodes and legend', () => {
 describe('row C — the sidebar rail', () => {
   beforeEach(() => window.localStorage.removeItem(SIDEBAR_KEY))
 
-  xtest('C4 the sidebar collapses to a rail and back; the choice is kept; the runs stay reachable', async () => {
+  test('C4 the sidebar collapses to a rail and back; the choice is kept; the runs stay reachable', async () => {
     viewport(1440)
     const { user } = renderAt('/new')
     await user.click(await screen.findByRole('button', { name: 'Collapse sidebar' }))
@@ -67,7 +66,7 @@ describe('row C — the sidebar rail', () => {
     expect(window.localStorage.getItem(SIDEBAR_KEY)).toBe('open')
   })
 
-  xtest('C5 below 1280px the rail is the default; a choice the person made wins', async () => {
+  test('C5 below 1280px the rail is the default; a choice the person made wins', async () => {
     viewport(1024)
     const narrow = renderAt('/new')
     expect(await screen.findByRole('button', { name: 'Expand sidebar' })).toBeInTheDocument()
@@ -77,7 +76,7 @@ describe('row C — the sidebar rail', () => {
     expect(await screen.findByRole('button', { name: 'Collapse sidebar' })).toBeInTheDocument()
   })
 
-  xtest('C5 at 1280px and wider it opens by default', async () => {
+  test('C5 at 1280px and wider it opens by default', async () => {
     viewport(1440)
     renderAt('/new')
     expect(await screen.findByRole('button', { name: 'Collapse sidebar' })).toBeInTheDocument()
