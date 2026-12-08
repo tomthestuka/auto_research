@@ -147,25 +147,29 @@ class _Chains:
         else:
             body = self.stepper(handle, full=True)
         return (
-            f'<div popover id="{_pid(handle)}" class="pop full" aria-label="Where {escape(handle)} comes from">'
+            f'<div popover id="{_pid(handle)}" class="pop full" role="dialog" aria-label="Where {escape(handle)} comes from">'
             f'<div class="pop-head"><div><div class="eyebrow">Where it comes from</div>'
             f'<div class="pop-title">{escape(handle)}</div></div>{_close(_pid(handle))}</div>'
             f'<div class="pop-body">{body}</div></div>'
         )
 
-    def stepper(self, handle: str, *, full: bool, value: str = "") -> str:
+    def stepper(self, handle: str, *, full: bool, value: str = "", read: bool = True) -> str:
         """The chain behind ``handle`` as steps, newest first, ending at what the store held: ``value``
         (the cited value's own step, when given), then each call (its tool, commit, environment and
         arguments) followed by what it read (an earlier step's file or result, a raw file, a store
         object). ``full``: every argument, each toolkit step's copy code and its hashes; else one line
-        of arguments and the copy code of the cited step only."""
+        of arguments and the copy code of the cited step only. ``read=False``: the cited call alone,
+        for a value that did not come from what the chain read (a choice, a fixed value)."""
         steps = self.steps(handle)
+        if not read:
+            steps = [step for step in steps if any(r.handle == handle for r in step.receipts)]
         made_by = {r.handle: step for step in steps for r in step.receipts}
         items = [value] if value else []
         for step in reversed(steps):
             cited = any(r.handle == handle for r in step.receipts)
             items.append(_tool_step(step, handle, self.lookup, full=full, copy=full or cited))
-            items += _input_steps(step, made_by, full=full)
+            if read:
+                items += _input_steps(step, made_by, full=full)
         return f'<ol class="steps{" full" if full else ""}">{"".join(items)}</ol>'
 
 
@@ -198,8 +202,10 @@ def _made_step(name: str, handle: str, made_by: Mapping[str, _Step], *, ref: boo
     producer = made_by.get(handle)
     tool = f", from {escape(_tool_name(producer.first)[0])}" if producer is not None else ""
     how = "passed by $ref" if ref else "input"
+    source = escape(handle) if handle != name else ""
+    note = f' <span class="muted">{(source + tool).lstrip(", ")}</span>' if source or tool else ""
     return (f'<li class="step data{" ref" if ref else ""}"><span class="k">{how}</span>'
-            f'<span class="dname">{escape(name)}</span> <span class="muted">{escape(handle)}{tool}</span></li>')
+            f'<span class="dname">{escape(name)}</span>{note}</li>')
 
 
 def _store_step(item: InputFile, *, full: bool) -> str:
@@ -285,14 +291,17 @@ def _tool_step(step: _Step, cited: str, lookup: ReceiptLookup | None, *, full: b
         parts.append(f'<div class="meta">{" · ".join(meta)}</div>')
     if step.call is not None:
         placed = {*(step.call.context.get("output_args") or {}), *(step.call.context.get("figure_args") or ())}
+        paths = {str(item.path) for item in receipt.inputs}
         parts.append(_arguments_html(step.call.sent_args, lookup) if full else _argument_line(
-            {k: v for k, v in step.call.sent_args.items() if k not in placed}, lookup))
+            {k: v for k, v in step.call.sent_args.items() if k not in placed}, lookup, paths))
         if toolkit and copy:
             code, args_json = reproduce_code(receipt, step.call, lookup)
             parts.append(f'<button type="button" class="copy" data-code="{escape(code)}" '
                          f'data-args="{escape(args_json)}">copy reproduce code</button>')
-    elif receipt.args_sha256 and full:
+    elif receipt.args_sha256:
         parts.append('<div class="muted">arguments: not rebuilt from the ledger</div>')
+    if not full:  # what the call made, so a branch's inputs can be matched to their step
+        parts.append('<div class="outs">made ' + ", ".join(escape(r.handle) for r in step.receipts) + "</div>")
     if full:
         parts.append('<div class="outs">' + " ".join(_output_html(r, r.handle == cited) for r in step.receipts)
                      + "</div>")
@@ -313,10 +322,11 @@ def _tool_step(step: _Step, cited: str, lookup: ReceiptLookup | None, *, full: b
 _ARG_LINE = 48
 
 
-def _argument_line(args: Mapping[str, object], lookup: ReceiptLookup | None) -> str:
+def _argument_line(args: Mapping[str, object], lookup: ReceiptLookup | None, paths: Iterable[str] = ()) -> str:
     """A call's arguments on one line, as a reader scans them: a path by its file name, a value passed
     by ``$ref`` as the value it carried and where from, a chosen parameter as its value (the caller
-    leaves out where the call wrote: its outputs are the step's)."""
+    leaves out where the call wrote: its outputs are the step's). A string is cut to its file name only
+    when it is a path the call read (``paths``, its inputs) or an absolute path."""
     from auto_research.provenance.refs import RefError, refs_in, resolve_refs, typed_parameter
 
     store = getattr(lookup, "store", lookup)
@@ -334,9 +344,9 @@ def _argument_line(args: Mapping[str, object], lookup: ReceiptLookup | None) -> 
             except (RefError, OSError, ValueError):
                 pass
         if isinstance(value, dict) and isinstance(value.get("key"), str) and "bucket" in value:
-            value = value["key"]  # a store record, by its object's name
+            value = value["key"].rsplit("/", 1)[-1]  # a store record, by its object's name
         text = value if isinstance(value, str) else json.dumps(value, default=str)
-        if isinstance(value, str) and "/" in value and "\n" not in value:
+        if isinstance(value, str) and (value in paths or value.startswith("/")) and "\n" not in value:
             text = value.rstrip("/").rsplit("/", 1)[-1] or value
         text = text if len(text) <= _ARG_LINE else text[:_ARG_LINE] + "…"
         shown.append(f"<code>{escape(str(key))}</code> = {escape(text)}{escape(source)}")
@@ -693,12 +703,15 @@ class _Prose:
                 step = f"field <code>{escape(pointer)}</code> of {escape(binding.handle)}"
         steps = ""
         if receipt is not None and receipt.kind not in ATTRIBUTION_KINDS and receipt.kind != "web":
-            steps = self.chains.stepper(binding.handle, full=False, value=(
+            # Only an evidence value came from what its chain read; a choice or a fixed value was given
+            # to its call or set by it, so its steps stop at that call (the full chain one click away).
+            steps = self.chains.stepper(binding.handle, full=False, read=boxed.box is Box.EVIDENCE, value=(
                 f'<li class="step value"><span class="k">value</span><span class="dname">{shown}</span> '
                 f'<span class="muted">{step}</span></li>'))
-        label = escape(f"{boxed.box.value + ': ' if boxed.box else ''}{binding.quote or binding.handle}")
+        plain = binding.quote if binding.quote is not None else display_value(value)
+        label = escape(f"{boxed.box.value + ': ' if boxed.box else ''}{plain}")
         self.held.append(
-            f'<div popover id="{pid}" class="pop anchored" aria-label="{label}"><div class="pop-head">'
+            f'<div popover id="{pid}" class="pop anchored" role="dialog" aria-label="{label}"><div class="pop-head">'
             f'<div><div class="pop-value">{shown}</div>{full}</div>{_close(pid)}</div><div class="pop-body">{what}{where}'
             f"{steps}{_more(chain, receipt)}</div></div>"
         )
@@ -716,12 +729,13 @@ class _Prose:
         pid = f"val-{len(self.held) + 1}"
         box = boxed.box.value
         self.held.append(
-            f'<div popover id="{pid}" class="pop anchored" aria-label="{escape(box)}: {escape(handle)}">'
+            f'<div popover id="{pid}" class="pop anchored" role="dialog" aria-label="{escape(box)}: {escape(handle)}">'
             f'<div class="pop-head"><div class="pop-value">[{escape(handle)}]</div>{_close(pid)}</div>'
             f'<div class="pop-body"><p class="why">{_box_tag(boxed.box)} {escape(BOX_MEANING[boxed.box])}: '
             f"{escape(boxed.why)}.</p><p>Shown from {escape(handle)}: "
             f'<button type="button" class="cite" popovertarget="{chain}" popovertargetaction="show">'
-            f"how it was produced</button>.</p>{self.chains.stepper(handle, full=False)}{_more(chain, receipt)}"
+            f"how it was produced</button>.</p>{self.chains.stepper(handle, full=False, read=boxed.box is Box.EVIDENCE)}"
+            f"{_more(chain, receipt)}"
             "</div></div>")
         return (f'<button type="button" class="cite box box-{box}" data-box="{box}" '
                 f'aria-label="{escape(box)}: {escape(handle)}" popovertarget="{pid}" '
@@ -1158,7 +1172,7 @@ th.n,td.n{text-align:right}
 tbody tr:last-child td{border-bottom:0}
 table.prov{table-layout:fixed;font-size:.84rem}
 table.prov .c-handle{width:25%}table.prov .c-kind{width:10%}table.prov .c-tool{width:40%}table.prov .c-sha{width:17%}table.prov .c-flags{width:8%}
-table.prov td code{font-size:.78rem;white-space:nowrap}
+table.prov td code{font-size:.78rem}table.prov td > code{white-space:nowrap}
 table.prov td{overflow-wrap:anywhere}
 table.prov .tname{display:block}
 table.prov details{margin-top:.2rem}table.prov details div{font-size:.78rem;color:var(--muted-foreground);margin-top:.3rem}
@@ -1217,7 +1231,7 @@ body{font-size:11pt;background:#fff}main{max-width:none;padding:0}
 [popover],button.copy,button.more,button.close,details.legend-more{display:none}
 button.box,.tag{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 figure,table,tr,.card{break-inside:avoid}h2{break-after:avoid}
-table.prov details{display:block}}
+table.prov details > summary{display:none}}
 """
 
 #: The page's one script. Without it every popover still opens (the native popover, centred). With it a
@@ -1233,7 +1247,7 @@ _JS = """
   function target(b){ return document.getElementById(b.getAttribute('popovertarget')); }
   document.addEventListener('click', function(e){
     var b = e.target && e.target.closest ? e.target.closest('button[popovertarget]') : null;
-    if (b) { invoker = b; hovered = false; }
+    if (b) { invoker = b; hovered = false; var t = target(b); if (t) t._hover = false; }
   }, true);
   function place(p){
     var vw = root.clientWidth, vh = window.innerHeight, from = p._from;
@@ -1242,7 +1256,7 @@ _JS = """
     if (vw < 640) { p.classList.add('sheet'); return; }
     if (!p.classList.contains('anchored') || !from || !from.isConnected) return;
     var r = from.getBoundingClientRect();
-    if (r.bottom < 0 || r.top > vh) return;
+    if (r.bottom < 0 || r.top > vh) { try { p.hidePopover(); } catch (e) {} return; }
     p.classList.add('at');
     var w = p.offsetWidth, h = p.scrollHeight + 2;
     var below = vh - r.bottom - GAP - M, above = r.top - GAP - M, top, room;
@@ -1272,12 +1286,18 @@ _JS = """
   });
   function replace(){ document.querySelectorAll('[popover].placed').forEach(function(p){ if (p.matches(':popover-open')) place(p); }); }
   window.addEventListener('resize', replace);
+  // A print shows each provenance row's folded detail (the toolkit's root path, commit, full hash).
+  var opened = [];
+  window.addEventListener('beforeprint', function(){ document.querySelectorAll('table.prov details:not([open])').forEach(function(d){ d.open = true; opened.push(d); }); });
+  window.addEventListener('afterprint', function(){ opened.forEach(function(d){ d.open = false; }); opened = []; });
   window.addEventListener('scroll', replace, {passive: true});
   if (fine) {
     document.querySelectorAll('main button.num, main figcaption button.cite.box').forEach(function(b){
       b.addEventListener('mouseenter', function(){
         clearTimeout(timer); var p = target(b);
-        if (!p || p.matches(':popover-open')) return;
+        if (!p || p.matches(':popover-open') || root.clientWidth < 640) return;
+        var pinned = Array.prototype.some.call(document.querySelectorAll('[popover]'), function(q){ return q.matches(':popover-open') && !q._hover; });
+        if (pinned) return;  // a popover opened by a click stays until it is closed
         invoker = b; hovered = true;
         try { p.showPopover(); } catch (e) {}
       });

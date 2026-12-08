@@ -42,7 +42,7 @@ def page_file(tmp_path_factory) -> Path:
     filler = " ".join(["The fit describes the spectrum across the band."] * 6)
     report = ReviewerReport(
         accepted=True, rationale=f"r {{{{{r1}}}}}.", title="Popover placement",
-        abstract=f"kT = {value} keV. {filler} The last value of the line, kT = {value}.",
+        abstract=f"kT = {value} keV, from the fit {{{{{r1}}}}}. {filler} The last value of the line, kT = {value}.",
         sections=[ReviewerSection(heading=f"Part {k}", body=f"{filler}\n\n{filler} kT = {value} keV.") for k in range(4)],
         key_findings=[f"kT is {value} keV."])
     lookup = ScopedLookup(unit.store, own_source="rev", admitted=[r1])
@@ -99,5 +99,61 @@ def test_an_open_popover_lies_inside_the_window_beside_its_value(page_file, brow
             page.keyboard.press("Escape")
             page.wait_for_function("b => document.activeElement === b", arg=box.element_handle(), timeout=3000)
             assert page.locator("[popover]:popover-open").count() == 0
+        # Review F1: each provenance row's detail, opened, stays inside its cell (paths and hashes wrap).
+        page.evaluate("() => document.querySelectorAll('table.prov details').forEach(d => { d.open = true; })")
+        assert page.evaluate("() => [...document.querySelectorAll('table.prov td')]"
+                             ".filter(td => td.scrollWidth > td.clientWidth + 1).length") == 0
+    finally:
+        context.close()
+
+
+def test_a_print_unfolds_the_provenance_details_and_folds_them_back(page_file, browser):  # noqa: F811
+    """Review F4: a print carries each row's root path, commit and full hash (the script opens the rows'
+    details before a print and closes them after)."""
+    context = browser.new_context(viewport={"width": 1024, "height": 768})
+    page = context.new_page()
+    try:
+        page.goto(page_file.as_uri())
+        closed = "() => [...document.querySelectorAll('table.prov details')].filter(d => !d.open).length"
+        assert page.evaluate(closed) > 0
+        page.evaluate("() => window.dispatchEvent(new Event('beforeprint'))")
+        assert page.evaluate(closed) == 0
+        page.evaluate("() => window.dispatchEvent(new Event('afterprint'))")
+        assert page.evaluate(closed) == page.evaluate("() => document.querySelectorAll('table.prov details').length")
+    finally:
+        context.close()
+
+
+def test_a_mouse_pins_by_click_hover_leaves_a_click_open_panel_and_scrolling_away_closes(page_file, browser):  # noqa: F811
+    """Review F5 and F6: a click pins a popover a hover opened; hovering another value leaves a panel a
+    click opened; a value's popover closes when its value scrolls out of the window."""
+    context = browser.new_context(viewport={"width": 1440, "height": 900})
+    page = context.new_page()
+    open_ = "() => document.querySelectorAll('[popover]:popover-open').length"
+    try:
+        page.goto(page_file.as_uri())
+        boxes = page.locator("main button.num.box")
+        first, second = boxes.nth(0), boxes.nth(1)
+        first.hover()
+        page.wait_for_function(open_ + " === 1", timeout=3000)
+        first.click()
+        page.mouse.move(5, 5)
+        page.wait_for_timeout(600)
+        assert page.evaluate(open_) == 1, "a click pins what a hover opened"
+        page.keyboard.press("Escape")
+        page.wait_for_function(open_ + " === 0", timeout=3000)
+        cite = page.locator("main p button.cite").first  # a whole cite: its chain panel, by click
+        cite.click()
+        page.wait_for_function(open_ + " === 1", timeout=3000)
+        second.hover()
+        page.wait_for_timeout(400)
+        assert page.evaluate("() => [...document.querySelectorAll('[popover]:popover-open')].map(p => p.id)") \
+            == [cite.get_attribute("popovertarget")], "a hover leaves a panel a click opened"
+        page.keyboard.press("Escape")
+        page.wait_for_function(open_ + " === 0", timeout=3000)
+        first.click()
+        page.wait_for_function(open_ + " === 1", timeout=3000)
+        page.mouse.wheel(0, 4000)
+        page.wait_for_function(open_ + " === 0", timeout=3000)
     finally:
         context.close()

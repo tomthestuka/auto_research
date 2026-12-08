@@ -1051,3 +1051,38 @@ def test_the_provenance_table_fits_and_each_handle_opens_its_chain(tmp_path, run
     assert f"{_toolkit_name(store, handle)} · tk.fit" in row
     assert row.index("<details") < row.index(str(root.resolve())) and store.get(handle).sha256 in row
     assert re.search(r"table\.prov\{[^}]*table-layout:fixed", _CSS)
+
+
+# -- the stateless review's findings (logs/dev/reviews/report_polish.md) ---------------------------------
+
+
+def test_a_given_value_stops_at_its_call_while_an_evidence_value_steps_back_to_the_store(tmp_path, boxed):
+    """Review F2: a choice or fixed value did not come from what its chain read, so its popover's steps
+    stop at the call it was given to; an evidence value's go on to the store object (F9: a call the
+    ledger did not rebuild says so on its step; F3: each step names what it made; F11: a dialog named
+    by its box and value)."""
+    store, r1, r2, paper, *_ = boxed
+    problems, render = _render(tmp_path, store, tmp_path / "absent.jsonl", _boxed_report(r1, r2, paper),
+                               admitted=(r1, r2, paper))
+    assert problems == [] and render.html_errors == []
+    page = render.html.html_path.read_text()
+    scan = _Boxes()
+    scan.feed(page)
+    boxes = {(b["text"], b["data-box"]): _pop(page, b["popovertarget"]) for b in scan.buttons if b.get("data-box")}
+    for given in (("2.00", "choice"), ("1.00", "fixed")):
+        assert re.findall(r'<li class="step (\w+)', boxes[given]) == ["value", "tool"], given
+    evidence = boxes[("1.23", "evidence")]
+    assert re.findall(r'<li class="step (\w+)', evidence)[-1] == "store"
+    assert "arguments: not rebuilt from the ledger" in evidence and f'<div class="outs">made {r1}' in evidence
+    assert '<div popover id="' in evidence and 'role="dialog" aria-label="evidence: 1.23"' in evidence
+
+
+def test_a_ref_input_names_its_result_once_and_only_a_path_is_cut_to_its_file_name():
+    """Review F7 and F8: a result passed by ``$ref`` reads once; on a step's argument line a path the
+    call read, or an absolute one, shows its file name, any other string as written."""
+    from auto_research.report.html import _argument_line, _made_step
+
+    assert _made_step("unit_a:r1", "unit_a:r1", {}, ref=True).count("unit_a:r1") == 1
+    line = _argument_line({"date": "2024/03/01", "ratio": "1/3", "table": "/runs/x/w0/rows.csv",
+                           "read": "inputs/cal.txt"}, None, {"inputs/cal.txt"})
+    assert "2024/03/01" in line and "1/3" in line and "= rows.csv" in line and "= cal.txt" in line
