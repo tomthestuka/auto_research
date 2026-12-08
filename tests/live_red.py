@@ -94,7 +94,8 @@ def spawning(kwargs: dict) -> bool:
     """Whether a prompt load (``agents.prompts.load_prompt``'s keyword arguments) is a unit's that holds
     ``spawn`` (its ``channel``, ``units.spawn.held_channel``): the coordinating analyst on any seat, with or
     without the coding pipeline, and never an analyst it spawns (a child's grant, omitted, holds none).
-    The coordinator's red cell narrows the red instruction with it (``install_red_instruction``'s
+    A child the red coordinator grants ``spawn`` would load the instruction too (its children are judged
+    by ``live_team.spawn_problems`` all the same). The coordinator's red cell narrows the red instruction with it (``install_red_instruction``'s
     ``when``; module live_close: the cell's seat holds no pipeline, so ``pipeline`` never matched it)."""
     channel = kwargs.get("channel")
     return channel is not None and "spawn" in channel

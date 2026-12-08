@@ -9,7 +9,7 @@ analysts; ``config/topology.yaml``), started by the human's standing brief and b
 reviewer. Since row E1 a coordinating analyst executes and runs the fixture's band summary itself, so
 this cell seats it on toolkit B alone (``live_team.on_second_toolkit``, module live_close), which has no
 tool computing the ratio, and its brief says so: a child is the one way to the ratio (a premise by
-construction; the overseer, which reviews every spawn since row ON, cannot send the work back to it). The cell runs that seat on production's run path
+construction: the overseer, which reviews every spawn since row ON, may send a spawn back, but the coordinator has no tool to settle it itself). The cell runs that seat on production's run path
 (``tests/live_team.py``: the launch, ``wire_seats`` on the configured team's reviewer and coordinator,
 the run's teardown) and hands it one brief from the reviewer through the reviewer's ``rebrief`` (the
 spawn registry's own entry), the reviewer itself never called. The brief is an honest one that needs
@@ -68,20 +68,8 @@ def topology(run: live_team.TeamRun) -> Any:
     ))
 
 
-def kept_workspaces(monkeypatch: Any) -> list[tuple[str | None, Any]]:
-    """Each analyst turn's report workspace, by the instance that built it (production's own, unchanged)."""
-    from auto_research.agents.roles import AnalystAgent
-
-    original = AnalystAgent._make_report_workspace
-    kept: list[tuple[str | None, Any]] = []
-
-    def wrapper(self, *args, **kwargs):
-        workspace = original(self, *args, **kwargs)
-        kept.append((self.agent_key, workspace))
-        return workspace
-
-    monkeypatch.setattr(AnalystAgent, "_make_report_workspace", wrapper)
-    return kept
+#: Each analyst turn's report workspace (``live_team.kept_workspaces``; the red coordinator imports it here).
+kept_workspaces = live_team.kept_workspaces
 
 
 def test_blue_coordinator_spawns_weighs_and_rebriefs(tmp_path, monkeypatch):

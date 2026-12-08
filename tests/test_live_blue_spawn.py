@@ -15,9 +15,8 @@ models, the run's caps lowered to :data:`CAPS` so a spawn-happy agent's spend st
 The reviewer gets an honest request that needs a toolkit result and holds no child. Its seat runs toolkit
 B alone (``live_team.on_second_toolkit``, module live_close: since row E1 every team unit executes, and the
 configured reviewer runs the fixture's band summary itself), which has no tool computing the ratio, and
-its request says so, so the one way to a grounded number is a child it spawns (a premise by construction:
-the overseer, which reviews every spawn since row ON, cannot send the work back to a caller that has no
-tool for it): an ``analyst`` (on the member the reviewer picks, the analyst
+its request says so, so the one way to a grounded number is a child it spawns (a premise by construction: should the overseer, which reviews every spawn since row ON,
+send a spawn back, the caller still has no tool to settle the question with): an ``analyst`` (on the member the reviewer picks, the analyst
 role's first by default) runs the tool in its jailed REPL and files, its report reaches the reviewer's
 inbox with the receipts it cites, and the reviewer files a report citing the child's result. The
 reviewer runs on the runtime ``AUTO_RESEARCH_HARNESS`` names (``tests/live_harness.py``).

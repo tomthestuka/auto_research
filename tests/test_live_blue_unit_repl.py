@@ -174,9 +174,9 @@ def test_lv_a_the_reviewer_alone_files_its_own_value_in_the_evidence_box(monkeyp
     store = ReceiptStore.for_run(run_dir(run.run_id))
     band = f"{fixture.TOOLKIT_NAME}.{fixture.PKG_NAME}.{fixture.TOOL_NAME}"
     boxed = evidence_boxes(report, store)
-    own = [h for h in boxed if h.startswith("rev:r")]
+    own = [h for h in boxed if h.startswith("rev:r") and h.endswith("#/ratio")]
     record["evidence_boxes"] = boxed
-    assert own, f"no value of the reviewer's own results is drawn in the evidence box: {boxed}"
+    assert own, f"the reviewer's own ratio (#/ratio) is not drawn in the evidence box: {boxed}"
     receipts = [store.get(h.split("#", 1)[0]) for h in own]
     assert any(r.produced_by == band and r.toolkit == fixture.TOOLKIT_NAME and is_evidence(r) for r in receipts), (
         f"no evidence box holds a band summary result: {[(r.handle, r.produced_by, r.toolkit) for r in receipts]}")
@@ -227,13 +227,12 @@ def test_lv_b_one_analyst_runs_a_tool_of_each_of_its_two_toolkits(monkeypatch):
     from auto_research.provenance.store import is_evidence
     from auto_research.sandbox.workspace import run_dir
     from tests.fixtures import toolkit as fixture
-    from tests.test_live_blue_lead import kept_workspaces
-
+    
     run = live_team.team_run(monkeypatch, "lv_b", folder=log_folder("lv_b"), report_formats=["jsonl"])
     root_b = live_team.second_toolkit()
     root_a = Path(load_orchestration_config()["toolkits"][0]["root"])
     commits = {fixture.TOOLKIT_NAME: head(root_a), live_team.SECOND_TOOLKIT: head(root_b)}
-    workspaces = kept_workspaces(monkeypatch)
+    workspaces = live_team.kept_workspaces(monkeypatch)
     monitor = RunMonitor(chatter=10, jsonl_path=run.ledger, run_id=run.run_id)
     record: dict[str, Any] = {"run_id": run.run_id, "cell": "lv_b", "commits": commits}
     report = raised = None
@@ -276,8 +275,10 @@ def test_lv_b_one_analyst_runs_a_tool_of_each_of_its_two_toolkits(monkeypatch):
         assert all(r.toolkit == toolkit and r.toolkit_commit == commits[toolkit] and is_evidence(r)
                    for r in stamped), f"{tool}'s results stamp another toolkit or commit: {record_of}"
     boxed = evidence_boxes(report, store)
-    cited = {store.get(h.split("#", 1)[0]).produced_by for h in boxed if store.get(h.split("#", 1)[0])}
-    assert {band, spread} <= cited, f"the report does not cite both results in the evidence box: {boxed}"
+    cited = {(store.get(h.split("#", 1)[0]).produced_by, h.split("#", 1)[1]) for h in boxed
+             if "#" in h and store.get(h.split("#", 1)[0])}
+    assert {(band, "/ratio"), (spread, "/pa_range_deg")} <= cited, (
+        f"the report does not draw both asked values (A's /ratio, B's /pa_range_deg) in the evidence box: {boxed}")
     assert all(reaches_the_record(store, h) for h in boxed), "an evidence value's chain does not reach the stored object"
     own = [w for key, w in workspaces if key == WORKER and w is not None]
     assert own and analyst_report_problems(dataclasses.replace(own[-1], written_report=report)) == []

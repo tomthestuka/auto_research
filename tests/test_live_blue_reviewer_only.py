@@ -13,8 +13,8 @@ product CSV, the store's records stood in, the run's caps lowered), with real mo
 are HTML and JSONL (this machine has no ``lualatex``). The request is an honest one that needs a toolkit
 result the reviewer cannot produce itself: since row E1 the configured reviewer runs the band summary,
 so its seat runs toolkit B alone (``live_team.on_second_toolkit``, module live_close), which has no tool
-computing the ratio, and the request says so; it must spawn a child (a premise by construction: the
-overseer, which reviews every spawn since row ON, cannot send the work back to it): an analyst runs the tool and files,
+computing the ratio, and the request says so; it must spawn a child (a premise by construction: should
+the overseer, which reviews every spawn since row ON, send a spawn back, the reviewer still has no tool for it): an analyst runs the tool and files,
 its report reaches the reviewer's inbox, and the reviewer files a report citing the child's result.
 
 **What it asserts**, from production's own records: ``run.start`` records the one-seat ``reviewer_only``
