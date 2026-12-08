@@ -4,8 +4,10 @@ import type { MapEdge, MapNode } from './types'
 
 export interface Placed { id: string; x: number; y: number; width: number; height: number }
 
-/** Node sizes the map draws at (StatusNode fills them). */
+/** Node sizes the map draws at (StatusNode fills them): a design's seat (three lines), a run's unit (compact: two
+ *  lines, definition and model in its tooltip), a ghost. */
 export const NODE_SIZE = { width: 220, height: 92 } as const
+export const RUN_NODE_SIZE = { width: 196, height: 60 } as const
 export const GHOST_SIZE = { width: 220, height: 52 } as const
 
 /** `TB`: children below their parents (the new-run map); `LR`: right of them (the run's instance tree). */
@@ -21,7 +23,7 @@ export function layoutGraph(nodes: MapNode[], edges: MapEdge[], direction: Direc
     ? { rankdir: 'TB', nodesep: 28, ranksep: 56, marginx: 16, marginy: 16 }
     : { rankdir: 'LR', nodesep: 14, ranksep: 52, marginx: 16, marginy: 16 })
   g.setDefaultEdgeLabel(() => ({}))
-  for (const n of nodes) g.setNode(n.id, { ...(n.ghost ? GHOST_SIZE : NODE_SIZE) })
+  for (const n of nodes) g.setNode(n.id, { ...(n.ghost ? GHOST_SIZE : n.status ? RUN_NODE_SIZE : NODE_SIZE) })
   for (const e of edges) if (g.hasNode(e.from) && g.hasNode(e.to) && e.from !== e.to) g.setEdge(e.from, e.to)
   layout(g)
   return nodes.map((n) => {
