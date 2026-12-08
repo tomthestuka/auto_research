@@ -468,7 +468,7 @@ def test_a_real_run_is_launched_watched_steered_stopped_and_resumed_from_the_bro
 #: run this is; this function plays steps 7-8 on it). Unset: the function is skipped.
 RESUME_RUN_ENV = "AR_LV6B_RESUME_RUN"
 #: Stop 2 at this ledger total of the resumed run, and the watchdog's stop (main's ruling for the resume-only rerun).
-RESUME_STOP_USD, RESUME_WATCHDOG_USD = 7.5, 8.0
+RESUME_STOP_USD, RESUME_WATCHDOG_USD = 7.0, 7.5
 
 
 def test_a_stopped_real_run_is_resumed_and_stopped_again_from_the_browser(monkeypatch, browser):
