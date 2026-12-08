@@ -22,8 +22,7 @@ import pytest
 
 from tests.ui_e2e import browser  # noqa: F401 (the fixture)
 
-pytestmark = [pytest.mark.slow,
-              pytest.mark.xfail(strict=True, reason="row E2 (ui_e2e): the browser scaffold tests/ui_e2e.py")]
+pytestmark = pytest.mark.slow
 
 QUESTION = "Tabulate the band ratios of the reduced product and state what they show."
 
