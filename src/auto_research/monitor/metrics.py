@@ -36,6 +36,9 @@ TOKEN_CLASSES = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_wr
 BOXES = ("evidence", "choice", "fixed", "paper", "none", "unknown", "error", "whole")
 #: Who a text is from or to.
 HUMAN, CODER, UNIT = "human", "coder", "unit"
+#: The launch ping's asker (``hitl.router.PREFLIGHT``, spelled here: this module imports no ``hitl``; a test
+#: pins them equal): its question and answer count toward no message.
+PREFLIGHT = "preflight"
 #: The prefix of a ``wait_for_reply`` result that waited (an interrupted call's answer has none).
 _WAITED = "[waited "
 
@@ -207,10 +210,10 @@ def run_metrics(rows: Iterable[Mapping[str, Any]], *, receipts: Any = None,
             jobs["refused"][rule] = jobs["refused"].get(rule, 0) + 1
         elif event == "job.answer":
             jobs["outcome"][str(data.get("job"))] = "answered" if data.get("filed") else "failed"
-        elif event == "channel.message":
+        elif event == "channel.message" and data.get("from") != PREFLIGHT:  # the launch ping is no unit's
             receiver = CODER if data.get("route") == "coder" else _kind(data.get("to"))
             message(_kind(data.get("from")), receiver)
-        elif event == "channel.reply":  # the human's answer to whoever asked (a seat or the coder)
+        elif event == "channel.reply" and actor != PREFLIGHT:  # the human's answer to a seat or the coder
             message(HUMAN, _kind(actor))
         elif event == "coder.ask_human":
             message(CODER, HUMAN)

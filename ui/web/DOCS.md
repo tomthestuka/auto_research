@@ -184,6 +184,12 @@ resume confirmations are centred alertdialogs, not anchored popovers; the read-o
 controls (their names are the tests' contract). The browser tests (`tests/test_ui_e2e.py`) do not cover the runs
 list refetched after a launch answered 500 (the run shows at the 10 s poll anyway); Vitest guards it.
 
+**The launch ping** (the user's ruling, 2026-12-08, row LV6b-P): it proves the run's remote channel, so the page
+shows a question from `preflight` read-only ("answer it on the run's channel"); `openQuery` never picks it, so the
+message box answers the next open question instead (`ConversationPanel.LAUNCH_PING`). A run on `ui` alone has no
+ping. Driven live from the browser by `tests/test_live_blue_ui.py` (row LV6b: launch on `ui` alone, the ping not applicable; steer, `/status`, Stop, Resume, Stop on real models). **Residual** (ruled): a run's page and its link name its question only from `run.start` on, so a launch
+waiting on its channel's ping and a refused launch show the run id where the question goes.
+
 **Commands** (in `ui/web/`, Node 22 from `.nvmrc`): `npm ci` (install scripts off, `.npmrc`), `npm run build`
 (type check, then the bundle), `npx vitest run` (the suite), `npm run dev` (Vite's dev server),
 `npx shadcn@4.24.1 add <component>` (then point its `cn` import at `@/lib/utils`: the CLI's own `cn` package
@@ -367,7 +373,7 @@ session" or the Conversation tab clears it).
   (sender, "waiting for you" when `open`), report (its version, an "Open" link to its `report.html`), reply (its
   `source`: "via Telegram", "via this page", "via the terminal"; the query it answers), notice; text through
   `Segments`. One textbox "Message" and "Send" (Enter sends, Shift+Enter a newline): plain text answers
-  `openQuery(entries)`, the open question or report (`open` true, a `query_id`) of the highest seq, by its
+  `openQuery(entries)`, the open question or report (`open` true, a `query_id`; never the launch ping) of the highest seq, by its
   `query_id` (no open entry: a notice, nothing sent); "/" lists buttons "/status", "/steer", "/stop";
   `/status [question]`, `/steer <unit> <text>`, `/stop` (the page's stop confirmation); another `/word` is refused
   as an unknown command; "Status" sends an empty question. One request at a time; the box is emptied only when the
@@ -522,3 +528,5 @@ Run-view names (plan §4b, as built): region "Team map", region "Overseer", regi
   the duplicate dialog reads "Started 5 minutes ago" (`common/relativeTime.ts`, `now` a parameter; no line without a
   `started`); the report page's provenance "Produced by" cell wraps (see `src/auto_research/report/DOCS.md`).
 - 2026-12-07 — Module ui_e2e row E4: the accepted gaps against the mockup listed under Architecture.
+- 2026-12-08 — Row LV6b-P (module ui_e2e): the launch ping shown read-only (`LAUNCH_PING`, `openQuery` skips it); the residual that a run's page shows its run id where the question goes until `run.start`.
+- 2026-12-08 — Row LV6b (module ui_e2e): the live blue cell `tests/test_live_blue_ui.py` named beside the launch-ping rules.

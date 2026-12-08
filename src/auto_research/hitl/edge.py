@@ -43,6 +43,7 @@ class HumanEdge:
         self.monitor = monitor
         self.run_control = run_control
         self._open: dict[str, asyncio.Future] = {}
+        self._pings: set[str] = set()  # the launch pings in flight on the channel (answered there only)
         self._echoes: set[asyncio.Task] = set()  # echoes in flight when no run control holds them
 
     def __getattr__(self, name: str) -> Any:
@@ -72,8 +73,16 @@ class HumanEdge:
         """The ids of the questions waiting for an answer, oldest first."""
         return [qid for qid, fut in self._open.items() if not fut.done()]
 
+    def pinging(self, query_id: str, live: bool) -> None:
+        """Mark the launch ping ``query_id`` in flight on the channel (``live``) or over: while it is, an answer
+        from the UI for it is refused (the ping proves the channel; the user's ruling, row LV6b-P)."""
+        (self._pings.add if live else self._pings.discard)(query_id)
+
     def answer(self, query_id: str, text: str, *, source: str = UI) -> tuple[bool, str]:
         """Answer an open question from the UI: ``(True, "")`` when taken, else ``(False, reason)``."""
+        if query_id in self._pings:
+            where = _resolve.channel_of(self._inner) or "the run's human channel"
+            return False, f"the launch ping is answered on {where} only: it proves that channel works"
         fut = self._open.get(query_id)
         if fut is None or fut.done():
             return False, f"the question {query_id} is not open (answered, timed out, or never asked)"

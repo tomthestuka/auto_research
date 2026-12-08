@@ -227,7 +227,7 @@ def test_the_launcher_returns_once_the_backend_holds_its_lock(runtime, monkeypat
     monkeypatch.setenv("PYTHONPATH", str(SRC))
     started = time.monotonic()
     pid = detached._default_launcher("q", "r11", detached.run_dir("r11"), chatter=10, report_formats=None,
-                                     human_channel="none")
+                                     human_channel="none", requested_by="python")
     try:
         assert run_lock.held("r11") is True
         assert time.monotonic() - started < 30
@@ -243,7 +243,7 @@ def test_a_backend_that_dies_before_its_lock_is_a_launch_failure_naming_its_log(
     started = time.monotonic()
     with pytest.raises(detached.RunDied) as died:
         detached._default_launcher("q", "r12", detached.run_dir("r12"), chatter=10, report_formats=None,
-                                   human_channel="none")
+                                   human_channel="none", requested_by="python")
     assert time.monotonic() - started < 30  # the child's exit ends the wait, not run_launch_wait_s
     assert died.value.log_path is not None and "boom" in died.value.log_path.read_text()
 

@@ -16,7 +16,7 @@ Faked, and nothing else (the boundaries the in-process slow tests fake too):
 - three groups of the launch's preflight checks (:data:`SKIPPED`), every other check runs as production
   runs it: ``member_media`` (paid: a real call per member), ``anthropic_max_output`` (the Models API
   over the network), ``human_channel`` (a live ping of the person;
-  the scripted connector is the person) and the six ``store_*`` checks (the fixture configuration
+  the scripted connector is the person; a run attended on ``ui`` alone keeps it, not applicable there) and the six ``store_*`` checks (the fixture configuration
   declares no store: these runs hold no store keys, and a store needs its local servers, which this
   harness does not start; the CI leftovers notice runs);
 - the data store's records: every unit's view is the stand-in (``tests.fixtures.store_records``), as
@@ -743,22 +743,28 @@ SKIPPED = {
     "anthropic_max_output": "network: the Models API through the real provider (row CAP)",
     "model_prices": "the fixture configuration's stand-in members (`fake`) are models litellm cannot price; "
                     "calls are priced at litellm's own map",
-    "human_channel": "a live ping of the person at the channel; the scripted connector is the person",
+    "human_channel": "a live ping of the person at the channel; the scripted connector is the person "
+                     "(a run attended on `ui` alone keeps it: production's check reads not applicable there)",
     **{f"store_{name}": "the fixture configuration declares no store, and a store needs its local servers"
        for name in ("config", "servers", "admin", "buckets", "catalog", "integrity")},
 }
 
 
 async def preflight(*, human_handler: Any = None, monitor: Any = None) -> None:
-    """Production's launch checklist (``preflight.build_default_preflight``) without :data:`SKIPPED`."""
+    """Production's launch checklist (``preflight.build_default_preflight``) without :data:`SKIPPED`; a run
+    attended on ``ui`` alone (production's edge with no channel) keeps ``human_channel``, which reads not
+    applicable there (row LV6b-P of ui_e2e)."""
+    from auto_research.hitl.edge import HumanEdge
     from auto_research.preflight import Preflight, build_default_preflight
 
     full, kept = build_default_preflight(human_handler=human_handler), Preflight()
     missing = set(SKIPPED) - set(full.names()) - {"human_channel"}
     if missing:
         raise RuntimeError(f"the harness skips checks production no longer registers: {sorted(missing)}")
+    on_ui = isinstance(human_handler, HumanEdge) and human_handler.inner is None
+    skipped = set(SKIPPED) - ({"human_channel"} if on_ui else set())
     for name, check in full._checks:
-        if name not in SKIPPED:
+        if name not in skipped:
             kept.register(name, check)
     await kept.run_checklist(monitor=monitor)
 

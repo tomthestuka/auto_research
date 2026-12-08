@@ -23,6 +23,8 @@ from typing import Any
 # Events that mean "a human was asked something": a seat's `message(to="human")` (the router's
 # `channel.message` with to=human, E12) and the coder's own raise.
 _HITL_TOOLS = ("channel.message", "coder.ask_human")
+#: The launch ping's asker (``monitor.metrics.PREFLIGHT``): its question is no unit raising the human.
+PREFLIGHT = "preflight"
 
 
 def _as_dict(event: Any) -> dict[str, Any]:
@@ -134,7 +136,8 @@ def build_run_summary(events: Iterable[Any]) -> dict[str, Any]:
             summary["human_rounds"] = data.get("human_rounds")
             ended = data.get("route_end")
 
-        if name in _HITL_TOOLS and (name != "channel.message" or data.get("to") == "human"):
+        if name in _HITL_TOOLS and (name != "channel.message" or (data.get("to") == "human"
+                                                                   and data.get("from") != PREFLIGHT)):
             summary["hitl_raises"] += 1
         elif name.endswith(".tool_result"):
             summary["tool_calls"] += 1

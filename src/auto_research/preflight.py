@@ -23,7 +23,11 @@ from typing import Any
 
 # A check raises on failure (its exception message is surfaced) and returns None on success.
 # It may be sync or async (the human-channel ping awaits a real reply).
-CheckFn = Callable[[], "None | Awaitable[None]"]
+#: A check: raises to fail (``PreflightWarning`` to warn), or returns ``None``, or a note the checklist records
+#: on its line (``data.note``; e.g. "not applicable: …"). A check whose function carries
+#: ``not_run_after_failure`` (a verb, "not sent") is not run once an earlier check failed: its line says so,
+#: naming them, with ``ok`` null (main's ruling #9, row LV6b-P: the launch ping asks nobody for a refused launch).
+CheckFn = Callable[[], "str | None | Awaitable[str | None]"]
 
 
 class PreflightError(RuntimeError):
@@ -81,15 +85,27 @@ class Preflight:
         """
         failures: list[str] = []
         warnings: list[str] = []
+        not_run = 0
         for name, check in self._checks:
             print(f"  [preflight] {name} …", end="", flush=True)
+            verb = getattr(check, "not_run_after_failure", None)
+            if verb and failures:
+                failed = ", ".join(f.split("]")[0].lstrip("[") for f in failures)
+                note = f"{verb}: an earlier check failed ({failed})"
+                not_run += 1
+                print(f" {note}", flush=True)
+                await _record(monitor, f"preflight.{name}", level=3, summary=f"Preflight {name}: {note}",
+                              data={"check": name, "ok": None, "note": note})
+                continue
             try:
                 result = check()
                 if inspect.isawaitable(result):
-                    await result
-                print(" ok", flush=True)
+                    result = await result
+                note = result if isinstance(result, str) and result else None
+                print(f" ok ({note})" if note else " ok", flush=True)
                 await _record(monitor, f"preflight.{name}", level=5,
-                              summary=f"Preflight {name}: ok", data={"check": name, "ok": True})
+                              summary=f"Preflight {name}: ok" + (f" ({note})" if note else ""),
+                              data={"check": name, "ok": True, **({"note": note} if note else {})})
             except PreflightWarning as warning:
                 # Satisfiable but unproven: the run proceeds and the caution is recorded, so a
                 # later failure is read against something that was flagged, not as a surprise.
@@ -104,8 +120,10 @@ class Preflight:
                 await _record(monitor, f"preflight.{name}", level=1,
                               summary=f"Preflight {name}: FAILED",
                               data={"check": name, "ok": False, "error": str(exc)})
-        passed = len(self._checks) - len(failures)
+        passed = len(self._checks) - len(failures) - not_run
         tally = f"Preflight: {passed}/{len(self._checks)} checks passed"
+        if not_run:
+            tally += f", {not_run} not run after a failure"
         if warnings:
             tally += f", {len(warnings)} warning(s)"
         await _record(

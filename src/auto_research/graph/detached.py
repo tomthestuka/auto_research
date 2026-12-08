@@ -347,15 +347,18 @@ def _backend_argv(
     human_channel: str | None,
     topology: str | None = None,
     resume: bool = False,
+    requested_by: str,
 ) -> list[str]:
     """The backend's command line: ``python -m auto_research`` for ``run_id`` (``--resume`` continues it
     from its ledger, on the request, caps and report formats the ledger recorded: a resume's argv names
-    none of them)."""
+    none of them). ``--requested-by`` always names who asked (``requested_by``, required, no default: ``python``
+    for code, ``ui`` for ``run_access``), so the backend records it on ``run.start`` and ``run.resume``."""
     req = _normalize_request(request)
     argv = [sys.executable, "-m", "auto_research"]
     if not resume:
         argv.append(req.question)
-    argv += ["--run-id", run_id, "--chatter", str(chatter), "--human", human_channel or "none"]
+    argv += ["--run-id", run_id, "--chatter", str(chatter), "--human", human_channel or "none",
+             "--requested-by", requested_by]
     if resume:
         argv += ["--resume"]
     else:
@@ -384,6 +387,7 @@ def _default_launcher(
     human_channel: str | None,
     topology: str | None = None,
     resume: bool = False,
+    requested_by: str,
 ) -> int:
     """Spawn the backend (:func:`_backend_argv`) detached and orphaned (``_spawn_orphaned``, so neither a
     killed kernel nor a logout's tree-walking cleanup reaches it) and return its pid once it holds the
@@ -392,7 +396,8 @@ def _default_launcher(
     ``run_launch_wait_s`` (``orchestration.yaml``) raises `RunDied` too."""
     run_directory.mkdir(parents=True, exist_ok=True)
     argv = _backend_argv(request, run_id, chatter=chatter, report_formats=report_formats,
-                         human_channel=human_channel, topology=topology, resume=resume)
+                         human_channel=human_channel, topology=topology, resume=resume,
+                         requested_by=requested_by)
     backend_log = _record(run_directory, _BACKEND_LOG)
     pid = _spawn_orphaned(argv, backend_log)
     await_backend_lock(run_id, run_directory, pid, backend_log)
@@ -532,7 +537,7 @@ async def run_research_nohup(
         relaunched = ledger_end(jsonl) if jsonl.is_file() else 0
         # Off the event loop: the launcher waits for its backend to hold the run's lock (a second or more).
         await asyncio.to_thread(_launcher, request, rid, rdir, chatter=chatter, report_formats=formats,
-                                human_channel=human_channel, resume=True)
+                                human_channel=human_channel, resume=True, requested_by="python")
 
     def _refused_resume() -> None:
         """A resume this call launched that its backend refused (its own ``run.end`` refused, the ledger's
@@ -566,7 +571,8 @@ async def run_research_nohup(
     elif status == "absent":
         topology = topology_file(rdir, topology)
         await asyncio.to_thread(_launcher, request, rid, rdir, chatter=chatter, report_formats=formats,
-                                human_channel=human_channel, topology=topology, resume=resume)
+                                human_channel=human_channel, topology=topology, resume=resume,
+                                requested_by="python")
 
     # Alive (a prior launch still running) or just launched → tail to a terminal state,
     # streaming new monitor events as they land. Follow faster than the status poll when

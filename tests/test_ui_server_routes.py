@@ -428,3 +428,11 @@ def test_a_resume_whose_start_fails_is_500_with_why(tmp_path, monkeypatch):
     _failing_spawn(monkeypatch, OSError(28, "No space left on device"))
     answer = _app().post(f"/api/runs/{RUN_ID}/resume", headers=ORIGIN)
     assert answer.status_code == 500 and "No space left on device" in answer.json()["reason"], answer.text
+
+
+@pytest.mark.slow
+def test_a_run_started_from_python_records_that_python_asked(tmp_path, monkeypatch):
+    """Row LV6b-R: ``run_research`` called from code (here a scripted run, ``tests/ui_server_runs.py``) records
+    ``requested_by: python`` on ``run.start``."""
+    rows = spawn_run(tmp_path, monkeypatch)
+    assert [r["data"].get("requested_by") for r in rows if r["event"] == "run.start"] == ["python"]

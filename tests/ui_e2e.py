@@ -28,7 +28,7 @@ Playwright's Chromium, the UI server on loopback in this process, and a team of 
   context signed in through the sign-in link, then at ``path``); ``restart()`` (the server shut down and
   started again on the same port with a new token, as a person restarting ``python -m ui.server``);
   ``post(path, json=None) -> httpx.Response`` (signed in, with our Origin). On exit: its browser contexts
-  closed, the team's runs stopped, the server shut down.
+  closed, the team's runs stopped (none for ``site(None)``: a live cell stops its own run), the server shut down.
 - ``csp_violations(page) -> list[str]``: a live list of every CSP violation the page reported
   (``securitypolicyviolation`` events and "Refused to" console errors), from the page's first script on
   (every page of a ``Site.open`` context is watched from its creation).
@@ -287,7 +287,7 @@ def team(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario: str) -> Team
 class Site:
     """Production's UI app served on a loopback port in a thread, signed in for each page it opens."""
 
-    def __init__(self, team: Team) -> None:
+    def __init__(self, team: Team | None) -> None:
         from tests.ports import free_ports
 
         self.team = team
@@ -349,13 +349,14 @@ class Site:
             except Exception:  # noqa: BLE001 - a context the test closed
                 pass
         try:
-            self.team.stop_all()
+            if self.team is not None:  # a live cell (no team) stops its own run
+                self.team.stop_all()
         finally:
             self._shutdown()
 
 
 @contextmanager
-def site(team: Team) -> Iterator[Site]:
+def site(team: Team | None) -> Iterator[Site]:
     served = Site(team)
     try:
         yield served

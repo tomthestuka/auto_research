@@ -55,7 +55,8 @@ def _run_link(page, state: str):
 def test_a_run_is_configured_checked_and_launched_from_the_design_view_and_a_duplicate_is_offered(
         tmp_path, monkeypatch, browser):
     """E2-1, E2-7: the default team loads; an edited seat field the launch check refuses is shown on its seat;
-    fixed, Check finds no problem; Launch opens the run's page; the same launch again opens the blocking
+    fixed, Check finds no problem; Launch opens the run's page and the run starts with no launch ping (``ui`` alone);
+    the same launch again opens the blocking
     duplicate popover, whose "Open it" goes to the running run."""
     from tests.ui_e2e import site, team
 
@@ -80,6 +81,12 @@ def test_a_run_is_configured_checked_and_launched_from_the_design_view_and_a_dup
         run_id = re.search(r"/runs/([^/?]+)", page.url)[1]
         expect(_run_link(page, "running")).to_be_visible(timeout=60_000)
         assert crew.running(run_id), "the launched run holds its run lock"
+        # Row LV6b-P (the user's ruling): on ``ui`` alone the launch has no remote channel to prove: production's
+        # ``human_channel`` check runs and passes as not applicable, nothing asked; the run starts.
+        checked = crew.wait_for(run_id, "preflight.human_channel")
+        assert checked["data"].get("ok") is True and "not applicable" in str(checked["data"]), checked["data"]
+        crew.wait_for(run_id, "run.start")
+        assert not [r for r in crew.ledger(run_id) if r["event"] == "channel.message"], "no ping was put"
 
         page.get_by_role("navigation", name="Runs").get_by_role("link", name=re.compile("New run")).click()
         page.get_by_role("textbox", name="Question").fill(QUESTION)
@@ -194,6 +201,10 @@ def test_a_run_is_stopped_and_resumed_from_the_browser(tmp_path, monkeypatch, br
         conversation.get_by_role("textbox", name="Message").fill("done")
         conversation.get_by_role("button", name="Send").click()
         expect(_run_link(page, "finished")).to_be_visible(timeout=120_000)
+        # Row LV6b-R: the launch and the resume went through the UI server's path (``run_access``): ``ui``.
+        rows = crew.ledger(run_id)
+        assert [r["data"].get("requested_by") for r in rows if r["event"] == "run.start"] == ["ui", "ui"]
+        assert [r["data"].get("requested_by") for r in rows if r["event"] == "run.resume"] == ["ui"]
 
 
 def test_a_resume_of_a_run_recorded_in_an_older_shape_is_refused_with_why(tmp_path, monkeypatch):
@@ -269,3 +280,41 @@ def test_a_report_opens_in_a_new_tab_with_its_boxes_popovers_and_figure_under_it
         assert report.evaluate("(img) => img.complete && img.naturalWidth > 0", figure.element_handle()), \
             "the figure loaded"
         assert violations == [], violations
+
+
+def test_a_killed_launchs_ping_is_closed_when_the_run_is_relaunched_on_ui_alone(tmp_path, monkeypatch):
+    """Main's ruling (review 2 #2): a launch killed while its channel ping waited left that question open on the
+    ledger; the next launch of the run, here on ``ui`` alone (where no ping is sent), closes it
+    ``channel.reply.unanswered`` at its start, before its preflight, so the page holds no question for ever."""
+
+    from auto_research import run_access
+    from auto_research.hitl.router import PREFLIGHT, open_queries, question_line
+    from auto_research.monitor import RunMonitor
+    from auto_research.schemas import HumanQuery, ResearchRequest
+    from tests.ui_e2e import _in_thread, team
+
+    crew = team(tmp_path, monkeypatch, "ui_hold")
+    run_id = run_access.run_id_for(ResearchRequest(question=QUESTION), run_access.default_topology())
+    path = run_access.ledger_path(run_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    ping = HumanQuery(kind="blocked", asked_by=PREFLIGHT, message="Reply to confirm this run's human-response "
+                                                                   "channel is live.")
+
+    async def killed_launch() -> None:  # what a launch killed during its channel ping leaves on the ledger
+        monitor = RunMonitor(run_id=run_id, jsonl_path=path, chatter=10)
+        await monitor.record("channel", "channel.message", level=3, actor=PREFLIGHT, summary="the launch ping",
+                             data=question_line(ping))
+
+    _in_thread(killed_launch())  # on its own loop: a module's open Playwright reads as a running loop here
+    assert [q.query_id for q in open_queries(crew.ledger(run_id))] == [ping.id], "premise: the ping is open"
+    try:
+        assert crew.launch(QUESTION) == run_id
+        crew.wait_for(run_id, "run.start")
+        rows = crew.ledger(run_id)
+        closed = [i for i, r in enumerate(rows) if r["event"] == "channel.reply.unanswered"
+                  and r["data"].get("query_id") == ping.id]
+        first_check = next(i for i, r in enumerate(rows) if r["event"].startswith("preflight."))
+        assert len(closed) == 1 and closed[0] < first_check, (closed, first_check)
+        assert open_queries(rows) == []
+    finally:
+        crew.stop_all()

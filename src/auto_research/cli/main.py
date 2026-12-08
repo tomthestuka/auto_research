@@ -10,7 +10,7 @@ import sys
 from typing import Sequence
 
 from auto_research.graph import run_research
-from auto_research.graph.runtime import ResumeRefused, hold_run
+from auto_research.graph.runtime import REQUESTERS, ResumeRefused, hold_run
 from auto_research.hitl.resolve import CHANNELS
 from auto_research.monitor import RunMonitor, default_monitor_jsonl_path, validate_chatter
 from auto_research.run_control import UserInterruptionError
@@ -100,6 +100,13 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--requested-by",
+        choices=REQUESTERS,
+        default="cli",
+        help=("Who asked for this launch or resume, recorded on run.start and run.resume: a launcher "
+              "names itself (the UI server ui, run_research_nohup python); a person typing the command, cli."),
+    )
+    parser.add_argument(
         "--check",
         type=Path,
         metavar="FILE.json",
@@ -169,6 +176,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     topology=args.topology,
                     run_id=run_id,
                     resume=args.resume,
+                    requested_by=args.requested_by,
                     # The CLI and the detached backend own their process, so Ctrl-C / SIGTERM route
                     # to the same interrupt `/stop` uses. A library caller never gets this.
                     install_signal_handlers=True,
