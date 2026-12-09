@@ -709,26 +709,29 @@ def test_data(config: dict | None = None) -> dict[str, Path]:
     return out
 
 
-def data_needs(contract: "ToolkitContract | None" = None) -> tuple[dict[str, list[str]], list[str]]:
+def data_needs(contract: "ToolkitContract | None" = None,
+               root: Path | None = None) -> tuple[dict[str, list[str]], list[str]]:
     """``({data set name: [files naming it]}, problems)``: every ``data("<name>")`` mark in the
     toolkit's package sources, read statically (no test is collected or imported). A mark is
     ``pytest.mark.<data>(...)``, ``mark.<data>(...)`` with ``mark`` imported from pytest (under any
     name), or a name bound to either (``needs = pytest.mark.<data>``); ``<data>`` is the contract's
     ``test_classes.data``. A mark whose name is not one positional string literal is a problem,
-    ``file:line``. A source that does not parse is skipped: the gate judges it."""
+    ``file:line``. A source that does not parse is skipped: the gate judges it. ``root``: the tree to
+    read (default the contract's root), e.g. the worktree a CI test run judges."""
     import ast
 
     contract = contract or toolkit()
+    root = Path(root) if root is not None else contract.root
     marker = contract.test_classes.data
     needs: dict[str, list[str]] = {}
     problems: list[str] = []
-    for package in contract.packages():
-        for path in sorted((contract.root / package).rglob("*.py")):
+    for package in contract.packages(root):
+        for path in sorted((root / package).rglob("*.py")):
             try:
                 tree = ast.parse(path.read_bytes())
             except (SyntaxError, ValueError, RecursionError, MemoryError):
                 continue
-            rel = str(path.relative_to(contract.root))
+            rel = str(path.relative_to(root))
             # Names bound to pytest's `mark`, then names bound to the data mark itself.
             marks = {a.asname or a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
                      and n.module == "pytest" for a in n.names if a.name == "mark"}
