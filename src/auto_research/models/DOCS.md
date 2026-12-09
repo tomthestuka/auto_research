@@ -138,7 +138,7 @@ providers by editing YAML alone
   minimal blast radius. Tool-result clearing is Anthropic-only. This is a *context-window pressure
   valve, not a cost lever*: with
   prompt caching raw history is cheap and any clear breaks the cached prefix. **Live-verified
-  2026-07-28** (`tests/test_live_context_editing.py`): the beta path cleared tool results and
+  2026-07-28** (its live cell retired 2026-12-08: off by ruling B12): the beta path cleared tool results and
   reported them on `context_edits`, and structured output still parses on the beta namespace.
   Clearing ships **off** (`context_mgmt_enabled: false`, ruling B12: each new clear rewrote the
   whole prompt cache, measured).
@@ -885,3 +885,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-12-05 — Row CAP review fixes (main's rulings): a `refusal` stop runs no call of its response (`REFUSED_TURN_ARGUMENTS` on every call, all three adapters, R1); `model_attempt_timeout_s` 900 → 3600 (R2); `anthropic_max_output` asks only our-harness members, each with its own key, under transient retries within `PROBE_TIMEOUT_S`, a silent API refused (R3); Responses trusts an item's own `status`, the position rule only for an item without one (6a/6b).
 - 2026-12-05 — Row AUTH review fixes: an unrelieved login refusal is account-wide (R6); a failed launch refresh warns beside a key, refuses alone (R7, `$CODEX_BIN` stand-in test); the coder blocks the login (R8); `retire_codex_copy`, `release_login`, `Credential.env` out of the repr (#8, #9, #17, #18).
 - 2026-12-05 — Row ON: `overseer` described as every run's seat (no switch), called at the first spawn.
+- 2026-12-08 — The live context-editing cell retired (the path is off by ruling B12); its mentions here and in `env.py` say so.
