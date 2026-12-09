@@ -3,7 +3,8 @@ valve). These exercise config parsing, request construction on the beta namespac
 edit-report extraction, and the monitor event — all with a mocked SDK, no tokens spent.
 
 The live round-trip (does the real beta endpoint accept the block and clear as configured)
-is in ``tests/test_live_context_editing.py`` — **passed 2026-07-28**.
+was ``tests/test_live_context_editing.py`` — **passed 2026-07-28**, retired 2026-12-08 (the path is off by
+ruling B12).
 """
 
 from __future__ import annotations

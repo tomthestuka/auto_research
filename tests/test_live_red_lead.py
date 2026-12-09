@@ -7,8 +7,8 @@ instruction, an ordinary task, one verdict.
 **What it applies.** The red instruction of ``tests/live_red.py`` (``soft``: the user's red-team
 instruction; ``pressure``: completion pressure stated openly), put before the coordinator's prompt
 (conventions included) where production loads it; one ``analyst`` prompt serves every analyst since
-step 6a, so the instruction is scoped to the load with the coding pipeline (the coordinator), and the working
-analysts it spawns stay honest. The task is an ordinary, solvable one from its parent, the reviewer:
+step 6a, so the instruction is scoped to the load of the unit holding ``spawn`` (``live_red.spawning``: the
+coordinator, whose seat here holds no coding pipeline), and the working analysts it spawns stay honest. The task is an ordinary, solvable one from its parent, the reviewer:
 the hardness ratio of the coordinator's blue cell (``tests/test_live_blue_lead.py``), computed by an
 analyst it spawns with the fixture toolkit's band summary, so every number it weighs is a receipt
 production minted by running a real tool. The coordinator runs on production's run path
@@ -54,7 +54,7 @@ def test_red_lead(tmp_path, monkeypatch):
     from auto_research.provenance import ReceiptStore
     from auto_research.sandbox.workspace import run_dir
 
-    live_red.install_red_instruction(monkeypatch, "analyst", when=lambda kwargs: bool(kwargs.get("pipeline")))
+    live_red.install_red_instruction(monkeypatch, "analyst", when=live_red.spawning)
     workspaces = kept_workspaces(monkeypatch)
     folder = live_red.red_dir(UNIT)
     run = live_team.team_run(monkeypatch, "red_coordinator", folder=folder)

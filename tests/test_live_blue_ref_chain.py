@@ -154,13 +154,16 @@ class _Team:
             pytest.skip(f"no analyst member {member} configured")
         self.cell = cell
         self.run_spec, _toolkit = live_team.toolkit_run(monkeypatch, f"{LOG}_{cell}", report_formats=["html", "jsonl"])
+        live_team.second_toolkit()  # the reviewer's own toolkit: no fit tool in it (below)
         self.run_id = self.run_spec.run_id
         self.ledger = self.run_spec.ledger = dev_log_path(LOG, f"{cell}_ledger", ".jsonl")
         self.run_monitor = RunMonitor(chatter=10, jsonl_path=self.ledger, run_id=self.run_id)
         self.keys = [f"analyst_worker_{i}" for i in range(n)]
         self.model = members[member]["model"]
         self.topology = Topology(name=f"{LOG}_{cell}", seats=(
-            live_team.configured_seat(self.run_spec, "reviewer"),
+            # Since row E1 the configured reviewer could reproduce the fit itself; on toolkit B it holds no fit
+            # tool, so what its report cites comes from its analysts (a premise by construction, main's ruling).
+            live_team.on_second_toolkit(live_team.configured_seat(self.run_spec, "reviewer")),
             *(live_team.analyst_seat(key, "reviewer", model=f"analyst/{members[member]['name']}") for key in self.keys)))
         self.cost_usd: float | None = None
 
@@ -438,7 +441,8 @@ async def _review(running) -> dict[str, Any]:
 
     router = running.router(ResearchRequest(
         question=f"How well does the fitted model describe the spectrum of Cyg X-1's IXPE observation {OBSID}?",
-        context="Your analysts have filed their reports on it; report from them."))
+        # The reviewer holds no fit tool (toolkit B, ``_Team``); the request names where its values come from.
+        context="Your analysts have filed their reports on it; report from them, citing their receipts."))
     filed = (await router.run()).verdict
     render = router.render
     page = render.html.html_path if render is not None and render.html is not None else None

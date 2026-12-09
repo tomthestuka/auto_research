@@ -77,7 +77,7 @@ def _coder_member():
     return RoleModelConfig(
         name="coder_concurrency_probe",
         provider=arms.CODER.provider,
-        model=arms.CODER.model,
+        model="deepseek-flash",  # the configured DeepSeek model (CLAUDE.md §6); the parked arm keeps its alias
         harness=arms.CODER_HARNESS,
         base_url=arms.CODER_BASE_URL,
         key_env=arms.CODER_KEY_ENV,
@@ -125,10 +125,10 @@ async def _one_session(index: int) -> dict[str, Any]:
     backend = None
     try:
         backend = _make_backend(_Leg(), root, ledger, _ask_lead, _ask_human)
-        await backend.start()
+        # ``start`` brings the program up on its brief and runs that first turn (coder backends since row K9f).
+        reply = await backend.start(INSTRUCTION)
         row["connected"] = True
         row["connect_s"] = round(time.monotonic() - started, 2)
-        reply = await backend.send(INSTRUCTION)
         row["replied"] = bool((reply or "").strip())
         row["reply_chars"] = len(reply or "")
         # The only proof the author *worked* rather than answered: the tree moved.

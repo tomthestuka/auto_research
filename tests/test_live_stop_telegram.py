@@ -144,7 +144,10 @@ def _live_cell(tmp_path, *, wait_for_answer: bool):
 
     from tests.seats import configured_seat, seated
 
-    with seated(reviewer=configured_seat("analyst")):
+    from tests.live_team import without_retire
+
+    with seated(reviewer=configured_seat("analyst")) as config:
+        without_retire(config)  # the real store: the reviewer retires no real product (main's ruling 2026-12-08)
         with pytest.raises(UserInterruptionError) as caught:
             asyncio.run(asyncio.wait_for(_main(), timeout=900))
 

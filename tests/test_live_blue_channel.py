@@ -86,11 +86,15 @@ def _topology(run):
     from auto_research.schemas.topology import Topology
     from tests import live_team
 
+    # No seat may spawn (module live_close's audit): the pairs talk over the channel, and a spawn would cost an
+    # overseer review (row ON) and the run's one spare agent slot.
+    none = {"grant": {"spawn": [], "author_tools": []}}
     return Topology(name="channel_cell", seats=(
-        live_team.configured_seat(run, "reviewer"), live_team.configured_seat(run, "librarian_io"),
-        live_team.no_authoring(live_team.configured_seat(run, "analyst_lead")),
-        live_team.analyst_seat("analyst_worker_0", "analyst_lead"),
-        live_team.analyst_seat("analyst_worker_1", "analyst_lead"),
+        live_team.configured_seat(run, "reviewer", edits=none),
+        live_team.configured_seat(run, "librarian_io", edits=none),
+        live_team.configured_seat(run, "analyst_lead", brief=None, edits=none),
+        live_team.analyst_seat("analyst_worker_0", "analyst_lead", **none),
+        live_team.analyst_seat("analyst_worker_1", "analyst_lead", **none),
     ))
 
 

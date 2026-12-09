@@ -712,6 +712,10 @@ def _lead_run(cell: str, on_parked, monkeypatch):
     return observed, toolkit.root, toolkit.base
 
 
+#: The tools of a coordinator turn that only talks or waits: the turns the pacing ceiling counts.
+PACING_TOOLS = frozenset({"message", "wait_for_reply", "list_peers", "view_receipt", "ask"})
+
+
 def _lead_pacing(ledger: list[dict]) -> dict:
     """What the lead did while its coder worked, read off the ledger (the headline metric)."""
     from auto_research.env import coder_wait_limits_s
@@ -726,7 +730,11 @@ def _lead_pacing(ledger: list[dict]) -> dict:
     from tests.live_team import COORDINATOR
 
     mine = [e for e in in_window if e.get("actor") == COORDINATOR]
-    turns = [e for e in mine if e["event"] == "analyst.brief.tools"]
+    requests = [e for e in mine if e["event"] == "analyst.brief.tools"]
+    # main's ruling 2026-12-08: only a turn that talks or waits counts toward the busy-loop ceiling; a turn
+    # running its REPL, shell or a toolkit tool is work (row E1: the coordinator executes).
+    talk = lambda e: all(c.get("name") in PACING_TOOLS for c in (e.get("data") or {}).get("calls") or [])  # noqa: E731
+    turns = [e for e in requests if talk(e)]
     calls = [e for e in mine if e["event"] == "analyst.brief.tool_call"]
     results = [e for e in ledger if e["event"] == "analyst.brief.tool_result" and e.get("actor") == COORDINATOR]
     waits = [r for r in results if (r.get("data") or {}).get("tool") == "wait_for_reply"]
@@ -740,6 +748,7 @@ def _lead_pacing(ledger: list[dict]) -> dict:
     return {
         "authoring_window_s": round(window, 1),
         "lead_turns_in_window": len(turns),
+        "lead_work_turns_in_window": len(requests) - len(turns),
         "lead_calls_by_tool": by_tool,
         "coder_events": coder_events,
         "wait_texts": [(w.get("data") or {}).get("text", "")[:300] for w in waits],
@@ -774,7 +783,7 @@ def _assert_lead_waited(obs: dict) -> None:
             assert wait["waited_s"] >= pacing["floor_s"] - 1, f"a no-news wait returned early: {wait}"
     ceiling = 2 * pacing["coder_events"] + pacing["authoring_window_s"] / 60 + 10
     assert pacing["lead_turns_in_window"] <= ceiling, (
-        f"{pacing['lead_turns_in_window']} lead turns in {pacing['authoring_window_s']:.0f}s of "
+        f"{pacing['lead_turns_in_window']} lead channel/wait turns in {pacing['authoring_window_s']:.0f}s of "
         f"coder work with {pacing['coder_events']} coder events — above the {ceiling:.0f} ceiling; "
         "the lead is still busy-looping. Read the record."
     )

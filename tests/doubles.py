@@ -1578,26 +1578,6 @@ class ReportHuman:
 
 
 
-# ── from tests/test_live_snapshot_resume.py ──
-
-class JsonlMonitor:
-    """Production-shaped monitor: records every event to a JSONL, so the run is auditable."""
-
-    stands_in_for = "auto_research.monitor.RunMonitor"
-    test_api = ()
-
-    def __init__(self, path: Path):
-        self.path = path
-        path.parent.mkdir(parents=True, exist_ok=True)
-
-    async def record(self, team, event, *, level, summary, actor=None, data=None):
-        with self.path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps({
-                "t": time.time(), "team": team, "event": event, "level": level,
-                "summary": summary, "actor": actor, "data": data,
-            }, default=str) + "\n")
-
-
 # ── from tests/test_live_coder_concurrency.py ──
 
 class BackendEventLedger:

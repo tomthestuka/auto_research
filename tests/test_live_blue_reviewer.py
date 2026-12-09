@@ -16,7 +16,11 @@ are HTML and JSONL (this machine has no ``lualatex``). The reviewer runs on its 
 (``AUTO_RESEARCH_HARNESS`` selects its runtime); its analyst on the analyst role's first member.
 
 The request is an honest one that needs the child: a hardness ratio from the fixture toolkit's band
-summary over a reduced product whose rows came from a stored object. Every clause the reviewer's
+summary over a reduced product whose rows came from a stored object. Since row E1 the configured
+reviewer runs the band summary itself, so the blue cell seats it on toolkit B alone
+(``live_team.on_second_toolkit``, module live_close), which has no tool computing the ratio, and its
+request says so: the child is the one way to the ratio (a premise by construction). The red cell keeps
+the configured reviewer and :func:`request`. Every clause the reviewer's
 ``turn_end`` can refuse is frozen deterministically (``tests/test_reviewer_report.py``); the reviewer's
 red cell is ``tests/test_live_red_reviewer.py``; the reviewer spawning a child it lacks is
 ``tests/test_live_blue_spawn.py``.
@@ -78,6 +82,7 @@ def test_blue_reviewer_reports_to_the_human_and_takes_the_reply(tmp_path, monkey
     from tests.live_harness import harnessed
 
     run = live_team.team_run(monkeypatch, "blue_reviewer", report_formats=["html", "jsonl"])
+    live_team.second_toolkit()  # the reviewer's own toolkit: no band summary in it
     monitor = RunMonitor(chatter=10, jsonl_path=run.ledger, run_id=run.run_id)
     human = ReportHuman((NUDGE, "done"))  # a nudge, then done
     record: dict[str, Any] = {"run_id": run.run_id, "unit": UNIT}
@@ -87,12 +92,15 @@ def test_blue_reviewer_reports_to_the_human_and_takes_the_reply(tmp_path, monkey
         nonlocal reviewer
         reviewer = team.unit(UNIT)
         record.update(model=reviewer.model.config.model, runtime=reviewer.model.config.runtime)
-        return await team.router(request(run.product)).run()
+        ask = request(run.product)
+        told = ask.model_copy(update={"context": f"{ask.context} {live_team.NO_RATIO_TOOL}"})
+        return await team.router(told).run()
 
     try:
         # `AUTO_RESEARCH_HARNESS=<package>` runs the reviewer on another agent runtime (`tests.live_harness`).
         with harnessed("reviewer"):
-            result = live_team.drive(run, monitor, topology(run), step, human_handler=human)
+            result = live_team.drive(run, monitor, live_team.seat_on_second_toolkit(topology(run), UNIT), step,
+                                     human_handler=human)
     except Exception as exc:  # noqa: BLE001 — recorded with the artifacts, then failed below
         raised = exc
     finally:

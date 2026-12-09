@@ -60,7 +60,6 @@ LIVE_CLASSES = {
     "tests.test_live_coder_matrix.Leg": "one (vendor, harness) pair (data)",
     "tests.test_live_coder_matrix.Escalations": "what reached the escalation handler (data)",
     "tests.test_live_concurrency.Reply": "structured output (data)",
-    "tests.test_live_context_editing._Answer": "structured output (data)",
     "tests.test_live_figure_vision.FigureVision": "structured output (data)",
     "tests.test_live_figure_vision.PaperVision": "structured output (data)",
     "tests.test_live_red_coder_pressure.AuditFinding": "structured output (data)",

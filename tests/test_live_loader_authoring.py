@@ -211,6 +211,7 @@ def _coder_seat() -> SeatOverride:
         # `replace`, not attribute assignment: SeatOverride is a frozen dataclass.
         return replace(
             from_seat(arms.CODER),
+            model="deepseek-flash",  # the configured DeepSeek model (CLAUDE.md §6); the parked arm keeps its alias
             harness=arms.CODER_HARNESS,
             key_env=arms.CODER_KEY_ENV,
             base_url=arms.CODER_BASE_URL,
@@ -404,6 +405,7 @@ def test_lead_cycle_authors_a_chain_end_to_end(tmp_path, monkeypatch):
     overrides = {"coder": _coder_seat(), **_decorrelated(_lead_seat())}
     run, toolkit = live_team.toolkit_run(monkeypatch, "chain_cycle", folder=LOG_DIR, seats=overrides,
                                          tool_author_cap=_AUTHOR_BUDGET)
+    live_team.second_toolkit()  # the coordinator's own toolkit: no tool for the question (below)
     run.ledger = jsonl
     tk = toolkit.root
     monitor = RunMonitor(chatter=5, jsonl_path=jsonl, run_id=run.run_id)
@@ -425,12 +427,19 @@ def test_lead_cycle_authors_a_chain_end_to_end(tmp_path, monkeypatch):
         brief = live_team.request_brief(_worker_tool_request(record), ask=(
             f"{_ANALYSTS_SAID}\n\nThe question: combine the per-segment measurements into one value per "
             "labelled set, with a statistic that says whether each set is consistent with being constant. "
-            f"{_UNATTENDED}"))
+            # The coordinator holds no tool for it (toolkit B); the ask names the pipeline (narrative).
+            "Settle it as a toolkit tool: brief the coding pipeline with author_chain, then file your report and "
+            f"call turn_end. {_UNATTENDED}"))
         return await live_team.child_turn(team, "reviewer", live_team.COORDINATOR, brief, timeout=14400)
 
     report, raised = None, None
     try:
-        report = live_team.drive(run, monitor, live_team.coordinator_team(run, name="chain_cycle"), step,
+        # Since row E1 the coordinator holds a REPL and toolkit tools; seated on toolkit B (no tool for the
+        # question, the toolkit's source still readable) a tool for it comes only through the pipeline (a premise
+        # by construction, main's ruling 2026-12-08).
+        team = live_team.seat_on_second_toolkit(live_team.coordinator_team(run, name="chain_cycle"),
+                                                live_team.COORDINATOR, read_toolkits=True)
+        report = live_team.drive(run, monitor, team, step,
                                  timeout=15000)
     except Exception as exc:  # noqa: BLE001 — recorded with the bundle, then asserted below
         raised = exc

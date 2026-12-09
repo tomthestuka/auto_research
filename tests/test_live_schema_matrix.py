@@ -1,9 +1,8 @@
-"""Opt-in live check: EVERY structured schema we can send, on every provider, WITH tools.
+"""Opt-in live check: every schema production sends as structured output, on every provider, WITH tools.
 
 **Why this exists.** Every earlier live test of the structured path sent a hand-made two-field
-toy schema. The real payloads are an order of magnitude larger — `AnalystReport` carries figure
-citations, `AuthoringDecision` an ordered list of nested `ToolSpec`s — and each provider's strict
-mode rejects schema *shapes*, not sizes: `format: path`, `default` values, unions, deep `$defs`.
+toy schema. The real payloads are larger (the compaction record's nested paper digests), and each
+provider's strict mode rejects schema *shapes*, not sizes: `format: path`, `default` values, unions, deep `$defs`.
 A rejection is a 400 at request time, so it costs one cheap call per schema to know.
 
 Since 2026-08-06 a terminal compose also declares its tools (`tool_choice="none"`), so every one
@@ -34,41 +33,20 @@ from auto_research.models.types import (
     ToolResultMessage,
     ToolResultPart,
 )
-from auto_research.schemas import (
-    AnalystReport,
-    AuthoringDecision,
-    ResearchReport,
-    SearchRequest,
-    ToolReviewVerdict,
-)
-from auto_research.storage import MemoryRecord
+from auto_research.agents.compaction import CompactionSections, LinkSummary
 from tests.dev_logs import dev_log_path
 
 pytestmark = pytest.mark.live
 
-# Every schema reachable from `roles.py`; the ones marked COMPOSE also ride the terminal
-# compose, which is the path that now declares tools.
-#
-# `AuthoringDecision` is **no longer composed by any role** — the lead's turn ends by filing a
-# form, and the harness builds this object from the arguments. The row is kept because it is still
-# the strictest shape this project sends a provider (a required list of nested objects, each with
-# its own nested list), and that shape now travels as `author_chain`'s tool `input_schema`. The
-# input-schema side is measured separately, on all five vendors, by
-# `tests/test_live_lead_providers.py` (formerly test_live_form_shapes); this row keeps the output-schema side from silently
-# regressing while the model class still exists.
-#
-# `_ClarifyReply` was removed from this list on 2026-09-12 with the class it named: the lead no
-# longer answers its coder in a second conversation composed into a schema. `ask_lead` parks the
-# question, the lead's own loop collects it at a safe injection point, and the answer goes back
-# through `drive_coder` as a mid-turn steer. Nothing composes that shape any more, so measuring
-# it on six vendors measured nothing.
+# The schemas production sends as structured output (main's ruling 2026-12-08, module live_close), found in the
+# code (``tests/test_cell_schema_scope.py`` keeps this list equal to it): the compaction fork's record,
+# ``CompactionSections`` (``agents.compaction`` on our loop; the SDK runtimes' forks, ``units.runtime``, send it
+# as Claude's ``output_format`` and Codex's ``outputSchema``), and an open coding link's record, ``LinkSummary``.
+# Retired 2026-12-08 as no longer sent: AnalystReport, AuthoringDecision, ToolReviewVerdict, SearchRequest,
+# MemoryRecord, ResearchReport (reports are written through tools since 2026-11-30; tests/DOCS.md).
 SCHEMAS = [
-    ("AnalystReport", AnalystReport),          # COMPOSE (analyze / lead report terminals)
-    ("AuthoringDecision", AuthoringDecision),  # shape-only: the nested chain, no longer composed
-    ("ToolReviewVerdict", ToolReviewVerdict),  # COMPOSE (colead.review_tool)
-    ("SearchRequest", SearchRequest),
-    ("MemoryRecord", MemoryRecord),
-    ("ResearchReport", ResearchReport),
+    ("CompactionSections", CompactionSections),
+    ("LinkSummary", LinkSummary),
 ]
 
 PROVIDERS = [
@@ -78,7 +56,7 @@ PROVIDERS = [
     # smoke test because its Responses endpoint documents `format` as supported without saying
     # whether `strict` constrains anything, and because a compatibility layer is exactly where a
     # large real schema diverges from a two-field toy.
-    ("deepseek", DeepSeekProvider(), "deepseek-v4-flash"),
+    ("deepseek", DeepSeekProvider(), "deepseek-flash"),
     # Z.AI reaches the same guarantee by the emit-tool route under `auto` rather than `text.format`
     # (`ResponsesVendor.schema_via_tool`), so it belongs in this matrix on equal terms: what
     # matters to a caller is that a valid instance comes back, not which mechanism produced it.
@@ -267,8 +245,8 @@ def test_live_schema_is_accepted_with_tools_declared(
 @pytest.mark.parametrize("provider_name,provider,model", PROVIDERS)
 @pytest.mark.parametrize(
     "schema_name,schema",
-    [("AnalystReport", AnalystReport), ("ToolReviewVerdict", ToolReviewVerdict)],
-    ids=["AnalystReport", "ToolReviewVerdict"],
+    SCHEMAS,
+    ids=[n for n, _ in SCHEMAS],
 )
 def test_live_compose_with_real_schema_after_a_real_trajectory(
     provider_name, provider, model, schema_name, schema
@@ -407,7 +385,7 @@ def test_live_qwen_reasoning_effort_latency(model, reasoning_effort):
         ModelMessage(
             role="user",
             content=(
-                "Emit a minimal schema-valid MemoryRecord for an IXPE Cyg X-1 null result. "
+                "Emit a minimal schema-valid CompactionSections for an IXPE Cyg X-1 null result. "
                 "Use this exact value for every hash field: " + _HASH_LITERAL + "."
             ),
         ),
@@ -421,7 +399,7 @@ def test_live_qwen_reasoning_effort_latency(model, reasoning_effort):
             reasoning_effort=reasoning_effort,
         ).call(
             messages,
-            schema=MemoryRecord,
+            schema=CompactionSections,
             tools=_TOOLS,
             tool_choice="none",
             cache_prefix=True,
@@ -456,7 +434,7 @@ def test_live_qwen_reasoning_effort_latency(model, reasoning_effort):
     )
 
     assert response.parsed is not None
-    MemoryRecord.model_validate(response.parsed)
+    CompactionSections.model_validate(response.parsed)
 
 
 @pytest.mark.skipif(not SCHEMALESS_PROVIDERS, reason="every configured vendor reaches a schema")

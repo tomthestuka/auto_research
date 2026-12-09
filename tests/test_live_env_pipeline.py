@@ -8,8 +8,9 @@ backend resumes from its checkpoint), against a throwaway workspace this test cr
 
 - a clone of the toolkit (``AR_B5_TOOLKIT``, default ``/data/fzhou/research_toolkit``, branch
   ``AR_B5_BRANCH``, default ``ai``) checked out on the authoring branch;
-- a copy of this repository's ``config/`` with only the paths changed (toolkit, runtime dir,
-  run workspaces) and the human's sherpana folder granted read-only;
+- a copy of this repository's ``config/`` with only the paths changed (toolkit, runtime dir, run workspaces),
+  the human's sherpana folder granted read-only, and the reviewer template's ``retire`` tool set taken out
+  (``live_team.without_retire``, module live_close);
 - its own runtime dir, so environments, locks and ledgers land there, never in the real one;
 - the configured ``stores:`` block unchanged: the runs start and use the real store
   (``/xray02/fzhou_db``, made by migration item S11).
@@ -64,6 +65,9 @@ def _workspace(stamp: str) -> tuple[Path, Path]:
     for name in ("orchestration", "models", "code_gate", "model_capabilities"):
         shutil.copy(REPO / "config" / f"{name}.yaml", config / f"{name}.yaml")
     shutil.copytree(REPO / "config" / "units", config / "units")  # the unit definitions (C2)
+    from tests.live_team import without_retire
+
+    without_retire(config)  # the real store: the reviewer retires no real product (main's ruling 2026-12-08)
     text = (config / "orchestration.yaml").read_text()
     real = {k: re.search(rf"^{k}:\s*(\S+)", text, re.M).group(1) for k in ("runtime_dir",)}
     real["toolkit_root"] = re.search(r"^    root:\s*(\S+)", text, re.M).group(1)  # the toolkits: entry

@@ -87,7 +87,9 @@ def test_a_real_coder_runs_the_ci_pipeline_and_reads_the_gates_verdict(leg, make
             reply = await session.drive(session.initial_message + "\n\nWhen your tests pass in your shell, "
                                         "call run_ci and make it pass before you stop.")
             # The test jobs on the tree as the coder left it, before the close resets it.
-            return reply, await run_tests_job(root, session.tool_spec), session.submits_used, session.last_gate
+            # The coder's own worktree since row K2 (``run_ci`` runs there), never the toolkit root.
+            return (reply, await run_tests_job(session.worktree, session.tool_spec, target=session.target),
+                    session.submits_used, session.last_gate)
         finally:
             await session.aclose()
 

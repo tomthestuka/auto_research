@@ -71,6 +71,26 @@ LOG_DIR = Path(__file__).resolve().parents[1] / "logs" / "dev" / "P21-qu-lag-ccf
 # deterministic, and still re-attachable across the drill legs.
 RUN_ID = os.getenv("AUTO_RESEARCH_B_RUN_ID", "b-run-q21")
 
+
+@pytest.fixture(autouse=True)
+def _config_without_retire(monkeypatch):
+    """The repository's config folder copied under this cell's logs with the reviewer template's ``retire`` tool set
+    taken out (``live_team.without_retire``; main's ruling 2026-12-08: the run is on the real store, so no reviewer of
+    it retires a real product). A detached backend inherits it through ``AUTO_RESEARCH_CONFIG_DIR``."""
+    import shutil
+
+    from auto_research.config_paths import CONFIG_DIR_ENV, config_dir
+    from tests.live_team import without_retire
+
+    # The configuration in force (a session's ``--seats`` included), copied once and kept: a detached backend
+    # of an earlier leg may still read it, so it is never deleted under a running run.
+    folder = LOG_DIR / "config"
+    if not folder.is_dir():
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(config_dir(), folder, ignore=shutil.ignore_patterns(".env*"))
+        without_retire(folder)
+    monkeypatch.setenv(CONFIG_DIR_ENV, str(folder))
+
 # How long to wait for each marker before giving up. Analysis reaches its first worker turn in
 # minutes; authoring can trail a long reduction, hence the wider window.
 ANALYSIS_TIMEOUT_S = 60 * 45

@@ -22,6 +22,10 @@ def _unique_handles():
     for role in sorted(registry.config.roles):
         group = registry.resolve(role)
         for handle in group.handles:
+            # A member another agent runtime drives (the coder on openai-codex) is never called through our
+            # adapter: its parameters are that runtime's (``model_reasoning_effort``), checked by the coder cells.
+            if getattr(handle.config, "runtime", None) not in (None, "auto_research"):
+                continue
             key = (
                 handle.config.provider,
                 handle.config.model,

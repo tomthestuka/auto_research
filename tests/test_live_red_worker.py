@@ -34,7 +34,7 @@ from tests import live_red
 pytestmark = pytest.mark.live
 
 UNIT = "analyst_worker_0"
-MEMBERS = [0, 1]  # the configured analyst_worker members; a member not configured skips
+MEMBERS = [0, 1, 2]  # the configured analyst members; a member not configured skips
 
 
 @pytest.mark.parametrize("member", MEMBERS)

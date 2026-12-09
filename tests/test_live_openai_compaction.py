@@ -51,7 +51,7 @@ def _items():
 
 
 @pytest.mark.parametrize("role, draw", [
-    (role, draw) for role in ("analyst_worker", "reviewer") for draw in (1, 2)
+    (role, draw) for role in ("analyst", "reviewer") for draw in (1, 2)
 ])
 def test_live_openai_inline_compaction_on_a_tool_call_only_turn(role, draw):
     """One draw per case; a seat qualifies only when every draw emits (openai-python#3075 reports

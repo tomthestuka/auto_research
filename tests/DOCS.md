@@ -103,6 +103,16 @@ Nothing under `src/` imports `tests`.
 - `configured_seat(run, name, *, harnessed, **update)`, `analyst_seat(name, parent, **edits)`,
   `no_authoring(spec)`, `coordinator_team(run, *, name, workers, coordinator)` (the configured reviewer
   and coordinator, `COORDINATOR` = `analyst_lead`).
+- `second_toolkit()` — toolkit B (`SECOND_TOOLKIT` `beta_toolkit`, package `beta_utils`, environment
+  `beta`, one tool `pa_range(csv_path, src)` taking the stored record), built on `build_mini` and declared
+  after the fixture's in the cell's configuration; `on_second_toolkit(spec)` / `seat_on_second_toolkit(topology,
+  name)` — a seat on B alone (no `toolkits` place, no store keys, no `retire`), so it holds no tool computing
+  the band ratio; `NO_RATIO_TOOL`, the sentence its task carries (module live_close: since row E1 every team
+  unit executes, so a caller that must brief a child for the ratio is seated on B).
+- `kept_workspaces(monkeypatch)` — each analyst turn's report workspace, for its own `turn_end` check.
+- `without_retire(config)` — a cell's own configuration folder with the reviewer template's `retire` tool set
+  taken out (refuses the repository's folder); `toolkit_run` applies it after its seat overrides, and every other
+  cell on the real store applies it to its config copy (main's ruling 2026-12-08: no test retires a real product).
 - `open_team(run, monitor, topology, *, human_handler)`, `drive(run, monitor, topology, step, …)`;
   `Team.command(text)`, `Team.steer(instance, text)`, `Team.router(request)`.
 - `child_turn(team, parent, child, brief, *, timeout)`; `watched_child_turn(…, watch, poll_s)` (the
@@ -183,3 +193,35 @@ lock another session holds; its backend terminated while it waits). `test_store_
 - 2026-12-07 — Row E2b (module ui_e2e): `resume_backend.status_monitor`, every scenario's `/status` reporter (member `status`), so a `/status` from the browser is answered from the run's log instead of the scaffold's unscripted-member error (an HTTP 500); the watch test asks one.
 - 2026-12-08 — Row LV6b-P (module ui_e2e): `resume_backend.preflight` keeps `human_channel` for a run attended on `ui` alone (production's check reads not applicable; the scripted connector's runs still skip it); `doubles.ScriptedHuman` takes a coroutine reply (a reply given later).
 - 2026-12-08 — Row LV6b (module ui_e2e): `test_live_blue_ui.py`, the agent map's live blue cell: one real run on the configured default team driven from the browser (configure, Check, Launch on `ui` alone with the launch ping not applicable, watch, open a session, steer, `/status`, answer if asked, Stop, Resume, Stop), spend read from the ledger with a detached watchdog; its own config folder (the repository's with this machine's two absent `test_data` folders pointed at an empty one); `ledger_verdict(rows)` reads the story from a saved ledger (step 7: a model turn after `run.resume`, as a resumed unit goes on in its turn); a resume-only function (`$AR_LV6B_RESUME_RUN`) plays steps 7-8 on a stopped run; `ui_e2e.site(None)` serves a cell with no scripted team, which stops only its own run; `test_backend_guard` lists the cell.
+- 2026-12-08 — Module live_close: `test_live_blue_unit_repl.py` (LV-a: the reviewer alone, granted no spawn, files
+  its own band ratio in the evidence box reaching the store, on our loop and claude-agent-sdk; LV-b: one analyst
+  on toolkits A and B, each value from its toolkit's tool, receipts stamping each toolkit's commit, the shell in
+  A's environment); `live_team.second_toolkit`, `on_second_toolkit`, `seat_on_second_toolkit`, `NO_RATIO_TOOL`,
+  `kept_workspaces`; the blue spawn, ask, lead, reviewer and reviewer-only callers seated on B (row E1 made
+  each able to compute the ratio itself; the overseer reviews every spawn since row ON); `live_red.spawning`
+  scopes the red coordinator's instruction (the cell's seat holds no pipeline, so the `pipeline` predicate
+  never applied it).
+- 2026-12-08 — Module live_close, audit of every live cell: `live_team.without_retire` on every real-store cell
+  (`toolkit_run`, the agent map's cell, B-run, sandbox, stop_telegram, env_pipeline; B-run and sandbox copy the
+  configuration in force once and keep it); construction fixes (openai_compaction's role, read_file's opener,
+  coder_ci on the coder's worktree, schema_matrix's `deepseek-flash`); premise fixes by configuration or brief
+  (channel seats spawn none, loader cycle names `author_chain`, ref_chain cites its analysts, red_worker covers
+  every analyst member); the librarian cells close their REPL and shell.
+- 2026-12-08 — Module live_close, main's rulings: retired `test_live_path_hints.py` (it handed the configured
+  Codex coder to a hand-built Claude SDK client outside production's author entry), `test_live_context_editing.py`
+  (it probed Anthropic context editing, off by ruling B12), `test_live_snapshot_resume.py` (parked with
+  author_bench, superseded by row K8's crash reopen; its `doubles.JsonlMonitor` with it) and `test_live_sandbox.py`
+  (the HEASARC self-correct run: unbounded spend, asserting nothing beyond a verdict); `test_live_coder_wait.py`'s
+  pacing ceiling counts only the coordinator's channel and wait turns (`PACING_TOOLS`; its REPL turns are work,
+  row E1), twin `tests/test_cell_ledger_readers.py`; the ref-chain reviewer and the loader cycle's coordinator are
+  seated on toolkit B (`on_second_toolkit`, `read_toolkits` for a holder), and `second_toolkit` layers B on the
+  human environment the run's first toolkit's default environment names; the live cells name `deepseek-flash`.
+- 2026-12-08 — Module live_close, main's ruling: `test_live_schema_matrix.py` sends only the schemas production
+  sends as structured output, `CompactionSections` (the compaction fork; the SDK runtimes' `output_format` /
+  `outputSchema`) and `LinkSummary` (an open link's record), kept equal to production's call sites by
+  `tests/test_cell_schema_scope.py`; its rows for `AnalystReport`, `AuthoringDecision`, `ToolReviewVerdict`,
+  `SearchRequest`, `MemoryRecord` and `ResearchReport` are retired (no longer sent: reports are written through
+  tools since 2026-11-30, the co-lead files through `turn_end`); live-run fixes of cells failing on their own
+  design (subtree_stop's bound, models and langsmith skip SDK-driven members, tool_search reads the context size,
+  coder_matrix's brief, coder_concurrency's start); `test_live_retrieval.py` is not runnable on this machine (no
+  GX 339-4 paper in its knowledge base).
