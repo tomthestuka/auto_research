@@ -2244,3 +2244,10 @@ periods, one clause per ruling; detail in git history.
   command names parse, other `/` text is an answer; More fields keeps RJSF; the sidebar folds below xl and while a
   panel is open unless chosen; the map fits beside the panel at a readable zoom; `scripts/ui_look.py` tracked; the
   merge shipped untracked bundle files, caught on main and guarded (`test_every_file_the_bundle_loads_is_committed`).
+- 2026-12-09 — **Module live_close merged:** the unit-REPL cells (LV-a, LV-b) and a premise audit of all 60 live cells
+  (row E1 broke five blue cells' premise, fixed by seating the caller on a second fixture toolkit; the red coordinator
+  cell had never applied its red instruction; read_file, coder_ci and two retired ids fixed; real-store cells' reviewer
+  without `retire`; four dead cells retired); tiers 1+2 live ≈ $28.6, no production failure; `blue_subtree_stop`
+  stays model-dependent (its coordinator honestly waits), its premise awaiting a ruling. Rulings (user): no paths or
+  folders for test data, the formal store only (module data_sets, in progress); finish the paused nustar-l2 branch
+  first; verdicts from logs read in full by reader subagents, never grep.
