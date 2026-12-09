@@ -459,6 +459,31 @@ class DataPin(BaseModel):
     record: dict[str, str]
 
 
+def pin_data_sets(store, declared: Mapping[str, Any]) -> tuple[dict[str, DataPin], list[str]]:
+    """``(pins, missing)``: each data set ``declared`` (name → ``toolkit_contract.DataSet``) pinned to the
+    product ``store`` holds as "current" for its (bucket, kind, subject) and that product's latest
+    ``recipe.json`` version in the catalog; the names with no current product (or none with a recorded
+    ``recipe.json``) are ``missing``, sorted. One catalog read with the store's admin login
+    (``catalog.connect``): a store that does not answer raises its client's error, a run incident at
+    the launch (module data_sets)."""
+    from auto_research.store import catalog
+    from auto_research.store.reconcile import RECIPE_FILE
+
+    pins: dict[str, DataPin] = {}
+    with catalog.connect(store.admin_dsn(), autocommit=True) as conn:
+        for name, entry in declared.items():
+            row = conn.execute(
+                "SELECT o.store, o.bucket, o.key, o.version_id, c.recipe_hash FROM catalog.current c "
+                "JOIN catalog.object o ON o.recipe_hash = c.recipe_hash "
+                "WHERE c.bucket = %s AND c.kind = %s AND c.subject = %s AND o.key LIKE %s "
+                "ORDER BY o.id DESC LIMIT 1",
+                (entry.bucket, entry.kind, entry.subject, "%/" + RECIPE_FILE)).fetchone()
+            if row is not None:
+                pins[name] = DataPin(bucket=entry.bucket, kind=entry.kind, subject=entry.subject, recipe_hash=row[4],
+                                     record=dict(zip(("store", "bucket", "key", "version_id"), row[:4])))
+    return pins, sorted(set(declared) - set(pins))
+
+
 class ValidationRefused(RuntimeError):
     """The brief's validation data cannot be copied for a reason of the brief's own (too large, a
     recipe the run's catalog refuses): the lead's to fix, never a fault outside the change."""
@@ -1088,4 +1113,4 @@ __all__ = ["CIStore", "LIFE_LOCK", "check_ci_leftovers", "leftover_folders", "PA
            "StoreTools",
            "validation_problems", "PLUGIN_NAME", "PLUGIN_SOURCE",
            "PRODUCER", "READER", "READER_PREFIX", "SEED_KIND", "SEED_MAX_BYTES", "SEED_TOOL",
-           "SeedRefused", "mirror_of", "store_tools", "throwaway"]
+           "SeedRefused", "mirror_of", "pin_data_sets", "store_tools", "throwaway"]

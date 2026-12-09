@@ -111,7 +111,6 @@ agent_fs_readonly:            # subset of agent_fs_allow the jail mounts read-on
   - /path/to/conda/envs/analysis     # a human_envs prefix
   - /path/to/heasoft/x86_64-...      # HEADAS
   - /path/to/CALDB                   # CALDB
-test_data: {}                 # {name: folder} the toolkit's data("<name>") tests read; bound read-only into the gate's test run only
 
 # ── Data stores (step 0b): objects over S3 + a Postgres catalog; config/DOCS.md `stores` ──
 stores:

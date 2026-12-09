@@ -85,7 +85,7 @@ orchestration.yaml stores: ──► config.stores()  (bound once per process, l
   the temp root (a jail may bind host `/tmp`) and outside every jail mount (an abstract socket would be
   reachable from a net-sharing jail). No folder a jail may bind (every folder a unit's reach may name,
   `units.reach.standing_roots`: the runs folder, the papers, the software; the toolkit roots;
-  `test_data`, `human_envs`, `env_externals` roots, the runtime dir) meets `root`,
+  `human_envs`, `env_externals` roots, the runtime dir) meets `root`,
   `state_dir` or `socket_dir` (`store_config`; `store_servers` starts no store it refuses): tools reach
   the store through S3 only. Folders are compared after resolving symlinks.
 - **Revocation lag 0** (`--iam-standalone-policy-cache-ttl 0`, probe P5): a key or policy change applies
@@ -828,6 +828,15 @@ gate process (host)                                    the CI test run (bwrap --
   `READER_PREFIX`, `ENV_CALLS`, `ENV_S3_SOCKET`, `PRODUCER`, `READER`, `SEED_KIND`, `SEED_TOOL`,
   `SEED_MAX_BYTES`, `PARENT_ROOT`, `LIFE_LOCK`, `SWEEP_GRACE_S`; `ci_parent()`, `sweep_leftovers()`;
   `SeedRefused`.
+- **Data set pins** (module data_sets, row DS1). `pin_data_sets(store, declared) -> (pins, missing)`:
+  each declared data set (name → `toolkit_contract.DataSet`) pinned to the product `store` holds as
+  "current" for its (bucket, kind, subject) and that product's latest `recipe.json` row in
+  `catalog.object` (`DataPin {bucket, kind, subject, recipe_hash, record {store, bucket, key,
+  version_id}}`); a name with no current product (or none with a recorded `recipe.json`) is missing,
+  sorted. One catalog read on the admin login through `catalog.connect`: a store that does not answer
+  raises its client's error, a run incident at the launch. A pin is a value: "current" moved later is
+  not followed. The launch pins through `toolkit_contract.resolve_data_pins` and records the pins on
+  `run.start`; a resume binds the recorded ones.
 - **Manifest store names** (main's ruling B). `undeclared_store_names(root, packages, declared)`: a
   `writes`/`reads` entry naming a store the configuration does not declare; refused by the gate's
   `structural.argument_kinds` (the touched packages) and by the launch item `store_config` (every declared
@@ -1269,3 +1278,4 @@ current behaviour; this list keeps each one-line.
 - 2026-12-08 — Module retire, row RT5: `retirements(run_id)` (sync, `Retirement` records for the report) and `size_text`; one query shared with `run_retirements`.
 - 2026-12-08 — Module retire, review fixes F1, F2a, F3, F4, F6 (`logs/dev/reviews/retire.md`): `claim` answers a unit-retired recipe `retired` until its deletion is recorded (`_retire_deleted`; F1); a unit's retire of a nondeterministic product refused by the catalog and by `reproducible_problem` and the core (`nondeterministic`; F3); `products_being_made_from` (a live claim's recipe inputs, F2a); a raced `catalog.retire` refusal raised as its rule (`_refusal_now`), an unanswered listing or delete as `StoreUnreachable`, the CLI printing it (F4); `space_refusal(..., own=)` (F6). The residual of a cut-short unit retire claimed again is closed by F1.
 - 2026-12-08 — Module retire, main's ruling F2(b): `products_in_use` takes a version `None` as every version of its key (an open call's unpinned record).
+- 2026-12-09 — Module data_sets, row DS1: `ci.pin_data_sets` (a toolkit's declared data sets pinned to their current products' `recipe.json` versions); DS3: the placement check no longer reads config `test_data` (retired).

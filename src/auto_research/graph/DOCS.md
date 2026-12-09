@@ -288,15 +288,23 @@ nothing re-spawns recursively.
   seats (bounded), the units' ends, REPLs, coding sessions left open (C2c), the units' processes (each
   shell, each opener and each unit's `/tmp`), the run's toolkit views (`toolkit.view.release_error` on a
   failure), the store keys, the human channel.
-- `RunLaunch(run_id, monitor)` — the launch step and its end as one seam (S13a): `start()` →
+- `RunLaunch(run_id, monitor, recorded_ci=None)` — the launch step and its end as one seam (S13a): `start()` →
   the configuration read once (`.orch`), `bind_run_contract`, `bind_run_stores`,
-  `start_run_stores`; `hold(control)` gives the run control its keys; `revoke()` (recorded, never
+  `start_run_stores`, `bind_run_data_sets` (`recorded_ci`: a resume's recorded `toolkit_ci`); `hold(control)` gives the run control its keys; `revoke()` (recorded, never
   raised, idempotent); `release()`; `end()` = revoke, then release; an async context manager too.
   Live cells driving units outside the run use it (`tests/live_store.run_stores`).
 - `bind_run_contract(orch, run_id)` / `release_run_contract`, `bind_run_stores` / `release_run_stores` —
   the toolkit contract and the `stores:` block bound for the run from the configuration read once;
   a second run of the process declaring another contract or store block is refused, one with the same
   shares it (and the toolkits' CI declarations the running runs bound). `bind_run_report_jobs`.
+- `async bind_run_data_sets(orch, run_id, monitor, recorded=None)` (module data_sets) — after the store
+  launch step's reconcile and before the preflight: a fresh launch pins each toolkit's `ci.yaml` data sets
+  to the current products of the mirrored store (`toolkit_contract.resolve_data_pins`; a store that does
+  not answer recorded `store.launch.error` and raised); a resume binds the pins its `run.start` recorded
+  (`recorded`) and never resolves again. While another run of the process holds the contract, a fresh
+  launch shares its pins and a resume recording others is refused. `run.start`'s `toolkit_ci` is
+  `toolkit_contract.data_sets_record` (`{toolkit: {sha256, jobs, data_sets: {name: DataPin}}}`); a
+  missing set is refused by preflight `toolkit_data_sets`.
 - `async start_run_stores(run_id, keys, monitor)` — per bound store: started when local
   (`store.launch`), required ready, the dead runs' keys swept (`sweep_dead_runs`), then reconciled as
   the run's own reconciler login (`RECONCILER_UNIT`, `store.reconcile`), then, on that login, every
@@ -471,3 +479,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-08 — Row LV6b-R D1 (module ui_e2e): `requested_by` a required keyword of `_backend_argv` and `_default_launcher`, no default (main's ruling D1: a launcher that forgets it fails instead of recording `python`).
 - 2026-12-08 — Module retire, row RT2: `start_run_stores` completes a unit's cut-short retire after the reconcile pass (`store.retire.complete_unit_retires` on the run's reconciler login), each a `store.retire.completed` line.
 - 2026-12-08 — Module retire, row RT5: the router's render reads the run's retirements (`store.retire.retirements`, when the run bound stores) at each attempt; `_publish` passes them to `publish_report(retired=)`, `_human` to `report_message(retired=)`.
+- 2026-12-09 — Module data_sets, row DS1: `bind_run_data_sets` (the toolkits' data sets pinned at a fresh launch after the store reconcile, a resume's bound as recorded), `RunLaunch(recorded_ci=)`, `run.start` `toolkit_ci.<toolkit>.data_sets`.

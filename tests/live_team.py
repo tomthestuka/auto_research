@@ -49,7 +49,7 @@ CAPS = {"max_agents": 6, "max_depth": 2}
 #: Orchestration keys the fixture's configuration owns (its toolkit, environments, reach and stores);
 #: every other key is the repository's.
 _FIXTURE_KEYS = {"toolkits", "human_envs", "env_externals", "agent_fs_allow", "agent_fs_readonly",
-                 "test_data", "stores", "runtime_dir", "papers_dir", "report_formats", "human_channel"}
+                 "stores", "runtime_dir", "papers_dir", "report_formats", "human_channel"}
 
 LOG_ROOT = Path(__file__).resolve().parents[1] / "logs" / "dev" / "lv6a"
 
@@ -164,7 +164,7 @@ def analyst_seat(name: str, parent: str, **edits: Any) -> Any:
 #: branch) at this commit (default the branch's tip).
 BRANCH_ENV, COMMIT_ENV = "AUTO_RESEARCH_LV6_TOOLKIT_BRANCH", "AUTO_RESEARCH_LV6_TOOLKIT_COMMIT"
 #: Orchestration keys a coding cell's configuration sets; every other key is the configuration's.
-_CODING_KEYS = {"runtime_dir", "toolkits", "agent_fs_allow", "test_data"}
+_CODING_KEYS = {"runtime_dir", "toolkits", "agent_fs_allow"}
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -245,7 +245,6 @@ def toolkit_run(monkeypatch: Any, cell: str, *, toolkit: str = "research_toolkit
                         for t in repo["toolkits"]]
     orch["agent_fs_allow"] = [str(clone), *[p for p in repo.get("agent_fs_allow") or []
                                             if Path(p) != Path(contract["root"]) and Path(p).exists()]]
-    orch["test_data"] = {k: v for k, v in (repo.get("test_data") or {}).items() if Path(v).is_dir()}
     orch.update({**caps, **overrides})
     (config / "orchestration.yaml").write_text(yaml.safe_dump(orch, sort_keys=False), encoding="utf-8")
     monkeypatch.setenv(CONFIG_DIR_ENV, str(config))
