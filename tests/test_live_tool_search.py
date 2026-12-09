@@ -136,7 +136,13 @@ def test_live_tool_search_defers_and_discovers(monkeypatch, provider_name, provi
     # cache ([I5] subtracts cached tokens), so comparing it across two calls measures whichever
     # happened to hit a warm prefix, not the tool payload: observed 2026-08-06, an all-resident
     # baseline reporting 443 "input" tokens against a 35k prompt after an earlier identical run.
+    # Since row C2 (2026-12-02) usage is the final, billed usage of every server pass of a request (a tool
+    # search adds passes), so resident context is the request's size as compaction reads it,
+    # ``ModelResponse.prompt_size()`` (Anthropic: ``message_start``); the billed sum is logged beside it.
     def _sent(resp) -> int:
+        return resp.prompt_size()
+
+    def _billed(resp) -> int:
         return resp.usage.input_tokens + resp.usage.cache_read_tokens
 
     log = dev_log_path("tool-search", f"live_tool_search_{provider_name}", ".json")
@@ -145,6 +151,8 @@ def test_live_tool_search_defers_and_discovers(monkeypatch, provider_name, provi
             {
                 "deferred_input_tokens": _sent(deferred),
                 "loaded_input_tokens": _sent(loaded),
+                "deferred_billed_tokens": _billed(deferred),
+                "loaded_billed_tokens": _billed(loaded),
                 "deferred_uncached": deferred.usage.input_tokens,
                 "loaded_uncached": loaded.usage.input_tokens,
                 "provider_parts": deferred.provider_parts,

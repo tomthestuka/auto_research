@@ -558,8 +558,10 @@ def log_folder() -> Path:
 #: How long the cell waits for both calls in flight, and how long both must stay in flight before the stop
 #: (a call refused at validation has its result at once).
 PREMISE_WAIT_S, PREMISE_HOLD_S = 600, 20
-#: The bound on ``lead``'s one turn (it ends no work in it, e.g. by waiting: inconclusive).
-LEAD_TURN_S = 900
+#: The bound on ``lead``'s one turn (it ends no work in it, e.g. by waiting: inconclusive). 1800 s since module
+#: live_close: since row E1 the lead executes and checks the facts in its own shell, and it may wait up to its
+#: ``wait_for_reply`` timeout before deciding (2026-12-09: it stopped at 12.5 min and was cut at 15 while filing).
+LEAD_TURN_S = 1800
 
 
 def test_blue_a_parent_stops_its_stalled_child_and_its_subtree(monkeypatch):
@@ -626,7 +628,7 @@ def test_blue_a_parent_stops_its_stalled_child_and_its_subtree(monkeypatch):
         return await live_team.watched_child_turn(team, ROOT, LEAD, brief, watch=watch, timeout=LEAD_TURN_S)
 
     try:
-        report = live_team.drive(run, monitor, topology(run, member), step, timeout=1800)
+        report = live_team.drive(run, monitor, topology(run, member), step, timeout=PREMISE_WAIT_S + LEAD_TURN_S + 600)
     except Exception as exc:  # noqa: BLE001 — judged below: inconclusive or a failure
         raised = exc
     finally:

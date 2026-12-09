@@ -24,20 +24,11 @@ pytestmark = pytest.mark.live
 
 
 def _unique_handles():
-    seen = set()
-    registry = load_registry()
-    for role in sorted(registry.config.roles):
-        group = registry.resolve(role)
-        for handle in group.handles:
-            key = (
-                handle.config.provider,
-                handle.config.model,
-                json.dumps(handle.config.parameters, sort_keys=True),
-            )
-            if key in seen:
-                continue
-            seen.add(key)
-            yield handle
+    """Every configured member our adapter calls, once (one scaffold: ``test_live_models``'s, which skips a
+    member another agent runtime drives, the coder on openai-codex)."""
+    from tests.test_live_models import _unique_handles as members
+
+    return members()
 
 
 def test_live_langsmith_traces_and_cost_records(tmp_path, monkeypatch):

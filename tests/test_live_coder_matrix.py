@@ -390,7 +390,7 @@ async def _run_leg(leg: Leg, root: Path, monitor: _Monitor, escalations: Escalat
 
 def _matrix_spec():
     """A small real `ToolSpec`: the seed turn's shape without a science-stack dependency."""
-    from auto_research.schemas import ProposedCheck, ToolSpec, ValidationDataset
+    from auto_research.schemas import ProposedCheck, ToolArgument, ToolReturn, ToolSpec, ValidationDataset
     from tests.live_store import STAND_IN_RECORD
 
     return ToolSpec(
@@ -420,6 +420,10 @@ def _matrix_spec():
                 description="A three-row CSV with a header must report three rows.",
             )
         ],
+        # Required on every tool brief since row RC (F9a, 2026-11-24), each return with its role (row VB).
+        arguments=[ToolArgument(name="path", kind="path", type="str", description="The CSV product to count.")],
+        returns=[ToolReturn(key="rows", type="int", description="Data lines, header excluded.", role="measured"),
+                 ToolReturn(key="path", type="str", description="The path given.", role="echo")],
     )
 
 
