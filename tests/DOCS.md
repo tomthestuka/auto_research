@@ -216,3 +216,12 @@ lock another session holds; its backend terminated while it waits). `test_store_
   row E1), twin `tests/test_cell_ledger_readers.py`; the ref-chain reviewer and the loader cycle's coordinator are
   seated on toolkit B (`on_second_toolkit`, `read_toolkits` for a holder), and `second_toolkit` layers B on the
   human environment the run's first toolkit's default environment names; the live cells name `deepseek-flash`.
+- 2026-12-08 — Module live_close, main's ruling: `test_live_schema_matrix.py` sends only the schemas production
+  sends as structured output, `CompactionSections` (the compaction fork; the SDK runtimes' `output_format` /
+  `outputSchema`) and `LinkSummary` (an open link's record), kept equal to production's call sites by
+  `tests/test_cell_schema_scope.py`; its rows for `AnalystReport`, `AuthoringDecision`, `ToolReviewVerdict`,
+  `SearchRequest`, `MemoryRecord` and `ResearchReport` are retired (no longer sent: reports are written through
+  tools since 2026-11-30, the co-lead files through `turn_end`); live-run fixes of cells failing on their own
+  design (subtree_stop's bound, models and langsmith skip SDK-driven members, tool_search reads the context size,
+  coder_matrix's brief, coder_concurrency's start); `test_live_retrieval.py` is not runnable on this machine (no
+  GX 339-4 paper in its knowledge base).
