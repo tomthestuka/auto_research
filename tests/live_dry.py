@@ -19,7 +19,7 @@ harnesses) are refused where our side first sends the process a model turn (``se
 ``drive``), after their process started in its jail. Loopback stays open: the local store, its
 Postgres, the door. Preflight's one paid check (``member_media``) is passed over, so a cell that
 enters through ``run_research`` reaches its units' first model call (and any check named in
-``AUTO_RESEARCH_LIVE_DRY_PASS``, e.g. ``toolkit_test_data`` on a host without the test data); a detached backend
+``AUTO_RESEARCH_LIVE_DRY_PASS``, e.g. ``toolkit_data_sets`` on a store lacking a data set); a detached backend
 (``run_research_nohup``) starts with this module installed, its refusals read back by the test.
 
 The report: a test that reached a refused request is reported passed, with its first refused
