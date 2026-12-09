@@ -387,12 +387,14 @@ def toolkit_run(monkeypatch: Any, cell: str, *, toolkit: str = "research_toolkit
     head = fresh_clone(Path(contract["root"]), branch, os.environ.get(COMMIT_ENV) or None, clone)
     config = base / "config"
     shutil.copytree(source, config, ignore=shutil.ignore_patterns(".env*"))
-    without_retire(config)  # the real store: no reviewer of the cell retires a real product
     if seats:
         from tests.seats import write_config_dir
 
         write_config_dir(config, {role: (list(v) if isinstance(v, list) else [v]) for role, v in seats.items()},
                          source=source)
+    # After the seat overrides (``write_config_dir`` copies ``units/`` from the source again): the real store, so
+    # no reviewer of the cell retires a real product (main's ruling 2026-12-08).
+    without_retire(config)
     orch = {k: v for k, v in repo.items() if k not in _CODING_KEYS}
     orch["runtime_dir"] = str(base / "runtime")
     orch["toolkits"] = [{**t, "root": str(clone), "authoring_branch": branch} if t["name"] == toolkit else t

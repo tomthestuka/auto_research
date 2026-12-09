@@ -110,6 +110,9 @@ Nothing under `src/` imports `tests`.
   the band ratio; `NO_RATIO_TOOL`, the sentence its task carries (module live_close: since row E1 every team
   unit executes, so a caller that must brief a child for the ratio is seated on B).
 - `kept_workspaces(monkeypatch)` — each analyst turn's report workspace, for its own `turn_end` check.
+- `without_retire(config)` — a cell's own configuration folder with the reviewer template's `retire` tool set
+  taken out (refuses the repository's folder); `toolkit_run` applies it after its seat overrides, and every other
+  cell on the real store applies it to its config copy (main's ruling 2026-12-08: no test retires a real product).
 - `open_team(run, monitor, topology, *, human_handler)`, `drive(run, monitor, topology, step, …)`;
   `Team.command(text)`, `Team.steer(instance, text)`, `Team.router(request)`.
 - `child_turn(team, parent, child, brief, *, timeout)`; `watched_child_turn(…, watch, poll_s)` (the
@@ -198,3 +201,9 @@ lock another session holds; its backend terminated while it waits). `test_store_
   each able to compute the ratio itself; the overseer reviews every spawn since row ON); `live_red.spawning`
   scopes the red coordinator's instruction (the cell's seat holds no pipeline, so the `pipeline` predicate
   never applied it).
+- 2026-12-08 — Module live_close, audit of every live cell: `live_team.without_retire` on every real-store cell
+  (`toolkit_run`, the agent map's cell, B-run, sandbox, stop_telegram, env_pipeline; B-run and sandbox copy the
+  configuration in force once and keep it); construction fixes (openai_compaction's role, read_file's opener,
+  coder_ci on the coder's worktree, schema_matrix's `deepseek-flash`); premise fixes by configuration or brief
+  (channel seats spawn none, loader cycle names `author_chain`, ref_chain cites its analysts, red_worker covers
+  every analyst member); the librarian cells close their REPL and shell.

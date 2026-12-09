@@ -34,15 +34,17 @@ def _config_without_retire(monkeypatch):
     it retires a real product)."""
     import shutil
 
-    from auto_research.config_paths import CONFIG_DIR_ENV, repo_config_dir
+    from auto_research.config_paths import CONFIG_DIR_ENV, config_dir
     from tests.live_team import without_retire
 
+    # The configuration in force (a session's ``--seats`` included), copied once and kept: a detached backend
+    # of an earlier leg may still read it, so it is never deleted under a running run.
     folder = LOG_DIR / "config"
-    if folder.exists():
-        shutil.rmtree(folder)
-    folder.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(repo_config_dir(), folder, ignore=shutil.ignore_patterns(".env*"))
-    monkeypatch.setenv(CONFIG_DIR_ENV, str(without_retire(folder)))
+    if not folder.is_dir():
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(config_dir(), folder, ignore=shutil.ignore_patterns(".env*"))
+        without_retire(folder)
+    monkeypatch.setenv(CONFIG_DIR_ENV, str(folder))
 
 
 def _log(name: str, data: dict) -> None:

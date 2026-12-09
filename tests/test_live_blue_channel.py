@@ -92,7 +92,7 @@ def _topology(run):
     return Topology(name="channel_cell", seats=(
         live_team.configured_seat(run, "reviewer", edits=none),
         live_team.configured_seat(run, "librarian_io", edits=none),
-        live_team.configured_seat(run, "analyst_lead", edits=none),
+        live_team.configured_seat(run, "analyst_lead", brief=None, edits=none),
         live_team.analyst_seat("analyst_worker_0", "analyst_lead", **none),
         live_team.analyst_seat("analyst_worker_1", "analyst_lead", **none),
     ))

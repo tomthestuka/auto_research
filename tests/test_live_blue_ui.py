@@ -4,7 +4,8 @@ Production throughout: the UI server (``ui.server.create_app``) on loopback, its
 Chromium (``tests/ui_e2e.py``), the design view's Launch → ``run_access.launch`` → production's detached
 backend (``python -m auto_research --human ui``) on the configured default team with real models, its
 preflight, store and toolkit. Nothing is faked. The cell's one piece of configuration is its own config
-folder (``AUTO_RESEARCH_CONFIG_DIR``): the repository's ``config/`` copied whole, with this machine's two
+folder (``AUTO_RESEARCH_CONFIG_DIR``): the configuration in force copied whole (the reviewer template without
+its ``retire`` tool set: the run is on the real store, module live_close), with this machine's two
 absent ``test_data`` folders (CLAUDE.md §13 "This machine": ``/data/fzhou``) pointed at an empty folder, so
 the launch's ``toolkit_test_data`` check passes (only a coding chain's data tests read them).
 
@@ -247,15 +248,15 @@ def _plain_phrase(text: str) -> str | None:
 
 
 def _cell_config(log: Path) -> Path:
-    """The repository's config folder copied whole; only the absent test_data folders changed, and the
+    """The configuration in force copied whole; only the absent test_data folders changed, and the
     reviewer template without its ``retire`` tool set (``live_team.without_retire``: the run is on the real
     store)."""
     import yaml
 
-    from auto_research.config_paths import repo_config_dir
+    from auto_research.config_paths import config_dir
 
     folder = log / "config"
-    shutil.copytree(repo_config_dir(), folder)
+    shutil.copytree(config_dir(), folder, ignore=shutil.ignore_patterns(".env*"))  # the configuration in force
     empty = log / "empty_test_data"
     empty.mkdir()
     path = folder / "orchestration.yaml"
