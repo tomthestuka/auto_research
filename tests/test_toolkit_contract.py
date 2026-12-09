@@ -721,6 +721,8 @@ def test_the_gate_report_lists_every_job_with_its_status(make_toolkit, brief_sto
 
 
 def test_a_data_test_whose_data_the_gate_lacks_fails_the_commit(make_toolkit, brief_store):
+    """No data set is pinned for the toolkit (none outside a launch): the change's data test gets a CI
+    store whose TOOLKIT_DATA_SETS lacks its set, skips there, and the skip fails the change."""
     _need_jail()
     root = make_toolkit(stores=[brief_store["entry"]])
     _add_band_totals(root, extra_test=_DATA_TEST)

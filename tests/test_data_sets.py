@@ -245,11 +245,13 @@ def test_a_configuration_still_naming_test_data_is_refused_naming_ci_yaml(monkey
 
 @DS3
 def test_no_production_code_names_a_data_folder_variable_or_test_data():
-    """The folder route is gone from the runtime: no ``TOOLKIT_DATA_<NAME>``, no ``test_data`` reader."""
+    """The folder route is gone from the runtime: no ``TOOLKIT_DATA_<NAME>`` (``TOOLKIT_DATA_SETS``, the CI
+    store's list of the sets it seeds, is no folder variable), no ``test_data`` reader."""
     src = Path(toolkit_contract.__file__).parent
     offenders = [f"{p.relative_to(src)}:{i}" for p in sorted(src.rglob("*.py"))
                  for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
-                 if "TOOLKIT_DATA_" in line or "test_data(" in line or "DATA_VARIABLE_PREFIX" in line]
+                 if "TOOLKIT_DATA_" in line.replace("TOOLKIT_DATA_SETS", "") or "test_data(" in line
+                 or "DATA_VARIABLE_PREFIX" in line]
     assert offenders == [], offenders
     assert not hasattr(toolkit_contract, "test_data") and not hasattr(toolkit_contract, "data_variable")
     assert not hasattr(toolkit_contract, "check_toolkit_test_data")
@@ -330,7 +332,7 @@ def test_a_package_whose_tests_name_a_data_set_gets_a_store_without_a_store_tool
     manifest = _MANIFEST.replace('"kind": "record"', '"kind": "setting"') % ""
     repo = _repo(tmp_path, tool, "    res = my_tool({}, 's1')\n", base_files={"conftest.py": ROOT_CONFTEST},
                  extra_files={"demo_utils/skills/__init__.py": manifest, "demo_utils/tests/test_set.py": test})
-    report = _run(repo, [])
+    report = _run(repo, [real_store["plain"]])  # a brief names one record at least (ToolSpec)
     assert report.passed, [(c.name, c.detail) for c in (*report.layer_a, *report.layer_b) if not c.passed]
 
 

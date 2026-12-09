@@ -762,34 +762,41 @@ def test_many_failing_earlier_tests_stay_within_the_output_cap(tmp_path, analysi
     assert len(detail) < 2 * cap, len(detail)
 
 
-# ── the data test class (Phase 3 step 0a W3): the toolkit names a data set, the host provides it ──
+# ── the data test class (Phase 3 step 0a W3; module data_sets): the toolkit names a data set, the
+# launch pins it in the run's store, the CI store seeds it on the test's request ──
 
-_DATA_TEST = ('import os\n\nimport pytest\n\n\n@pytest.mark.data("demo_rows")\n'
+_DATA_TEST = ('import json\nimport os\nimport socket\n\nimport pytest\n\n\n@pytest.mark.data("demo_rows")\n'
               'def test_reads_the_named_rows():\n'
-              '    assert os.listdir(os.environ["TOOLKIT_DATA_DEMO_ROWS"]) == ["rows.csv"]\n')
+              '    link = socket.socket(socket.AF_UNIX)\n'
+              '    link.connect(os.environ["TOOLKIT_STORE_SEED"])\n'
+              '    link.sendall(json.dumps({"data": "demo_rows"}).encode() + b"\\n")\n'
+              '    answer = json.loads(link.makefile().readline())\n'
+              '    assert sorted(o["key"].rsplit("/", 1)[-1] for o in answer["objects"]) == ["one.txt", "two.txt"]\n')
 
 
-def _with_test_data(monkeypatch, test_data: dict) -> None:
-    """The host's configuration as the gate reads it, with ``test_data``."""
+def _with_data_sets(monkeypatch, names: list[str]) -> None:
+    """The host's configuration as the gate reads it (no store), and the launch's pins of ``names``
+    for the gate's toolkit (each a record no store holds: these tests never seed)."""
+    from auto_research import toolkit_contract
+    from auto_research.store.ci import DataPin
+
     monkeypatch.setattr(gate, "_orchestration_config", lambda: {
-        "env_externals": {"heasoft": {"root": "/opt/heasoft", "private": {"PFILES": ";"}}}, "test_data": test_data})
-
-
-def _data_set(tmp_path) -> Path:
-    folder = tmp_path / "rows"
-    folder.mkdir()
-    (folder / "rows.csv").write_text("a,b\n1,2\n")
-    return folder
+        "env_externals": {"heasoft": {"root": "/opt/heasoft", "private": {"PFILES": ";"}}}})
+    monkeypatch.setattr(toolkit_contract, "_PINS", None, raising=False)
+    toolkit_contract.bind_data_pins({toolkit_contract.pipeline_toolkit().name: {name: DataPin(
+        bucket="data", kind="k", subject=name, recipe_hash="ef" * 32,
+        record={"store": "db", "bucket": "data", "key": f"k/{name}/recipe.json", "version_id": "v1"})
+        for name in names}})
 
 
 @pytest.mark.parametrize("earlier", [False, True])
 def test_a_data_test_the_gate_skips_fails_the_change(tmp_path, analysis_env, monkeypatch, earlier):
-    """The toolkit's root conftest skips a data test whose data set is absent, with the reason; the
-    gate counts that skip from its JUnit report and fails the change, naming the data set, whether
-    the test is the change's own or an earlier one."""
+    """The toolkit's root conftest skips a data test whose data set the run does not provide, with the
+    reason; the gate counts that skip from its JUnit report and fails the change, naming the data set,
+    whether the test is the change's own or an earlier one."""
     from tests.fixtures.toolkit import ROOT_CONFTEST
 
-    _with_test_data(monkeypatch, {"elsewhere": str(_data_set(tmp_path))})
+    _with_data_sets(monkeypatch, ["elsewhere"])
     test = {"demo_utils/tests/test_rows.py": _DATA_TEST}
     repo = _repo(tmp_path, *_CLEAN_TOOL, base_files={"conftest.py": ROOT_CONFTEST, **(test if earlier else {})},
                  extra_files=None if earlier else test)
@@ -802,24 +809,11 @@ def test_a_data_test_the_gate_skips_fails_the_change(tmp_path, analysis_env, mon
     assert status["regression" if earlier else "tests"].status == "fail"
 
 
-def test_a_data_test_runs_on_the_data_set_the_host_names(tmp_path, analysis_env, monkeypatch):
-    from tests.fixtures.toolkit import ROOT_CONFTEST
-
-    _with_test_data(monkeypatch, {"demo_rows": str(_data_set(tmp_path))})
-    test = {"demo_utils/tests/test_rows.py": _DATA_TEST}
-    repo = _repo(tmp_path, *_CLEAN_TOOL, base_files={"conftest.py": ROOT_CONFTEST}, extra_files=test)
-    report = _gate(repo)
-    assert report.passed, report.reason
-    data = next(c for c in report.layer_b if c.name == "layer_b.data")
-    assert data.passed and data.detail == "1 data tests ran"
-    assert [j.status for j in report.jobs if j.name == "tests"] == ["pass"]
-
-
 def test_a_live_test_of_the_change_is_deselected(tmp_path, analysis_env, monkeypatch):
     """The gate's test run has no network: a change's live test is left out, never run or skipped."""
     from tests.fixtures.toolkit import ROOT_CONFTEST
 
-    _with_test_data(monkeypatch, {})
+    _with_data_sets(monkeypatch, [])
     live = {"demo_utils/tests/test_net.py": "import pytest\n\n\n@pytest.mark.live\ndef test_net():\n    assert False\n"}
     repo = _repo(tmp_path, *_CLEAN_TOOL, base_files={"conftest.py": ROOT_CONFTEST}, extra_files=live)
     report = _gate(repo)
@@ -838,7 +832,7 @@ def test_a_live_test_of_the_change_is_deselected(tmp_path, analysis_env, monkeyp
 def test_a_skipped_or_xfail_test_of_the_change_fails_the_tests_job(tmp_path, analysis_env, monkeypatch, test, needle):
     """Every test of the change runs and passes in the gate: a skip, an XFAIL or an XPASS verifies
     nothing about the new tool, so the tests job fails, naming the test and why."""
-    _with_test_data(monkeypatch, {})
+    _with_data_sets(monkeypatch, [])
     repo = _repo(tmp_path, *_CLEAN_TOOL, extra_files={"demo_utils/tests/test_extra.py": test})
     report = _gate(repo)
     check = next(c for c in report.layer_b if c.name == "layer_b.skipped")
@@ -849,7 +843,7 @@ def test_a_skipped_or_xfail_test_of_the_change_fails_the_tests_job(tmp_path, ana
 
 def test_a_conditional_xfail_whose_condition_is_false_is_a_plain_test(tmp_path, analysis_env, monkeypatch):
     """pytest's own evaluation decides whether an xfail mark applies: `xfail(False, ...)` does not."""
-    _with_test_data(monkeypatch, {})
+    _with_data_sets(monkeypatch, [])
     test = ("import sys\n\nimport pytest\n\n\n@pytest.mark.xfail(False, reason='never here')\n"
             "def test_plain():\n    assert True\n\n\n"
             "@pytest.mark.xfail(sys.platform == 'no-such-platform', reason='elsewhere')\n"
