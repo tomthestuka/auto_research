@@ -397,7 +397,7 @@ class ContextEditingConfig(NamedTuple):
     worth it. It is a context-window pressure valve for long ReAct loops, not a cost lever —
     with prompt caching, raw history is already cheap and any clear breaks the cached prefix.
 
-    Anthropic-only, and BETA. **Live-verified 2026-07-28** (``tests/test_live_context_editing.py``);
+    Anthropic-only, and BETA. **Live-verified 2026-07-28** (the live cell was retired 2026-12-08: the path is off by ruling B12);
     re-run that whenever the dated beta identifiers move.
     """
 
