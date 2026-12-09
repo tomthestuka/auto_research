@@ -44,7 +44,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from pydantic import PrivateAttr
+from pydantic import BaseModel, ConfigDict, PrivateAttr
 
 from auto_research.store.config import AdminEnv
 
@@ -442,6 +442,21 @@ class _HeldSecrets(AdminEnv):
 
     def values(self) -> dict[str, str]:
         return dict(self._held)
+
+
+class DataPin(BaseModel):
+    """A toolkit data set as the launch pinned it (module data_sets): the catalog entry its ``ci.yaml``
+    declares (``bucket``, ``kind``, ``subject``), the current product the run's store held for it at the
+    launch (``recipe_hash``) and that product's ``recipe.json`` version (``record``: ``{store, bucket,
+    key, version_id}``). Recorded on ``run.start``; a resume binds the recorded pins."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    bucket: str
+    kind: str
+    subject: str
+    recipe_hash: str
+    record: dict[str, str]
 
 
 class ValidationRefused(RuntimeError):
