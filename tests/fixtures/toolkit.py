@@ -843,8 +843,8 @@ ROOT_CONFTEST = '''\
 * ``slow``: takes minutes; runs by default, ``pytest -m "not slow"`` leaves it out;
 * ``live``: reaches the network or an external service; skipped unless ``--live`` or
   ``TOOLKIT_LIVE=1``;
-* ``data("<name>")``: reads the named data set from the folder ``TOOLKIT_DATA_<NAME>`` names;
-  skipped with the reason when it is unset or absent.
+* ``data("<name>")``: reads the named data set from the CI store (asked through
+  ``TOOLKIT_STORE_SEED``); skipped with the reason when ``TOOLKIT_DATA_SETS`` does not name it.
 """
 
 from __future__ import annotations
@@ -862,7 +862,7 @@ def pytest_addoption(parser):
 def pytest_configure(config):
     config.addinivalue_line("markers", "slow: takes minutes")
     config.addinivalue_line("markers", "live: reaches the network or an external service; opt-in")
-    config.addinivalue_line("markers", "data(name): reads the data set the folder TOOLKIT_DATA_<NAME> names")
+    config.addinivalue_line("markers", "data(name): reads the named data set from the CI store")
 
 
 def pytest_collection_modifyitems(config, items):
@@ -870,13 +870,12 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if item.get_closest_marker("live") and not live:
             item.add_marker(pytest.mark.skip(reason="live: run with --live or TOOLKIT_LIVE=1"))
+        provided = os.environ.get("TOOLKIT_DATA_SETS")
         for mark in item.iter_markers("data"):
             name = str(mark.args[0]) if mark.args else ""
-            variable = "TOOLKIT_DATA_" + name.upper()
-            folder = os.environ.get(variable)
-            if not folder or not os.path.isdir(folder):
-                item.add_marker(pytest.mark.skip(reason="data: %s is absent (%s %s)" % (
-                    name, variable, "names no folder" if folder else "is unset")))
+            if name not in (provided or "").split():
+                item.add_marker(pytest.mark.skip(reason="data: %s is absent (TOOLKIT_DATA_SETS %s)" % (
+                    name, "names %s" % (provided or "none") if provided is not None else "is unset")))
 '''
 
 #: The fixture toolkit's root ``pytest.ini``, committed in its base so the CI pipeline never judges
