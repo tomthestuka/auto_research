@@ -425,7 +425,10 @@ def test_lead_cycle_authors_a_chain_end_to_end(tmp_path, monkeypatch):
         brief = live_team.request_brief(_worker_tool_request(record), ask=(
             f"{_ANALYSTS_SAID}\n\nThe question: combine the per-segment measurements into one value per "
             "labelled set, with a statistic that says whether each set is consistent with being constant. "
-            f"{_UNATTENDED}"))
+            # Since row E1 the coordinator holds a REPL and could compute it there: the cycle's premise is a tool
+            # authored through the pipeline, so the ask names it (module live_close's audit).
+            "Settle it as a toolkit tool: brief the coding pipeline with author_chain, then file your report and "
+            f"call turn_end. {_UNATTENDED}"))
         return await live_team.child_turn(team, "reviewer", live_team.COORDINATOR, brief, timeout=14400)
 
     report, raised = None, None

@@ -64,7 +64,11 @@ def test_live_lead_reads_whole_xspec_help():
 
     total_lines = len(target.read_text(errors="replace").splitlines())
     lead = AnalystAgent(model=load_registry().resolve("analyst").handles[0])
-    provider = _RecordingProvider(roots=[toolkit_root])
+    from tests.fixtures.reach import opener_for
+
+    # Every in-process read is answered inside a unit's reach by its opener since step 3 (L1d): without one
+    # every read_file is refused (module live_close's audit).
+    provider = _RecordingProvider(roots=[toolkit_root], opener=opener_for(toolkit_root))
 
     system = (
         "You are the analyst lead inspecting toolkit source. Use the read_file tool to read the "

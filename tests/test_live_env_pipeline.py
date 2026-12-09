@@ -111,6 +111,9 @@ def test_live_a_missing_runtime_becomes_a_pipeline_environment_and_is_reused(mon
     root = Path(os.environ.get("AR_B5_ROOT", "/data/fzhou/ar_runtime")) / f"b5_live_{stamp}"
     config = root / "config" if (root / "config").is_dir() else _workspace(stamp)[1]
     (logs / "workspace.txt").write_text(str(root) + "\n")
+    from tests.live_team import without_retire
+
+    without_retire(config)  # the real store: the reviewer retires no real product (main's ruling 2026-12-08)
     monkeypatch.setenv("AUTO_RESEARCH_CONFIG_DIR", str(config))
     monkeypatch.setenv("CONDA_EXE", os.environ.get("CONDA_EXE") or shutil.which("conda")
                        or "/opt/anaconda/anaconda3/bin/conda")

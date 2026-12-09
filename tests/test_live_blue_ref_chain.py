@@ -438,7 +438,9 @@ async def _review(running) -> dict[str, Any]:
 
     router = running.router(ResearchRequest(
         question=f"How well does the fitted model describe the spectrum of Cyg X-1's IXPE observation {OBSID}?",
-        context="Your analysts have filed their reports on it; report from them."))
+        # Since row E1 the reviewer could reproduce the fit itself; the cell judges what reached it from its
+        # analysts, so the request says to cite theirs (module live_close's audit).
+        context="Your analysts have filed their reports on it; report from them, citing their receipts."))
     filed = (await router.run()).verdict
     render = router.render
     page = render.html.html_path if render is not None and render.html is not None else None

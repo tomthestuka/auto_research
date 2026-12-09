@@ -336,6 +336,24 @@ class ToolkitClone:
     base: str
 
 
+def without_retire(config: Path) -> Path:
+    """The cell's own configuration folder ``config`` with the reviewer template's ``retire`` tool set taken out
+    (``units/reviewer.yaml`` ``tool_sets``; main's ruling 2026-12-08, module live_close): a cell on the real store
+    retires no real product, whichever reviewer runs (a seat, or one a unit spawns from the template). Refuses the
+    repository's own folder. Returns ``config``."""
+    import yaml
+
+    from auto_research.config_paths import repo_config_dir
+
+    if Path(config).resolve() == repo_config_dir().resolve():
+        raise RuntimeError("without_retire edits a cell's own configuration, never the repository's")
+    path = Path(config) / "units" / "reviewer.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["tool_sets"] = [s for s in data["tool_sets"] if s != "retire"]
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    return Path(config)
+
+
 def toolkit_run(monkeypatch: Any, cell: str, *, toolkit: str = "research_toolkit", caps: dict[str, int] = CAPS,
                 folder: Path | None = None, seats: Any = None, **overrides: Any) -> tuple[TeamRun, ToolkitClone]:
     """A coding cell's run (the coding pipeline's cells, step 6a row LV2): the configuration in force
@@ -369,6 +387,7 @@ def toolkit_run(monkeypatch: Any, cell: str, *, toolkit: str = "research_toolkit
     head = fresh_clone(Path(contract["root"]), branch, os.environ.get(COMMIT_ENV) or None, clone)
     config = base / "config"
     shutil.copytree(source, config, ignore=shutil.ignore_patterns(".env*"))
+    without_retire(config)  # the real store: no reviewer of the cell retires a real product
     if seats:
         from tests.seats import write_config_dir
 
@@ -955,7 +974,7 @@ __all__ = [
     "NO_RATIO_TOOL", "SECOND_ENV", "SECOND_PKG", "SECOND_TOOL", "SECOND_TOOLKIT", "ToolkitClone", "accepted_turn_ends",
     "add_toolkit_package", "analyst_seat", "chain_of", "child_turn", "cited", "closure",
     "configured_seat", "coordinator_team", "cost_usd", "drive", "fresh_clone", "jailed_processes", "keep_artifacts", "kept_workspaces", "log_dir",
-    "no_authoring", "on_second_toolkit", "open_team", "request_brief", "reviewer_check", "rows_of", "runtime_member", "spawn_problems",
+    "no_authoring", "on_second_toolkit", "without_retire", "open_team", "request_brief", "reviewer_check", "rows_of", "runtime_member", "spawn_problems",
     "seat_on_second_toolkit", "second_toolkit", "spawn_records", "team_run", "tool_results", "toolkit_run", "turns_of", "open_sessions",
     "watched_child_turn",
 ]

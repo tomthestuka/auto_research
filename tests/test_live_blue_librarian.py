@@ -71,7 +71,8 @@ def test_live_librarian_researches_and_files_a_bound_report():
         # Wired by the run path's own seams, never restated here.
         control = RunControl(ledger=monitor)
         create_run_workspace(monitor.run_id, ["librarian_io"])
-        await wire_unit(agent, "librarian_io", RunContext(run_id=monitor.run_id, monitor=monitor, run_control=control))
+        context = RunContext(run_id=monitor.run_id, monitor=monitor, run_control=control)
+        await wire_unit(agent, "librarian_io", context)
         attach_channel((agent,), run_id=monitor.run_id, run_control=control, monitor=monitor)
         try:
             # Its parent's brief, through the one entry every definition shares (step 6a: the librarian
@@ -79,6 +80,10 @@ def test_live_librarian_researches_and_files_a_bound_report():
             report = await agent.run_brief(QUESTION, sender="reviewer")
         finally:
             await agent.driver.close()  # its runtime session, on an SDK runtime
+            # Its REPL and shell (row E1: every team unit executes), closed as the run's teardown closes them.
+            for sandbox in context.sandboxes:
+                await sandbox.shutdown()
+            await context.processes.shutdown()
         return agent, report, meter, monitor.run_id, storage
 
     # `AUTO_RESEARCH_HARNESS=<package>` runs the seat on another agent runtime (`tests.live_harness`).

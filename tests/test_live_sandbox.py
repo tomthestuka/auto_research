@@ -27,6 +27,24 @@ pytestmark = pytest.mark.live
 LOG_DIR = Path(__file__).resolve().parents[1] / "logs" / "dev" / "step-11"
 
 
+@pytest.fixture(autouse=True)
+def _config_without_retire(monkeypatch):
+    """The repository's config folder copied under this cell's logs with the reviewer template's ``retire`` tool set
+    taken out (``live_team.without_retire``; main's ruling 2026-12-08: the run is on the real store, so no reviewer of
+    it retires a real product)."""
+    import shutil
+
+    from auto_research.config_paths import CONFIG_DIR_ENV, repo_config_dir
+    from tests.live_team import without_retire
+
+    folder = LOG_DIR / "config"
+    if folder.exists():
+        shutil.rmtree(folder)
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(repo_config_dir(), folder, ignore=shutil.ignore_patterns(".env*"))
+    monkeypatch.setenv(CONFIG_DIR_ENV, str(without_retire(folder)))
+
+
 def _log(name: str, data: dict) -> None:
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     ts = datetime.utcnow().strftime("%Y%m%dT%H%M%S")

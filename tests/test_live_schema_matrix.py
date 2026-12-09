@@ -78,7 +78,7 @@ PROVIDERS = [
     # smoke test because its Responses endpoint documents `format` as supported without saying
     # whether `strict` constrains anything, and because a compatibility layer is exactly where a
     # large real schema diverges from a two-field toy.
-    ("deepseek", DeepSeekProvider(), "deepseek-v4-flash"),
+    ("deepseek", DeepSeekProvider(), "deepseek-flash"),
     # Z.AI reaches the same guarantee by the emit-tool route under `auto` rather than `text.format`
     # (`ResponsesVendor.schema_via_tool`), so it belongs in this matrix on equal terms: what
     # matters to a caller is that a valid instance comes back, not which mechanism produced it.

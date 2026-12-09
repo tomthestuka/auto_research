@@ -247,7 +247,9 @@ def _plain_phrase(text: str) -> str | None:
 
 
 def _cell_config(log: Path) -> Path:
-    """The repository's config folder copied whole; only the absent test_data folders changed."""
+    """The repository's config folder copied whole; only the absent test_data folders changed, and the
+    reviewer template without its ``retire`` tool set (``live_team.without_retire``: the run is on the real
+    store)."""
     import yaml
 
     from auto_research.config_paths import repo_config_dir
@@ -262,7 +264,9 @@ def _cell_config(log: Path) -> Path:
         assert name in settings["test_data"], f"premise: test_data names {name}"
         settings["test_data"][name] = str(empty)
     path.write_text(yaml.safe_dump(settings, sort_keys=False), encoding="utf-8")
-    return folder
+    from tests.live_team import without_retire
+
+    return without_retire(folder)  # the real store: the reviewer retires no real product (main 2026-12-08)
 
 
 def test_a_real_run_is_launched_watched_steered_stopped_and_resumed_from_the_browser(monkeypatch, browser):
