@@ -448,11 +448,13 @@ lead (`message` to `lead`) if the brief is silent on reproducibility for a scien
   the fast ones fast and offline.
 - **`slow`** — `@pytest.mark.slow`: takes minutes (a real model, a long run).
 - **`data("<name>")`** — `@pytest.mark.data("<name>")`: reads the named data set (real
-  observations) from the folder the variable `TOOLKIT_DATA_<NAME>` names. The CI pipeline binds
-  each data set its host provides, read-only, and runs every data test on it; the data sets in use
-  are the ones the toolkit's tests already name (search them for `data(`), and when your change
-  needs another, message the lead. In your own shell the variable is unset, so a data test skips
-  there with its reason. Combine it with `slow` when it takes minutes; a data test without `slow`
+  observations, a product of the store the toolkit's `ci.yaml` names under `data_sets`). The test
+  takes the `seed` fixture and asks `seed(data="<name>")` for the whole product, or
+  `seed(data="<name>", paths=[...])` for some of its files, and reads what it gets by record through
+  the store helper. The CI pipeline seeds each data set the run provides into its throwaway store and
+  runs every data test on it; the data sets in use are the ones the toolkit's tests already name
+  (search them for `data(`), and when your change needs another, message the lead. In your own shell
+  no data set is provided, so a data test skips there with its reason. Combine it with `slow` when it takes minutes; a data test without `slow`
   is in the fast class too, so it also runs in the `regression` job of each later change.
 - **`live`** — `@pytest.mark.live`: reaches the network or an external service. The CI pipeline
   has no network: it lists your change's live tests for the co-lead to review and runs every other

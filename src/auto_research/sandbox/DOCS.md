@@ -1360,11 +1360,16 @@ to change it with such a package.
 network here), twice; the earlier ones with `-m <fast>`, once. The gate loads its own plugin
 `ar_test_classes` into every run, which labels each test carrying the `data` marker with a JUnit
 `data` property per data set; the gate reads the skips of those tests from the JUnit report
-(`_junit_data_tests`). Config `test_data: {name: folder}` (`toolkit_contract.test_data`) names the
-host's data sets: each existing folder is bound read-only into the test run only and named to the tests
-by `TOOLKIT_DATA_<NAME>` (`toolkit_contract.data_variable`); the conftest skips a data test whose
-variable is unset or whose folder is absent, with the reason. **A data test skipped in the gate fails
-the change**: `layer_b.data` (the change's own) or `layer_b.regression` (an earlier one), naming the
+(`_junit_data_tests`). The data sets a run provides are the launch's pins of the target toolkit's
+`ci.yaml` `data_sets` (`toolkit_contract.declared_data_sets(target)`, `_gate_data(target)`; none outside a
+launch; module data_sets, user ruling 2026-12-08: no host folder is bound): a run whose packages name a
+data set (`toolkit_contract.data_needs(target, root=<the tree under test>)`) gets a throwaway store
+(main's ruling Q6) whose `TOOLKIT_DATA_SETS` names the sets, and a test takes the toolkit's `seed`
+fixture and asks `seed(data="<name>")` for the whole product or `seed(data=, paths=[...])` for some of its
+files, reading them by record (`store/DOCS.md` "CI", seeding); the conftest skips a data test whose set
+`TOOLKIT_DATA_SETS` lacks, with the reason. A seed the run's store could not serve (it did not answer,
+or no longer holds the pinned version) stops the run as `infrastructure.real_store` (no credit). **A data
+test skipped in the gate fails the change**: `layer_b.data` (the change's own) or `layer_b.regression` (an earlier one), naming the
 test, the data set, the reason and the data sets the gate provides.
 
 The checks keep their two historical layers (`layer_a`/`layer_b`):
@@ -1500,11 +1505,10 @@ with the runtime's own functions, as Layer-B checks:
   validation precheck) fail the tests job and set `GateReport.infrastructure` (`passing`, `recurring`),
   which the holder's submit refunds (`agents/DOCS.md`) — only when every failing check is one: a run
   that cannot be judged (its store, or the brief's data) ends Layer B with that one check. A run gets a store only when its packages include
-  one declaring a store tool (ruling C). The test
+  one declaring a store tool (ruling C) or one whose tests name a data set (main's ruling Q6). The test
   run reaches the store as the toolkit's tools do (`AWS_*`, `PG*`, `TOOLKIT_STORE`; `store/DOCS.md`
-  "CI"); the gate's test run also binds each `test_data` folder (`orchestration.yaml`) read-only,
-  the data sets the toolkit's `data` tests read, and a test turns one of their files into a record
-  through `TOOLKIT_STORE_SEED`. Limits: only what the watched calls write is judged (a test's own
+  "CI"), and a test asks for a pinned data set, or stages synthetic bytes, through `TOOLKIT_STORE_SEED`;
+  no data folder is bound into the jail. Limits: only what the watched calls write is judged (a test's own
   fixture writes and an unwatched tool's are not); a write by a process that outlives its call lands
   in the next call's bracket; one call at a time (a watched call made while another is bracketed
   waits for it);
@@ -2066,7 +2070,10 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   `gate.JOBS` (`change_scope`, `environments`, `no_fabrication`, `structural`, `minting`, `tests`,
   `regression`) with its status, reason and checks; `_job_of(name)` maps a check to its job,
   `_pipeline(layer_a, layer_b, skipped)` builds the jobs, `_passed(jobs)` the verdict.
-  `_gate_data()` → the configured data sets whose folders exist; `_junit_data_tests(junit)` →
+  `_gate_data(target=None)` → the launch's data-set pins of `target` (`{name: DataPin}`;
+  `None` only by hand, `pipeline_toolkit`); `ci_test_rules(target=None)`, `_data_skip_detail(lines,
+  target=None)` and `_layer_b_verdict` word how a data test reads its set (`_DATA_HOWTO`: the `seed`
+  fixture, by record); `_junit_data_tests(junit)` →
   `{test_id: (data sets, skip reason)}`; `_manifest_rebinding(rel, source)` → where a source binds
   `TOOL_MANIFEST` beyond its literal. Runs the no-fabrication scan + structural + determinism +
   provenance (Layer A) and the tool's tests (Layer B); records Tier-3 findings without
@@ -2646,3 +2653,9 @@ says otherwise.
   `run_access.open_questions` lists it); the launch's session prune judges a run dead by its lock (`run_lock.gone`).
 - 2026-12-07 — Row T2 (module ui_runtime): `workspace.report_path(run_id)`, the reviewer's report folder created
   by nothing (`report_dir` makes it over it).
+- 2026-12-09 — Module data_sets, row DS2: a data test reads its data set from the run's throwaway store
+  (the launch's pins, `_gate_data(target)` → `toolkit_contract.declared_data_sets`); a run whose packages
+  name a data set gets a store (Q6, `data_needs(target, root=worktree)`); a seed the run's store could not
+  serve (`CIStore.infrastructure`) stops the run as `infrastructure.real_store`; `data_env`,
+  `TOOLKIT_DATA_<NAME>` and the read-only folder binds removed; `ci_test_rules`, `_data_skip_detail`,
+  `_layer_b_verdict` and `merge_flow._data_set_context(target)` name the `seed` fixture.

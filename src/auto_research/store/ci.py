@@ -15,10 +15,12 @@ gate process (host)                                    the CI test run (bwrap --
                                                                   (pytest plugin ``ar_store``)
      .s.PGSQL.<port>  Postgres                               ◄── PGHOST=<socket_dir>
      calls.sock       StoreRecords.bracket per watched call  ◄── the return recorder (begin, end)
-     seed.sock        one data set file uploaded as a product ◄── TOOLKIT_STORE_SEED (a toolkit test)
+     seed.sock        a pinned data set, or synthetic bytes  ◄── TOOLKIT_STORE_SEED (a toolkit test)
 ```
 The test process reaches the store with the producer's keys in the standard variables (``AWS_*``,
-``PG*``), the reader's under :data:`READER_PREFIX`, and the store's name in :data:`ENV_STORE`. The
+``PG*``), the reader's under :data:`READER_PREFIX`, the store's name in :data:`ENV_STORE` and the data
+sets it can seed in :data:`ENV_DATA_SETS`: each a product the launch pinned in the run's store
+(:class:`DataPin`), copied in on a test's request with the run's admin key (module data_sets). The
 servers' own state (IAM, versions, the access log, the catalog cluster, the admin key) stays on the
 host, outside the jail. What each watched call wrote is read from the store's records by the
 runtime's own :class:`~auto_research.store.records.StoreRecords` and handed to the return check.
@@ -64,8 +66,12 @@ _ID = re.compile(r"^[0-9a-f]{12}$")
 PRODUCER, READER = "ci_producer", "ci_reader"
 #: The variable naming the store a CI test run has (unset: none): the name records give.
 ENV_STORE = "TOOLKIT_STORE"
-#: The unix socket a toolkit test asks for a data set's file through (see :meth:`CIStore._seed`).
+#: The unix socket a toolkit test asks for a data set, or stages synthetic bytes, through (see
+#: :meth:`CIStore._seed`).
 ENV_SEED = "TOOLKIT_STORE_SEED"
+#: The data sets the run can seed, by name, space-separated and sorted (the launch's pins of the toolkit's
+#: ``ci.yaml`` ``data_sets``); the toolkit's conftest skips a ``data("<name>")`` test whose name it lacks.
+ENV_DATA_SETS = "TOOLKIT_DATA_SETS"
 #: The prefix of the reader's variables (``AWS_ACCESS_KEY_ID``, ``AWS_SECRET_ACCESS_KEY``, ``PGUSER``,
 #: ``PGPASSWORD``); endpoint, region, socket folder, port and database are the producer's.
 READER_PREFIX = "TOOLKIT_STORE_READER_"
@@ -81,7 +87,7 @@ ENV_VALIDATION = "TOOLKIT_STORE_VALIDATION"
 PLUGIN_NAME = "ar_store"
 #: A seeded file's product: its kind, the tool named in its recipe.
 SEED_KIND, SEED_TOOL = "test_data", "auto_research.ci.seed"
-#: The most bytes one test run may seed (a single PUT each; a data set is read file by file).
+#: The most bytes one test run may seed or copy in (a single PUT each).
 SEED_MAX_BYTES = 4 << 30
 #: The longest seed request line (synthetic bytes travel base64-encoded in it).
 SEED_LINE_MAX = 64 << 20
@@ -410,6 +416,11 @@ def validation_problems(mirror, records) -> tuple[list[str], list[str]]:
     return problems, unreachable
 
 
+def _keep(o: Mapping[str, Any]) -> dict[str, str]:
+    """A record's four fields (``store``, ``bucket``, ``key``, ``version_id``)."""
+    return {k: o[k] for k in ("store", "bucket", "key", "version_id")}
+
+
 def _check_names(store: str, kind: Any, subject: Any, files: Mapping[str, Any]) -> None:
     """Refuse, before anything is claimed, a seed whose kind, subject or file names the store would not
     keep as written: each a plain path of parts (no empty, ``.`` or ``..`` part, no surrounding space or
@@ -484,6 +495,11 @@ def pin_data_sets(store, declared: Mapping[str, Any]) -> tuple[dict[str, DataPin
     return pins, sorted(set(declared) - set(pins))
 
 
+class _RunStoreUnread(Exception):
+    """A read of the run's (mirrored) store failed: it did not answer, or no longer holds the version.
+    A fault outside the change (:meth:`CIStore._run_store`)."""
+
+
 class ValidationRefused(RuntimeError):
     """The brief's validation data cannot be copied for a reason of the brief's own (too large, a
     recipe the run's catalog refuses): the lead's to fix, never a fault outside the change."""
@@ -496,18 +512,26 @@ class SeedRefused(ValueError):
 class CIStore:
     """One throwaway store for one CI test run (:func:`throwaway`). ``env``: the test process's
     variables; ``socket_dir``: the folder the jail binds read-only; ``calls``: what the store recorded
-    of each bracketed call (``{call, tool, flags, notes, writes}`` or ``{call, tool, error}``)."""
+    of each bracketed call (``{call, tool, flags, notes, writes}`` or ``{call, tool, error}``);
+    ``infrastructure``: one line per seed the run's store could not serve (it did not answer, or no
+    longer holds a pinned version), a fault outside the change the gate does not judge."""
 
-    def __init__(self, mirror, *, data_sets: Mapping[str, Path] | None = None, validation=(),
+    def __init__(self, mirror, *, data_sets: Mapping[str, DataPin] | None = None, validation=(),
                  writes: Mapping[str, list[str]] | None = None, cache: Path | None = None,
                  tools: Mapping[str, tuple[str, str]] | None = None) -> None:
         self.mirror = mirror
-        self.data_sets = {name: Path(folder) for name, folder in (data_sets or {}).items()}
+        self.data_sets = {name: DataPin.model_validate(pin) for name, pin in (data_sets or {}).items()}
+        self.infrastructure: list[str] = []
         self.writes = dict(writes or {})
         self.validation = [dict(r) for r in validation]
         self.cache = Path(cache) if cache is not None else None
         self.tools = dict(tools or {})
         self._made: set[tuple[str, str, str]] = set()  # (bucket, key, version) seeded or copied in
+        # What was copied in from the run's store, by its (bucket, key, version) there: each object's copy,
+        # and each record's (its copy, its listed objects' copies).
+        self._copied: dict[tuple[str, str, str], dict[str, Any]] = {}
+        self._products: dict[tuple[str, str, str], tuple[dict[str, Any], list[dict[str, Any]]]] = {}
+        self._real = None  # the run's store's admin S3 client
         self.run = f"ci-{secrets.token_hex(4)}"
         self.calls: list[dict[str, Any]] = []
         self.env: dict[str, str] = {}
@@ -617,6 +641,7 @@ class CIStore:
                for name in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "PGUSER", "PGPASSWORD")},
             ENV_CALLS: str(where / "calls.sock"), ENV_S3_SOCKET: str(where / "s3.sock"),
             ENV_TOOLS: json.dumps({key: list(entry) for key, entry in self.tools.items()}),
+            ENV_DATA_SETS: " ".join(sorted(self.data_sets)),
         }
 
     def _call(self, coro, timeout: float | None = None):
@@ -664,79 +689,102 @@ class CIStore:
             self._life = None
 
     def _copy_validation(self) -> list[dict[str, str]]:
-        """Copy each validation record's object version (and, for a recipe file, every object it lists)
-        from the real store into this one, at the same bucket and key with the same metadata; a
-        recipe file becomes a committed, verified product here, its listing naming the new versions.
-        Returns the records as this store holds them, in the brief's order. Bytes come from
-        :attr:`cache` when an earlier run of the same gate fetched them. Counted against
-        :data:`SEED_MAX_BYTES`."""
+        """Copy each validation record into this store (:meth:`_copy_product`); the records as this store
+        holds them, in the brief's order."""
+        out = []
+        for r in self.validation:
+            marker, _objects = self._copy_product(r, lambda why, r=r: ValidationRefused(
+                f"validation record {r['bucket']}/{r['key']}: {why}; name fewer records, one per recipe"))
+            out.append({k: marker[k] for k in ("store", "bucket", "key", "version_id")})
+        return out
+
+    def _run_store(self, read):
+        """``read(client)`` with the run's (mirrored) store's admin S3 client; any failure is
+        :class:`_RunStoreUnread`, saying whether the store answered that it holds no such version or did
+        not answer (botocore's signal: an HTTP status, else its transport error)."""
+        try:
+            self._real = self._real or self.mirror.admin_client("s3")
+            return read(self._real)
+        except Exception as exc:  # noqa: BLE001 — named as a fault outside the change
+            status = (getattr(exc, "response", None) or {}).get("ResponseMetadata", {}).get("HTTPStatusCode")
+            if status in (400, 404, 405):
+                raise _RunStoreUnread("the run's store no longer holds that version") from exc
+            if isinstance(exc, ValueError):  # a recipe file that does not parse (pydantic's ValidationError)
+                raise _RunStoreUnread(f"its recipe.json does not read as one ({str(exc).splitlines()[0]})") from exc
+            raise _RunStoreUnread(f"the run's store did not answer ({type(exc).__name__}: {exc})") from exc
+
+    def _fetch(self, bucket: str, key: str, version: str, refuse, *, count: bool = True) -> tuple[Path, dict]:
+        """One object version of the run's store, as a file of :attr:`cache` (fetched once per runner)
+        and its head; refused (``refuse(why)``) past :data:`SEED_MAX_BYTES`, counted unless ``count`` is
+        false (its caller counts it when it stores it)."""
+        head = self._run_store(lambda c: c.head_object(Bucket=bucket, Key=key, VersionId=version))
+        if self._seeded_bytes + int(head["ContentLength"]) > SEED_MAX_BYTES:
+            raise refuse(f"copying it would take this run past {SEED_MAX_BYTES >> 30} GiB")
+        if count:
+            self._seeded_bytes += int(head["ContentLength"])
+        folder = self.cache or Path(self._dirs[0])
+        path = folder / hashlib.sha256(f"{bucket}\0{key}\0{version}".encode()).hexdigest()
+        if not path.is_file():
+            partial = path.with_suffix(".part")
+            with open(partial, "wb") as handle:
+                self._run_store(lambda c: c.download_fileobj(bucket, key, handle, ExtraArgs={"VersionId": version}))
+            os.replace(partial, path)
+        return path, head
+
+    def _put(self, bucket: str, key: str, body, meta: dict) -> dict[str, Any]:
+        done = self.records.client(self.store.name).put_object(Bucket=bucket, Key=key, Body=body, IfNoneMatch="*",
+                                                               Metadata=meta)
+        self._made.add((bucket, key, done["VersionId"]))
+        return {"store": self.store.name, "bucket": bucket, "key": key, "version_id": done["VersionId"]}
+
+    def _copy_product(self, record: Mapping[str, str], refuse) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """Copy ``record``'s object version (for a recipe file, every object it lists too) from the run's
+        store into this one, at the same bucket and key with the same metadata; a recipe file becomes a
+        committed, verified product here, its recipe as it is, its listing naming the new versions.
+        ``(the record's copy, its listed objects' copies)``, once per record. ``refuse(why)``: the
+        exception for a copy this run cannot take (past :data:`SEED_MAX_BYTES`, a recipe the catalog
+        refuses); a failed read of the run's store raises :class:`_RunStoreUnread`."""
         from psycopg.types.json import Jsonb
 
         from auto_research.store import catalog
         from auto_research.store import reconcile as rc
 
-        real, mine = self.mirror.admin_client("s3"), self.records.client(self.store.name)
-        copies: dict[tuple[str, str, str], dict[str, Any]] = {}  # (bucket, key, real version) -> this store's
-
-        def fetch(bucket: str, key: str, version: str) -> tuple[Path, dict]:
-            head = real.head_object(Bucket=bucket, Key=key, VersionId=version)
-            if self._seeded_bytes + int(head["ContentLength"]) > SEED_MAX_BYTES:
-                raise ValidationRefused(f"the validation records pass {SEED_MAX_BYTES >> 30} GiB; name fewer")
-            self._seeded_bytes += int(head["ContentLength"])
-            folder = self.cache or Path(self._dirs[0])
-            path = folder / hashlib.sha256(f"{bucket}\0{key}\0{version}".encode()).hexdigest()
-            if not path.is_file():
-                partial = path.with_suffix(".part")
-                with open(partial, "wb") as handle:
-                    real.download_fileobj(bucket, key, handle, ExtraArgs={"VersionId": version})
-                os.replace(partial, path)
-            return path, head
-
-        def put(bucket: str, key: str, body, meta: dict) -> dict[str, Any]:
-            done = mine.put_object(Bucket=bucket, Key=key, Body=body, IfNoneMatch="*", Metadata=meta)
-            self._made.add((bucket, key, done["VersionId"]))
-            return {"store": self.store.name, "bucket": bucket, "key": key, "version_id": done["VersionId"]}
-
-        for record in self.validation:
-            bucket, where = record["bucket"], (record["bucket"], record["key"], record["version_id"])
-            if where in copies:
-                continue
-            members = _members(real, record)
-            listed_copies = []
-            for key, version in members[1:]:  # a recipe file's objects
-                if (bucket, key, version) not in copies:
-                    path, head = fetch(bucket, key, version)
-                    with open(path, "rb") as handle:
-                        copies[(bucket, key, version)] = {
-                            **put(bucket, key, handle, head.get("Metadata") or {}),
-                            "sha256": _sha256(path), "size": path.stat().st_size}
-                listed_copies.append(copies[(bucket, key, version)])
-            path, head = fetch(*where)
-            meta = dict(head.get("Metadata") or {})
-            if len(members) == 1:
+        bucket, where = record["bucket"], (record["bucket"], record["key"], record["version_id"])
+        if where in self._products:
+            return self._products[where]
+        members = self._run_store(lambda c: _members(c, record))
+        listed_copies = []
+        for key, version in members[1:]:  # a recipe file's objects
+            if (bucket, key, version) not in self._copied:
+                path, head = self._fetch(bucket, key, version, refuse)
                 with open(path, "rb") as handle:
-                    copies[where] = put(bucket, record["key"], handle, meta)
-                continue
-            listed = rc.RecipeFile.model_validate_json(path.read_bytes())
-            listed.objects = [rc.RecipeObject(key=o.key, version_id=c["version_id"], sha256=o.sha256, size=o.size)
-                              for o, c in zip(listed.objects, listed_copies)]
-            rewritten = listed.model_dump_json().encode()
-            meta[rc.META_SHA256] = hashlib.sha256(rewritten).hexdigest()
-            marker = {**put(bucket, record["key"], rewritten, meta), "sha256": meta[rc.META_SHA256],
-                      "size": len(rewritten)}
-            with catalog.connect(self.store.admin_dsn(), autocommit=True) as conn:
-                answer = conn.execute("SELECT catalog.claim(%s)", (Jsonb(listed.recipe),)).fetchone()[0]
-                if answer["status"] != "claimed":
-                    raise ValidationRefused(f"validation record {bucket}/{record['key']}: its recipe could not be "
-                                            f"recorded in the CI store ({answer['status']}); name one record per recipe")
-                conn.execute("SELECT catalog.commit(%s, %s, %s, %s)",
-                             (answer["recipe_hash"], Jsonb([*listed_copies, marker]),
-                              meta.get(rc.META_TOOLKIT_COMMIT) or "ci-validation",
-                              meta.get(rc.META_ENV_FINGERPRINT) or "ci-validation"))
-                conn.execute("SELECT catalog.verify(%s)", (answer["recipe_hash"],))
-            copies[where] = marker
-        return [{k: copies[(r["bucket"], r["key"], r["version_id"])][k] for k in ("store", "bucket", "key", "version_id")}
-                for r in self.validation]
+                    self._copied[(bucket, key, version)] = {
+                        **self._put(bucket, key, handle, head.get("Metadata") or {}),
+                        "sha256": _sha256(path), "size": path.stat().st_size}
+            listed_copies.append(self._copied[(bucket, key, version)])
+        path, head = self._fetch(*where, refuse)
+        meta = dict(head.get("Metadata") or {})
+        if len(members) == 1:
+            with open(path, "rb") as handle:
+                self._products[where] = (self._put(bucket, record["key"], handle, meta), [])
+            return self._products[where]
+        listed = rc.RecipeFile.model_validate_json(path.read_bytes())
+        listed.objects = [rc.RecipeObject(key=o.key, version_id=c["version_id"], sha256=o.sha256, size=o.size)
+                          for o, c in zip(listed.objects, listed_copies)]
+        rewritten = listed.model_dump_json().encode()
+        meta[rc.META_SHA256] = hashlib.sha256(rewritten).hexdigest()
+        marker = {**self._put(bucket, record["key"], rewritten, meta), "sha256": meta[rc.META_SHA256],
+                  "size": len(rewritten)}
+        with catalog.connect(self.store.admin_dsn(), autocommit=True) as conn:
+            answer = conn.execute("SELECT catalog.claim(%s)", (Jsonb(listed.recipe),)).fetchone()[0]
+            if answer["status"] != "claimed":
+                raise refuse(f"its recipe could not be recorded in the CI store ({answer['status']})")
+            conn.execute("SELECT catalog.commit(%s, %s, %s, %s)",
+                         (answer["recipe_hash"], Jsonb([*listed_copies, marker]),
+                          meta.get(rc.META_TOOLKIT_COMMIT) or "ci-copy", meta.get(rc.META_ENV_FINGERPRINT) or "ci-copy"))
+            conn.execute("SELECT catalog.verify(%s)", (answer["recipe_hash"],))
+        self._products[where] = (marker, listed_copies)
+        return self._products[where]
 
     # -- the S3 relay ------------------------------------------------------------------------------
 
@@ -879,7 +927,7 @@ class CIStore:
                         outside.append({"bucket": bucket, "key": v["Key"], "version_id": v["VersionId"]})
         return outside
 
-    # -- seeding a data set's file -----------------------------------------------------------------
+    # -- seeding a data set, or synthetic bytes -----------------------------------------------------
 
     async def _on_seed(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
@@ -902,44 +950,70 @@ class CIStore:
     def _seed(self, request: Mapping[str, Any]) -> dict[str, Any]:
         """One seed request, answered ``{"record": ...}`` (or ``{"record", "objects"}``):
 
-        * ``{"data": <data set>, "path": <file in its folder>, "bucket": <bucket>}`` — the file, as a
-          product of kind :data:`SEED_KIND`, subject the data set; the record is the file's own;
-        * ``{"data", "paths": [<file>, ...], "bucket"}`` — those files as one such product; the record
-          is its ``recipe.json`` (a product's record), ``objects`` each file's;
+        * ``{"data": <data set>}`` — the product the launch pinned for it (:class:`DataPin`), copied in
+          from the run's store (:meth:`_copy_product`): the same keys at new versions, its recipe as it
+          is; the record is its ``recipe.json``, ``objects`` each file's;
+        * ``{"data", "path": <file of the product>}`` — that file (a path relative to the product's
+          folder, where its ``recipe.json`` lies), as a product of kind :data:`SEED_KIND`, subject the
+          data set; the record is the file's own;
+        * ``{"data", "paths": [<file>, ...]}`` — those files as one such product; the record is its
+          ``recipe.json``, ``objects`` each file's;
         * ``{"kind", "subject", "bucket", "files": {<name>: <base64 bytes>}}`` — synthetic bytes a test
           stages (main's ruling 2), as a product of that kind and subject; answered as ``paths``.
 
-        Each is stored with the admin key as a committed, verified product at ``<kind>/<subject>/<short
-        hash>/...`` beside its ``recipe.json``, create-only with the five metadata entries, recorded as
-        seeded (outside every call window; the sweep passes it). The same request again answers the same."""
-        forms = ('send {"data": "<data set>", "path": "<file in its folder>", "bucket": "<bucket>"} (or "paths": '
-                 '[<file>, ...]), or {"kind", "subject", "bucket", "files": {"<name>": "<base64>"}}')
+        A data request may name ``bucket``, the pin's. Each product is stored with the admin key as a
+        committed, verified product (create-only, recorded as seeded: outside every call window, so the
+        sweep passes it). The same request again answers the same. A read of the run's store that fails
+        is answered as an error and recorded in :attr:`infrastructure`."""
+        forms = ('send {"data": "<data set>"} for its whole product, with "path": "<file of it>" or "paths": '
+                 '[<file>, ...] for some of its files; or {"kind", "subject", "bucket", "files": '
+                 '{"<name>": "<base64>"}}')
         if not isinstance(request, Mapping):
             raise SeedRefused(forms)
-        bucket = request.get("bucket")
-        if not isinstance(bucket, str) or bucket not in self.store.buckets:
-            raise SeedRefused(f"name a bucket of store {self.store.name}: {', '.join(self.store.buckets)}")
         if "files" in request:
+            bucket = request.get("bucket")
+            if not isinstance(bucket, str) or bucket not in self.store.buckets:
+                raise SeedRefused(f"name a bucket of store {self.store.name}: {', '.join(self.store.buckets)}")
             return self._seed_synthetic(request, bucket)
         name = request.get("data")
-        rels = [request.get("path")] if "path" in request else request.get("paths")
-        if not (isinstance(name, str) and name.strip() and isinstance(rels, list) and rels
-                and all(isinstance(r, str) and r.strip() for r in rels)):
+        rels = [request.get("path")] if "path" in request else request.get("paths") if "paths" in request else None
+        if not (isinstance(name, str) and name.strip() and (rels is None or (
+                isinstance(rels, list) and rels and all(isinstance(r, str) and r.strip() for r in rels)))):
             raise SeedRefused(forms)
         if name not in self.data_sets:
             raise SeedRefused(f"name a data set this CI pipeline provides: {', '.join(sorted(self.data_sets)) or 'none'}")
-        folder = self.data_sets[name].resolve()
-        files: dict[str, Path] = {}
-        for rel in rels:
-            path = (folder / rel).resolve()
-            if not path.is_relative_to(folder) or not path.is_file():
-                raise SeedRefused(f"name a file inside data set {name!r} ({rel!r} is none)")
-            files[path.relative_to(folder).as_posix()] = path
+        pin = self.data_sets[name]
+        if request.get("bucket", pin.bucket) != pin.bucket:
+            raise SeedRefused(f"data set {name!r} lies in bucket {pin.bucket}: name {pin.bucket} or leave \"bucket\" out")
+
+        def refuse(why: str) -> SeedRefused:
+            return SeedRefused(f"data set {name!r}: {why}; seed the files a test reads, "
+                               f'{{"data": "{name}", "paths": [...]}}')
+
+        try:
+            with self._seed_lock:
+                if rels is None:
+                    marker, objects = self._copy_product(pin.record, refuse)
+                    return {"record": _keep(marker), "objects": [_keep(o) for o in objects]}
+                members = self._run_store(lambda c: _members(c, pin.record))
+                folder = pin.record["key"].rsplit("/", 1)[0] + "/"
+                held = {key[len(folder):]: (key, version) for key, version in members[1:] if key.startswith(folder)}
+                for rel in rels:
+                    if rel not in held:
+                        listed = sorted(held)
+                        raise SeedRefused(f"data set {name!r} holds no file {rel!r}; name one of its files: "
+                                          + ", ".join(listed[:50]) + (f" and {len(listed) - 50} more" if len(listed) > 50 else ""))
+                files = {rel: self._fetch(pin.bucket, *held[rel], refuse, count=False)[0] for rel in dict.fromkeys(rels)}
+        except _RunStoreUnread as exc:
+            line = (f"data set {name!r}, pinned at the launch as {pin.record['bucket']}/{pin.record['key']} version "
+                    f"{pin.record['version_id']}: {exc}")
+            self.infrastructure.append(line)
+            raise SeedRefused(f"{line}. This lies outside the change; the CI pipeline does not judge this run.") from None
         _check_names(self.store.name, SEED_KIND, name, files)
         recipe = {"kind": SEED_KIND, "subject": name, "tool": SEED_TOOL, "algorithm_version": "1",
-                  "settings": {"bucket": bucket, **({"path": next(iter(files))} if "path" in request
-                                                     else {"paths": sorted(files)})}, "inputs": []}
-        objects, marker = self._store_seeded(bucket, recipe, files)
+                  "settings": {"bucket": pin.bucket, **({"path": next(iter(files))} if "path" in request
+                                                         else {"paths": sorted(files)})}, "inputs": []}
+        objects, marker = self._store_seeded(pin.bucket, recipe, files)
         return {"record": objects[0]} if "path" in request else {"record": marker, "objects": objects}
 
     def _seed_synthetic(self, request: Mapping[str, Any], bucket: str) -> dict[str, Any]:
@@ -973,16 +1047,13 @@ class CIStore:
         from auto_research.store import catalog
         from auto_research.store import reconcile as rc
 
-        def keep(o: Mapping[str, Any]) -> dict[str, str]:
-            return {k: o[k] for k in ("store", "bucket", "key", "version_id")}
-
         with self._seed_lock, catalog.connect(self.store.admin_dsn(), autocommit=True) as conn:
             answer = conn.execute("SELECT catalog.claim(%s)", (Jsonb(recipe),)).fetchone()[0]
             if answer["status"] == "reuse":
                 prefix = f"{recipe['kind']}/{recipe['subject']}/{answer['recipe_hash'][:8]}"
                 by_key = {o["key"]: o for o in answer["objects"]}
-                return ([keep(by_key[f"{prefix}/{name}"]) for name in files],
-                        keep(by_key[f"{prefix}/{rc.RECIPE_FILE}"]))
+                return ([_keep(by_key[f"{prefix}/{name}"]) for name in files],
+                        _keep(by_key[f"{prefix}/{rc.RECIPE_FILE}"]))
             if answer["status"] != "claimed":
                 raise SeedRefused(f"the seed could not be stored ({answer['status']}: {answer.get('reason', '')})")
             size = sum(f.stat().st_size if isinstance(f, Path) else len(f) for f in files.values())
@@ -1028,15 +1099,16 @@ class CIStore:
                     conn.execute("SELECT catalog.fail(%s, %s)", (recipe_hash, f"seed not stored: {exc}"[:500]))
                 raise SeedRefused(f"the store refused the seed ({type(exc).__name__}: {exc}); send it again, and "
                                   "when it repeats, name the files more plainly") from None
-        return [keep(o) for o in objects], keep(marker)
+        return [_keep(o) for o in objects], _keep(marker)
 
 
 @contextlib.contextmanager
-def throwaway(mirror, *, data_sets: Mapping[str, Path] | None = None,
+def throwaway(mirror, *, data_sets: Mapping[str, DataPin] | None = None,
               writes: Mapping[str, list[str]] | None = None, validation=(),
               cache: Path | None = None, tools: Mapping[str, tuple[str, str]] | None = None) -> Iterator[CIStore]:
     """A started :class:`CIStore` mirroring ``mirror`` (its name, buckets and synthetic buckets),
-    stopped and removed on exit. ``data_sets``: the folders a test may seed from (``{name: folder}``);
+    stopped and removed on exit. ``data_sets``: the data sets a test may seed (``{name: DataPin}``, the
+    launch's pins of the target toolkit; read from ``mirror``, the run's store);
     ``writes``: each manifest key's declared stores, for the bracket; ``validation``: the brief's
     validation records, copied in from the real store before the run (:meth:`CIStore._copy_validation`);
     ``cache``: a folder (outside every jail) keeping the fetched bytes for the gate's later runs;
@@ -1109,7 +1181,7 @@ def pytest_configure(config):
 ''' % {"socket": ENV_S3_SOCKET}
 
 
-__all__ = ["CIStore", "LIFE_LOCK", "check_ci_leftovers", "leftover_folders", "PARENT_ROOT", "ValidationRefused", "ci_parent", "sweep_leftovers", "ENV_CALLS", "ENV_S3_SOCKET", "ENV_SEED", "ENV_STORE", "ENV_TOOLS", "ENV_VALIDATION",
+__all__ = ["CIStore", "DataPin", "ENV_DATA_SETS", "LIFE_LOCK", "check_ci_leftovers", "leftover_folders", "PARENT_ROOT", "ValidationRefused", "ci_parent", "sweep_leftovers", "ENV_CALLS", "ENV_S3_SOCKET", "ENV_SEED", "ENV_STORE", "ENV_TOOLS", "ENV_VALIDATION",
            "StoreTools",
            "validation_problems", "PLUGIN_NAME", "PLUGIN_SOURCE",
            "PRODUCER", "READER", "READER_PREFIX", "SEED_KIND", "SEED_MAX_BYTES", "SEED_TOOL",

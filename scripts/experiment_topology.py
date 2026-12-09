@@ -25,8 +25,8 @@ experiment or the arm): its own copy of ``config/`` (``AUTO_RESEARCH_CONFIG_DIR`
 dir (runs, knowledge base, built environments, bytecode cache: production refuses a linked conda folder),
 papers dir, local data store (own ports, buckets made by ``python -m auto_research.store start
 --create-buckets``) and a two-hop clone of the toolkit at the experiment's one base commit (no reflog, no
-remote). The two ``test_data`` sets absent on this machine point at empty folders (preflight
-``toolkit_test_data`` needs them declared). Every trial runs on the code, config and prompts ``init``
+remote); its fresh store holds none of the toolkit's data sets, so preflight ``toolkit_data_sets``
+refuses a launch until they are stored there (the experiment is cancelled, 2026-12-05). Every trial runs on the code, config and prompts ``init``
 recorded (refused otherwise, unless ``--accept-drift REASON``).
 
 Each run is a child process of this script (``_launch``) calling ``run_research`` with
@@ -449,15 +449,6 @@ def setup_trial(exp: Path, trial: str) -> dict[str, Any]:
     (base / "papers").mkdir()
     orch["toolkits"] = [({**t, "root": change(f"toolkits.{TOOLKIT}.root", t["root"], str(clone))}
                          if t["name"] == TOOLKIT else t) for t in orch["toolkits"]]
-    data = {}
-    for name, folder in (orch.get("test_data") or {}).items():
-        if Path(folder).is_dir():
-            data[name] = folder
-        else:  # absent on this machine: an empty folder, so preflight's declaration check holds
-            empty = base / "absent-data" / name
-            empty.mkdir(parents=True)
-            data[name] = change(f"test_data.{name}", folder, str(empty))
-    orch["test_data"] = data
     ports = free_ports(3)
     stores = []
     for store in orch.get("stores") or []:

@@ -1769,8 +1769,9 @@ def test_each_environment_group_watches_only_its_own_tools(tmp_path, monkeypatch
 
 
 def test_the_gates_test_data_reaches_its_test_run_only(tmp_path, monkeypatch):
-    """`test_data` folders (the toolkit's `data` test class) are bound read-only into Layer B's jail,
-    an absent one left out; the workers' analysis policy never lists them."""
+    """No host folder is bound into Layer B's jail for the toolkit's `data` test class (module
+    data_sets: a data set is a store product, seeded into the run's throwaway store), a configured
+    `test_data` folder included; the workers' analysis policy never lists one either."""
     from auto_research.sandbox import gate as gate_module, jail
 
     old_tree = tmp_path / "old_obsdb"
@@ -1780,7 +1781,7 @@ def test_the_gates_test_data_reaches_its_test_run_only(tmp_path, monkeypatch):
                                                                                     "gone": str(tmp_path / "absent")}})
     monkeypatch.setattr(jail, "command", lambda policy, argv, *, env: (seen.append(policy) or argv, env))
     gate_module._jailed_pytest(["python"], env={}, junit_path=str(tmp_path / "j" / "junit.xml"), worktree=tmp_path)
-    assert str(old_tree) in seen[0].ro and str(old_tree) not in seen[0].rw
+    assert str(old_tree) not in (*seen[0].ro, *seen[0].rw)
     assert str(tmp_path / "absent") not in seen[0].ro
     # The workers' side reads the same orchestration.yaml, naming the root: none of it is bound or allowed.
     import shutil

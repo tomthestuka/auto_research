@@ -23,10 +23,11 @@ step 6 K3) as ``toolkit.<name>``, its one check of that name: pytest over the jo
 every package and ``envs/``, in its environment, with its marks; every one required.
 The test jobs run the toolkit's test classes (the contract's ``test_classes``): a change's own
 tests of every class but ``live`` (no network here), twice; the earlier ``fast`` ones once; each
-``data("<name>")`` test on the data set config ``test_data`` names, bound read-only and named by
-``TOOLKIT_DATA_<NAME>`` — a data test skipped here fails the change. Hermetic: a run sees the
-declared data sets and, when the toolkit declares a store tool, a throwaway store of its own
-(``store.ci``), never the real one; ``layer_b.returns.store`` judges what each new tool wrote there.
+``data("<name>")`` test on the data set it names: a product of the run's store the toolkit's ``ci.yaml``
+declares and the launch pinned (``toolkit_contract.declared_data_sets``), seeded on the test's request
+into the run's throwaway store — a data test skipped here fails the change. Hermetic: a run whose
+packages declare a store tool or name a data set gets a throwaway store of its own (``store.ci``),
+never the real one; ``layer_b.returns.store`` judges what each new tool wrote there.
 
 The checks keep their two historical layers on the report (``layer_a``/``layer_b``):
   Layer A (generic, domain-blind)  — the no-fabrication scan, structural checks,
@@ -1339,35 +1340,42 @@ def _bounded_text(text: str, cap: int) -> str:
 _REGRESSION_SHOWN = 10
 
 
-def _gate_data() -> dict[str, Path]:
-    """The data sets the gate gives its test run: config ``test_data`` (``toolkit_contract.test_data``),
-    each whose folder exists, bound read-only and named to the tests by ``TOOLKIT_DATA_<NAME>``."""
-    from auto_research.toolkit_contract import test_data
+def _gate_data(target: ToolkitContract | None = None) -> dict:
+    """The data sets the gate gives its test runs: the launch's pins of the toolkit ``target``'s
+    ``ci.yaml`` data sets (``toolkit_contract.declared_data_sets``, ``{name: store.ci.DataPin}``; none
+    outside a launch), seeded into a run's throwaway store on a test's request. ``target``: the
+    pipeline's toolkit (``None`` only run by hand: ``toolkit_contract.pipeline_toolkit``)."""
+    from auto_research.toolkit_contract import declared_data_sets, pipeline_toolkit
 
-    return {name: folder for name, folder in test_data(_orchestration_config()).items() if folder.is_dir()}
+    return declared_data_sets(target if target is not None else pipeline_toolkit())
 
 
-def ci_test_rules() -> str:
+#: How a data test reads its data set, as a model reads it (the toolkit's ``seed`` fixture, storelib).
+_DATA_HOWTO = ("takes the seed fixture, asks seed(data=\"<name>\") for the data set's whole product or "
+               "seed(data=\"<name>\", paths=[...]) for some of its files, and reads what it gets by record "
+               "through storelib")
+
+
+def ci_test_rules(target: ToolkitContract | None = None) -> str:
     """The test-class rules the CI pipeline applies, and the data sets it provides (``_gate_data``),
     as the lead reads them where it briefs a coding chain (W6): model-facing text, one paragraph."""
     from auto_research.store import ci
-    from auto_research.toolkit_contract import data_variable
 
     try:
-        provided = sorted(_gate_data())
-    except Exception:  # noqa: BLE001 — a config gap names no data set; the rules still hold
+        provided = sorted(_gate_data(target))
+    except Exception:  # noqa: BLE001 — no single toolkit names no data set; the rules still hold
         provided = []
-    sets = (", ".join(f"{name} (read from {data_variable(name)})" for name in provided)
-            if provided else "none, so a tool's tests run on synthetic inputs under tmp_path")
+    sets = (", ".join(provided) if provided else
+            "none, so a tool's tests run on synthetic inputs under tmp_path or staged through the seed fixture")
     return ("The CI pipeline runs every test of a change, and each one runs and passes: a skipped or "
             "xfail test fails the change. A test marked live (it reaches the network) is listed for "
             "the co-lead to judge, and the change also needs tests that run offline. Real data "
-            "reaches a test through a data set: a test marked data(\"<name>\") reads the set's folder "
-            f"from TOOLKIT_DATA_<NAME>. Data sets the CI pipeline provides: {sets}. A toolkit with store "
-            "tools (\"writes\", \"reads\" or a record argument) gets a fresh throwaway store in each test run: "
-            "the tests reach it with the producer's keys in the standard AWS_* and PG* variables, "
-            f"{ci.ENV_STORE} names it, and a test stages its inputs through {ci.ENV_SEED} (a data set's file, "
-            "or synthetic bytes stored as a product), and through it only. Each product a "
+            "reaches a test through a data set, a product of the store the toolkit's ci.yaml names: a test "
+            f"marked data(\"<name>\") {_DATA_HOWTO}. Data sets the CI pipeline provides: {sets}. A toolkit "
+            "with store tools (\"writes\", \"reads\" or a record argument) or data tests gets a fresh throwaway "
+            "store in each test run: the tests reach it with the producer's keys in the standard AWS_* and "
+            f"PG* variables, {ci.ENV_STORE} names it, and a test stages its inputs through the seed fixture "
+            f"({ci.ENV_SEED}: a data set, or synthetic bytes stored as a product), and through it only. Each product a "
             "new tool stores is create-only, carries the store helper's metadata, ends with its recipe.json, "
             "is committed by the tool's own login and names among its inputs what the call read. A toolkit "
             "tool calls library code only, so every product names the tool the agent called.")
@@ -1417,13 +1425,16 @@ def _data_skips(tests: dict[str, tuple[list[str], str]]) -> list[str]:
             for test_id, (names, reason) in sorted(tests.items()) if reason]
 
 
-def _data_skip_detail(lines: list[str]) -> str:
-    """What a coder reads when a data test was skipped in the gate."""
-    provided = ", ".join(sorted(_gate_data())) or "none"
+def _data_skip_detail(lines: list[str], target: ToolkitContract | None = None) -> str:
+    """What a coder reads when a data test was skipped in the gate (``target``: the pipeline's toolkit)."""
+    try:
+        provided = ", ".join(sorted(_gate_data(target))) or "none"
+    except ValueError:  # several toolkits and none named (run by hand)
+        provided = "none"
     return ("A data test runs in the CI pipeline on the data set it names, and the pipeline runs every one: "
             + "; ".join(lines) + f". Data sets this pipeline provides: {provided}. Name one of them in "
-            "data(\"<name>\") and read its folder from TOOLKIT_DATA_<NAME>, or give the test a "
-            "synthetic input under tmp_path; when the change needs another data set, message the lead.")
+            f"data(\"<name>\"); the test {_DATA_HOWTO}. Or give the test a synthetic input under tmp_path; "
+            "when the change needs another data set, message the lead.")
 
 
 #: The pytest plugin the gate loads into every test run: it labels each test of the toolkit's ``data``
@@ -1476,8 +1487,8 @@ def _layer_b_verdict(rc1: int, outcomes: dict[str, str], out1: str) -> tuple[boo
             f"The change's test suite exited 0 but no test PASSED "
             f"({len(outcomes)} collected, all skipped/none executed) — the tool was not "
             f"verified. Give the tool a test that runs here: on a synthetic input under "
-            f"tmp_path, or, for real data, a test of the data class (data(\"<name>\"), its folder "
-            f"read from TOOLKIT_DATA_<NAME>), which runs on a data set the CI pipeline provides.\n"
+            f"tmp_path, or, for real data, a test of the data class (data(\"<name>\"): it {_DATA_HOWTO}), "
+            f"which runs on a data set the CI pipeline provides.\n"
             + out1[-1500:]
         )
     return True, ""
@@ -1530,16 +1541,18 @@ async def _default_test_runner(
                                       *((environment.activate.parent,) if environment.activate else ())))
 
     from auto_research.store import ci
-    from auto_research.toolkit_contract import data_variable
+    from auto_research.toolkit_contract import data_needs
 
     classes = target.test_classes
-    # Each data set the host provides, named to the tests (the toolkit's root conftest reads it).
-    data = _gate_data()
-    data_env = {data_variable(name): str(folder) for name, folder in data.items()}
-    # A store tool in the tree under test (`writes`, or a `record` argument): each run gets a
-    # throwaway store of its own, mirroring the configured one (`store.ci`); the real one stays out.
+    # The data sets the launch pinned for the toolkit, seeded into a run's store on a test's request.
+    data = _gate_data(target)
+    # A store tool in the tree under test (`writes`, or a `record` argument), or a test naming a data
+    # set (main's ruling Q6): each run of its package gets a throwaway store of its own, mirroring the
+    # configured one (`store.ci`); the real one stays out.
     tools = ci.store_tools(worktree, target)
-    mirror = ci.mirror_of(cfg) if tools.packages else None
+    store_packages = tools.packages | {f.split("/", 1)[0] for files in data_needs(target, root=worktree)[0].values()
+                                       for f in files}
+    mirror = ci.mirror_of(cfg) if store_packages else None
     # The brief's validation records are copied in from the real store before each run that has a
     # store (S9): a record the real store lacks fails `layer_b.validation_data` before any test runs.
     validation = ([v.model_dump() if hasattr(v, "model_dump") else dict(v) for v in validation]
@@ -1564,10 +1577,10 @@ async def _default_test_runner(
              packages: frozenset[str] = frozenset()) -> tuple[int, str, dict[str, str], list[dict] | None]:
         """One pytest run: ``(exit code, output, outcomes, what its store recorded of each call)``,
         the last ``None`` for a run without a store. ``packages``: the packages whose tests it holds;
-        it gets a store only when one of them declares a store tool (ruling C)."""
+        it gets a store only when one of them declares a store tool (ruling C) or names a data set (Q6)."""
         with contextlib.ExitStack() as stack:
             ci_store = None
-            if mirror is not None and packages & tools.packages:
+            if mirror is not None and packages & store_packages:
                 try:
                     ci_store = stack.enter_context(ci.throwaway(mirror, data_sets=data, writes=tools.writes,
                                                                 validation=validation, cache=cache,
@@ -1581,6 +1594,10 @@ async def _default_test_runner(
                         f"the throwaway store did not start ({type(exc).__name__}: {str(exc)[-600:]}). The "
                         "change was not judged; this lies outside it."))) from None
             rc, out, outcomes = _pytest(junit_path, paths, ci_store)
+            if ci_store is not None and ci_store.infrastructure:  # the pins are the run's, never the change's
+                raise _Stopped(CheckResult(name=INFRA_REAL_STORE, layer="B", passed=False, detail=(
+                    "The run's store could not serve a data set the CI pipeline seeds: "
+                    + "; ".join(ci_store.infrastructure) + ". The change was not judged; this lies outside it.")))
             if ci_store is not None:
                 unanswered = next((c for c in ci_store.calls if c.get("unreachable")), None)
                 if unanswered is not None:  # a fault outside the change: the run is not judged (row G1)
@@ -1600,7 +1617,7 @@ async def _default_test_runner(
         # the determinism compare; each run records into its own directory beside its JUnit file.
         plugin_dir = Path(junit_path).with_suffix(".returns")
         store_env = ci_store.env if ci_store is not None else {}
-        plugin_args, run_env = returns.install(plugin_dir, returns_tools or {}, {**env, **data_env, **store_env})
+        plugin_args, run_env = returns.install(plugin_dir, returns_tools or {}, {**env, **store_env})
         # The test-class labels (`data` tests in the JUnit report), and the store's relay into the
         # jail's own loopback (idle in a run without a store), from the same folder.
         (plugin_dir / f"{_CLASSES_PLUGIN}.py").write_text(_CLASSES_SOURCE, encoding="utf-8")
@@ -1620,7 +1637,7 @@ async def _default_test_runner(
 
         script = in_environment(environment, f'{shlex.quote(python_exec)} "$@"', worktree, pass_args=True,
                                 keep=("AR_RETURNS_OUT", "AR_RETURNS_TOOLS", "AR_RETURNS_COPY_CAP", "PYTHONPATH",
-                                      "AR_DATA_MARKER", "PYTEST_DISABLE_PLUGIN_AUTOLOAD", *data_env, *store_env))
+                                      "AR_DATA_MARKER", "PYTEST_DISABLE_PLUGIN_AUTOLOAD", *store_env))
         argv = ["/bin/bash", "--noprofile", "--norc", "-c", script, "_", *argv[1:]]
         # The OS jail, with **no network** (§12): a mergeability verdict that can reach the network
         # is a verdict that depends on something other than the data on disk, and §9.4's premise is
@@ -1659,9 +1676,9 @@ async def _default_test_runner(
     # changeset (collect_targets) or survive a later git clean.
     try:
         with tempfile.TemporaryDirectory() as td, contextlib.ExitStack() as cleanup:
-            # The validation bytes, fetched once per runner and copied into each run's store; outside
-            # every jail (the JUnit folder is bound into it).
-            cache = Path(tempfile.mkdtemp(prefix="ar-ci-validation-")) if validation else None
+            # The validation records' and data sets' bytes, fetched once per runner and copied into each
+            # run's store; outside every jail (the JUnit folder is bound into it).
+            cache = Path(tempfile.mkdtemp(prefix="ar-ci-copies-")) if validation or data else None
             if cache is not None:
                 cleanup.callback(shutil.rmtree, cache, True)
             own = frozenset(path.split("/", 1)[0] for path in test_paths)
@@ -1749,7 +1766,7 @@ async def _default_test_runner(
                                  + ", ".join(rest[:20]) + (f" and {len(rest) - 20} more" if len(rest) > 20 else ""))
                 parts += [line + (":\n" + _bounded_text(out, share) if out else ".") for line, out in unfinished]
                 if data_skipped:
-                    parts.append(_data_skip_detail(data_skipped))
+                    parts.append(_data_skip_detail(data_skipped, target))
                 ok = not (failing or unfinished or data_skipped)
                 regression_checks.insert(at, CheckResult(
                     name=check, layer="B", passed=ok, detail="" if ok else "\n\n".join(parts + [closing])))
@@ -1786,7 +1803,7 @@ async def _default_test_runner(
             skipped = _data_skips(data1)
             results.append(CheckResult(
                 name="layer_b.data", layer="B", passed=not skipped,
-                detail=_data_skip_detail(skipped) if skipped else f"{len(data1)} data tests ran"))
+                detail=_data_skip_detail(skipped, target) if skipped else f"{len(data1)} data tests ran"))
         # Every other test of the change runs and passes here: a skip or an xfail verifies nothing.
         results.append(CheckResult(
             name="layer_b.skipped", layer="B", passed=not unverified1,
@@ -1810,8 +1827,8 @@ async def _default_test_runner(
             f"The test runs left {len(shown)} version(s) in the store that no tool call wrote (written outside a "
             "call): " + ", ".join(shown[:10]) + (" …" if len(shown) > 10 else "") + ". Write the store through "
             "the toolkit's tools, within their calls (a tool's thread or process ends before it returns), and "
-            "stage a test's inputs through TOOLKIT_STORE_SEED (a data set's file, or synthetic bytes as a "
-            "product) or the brief's validation data.")))
+            "stage a test's inputs through the seed fixture (TOOLKIT_STORE_SEED: a data set, or synthetic bytes "
+            "as a product) or the brief's validation data.")))
     deterministic, detail = _outcomes_determinism(map1, map2)
     return {
         "results": results,
@@ -1862,16 +1879,13 @@ def _jailed_pytest(
     # files. The JUnit folder, usually under the host /tmp, is still bound on top of the private one.
     # Hermetic (step 0b): of the allow-list only the read-only roots (the software the environments
     # use: a human base, the externals), never a writable one (the runs' folders, the toolkit
-    # checkout); data reaches the tests only as a declared data set or the run's throwaway store.
+    # checkout); data reaches the tests only through the run's throwaway store (its data sets seeded there).
     others = tuple(
         e for e in software
         if Path(e).resolve() != host_tmp and (tree is None or Path(e).resolve() != tree)
     )
-    # The data sets the toolkit's `data` tests read, for this run only (never the workers' allow-list):
-    # config `test_data`, each folder that exists.
-    gate_ro = tuple(str(folder) for folder in _gate_data().values())
     policy = JailPolicy(
-        ro=(*others, *extra_ro, *gate_ro),
+        ro=(*others, *extra_ro),
         rw=(str(Path(junit_path).parent), *((str(worktree),) if worktree else ()), str(home)),
         network=False,
         home=str(home),

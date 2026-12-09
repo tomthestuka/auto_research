@@ -413,14 +413,12 @@ def test_the_tool_definitions_the_roles_get_state_positive_actions_and_the_ci_pi
 
 def test_the_coder_is_taught_the_ci_pipeline_and_the_test_classes() -> None:
     """What the CI pipeline runs (``sandbox.gate.JOBS``) and the toolkit's test classes (the data
-    class's variable from the contract) are what the coder reads (W6; D18/D26)."""
+    class's seed request) are what the coder reads (W6; D18/D26)."""
     from auto_research.sandbox.gate import JOBS
-    from auto_research.toolkit_contract import data_variable
-
     coder = " ".join(_as_loaded("coder").split())
     for job in JOBS:
         assert f"`{job}`" in coder, f"coder.md does not name the CI job {job!r}"
-    for taught in ("CI pipeline", "`slow`", "`live`", '`data("<name>")`', data_variable("<name>"),
+    for taught in ("CI pipeline", "`slow`", "`live`", '`data("<name>")`', 'seed(data="<name>")',
                    "fails the `tests` job", "lists your change's live tests for the co-lead",
                    "template package your context names"):
         assert taught in coder, f"coder.md no longer teaches {taught!r}"

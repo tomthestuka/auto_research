@@ -544,7 +544,7 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-11-04 — `unclosed_sessions` (C2c); `AUTO_RESEARCH_RUNTIME_DIR` honoured (D4); preflight
   `member_capabilities` and `member_media` (Z1d, Z1e); the setup's preflight metered (Z1f, Z1g).
 - 2026-11-09 -> 2026-11-11 — Phase 3 steps 0a/0b: `toolkit_contract` (bound once per process,
-  `default_env`, test classes, `test_data`, `data_needs`); private variables (D19); jailing
+  `default_env`, test classes, `ci.yaml` `data_sets`, `data_needs`); private variables (D19); jailing
   unconditional and retired keys refused at launch (ruling D25); the `store` package and its preflight
   items, `RunControl.credentials`, the store CLI; `observations.py` deleted; `store_ci_leftovers` a
   notice (main's ruling 1).

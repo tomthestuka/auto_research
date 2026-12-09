@@ -744,8 +744,8 @@ check_store_integrity()   preflight store_integrity: the cheap check only, admin
 
 ## CI (the CI pipeline's throwaway store, item S7)
 `ci.py`: a fresh local store for one CI test run, so the gate's network-denied test run judges a store
-tool without ever reaching the real store (the hermetic rule: a CI run sees the declared data sets and
-its throwaway store, nothing else).
+tool without ever reaching the real store (the hermetic rule: a CI run sees its throwaway store and
+nothing else; the toolkit's data sets reach it as products seeded there).
 ```
 gate process (host)                                    the CI test run (bwrap --unshare-net)
  throwaway(mirror)                                      sees the jail folder only (bound read-only)
@@ -758,18 +758,20 @@ gate process (host)                                    the CI test run (bwrap --
      .s.PGSQL.<port>  a hard link to Postgres's socket          ◄── PGHOST=<jail folder>
      calls.sock       StoreRecords.bracket per watched call   ◄── the gate's return recorder (begin, end);
                       a refused or unanswered opening read answered {"ok": false, "error"} and recorded
-     seed.sock        a data set's file uploaded as a product  ◄── TOOLKIT_STORE_SEED (a toolkit test)
+     seed.sock        a pinned data set, or synthetic bytes    ◄── TOOLKIT_STORE_SEED (a toolkit test)
 ```
 - **When.** The gate's runner starts one per pytest run (run 1, run 2, each regression run; never the
   live collection) whose packages include one declaring a store tool (`store_tools`: a manifest
-  `writes` or `reads`, or a `record` argument; ruling C: a regression run of a package without one gets none),
+  `writes` or `reads`, or a `record` argument; ruling C: a regression run of a package without one gets none)
+  or one whose tests name a data set (`toolkit_contract.data_needs` over the tree under test; main's ruling Q6),
   when the configuration declares a store (`mirror_of`: the default store, else the first). Nothing
   carries over between runs, so the determinism compare sees two fresh stores.
 - **What the test run gets** (the toolkit's tools read the same names in a real run): the producer's
   `keys.ENV_NAMES` (`PGHOST` is the jail folder: the jail has no network), `TOOLKIT_STORE` (the
   store's name, the one records give), the reader's `TOOLKIT_STORE_READER_{AWS_ACCESS_KEY_ID,
-  AWS_SECRET_ACCESS_KEY, PGUSER, PGPASSWORD}`, `TOOLKIT_STORE_SEED`, and, when the brief names
-  validation data, `TOOLKIT_STORE_VALIDATION`. The servers' state (IAM,
+  AWS_SECRET_ACCESS_KEY, PGUSER, PGPASSWORD}`, `TOOLKIT_STORE_SEED`, `TOOLKIT_DATA_SETS` (`ENV_DATA_SETS`:
+  the data sets it seeds, by name, space-separated and sorted; the toolkit's conftest skips a data test
+  whose set it lacks), and, when the brief names validation data, `TOOLKIT_STORE_VALIDATION`. The servers' state (IAM,
   versions, access log, catalog cluster) and the admin secrets stay on the host; the admin secrets
   are held by the throwaway's own `AdminEnv` (`_HeldSecrets`), never in this process's environment,
   which an author harness or another jail could inherit.
@@ -793,7 +795,7 @@ gate process (host)                                    the CI test run (bwrap --
   key, version_id}`) are copied from the real store with its admin key, outside every jail, into each
   run's store before the run: the same bucket and key, the same metadata, a new version id; a
   `recipe.json` record brings every object it lists, and is rewritten to name the new versions and
-  committed and verified in the run's catalog. `TOOLKIT_STORE_VALIDATION` holds the records as the
+  committed and verified in the run's catalog (`_copy_product`, which a data set's whole product shares). `TOOLKIT_STORE_VALIDATION` holds the records as the
   run's store holds them (a JSON list, in the brief's order). The bytes are fetched once per gate
   runner (a `cache` folder) and counted against `SEED_MAX_BYTES`. `validation_problems(mirror,
   records) -> (missing, unreachable)` is the gate's precheck: a record of another store, a bucket the
@@ -801,30 +803,43 @@ gate process (host)                                    the CI test run (bwrap --
   `layer_b.validation_data` before any test runs (as does a copy the brief causes to fail, too large or
   a recipe the run's catalog refuses: `ValidationRefused`); a real store that does not answer is a fault outside
   the change (`infrastructure.real_store`, ruling B). Records apply only to a run that has a store (the tree declares a store tool).
-- **Seeding** (the one way a test stages store inputs, main's ruling 2). A test sends one JSON line,
-  either `{"data": <data set>, "path": <file in its folder>, "bucket": <bucket>}` (answered
-  `{"record": <the file's record>}`), `{"data", "paths": [<file>, ...], "bucket"}` (those files as one
-  product, answered `{"record": <its recipe.json's record>, "objects": [...]}`), or `{"kind", "subject", "bucket", "files": {<name>: <base64
-  bytes>}}` (synthetic bytes, stored as a product of that kind and subject, `settings` naming each
-  file's sha256; answered `{"record": <its recipe.json's record>, "objects": [<each file's record>]}`),
-  at most `SEED_LINE_MAX` (64 MiB); a refusal is `{"error"}` naming the action. Names are checked
-  before anything is claimed (`_check_names`: plain path parts, no file called `recipe.json` or lying
-  under another, keys within 1024 bytes; kind and subject one plain word); a store failure after the
-  claim fails the claim, so the same request can be sent again. Seeded objects are recorded as the
+- **Seeding** (the one way a test stages store inputs, main's ruling 2; data sets by catalog entry,
+  module data_sets). The data sets a run provides are the launch's pins of the target toolkit's
+  `ci.yaml` `data_sets` (`DataPin`: bucket, kind, subject, recipe hash and the product's `recipe.json`
+  record in the run's store; `toolkit_contract.declared_data_sets`), handed to `throwaway(data_sets=)`.
+  A test sends one JSON line: `{"data": <data set>}` (the whole pinned product, copied from the run's
+  store as validation records are: the same keys at new versions, its recipe as it is, committed and
+  verified in the CI catalog; answered `{"record": <its recipe.json here>, "objects": [<each file's
+  record>]}`), `{"data", "path": <file of it>}` (answered `{"record": <the file's record>}`) or `{"data",
+  "paths": [<file>, ...]}` (answered `{"record": <its recipe.json's record>, "objects": [...]}`), a file
+  named by its path relative to the product's folder (where its `recipe.json` lies) and stored as a
+  product of kind `test_data` (`SEED_KIND`), subject the data set, at `test_data/<set>/<short hash>/<path>`
+  beside its `recipe.json`; `bucket` may be named and is the pin's; or `{"kind", "subject", "bucket",
+  "files": {<name>: <base64 bytes>}}` (synthetic bytes, stored as a product of that kind and subject,
+  `settings` naming each file's sha256; answered `{"record": <its recipe.json's record>, "objects":
+  [<each file's record>]}`), at most `SEED_LINE_MAX` (64 MiB); a refusal is `{"error"}` naming the
+  action. Bytes come from the run's store with its admin key, outside every jail, through the runner's
+  `cache` (fetched once per gate runner), counted against `SEED_MAX_BYTES` (4 GiB per run). Names are
+  checked before anything is claimed (`_check_names`: plain path parts, no file called `recipe.json` or
+  lying under another, keys within 1024 bytes; kind and subject one plain word); a store failure after
+  the claim fails the claim, so the same request can be sent again. Seeded objects are recorded as the
   pipeline's (outside every call window: the sweep passes them). A synthetic seed's product is stamped
   `synthetic` in the run's catalog (`catalog.stamp_flags`, main's ruling A), so every read of it carries
-  `synthetic` whatever its bucket; a data-set seed is not flagged. The file is uploaded with
-  the admin key as a verified product of kind `test_data` (`SEED_KIND`), subject the data set, at
-  `test_data/<set>/<short hash>/<path>` beside its `recipe.json` (create-only, the five metadata
-  entries, committed and verified in the catalog); asked again in the same run, the same record. A data
-  set the configuration does not provide (`test_data`), a path outside its folder, an unknown bucket,
-  or more than `SEED_MAX_BYTES` (4 GiB) per run is refused with the reason.
-- **Interfaces.** `throwaway(mirror, *, data_sets=None, writes=None, validation=(), cache=None,
-  tools=None)` (context manager) → `CIStore` (`.env`, `.socket_dir` the jail folder, `.calls`, `.store`
+  `synthetic` whatever its bucket; a data-set seed is not flagged. Asked again in the same run, the same
+  answer. Refused with the reason: a data set the run does not provide (naming those it does), a file
+  the product lacks (naming its files), another bucket than the pin's (naming it), an unknown bucket
+  for synthetic bytes, and more than `SEED_MAX_BYTES`. A read of the run's store that fails (it did not
+  answer, or no longer holds the pinned version: botocore's status or transport error,
+  `_run_store`) is answered as an error and appended to `CIStore.infrastructure`, one line naming the
+  data set: the pins are the run's, never the change's, so the gate stops the run as
+  `infrastructure.real_store` (main's ruling Q5: a pinned product retired mid-run is this case).
+- **Interfaces.** `throwaway(mirror, *, data_sets: Mapping[str, DataPin] | None = None, writes=None,
+  validation=(), cache=None, tools=None)` (context manager) → `CIStore` (`.env`, `.socket_dir` the jail
+  folder, `.calls`, `.infrastructure`, `.store`
   the `LocalStore`, `.records` its `StoreRecords`, `.sweep()`); `validation_problems(mirror, records)
   -> (missing, unreachable)`, `ENV_VALIDATION`, `ENV_TOOLS`; `CIStore.start()`, `.stop()` (idempotent:
   servers stopped, folders removed); `store_tools(root, target=None) -> StoreTools(packages, writes, entries)` (`target`: the toolkit the tree is of, the CI pipeline's; `None` only run by hand, `toolkit_contract.pipeline_toolkit`); `mirror_of(config) -> store | None`;
-  `PLUGIN_NAME`, `PLUGIN_SOURCE` (the in-jail relay, standard library); `ENV_STORE`, `ENV_SEED`,
+  `PLUGIN_NAME`, `PLUGIN_SOURCE` (the in-jail relay, standard library); `ENV_STORE`, `ENV_SEED`, `ENV_DATA_SETS`, `DataPin`,
   `READER_PREFIX`, `ENV_CALLS`, `ENV_S3_SOCKET`, `PRODUCER`, `READER`, `SEED_KIND`, `SEED_TOOL`,
   `SEED_MAX_BYTES`, `PARENT_ROOT`, `LIFE_LOCK`, `SWEEP_GRACE_S`; `ci_parent()`, `sweep_leftovers()`;
   `SeedRefused`.
@@ -1279,3 +1294,9 @@ current behaviour; this list keeps each one-line.
 - 2026-12-08 — Module retire, review fixes F1, F2a, F3, F4, F6 (`logs/dev/reviews/retire.md`): `claim` answers a unit-retired recipe `retired` until its deletion is recorded (`_retire_deleted`; F1); a unit's retire of a nondeterministic product refused by the catalog and by `reproducible_problem` and the core (`nondeterministic`; F3); `products_being_made_from` (a live claim's recipe inputs, F2a); a raced `catalog.retire` refusal raised as its rule (`_refusal_now`), an unanswered listing or delete as `StoreUnreachable`, the CLI printing it (F4); `space_refusal(..., own=)` (F6). The residual of a cut-short unit retire claimed again is closed by F1.
 - 2026-12-08 — Module retire, main's ruling F2(b): `products_in_use` takes a version `None` as every version of its key (an open call's unpinned record).
 - 2026-12-09 — Module data_sets, row DS1: `ci.pin_data_sets` (a toolkit's declared data sets pinned to their current products' `recipe.json` versions); DS3: the placement check no longer reads config `test_data` (retired).
+- 2026-12-09 — Module data_sets, row DS2: the CI store seeds the launch's pinned data sets
+  (`throwaway(data_sets={name: DataPin})`): `{"data"}` copies the whole product from the run's store
+  (`_copy_product`, shared with the validation copy), `{"data", "path"|"paths"}` named files of it as a
+  seeded product, `bucket` optional (the pin's); `TOOLKIT_DATA_SETS` (`ENV_DATA_SETS`) names the sets; a read
+  of the run's store that fails is an error and a line on `CIStore.infrastructure`; the folder route
+  (`data_sets={name: folder}`) removed; a package whose tests name a data set gets a store (Q6).
