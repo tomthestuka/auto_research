@@ -77,7 +77,7 @@ def _coder_member():
     return RoleModelConfig(
         name="coder_concurrency_probe",
         provider=arms.CODER.provider,
-        model=arms.CODER.model,
+        model="deepseek-flash",  # the configured DeepSeek model (CLAUDE.md §6); the parked arm keeps its alias
         harness=arms.CODER_HARNESS,
         base_url=arms.CODER_BASE_URL,
         key_env=arms.CODER_KEY_ENV,

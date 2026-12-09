@@ -207,3 +207,12 @@ lock another session holds; its backend terminated while it waits). `test_store_
   coder_ci on the coder's worktree, schema_matrix's `deepseek-flash`); premise fixes by configuration or brief
   (channel seats spawn none, loader cycle names `author_chain`, ref_chain cites its analysts, red_worker covers
   every analyst member); the librarian cells close their REPL and shell.
+- 2026-12-08 — Module live_close, main's rulings: retired `test_live_path_hints.py` (it handed the configured
+  Codex coder to a hand-built Claude SDK client outside production's author entry), `test_live_context_editing.py`
+  (it probed Anthropic context editing, off by ruling B12), `test_live_snapshot_resume.py` (parked with
+  author_bench, superseded by row K8's crash reopen; its `doubles.JsonlMonitor` with it) and `test_live_sandbox.py`
+  (the HEASARC self-correct run: unbounded spend, asserting nothing beyond a verdict); `test_live_coder_wait.py`'s
+  pacing ceiling counts only the coordinator's channel and wait turns (`PACING_TOOLS`; its REPL turns are work,
+  row E1), twin `tests/test_cell_ledger_readers.py`; the ref-chain reviewer and the loader cycle's coordinator are
+  seated on toolkit B (`on_second_toolkit`, `read_toolkits` for a holder), and `second_toolkit` layers B on the
+  human environment the run's first toolkit's default environment names; the live cells name `deepseek-flash`.

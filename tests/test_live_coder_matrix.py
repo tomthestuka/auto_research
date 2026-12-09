@@ -107,7 +107,7 @@ class Leg:
 _MODELS = {
     "anthropic": "claude-sonnet-5",
     "openai": "gpt-5.6-terra",
-    "deepseek": "deepseek-v4-flash",
+    "deepseek": "deepseek-flash",
     "zai": "glm-5.3",
     "dashscope": "qwen3.7-plus",
 }

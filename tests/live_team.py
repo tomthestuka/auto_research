@@ -230,8 +230,10 @@ def second_toolkit() -> Path:
     ``build_mini``: one package, one environment layered on the configured analysis environment, committed
     clean on the fixture's authoring branch) under a neutral temporary folder, its one tool replaced by
     :data:`SECOND_TOOL` (taking the stored object as a ``record``; the toolkit names the store ``db``), and
-    declared after the fixture's in the cell's configuration (:func:`team_run`'s; before the launch only).
-    Returns its root."""
+    declared after the run's toolkit in the cell's configuration (:func:`team_run`'s or :func:`toolkit_run`'s;
+    before the launch only). Its environment layers on the human environment the run's first toolkit's default
+    environment names as its base (the fixture's: the configured analysis prefix; the configured toolkit's: its
+    human environment), so it builds wherever the run's own environment does. Returns its root."""
     import tempfile
 
     import yaml
@@ -245,6 +247,11 @@ def second_toolkit() -> Path:
         raise RuntimeError("second_toolkit edits a cell's own configuration (team_run's), never the repository's")
     root = build_mini(Path(tempfile.mkdtemp(prefix="ar-")) / "toolkit", toolkit=SECOND_TOOLKIT, package=SECOND_PKG,
                       env=SECOND_ENV, tool=SECOND_TOOL)
+    first = yaml.safe_load((config_dir() / "orchestration.yaml").read_text(encoding="utf-8"))["toolkits"][0]
+    own = Path(first["root"]) / "envs" / first["default_env"] / "env.yaml"
+    base = (yaml.safe_load(own.read_text(encoding="utf-8")) or {}).get("base") if own.is_file() else None
+    (root / "envs" / SECOND_ENV / "env.yaml").write_text(fixture.ENV_YAML % {"base": base or Path(sys.prefix).name},
+                                                         encoding="utf-8")
     package = root / SECOND_PKG
     (package / "lib" / "words.py").unlink()
     (package / "lib" / "pa.py").write_text(_SECOND_LIB, encoding="utf-8")
@@ -263,10 +270,10 @@ def second_toolkit() -> Path:
     return root
 
 
-def on_second_toolkit(spec: Any) -> Any:
+def on_second_toolkit(spec: Any, *, read_toolkits: bool = False) -> Any:
     """``spec`` (a seat) running toolkit B alone (:func:`second_toolkit`): its ``toolkits`` B, its reach
-    its definition's without the ``toolkits`` place (B, its own, it reads without naming it) and without
-    store keys, and its tool sets without ``retire`` (which needs a store). The seat then holds no tool
+    its definition's without the ``toolkits`` place unless ``read_toolkits`` (B, its own, it reads without
+    naming it; a holder briefing the coder reads the toolkit's source: navigation) and without store keys, and its tool sets without ``retire`` (which needs a store). The seat then holds no tool
     computing the band ratio and reads no other toolkit's code: a ratio it cites must come from a
     unit it briefs (a premise by construction, CLAUDE.md §10: should the overseer, which reviews every spawn,
     send a spawn back, the caller still has no tool to settle the question with)."""
@@ -275,7 +282,7 @@ def on_second_toolkit(spec: Any) -> Any:
 
     template = load_definitions(config_dir() / "units")[spec.definition]
     reach = template.reach.model_dump(mode="json")
-    reach.update(read=[p for p in reach["read"] if p != "toolkits"], stores={})
+    reach.update(read=[p for p in reach["read"] if read_toolkits or p != "toolkits"], stores={})
     edits = {**spec.edits, "toolkits": [SECOND_TOOLKIT], "reach": reach,
              "tool_sets": [s for s in template.tool_sets if s != "retire"]}
     return spec.model_copy(update={"edits": edits})
@@ -287,10 +294,10 @@ NO_RATIO_TOOL = ("Your own toolkit has no tool that computes this ratio, and a v
                  "from a toolkit tool's result; an analyst's toolkit has the band summary tool.")
 
 
-def seat_on_second_toolkit(topology: Any, name: str) -> Any:
+def seat_on_second_toolkit(topology: Any, name: str, *, read_toolkits: bool = False) -> Any:
     """``topology`` with its seat ``name`` on toolkit B alone (:func:`on_second_toolkit`)."""
-    return topology.model_copy(update={"seats": tuple(on_second_toolkit(s) if s.name == name else s
-                                                       for s in topology.seats)})
+    return topology.model_copy(update={"seats": tuple(
+        on_second_toolkit(s, read_toolkits=read_toolkits) if s.name == name else s for s in topology.seats)})
 
 
 # -- a coding cell's run: the configured toolkit's clone and the real store -------------------------
