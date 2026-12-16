@@ -22,6 +22,11 @@ export function useRunStream(runId: string | undefined): Connection {
     const close = connectRunEvents(runId, {
       onEvent: (event) => {
         useRunView.getState().apply(runId, event)
+        // the run has started: its summary (the question, `launching` off) and the runs list are fetched again
+        if (event.type === 'launch' && event.data.state === 'started') {
+          void client.invalidateQueries({ queryKey: queryKeys.run(runId), exact: true })
+          void client.invalidateQueries({ queryKey: queryKeys.runs, exact: true })
+        }
         if (event.type === 'activity') {
           void client.invalidateQueries({ queryKey: queryKeys.session(runId, event.data.instance), exact: true })
         }

@@ -24,8 +24,9 @@ import { Button } from '@/components/ui/button'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { useLaunched } from '@/store/launched'
 import { usePalette } from '@/store/palette'
-import { useRunView } from '@/store/runView'
+import { isLaunching, useRunView } from '@/store/runView'
 import { draftKey, useSteerDraft } from '@/store/steerDraft'
 import type { ConversationEntry, RunListItem, UnitUpdate } from '@/types/api'
 import { commandOf, runCommand } from './command'
@@ -77,16 +78,25 @@ function ReportMenu({ run }: { run: RunListItem }) {
   )
 }
 
-function Header({ run, onStop, onResume }: { run: RunListItem; onStop(): void; onResume(): void }) {
+function Header({ run, launching, launchedQuestion, onStop, onResume }: {
+  run: RunListItem
+  /** The run has not started: its launch is streaming. */
+  launching: boolean
+  /** The question this browser launched, until the run's own summary carries it. */
+  launchedQuestion: string | null
+  onStop(): void
+  onResume(): void
+}) {
   const running = run.state === 'running'
+  const title = run.question ?? (launching ? (launchedQuestion ?? `Launching run ${run.id}`) : run.id)
   return (
     <header className="flex min-h-14 shrink-0 items-center gap-4 border-b px-5 py-2">
       <div className="min-w-0 flex-1">
-        <h1 className="truncate text-[15px] leading-5 font-semibold" title={run.question ?? undefined}>
-          {run.question ?? run.id}
+        <h1 className="truncate text-[15px] leading-5 font-semibold" title={title}>
+          {title}
         </h1>
         <p className="mt-0.5 flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground">
-          <RunStatePill value={run.state} live={running} />
+          <RunStatePill value={run.state} live={running} words={launching && running ? 'Launching' : undefined} />
           {/* a run id is a 32-character hash: its head identifies it at a glance, the whole id on hover */}
           <span className="max-w-[12ch] truncate font-mono text-[11px]" title={run.id}>{run.id}</span>
           {run.started && <><span aria-hidden="true">·</span><span>started {dateTime(run.started)}</span></>}
@@ -196,6 +206,8 @@ function RunView({ runId }: { runId: string }) {
   const entries = useRunView((s) => s.runs[runId]?.conversation ?? NO_ENTRIES)
   const units = useMemo(() => Object.values(unitsById), [unitsById])
   const [asking, setAsking] = useState<'stop' | 'resume' | null>(null)
+  const launch = useRunView((s) => s.runs[runId]?.launch ?? null)
+  const launchedQuestion = useLaunched((s) => s.questions[runId] ?? null)
   // the line under the dock's box: a command's hint, from the box or the palette
   const [hint, setHint] = useState<string | null>(null)
   // a "/" text the palette handed to the dock that names no command (the dock sends it as its answer)
@@ -272,13 +284,14 @@ function RunView({ runId }: { runId: string }) {
     )
   }
   const running = summary.state === 'running'
+  const launching = isLaunching(launch, summary)
   const unit = selected === null ? undefined : unitsById[selected]
   // the unit whose question or report waits for the human, while the run can take an answer
   const asker = running ? (openQuery(entries)?.sender ?? null) : null
 
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col">
-      <Header run={summary} onStop={() => setAsking('stop')} onResume={() => setAsking('resume')} />
+      <Header run={summary} launching={launching} launchedQuestion={launchedQuestion} onStop={() => setAsking('stop')} onResume={() => setAsking('resume')} />
       <div className="flex min-h-0 flex-1">
         <RunMap run={summary} units={units} selected={selected} onSelect={select} asker={asker}>
           {selected !== null && (

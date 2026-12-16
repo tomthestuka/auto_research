@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll } from 'vitest'
 import { server, resetRecorded } from './server'
 import { resetStreams } from './stream'
 import { resetViewport } from './viewport'
+import { resetLaunchedStore } from '@/store/launched'
 import { resetRunViewStore } from '@/store/runView'
 import { usePalette } from '@/store/palette'
 import { SIDEBAR_KEY, useSidebarChoice } from '@/store/sidebar'
@@ -21,6 +22,7 @@ afterEach(() => {
   resetStreams()
   resetViewport()
   resetRunViewStore()
+  resetLaunchedStore()
   usePalette.setState({ open: false, text: '' })
   window.localStorage.removeItem(SIDEBAR_KEY)
   useSidebarChoice.setState({ open: null, folded: false })

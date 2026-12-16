@@ -1,12 +1,18 @@
 // The run view, keyed by run id (row F). The server folds the ledger; this only applies its view updates.
 import { create } from 'zustand'
-import type { ConversationEntry, RunUpdate, UnitUpdate } from '@/types/api'
+import type { ConversationEntry, LaunchUpdate, LinkUpdate, RunUpdate, StopUpdate, UnitUpdate } from '@/types/api'
 import type { Connection, RunEvent } from '@/api/events'
 
 export interface RunViewState {
   /** What the stream told of the run (`state`, `cost_usd`); `useRunSummary` merges it over the fetched summary. */
   run: RunUpdate | null
   units: Record<string, UnitUpdate>
+  /** The run's launch as the stream last told it (checks, tally, refusal); null before the first `launch` event. */
+  launch: LaunchUpdate | null
+  /** The coding links by id (`link` upserts). */
+  links: Record<string, LinkUpdate>
+  /** The run's stop as the stream last told it; null before one, and after `cleared` (a resume). */
+  stop: StopUpdate | null
   conversation: ConversationEntry[]
   lastSeq: number
   connection: Connection
@@ -16,7 +22,7 @@ export interface RunViewState {
 
 export interface RunViewStore {
   runs: Record<string, RunViewState>
-  /** `unit` upserts by instance, `run` and `end` merge, `conversation` upserts by entry seq (in seq order), `activity` only
+  /** `unit` upserts by instance, `link` by id, `launch` and `stop` replace (`stop` `cleared` drops it), `run` and `end` merge, `conversation` upserts by entry seq (in seq order), `activity` only
    *  moves lastSeq. */
   apply(runId: string, event: RunEvent): void
   setConnection(runId: string, connection: Connection): void
@@ -27,7 +33,7 @@ export interface RunViewStore {
 }
 
 export const emptyRunView = (): RunViewState => ({
-  run: null, units: {}, conversation: [], lastSeq: 0, connection: 'closed', streamError: null,
+  run: null, units: {}, launch: null, links: {}, stop: null, conversation: [], lastSeq: 0, connection: 'closed', streamError: null,
 })
 
 /** One event applied to one run's view. A conversation entry is identified by its own `seq` (the ledger line it
@@ -41,8 +47,14 @@ function applied(view: RunViewState, event: RunEvent): RunViewState {
     case 'run':
     case 'end':
       return { ...view, run: { ...view.run, ...event.data }, lastSeq }
+    case 'launch':
+      return { ...view, launch: event.data, lastSeq }
     case 'unit':
       return { ...view, units: { ...view.units, [event.data.instance]: event.data }, lastSeq }
+    case 'link':
+      return { ...view, links: { ...view.links, [event.data.id]: event.data }, lastSeq }
+    case 'stop':
+      return { ...view, stop: event.data.state === 'cleared' ? null : event.data, lastSeq }
     case 'conversation': {
       const entry = event.data
       const list = view.conversation
@@ -79,4 +91,10 @@ export const useRunView = create<RunViewStore>((set) => ({
 
 export function resetRunViewStore(): void {
   useRunView.setState({ runs: {}, epochs: {} })
+}
+
+/** Whether the run is still launching: the stream's latest `launch` is not `started`; before any arrives, the
+ *  fetched summary's `launching` (the process holds the lock and the ledger has no `run.start`). */
+export function isLaunching(launch: LaunchUpdate | null, summary: { launching?: boolean } | null): boolean {
+  return launch ? launch.state !== 'started' : summary?.launching === true
 }

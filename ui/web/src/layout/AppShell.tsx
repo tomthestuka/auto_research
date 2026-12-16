@@ -24,7 +24,8 @@ import {
 } from '@/components/ui/sidebar'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
-import { useRunView } from '@/store/runView'
+import { isLaunching, useRunView } from '@/store/runView'
+import { useLaunched } from '@/store/launched'
 import { WIDE, readSidebarChoice, useSidebarChoice } from '@/store/sidebar'
 import { useTheme, type Theme } from '@/store/theme'
 import type { RunListItem } from '@/types/api'
@@ -179,7 +180,11 @@ function RunsSidebar({ openRun, connection }: { openRun: string | undefined; con
  *  ended it with an error. */
 function OpenRunEntry({ run, connection, waiting }: { run: RunListItem; connection: Connection; waiting: number }) {
   const streamed = useRunView((s) => s.runs[run.id]?.run ?? null)
-  const live = useRunSummary(run.id) ?? { ...run, ...streamed }
+  const launch = useRunView((s) => s.runs[run.id]?.launch ?? null)
+  const launchedQuestion = useLaunched((s) => s.questions[run.id] ?? null)
+  const summary = useRunSummary(run.id) ?? { ...run, ...streamed }
+  const launching = isLaunching(launch, summary)
+  const live = { ...summary, launching, question: summary.question ?? (launching ? launchedQuestion : null) }
   const streamError = useRunView((s) => s.runs[run.id]?.streamError ?? null)
   return <RunEntry run={live} connection={connection} streamError={streamError} waiting={waiting} />
 }
@@ -236,7 +241,7 @@ function RunEntry({ run, connection, streamError, waiting = 0 }: {
             </span>
             {/* wraps on a narrow sidebar: "needs you" and the stream's note keep whole */}
             <span className="flex flex-wrap items-center gap-x-1.5 text-[11px] leading-4 text-muted-foreground">
-              <span className="capitalize">{statusWords(run.state)}</span>
+              <span className="capitalize">{run.launching && run.state === 'running' ? 'Launching' : statusWords(run.state)}</span>
               {run.cost_usd != null && (
                 <>
                   <span aria-hidden="true">·</span>
