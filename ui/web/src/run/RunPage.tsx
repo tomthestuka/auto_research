@@ -27,7 +27,7 @@ import {
 import { usePalette } from '@/store/palette'
 import { useRunView } from '@/store/runView'
 import { draftKey, useSteerDraft } from '@/store/steerDraft'
-import type { ConversationEntry, RunSummary, UnitUpdate } from '@/types/api'
+import type { ConversationEntry, RunListItem, UnitUpdate } from '@/types/api'
 import { commandOf, runCommand } from './command'
 import { Dock, openQuery } from './Dock'
 import { REPORT_FILES, dateTime, reportFileUrl, showError, showReply } from './notify'
@@ -38,7 +38,7 @@ const NO_UNITS: Record<string, UnitUpdate> = {}
 const NO_ENTRIES: ConversationEntry[] = []
 
 /** The human channel in words. */
-function channelWords(run: RunSummary): string {
+function channelWords(run: RunListItem): string {
   if (run.attended === false || run.channel === 'none') return 'unattended'
   switch (run.channel) {
     case 'ui': return 'this page'
@@ -48,7 +48,7 @@ function channelWords(run: RunSummary): string {
   }
 }
 
-function ReportMenu({ run }: { run: RunSummary }) {
+function ReportMenu({ run }: { run: RunListItem }) {
   const versions = [...(run.reports ?? [])].sort((a, b) => b - a)
   return (
     <DropdownMenu>
@@ -77,7 +77,7 @@ function ReportMenu({ run }: { run: RunSummary }) {
   )
 }
 
-function Header({ run, onStop, onResume }: { run: RunSummary; onStop(): void; onResume(): void }) {
+function Header({ run, onStop, onResume }: { run: RunListItem; onStop(): void; onResume(): void }) {
   const running = run.state === 'running'
   return (
     <header className="flex min-h-14 shrink-0 items-center gap-4 border-b px-5 py-2">
@@ -129,7 +129,7 @@ function Header({ run, onStop, onResume }: { run: RunSummary; onStop(): void; on
 /** The run's palette groups: "Run" (Ask status and Stop run while it runs, Resume run when resumable, each report
  *  version latest first), "Agents" (every unit, the overseer included: its inspector) and "Steer" (each unit that
  *  takes a steer now: its inspector with the steer box focused). */
-function paletteGroups(run: RunSummary, units: UnitUpdate[], act: {
+function paletteGroups(run: RunListItem, units: UnitUpdate[], act: {
   askStatus(): void
   stop(): void
   resume(): void

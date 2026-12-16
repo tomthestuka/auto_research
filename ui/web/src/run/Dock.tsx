@@ -17,7 +17,7 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import { usePalette } from '@/store/palette'
-import type { ConversationEntry, RunSummary, TalkReply, UnitUpdate } from '@/types/api'
+import type { ConversationEntry, RunListItem, TalkReply, UnitUpdate } from '@/types/api'
 import { COMMAND_WORDS, runCommand } from './command'
 import { clock, showError, showReply } from './notify'
 
@@ -205,7 +205,7 @@ function NeedsYou({ runId, e, children }: { runId: string; e: ConversationEntry;
 }
 
 export interface DockProps {
-  run: RunSummary
+  run: RunListItem
   entries: ConversationEntry[]
   /** The run's units by instance: a `/steer` must name one. */
   units: Record<string, UnitUpdate>

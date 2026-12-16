@@ -11,7 +11,7 @@ import { StatusDot, statusWords } from '@/common/StatusDot'
 import { cn } from '@/lib/utils'
 import { AgentMap } from '@/map/AgentMap'
 import type { MapEdge, MapNode } from '@/map/types'
-import type { RunSummary, UnitUpdate } from '@/types/api'
+import type { RunListItem, UnitUpdate } from '@/types/api'
 import type { UnitStatus } from '@/types/view'
 
 const STATUSES: UnitStatus[] = ['not_started', 'working', 'waiting', 'filed', 'failed', 'stopped']
@@ -61,7 +61,7 @@ function OverseerChip({ unit, selected, onSelect, live }: { unit: UnitUpdate; se
   )
 }
 
-function bannerOf(run: RunSummary): { tone: UnitStatus; text: string } | null {
+function bannerOf(run: RunListItem): { tone: UnitStatus; text: string } | null {
   const why = run.error ? ` ${run.error}` : ''
   const resume = run.resumable ? ' Resume it to continue from its ledger.' : ''
   switch (run.state) {
@@ -80,7 +80,7 @@ function bannerOf(run: RunSummary): { tone: UnitStatus; text: string } | null {
   }
 }
 
-function Banner({ run }: { run: RunSummary }) {
+function Banner({ run }: { run: RunListItem }) {
   const banner = bannerOf(run)
   if (!banner) return null
   const { tone, text } = banner
@@ -102,7 +102,7 @@ function Banner({ run }: { run: RunSummary }) {
 
 
 export function RunMap({ run, units, selected, onSelect, asker = null, children }: {
-  run: RunSummary
+  run: RunListItem
   units: UnitUpdate[]
   selected: string | null
   onSelect(id: string): void
