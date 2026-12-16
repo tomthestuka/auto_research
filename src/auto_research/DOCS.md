@@ -209,8 +209,9 @@ Async-first throughout ([CLAUDE.md §10](../../.claude/rules/testing.md#10-tech-
   `channel_name` first; `ui` is row H's `hitl.edge.HumanEdge`), cost the last row's `cost_usd_total`,
   `resumable` = not running, not finished, a `run.start`, a channel a detached resume reopens and
   `graph.router.resume_refusal` None and a recorded request today's `ResearchRequest` reads, `reports` the `run.report` versions; `runs()` every run with a ledger,
-  newest started first. Content: `rows_from(run_id, offset) -> (rows, next_offset)` (`read_rows` bounded at
-  `ledger_end`: a follower reads only complete new lines); `open_questions(run_id)` (seat questions,
+  newest started first. Content: `rows_from(run_id, offset, needles=()) -> (rows, next_offset)` (`read_rows` bounded at
+  `ledger_end`: a follower reads only complete new lines; with `needles`, only the lines holding one are parsed and
+  returned, the offset still moving past every complete line); `open_questions(run_id)` (seat questions,
   `channel.message` to the human, open per `hitl.router.open_queries`; report questions, `run.human.sent`,
   open until `route_replay` holds a reply or an end for the version; a coding agent's, `coder.ask_human` with
   its `query_id` (row L, main's F3 tail), asked by `coder`, open until a `hitl.router.QUERY_CLOSED` line or
@@ -664,3 +665,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   declared jobs' files read by `_job_sources` for both it and `data_needs`.
 - 2026-12-15 — Re-review H1: `data_needs(paths=, marks=)`, the sets one CI run's files name on the tests it
   selects (`_unselected_marks`, `_py_files`).
+- 2026-12-16 — `run_access.rows_from(..., needles=)`: a filtered read of a ledger's new lines (`read_rows`' own filter).

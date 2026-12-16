@@ -264,8 +264,8 @@ duplicate (409 `Duplicate`).
 - `GET /api/runs/{run_id}/links/{link}/activity` -> `LinkActivity {link, entries: [LinkEntry]}` (row K2 of
   ui_launch_nav; `link` the link id, URL-encoded, read to the route's end as a `path` parameter since a group holds
   a `/`): the link's own coder lines in ledger order (`fold.link_activity`, rows read by `run_access.rows_from`,
-  matched by `group` and `brief_id`; the whole ledger is read and parsed on each request, since `rows_from` takes no
-  line filter: a `needles` argument there would let this route and `_launching` parse only the lines they read).
+  matched by `group` and `brief_id`; the route reads with `needles` for the coder lines and the link's open and
+  reopen lines, so it parses no other line).
   A session that starts again (`coder.session_start`, `pipeline.link.reopen`) answers no tool use of the one
   before. `?after=<seq>` (integer, at least 0): only the entries written or completed after that sequence (an entry
   whose result line came after it too: its result is news); the web keeps the link's `last_seq` it fetched at. A `LinkEntry` is `{seq, at, kind}`: `text` (`coder.text`: `text`) or `tool`
@@ -463,6 +463,6 @@ A socket file is never read as a running run. Each call uses a fresh client and 
   and `last_seq`; `number` and `colead` are never null; the activity route takes `?after=` and no longer pairs a
   result with a tool use of an earlier session; a restart's gate on an approved link is no new submission; the stop
   closes with any `run.end` but a refused one (state `ended` new, `refused` removed: production accepts every /stop);
-  the fold's copied line names are pinned to production's. Open: the activity route and `_launching` parse the
-  whole ledger (needs `rows_from(..., needles=)` in `run_access`, a runtime change); results carry no id on the
+  the fold's copied line names are pinned to production's. Open: results carry no id on the
   coder's lines, so pairing is by order within a session.
+- 2026-12-16 — The activity route and `_launching` read with `needles` (`run.start`; the coder and link lines), not the whole ledger.

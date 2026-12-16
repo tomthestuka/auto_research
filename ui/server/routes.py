@@ -22,7 +22,7 @@ from starlette.staticfiles import StaticFiles
 from auto_research import run_access
 from auto_research.schemas import ResearchRequest, Topology
 from auto_research.schemas.run_view import Channel, PlainSegment, Problem, RunSummary, SessionEntry
-from ui.server.fold import RUN_START, link_activity
+from ui.server.fold import LINK_OPEN, LINK_REOPEN, RUN_START, link_activity
 from ui.server.models import (
     CheckBody,
     DesignSchemas,
@@ -82,7 +82,7 @@ def _launching(summary: RunSummary) -> bool:
     checking (a resume's ledger holds the first start already). Read only for a run that runs."""
     if summary.state != "running":
         return False
-    rows, _ = run_access.rows_from(summary.id, 0)
+    rows, _ = run_access.rows_from(summary.id, 0, needles=(f'"{RUN_START}"',))
     return not any(row.get("event") == RUN_START for row in rows)
 
 
@@ -119,6 +119,10 @@ def session(run_id: str, instance: str) -> Any:
     return _unit_session(run_id, instance) if _exists(run_id) else _no_run(run_id)
 
 
+#: The lines ``link_activity`` folds (the coder's lines, the link's open and reopen), so the route parses no other.
+_LINK_NEEDLES = ('"coder.', f'"{LINK_OPEN}"', f'"{LINK_REOPEN}"')
+
+
 @router.get("/runs/{run_id}/links/{link:path}/activity", response_model=LinkActivity, responses={
     404: {"model": Refused, "description": "No such run, or no such coding link in it."}})
 def activity(run_id: str, link: str, after: int | None = Query(
@@ -129,7 +133,7 @@ def activity(run_id: str, link: str, after: int | None = Query(
     id is URL-encoded, and read to the route's end)."""
     if not _exists(run_id):
         return _no_run(run_id)
-    rows, _ = run_access.rows_from(run_id, 0)
+    rows, _ = run_access.rows_from(run_id, 0, needles=_LINK_NEEDLES)
     found = link_activity(rows, link, after)
     return found if found is not None else _reason(404, f"no link {link} in run {run_id}")
 
