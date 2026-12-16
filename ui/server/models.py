@@ -24,8 +24,8 @@ from auto_research.schemas.run_view import RunSummary, SessionEntry
 __all__ = ["Activity", "AnswerBody", "BoxSegment", "CheckBody", "Command", "ConversationEntry", "DesignSchemas",
            "Duplicate", "LaunchBody", "LaunchCheck", "LaunchUpdate", "Launched", "LinkActivity", "LinkEntry", "LinkSubmission",
            "LinkUpdate", "Models", "PlainSegment", "Problem", "Problems", "Refused",
-           "RunListItem", "RunMark", "RunState", "RunUpdate", "Segment", "StatusBody", "SteerBody", "StreamError",
-           "StreamEvent", "TalkReply", "Templates", "UnitKind", "UnitSession", "UnitSessionEntry", "UnitSessionTurn",
+           "RunListItem", "RunMark", "RunState", "RunUpdate", "Segment", "StatusBody", "SteerBody", "StopStep", "StopUpdate",
+           "StreamError", "StreamEvent", "TalkReply", "Templates", "UnitKind", "UnitSession", "UnitSessionEntry", "UnitSessionTurn",
            "UnitStatus", "UnitUpdate"]
 
 #: A unit's box colour (contract C): grey, blue pulse, amber, green, red, dark grey.
@@ -220,9 +220,40 @@ class StreamEvent(_Model):
     final ``RunUpdate``) closes the stream of a run that does not run; ``error`` (a :class:`StreamError`)
     closes a stream whose view could not be read. The browser closes its ``EventSource`` on either."""
 
-    type: Literal["run", "launch", "unit", "link", "conversation", "activity", "end", "error"]
+    type: Literal["run", "launch", "unit", "link", "stop", "conversation", "activity", "end", "error"]
     seq: int
-    data: RunUpdate | LaunchUpdate | UnitUpdate | LinkUpdate | ConversationEntry | Activity | StreamError
+    data: RunUpdate | LaunchUpdate | UnitUpdate | LinkUpdate | StopUpdate | ConversationEntry | Activity | StreamError
+
+
+class StopStep(_Model):
+    """One step of a stop (row S1 of ui_launch_nav), at the ledger time of the row that recorded it."""
+
+    kind: Literal["requested", "accepted", "unit_ended", "link_closed", "notice", "ended"] = Field(
+        description="`requested`: the person's /stop (`hitl.command`); `accepted`: the run took it "
+                    "(`hitl.command.reply`); `unit_ended`: a unit's end (`unit.end`, in ledger order, leaf to "
+                    "root); `link_closed`: a holder's coding pipeline closed (`pipeline.chain.stopped`); `notice`: "
+                    "the run's notice to the human, the landing checklist (`hitl.notice`); `ended`: the run ended "
+                    "stopped (`run.end`).")
+    at: str = Field(description="The row's `created_at`.")
+    text: str | None = Field(description="What the step says: the unit's end reason, the run's reply or notice, "
+                                         "a closed pipeline's summary.")
+    unit: str | None = Field(description="The unit instance a `unit_ended` step ended, the holder of a "
+                                         "`link_closed` step.")
+    source: str | None = Field(description="Where the /stop came from (`ui`, `telegram`, `cli`) on a `requested` "
+                                           "step.")
+
+
+class StopUpdate(_Model):
+    """A run's stop, step by step (row S1 of ui_launch_nav, user report 7): one entity per run, folded from the
+    /stop command to the run's end. It never changes the run's own state (`RunUpdate.state` reads `running` until
+    the run's `run.end`). A `run.resume` ends it: the snapshot holds no stop, and the stream sends one last update
+    with state `cleared` and no steps, so a browser drops what it held."""
+
+    state: Literal["requested", "stopping", "stopped", "refused", "cleared"] = Field(
+        description="`requested`: sent, the run has not answered; `stopping`: the run accepted it and is closing; "
+                    "`stopped`: the run ended stopped; `refused`: the run refused it (the last step's `text` is "
+                    "its reply); `cleared`: a resume ended the stop (the stream only).")
+    steps: list[StopStep]
 
 
 class RunListItem(RunSummary):

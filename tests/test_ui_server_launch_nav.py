@@ -367,3 +367,40 @@ def test_s1_a_refused_stop_reads_refused_and_a_resume_clears_the_stop(tmp_path, 
     rows = _write(path, [*STOP_LINES[3:], ("run.resume", None, {})])
     view, _ = _fold(rows)
     assert _stops(view.snapshot()) == []
+
+
+def test_s1_a_second_stop_while_closing_adds_nothing_a_pipeline_closing_is_a_step_and_a_resume_sends_the_clearing(
+        tmp_path, monkeypatch):
+    """A /stop sent while one closes (the run answers it refused) leaves the stop as it was; a holder's pipeline
+    closing is a ``link_closed`` step naming the holder; a notice before any stop is no step; the resume sends one
+    ``cleared`` update and the snapshot holds no stop."""
+    path = _ledger(tmp_path, monkeypatch)
+    command = ("hitl.command", "human", {"command": "stop", "source": "ui", "text": "/stop"})
+    rows = _write(path, [
+        *STOP_LINES[:3],
+        ("hitl.notice", "human", {"text": "no stop yet"}),
+        command, STOP_LINES[4], command,
+        ("hitl.command.reply", "human", {"command": "stop", "accepted": False, "reply": "already stopping"}),
+        ("pipeline.chain.stopped", "w", {"holder": "w", "by": "human", "groups": ["g"], "unopened": [], "committed": []}),
+    ])
+    view, sent = _fold(rows)
+    (stop,) = _stops(view.snapshot())
+    assert stop.state == "stopping" and [s.kind for s in stop.steps] == ["requested", "accepted", "link_closed"]
+    assert stop.steps[2].unit == "w"
+    assert [s.state for s in _stops(sent)] == ["requested", "stopping", "stopping"]
+    before = len(sent)
+    resumed = _write(path, [("run.resume", None, {})])
+    sent += view.apply(resumed)
+    cleared = _stops(sent[before:])
+    assert [(s.state, s.steps) for s in cleared] == [("cleared", [])] and _stops(view.snapshot()) == []
+
+
+def test_s1_units_ending_and_notices_after_a_refused_stop_are_no_steps(tmp_path, monkeypatch):
+    """The steps are what happens while the run closes: a refused stop is over, so a unit ending later or a
+    notice to the human adds nothing to it."""
+    path = _ledger(tmp_path, monkeypatch)
+    rows = _write(path, [*STOP_LINES[:3], STOP_LINES[3],
+                         ("hitl.command.reply", "human", {"command": "stop", "accepted": False, "reply": "no"}),
+                         STOP_LINES[5], ("hitl.notice", "human", {"text": "later"})])
+    (stop,) = _stops(_fold(rows)[0].snapshot())
+    assert stop.state == "refused" and [s.kind for s in stop.steps] == ["requested", "notice"]

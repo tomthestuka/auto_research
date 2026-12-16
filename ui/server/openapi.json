@@ -1355,6 +1355,106 @@
         "title": "SteerBody",
         "type": "object"
       },
+      "StopStep": {
+        "additionalProperties": false,
+        "description": "One step of a stop (row S1 of ui_launch_nav), at the ledger time of the row that recorded it.",
+        "properties": {
+          "at": {
+            "description": "The row's `created_at`.",
+            "title": "At",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`requested`: the person's /stop (`hitl.command`); `accepted`: the run took it (`hitl.command.reply`); `unit_ended`: a unit's end (`unit.end`, in ledger order, leaf to root); `link_closed`: a holder's coding pipeline closed (`pipeline.chain.stopped`); `notice`: the run's notice to the human, the landing checklist (`hitl.notice`); `ended`: the run ended stopped (`run.end`).",
+            "enum": [
+              "requested",
+              "accepted",
+              "unit_ended",
+              "link_closed",
+              "notice",
+              "ended"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the /stop came from (`ui`, `telegram`, `cli`) on a `requested` step.",
+            "title": "Source"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the step says: the unit's end reason, the run's reply or notice, a closed pipeline's summary.",
+            "title": "Text"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The unit instance a `unit_ended` step ended, the holder of a `link_closed` step.",
+            "title": "Unit"
+          }
+        },
+        "required": [
+          "kind",
+          "at",
+          "text",
+          "unit",
+          "source"
+        ],
+        "title": "StopStep",
+        "type": "object"
+      },
+      "StopUpdate": {
+        "additionalProperties": false,
+        "description": "A run's stop, step by step (row S1 of ui_launch_nav, user report 7): one entity per run, folded from the\n/stop command to the run's end. It never changes the run's own state (`RunUpdate.state` reads `running` until\nthe run's `run.end`). A `run.resume` ends it: the snapshot holds no stop, and the stream sends one last update\nwith state `cleared` and no steps, so a browser drops what it held.",
+        "properties": {
+          "state": {
+            "description": "`requested`: sent, the run has not answered; `stopping`: the run accepted it and is closing; `stopped`: the run ended stopped; `refused`: the run refused it (the last step's `text` is its reply); `cleared`: a resume ended the stop (the stream only).",
+            "enum": [
+              "requested",
+              "stopping",
+              "stopped",
+              "refused",
+              "cleared"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/StopStep"
+            },
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "state",
+          "steps"
+        ],
+        "title": "StopUpdate",
+        "type": "object"
+      },
       "StreamError": {
         "additionalProperties": false,
         "description": "The stream's last event when the run's view cannot be read (main's ruling 5): why, shown to the\nperson; sent with a long ``retry``, then the stream closes.",
@@ -1389,6 +1489,9 @@
                 "$ref": "#/components/schemas/LinkUpdate"
               },
               {
+                "$ref": "#/components/schemas/StopUpdate"
+              },
+              {
                 "$ref": "#/components/schemas/ConversationEntry"
               },
               {
@@ -1410,6 +1513,7 @@
               "launch",
               "unit",
               "link",
+              "stop",
               "conversation",
               "activity",
               "end",

@@ -29,6 +29,8 @@ from ui.server.models import (
     LinkUpdate,
     RunUpdate,
     Segment,
+    StopStep,
+    StopUpdate,
     StreamEvent,
     PlainSegment,
     UnitUpdate,
@@ -84,9 +86,14 @@ KINDS = {"overseer": "overseer", "colead": "colead"}
 #: The commands a ``hitl.command`` line names (``hitl.commands.dispatch_command``; a bare ``/`` is ``help``).
 COMMANDS = frozenset({"status", "steer", "stop", "help"})
 STEER = "steer"
+#: The line the run's notice to the human is recorded as (``hitl.edge``): the stop's landing checklist is one.
+HITL_NOTICE = "hitl.notice"
+#: A stop's states while the run still closes (the rest are final: the run ended, the run refused, or a resume).
+STOP_ACTIVE = frozenset({"requested", "stopping"})
 
 _RUN = ("run", "")
 _LAUNCH = ("launch", "")
+_STOP = ("stop", "")
 #: A launch check's line is ``preflight.<name>`` (``preflight.Preflight.run_checklist``); the checklist's tally is
 #: ``preflight.summary``, ``{passed, total}``.
 PREFLIGHT_PREFIX, PREFLIGHT_SUMMARY = "preflight.", "preflight.summary"
@@ -117,6 +124,7 @@ class RunView:
         self._coleads: dict[str, str] = {}  # a co-lead's instance -> its link's id
         self._link_spend: dict[tuple[str, int], float] = {}  # (group, link number) -> its coder's booked spend
         self._launch: dict[str, Any] | None = None  # the launch before run.start (None before any row)
+        self._stop: dict[str, Any] | None = None  # the person's stop: {state, steps}; None before one, after a resume
         self._cost = 0.0
         self._units: dict[str, dict[str, Any]] = {}  # in the order they opened
         self._spend: dict[str, float] = {}
@@ -176,6 +184,7 @@ class RunView:
         keys = [_RUN, *([_LAUNCH] if self._launch is not None and not self._launched else []),
                 *(("unit", name) for name in self._tree()),
                 *(("link", key) for key in self._links),
+                *([_STOP] if self._stop is not None else []),
                 *(("conversation", seq) for seq in sorted(self._entries))]
         return [StreamEvent(type=key[0], seq=self._shown[key][1], data=self._shown[key][0]) for key in keys]
 
@@ -192,6 +201,7 @@ class RunView:
             touched.append(_LAUNCH)
             self._launch_row(event, data)
         touched += self._link_row(event, data, actor)
+        touched += self._stop_row(event, data, row)
         if event == RUN_START:
             if not self._launched:  # the run's first start; a resume's run.start repeats it and reads as none
                 touched.append(self._entry(row, "run", sender="run", run="started", text=[]))
@@ -352,6 +362,46 @@ class RunView:
         else:
             return []
         return touched
+
+    def _stop_row(self, event: str, data: Mapping[str, Any], row: Mapping[str, Any]) -> list[tuple[str, Any]]:
+        """Fold a row into the person's stop; return the keys it changed. A /stop sent while one is still
+        closing adds nothing (the run's refusal of it is no news); one sent after a refusal starts again. The
+        rows a stop reads (units ending, a pipeline closed, the run's notice) count only while it closes."""
+        stop = self._stop
+        active = stop is not None and stop["state"] in STOP_ACTIVE
+        step: dict[str, Any] = {"kind": None, "at": str(row.get("created_at") or ""), "text": None, "unit": None,
+                                "source": None}
+        if event == "hitl.command" and _command(data) == "stop":
+            if active:
+                return []
+            self._stop = {"state": "requested", "steps": [{**step, "kind": "requested", "source": _source(data)}]}
+            return [_STOP]
+        if event == RUN_RESUME:
+            self._stop = None
+            return [_STOP] if stop is not None else []
+        if stop is None:
+            return []
+        if event == "hitl.command.reply" and _command(data) == "stop" and stop["state"] == "requested":
+            if data.get("accepted") is True:
+                stop.update(state="stopping", steps=[*stop["steps"], {**step, "kind": "accepted",
+                                                                       "text": _text(data.get("reply"))}])
+            else:
+                stop.update(state="refused", steps=[*stop["steps"], {**step, "kind": "notice",
+                                                                      "text": _text(data.get("reply"))}])
+        elif event == "unit.end" and active:
+            stop["steps"] = [*stop["steps"], {**step, "kind": "unit_ended", "unit": _text(data.get("instance")),
+                                               "text": _text(data.get("reason"))}]
+        elif event == CHAIN_STOPPED and active:
+            stop["steps"] = [*stop["steps"], {**step, "kind": "link_closed", "unit": _text(data.get("holder")),
+                                               "text": _text(row.get("summary"))}]
+        elif event == HITL_NOTICE and active:
+            stop["steps"] = [*stop["steps"], {**step, "kind": "notice", "text": _text(data.get("text"))}]
+        elif event == RUN_END and data.get("status") == "stopped":
+            stop.update(state="stopped", steps=[*stop["steps"], {**step, "kind": "ended",
+                                                                  "text": _text(data.get("error"))}])
+        else:
+            return []
+        return [_STOP]
 
     def _launch_row(self, event: str, data: Mapping[str, Any]) -> None:
         """Fold a row read before the run's first ``run.start`` into the launch: any row after a refused end is a
@@ -526,6 +576,10 @@ class RunView:
             return self._run()
         if kind == "launch":
             return LaunchUpdate(**self._launch)  # type: ignore[arg-type]
+        if kind == "stop":
+            stop = self._stop
+            return (StopUpdate(state="cleared", steps=[]) if stop is None else
+                    StopUpdate(state=stop["state"], steps=[StopStep(**step) for step in stop["steps"]]))
         if kind == "conversation":
             entry = self._entries[name]
             if entry.get("open"):  # open only while the run runs: nothing awaits a reply otherwise
