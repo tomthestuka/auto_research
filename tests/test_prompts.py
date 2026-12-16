@@ -426,6 +426,16 @@ def test_the_coder_is_taught_the_ci_pipeline_and_the_test_classes() -> None:
         assert retired not in coder, f"coder.md still says {retired!r}"
 
 
+def test_the_coders_store_paragraph_gives_every_seed_form_the_ci_pipeline_answers() -> None:
+    """Review L5: where coder.md teaches a store tool's test to stage its inputs (the seed fixture), it
+    gives every form the seed channel answers (``store.ci.CIStore._seed``), as the lead reads them
+    (``gate.ci_test_rules``): a data set's whole product, some of its files, synthetic bytes."""
+    coder = " ".join(_as_loaded("coder").split())
+    paragraph = coder[coder.index("A store tool's test"):coder.index("documents both fixtures")]
+    for form in ('seed(data="<name>")', 'seed(data="<name>", paths=[...])', "synthetic bytes"):
+        assert form in paragraph, f"coder.md's store paragraph does not give {form!r}"
+
+
 def test_the_coder_is_taught_to_declare_the_roles_of_what_a_tool_returns() -> None:
     """Value boxes row 8: every role ``provenance.inputs`` accepts, both text outputs and a listing's
     declaration are what the coder reads, beside the check the minting job runs on them."""

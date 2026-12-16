@@ -284,8 +284,9 @@ the real data store: a store tool's tests reach a fresh throwaway store.
   toolkit's `store` fixture. The CI pipeline gives each test run a fresh throwaway store, named by
   `TOOLKIT_STORE` and reached with a producer's keys in the standard `AWS_*` and `PG*` variables.
   The test stages its store inputs through the `seed` fixture (the CI pipeline's seed channel,
-  `TOOLKIT_STORE_SEED`): one file of a data set the pipeline provides, several such files as one
-  product, or synthetic bytes stored as a product of a kind and subject. Each answer holds the
+  `TOOLKIT_STORE_SEED`): a data set the pipeline provides, its whole product
+  (`seed(data="<name>")`) or some of its files as one product (`seed(data="<name>", paths=[...])`),
+  or synthetic bytes stored as a product of a kind and subject. Each answer holds the
   record the test passes to the tool. Beside the seed channel, the tool's own call is the one
   writer a test drives. The brief's validation records are copied into each run's store and
   listed, as that store holds them, in `TOOLKIT_STORE_VALIDATION`; that list belongs to this
