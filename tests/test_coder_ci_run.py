@@ -515,3 +515,129 @@ def test_a_cancel_kills_the_running_tests_and_the_close_returns_promptly(make_to
     assert closed_in < 30 and session._ci_running == 0
     assert [r["outcome"] for r in _results(recorder)] == ["stopped"]
     assert not pytest_running()
+
+
+# --------------------------------------------------------------------------- the run's stop reaches the pipeline
+# Module colead_shell, S7 2026-12-16: a gate's test runs blocked the run's event loop for minutes, so the human's
+# /stop was served only between two pytest runs and the stop's cleanup only after the gate; then a coder whose
+# session the teardown had not closed yet started a new CI run after the stop.
+
+_NAPPING_TEST = '''\
+def test_naps():
+    import time
+    time.sleep(%d)
+'''
+
+
+def _pytest_running(probe: str) -> bool:
+    import subprocess
+
+    return bool(subprocess.run(["pgrep", "-f", probe], capture_output=True, text=True).stdout.strip())
+
+
+@pytest.mark.slow
+@pytest.mark.xfail(strict=True, reason="row ST1: the gate runs its pytest on the run's event loop, and a cancel "
+                                       "leaves the gate's pytest running")
+def test_a_gate_test_run_leaves_the_event_loop_free_and_a_cancel_kills_it(make_toolkit, brief_store, tmp_path,
+                                                                           monkeypatch):
+    """Row ST1: while the CI pipeline runs a submission's tests (``AuthoringSession.run_gate_step``, the
+    gate the lead's ``submit_for_review`` runs), the run's event loop keeps turning (every other unit, the
+    UI socket and the human's commands are served there), and a cancel of the gate (the stop's cancel of
+    the run task) kills its pytest and ends the gate within a bound."""
+    import uuid
+
+    from tests.fixtures import toolkit as fixture
+    from tests.test_toolkit_contract import _add_band_totals
+
+    root, spec, session, server, recorder = _fixture_session(tmp_path, monkeypatch, make_toolkit, brief_store,
+                                                             data_set=False)
+    _add_band_totals(root)
+    probe = f"test_gate_nap_{uuid.uuid4().hex[:12]}"  # this cell's own pytest process, by its file name
+    (root / fixture.PKG_NAME / "tests" / f"{probe}.py").write_text(_NAPPING_TEST % 25, encoding="utf-8")
+
+    async def main() -> tuple[float, bool, float | None]:
+        loop = asyncio.get_running_loop()
+        gaps: list[float] = []
+
+        async def tick() -> None:
+            last = loop.time()
+            while True:
+                await asyncio.sleep(0.05)
+                now = loop.time()
+                gaps.append(now - last)
+                last = now
+
+        ticker = asyncio.create_task(tick())
+        gate = asyncio.create_task(session.run_gate_step())
+        deadline = time.monotonic() + 180
+        seen = False
+        while not gate.done() and time.monotonic() < deadline:
+            if _pytest_running(probe):
+                seen = True
+                break
+            await asyncio.sleep(0.2)
+        cancelled_in = None
+        if seen:
+            await asyncio.sleep(3)  # the loop keeps turning while the test naps
+            gate.cancel()
+            started = time.monotonic()
+            with pytest.raises(asyncio.CancelledError):
+                await gate
+            cancelled_in = time.monotonic() - started
+        else:
+            await gate
+        ticker.cancel()
+        await session.aclose()
+        return max(gaps), seen, cancelled_in
+
+    longest, seen, cancelled_in = asyncio.run(main())
+    assert seen, "the gate's pytest was never seen running from the event loop"
+    assert longest < 2.0, f"the event loop stood still {longest:.1f} s while the gate ran its tests"
+    assert cancelled_in is not None and cancelled_in < 30, cancelled_in
+    assert not _pytest_running(probe), "the gate's pytest outlived its cancel"
+
+
+@pytest.mark.xfail(strict=True, reason="row ST2: a stop leaves an open coding session's CI runs going until the "
+                                       "run's teardown closes that session")
+def test_a_stop_halts_every_open_coding_session_at_its_request(tmp_path, monkeypatch):
+    """Row ST2 (§9.3.1: from a run's stop request nothing new starts): the human's ``/stop`` (production's
+    command) halts every open coding session at once, before the stop's own steps end: a CI run under way
+    stops, and a ``run_ci`` the coder calls after the stop runs nothing and is answered so, with no
+    ``coder.ci.start``. The stop's steps are held on an event (``RunControl.add_stop_step`` standing in for
+    a slow child close, as in ``tests/test_stop_gate.py``), so the window is open as long as the test holds
+    it; every outcome is decided by an event, the bound below is a hang guard only."""
+    from tests.invariants.drivers import open_run
+
+    state = _fake_tests_job(monkeypatch, lambda _n, runner: _until_stopped(runner))
+    recorder = _Recorder()
+    session, _ = _session(tmp_path, monkeypatch, run_gate=_no_submission_gate, monitor=recorder)
+
+    async def go():
+        async with open_run(tmp_path / "run") as run:
+            run.control.authoring_sessions["analyst_lead/link1"] = session
+            release = asyncio.Event()
+
+            async def held_step():
+                await release.wait()
+
+            run.control.add_stop_step(held_step)
+            under_way = asyncio.create_task(session.run_ci())
+            async with asyncio.timeout(60):
+                while state["active"] == 0:
+                    await asyncio.sleep(0.02)
+            await run.command("/stop")
+            try:
+                async with asyncio.timeout(30):  # a hang guard: the stop's step is still held here
+                    first = await under_way
+                after = await session.run_ci()
+                starts = sum(event == "coder.ci.start" for event, _ in recorder.events)
+            finally:
+                release.set()
+                run.control.authoring_sessions.pop("analyst_lead/link1", None)
+                await session.aclose()
+            return first, after, starts
+
+    first, after, starts = asyncio.run(go())
+    assert "stopped" in first, first
+    assert after == "run_ci was not run: the run is stopping.", after
+    assert starts == 1 and len(state["calls"]) == 1, (starts, state["calls"])
