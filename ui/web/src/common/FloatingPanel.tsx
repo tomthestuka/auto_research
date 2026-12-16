@@ -61,6 +61,15 @@ export function FloatingPanel({ label, title, closeLabel, backTo, waiting = 0, o
   const close = useRef(onClose)
   close.current = onClose
   const panel = useRef<HTMLElement>(null)
+  // focus (module ui_launch_nav row N4): the element focused when the panel mounted (the node that opened it) takes the
+  // focus back when the panel unmounts with focus lost to the body (its own close button unmounted under it)
+  useEffect(() => {
+    const opener = document.activeElement
+    return () => {
+      const lost = document.activeElement === null || document.activeElement === document.body
+      if (lost && opener instanceof HTMLElement && opener !== document.body && opener.isConnected) opener.focus()
+    }
+  }, [])
   // the map takes the sidebar's room while a panel is open (main's finding, 2026-12-08); the person may open it again
   useEffect(() => {
     useSidebarChoice.getState().setFolded(true)
