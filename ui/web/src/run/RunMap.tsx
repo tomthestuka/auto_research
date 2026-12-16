@@ -105,7 +105,7 @@ export function RunMap({ run, units, selected, onSelect, asker = null, children 
   run: RunSummary
   units: UnitUpdate[]
   selected: string | null
-  onSelect(id: string): void
+  onSelect(id: string | null): void
   /** The unit waiting on the human (`openQuery`'s sender), if any. */
   asker?: string | null
   /** Floats over the map, inside React Flow (the inspector's `FloatingPanel`). */

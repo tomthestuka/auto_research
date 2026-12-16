@@ -23,7 +23,9 @@ export interface AgentMapProps {
   nodes: MapNode[]
   edges: MapEdge[]
   selected?: string | null
-  onSelect(id: string): void
+  /** A node chosen; `null`: the selected node clicked again, or the empty map clicked while one is selected (the
+   *  caller closes its panel). */
+  onSelect(id: string | null): void
   /** Accessible name of the map region, e.g. "Team map". */
   label: string
   /** `TB` (default): children below parents, the new-run map; `LR`: children to the right, the run's tree. */
@@ -43,7 +45,7 @@ interface StatusNodeData extends Record<string, unknown> {
   selected: boolean
   direction: Direction
   live: boolean
-  onSelect(id: string): void
+  onSelect(id: string | null): void
 }
 
 /** "<label>[, <status words>][, <n> problem(s)][, needs you]": the node's accessible name (plan §4b). */
@@ -94,7 +96,7 @@ export const StatusNode = memo(function StatusNode({ data }: NodeProps<Node<Stat
       </div>
     )
   }
-  const select = () => onSelect(node.id)
+  const select = () => onSelect(selected ? null : node.id)
   const status = node.status
   const Icon = node.definition ? (DEFINITION_ICON[node.definition] ?? FlaskConical) : null
   const card: CardProps = {
@@ -366,6 +368,7 @@ export function AgentMap({ nodes, edges, selected = null, onSelect, label, direc
         elementsSelectable={false}
         fitView
         fitViewOptions={{ padding: { top: `${FIT_MARGIN[direction].top}px`, bottom: `${FIT_MARGIN[direction].bottom}px`, left: `${FIT_MARGIN[direction].x}px`, right: `${FIT_MARGIN[direction].x}px` }, maxZoom: 1 }}
+        onPaneClick={() => { if (selected !== null) onSelect(null) }}
         minZoom={MIN_ZOOM}
         maxZoom={1.6}
         proOptions={{ hideAttribution: true }}

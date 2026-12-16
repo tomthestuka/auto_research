@@ -39,3 +39,12 @@ window.matchMedia ??= ((query: string) => ({
   matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {},
   addListener() {}, removeListener() {}, dispatchEvent: () => false,
 })) as unknown as typeof window.matchMedia
+
+// user-event's pointer events carry no `view` (it defines the property itself, as a getter answering null), and
+// d3-zoom (React Flow's pane) reads `event.view.document` on a mousedown (module ui_launch_nav row N2: a click on
+// the empty pane); a browser's events always carry their window.
+const define = Object.defineProperty
+Object.defineProperty = ((target: object, key: PropertyKey, descriptor: PropertyDescriptor & ThisType<unknown>) =>
+  key === 'view' && target instanceof UIEvent && descriptor.get
+    ? define(target, key, { ...descriptor, get: () => descriptor.get?.call(target) ?? window })
+    : define(target, key, descriptor)) as typeof Object.defineProperty

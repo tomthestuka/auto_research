@@ -201,8 +201,8 @@ function RunView({ runId }: { runId: string }) {
   // a "/" text the palette handed to the dock that names no command (the dock sends it as its answer)
   const [handed, setHanded] = useState<{ text: string; seq: number } | null>(null)
 
-  const select = useCallback((instance: string) => setParams({ unit: instance }), [setParams])
-  const closeSession = useCallback(() => setParams({}), [setParams])
+  const select = useCallback((instance: string | null) => setParams(instance === null ? {} : { unit: instance }), [setParams])
+  const closeSession = useCallback(() => select(null), [select])
   /** A `/steer <agent> <text>` typed in the thread: the agent's inspector opens with the words in its steer box. */
   const steerDraft = useCallback((agent: string, words: string) => {
     useSteerDraft.getState().put(draftKey(runId, agent), words)

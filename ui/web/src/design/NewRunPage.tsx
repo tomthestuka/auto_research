@@ -332,7 +332,8 @@ function TeamMap() {
     [topology, templates.data, problems],
   )
   const inset = usePanelInset(selected !== null)
-  const onSelect = useCallback((id: string) => {
+  const onSelect = useCallback((id: string | null) => {
+    if (id === null) return select(null)
     const match = /^seat:(\d+)$/.exec(id)
     if (match) select(Number(match[1]))
   }, [select])
