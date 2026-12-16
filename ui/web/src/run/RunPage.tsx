@@ -31,9 +31,11 @@ import { draftKey, useSteerDraft } from '@/store/steerDraft'
 import type { ConversationEntry, RunListItem, StopUpdate, UnitUpdate } from '@/types/api'
 import { commandOf, runCommand } from './command'
 import { Dock, openQuery } from './Dock'
+import { Launching } from './Launching'
 import { REPORT_FILES, dateTime, reportFileUrl, showError, showReply } from './notify'
 import { RunMap } from './RunMap'
 import { SessionPanel } from './SessionPanel'
+import { Stopping } from './Stopping'
 
 const NO_UNITS: Record<string, UnitUpdate> = {}
 const NO_ENTRIES: ConversationEntry[] = []
@@ -330,22 +332,27 @@ function RunView({ runId }: { runId: string }) {
         onResume={() => setAsking('resume')}
       />
       <div className="flex min-h-0 flex-1">
-        <RunMap run={summary} units={units} selected={selected} onSelect={select} asker={asker}>
-          {selected !== null && (
-            <FloatingPanel
-              label={`Session ${selected}`}
-              closeLabel="Close session"
-              onClose={closeSession}
-              title={<>{unit && <StatusDot value={unit.status} live={running} />}<span className="truncate text-foreground">{selected}</span></>}
-            >
-              {unit ? (
-                <SessionPanel key={unit.instance} runId={runId} unit={unit} running={running} />
-              ) : (
-                <p className="px-4 py-3 text-[13px] text-muted-foreground">No unit named {selected} in this run yet.</p>
+        {launching ? <Launching runId={runId} /> : (
+          <div className="relative flex min-w-0 flex-1">
+            <RunMap run={summary} units={units} selected={selected} onSelect={select} asker={asker}>
+              {selected !== null && (
+                <FloatingPanel
+                  label={`Session ${selected}`}
+                  closeLabel="Close session"
+                  onClose={closeSession}
+                  title={<>{unit && <StatusDot value={unit.status} live={running} />}<span className="truncate text-foreground">{selected}</span></>}
+                >
+                  {unit ? (
+                    <SessionPanel key={unit.instance} runId={runId} unit={unit} running={running} />
+                  ) : (
+                    <p className="px-4 py-3 text-[13px] text-muted-foreground">No unit named {selected} in this run yet.</p>
+                  )}
+                </FloatingPanel>
               )}
-            </FloatingPanel>
-          )}
-        </RunMap>
+            </RunMap>
+            <Stopping runId={runId} />
+          </div>
+        )}
         <Dock run={summary} entries={entries} units={unitsById} onStop={() => setAsking('stop')} onSteer={steerDraft} hint={hint} onHint={setHint} handed={handed} />
       </div>
       <CommandPalette groups={groups} onCommand={running ? command : undefined} verb={(text) => (commandOf(text) ? 'Run' : 'Send')} />
