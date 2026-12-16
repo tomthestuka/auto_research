@@ -1,5 +1,7 @@
 // The run's event stream (row F): native EventSource; its own reconnect sends Last-Event-ID.
-import type { Activity, ConversationEntry, RunUpdate, StreamError, UnitUpdate } from '@/types/api'
+import type {
+  Activity, ConversationEntry, LaunchUpdate, LinkUpdate, RunUpdate, StopUpdate, StreamError, UnitUpdate,
+} from '@/types/api'
 import { apiUrl } from './client'
 
 /** `ended`: the server sent the run's terminal `end` event (a finished run); `failed`: its terminal
@@ -9,7 +11,10 @@ export type Connection = 'connecting' | 'live' | 'reconnecting' | 'ended' | 'fai
 export type RunEvent =
   | { type: 'run'; seq: number; data: RunUpdate }
   | { type: 'end'; seq: number; data: RunUpdate }
+  | { type: 'launch'; seq: number; data: LaunchUpdate }
   | { type: 'unit'; seq: number; data: UnitUpdate }
+  | { type: 'link'; seq: number; data: LinkUpdate }
+  | { type: 'stop'; seq: number; data: StopUpdate }
   | { type: 'conversation'; seq: number; data: ConversationEntry }
   | { type: 'activity'; seq: number; data: Activity }
   | { type: 'error'; seq: number; data: StreamError }
@@ -19,7 +24,7 @@ export interface StreamHandlers {
   onConnection(connection: Connection): void
 }
 
-const EVENT_TYPES = ['run', 'unit', 'conversation', 'activity', 'end', 'error'] as const
+const EVENT_TYPES = ['run', 'launch', 'unit', 'link', 'stop', 'conversation', 'activity', 'end', 'error'] as const
 /** The terminal events: the stream is over after either. */
 const TERMINAL: Record<string, Connection> = { end: 'ended', error: 'failed' }
 
@@ -27,7 +32,7 @@ export function eventsUrl(runId: string): string {
   return apiUrl(`/api/runs/${encodeURIComponent(runId)}/events`)
 }
 
-/** Opens the stream; returns `close`. Every named event (`run`, `unit`, `conversation`, `activity`, `end`) is
+/** Opens the stream; returns `close`. Every named event (`run`, `launch`, `unit`, `link`, `stop`, `conversation`, `activity`, `end`) is
  *  parsed and handed on with its `seq` (the SSE id). A dropped connection reports `reconnecting` while the browser
  *  retries (resuming after the last id it saw); one the browser gave up on (a non-200 answer) reports `closed`.
  *  A finished run's stream ends with `end` (its final `{state, cost_usd}`, S2): handed on, then the EventSource

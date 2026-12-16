@@ -8,7 +8,7 @@
 // dock's handler (`runCommand`), its hints under the dock's box. The shell opens the run's stream; this page reads
 // the store and the run's summary.
 import { useQueryClient } from '@tanstack/react-query'
-import { Bot, ChevronDown, FileText, MessageSquareShare, OctagonX, RotateCcw, Activity } from 'lucide-react'
+import { Bot, ChevronDown, FileText, Loader2, MessageSquareShare, OctagonX, RotateCcw, Activity } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
@@ -25,21 +25,24 @@ import { Button } from '@/components/ui/button'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { useLaunched } from '@/store/launched'
 import { usePalette } from '@/store/palette'
-import { useRunView } from '@/store/runView'
+import { isLaunching, useRunView } from '@/store/runView'
 import { draftKey, useSteerDraft } from '@/store/steerDraft'
-import type { ConversationEntry, RunSummary, UnitUpdate } from '@/types/api'
+import type { ConversationEntry, RunListItem, StopUpdate, UnitUpdate } from '@/types/api'
 import { commandOf, runCommand } from './command'
 import { Dock, openQuery, waitingCount } from './Dock'
+import { Launching } from './Launching'
 import { REPORT_FILES, dateTime, reportFileUrl, showError, showReply } from './notify'
 import { RunMap } from './RunMap'
 import { SessionPanel } from './SessionPanel'
+import { Stopping } from './Stopping'
 
 const NO_UNITS: Record<string, UnitUpdate> = {}
 const NO_ENTRIES: ConversationEntry[] = []
 
 /** The human channel in words. */
-function channelWords(run: RunSummary): string {
+function channelWords(run: RunListItem): string {
   if (run.attended === false || run.channel === 'none') return 'unattended'
   switch (run.channel) {
     case 'ui': return 'this page'
@@ -49,7 +52,7 @@ function channelWords(run: RunSummary): string {
   }
 }
 
-function ReportMenu({ run }: { run: RunSummary }) {
+function ReportMenu({ run }: { run: RunListItem }) {
   const versions = [...(run.reports ?? [])].sort((a, b) => b - a)
   return (
     <DropdownMenu>
@@ -78,16 +81,36 @@ function ReportMenu({ run }: { run: RunSummary }) {
   )
 }
 
-function Header({ run, onStop, onResume }: { run: RunSummary; onStop(): void; onResume(): void }) {
+/** The stop request in this tab: in flight, or answered (`ok` false: the route's own words, with Retry). */
+type StopRequest = { phase: 'sending' } | { phase: 'answered'; ok: boolean; text: string }
+
+function Header({ run, launching, launchedQuestion, stopRequest, stopState, resuming, onStop, onRetryStop, onResume }: {
+  run: RunListItem
+  /** The run has not started: its launch is streaming. */
+  launching: boolean
+  /** The question this browser launched, until the run's own summary carries it. */
+  launchedQuestion: string | null
+  stopRequest: StopRequest | null
+  /** The stream's stop (`stop.state`), null before one. */
+  stopState: StopUpdate['state'] | null
+  resuming: boolean
+  onStop(): void
+  onRetryStop(): void
+  onResume(): void
+}) {
   const running = run.state === 'running'
+  const title = run.question ?? (launching ? (launchedQuestion ?? `Launching run ${run.id}`) : run.id)
+  const failed = stopRequest?.phase === 'answered' && !stopRequest.ok
+  // in flight, or the stream says the run is closing
+  const stopping = stopRequest?.phase === 'sending' || stopState === 'requested' || stopState === 'stopping'
   return (
     <header className="flex min-h-14 shrink-0 items-center gap-4 border-b px-5 py-2">
       <div className="min-w-0 flex-1">
-        <h1 className="truncate text-[15px] leading-5 font-semibold" title={run.question ?? undefined}>
-          {run.question ?? run.id}
+        <h1 className="truncate text-[15px] leading-5 font-semibold" title={title}>
+          {title}
         </h1>
         <p className="mt-0.5 flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground">
-          <RunStatePill value={run.state} live={running} />
+          <RunStatePill value={run.state} live={running} words={launching && running ? 'Launching' : undefined} />
           {/* a run id is a 32-character hash: its head identifies it at a glance, the whole id on hover */}
           <span className="max-w-[12ch] truncate font-mono text-[11px]" title={run.id}>{run.id}</span>
           {run.started && <><span aria-hidden="true">·</span><span>started {dateTime(run.started)}</span></>}
@@ -101,15 +124,22 @@ function Header({ run, onStop, onResume }: { run: RunSummary; onStop(): void; on
       </div>
       <div className="flex items-center gap-2">
         <ReportMenu run={run} />
-        {run.resumable === true && (
-          <Button size="sm" onClick={onResume}>
-            <RotateCcw /> Resume
+        {(run.resumable === true || resuming) && (
+          <Button size="sm" disabled={resuming} onClick={onResume}>
+            {resuming ? <Loader2 className="animate-spin" /> : <RotateCcw />} {resuming ? 'Resuming…' : 'Resume'}
           </Button>
         )}
-        {running && (
-          <Button variant="outline" size="sm" className="hover:border-destructive/40 hover:text-destructive" onClick={onStop}>
-            <OctagonX /> Stop
+        {(running || stopping) && (
+          <Button variant="outline" size="sm" className="hover:border-destructive/40 hover:text-destructive" disabled={stopping} onClick={onStop}>
+            {stopping ? <Loader2 className="animate-spin" /> : <OctagonX />} {stopping ? 'Stopping…' : 'Stop'}
           </Button>
+        )}
+        {/* what the stop request is doing, in the route's own words; once the run answers the map says the rest */}
+        {stopRequest && (stopRequest.phase === 'sending' || failed || stopState === null) && (
+          <div role="status" aria-label="Stop" className={`flex max-w-72 items-center gap-2 text-[12px] leading-4 ${failed ? 'text-destructive' : 'text-muted-foreground'}`}>
+            <span>{stopRequest.phase === 'sending' ? 'Sent to the run; waiting for it to take /stop' : stopRequest.text}</span>
+            {failed && <Button variant="outline" size="sm" className="h-6 shrink-0" onClick={onRetryStop}>Retry stop</Button>}
+          </div>
         )}
         <Button
           variant="ghost"
@@ -130,7 +160,7 @@ function Header({ run, onStop, onResume }: { run: RunSummary; onStop(): void; on
 /** The run's palette groups: "Run" (Ask status and Stop run while it runs, Resume run when resumable, each report
  *  version latest first), "Agents" (every unit, the overseer included: its inspector) and "Steer" (each unit that
  *  takes a steer now: its inspector with the steer box focused). */
-function paletteGroups(run: RunSummary, units: UnitUpdate[], act: {
+function paletteGroups(run: RunListItem, units: UnitUpdate[], act: {
   askStatus(): void
   stop(): void
   resume(): void
@@ -197,6 +227,12 @@ function RunView({ runId }: { runId: string }) {
   const entries = useRunView((s) => s.runs[runId]?.conversation ?? NO_ENTRIES)
   const units = useMemo(() => Object.values(unitsById), [unitsById])
   const [asking, setAsking] = useState<'stop' | 'resume' | null>(null)
+  const [stopRequest, setStopRequest] = useState<StopRequest | null>(null)
+  // the stream's last seq when Resume was sent: the thread's "resumed" divider after it ends the wait
+  const [resumeFrom, setResumeFrom] = useState<number | null>(null)
+  const launch = useRunView((s) => s.runs[runId]?.launch ?? null)
+  const stopState = useRunView((s) => s.runs[runId]?.stop?.state ?? null)
+  const launchedQuestion = useLaunched((s) => s.questions[runId] ?? null)
   // the line under the dock's box: a command's hint, from the box or the palette
   const [hint, setHint] = useState<string | null>(null)
   // a "/" text the palette handed to the dock that names no command (the dock sends it as its answer)
@@ -254,16 +290,24 @@ function RunView({ runId }: { runId: string }) {
     [askStatus, select, steerDraft, summary, units],
   )
 
-  const confirmStop = async () => {
-    setAsking(null)
+  /** Sends /stop and shows the route's outcome plainly: its words under the button, "Retry stop" after a failure. */
+  const sendStop = async () => {
+    setStopRequest({ phase: 'sending' })
     try {
-      showReply(await stop(runId))
+      const reply = await stop(runId)
+      setStopRequest({ phase: 'answered', ok: reply.ok, text: reply.text })
     } catch (error) {
-      showError(error)
+      setStopRequest({ phase: 'answered', ok: false, text: errorText(error) })
     }
+  }
+  const confirmStop = () => {
+    setAsking(null)
+    void sendStop()
   }
   const confirmResume = async () => {
     setAsking(null)
+    setStopRequest(null)
+    setResumeFrom(useRunView.getState().runs[runId]?.lastSeq ?? 0)
     try {
       await resumeRun(runId)
       // the stream ended with the run; open it again for the resumed run's snapshot, and refetch its summary
@@ -272,6 +316,7 @@ function RunView({ runId }: { runId: string }) {
       void client.invalidateQueries({ queryKey: queryKeys.runs, exact: true })
       toast('Resume started', { description: 'The run restarts from its ledger.' })
     } catch (error) {
+      setResumeFrom(null)
       showError(error)
     }
   }
@@ -284,6 +329,9 @@ function RunView({ runId }: { runId: string }) {
     )
   }
   const running = summary.state === 'running'
+  const launching = isLaunching(launch, summary)
+  // Resume was sent and the thread has not yet shown the run's "resumed" divider
+  const resuming = resumeFrom !== null && !entries.some((e) => e.kind === 'run' && e.run === 'resumed' && e.seq > resumeFrom)
   const unit = selected === null ? undefined : unitsById[selected]
   // the unit whose question or report waits for the human, while the run can take an answer
   const asker = running ? (openQuery(entries)?.sender ?? null) : null
@@ -309,15 +357,24 @@ function RunView({ runId }: { runId: string }) {
 
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col">
-      <Header run={summary} onStop={() => setAsking('stop')} onResume={() => setAsking('resume')} />
+      <Header
+        run={summary} launching={launching} launchedQuestion={launchedQuestion} stopRequest={stopRequest}
+        stopState={stopState} resuming={resuming} onStop={() => setAsking('stop')} onRetryStop={() => void sendStop()}
+        onResume={() => setAsking('resume')}
+      />
       <PanelSplit
         id="run"
-        map={<RunMap run={summary} units={units} selected={selected} onSelect={select} asker={asker} beside={panel !== null} />}
-        panel={panel}
+        map={launching ? <Launching runId={runId} /> : (
+          <div className="relative flex min-h-0 min-w-0 flex-1">
+            <RunMap run={summary} units={units} selected={selected} onSelect={select} asker={asker} beside={panel !== null} />
+            <Stopping runId={runId} />
+          </div>
+        )}
+        panel={launching ? null : panel}
         dock={<Dock run={summary} entries={entries} units={unitsById} onStop={() => setAsking('stop')} onSteer={steerDraft} hint={hint} onHint={setHint} handed={handed} />}
       />
       <CommandPalette groups={groups} onCommand={running ? command : undefined} verb={(text) => (commandOf(text) ? 'Run' : 'Send')} />
-      <ConfirmPopover open={asking === 'stop'} title="Stop this run?" confirmLabel="Stop run" destructive onConfirm={() => void confirmStop()} onCancel={() => setAsking(null)}>
+      <ConfirmPopover open={asking === 'stop'} title="Stop this run?" confirmLabel="Stop run" destructive onConfirm={confirmStop} onCancel={() => setAsking(null)}>
         Every unit stops, leaf to root; a report already accepted is still delivered. Nothing new starts. You can resume
         it later from its ledger.
       </ConfirmPopover>

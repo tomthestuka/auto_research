@@ -1,7 +1,7 @@
 // react-query hooks and keys (row F).
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { useRunView } from '@/store/runView'
-import type { Channel, DesignSchemas, Models, RunListItem, RunSummary, Templates, Topology, UnitSession } from '@/types/api'
+import type { Channel, DesignSchemas, Models, RunListItem, Templates, Topology, UnitSession } from '@/types/api'
 import * as api from './client'
 
 export const queryKeys = {
@@ -23,13 +23,13 @@ export function useRuns(): UseQueryResult<RunListItem[]> {
 }
 
 /** One run's summary as fetched (`GET /api/runs/{id}`); idle without a run. */
-export function useRun(runId: string | undefined): UseQueryResult<RunSummary> {
+export function useRun(runId: string | undefined): UseQueryResult<RunListItem> {
   return useQuery({ queryKey: queryKeys.run(runId ?? ''), queryFn: () => api.getRun(runId as string), enabled: runId !== undefined })
 }
 
 /** The open run's summary: the fetched one, the runs list's newer copy over it, and the stream's `state` and
  *  `cost_usd` over both (a `run` event carries only those, contract C). Null until a summary has been fetched. */
-export function useRunSummary(runId: string | undefined): RunSummary | null {
+export function useRunSummary(runId: string | undefined): RunListItem | null {
   const fetched = useRun(runId).data
   const listed = useRuns().data?.find((r) => r.id === runId)
   const streamed = useRunView((s) => (runId === undefined ? null : (s.runs[runId]?.run ?? null)))

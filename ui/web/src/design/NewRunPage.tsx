@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { AgentMap, DEFINITION_ICON } from '@/map/AgentMap'
 import { cn } from '@/lib/utils'
+import { useLaunched } from '@/store/launched'
 import type { Duplicate, Problem, Problems, Topology } from '@/types/api'
 import type { DesignLaunch } from '@/types/view'
 import { DuplicateDialog } from './DuplicateDialog'
@@ -104,6 +105,7 @@ function useCheckAndLaunch() {
     const revision = store.getState().revision
     try {
       const launched = await launchRun(launch)
+      useLaunched.getState().put(launched.run_id, launch.request.question)
       setDup(null)
       opened(launched.run_id)
     } catch (error) {

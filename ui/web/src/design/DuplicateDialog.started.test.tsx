@@ -1,4 +1,4 @@
-// Row E3b D2: the duplicate dialog says when that run started ("Started 5 minutes ago"), from its RunSummary.
+// Row E3b D2: the duplicate dialog says when that run started ("Started 5 minutes ago"), from its RunListItem.
 import { screen, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { renderAt } from '@/test/render'
