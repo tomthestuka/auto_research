@@ -1474,7 +1474,7 @@ async def _default_test_runner(
     returns_tools: dict[str, tuple[str, str]] | None = None, masked: Path | None = None,
     environment: Any, regression: list[str] | tuple[str, ...] = (), validation: list | tuple = (),
     runner: Any | None = None, target: ToolkitContract, declared: tuple[CiJob, ...] = (),
-    on_base: bool = False,
+    on_base: bool = False, cache: Path | None = None,
 ) -> dict:
     """Run the worktree's tests twice and compare **per-test outcomes** for determinism.
 
@@ -1502,6 +1502,10 @@ async def _default_test_runner(
     ``on_base``: the tree is the toolkit's launch commit, run for the launch check
     :func:`check_toolkit_ci_base` (no change, no ``test_paths``): the declared jobs' failures are worded
     for the person who keeps the toolkit.
+
+    ``cache``: the gate run's one copy folder (:func:`_gate_run_cache`, which prefetched the data sets
+    the tree's tests name before any pytest started; main's ruling M1), shared by every environment
+    group; without one (a call by hand) the runner keeps its own for its runs.
     """
     import os
 
@@ -1564,6 +1568,8 @@ async def _default_test_runner(
                     raise _Stopped(CheckResult(name="layer_b.validation_data", layer="B", passed=False, detail=(
                         f"The brief's validation data could not be copied into the CI pipeline's store: {exc}. "
                         "Message the lead with this check."))) from None
+                except ci.CopyFailed as exc:  # our own copy (a full disk while caching): outside the change
+                    raise _Stopped(_copy_failed(str(exc), "the brief's validation data")) from None
                 except Exception as exc:  # noqa: BLE001 — a fault outside the change (ruling B)
                     raise _Stopped(CheckResult(name=INFRA_STORE_START, layer="B", passed=False, detail=(
                         f"the throwaway store did not start ({type(exc).__name__}: {str(exc)[-600:]}). The "
@@ -1573,6 +1579,8 @@ async def _default_test_runner(
                 raise _Stopped(CheckResult(name=INFRA_REAL_STORE, layer="B", passed=False, detail=(
                     "The run's store could not serve a data set the CI pipeline seeds: "
                     + "; ".join(ci_store.infrastructure) + ". The change was not judged; this lies outside it.")))
+            if ci_store is not None and ci_store.copy_failures:  # our own copy, never the change's
+                raise _Stopped(_copy_failed("; ".join(ci_store.copy_failures), "a data set a test seeds"))
             if ci_store is not None:
                 unanswered = next((c for c in ci_store.calls if c.get("unreachable")), None)
                 if unanswered is not None:  # a fault outside the change: the run is not judged (row G1)
@@ -1651,10 +1659,10 @@ async def _default_test_runner(
     # changeset (collect_targets) or survive a later git clean.
     try:
         with tempfile.TemporaryDirectory() as td, contextlib.ExitStack() as cleanup:
-            # The validation records' and data sets' bytes, fetched once per runner and copied into each
-            # run's store; outside every jail (the JUnit folder is bound into it).
-            cache = Path(tempfile.mkdtemp(prefix="ar-ci-copies-")) if validation or data else None
-            if cache is not None:
+            # The validation records' and data sets' bytes, kept once per gate run (`cache`) and copied
+            # into each run's store; outside every jail (the JUnit folder is bound into it).
+            if cache is None and (validation or data):
+                cache = Path(tempfile.mkdtemp(prefix="ar-ci-copies-"))
                 cleanup.callback(shutil.rmtree, cache, True)
             own = frozenset(path.split("/", 1)[0] for path in test_paths)
             rc1, out1, map1, calls1 = _run(str(Path(td) / "junit1.xml"), packages=own) if test_paths else (0, "", {}, None)
@@ -2009,6 +2017,56 @@ class _Stopped(Exception):
 INFRA_STORE_START, INFRA_REAL_STORE = "infrastructure.store_start", "infrastructure.real_store"
 #: The run's throwaway store did not answer a watched call's opening read (passing; row G1).
 INFRA_STORE_UNANSWERED = "infrastructure.store_unanswered"
+#: The CI pipeline could not keep its own copy of the run's bytes (an ``OSError`` of ours, a full disk
+#: while caching; likely to recur until a human acts; main's follow-up to review L1).
+INFRA_CI_COPY = "infrastructure.ci_copy"
+#: The faults outside the change likely to recur until a human acts (``GateReport.infrastructure``).
+_INFRA_RECURRING = frozenset({INFRA_REAL_STORE, INFRA_CI_COPY})
+
+
+def _copy_failed(lines: str, what: str) -> CheckResult:
+    """The check a copy of ours that failed stops a run with (:data:`INFRA_CI_COPY`), naming ``what``."""
+    return CheckResult(name=INFRA_CI_COPY, layer="B", passed=False, detail=(
+        f"The CI pipeline could not copy {what} for the tests: {lines}. The change was not judged; this lies "
+        "outside it."))
+
+
+@contextlib.asynccontextmanager
+async def _gate_run_cache(export: Path, target: ToolkitContract, timeout_s: float):
+    """``(cache, stop)``: one copy folder for a whole gate run, removed after it (main's ruling M1), into
+    which the pinned products of the data sets the tree's tests name (``toolkit_contract.data_needs`` over
+    ``export``: its packages and its declared jobs' test paths) are fetched from the run's store before any
+    pytest starts, outside its timeout (``store.ci.prefetch``, bounded by ``timeout_s``, the gate's test
+    timeout). ``stop``: the check a prefetch that failed stops the run with before any test runs (the run's
+    store did not serve a set: :data:`INFRA_REAL_STORE`; our own copy failed: :data:`INFRA_CI_COPY`), else
+    ``None``."""
+    import threading
+
+    from auto_research.store import ci
+    from auto_research.toolkit_contract import data_needs
+
+    cache = Path(tempfile.mkdtemp(prefix="ar-ci-copies-"))
+    try:
+        named = data_needs(target, root=export)[0]
+        pins = {name: pin for name, pin in _gate_data(target).items() if name in named}
+        mirror = ci.mirror_of(_orchestration_config()) if pins else None
+        stop = None
+        if mirror is not None:
+            abort = threading.Event()
+            try:
+                await asyncio.to_thread(ci.prefetch, mirror, pins, cache, timeout_s=timeout_s, abort=abort)
+            except ci.PrefetchFailed as exc:
+                stop = CheckResult(name=INFRA_REAL_STORE, layer="B", passed=False, detail=(
+                    f"The run's store could not serve a data set the change's tests name before they ran: {exc}. "
+                    "The change was not judged; this lies outside it."))
+            except ci.CopyFailed as exc:
+                stop = _copy_failed(str(exc), "a data set the change's tests name")
+            except asyncio.CancelledError:  # a stopped run: the prefetch ends at its next write
+                abort.set()
+                raise
+        yield cache, stop
+    finally:
+        shutil.rmtree(cache, ignore_errors=True)
 
 #: The checks whose name alone does not say their job (the rest go by prefix, ``_job_of``).
 _JOB_OF_CHECK = {
@@ -2250,7 +2308,7 @@ async def run_gate(
     return GateReport(
         passed=passed, jobs=jobs, layer_a=layer_a, layer_b=layer_b, findings=findings,
         reason=reason, report_hash=_report_hash(layer_a, layer_b), manifest=manifest, base=base, declared=declared,
-        infrastructure="" if not infra else "recurring" if INFRA_REAL_STORE in infra else "passing",
+        infrastructure="" if not infra else "recurring" if infra & _INFRA_RECURRING else "passing",
     )
 
 
@@ -2286,7 +2344,13 @@ async def _judged_tests(worktree: Path, targets: dict[Path, set[int] | None], ma
                 name="layer_b.export", layer="B", passed=False,
                 detail=f"the judged files could not be exported for the tests: {exc}",
             )], "deterministic": True}
-        return await _run_layer_b(test_runner, export, test_paths, watched=watched, target=target)
+        if watched is None:  # an injected runner: its own runs, no data sets fetched for them
+            return await _run_layer_b(test_runner, export, test_paths, watched=watched, target=target)
+        async with _gate_run_cache(export, target, _gate_test_timeout(worktree, targets, target)) as (cache, stop):
+            if stop is not None:  # nothing runs: the run's data did not reach the pipeline (M1)
+                return {"results": [stop], "findings": [], "deterministic": True, "determinism_detail": ""}
+            return await _run_layer_b(partial(test_runner, cache=cache), export, test_paths, watched=watched,
+                                      target=target)
     finally:
         shutil.rmtree(export_root, ignore_errors=True)
 
@@ -2371,15 +2435,15 @@ async def run_tests_job(worktree: Path, tool_spec: ToolSpec, *, runner: Any | No
 
 def ci_run_limit_s(worktree: Path) -> int:
     """The longest :func:`run_tests_job` the configuration allows, in seconds, for a harness's tool-call
-    limit: an environment build (``env_build.build``'s limit) and three pytest runs of the configured
-    per-run limit (:func:`_gate_test_timeout` before any package is touched: the change's two runs,
-    and the regression run as the margin)."""
+    limit: an environment build (``env_build.build``'s limit), the data sets' prefetch and three pytest
+    runs, each of the configured per-run limit (:func:`_gate_test_timeout` before any package is touched:
+    the prefetch's bound, the change's two runs, and the regression run as the margin)."""
     import inspect
 
     from auto_research.sandbox.env_build import build
 
     return (int(inspect.signature(build).parameters["timeout_s"].default)
-            + 3 * _gate_test_timeout(Path(worktree), {}))
+            + 4 * _gate_test_timeout(Path(worktree), {}))
 
 
 async def check_toolkit_ci_base() -> None:
@@ -2419,23 +2483,26 @@ async def _declared_jobs_on_base(contract: ToolkitContract, jobs: tuple[CiJob, .
         for job in jobs:
             groups.setdefault(str(job.env), []).append(job)
         checks: dict[str, CheckResult] = {}
-        for env_id, group in groups.items():
-            environment, error = await _gate_environment(export, env_id)
-            if environment is None:
-                checks.update({job.report_name: CheckResult(
-                    name=job.report_name, layer="B", passed=False,
-                    detail=f"envs/{env_id}, which the job runs in, did not build: {error}") for job in group})
-                continue
-            outcome = await _default_test_runner(
-                export, [], timeout_s=_gate_test_timeout(export, {}, contract), masked=contract.root,
-                environment=environment, target=contract, declared=tuple(group), on_base=True)
-            results = outcome.get("results", [])
-            checks.update({c.name: c for c in results if c.name.startswith(CI_JOB_PREFIX)})
-            # A run stopped before the jobs (its store did not start) fails each with that reason.
-            stopped = "; ".join(c.detail for c in results if not c.passed and not c.name.startswith(CI_JOB_PREFIX))
-            for job in group:
-                checks.setdefault(job.report_name, CheckResult(
-                    name=job.report_name, layer="B", passed=False, detail=stopped or "the job reported no outcome"))
+        timeout_s = _gate_test_timeout(export, {}, contract)
+        async with _gate_run_cache(export, contract, timeout_s) as (cache, stop):
+            for env_id, group in groups.items():
+                environment, error = await _gate_environment(export, env_id)
+                if environment is None:
+                    checks.update({job.report_name: CheckResult(
+                        name=job.report_name, layer="B", passed=False,
+                        detail=f"envs/{env_id}, which the job runs in, did not build: {error}") for job in group})
+                    continue
+                outcome = ({"results": [stop]} if stop is not None else await _default_test_runner(
+                    export, [], timeout_s=timeout_s, masked=contract.root, environment=environment,
+                    target=contract, declared=tuple(group), on_base=True, cache=cache))
+                results = outcome.get("results", [])
+                checks.update({c.name: c for c in results if c.name.startswith(CI_JOB_PREFIX)})
+                # A run stopped before the jobs (its store did not start, its data not fetched) fails each
+                # with that reason.
+                stopped = "; ".join(c.detail for c in results if not c.passed and not c.name.startswith(CI_JOB_PREFIX))
+                for job in group:
+                    checks.setdefault(job.report_name, CheckResult(
+                        name=job.report_name, layer="B", passed=False, detail=stopped or "the job reported no outcome"))
         return [checks[job.report_name] for job in jobs]
     finally:
         shutil.rmtree(export_root, ignore_errors=True)

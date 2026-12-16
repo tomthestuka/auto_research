@@ -244,7 +244,7 @@ def test_a_pinned_version_the_run_store_no_longer_holds_is_infrastructure_not_th
     """The pin is the run's, not the change's: a seed whose pinned product the run's store no longer holds
     (its recipe.json version deleted since the launch) is answered as an error and recorded on the CI
     store (``infrastructure``), which the gate reads as a fault outside the change; the line names the
-    store's own answer (botocore's error code), never a reading of ours."""
+    store's own answer (botocore's error code: a HEAD's is its status), never a reading of ours."""
     from auto_research.store import ci
     from tests.test_gate_store import _mirror
 
@@ -256,14 +256,17 @@ def test_a_pinned_version_the_run_store_no_longer_holds_is_infrastructure_not_th
         with ci.throwaway(real.store, data_sets={"demo_rows": gone}) as store:
             assert "error" in _seed(store, data="demo_rows")
             assert len(store.infrastructure) == 1 and "demo_rows" in store.infrastructure[0], store.infrastructure
-            assert "the run's store refused the read (NoSuchKey" in store.infrastructure[0], store.infrastructure
+            # The version is read by its head first (M1's cache keeps heads), and botocore names a HEAD's
+            # refusal by its status, the body-less answer's only code.
+            assert "the run's store refused the read (404: Not Found)" in store.infrastructure[0], store.infrastructure
 
 
 @pytest.mark.slow
-def test_a_full_disk_while_caching_a_data_set_is_raised_as_itself_never_read_as_the_store(tmp_path):
-    """Whether the run's store answered is botocore's signal (CLAUDE.md §1): an ``OSError`` writing the
-    fetched bytes into the runner's cache (here a disk that is full) is no store fault, so it is answered
-    as itself and recorded as no infrastructure line."""
+def test_a_full_disk_while_caching_a_seed_is_infrastructure_in_its_own_words(tmp_path):
+    """L1's follow-up: an ``OSError`` of the pipeline's own while it caches the fetched bytes (here a disk
+    that is full) is no fault of the change and no store's: answered as an error and recorded on the CI
+    store as the pipeline's own copy failure (``copy_failures``), worded as such, never as the run's
+    store not answering (botocore's signal decides that, CLAUDE.md §1)."""
     from auto_research.store import ci
     from tests.test_gate_store import _mirror
 
@@ -279,6 +282,8 @@ def test_a_full_disk_while_caching_a_data_set_is_raised_as_itself_never_read_as_
             answer = _seed(store, data="demo_rows", path="rows.csv")
             assert "No space left on device" in answer.get("error", ""), answer
             assert store.infrastructure == [], store.infrastructure
+            (line,) = store.copy_failures
+            assert "demo_rows" in line and "No space left on device" in line and "did not answer" not in line, line
 
 
 @pytest.mark.slow
@@ -501,3 +506,188 @@ def test_a_declared_jobs_data_test_gets_a_store_and_its_pinned_set(tmp_path, sto
     assert job.passed and report.passed, (job.detail, report.reason)
     assert {j.name: j.status for j in report.jobs}["toolkit.support"] == "pass"
     assert gate.INFRA_REAL_STORE not in {c.name for c in report.layer_b}
+
+
+class _Runner:
+    """The pytest runs of a CI test run, as the coder's ``run_ci`` hands its stoppable runner in:
+    run as they are, counted, with whether one is going on now (``running``)."""
+
+    stopped = False
+
+    def __init__(self) -> None:
+        self.calls, self.running = 0, False
+
+    def __call__(self, argv, **kwargs):
+        import subprocess
+
+        self.calls += 1
+        self.running = True
+        try:
+            return subprocess.run(argv, **kwargs)
+        finally:
+            self.running = False
+
+
+def _watch_run_store(monkeypatch, real_store, runner: _Runner | None = None) -> list[tuple[str, bool, tuple]]:
+    """Every request this process sends the run's store (the configured one) through an admin S3
+    client: ``(method, a pytest run was going on, its positional arguments)``."""
+    from auto_research.store.config import LocalStore
+
+    root, made, seen = Path(real_store["entry"]["root"]), LocalStore.admin_client, []
+
+    class Watched:
+        def __init__(self, client) -> None:
+            self._client = client
+
+        def __getattr__(self, name):
+            attr = getattr(self._client, name)
+            if not callable(attr):
+                return attr
+
+            def call(*args, **kwargs):
+                seen.append((name, bool(runner and runner.running), args))
+                return attr(*args, **kwargs)
+            return call
+
+    def admin_client(self, service: str = "s3"):
+        client = made(self, service)
+        return Watched(client) if service == "s3" and Path(self.root) == root else client
+
+    monkeypatch.setattr(LocalStore, "admin_client", admin_client)
+    return seen
+
+
+@pytest.mark.slow
+def test_a_data_tests_seed_reads_no_run_store_while_its_pytest_runs(tmp_path, store_config, real_store, monkeypatch):
+    """M1: the pinned products of the data sets the tree's tests name are fetched before pytest starts,
+    outside its timeout, so a test's seed is a local copy into its throwaway store: no request reaches
+    the run's store while a pytest run goes on."""
+    from auto_research.sandbox import gate
+    from tests.fixtures.toolkit import ROOT_CONFTEST
+    from tests.test_gate import _spec
+    from tests.test_gate_returns import _CLEAN_TOOL, _DATA_TEST as PACKAGE_DATA_TEST, _repo
+
+    _bind_demo_rows(real_store)
+    repo = _repo(tmp_path, *_CLEAN_TOOL, base_files={"conftest.py": ROOT_CONFTEST},
+                 extra_files={"demo_utils/tests/test_rows.py": PACKAGE_DATA_TEST})
+    runner = _Runner()
+    seen = _watch_run_store(monkeypatch, real_store, runner)
+    run = asyncio.run(gate.run_tests_job(repo, _spec(), runner=runner))
+    assert run.passed, [(c.name, c.detail) for c in run.checks if not c.passed]
+    assert runner.calls and [s[0] for s in seen if not s[1]], "the product was fetched, before pytest ran"
+    assert [s[0] for s in seen if s[1]] == [], "a seed read the run's store while pytest ran"
+
+
+@pytest.mark.slow
+def test_one_cache_per_gate_run_reads_each_pinned_object_from_the_run_store_once(
+        tmp_path, store_config, real_store, monkeypatch):
+    """M1: one cache for the whole gate run, not one per environment group: the package's data test (the
+    default environment) and the declared job's (another environment) seed the same set, and each of its
+    objects is read from the run's store once."""
+    from collections import Counter
+
+    from auto_research.sandbox import gate
+    from auto_research.sandbox.envs import Environment
+    from tests.test_gate_returns import _gate
+
+    host = Environment(name="host", prefix=Path(__import__("sys").prefix), owner="human")
+
+    async def every_env_is_host(export, env_id):  # two groups, one interpreter: no conda build here
+        return host, ""
+
+    monkeypatch.setattr(gate, "_gate_environment", every_env_is_host)
+    repo = _job_repo(tmp_path, env="archive")
+    _bind_demo_rows(real_store)
+    seen = _watch_run_store(monkeypatch, real_store)
+    report = _gate(repo)
+    assert report.passed, [(c.name, c.detail) for c in report.layer_b if not c.passed]
+    downloads = Counter(args[1] for name, _running, args in seen if name == "download_fileobj")
+    assert set(downloads) == {"k/s/abcd1234/recipe.json", "k/s/abcd1234/one.txt", "k/s/abcd1234/two.txt"}, downloads
+    assert set(downloads.values()) == {1}, downloads
+
+
+def _jailed_runs(monkeypatch) -> list[int]:
+    """Counts the pytest runs the gate starts (each is jailed through ``gate._jailed_pytest``)."""
+    from auto_research.sandbox import gate
+
+    runs, jailed = [], gate._jailed_pytest
+
+    def counted(*args, **kwargs):
+        runs.append(1)
+        return jailed(*args, **kwargs)
+
+    monkeypatch.setattr(gate, "_jailed_pytest", counted)
+    return runs
+
+
+@pytest.mark.slow
+def test_a_prefetch_past_its_bound_is_infrastructure_and_no_test_runs(tmp_path, store_config, real_store, monkeypatch):
+    """M1: the prefetch is bounded by the gate's test timeout (its own budget, outside pytest's); past it
+    the run's store did not serve the set in time: infrastructure, stopping before any test runs."""
+    from auto_research.sandbox import gate
+    from tests.fixtures.toolkit import ROOT_CONFTEST
+    from tests.test_gate_returns import _CLEAN_TOOL, _DATA_TEST as PACKAGE_DATA_TEST, _gate, _repo
+
+    monkeypatch.setattr(gate, "_gate_test_timeout", lambda worktree, targets, target=None: 0)
+    _bind_demo_rows(real_store)
+    repo = _repo(tmp_path, *_CLEAN_TOOL, base_files={"conftest.py": ROOT_CONFTEST},
+                 extra_files={"demo_utils/tests/test_rows.py": PACKAGE_DATA_TEST})
+    runs = _jailed_runs(monkeypatch)
+    report = _gate(repo)
+    assert not report.passed and report.infrastructure == "recurring", report.reason
+    (check,) = report.layer_b
+    assert check.name == gate.INFRA_REAL_STORE and "demo_rows" in check.detail and "within 0 s" in check.detail, check
+    assert runs == [], "no test runs once the prefetch failed"
+
+
+_FULL_DISK_SEED = ("import json\nimport os\nimport socket\n\n"
+                   "def test_seeds_the_set_unmarked():\n"
+                   "    link = socket.socket(socket.AF_UNIX)\n"
+                   "    link.connect(os.environ['TOOLKIT_STORE_SEED'])\n"
+                   "    link.sendall(json.dumps({'data': 'demo_rows'}).encode() + b'\\n')\n"
+                   "    assert 'record' in json.loads(link.makefile().readline())\n")
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("route", ["prefetch", "seed", "validation"])
+def test_a_full_disk_while_caching_is_the_pipelines_infrastructure_never_the_change(
+        tmp_path, store_config, real_store, monkeypatch, route):
+    """L1's follow-up: an ``OSError`` of the pipeline's own while it caches a pinned product (a full disk)
+    is a fault outside the change, recorded as infrastructure in its own words (never "did not answer"),
+    whether it struck the prefetch (a data test names the set), a seed no data mark announced or the
+    copy of the brief's validation data."""
+    import tempfile
+
+    from auto_research.sandbox import gate
+    from tests.fixtures.toolkit import ROOT_CONFTEST
+    from tests.test_gate_returns import _CLEAN_TOOL, _DATA_TEST as PACKAGE_DATA_TEST, _repo
+    from tests.test_gate_store import _run as gate_run
+
+    product = real_store["product"] if route != "validation" else real_store["plain"]
+    made = tempfile.mkdtemp
+
+    def full_cache(*args, **kwargs):  # the gate's cache folder lies on a full disk
+        folder = made(*args, **kwargs)
+        if kwargs.get("prefix") == "ar-ci-copies-":
+            name = hashlib.sha256(f"data\0{product['key']}\0{product['version_id']}".encode()).hexdigest()
+            (Path(folder) / f"{name}.part").symlink_to("/dev/full")
+        return folder
+
+    monkeypatch.setattr(tempfile, "mkdtemp", full_cache)
+    _bind_demo_rows(real_store)
+    if route == "prefetch":
+        repo = _repo(tmp_path, *_CLEAN_TOOL, base_files={"conftest.py": ROOT_CONFTEST},
+                     extra_files={"demo_utils/tests/test_rows.py": PACKAGE_DATA_TEST})
+    else:  # a package with a store tool gets a store; its test seeds the set without naming it in a mark
+        (tmp_path / "t").mkdir()
+        repo = _store_repo(tmp_path / "t", _tool(), "    res = 1\n", _WRITES, base_files={"conftest.py": ROOT_CONFTEST},
+                           extra_files={"demo_utils/tests/test_seed.py": _FULL_DISK_SEED})
+    named = "k/s/a.dat" if route == "validation" else "demo_rows"
+    runs = _jailed_runs(monkeypatch)
+    report = gate_run(repo, [real_store["plain"]])
+    assert not report.passed and report.infrastructure == "recurring", report.reason
+    check = next(c for c in report.layer_b if not c.passed)
+    assert check.name == gate.INFRA_CI_COPY, check
+    assert "No space left on device" in check.detail and named in check.detail, check.detail
+    assert "did not answer" not in check.detail and "lies outside it" in check.detail, check.detail
+    assert (runs == []) is (route != "seed"), runs

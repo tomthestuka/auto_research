@@ -412,7 +412,8 @@ class CodexBackend(CodingPipeline):
         if self._escalation_url:
             # Codex abandons an MCP call after 60 s by default (config reference,
             # `mcp_servers.<id>.tool_timeout_sec`); an environment build takes minutes and the
-            # longest `run_ci` the configuration allows is a build and three test runs.
+            # longest `run_ci` the configuration allows is a build, the data sets' prefetch and three
+            # test runs.
             from auto_research.sandbox.gate import ci_run_limit_s
 
             server: dict[str, Any] = {"url": self._escalation_url,

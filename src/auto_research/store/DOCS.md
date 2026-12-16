@@ -797,7 +797,8 @@ gate process (host)                                    the CI test run (bwrap --
   `recipe.json` record brings every object it lists, and is rewritten to name the new versions and
   committed and verified in the run's catalog (`_copy_product`, which a data set's whole product shares). `TOOLKIT_STORE_VALIDATION` holds the records as the
   run's store holds them (a JSON list, in the brief's order). The bytes are fetched once per gate
-  runner (a `cache` folder) and counted against `SEED_MAX_BYTES`. `validation_problems(mirror,
+  run (its one `cache` folder) and counted against `SEED_MAX_BYTES`; an `OSError` of the pipeline's own
+  while copying them (a full disk while caching) raises `CopyFailed` (the gate's `infrastructure.ci_copy`). `validation_problems(mirror,
   records) -> (missing, unreachable)` is the gate's precheck: a record of another store, a bucket the
   store lacks, or an object version (or one its recipe file lists) the real store does not hold fails
   `layer_b.validation_data` before any test runs (as does a copy the brief causes to fail, too large or
@@ -819,8 +820,15 @@ gate process (host)                                    the CI test run (bwrap --
   "files": {<name>: <base64 bytes>}}` (synthetic bytes, stored as a product of that kind and subject,
   `settings` naming each file's sha256; answered `{"record": <its recipe.json's record>, "objects":
   [<each file's record>]}`), at most `SEED_LINE_MAX` (64 MiB); a refusal is `{"error"}` naming the
-  action. Bytes come from the run's store with its admin key, outside every jail, through the runner's
-  `cache` (fetched once per gate runner), counted against `SEED_MAX_BYTES` (4 GiB per run). Names are
+  action. Bytes come from the run's store with its admin key, outside every jail, through the gate
+  run's one `cache` (each object version a file named by the SHA-256 of bucket, key and version, its head
+  beside it as `.head.json`; read from the run's store only when the cache lacks it), counted against
+  `SEED_MAX_BYTES` (4 GiB per run). **Prefetch** (main's ruling M1): `prefetch(mirror, pins, cache, *,
+  timeout_s, abort=None)` keeps in `cache` every object of each pinned product (its `recipe.json` and
+  every object it lists, with heads), before any pytest starts and outside its timeout, so a seed is a
+  local copy; bounded by `timeout_s` (checked before each object and on each write, `_Bounded`), `abort`
+  ending it too; raises `PrefetchFailed` (the run's store refused, did not answer, or not within the
+  bound) or `CopyFailed` (an `OSError` of ours), each naming the set and its pin. Names are
   checked before anything is claimed (`_check_names`: plain path parts, no file called `recipe.json` or
   lying under another, keys within 1024 bytes; kind and subject one plain word); a store failure after
   the claim fails the claim, so the same request can be sent again. Seeded objects are recorded as the
@@ -834,16 +842,19 @@ gate process (host)                                    the CI test run (bwrap --
   seed after a validation copy of one of its files reuses that copy. A read of the run's store that fails
   is answered as an error and appended to `CIStore.infrastructure`, one line naming the data set and the
   wheel's signal (`_run_store`, CLAUDE.md §1): botocore's `ClientError` (the store answered and refused,
-  its error code named: `NoSuchKey` for a version the local gateway no longer holds), botocore's
+  its error code named: each object version is read by its head first, and a HEAD's answer has no body, so
+  its code is the status, `404` for a version the local gateway no longer holds), botocore's
   `BotoCoreError` or s3transfer's `RetriesExceededError` (no answer, after the client's standard retries),
   or a stored `recipe.json` that does not read as one. The pins are the run's, never the change's, so
   the gate stops the run as `infrastructure.real_store` (main's ruling Q5: a pinned product retired
-  mid-run is this case). Anything else (an `OSError` writing the runner's cache, a fault of this code) is
-  answered as itself (`the pipeline could not store the seed (<type>: <message>)`) and recorded on no
-  infrastructure line.
+  mid-run is this case). An `OSError` of the pipeline's own while it copies (a full disk while caching)
+  is answered as an error and appended to `CIStore.copy_failures`, worded as the pipeline's copy (`the CI
+  pipeline could not keep its copy (<type>: <message>)`), never as the store not answering; the gate stops
+  the run as `infrastructure.ci_copy` (review L1's follow-up). Anything else (a fault of this code) is
+  answered as itself (`the pipeline could not store the seed (<type>: <message>)`).
 - **Interfaces.** `throwaway(mirror, *, data_sets: Mapping[str, DataPin] | None = None, writes=None,
   validation=(), cache=None, tools=None)` (context manager) → `CIStore` (`.env`, `.socket_dir` the jail
-  folder, `.calls`, `.infrastructure`, `.store`
+  folder, `.calls`, `.infrastructure`, `.copy_failures`, `.store`
   the `LocalStore`, `.records` its `StoreRecords`, `.sweep()`); `validation_problems(mirror, records)
   -> (missing, unreachable)`, `ENV_VALIDATION`, `ENV_TOOLS`; `CIStore.start()`, `.stop()` (idempotent:
   servers stopped, folders removed); `store_tools(root, target=None) -> StoreTools(packages, writes, entries)` (`target`: the toolkit the tree is of, the CI pipeline's; `None` only run by hand, `toolkit_contract.pipeline_toolkit`); `mirror_of(config) -> store | None`;
@@ -894,8 +905,12 @@ gate process (host)                                    the CI test run (bwrap --
   lands (then it is that call's). Copied validation recipes keep the real store's version ids in their
   `inputs`. A validation record naming another generation's `recipe.json` of the very recipe a data set
   pins is refused when that set is seeded whole (the CI catalog answers its claim `reuse`; review L3's
-  second case, not built). A full disk while caching a data set fails that test as the change's, since
-  nothing tells it from a fault of the change's own (review L1). `validation_problems` still reads the
+  second case, not built). A cached object is never re-checked against its recipe's sha256 (its bytes
+  and head are moved into place whole); a prefetch fetches whole products even when the tests seed a few
+  of their files, so the cache can hold more than `SEED_MAX_BYTES` on disk; a set a test seeds without a
+  data mark naming it is not prefetched and is fetched inside its pytest run, as before M1; a prefetch
+  stopped mid-download ends at its next write, and its folder is removed while the last write may still
+  land. `validation_problems` still reads the
   real store's answer by HTTP status (400, 404, 405: no such version; pre-existing, left as it is).
   **One store per CI run** (ruling D, accepted residual): the configured default store, else
   the first; a tool writing a second store, or a validation record from one, cannot pass the CI
@@ -1318,3 +1333,10 @@ current behaviour; this list keeps each one-line.
   `RetriesExceededError` as no answer; anything else raised as itself; L1); a seeded subset's recipe names
   the pin's record (`settings.from`; L2); an object copied once whether named alone or listed by a product
   (L3); `DataPin` refuses a record that is no `recipe.json` (L7).
+- 2026-12-15 — Module data_sets, main's rulings: `prefetch` (the pinned products of the data sets the tree's
+  tests name, kept in the gate run's one cache before any pytest starts, outside its timeout, heads beside
+  the bytes; `PrefetchFailed`, `CopyFailed`; M1); the CI store reads a cached object's head and a recipe's
+  listing from the cache (`_head`, `_members_of`); an `OSError` of the pipeline's own while copying (a full
+  disk while caching) is `CIStore.copy_failures` (a seed) or `CopyFailed` (the prefetch, a validation copy),
+  worded as such (L1's follow-up, closing the residual that charged it to the change); `_read_run_store` the
+  one reading of the run's store's answer.

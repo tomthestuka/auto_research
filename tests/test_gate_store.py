@@ -425,13 +425,17 @@ def test_a_pinned_data_set_the_real_store_cannot_serve_stops_the_run_as_infrastr
     toolkit_contract.bind_data_pins({toolkit_contract.pipeline_toolkit().name: {"demo_rows": DataPin(
         bucket="data", kind="k", subject="s", recipe_hash="cd" * 32,
         record={**real_store["product"], "version_id": "no-such-version"})}})
+    from tests.test_data_sets import _jailed_runs
+
     repo = _repo(tmp_path, *_CLEAN_TOOL, base_files={"conftest.py": ROOT_CONFTEST},
                  extra_files={"demo_utils/tests/test_rows.py": _DATA_TEST})
+    runs = _jailed_runs(monkeypatch)
     report = _gate(repo)
     assert not report.passed and report.infrastructure == "recurring", report
     check = next(c for c in report.layer_b if not c.passed)
     assert check.name == gate.INFRA_REAL_STORE and "demo_rows" in check.detail, check
     assert [c.name for c in report.layer_b] == [gate.INFRA_REAL_STORE], "no partial verdict beside it"
+    assert runs == [], "the prefetch (M1) stops the run before any test runs"
 
 
 def test_a_toolkit_with_no_store_tool_runs_without_a_store(tmp_path, store_config):

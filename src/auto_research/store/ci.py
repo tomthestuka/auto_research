@@ -31,6 +31,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import io
 import json
 import os
 import secrets
@@ -508,7 +509,148 @@ def pin_data_sets(store, declared: Mapping[str, Any]) -> tuple[dict[str, DataPin
 
 class _RunStoreUnread(Exception):
     """A read of the run's (mirrored) store failed: it did not answer, or no longer holds the version.
-    A fault outside the change (:meth:`CIStore._run_store`)."""
+    A fault outside the change (:func:`_read_run_store`)."""
+
+
+class PrefetchFailed(RuntimeError):
+    """The run's store did not serve a pinned data set to :func:`prefetch` (it refused, did not answer,
+    or not within the bound): a fault outside the change (its message names the set and why)."""
+
+
+class CopyFailed(RuntimeError):
+    """The CI pipeline could not keep its own copy of the run's bytes (an ``OSError`` of ours: a full
+    disk while caching): a fault outside the change and outside the run's store (main's follow-up to
+    review L1). Its message names what was being copied and the error."""
+
+
+class _PastDeadline(Exception):
+    """A prefetch past its bound (or stopped): raised from inside its download (:class:`_Bounded`)."""
+
+
+def _read_run_store(client, read):
+    """``read(client)`` with the run's (mirrored) store's admin S3 client. Whether the store answered
+    is the wheel's signal (CLAUDE.md §1), never ours: botocore's ``ClientError`` (it answered and
+    refused; its error code named: a HEAD's answer has no body, so its code is the status, ``404``
+    for a version it no longer holds), botocore's
+    ``BotoCoreError`` (a connection or read error, after the client's standard retries) and
+    s3transfer's ``RetriesExceededError`` (a download's stream cut past its retries: it did not
+    answer) are each :class:`_RunStoreUnread`, the run's store's fault. Anything else (an ``OSError``
+    writing the cache, a fault of this code) is raised as itself."""
+    from botocore.exceptions import BotoCoreError, ClientError
+    from s3transfer.exceptions import RetriesExceededError
+
+    try:
+        return read(client)
+    except ClientError as exc:
+        error = exc.response.get("Error") or {}
+        raise _RunStoreUnread(f"the run's store refused the read ({error.get('Code') or 'no error code'}: "
+                              f"{error.get('Message') or exc})") from exc
+    except (BotoCoreError, RetriesExceededError) as exc:
+        raise _RunStoreUnread(f"the run's store did not answer ({type(exc).__name__}: {exc})") from exc
+
+
+class _Bounded(io.FileIO):
+    """A cache file being written, refusing a write once ``past()`` is true (:func:`prefetch`'s bound),
+    so a download in flight ends there."""
+
+    def __init__(self, path: Path, past) -> None:
+        super().__init__(path, "wb")
+        self._past = past
+
+    def write(self, data) -> int:
+        if self._past():
+            raise _PastDeadline()
+        return super().write(data)
+
+
+def _cache_file(cache: Path, bucket: str, key: str, version: str) -> Path:
+    """Where ``cache`` keeps one object version of the run's store (its head beside it, ``.head.json``)."""
+    return cache / hashlib.sha256(f"{bucket}\0{key}\0{version}".encode()).hexdigest()
+
+
+def _head(read, path: Path, bucket: str, key: str, version: str) -> dict:
+    """The object version's head (``ContentLength``, ``Metadata``): kept beside ``path``, else read
+    (``read``: :func:`_read_run_store` over the run's store's client)."""
+    kept = path.with_suffix(".head.json")
+    if kept.is_file():
+        return json.loads(kept.read_text(encoding="utf-8"))
+    head = read(lambda c: c.head_object(Bucket=bucket, Key=key, VersionId=version))
+    return {"ContentLength": int(head["ContentLength"]), "Metadata": dict(head.get("Metadata") or {})}
+
+
+def _download(read, path: Path, bucket: str, key: str, version: str, head: dict, past=lambda: False) -> None:
+    """Keep the object version's bytes at ``path`` (its head first, then the bytes, each moved into place
+    whole), unless ``path`` holds them already."""
+    if path.is_file():
+        return
+    kept, partial = path.with_suffix(".head.json"), path.with_suffix(".part")
+    if not kept.is_file():
+        kept.with_suffix(".tmp").write_text(json.dumps(head), encoding="utf-8")
+        os.replace(kept.with_suffix(".tmp"), kept)
+    with _Bounded(partial, past) as handle:
+        read(lambda c: c.download_fileobj(bucket, key, handle, ExtraArgs={"VersionId": version}))
+    os.replace(partial, path)
+
+
+def _recipe_listing(path: Path):
+    """The ``recipe.json`` cached at ``path`` as its :class:`RecipeFile`; one that does not read as one
+    (pydantic's ``ValidationError``) is :class:`_RunStoreUnread`, the run's store's fault."""
+    from pydantic import ValidationError
+
+    from auto_research.store.reconcile import RECIPE_FILE_MAX, RecipeFile
+
+    with open(path, "rb") as handle:
+        body = handle.read(RECIPE_FILE_MAX + 1)
+    try:
+        return RecipeFile.model_validate_json(body)
+    except ValidationError as exc:
+        raise _RunStoreUnread(f"its recipe.json does not read as one ({str(exc).splitlines()[0]})") from exc
+
+
+def prefetch(mirror, pins: Mapping[str, DataPin], cache: Path, *, timeout_s: float,
+             abort: threading.Event | None = None) -> None:
+    """Keep in ``cache`` every object of each pinned product in ``pins`` (``{name: DataPin}``): its
+    ``recipe.json`` version and every object it lists, each with its head, read from the run's store
+    ``mirror`` with its admin key, outside every jail (module data_sets, main's ruling M1). The gate
+    calls it once per gate run, before any pytest starts and outside its timeout, so a test's seed is
+    a local copy into its throwaway store (:class:`CIStore` reads ``cache`` first). Bounded by
+    ``timeout_s`` (checked before each object and on each write of one; ``abort`` set ends it too).
+    Raises :class:`PrefetchFailed` when the run's store did not serve a set (its answer read by
+    :func:`_read_run_store`, or not within ``timeout_s``) and :class:`CopyFailed` for an ``OSError`` of
+    our own (a full disk while caching), each naming the set and its pin; both lie outside the change."""
+    until = time.monotonic() + timeout_s
+
+    def past() -> bool:
+        return time.monotonic() > until or (abort is not None and abort.is_set())
+
+    client = None
+
+    def read(fn):
+        nonlocal client
+        client = client or mirror.admin_client("s3")
+        return _read_run_store(client, fn)
+
+    def keep(bucket: str, key: str, version: str) -> Path:
+        if past():
+            raise _PastDeadline()
+        path = _cache_file(cache, bucket, key, version)
+        if not path.is_file():
+            _download(read, path, bucket, key, version, _head(read, path, bucket, key, version), past)
+        return path
+
+    for name, pin in sorted(pins.items()):
+        where = (f"data set {name!r}, pinned at the launch as {pin.record['bucket']}/{pin.record['key']} version "
+                 f"{pin.record['version_id']}")
+        try:
+            for o in _recipe_listing(keep(pin.bucket, pin.record["key"], pin.record["version_id"])).objects:
+                keep(pin.bucket, o.key, o.version_id)
+        except _RunStoreUnread as exc:
+            raise PrefetchFailed(f"{where}: {exc}") from None
+        except _PastDeadline:
+            raise PrefetchFailed(f"{where}: the run's store did not serve it within {timeout_s:g} s"
+                                 + (" (the run was stopped)" if abort is not None and abort.is_set() else "")) from None
+        except OSError as exc:
+            raise CopyFailed(f"{where}: the CI pipeline could not keep its copy ({type(exc).__name__}: {exc})") from None
 
 
 class ValidationRefused(RuntimeError):
@@ -525,7 +667,9 @@ class CIStore:
     variables; ``socket_dir``: the folder the jail binds read-only; ``calls``: what the store recorded
     of each bracketed call (``{call, tool, flags, notes, writes}`` or ``{call, tool, error}``);
     ``infrastructure``: one line per seed the run's store could not serve (it did not answer, or no
-    longer holds a pinned version), a fault outside the change the gate does not judge."""
+    longer holds a pinned version); ``copy_failures``: one line per seed the pipeline could not copy
+    (an ``OSError`` of its own, a full disk while caching); both faults outside the change the gate
+    does not judge."""
 
     def __init__(self, mirror, *, data_sets: Mapping[str, DataPin] | None = None, validation=(),
                  writes: Mapping[str, list[str]] | None = None, cache: Path | None = None,
@@ -533,6 +677,7 @@ class CIStore:
         self.mirror = mirror
         self.data_sets = {name: DataPin.model_validate(pin) for name, pin in (data_sets or {}).items()}
         self.infrastructure: list[str] = []
+        self.copy_failures: list[str] = []
         self.writes = dict(writes or {})
         self.validation = [dict(r) for r in validation]
         self.cache = Path(cache) if cache is not None else None
@@ -704,53 +849,45 @@ class CIStore:
         holds them, in the brief's order."""
         out = []
         for r in self.validation:
-            marker, _objects = self._copy_product(r, lambda why, r=r: ValidationRefused(
-                f"validation record {r['bucket']}/{r['key']}: {why}; name fewer records, one per recipe"))
+            try:
+                marker, _objects = self._copy_product(r, lambda why, r=r: ValidationRefused(
+                    f"validation record {r['bucket']}/{r['key']}: {why}; name fewer records, one per recipe"))
+            except OSError as exc:  # our own copy (a full disk while caching), never the brief's or the store's
+                raise CopyFailed(f"validation record {r['bucket']}/{r['key']} version {r['version_id']}: the CI "
+                                 f"pipeline could not keep its copy ({type(exc).__name__}: {exc})") from None
             out.append({k: marker[k] for k in ("store", "bucket", "key", "version_id")})
         return out
 
     def _run_store(self, read):
-        """``read(client)`` with the run's (mirrored) store's admin S3 client. Whether the store answered
-        is the wheel's signal (CLAUDE.md §1), never ours: botocore's ``ClientError`` (it answered and
-        refused; its error code named, ``NoSuchVersion`` for a version it no longer holds), botocore's
-        ``BotoCoreError`` (a connection or read error, after the client's standard retries) and
-        s3transfer's ``RetriesExceededError`` (a download's stream cut past its retries: it did not
-        answer), and a recipe file it holds that does not read as one (pydantic's ``ValidationError``),
-        are each :class:`_RunStoreUnread`, the run's store's fault. Anything else (an ``OSError`` writing
-        the cache, a fault of this code) is raised as itself."""
-        from botocore.exceptions import BotoCoreError, ClientError
-        from pydantic import ValidationError
-        from s3transfer.exceptions import RetriesExceededError
-
+        """``read(client)`` with the run's store's admin S3 client, its answer read by
+        :func:`_read_run_store`."""
         self._real = self._real or self.mirror.admin_client("s3")
-        try:
-            return read(self._real)
-        except ClientError as exc:
-            error = exc.response.get("Error") or {}
-            raise _RunStoreUnread(f"the run's store refused the read ({error.get('Code') or 'no error code'}: "
-                                  f"{error.get('Message') or exc})") from exc
-        except (BotoCoreError, RetriesExceededError) as exc:
-            raise _RunStoreUnread(f"the run's store did not answer ({type(exc).__name__}: {exc})") from exc
-        except ValidationError as exc:
-            raise _RunStoreUnread(f"its recipe.json does not read as one ({str(exc).splitlines()[0]})") from exc
+        return _read_run_store(self._real, read)
 
     def _fetch(self, bucket: str, key: str, version: str, refuse, *, count: bool = True) -> tuple[Path, dict]:
-        """One object version of the run's store, as a file of :attr:`cache` (fetched once per runner)
-        and its head; refused (``refuse(why)``) past :data:`SEED_MAX_BYTES`, counted unless ``count`` is
-        false (its caller counts it when it stores it)."""
-        head = self._run_store(lambda c: c.head_object(Bucket=bucket, Key=key, VersionId=version))
+        """One object version of the run's store, as a file of :attr:`cache` and its head, read from the
+        run's store only when the cache lacks it (:func:`prefetch` filled it before the run; else fetched
+        once per gate run); refused (``refuse(why)``) past :data:`SEED_MAX_BYTES`, counted unless ``count``
+        is false (its caller counts it when it stores it)."""
+        path = _cache_file(self.cache or Path(self._dirs[0]), bucket, key, version)
+        head = _head(self._run_store, path, bucket, key, version)
         if self._seeded_bytes + int(head["ContentLength"]) > SEED_MAX_BYTES:
             raise refuse(f"copying it would take this run past {SEED_MAX_BYTES >> 30} GiB")
         if count:
             self._seeded_bytes += int(head["ContentLength"])
-        folder = self.cache or Path(self._dirs[0])
-        path = folder / hashlib.sha256(f"{bucket}\0{key}\0{version}".encode()).hexdigest()
-        if not path.is_file():
-            partial = path.with_suffix(".part")
-            with open(partial, "wb") as handle:
-                self._run_store(lambda c: c.download_fileobj(bucket, key, handle, ExtraArgs={"VersionId": version}))
-            os.replace(partial, path)
+        _download(self._run_store, path, bucket, key, version, head)
         return path, head
+
+    def _members_of(self, record: Mapping[str, str], refuse) -> list[tuple[str, str]]:
+        """The object versions ``record`` brings (:func:`_members`), its ``recipe.json`` read through the
+        cache (:meth:`_fetch`, uncounted)."""
+        from auto_research.store.reconcile import RECIPE_FILE
+
+        members = [(record["key"], record["version_id"])]
+        if record["key"].rsplit("/", 1)[-1] == RECIPE_FILE:
+            path, _head_ = self._fetch(record["bucket"], record["key"], record["version_id"], refuse, count=False)
+            members += [(o.key, o.version_id) for o in _recipe_listing(path).objects]
+        return members
 
     def _put(self, bucket: str, key: str, body, meta: dict) -> dict[str, Any]:
         done = self.records.client(self.store.name).put_object(Bucket=bucket, Key=key, Body=body, IfNoneMatch="*",
@@ -777,7 +914,7 @@ class CIStore:
         if where in self._copied:  # one object a product copied earlier listed (review L3)
             self._products[where] = (self._copied[where], [])
             return self._products[where]
-        members = self._run_store(lambda c: _members(c, record))
+        members = self._members_of(record, refuse)
         listed_copies = []
         for key, version in members[1:]:  # a recipe file's objects
             if (bucket, key, version) not in self._copied:
@@ -1023,7 +1160,7 @@ class CIStore:
                 if rels is None:
                     marker, objects = self._copy_product(pin.record, refuse)
                     return {"record": _keep(marker), "objects": [_keep(o) for o in objects]}
-                members = self._run_store(lambda c: _members(c, pin.record))
+                members = self._members_of(pin.record, refuse)
                 folder = pin.record["key"].rsplit("/", 1)[0] + "/"
                 held = {key[len(folder):]: (key, version) for key, version in members[1:] if key.startswith(folder)}
                 for rel in rels:
@@ -1036,6 +1173,11 @@ class CIStore:
             line = (f"data set {name!r}, pinned at the launch as {pin.record['bucket']}/{pin.record['key']} version "
                     f"{pin.record['version_id']}: {exc}")
             self.infrastructure.append(line)
+            raise SeedRefused(f"{line}. This lies outside the change; the CI pipeline does not judge this run.") from None
+        except OSError as exc:  # our own copy (a full disk while caching): neither the store's nor the change's
+            line = (f"data set {name!r}, pinned at the launch as {pin.record['bucket']}/{pin.record['key']} version "
+                    f"{pin.record['version_id']}: the CI pipeline could not keep its copy ({type(exc).__name__}: {exc})")
+            self.copy_failures.append(line)
             raise SeedRefused(f"{line}. This lies outside the change; the CI pipeline does not judge this run.") from None
         _check_names(self.store.name, SEED_KIND, name, files)
         # The pin's record names the product the files were cut from (review L2): one recipe per pin.

@@ -565,7 +565,7 @@ on `PYTHONPATH` as `use_env` does while the gate's Layer B does not, so an
 `env_pin_wheels` needs a candidate built from the current `env.lock` and answers a derived
 definition (no `env.pip`) directly. Activations are serialised.
 Codex is told `tool_timeout_sec = gate.ci_run_limit_s(worktree)` for the escalation server (its
-default is 60 s; a build takes minutes, and `run_ci` a build and three test runs). A session whose artifacts dir lies in the toolkit gets no environment tools. `cand_dir` is `<worktree_base>/envs_cand/<tool>`, read-only in the coder's jail
+default is 60 s; a build takes minutes, and `run_ci` a build, the data sets' prefetch and three test runs). A session whose artifacts dir lies in the toolkit gets no environment tools. `cand_dir` is `<worktree_base>/envs_cand/<tool>`, read-only in the coder's jail
 (`coder_policy(readonly=)`), `active/bin` first on its `PATH` (`_author_env(active_bin=)`), and
 removed by `AuthoringSession.aclose` (`cleanup`). The seed lists each package's `env:`, the
 definitions under `envs/`, the human base, declared externals and the environment names other
@@ -839,8 +839,8 @@ drives the bounded rework loop:
   `_gate_environment`'s own cancel handler (`gate.CiStopped`); `aclose` waits, up to 60 s, until no
   run is under way, and a call after the close runs nothing. **Limits:** the pipeline's own
   (`gate_test_timeout_s` per pytest run, `env_build.build`'s per-command limit); the Codex endpoint's
-  `tool_timeout_sec` is `gate.ci_run_limit_s(worktree)` (the build limit plus three configured test
-  runs: the change's two and the regression run as the margin); the Claude CLI's MCP tool-call limit
+  `tool_timeout_sec` is `gate.ci_run_limit_s(worktree)` (the build limit plus four configured test
+  timeouts: the data sets' prefetch, the change's two runs and the regression run as the margin); the Claude CLI's MCP tool-call limit
   is `MCP_TOOL_TIMEOUT` (milliseconds; unset, the CLI's default of 1e8 ms, about 28 h, read from the
   bundled CLI 2026-11-22), so its author needs no setting. The coder reads `ci_run_text`: the
   verdict, the jobs line, every failed check with its detail (one outside the change,
@@ -1363,13 +1363,23 @@ network here), twice; the earlier ones with `-m <fast>`, once. The gate loads it
 (`_junit_data_tests`). The data sets a run provides are the launch's pins of the target toolkit's
 `ci.yaml` `data_sets` (`toolkit_contract.declared_data_sets(target)`, `_gate_data(target)`; none outside a
 launch; module data_sets, user ruling 2026-12-08: no host folder is bound): a run whose packages name a
-data set (`toolkit_contract.data_needs(target, root=<the tree under test>)`) gets a throwaway store
-(main's ruling Q6) whose `TOOLKIT_DATA_SETS` names the sets, and a test takes the toolkit's `seed`
+data set (`toolkit_contract.data_needs(target, root=<the tree under test>)`: its packages' sources and
+its declared jobs' test paths, so a declared job naming one gets a store too, main's ruling M2) gets a
+throwaway store (main's ruling Q6) whose `TOOLKIT_DATA_SETS` names the sets, and a test takes the toolkit's `seed`
 fixture and asks `seed(data="<name>")` for the whole product or `seed(data=, paths=[...])` for some of its
 files, reading them by record (`store/DOCS.md` "CI", seeding); the conftest skips a data test whose set
 `TOOLKIT_DATA_SETS` lacks, with the reason. A seed the run's store could not serve (botocore's signal: it
 refused the read, naming its error code, or did not answer; `store/DOCS.md` "CI") stops the run as
-`infrastructure.real_store` (no credit). **A data
+`infrastructure.real_store` (no credit). **One cache per gate run, filled before any test** (main's
+ruling M1): `_gate_run_cache(export, target, timeout_s)` makes one copy folder for the whole gate run
+(`run_gate`, `run_tests_job`, the launch's `check_toolkit_ci_base`), shared by every environment group
+(`_default_test_runner(cache=)`; a runner called by hand keeps its own), and before any pytest starts,
+outside its timeout, fetches into it the pinned products of the data sets the tree's tests name
+(`store.ci.prefetch`, bounded by the gate's test timeout, `gate_test_timeout_s`), so a test's seed is a
+local copy into its throwaway store. A prefetch the run's store did not serve (it refused, did not answer
+or not within the bound) stops the run before any test runs as `infrastructure.real_store`; an `OSError`
+of the pipeline's own while it caches (a full disk), at the prefetch, a seed or the validation copy, as
+`infrastructure.ci_copy` (`INFRA_CI_COPY`, its own words; review L1's follow-up). **A data
 test skipped in the gate fails the change**: `layer_b.data` (the change's own) or `layer_b.regression` (an earlier one), naming the
 test, the data set, the reason and the data sets the gate provides.
 
@@ -1502,8 +1512,10 @@ with the runtime's own functions, as Layer-B checks:
   **Faults outside the change** (ruling B): `infrastructure.store_start` (the run's throwaway store did
   not start, or could not be swept), `infrastructure.store_unanswered` (`INFRA_STORE_UNANSWERED`: it did
   not answer a watched call's opening read, a `CIStore.calls` entry marked `unreachable`; checked after
-  pytest, before the sweep, row G1) and `infrastructure.real_store` (the real store did not answer the
-  validation precheck) fail the tests job and set `GateReport.infrastructure` (`passing`, `recurring`),
+  pytest, before the sweep, row G1), `infrastructure.real_store` (the real store did not answer the
+  validation precheck, or did not serve a pinned data set) and `infrastructure.ci_copy` (`INFRA_CI_COPY`:
+  the pipeline could not keep its own copy, a full disk while caching) fail the tests job and set
+  `GateReport.infrastructure` (`passing`, `recurring` for the last two, `_INFRA_RECURRING`),
   which the holder's submit refunds (`agents/DOCS.md`) — only when every failing check is one: a run
   that cannot be judged (its store, or the brief's data) ends Layer B with that one check. A run gets a store only when its packages include
   one declaring a store tool (ruling C) or one whose tests name a data set (main's ruling Q6). The test
@@ -2072,7 +2084,9 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   `regression`) with its status, reason and checks; `_job_of(name)` maps a check to its job,
   `_pipeline(layer_a, layer_b, skipped)` builds the jobs, `_passed(jobs)` the verdict.
   `_gate_data(target=None)` → the launch's data-set pins of `target` (`{name: DataPin}`;
-  `None` only by hand, `pipeline_toolkit`); `ci_test_rules(target=None)`, `_data_skip_detail(lines,
+  `None` only by hand, `pipeline_toolkit`); `_gate_run_cache(export, target, timeout_s)` (async context)
+  → `(cache, stop)`: the gate run's one copy folder, the named data sets prefetched into it, `stop` the
+  infrastructure check a failed prefetch stops the run with; `_data_skip_detail(lines,
   target=None)` and `_layer_b_verdict` word how a data test reads its set (`_DATA_HOWTO`: the `seed`
   fixture, by record); `_junit_data_tests(junit)` →
   `{test_id: (data sets, skip reason)}`; `_manifest_rebinding(rel, source)` → where a source binds
@@ -2663,3 +2677,11 @@ says otherwise.
 - 2026-12-15 — Module data_sets, review fixes: a seed the run's store could not serve is read from botocore's
   signal (L1); `prompts/coder.md`'s store paragraph gives the whole-product seed form beside some of its
   files, as `ci_test_rules` does (L5; `ci_test_rules` still has no production caller, pre-existing).
+- 2026-12-15 — Module data_sets, main's rulings: one cache per gate run, the pinned products of the data
+  sets the tree's tests name prefetched into it before any pytest starts, outside its timeout (bounded by
+  the gate's test timeout; `_gate_run_cache`, `_default_test_runner(cache=)`; M1); a prefetch the run's store
+  did not serve stops the run before any test as `infrastructure.real_store`, our own copy failing (a full
+  disk while caching, at the prefetch, a seed or the validation copy) as `infrastructure.ci_copy`
+  (`INFRA_CI_COPY`, recurring; L1's follow-up); a declared job whose tests name a data set gets a store and
+  the pinned sets (`data_needs` over its test paths; M2); `ci_run_limit_s` counts the prefetch (four test
+  timeouts); `ci_test_rules` deleted (no production reader).
