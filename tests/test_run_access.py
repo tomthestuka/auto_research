@@ -44,6 +44,22 @@ def _started(run_id: str, question: str = "why is the sky blue", *, attended: bo
     return monitor
 
 
+@pytest.mark.xfail(strict=True, reason="needles on rows_from (ui_launch_nav, main's ruling on review F7)")
+def test_rows_from_with_needles_parses_only_the_lines_holding_one_and_moves_the_cursor_past_all(runtime):
+    """``rows_from(run_id, offset, needles=...)`` hands back only the complete lines holding one of the needles (the
+    reader's own filter, ``monitor.events.read_rows``), and the offset past every complete line read, so a follower
+    that filters never reads a line twice and never misses one."""
+    from auto_research import run_access
+
+    monitor = _started("r2")
+    _record(monitor, "run.note", {"n": 1})
+    _record(monitor, "coder.text", {"n": 2})
+    everything, end = run_access.rows_from("r2", 0)
+    rows, offset = run_access.rows_from("r2", 0, needles=('"coder.',))
+    assert [row["event"] for row in rows] == ["coder.text"] and offset == end
+    assert run_access.rows_from("r2", offset, needles=('"run.start"',)) == ([], offset)
+
+
 def test_paths_and_identity_are_production_s(runtime):
     from auto_research import run_access
     from auto_research.graph.detached import resolve_run_id
