@@ -119,7 +119,8 @@ in one or two sentences what you will change and which `DOCS.md` files you will 
 - **Git: read and write, never destructive** (ruling 2026-11-28, both repos; replacing 2026-11-21's read-only rule):
   `add`, `commit`, creating a branch or worktree and other non-force operations are allowed; never `reset --hard`, a
   force push, deleting a branch or tag, rewriting history, `clean -f`, dropping a stash, or a checkout or restore that
-  discards work. Stage explicit paths (never a secret); push only when the human asks; summarise what changed in
+  discards work; the one deletion allowed is a merged row's worktree and branch, removed by its coordinator at the merge with
+  `git worktree remove` and `git branch -d` (no force; user ruling 2026-12-16). Stage explicit paths (never a secret); push only when the human asks; summarise what changed in
   which files. (The runtime's git workflow, P2 §9.9, is application code.)
 - **Keep every `DOCS.md` synced** in the same session, with a changelog entry (out-of-sync docs are a bug), and
   **`README.md`** whenever a change touches what it describes; a change is not complete until the README reflects it
@@ -201,7 +202,10 @@ criterion, scratch folder and the documents to read; this part holds what every 
     removed with it.
 - **Worktree:** work in the git worktree you were started in and commit on its branch; main merges. The editable install
   points at the main checkout, so run every test with `PYTHONPATH=<worktree>/src`. `config/orchestration.yaml` is machine-local and
-  untracked (user 2026-12-05): copy the main checkout's into a new worktree before testing; a row adding a setting
+  untracked (user 2026-12-05): `.worktreeinclude` copies the main checkout's into every worktree Claude Code makes
+  (copy it by hand into one you make yourself); an agent's worktree branches from its spawner's HEAD
+  (`worktree.baseRef: "head"` in the checkout's untracked `.claude/settings.json`; Claude Code's default is
+  `origin/main`, which here lags local `main`); a row adding a setting
   adds it to `orchestration.yaml.example` and sends main the line for the main checkout's copy.
 - **Plan files** (user ruling 2026-12-03; gitignored, in the main checkout's root): one **master plan** per session,
   `tmp_plan_master_<name>.md` (the session's goals, its modules and their status, main's rulings, and the machine's
