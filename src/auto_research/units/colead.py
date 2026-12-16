@@ -196,13 +196,19 @@ class _ReviewShell:
     unit's shell does (``units.wiring._host_shell``: an MCP client's cancel scope is left by the task that
     entered it; row CS2): the CI store, the plugin file and the client built (:meth:`_make`, in a thread),
     the client started, held until :meth:`close`, then the client shut down and the store stopped, a store
-    whose start raised included."""
+    whose start raised included. A close that cuts the start while :meth:`_make` runs waits for its thread
+    to return before the store is stopped and before the close returns (a cancel leaves the thread running,
+    review F3): what the thread made is removed by the turn's end, and the cut client is never started."""
 
     def __init__(self, make_config: Any, ci_spec: Mapping[str, Any] | None, plugins: Path) -> None:
         self._make_config, self._ci_spec, self._plugins = make_config, ci_spec, plugins
         self._client: Any = None  # set by the host task (``_host_shell``)
         self._store: Any = None
         self._host: Any = None  # (task, ready, stop): the one start, its failure kept for every later call
+        import threading
+
+        #: Set when :meth:`_make`'s thread returns.
+        self._made = threading.Event()
         self.tmp: Path | None = None
 
     async def call_tool(self, kind: str, arguments: dict, **_kwargs: Any) -> dict:
@@ -229,6 +235,10 @@ class _ReviewShell:
         try:
             await host(self, ready, stop)
         finally:
+            if self._store is not None or not self._made.is_set():
+                # A cut start: _make's thread (submitted before the host's first await) may still be
+                # starting the store, so it is awaited first.
+                await asyncio.shield(asyncio.to_thread(self._made.wait))
             if self._store is not None:
                 await asyncio.to_thread(self._store.stop)
 
@@ -238,17 +248,20 @@ class _ReviewShell:
 
         env: dict[str, str] = {}
         extra: tuple[str, ...] = ()
-        if self._ci_spec is not None:
-            from auto_research.store import ci
+        try:
+            if self._ci_spec is not None:
+                from auto_research.store import ci
 
-            # Held before it starts, so the host task stops a store whose start raised.
-            self._store = ci.CIStore(**self._ci_spec)
-            self._store.start()
-            self._plugins.mkdir(parents=True, exist_ok=True)
-            (self._plugins / f"{ci.PLUGIN_NAME}.py").write_text(ci.PLUGIN_SOURCE, encoding="utf-8")
-            env = {**self._store.env, PLUGIN_VARIABLE: f"/tmp/{PLUGIN_FOLDER}"}
-            extra = (str(self._store.socket_dir),)
-        return MCPToolClient(servers=[self._make_config(extra, env)])
+                # Held before it starts, so the host task stops a store whose start raised.
+                self._store = ci.CIStore(**self._ci_spec)
+                self._store.start()
+                self._plugins.mkdir(parents=True, exist_ok=True)
+                (self._plugins / f"{ci.PLUGIN_NAME}.py").write_text(ci.PLUGIN_SOURCE, encoding="utf-8")
+                env = {**self._store.env, PLUGIN_VARIABLE: f"/tmp/{PLUGIN_FOLDER}"}
+                extra = (str(self._store.socket_dir),)
+            return MCPToolClient(servers=[self._make_config(extra, env)])
+        finally:
+            self._made.set()
 
     async def close(self) -> None:
         """The host task told to stop (a start still under way cut) and awaited: it shuts the client down and

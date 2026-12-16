@@ -409,6 +409,79 @@ def test_a_reviews_shell_closes_in_the_task_that_started_it_and_leaves_no_proces
     assert alive == [], f"processes the review started outlive it: {alive}"
 
 
+@pytest.mark.slow
+def test_a_review_stopped_while_its_ci_store_starts_leaves_no_store_running(tmp_path, monkeypatch):
+    """Review fix F3 (module colead_shell): a review stopped (its task cancelled) while its CI store is still
+    starting in the host's thread waits for that start to return, then stops the store: once the start is
+    released, no server of that store is alive, its folders are gone and no plugin file was written."""
+    import hashlib
+    import shutil
+    import tempfile
+    import threading
+    from pathlib import Path
+
+    import psutil
+
+    from auto_research.sandbox.workspace import agent_dir
+    from auto_research.store import ci
+    from auto_research.store.config import RemoteStore
+    from tests.invariants.drivers import open_run
+    from tests.test_gate_store import MIRROR
+    from tests.test_review import _spec
+
+    parent = Path(tempfile.mkdtemp(prefix="ar-ci-colead-", dir="/var/tmp"))
+    monkeypatch.setattr(ci, "PARENT_ROOT", parent)
+    monkeypatch.setattr(ci, "store_tools", lambda root, target=None: ci.StoreTools(
+        packages=frozenset({"demo_utils"}), writes={}, entries={}))
+    monkeypatch.setattr(ci, "mirror_of", lambda config: RemoteStore(**MIRROR))
+    entered, release, returned, stores = threading.Event(), threading.Event(), threading.Event(), []
+    start = ci.CIStore.start
+
+    def held(self):  # a slow store launch: production's start, entered only once the test releases it
+        stores.append(self)
+        entered.set()
+        release.wait(120)
+        try:
+            return start(self)
+        finally:
+            returned.set()
+
+    monkeypatch.setattr(ci.CIStore, "start", held)
+
+    async def go():
+        async with open_run(tmp_path, pipeline=True) as run:
+            reviews = await _open_colead(run)
+            run._load_aux(colead=_one_shell_call("ls $AR_CI_PLUGINS"))
+            review = asyncio.create_task(reviews(run.toolkit_root, _spec(), _gate()))
+            await _until(entered.is_set, "the CI store's start")
+            review.cancel()  # the review stopped while its store starts
+            await asyncio.sleep(0.5)
+            release.set()
+            await asyncio.gather(review, return_exceptions=True)
+            await asyncio.to_thread(returned.wait, 120)
+            await asyncio.sleep(0.5)  # what a close that did not wait would leave runs on here
+            return reviews
+
+    try:
+        reviews = asyncio.run(go())
+        (store,) = stores
+        alive = [pid for pid in store._pids if psutil.pid_exists(pid)
+                 and psutil.Process(pid).status() != psutil.STATUS_ZOMBIE]
+        folders = sorted(p.name for p in ci.ci_parent().iterdir())
+        own = agent_dir(reviews.run_id, reviews.instance)
+        digest = hashlib.sha256(str(Path(own).resolve()).encode()).hexdigest()[:12]
+        unit_tmp = Path(tempfile.gettempdir()) / "auto_research-jail-tmp" / f"unit-{digest}"
+        assert alive == [], f"the review's store servers outlive it: {alive}"
+        assert folders == [], f"the review's store folders outlive it: {folders}"
+        assert not unit_tmp.exists(), "the review's /tmp (its plugin folder) was made again after its close"
+    finally:
+        release.set()
+        for leaked in stores:
+            leaked.stop()
+        ci.sweep_leftovers()
+        shutil.rmtree(parent, ignore_errors=True)
+
+
 # ── row C1-fix (main's rulings): a stop completed at a resume leaves the co-lead to its link's close ──────
 
 
