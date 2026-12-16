@@ -1367,8 +1367,9 @@ data set (`toolkit_contract.data_needs(target, root=<the tree under test>)`) get
 (main's ruling Q6) whose `TOOLKIT_DATA_SETS` names the sets, and a test takes the toolkit's `seed`
 fixture and asks `seed(data="<name>")` for the whole product or `seed(data=, paths=[...])` for some of its
 files, reading them by record (`store/DOCS.md` "CI", seeding); the conftest skips a data test whose set
-`TOOLKIT_DATA_SETS` lacks, with the reason. A seed the run's store could not serve (it did not answer,
-or no longer holds the pinned version) stops the run as `infrastructure.real_store` (no credit). **A data
+`TOOLKIT_DATA_SETS` lacks, with the reason. A seed the run's store could not serve (botocore's signal: it
+refused the read, naming its error code, or did not answer; `store/DOCS.md` "CI") stops the run as
+`infrastructure.real_store` (no credit). **A data
 test skipped in the gate fails the change**: `layer_b.data` (the change's own) or `layer_b.regression` (an earlier one), naming the
 test, the data set, the reason and the data sets the gate provides.
 
@@ -2659,3 +2660,6 @@ says otherwise.
   serve (`CIStore.infrastructure`) stops the run as `infrastructure.real_store`; `data_env`,
   `TOOLKIT_DATA_<NAME>` and the read-only folder binds removed; `ci_test_rules`, `_data_skip_detail`,
   `_layer_b_verdict` and `merge_flow._data_set_context(target)` name the `seed` fixture.
+- 2026-12-15 — Module data_sets, review fixes: a seed the run's store could not serve is read from botocore's
+  signal (L1); `prompts/coder.md`'s store paragraph gives the whole-product seed form beside some of its
+  files, as `ci_test_rules` does (L5; `ci_test_rules` still has no production caller, pre-existing).

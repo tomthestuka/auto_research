@@ -296,7 +296,9 @@ nothing re-spawns recursively.
 - `bind_run_contract(orch, run_id)` / `release_run_contract`, `bind_run_stores` / `release_run_stores` —
   the toolkit contract and the `stores:` block bound for the run from the configuration read once;
   a second run of the process declaring another contract or store block is refused, one with the same
-  shares it (and the toolkits' CI declarations the running runs bound). `bind_run_report_jobs`.
+  shares it (and the toolkits' CI declarations the running runs bound); the last run's
+  `release_run_contract` releases the data set pins too (`toolkit_contract.release_data_pins`).
+  `bind_run_report_jobs`.
 - `async bind_run_data_sets(orch, run_id, monitor, recorded=None)` (module data_sets) — after the store
   launch step's reconcile and before the preflight: a fresh launch pins each toolkit's `ci.yaml` data sets
   to the current products of the mirrored store (`toolkit_contract.resolve_data_pins`; a store that does
@@ -480,3 +482,5 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-08 — Module retire, row RT2: `start_run_stores` completes a unit's cut-short retire after the reconcile pass (`store.retire.complete_unit_retires` on the run's reconciler login), each a `store.retire.completed` line.
 - 2026-12-08 — Module retire, row RT5: the router's render reads the run's retirements (`store.retire.retirements`, when the run bound stores) at each attempt; `_publish` passes them to `publish_report(retired=)`, `_human` to `report_message(retired=)`.
 - 2026-12-09 — Module data_sets, row DS1: `bind_run_data_sets` (the toolkits' data sets pinned at a fresh launch after the store reconcile, a resume's bound as recorded), `RunLaunch(recorded_ci=)`, `run.start` `toolkit_ci.<toolkit>.data_sets`.
+- 2026-12-15 — Module data_sets, review L4, L8: `release_run_contract` releases the data set pins with the last
+  run holding the contract; tests pin a resume's recorded pins through `run_research` and `store.launch.error`.

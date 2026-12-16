@@ -814,7 +814,8 @@ gate process (host)                                    the CI test run (bwrap --
   "paths": [<file>, ...]}` (answered `{"record": <its recipe.json's record>, "objects": [...]}`), a file
   named by its path relative to the product's folder (where its `recipe.json` lies) and stored as a
   product of kind `test_data` (`SEED_KIND`), subject the data set, at `test_data/<set>/<short hash>/<path>`
-  beside its `recipe.json`; `bucket` may be named and is the pin's; or `{"kind", "subject", "bucket",
+  beside its `recipe.json`, its recipe's `settings` naming the pin's record (`from`: the product the
+  files were cut from, so two pins never share a recipe); `bucket` may be named and is the pin's; or `{"kind", "subject", "bucket",
   "files": {<name>: <base64 bytes>}}` (synthetic bytes, stored as a product of that kind and subject,
   `settings` naming each file's sha256; answered `{"record": <its recipe.json's record>, "objects":
   [<each file's record>]}`), at most `SEED_LINE_MAX` (64 MiB); a refusal is `{"error"}` naming the
@@ -828,11 +829,18 @@ gate process (host)                                    the CI test run (bwrap --
   `synthetic` whatever its bucket; a data-set seed is not flagged. Asked again in the same run, the same
   answer. Refused with the reason: a data set the run does not provide (naming those it does), a file
   the product lacks (naming its files), another bucket than the pin's (naming it), an unknown bucket
-  for synthetic bytes, and more than `SEED_MAX_BYTES`. A read of the run's store that fails (it did not
-  answer, or no longer holds the pinned version: botocore's status or transport error,
-  `_run_store`) is answered as an error and appended to `CIStore.infrastructure`, one line naming the
-  data set: the pins are the run's, never the change's, so the gate stops the run as
-  `infrastructure.real_store` (main's ruling Q5: a pinned product retired mid-run is this case).
+  for synthetic bytes, and more than `SEED_MAX_BYTES`. Each object of the run's store is copied once
+  per run, whether a validation record names it alone or a product's `recipe.json` lists it, so a whole
+  seed after a validation copy of one of its files reuses that copy. A read of the run's store that fails
+  is answered as an error and appended to `CIStore.infrastructure`, one line naming the data set and the
+  wheel's signal (`_run_store`, CLAUDE.md §1): botocore's `ClientError` (the store answered and refused,
+  its error code named: `NoSuchKey` for a version the local gateway no longer holds), botocore's
+  `BotoCoreError` or s3transfer's `RetriesExceededError` (no answer, after the client's standard retries),
+  or a stored `recipe.json` that does not read as one. The pins are the run's, never the change's, so
+  the gate stops the run as `infrastructure.real_store` (main's ruling Q5: a pinned product retired
+  mid-run is this case). Anything else (an `OSError` writing the runner's cache, a fault of this code) is
+  answered as itself (`the pipeline could not store the seed (<type>: <message>)`) and recorded on no
+  infrastructure line.
 - **Interfaces.** `throwaway(mirror, *, data_sets: Mapping[str, DataPin] | None = None, writes=None,
   validation=(), cache=None, tools=None)` (context manager) → `CIStore` (`.env`, `.socket_dir` the jail
   folder, `.calls`, `.infrastructure`, `.store`
@@ -847,7 +855,7 @@ gate process (host)                                    the CI test run (bwrap --
   each declared data set (name → `toolkit_contract.DataSet`) pinned to the product `store` holds as
   "current" for its (bucket, kind, subject) and that product's latest `recipe.json` row in
   `catalog.object` (`DataPin {bucket, kind, subject, recipe_hash, record {store, bucket, key,
-  version_id}}`); a name with no current product (or none with a recorded `recipe.json`) is missing,
+  version_id}}`, a record whose key is no `recipe.json` refused); a name with no current product (or none with a recorded `recipe.json`) is missing,
   sorted. One catalog read on the admin login through `catalog.connect`: a store that does not answer
   raises its client's error, a run incident at the launch. A pin is a value: "current" moved later is
   not followed. The launch pins through `toolkit_contract.resolve_data_pins` and records the pins on
@@ -884,7 +892,12 @@ gate process (host)                                    the CI test run (bwrap --
   recorder's 600 s wait ends, then fails the check). A write a leftover thread or process makes after
   its call returned is caught by the sweep, unless a later call of the same run is bracketed when it
   lands (then it is that call's). Copied validation recipes keep the real store's version ids in their
-  `inputs`. **One store per CI run** (ruling D, accepted residual): the configured default store, else
+  `inputs`. A validation record naming another generation's `recipe.json` of the very recipe a data set
+  pins is refused when that set is seeded whole (the CI catalog answers its claim `reuse`; review L3's
+  second case, not built). A full disk while caching a data set fails that test as the change's, since
+  nothing tells it from a fault of the change's own (review L1). `validation_problems` still reads the
+  real store's answer by HTTP status (400, 404, 405: no such version; pre-existing, left as it is).
+  **One store per CI run** (ruling D, accepted residual): the configured default store, else
   the first; a tool writing a second store, or a validation record from one, cannot pass the CI
   pipeline.
 
@@ -1300,3 +1313,8 @@ current behaviour; this list keeps each one-line.
   seeded product, `bucket` optional (the pin's); `TOOLKIT_DATA_SETS` (`ENV_DATA_SETS`) names the sets; a read
   of the run's store that fails is an error and a line on `CIStore.infrastructure`; the folder route
   (`data_sets={name: folder}`) removed; a package whose tests name a data set gets a store (Q6).
+- 2026-12-15 — Module data_sets, review fixes (`logs/dev/reviews/data_sets.md`): `CIStore._run_store` reads
+  the wheel's signal (botocore's `ClientError` named by its code, `BotoCoreError` and s3transfer's
+  `RetriesExceededError` as no answer; anything else raised as itself; L1); a seeded subset's recipe names
+  the pin's record (`settings.from`; L2); an object copied once whether named alone or listed by a product
+  (L3); `DataPin` refuses a record that is no `recipe.json` (L7).

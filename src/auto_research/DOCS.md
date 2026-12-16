@@ -528,7 +528,8 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   error). `bind_data_pins(pins, missing=None)` — bind the run's pins (`{toolkit: {name: DataPin}}`) and the
   sets the store lacked; `bound_data_pins()` (`None` outside a launch); `declared_data_sets(contract) ->
   {name: DataPin}` (empty outside a launch: a gate run by hand has none); `bind()` and `reset()` clear
-  them. `data_sets_record(declarations)` — `run.start`'s `toolkit_ci`: `ci_record` plus each toolkit's
+  them, and so does `release_data_pins()`, which `graph.runtime.release_run_contract` calls when the last
+  run of the process holding the contract releases it. `data_sets_record(declarations)` — `run.start`'s `toolkit_ci`: `ci_record` plus each toolkit's
   `data_sets: {name: DataPin as data}` (`ci_resume_problem` and `bind_run_contract` compare only the CI
   record); `recorded_data_pins(recorded)` — the pins a resume binds back. The launch pins them in
   `graph.runtime.bind_run_data_sets` (after the store reconcile, before the preflight).
@@ -644,3 +645,5 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   `declared_data_sets`, `data_sets_record`, `recorded_data_pins`), preflight `toolkit_data_sets` replacing
   `toolkit_test_data`; `test_data`, `data_variable`, `DATA_VARIABLE_PREFIX` and `check_toolkit_test_data`
   retired, config `test_data` refused at launch (`preflight.RETIRED_KEYS`).
+- 2026-12-15 — Module data_sets, review L4: `toolkit_contract.release_data_pins()`, called when the last run
+  holding the contract releases it (`graph.runtime.release_run_contract`), so outside a launch no pin is bound.
