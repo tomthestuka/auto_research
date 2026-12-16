@@ -822,8 +822,8 @@ def check_toolkits_git_identity() -> None:
         check_toolkit_git_identity(contract.root)
 
 
-def data_needs(contract: "ToolkitContract | None" = None,
-               root: Path | None = None) -> tuple[dict[str, list[str]], list[str]]:
+def data_needs(contract: "ToolkitContract | None" = None, root: Path | None = None, *,
+               paths: "list[str] | None" = None, marks: str | None = None) -> tuple[dict[str, list[str]], list[str]]:
     """``({data set name: [files naming it]}, problems)``: every ``data("<name>")`` mark in the
     toolkit's package sources and in the test paths of the jobs its ``ci.yaml`` declares (the
     declaration the launch bound, else read from its HEAD; module data_sets, main's ruling M2), read
@@ -832,7 +832,12 @@ def data_needs(contract: "ToolkitContract | None" = None,
     name), or a name bound to either (``needs = pytest.mark.<data>``); ``<data>`` is the contract's
     ``test_classes.data``. A mark whose name is not one positional string literal is a problem,
     ``file:line``. A source that does not parse is skipped: the gate judges it. ``root``: the tree to
-    read (default the contract's root), e.g. the worktree a CI test run judges."""
+    read (default the contract's root), e.g. the worktree a CI test run judges.
+
+    ``paths`` (files or folders relative to ``root``): read only those, the files one CI test run executes
+    (the re-review's H1: a run prefetches only the sets its own files name), and with ``marks`` (that
+    run's ``-m`` expression) only the marks on a test it selects (:func:`_selected_marks`: a slow data test
+    is not the fast regression run's); a mark it cannot place on a test is kept."""
     import ast
 
     contract = contract or toolkit()
@@ -840,8 +845,12 @@ def data_needs(contract: "ToolkitContract | None" = None,
     marker = contract.test_classes.data
     needs: dict[str, list[str]] = {}
     problems: list[str] = []
-    sources = [p for package in contract.packages(root) for p in sorted((root / package).rglob("*.py"))]
-    for path in dict.fromkeys([*sources, *_job_sources(contract, root)]):
+    if paths is None:
+        sources = [p for package in contract.packages(root) for p in sorted((root / package).rglob("*.py"))]
+        sources += _job_sources(contract, root)
+    else:
+        sources = [f for rel in paths for f in _py_files(root / rel)]
+    for path in dict.fromkeys(sources):
         if path.is_file():
             try:
                 tree = ast.parse(path.read_bytes())
@@ -849,21 +858,25 @@ def data_needs(contract: "ToolkitContract | None" = None,
                 continue
             rel = str(path.relative_to(root))
             # Names bound to pytest's `mark`, then names bound to the data mark itself.
-            marks = {a.asname or a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
-                     and n.module == "pytest" for a in n.names if a.name == "mark"}
+            mark_names = {a.asname or a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
+                          and n.module == "pytest" for a in n.names if a.name == "mark"}
 
             def is_mark(node) -> bool:
                 return ((isinstance(node, ast.Attribute) and node.attr == "mark")
-                        or (isinstance(node, ast.Name) and node.id in marks))
+                        or (isinstance(node, ast.Name) and node.id in mark_names))
 
             def is_data(node) -> bool:
                 return isinstance(node, ast.Attribute) and node.attr == marker and is_mark(node.value)
 
             aliases = {t.id for n in ast.walk(tree) if isinstance(n, ast.Assign) and is_data(n.value)
                        for t in n.targets if isinstance(t, ast.Name)}
+            dropped = (_unselected_marks(tree, marks, is_mark, aliases, marker) if marks is not None
+                       else set())
             for node in ast.walk(tree):
                 if not (isinstance(node, ast.Call) and (is_data(node.func) or (
                         isinstance(node.func, ast.Name) and node.func.id in aliases))):
+                    continue
+                if id(node) in dropped:  # it marks only tests this run does not select
                     continue
                 first = node.args[0] if len(node.args) == 1 and not node.keywords else None
                 if not (isinstance(first, ast.Constant) and isinstance(first.value, str)):
@@ -875,14 +888,65 @@ def data_needs(contract: "ToolkitContract | None" = None,
     return needs, problems
 
 
+def _py_files(where: Path) -> list[Path]:
+    """The Python files at ``where``: a folder's, sorted, or the file itself."""
+    return sorted(where.rglob("*.py")) if where.is_dir() else [where] if where.suffix == ".py" else []
+
+
+def _unselected_marks(tree, marks: str, is_mark, aliases: set[str], marker: str) -> set[int]:
+    """The ``id`` of each mark call in ``tree`` that applies only to tests the ``-m`` expression ``marks``
+    deselects: a test (a ``test*`` function at module level or in a ``Test*`` class) carries its own
+    decorators' marks, its classes' (decorators and ``pytestmark``) and the module's ``pytestmark``, by
+    name (``pytest.mark.<name>``, called or not; a name bound to the data mark is ``<marker>``). A mark
+    call on no such test (a ``pytest.param``'s, a fixture's) is never dropped; an expression that does not
+    compile drops nothing."""
+    import ast
+
+    from _pytest.mark.expression import Expression
+
+    try:
+        selection = Expression.compile(marks)
+    except Exception:  # noqa: BLE001 — pytest's ParseError: read every mark, as without a selection
+        return set()
+
+    def names(expr) -> set[str]:
+        if isinstance(expr, (ast.List, ast.Tuple)):
+            return set().union(*(names(e) for e in expr.elts)) if expr.elts else set()
+        if isinstance(expr, ast.Call):
+            return names(expr.func)
+        if isinstance(expr, ast.Attribute) and is_mark(expr.value):
+            return {expr.attr}
+        return {marker} if isinstance(expr, ast.Name) and expr.id in aliases else set()
+
+    def pytestmark(body) -> list:
+        return [n.value for n in body if isinstance(n, ast.Assign)
+                and any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in n.targets)]
+
+    applied: dict[int, bool] = {}  # mark call id -> whether a selected test carries it
+
+    def visit(body, inherited: list) -> None:
+        for node in body:
+            if isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
+                visit(node.body, [*inherited, *node.decorator_list, *pytestmark(node.body)])
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
+                exprs = [*inherited, *node.decorator_list]
+                carried = set().union(*(names(e) for e in exprs)) if exprs else set()
+                kept = bool(selection.evaluate(lambda name, /, **kwargs: name in carried))
+                for expr in exprs:
+                    for call in (n for n in ast.walk(expr) if isinstance(n, ast.Call)):
+                        applied[id(call)] = applied.get(id(call), False) or kept
+
+    visit(tree.body, pytestmark(tree.body))
+    return {call for call, kept in applied.items() if not kept}
+
+
 def _job_sources(contract: ToolkitContract, root: Path) -> list[Path]:
     """The Python files under the test paths of the jobs ``contract``'s ``ci.yaml`` declares (the
     declaration the launch bound, else read from its HEAD; none when it does not read), in ``root``."""
     ci = (_CI or {}).get(contract.name) or read_ci(contract)
     sources: list[Path] = []
     for test_path in (job_path for job in (() if ci.problem else ci.jobs) for job_path in job.tests):
-        where = root / test_path
-        sources += sorted(where.rglob("*.py")) if where.is_dir() else [where] if where.suffix == ".py" else []
+        sources += _py_files(root / test_path)
     return sources
 
 

@@ -530,11 +530,12 @@ class _Runner:
 
 
 def _watch_run_store(monkeypatch, real_store, runner: _Runner | None = None) -> list[tuple[str, bool, tuple]]:
-    """Every request this process sends the run's store (the configured one) through an admin S3
-    client: ``(method, a pytest run was going on, its positional arguments)``."""
-    from auto_research.store.config import LocalStore
+    """Every request this process sends the run's store (the configured one) through an S3 client of
+    its (``store.config.s3_client``, which every client of a store is built by): ``(method, a pytest run
+    was going on, its positional arguments)``."""
+    from auto_research.store import config
 
-    root, made, seen = Path(real_store["entry"]["root"]), LocalStore.admin_client, []
+    root, made, seen = Path(real_store["entry"]["root"]), config.s3_client, []
 
     class Watched:
         def __init__(self, client) -> None:
@@ -550,11 +551,11 @@ def _watch_run_store(monkeypatch, real_store, runner: _Runner | None = None) -> 
                 return attr(*args, **kwargs)
             return call
 
-    def admin_client(self, service: str = "s3"):
-        client = made(self, service)
-        return Watched(client) if service == "s3" and Path(self.root) == root else client
+    def s3_client(store, service: str = "s3", **kwargs):
+        client = made(store, service, **kwargs)
+        return Watched(client) if service == "s3" and Path(getattr(store, "root", "")) == root else client
 
-    monkeypatch.setattr(LocalStore, "admin_client", admin_client)
+    monkeypatch.setattr(config, "s3_client", s3_client)
     return seen
 
 
@@ -770,3 +771,143 @@ def test_a_declared_jobs_own_writes_are_not_swept_while_the_changes_tests_still_
     swept = gate_run(own, [real_store["plain"]])
     check = next(c for c in swept.layer_b if c.name == "layer_b.returns.store")
     assert not check.passed and "alpha/helper/y.txt" in check.detail and not swept.passed, check
+
+
+# ── re-review H1, M2, L2 (2026-12-15) ─────────────────────────────────────────────────────────────
+
+
+_SLOW_DATA = ('import pytest\n\n\n@pytest.mark.slow\n@pytest.mark.data("demo_rows")\ndef test_slow_rows():\n'
+              '    assert True\n')
+_FAST_DATA = 'import pytest\n\n\n@pytest.mark.data("demo_other")\ndef test_fast_other():\n    assert True\n'
+_MODULE_SLOW = ('import pytest\n\npytestmark = [pytest.mark.slow, pytest.mark.data("demo_mod")]\n\n\n'
+                'def test_mod():\n    assert True\n')
+_PARAM_DATA = ('import pytest\n\n\n@pytest.mark.parametrize("x", [pytest.param(1, marks=pytest.mark.data("demo_param"))])\n'
+               'def test_param(x):\n    assert x\n')
+
+
+def test_the_data_sets_a_run_executes_are_read_from_its_own_files_and_selection(tmp_path):
+    """H1: ``data_needs(paths=, marks=)`` names the sets of the files a run executes, only on tests its
+    ``-m`` selection keeps (a slow data test is not the fast regression run's; a module's ``pytestmark``
+    counts); a mark it cannot place on a test (a ``pytest.param``'s) is kept."""
+    root = _toolkit(tmp_path, _JOBS, extra={"demo_utils/tests/test_slow.py": _SLOW_DATA,
+                                            "demo_utils/tests/test_fast.py": _FAST_DATA,
+                                            "demo_utils/tests/test_mod.py": _MODULE_SLOW,
+                                            "demo_utils/tests/test_param.py": _PARAM_DATA,
+                                            "support/tests/test_job.py": _DATA_TEST})
+    contract = toolkit_contract.bind(_config(root))[0]
+    every = toolkit_contract.data_needs(contract)[0]
+    assert set(every) == {"demo_rows", "demo_other", "demo_mod", "demo_param"}, every
+    fast = toolkit_contract.data_needs(contract, paths=["demo_utils/tests"], marks="not slow and not live")[0]
+    assert set(fast) == {"demo_other", "demo_param"}, fast
+    change = toolkit_contract.data_needs(contract, paths=["demo_utils/tests/test_slow.py"], marks="not (live)")[0]
+    assert change == {"demo_rows": ["demo_utils/tests/test_slow.py"]}, change
+    assert toolkit_contract.data_needs(contract, paths=["support/tests/"], marks="not slow and not live")[0] == {
+        "demo_rows": ["support/tests/test_job.py"]}
+    assert toolkit_contract.data_needs(contract, paths=[], marks="not (live)")[0] == {}
+
+
+@pytest.mark.slow
+def test_a_change_with_no_data_test_fetches_no_data_set_and_is_judged(
+        tmp_path, store_config, real_store, monkeypatch):
+    """H1: a gate run prefetches only the sets the files each run executes name, so a change with no data
+    test, beside a slow data test of the toolkit and a store-fixture declared job, sends the run's store
+    nothing and is judged on its own, even with a pin the store cannot serve; so is the launch's base check
+    of the declared job."""
+    from auto_research.sandbox import gate
+    from auto_research.store.ci import DataPin
+
+    repo = _job_repo(tmp_path, package_data=False, job_files={
+        "demo_utils/tests/test_rows_slow.py": _SLOW_DATA.replace("demo_rows", "demo_rows"),
+        "support/tests/conftest.py": _STORE_FIXTURE, "support/tests/test_job_store.py": _JOB_STORE_TEST})
+    toolkit_contract.bind_data_pins({toolkit_contract.pipeline_toolkit().name: {"demo_rows": DataPin(
+        bucket="data", kind="k", subject="s", recipe_hash="cd" * 32,
+        record={**real_store["product"], "version_id": "no-such-version"})}})
+    seen = _watch_run_store(monkeypatch, real_store)
+    from tests.test_gate_returns import _gate
+
+    report = _gate(repo)
+    assert report.passed and report.infrastructure == "", [(c.name, c.detail) for c in report.layer_b if not c.passed]
+    assert seen == [], "no request reached the run's store"
+    contract = toolkit_contract.pipeline_toolkit()
+    (job,) = asyncio.run(gate._declared_jobs_on_base(contract, toolkit_contract.declared_ci(contract).jobs))
+    assert job.passed, job.detail
+    assert seen == [], "the base check fetched nothing either"
+
+
+def _stalled_clock(monkeypatch, partial: Path):
+    """The prefetch's clock (``store.ci``'s ``time``) jumps an hour on once ``partial`` holds bytes: a
+    download whose stream is still flowing when its bound passes."""
+    import time
+    import types
+
+    from auto_research.store import ci
+
+    def monotonic():
+        return time.monotonic() + (3600 if partial.exists() and partial.stat().st_size else 0)
+
+    kept = {n: getattr(time, n) for n in dir(time) if not n.startswith("_") and n != "monotonic"}
+    monkeypatch.setattr(ci, "time", types.SimpleNamespace(**kept, monotonic=monotonic))
+
+
+@pytest.mark.slow
+def test_a_write_after_the_prefetchs_bound_stops_the_copy(tmp_path, monkeypatch):
+    """M2 (review L1): the bound holds inside a download: a write after it raises, the copy stops, its
+    partial file never becomes the cached object, and the failure names the bound."""
+    from auto_research.store import ci
+    from tests.test_gate_store import _mirror
+
+    with ci.throwaway(_mirror()) as real:
+        made = current_product(real.store, "alpha", "rows", "0101", {"big.bin": b"\x01" * (48 << 20)})
+        pin = pinned(real.store, "demo_rows", "alpha", "rows", "0101")
+        big = made["objects"][0]
+        (cache := tmp_path / "cache").mkdir()
+        cached = ci._cache_file(cache, "alpha", big["key"], big["version_id"])
+        _stalled_clock(monkeypatch, cached.with_suffix(".part"))
+        with pytest.raises(ci.PrefetchFailed, match=r"demo_rows.*within 30 s"):
+            ci.prefetch(real.store, {"demo_rows": pin}, cache, timeout_s=30)
+        assert not cached.exists(), "a cut copy is never the cached object"
+        assert 0 < cached.with_suffix(".part").stat().st_size < (48 << 20), "the copy stopped mid-stream"
+
+
+def test_the_prefetch_reads_the_run_store_with_one_attempt(monkeypatch):
+    """M2: the prefetch's client makes one attempt per request (``store.config.s3_client(attempts=1)``, as
+    the ingest's), and its download one attempt (s3transfer's ``num_download_attempts``), so its own bound
+    holds; ``ci_run_limit_s`` counts one stalled request past it."""
+    from auto_research.env import runtime_timeouts
+    from auto_research.sandbox import gate
+    from auto_research.store import ci
+    from tests.test_gate_store import _mirror
+
+    for name in ("UNSET_A", "UNSET_B", "UNSET_C"):
+        monkeypatch.setenv(name, "secret-of-a-store-nobody-serves")
+    client = ci._prefetch_client(_mirror())
+    assert client.meta.config.retries["total_max_attempts"] == 1
+    assert ci._transfer_config().num_download_attempts == 1
+    from pathlib import Path as P
+
+    over = runtime_timeouts().store_connect_s + ci.PREFETCH_READ_TIMEOUT_S
+    import inspect
+
+    from auto_research.sandbox.env_build import build
+
+    import math
+
+    assert gate.ci_run_limit_s(P("/tmp/wt")) == math.ceil(
+        int(inspect.signature(build).parameters["timeout_s"].default) + 4 * gate._gate_test_timeout(P("/tmp/wt"), {})
+        + over)
+
+
+@pytest.mark.slow
+def test_a_version_the_run_store_no_longer_holds_says_it_is_gone(tmp_path):
+    """L2: a refusal whose code says the version is missing (404, NoSuchKey, NoSuchVersion) adds plainly
+    that the version is gone."""
+    from auto_research.store import ci
+    from tests.test_gate_store import _mirror
+
+    with ci.throwaway(_mirror()) as real:
+        current_product(real.store, "alpha", "rows", "0101", {"rows.csv": b"x\n"})
+        gone = pinned(real.store, "demo_rows", "alpha", "rows", "0101")
+        real.store.admin_client("s3").delete_object(Bucket="alpha", Key=gone.record["key"],
+                                                    VersionId=gone.record["version_id"])
+        with pytest.raises(ci.PrefetchFailed, match=r"refused the read \(404: Not Found\) \(that version is gone\)"):
+            ci.prefetch(real.store, {"demo_rows": gone}, tmp_path, timeout_s=60)

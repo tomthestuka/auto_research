@@ -825,11 +825,16 @@ gate process (host)                                    the CI test run (bwrap --
   run's one `cache` (each object version a file named by the SHA-256 of bucket, key and version, its head
   beside it as `.head.json`; read from the run's store only when the cache lacks it), counted against
   `SEED_MAX_BYTES` (4 GiB per run). **Prefetch** (main's ruling M1): `prefetch(mirror, pins, cache, *,
-  timeout_s, abort=None)` keeps in `cache` every object of each pinned product (its `recipe.json` and
-  every object it lists, with heads), before any pytest starts and outside its timeout, so a seed is a
-  local copy; bounded by `timeout_s` (checked before each object and on each write, `_Bounded`), `abort`
-  ending it too; raises `PrefetchFailed` (the run's store refused, did not answer, or not within the
-  bound) or `CopyFailed` (an `OSError` of ours), each naming the set and its pin. Names are
+  timeout_s, stopped=lambda: False)` keeps in `cache` every object of each pinned product (its
+  `recipe.json` and every object it lists, with heads), before a run's pytest starts and outside its
+  timeout, so a seed is a local copy; bounded by `timeout_s` (checked before each object and on each
+  write, `_Bounded`; `stopped()` true ends it too), every request made once (`_prefetch_client`:
+  `store.config.s3_client(attempts=1)`, botocore's `retries.total_max_attempts`, as `store.ingest.client`,
+  `PREFETCH_READ_TIMEOUT_S` 30 s per read; `_transfer_config`: s3transfer's `num_download_attempts=1`), so
+  it ends within one stalled request past the bound; raises `PrefetchFailed` (the run's store refused, did not answer, or not within the
+  bound) or `CopyFailed` (an `OSError` of ours), each naming the set and its pin. A refusal whose code
+  says the version is missing (`404`, `NoSuchKey`, `NoSuchVersion`: `_GONE`) adds "(that version is
+  gone)". Names are
   checked before anything is claimed (`_check_names`: plain path parts, no file called `recipe.json` or
   lying under another, keys within 1024 bytes; kind and subject one plain word); a store failure after
   the claim fails the claim, so the same request can be sent again. Seeded objects are recorded as the
@@ -1342,3 +1347,6 @@ current behaviour; this list keeps each one-line.
   worded as such (L1's follow-up, closing the residual that charged it to the change); `_read_run_store` the
   one reading of the run's store's answer.
 - 2026-12-15 — R8-8: a declared job's store tests get a CI store, its runs unswept (main's ruling A).
+- 2026-12-15 — Re-review M2, L2: the prefetch's client and downloads make one attempt each
+  (`_prefetch_client`, `_transfer_config`), `prefetch(stopped=)` in place of `abort`; a missing version's
+  refusal adds "(that version is gone)".

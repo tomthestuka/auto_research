@@ -840,7 +840,9 @@ drives the bounded rework loop:
   run is under way, and a call after the close runs nothing. **Limits:** the pipeline's own
   (`gate_test_timeout_s` per pytest run, `env_build.build`'s per-command limit); the Codex endpoint's
   `tool_timeout_sec` is `gate.ci_run_limit_s(worktree)` (the build limit plus four configured test
-  timeouts: the data sets' prefetch, the change's two runs and the regression run as the margin); the Claude CLI's MCP tool-call limit
+  timeouts: the data sets' prefetch, the change's two runs and the regression run as the margin, plus one
+  stalled prefetch request: `store_connect_timeout_s` and `store.ci.PREFETCH_READ_TIMEOUT_S`); a declared
+  job naming another set adds its own fetch time (as its run's time, uncounted); the Claude CLI's MCP tool-call limit
   is `MCP_TOOL_TIMEOUT` (milliseconds; unset, the CLI's default of 1e8 ms, about 28 h, read from the
   bundled CLI 2026-11-22), so its author needs no setting. The coder reads `ci_run_text`: the
   verdict, the jobs line, every failed check with its detail (one outside the change,
@@ -1371,13 +1373,18 @@ files, reading them by record (`store/DOCS.md` "CI", seeding); the conftest skip
 `TOOLKIT_DATA_SETS` lacks, with the reason. A seed the run's store could not serve (botocore's signal: it
 refused the read, naming its error code, or did not answer; `store/DOCS.md` "CI") stops the run as
 `infrastructure.real_store` (no credit). **One cache per gate run, filled before any test** (main's
-ruling M1): `_gate_run_cache(export, target, timeout_s)` makes one copy folder for the whole gate run
-(`run_gate`, `run_tests_job`, the launch's `check_toolkit_ci_base`), shared by every environment group
-(`_default_test_runner(cache=)`; a runner called by hand keeps its own), and before any pytest starts,
-outside its timeout, fetches into it the pinned products of the data sets the tree's tests name
-(`store.ci.prefetch`, bounded by the gate's test timeout, `gate_test_timeout_s`), so a test's seed is a
-local copy into its throwaway store. A prefetch the run's store did not serve (it refused, did not answer
-or not within the bound) stops the run before any test runs as `infrastructure.real_store`; an `OSError`
+ruling M1): `_gate_run_cache()` makes one copy folder for the whole gate run (`run_gate`, `run_tests_job`,
+the launch's `check_toolkit_ci_base`), shared by every environment group (`_default_test_runner(cache=)`;
+a runner called by hand keeps its own). **Each run fetches only the sets its own files name** (the
+re-review's H1): before its pytest starts, outside its timeout, a run with a store keeps in the cache the
+pinned products of the data sets named on the tests it selects in the files it executes
+(`toolkit_contract.data_needs(paths=, marks=)`: the change's test paths for the change's runs, a declared
+job's paths for its run, the package folders for the regression run less the change's files, where a slow
+data test is not the fast selection's; at `check_toolkit_ci_base` only the declared jobs'), through
+`store.ci.prefetch`, bounded by the gate's test timeout (`gate_test_timeout_s`; one attempt per request,
+the runner's stop ending it), so a test's seed is a local copy into its throwaway store and a run whose
+files name no set fetches nothing. A prefetch the run's store did not serve (it refused, did not answer
+or not within the bound) stops the run before its pytest starts as `infrastructure.real_store`; an `OSError`
 of the pipeline's own while it caches (a full disk), at the prefetch, a seed or the validation copy, as
 `infrastructure.ci_copy` (`INFRA_CI_COPY`, its own words; review L1's follow-up). **A data
 test skipped in the gate fails the change**: `layer_b.data` (the change's own) or `layer_b.regression` (an earlier one), naming the
@@ -2094,9 +2101,9 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   `regression`) with its status, reason and checks; `_job_of(name)` maps a check to its job,
   `_pipeline(layer_a, layer_b, skipped)` builds the jobs, `_passed(jobs)` the verdict.
   `_gate_data(target=None)` → the launch's data-set pins of `target` (`{name: DataPin}`;
-  `None` only by hand, `pipeline_toolkit`); `_gate_run_cache(export, target, timeout_s)` (async context)
-  → `(cache, stop)`: the gate run's one copy folder, the named data sets prefetched into it, `stop` the
-  infrastructure check a failed prefetch stops the run with; `_data_skip_detail(lines,
+  `None` only by hand, `pipeline_toolkit`); `_gate_run_cache()` (context) → the gate run's one copy
+  folder; `_default_test_runner`'s `_run(files=, marks=, skip=)` prefetches the sets those files name on
+  the selected tests before its pytest (`_prefetch`); `_data_skip_detail(lines,
   target=None)` and `_layer_b_verdict` word how a data test reads its set (`_DATA_HOWTO`: the `seed`
   fixture, by record); `_junit_data_tests(junit)` →
   `{test_id: (data sets, skip reason)}`; `_manifest_rebinding(rel, source)` → where a source binds
@@ -2700,3 +2707,7 @@ says otherwise.
 - 2026-12-15 — R8-8 (main's ruling A): a declared job whose tests take the `store` or `seed` fixture
   (`toolkit_contract.store_needs`) gets a throwaway CI store, its runs unswept (`_run(sweep=False)` from
   `once(sweep=False)`); the change's tests and regression runs keep the sweep; residual named above.
+- 2026-12-15 — Re-review H1, M2: each run prefetches only the sets its own files name on the tests it selects
+  (`_run(files=, marks=, skip=)`, `data_needs(paths=, marks=)`; at the base check only the declared jobs'),
+  into the one gate-run cache (`_gate_run_cache()`); the prefetch makes one attempt per request and
+  `ci_run_limit_s` counts one stalled request past its bound.

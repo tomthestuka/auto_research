@@ -527,6 +527,30 @@ class _PastDeadline(Exception):
     """A prefetch past its bound (or stopped): raised from inside its download (:class:`_Bounded`)."""
 
 
+#: The error codes botocore names a missing object version by: a HEAD's status, a GET's S3 codes.
+_GONE = frozenset({"404", "NoSuchKey", "NoSuchVersion"})
+#: The prefetch client's per-read timeout: the admin client's (``store.config._Store.admin_client``).
+PREFETCH_READ_TIMEOUT_S = 30
+
+
+def _transfer_config():
+    """s3transfer's config for the prefetch's downloads: one attempt at the stream (its own retries, 5 by
+    default, would wait past the prefetch's bound; ``s3transfer.manager.TransferConfig``)."""
+    from boto3.s3.transfer import TransferConfig
+
+    return TransferConfig(num_download_attempts=1)
+
+
+def _prefetch_client(mirror):
+    """The prefetch's S3 client: the admin key, :data:`PREFETCH_READ_TIMEOUT_S` per read and **one
+    attempt** (``store.config.s3_client(attempts=1)``: botocore's ``retries.total_max_attempts``, as the
+    ingest's client, ``store.ingest.client``), so a stalled request ends within one read timeout and the
+    prefetch's bound holds (the re-review's M2)."""
+    from auto_research.store.config import s3_client
+
+    return s3_client(mirror, read_timeout=PREFETCH_READ_TIMEOUT_S, attempts=1)
+
+
 def _read_run_store(client, read):
     """``read(client)`` with the run's (mirrored) store's admin S3 client. Whether the store answered
     is the wheel's signal (CLAUDE.md §1), never ours: botocore's ``ClientError`` (it answered and
@@ -543,8 +567,9 @@ def _read_run_store(client, read):
         return read(client)
     except ClientError as exc:
         error = exc.response.get("Error") or {}
+        gone = " (that version is gone)" if str(error.get("Code")) in _GONE else ""
         raise _RunStoreUnread(f"the run's store refused the read ({error.get('Code') or 'no error code'}: "
-                              f"{error.get('Message') or exc})") from exc
+                              f"{error.get('Message') or exc}){gone}") from exc
     except (BotoCoreError, RetriesExceededError) as exc:
         raise _RunStoreUnread(f"the run's store did not answer ({type(exc).__name__}: {exc})") from exc
 
@@ -578,9 +603,10 @@ def _head(read, path: Path, bucket: str, key: str, version: str) -> dict:
     return {"ContentLength": int(head["ContentLength"]), "Metadata": dict(head.get("Metadata") or {})}
 
 
-def _download(read, path: Path, bucket: str, key: str, version: str, head: dict, past=lambda: False) -> None:
+def _download(read, path: Path, bucket: str, key: str, version: str, head: dict, past=lambda: False,
+              transfer=None) -> None:
     """Keep the object version's bytes at ``path`` (its head first, then the bytes, each moved into place
-    whole), unless ``path`` holds them already."""
+    whole), unless ``path`` holds them already; ``transfer``: s3transfer's config, else its default."""
     if path.is_file():
         return
     kept, partial = path.with_suffix(".head.json"), path.with_suffix(".part")
@@ -588,7 +614,8 @@ def _download(read, path: Path, bucket: str, key: str, version: str, head: dict,
         kept.with_suffix(".tmp").write_text(json.dumps(head), encoding="utf-8")
         os.replace(kept.with_suffix(".tmp"), kept)
     with _Bounded(partial, past) as handle:
-        read(lambda c: c.download_fileobj(bucket, key, handle, ExtraArgs={"VersionId": version}))
+        read(lambda c: c.download_fileobj(bucket, key, handle, ExtraArgs={"VersionId": version},
+                                          **({"Config": transfer} if transfer is not None else {})))
     os.replace(partial, path)
 
 
@@ -608,26 +635,28 @@ def _recipe_listing(path: Path):
 
 
 def prefetch(mirror, pins: Mapping[str, DataPin], cache: Path, *, timeout_s: float,
-             abort: threading.Event | None = None) -> None:
+             stopped=lambda: False) -> None:
     """Keep in ``cache`` every object of each pinned product in ``pins`` (``{name: DataPin}``): its
     ``recipe.json`` version and every object it lists, each with its head, read from the run's store
     ``mirror`` with its admin key, outside every jail (module data_sets, main's ruling M1). The gate
     calls it once per gate run, before any pytest starts and outside its timeout, so a test's seed is
     a local copy into its throwaway store (:class:`CIStore` reads ``cache`` first). Bounded by
-    ``timeout_s`` (checked before each object and on each write of one; ``abort`` set ends it too).
+    ``timeout_s``, checked before each object and on each write of one (``stopped()`` true ends it too),
+    its requests made once each (:func:`_prefetch_client`, :func:`_transfer_config`), so it ends within
+    one stalled request (connect and read timeouts) past the bound.
     Raises :class:`PrefetchFailed` when the run's store did not serve a set (its answer read by
     :func:`_read_run_store`, or not within ``timeout_s``) and :class:`CopyFailed` for an ``OSError`` of
     our own (a full disk while caching), each naming the set and its pin; both lie outside the change."""
     until = time.monotonic() + timeout_s
 
     def past() -> bool:
-        return time.monotonic() > until or (abort is not None and abort.is_set())
+        return time.monotonic() > until or bool(stopped())
 
-    client = None
+    client, transfer = None, _transfer_config()
 
     def read(fn):
         nonlocal client
-        client = client or mirror.admin_client("s3")
+        client = client or _prefetch_client(mirror)
         return _read_run_store(client, fn)
 
     def keep(bucket: str, key: str, version: str) -> Path:
@@ -635,7 +664,7 @@ def prefetch(mirror, pins: Mapping[str, DataPin], cache: Path, *, timeout_s: flo
             raise _PastDeadline()
         path = _cache_file(cache, bucket, key, version)
         if not path.is_file():
-            _download(read, path, bucket, key, version, _head(read, path, bucket, key, version), past)
+            _download(read, path, bucket, key, version, _head(read, path, bucket, key, version), past, transfer)
         return path
 
     for name, pin in sorted(pins.items()):
@@ -648,7 +677,7 @@ def prefetch(mirror, pins: Mapping[str, DataPin], cache: Path, *, timeout_s: flo
             raise PrefetchFailed(f"{where}: {exc}") from None
         except _PastDeadline:
             raise PrefetchFailed(f"{where}: the run's store did not serve it within {timeout_s:g} s"
-                                 + (" (the run was stopped)" if abort is not None and abort.is_set() else "")) from None
+                                 + (" (the run was stopped)" if stopped() else "")) from None
         except OSError as exc:
             raise CopyFailed(f"{where}: the CI pipeline could not keep its copy ({type(exc).__name__}: {exc})") from None
 
