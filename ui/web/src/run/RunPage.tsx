@@ -27,7 +27,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { useLaunched } from '@/store/launched'
 import { usePalette } from '@/store/palette'
-import { isLaunching, useRunView } from '@/store/runView'
+import { isLaunching, neverStarted, useRunView } from '@/store/runView'
 import { draftKey, useSteerDraft } from '@/store/steerDraft'
 import type { ConversationEntry, LinkUpdate, RunListItem, StopUpdate, UnitUpdate } from '@/types/api'
 import { commandOf, runCommand } from './command'
@@ -112,7 +112,7 @@ function Header({ run, launching, launchedQuestion, stopRequest, stopState, resu
           {title}
         </h1>
         <p className="mt-0.5 flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground">
-          <RunStatePill value={run.state} live={running} words={launching && running ? 'Launching' : undefined} />
+          <RunStatePill value={run.state} live={running} words={launching ? 'Launching' : undefined} />
           {/* a run id is a 32-character hash: its head identifies it at a glance, the whole id on hover */}
           <span className="max-w-[12ch] truncate font-mono text-[11px]" title={run.id}>{run.id}</span>
           {run.started && <><span aria-hidden="true">·</span><span>started {dateTime(run.started)}</span></>}
@@ -338,6 +338,7 @@ function RunView({ runId }: { runId: string }) {
     )
   }
   const running = summary.state === 'running'
+  const unstarted = neverStarted(launch, summary)
   const launching = isLaunching(launch, summary)
   // Resume was sent and the thread has not yet shown the run's "resumed" divider
   const resuming = resumeFrom !== null && !entries.some((e) => e.kind === 'run' && e.run === 'resumed' && e.seq > resumeFrom)
@@ -390,13 +391,13 @@ function RunView({ runId }: { runId: string }) {
       />
       <PanelSplit
         id="run"
-        map={launching ? <Launching runId={runId} /> : (
+        map={unstarted ? <Launching runId={runId} running={running} /> : (
           <div className="relative flex min-h-0 min-w-0 flex-1">
             <RunMap run={summary} units={units} links={links} selected={link ? linkNodeId(link.id) : selected} onSelect={select} asker={asker} beside={panel !== null} />
             <Stopping runId={runId} />
           </div>
         )}
-        panel={launching ? null : panel}
+        panel={unstarted ? null : panel}
         dock={<Dock run={summary} entries={entries} units={unitsById} onStop={() => setAsking('stop')} onSteer={steerDraft} hint={hint} onHint={setHint} handed={handed} />}
       />
       <CommandPalette groups={groups} onCommand={running ? command : undefined} verb={(text) => (commandOf(text) ? 'Run' : 'Send')} />

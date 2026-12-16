@@ -93,8 +93,14 @@ export function resetRunViewStore(): void {
   useRunView.setState({ runs: {}, epochs: {} })
 }
 
-/** Whether the run is still launching: the stream's latest `launch` is not `started`; before any arrives, the
- *  fetched summary's `launching` (the process holds the lock and the ledger has no `run.start`). */
-export function isLaunching(launch: LaunchUpdate | null, summary: { launching?: boolean } | null): boolean {
+/** Whether the run never started: the stream's latest `launch` is not `started`; before any arrives, the fetched
+ *  summary's `launching` (the process holds the lock and the ledger has no `run.start`). A refused launch is one. */
+export function neverStarted(launch: LaunchUpdate | null, summary: { launching?: boolean } | null): boolean {
   return launch ? launch.state !== 'started' : summary?.launching === true
+}
+
+/** Whether the run is launching now: it never started, was not refused and its process still runs. A run that ended
+ *  first (a refusal, a dead process) is no longer launching. */
+export function isLaunching(launch: LaunchUpdate | null, summary: { launching?: boolean; state?: string } | null): boolean {
+  return summary?.state === 'running' && launch?.state !== 'refused' && neverStarted(launch, summary)
 }

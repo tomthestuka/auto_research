@@ -198,6 +198,33 @@ describe('row L3 — a run streams its launch until it starts', () => {
     await waitFor(() => expect(requestsTo('GET', '/api/runs/r-new').length).toBeGreaterThan(fetched))
   })
 
+  test('L3 a run that dies while launching stops spinning, says so, and is titled by its id', async () => {
+    renderAt('/runs/r-new')
+    await waitFor(() => expect(openConnections('r-new')).toHaveLength(1))
+    const conn = openConnections('r-new')[0]
+    conn.send('run', 1, { state: 'running', cost_usd: 0 })
+    conn.send('launch', 2, { state: 'checking', checks: [check('config_keys', 'passed')], passed: null, total: null, error: null })
+    const launch = await screen.findByRole('region', { name: 'Launch' })
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Launching run r-new')
+    conn.send('run', 3, { state: 'died', cost_usd: 0 })
+    expect(await within(launch).findByRole('alert')).toHaveTextContent("The run's process ended before it started.")
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^r-new$/)
+    expect(screen.queryByText(/Launching/)).not.toBeInTheDocument()
+    expect(launch.querySelector('.animate-spin')).toBeNull()
+  })
+
+  test('L3 a refused launch that ended the run keeps the Launch region with its error', async () => {
+    renderAt('/runs/r-new')
+    await waitFor(() => expect(openConnections('r-new')).toHaveLength(1))
+    const conn = openConnections('r-new')[0]
+    conn.send('launch', 2, { state: 'refused', checks: [], passed: 2, total: 3, error: 'Launch preflight failed: toolkit_ci' })
+    conn.send('run', 3, { state: 'failed', cost_usd: 0 })
+    const launch = await screen.findByRole('region', { name: 'Launch' })
+    expect(await within(launch).findByRole('alert')).toHaveTextContent('Launch preflight failed: toolkit_ci')
+    expect(launch).not.toHaveTextContent("process ended before it started")
+    expect(screen.queryByText(/Launching/)).not.toBeInTheDocument()
+  })
+
   test('L3 the question this browser launched titles the run until its start', async () => {
     const { user } = renderAt('/new')
     await user.type(await screen.findByRole('textbox', { name: 'Question' }), 'Is the line broadened?')
