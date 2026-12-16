@@ -310,6 +310,109 @@ def test_a_ci_store_that_does_not_start_is_the_review_turns_infrastructure_failu
     shutil.rmtree(parent, ignore_errors=True)
 
 
+# ── module colead_shell (S7 incident 2026-12-16; main's rulings the same day) ────────────────────────────
+
+
+def _shell_texts(rows, instance: str) -> list[str]:
+    return [r["data"]["text"] for r in rows if r.get("actor") == instance
+            and str(r.get("event", "")).endswith(".tool_result") and r["data"].get("tool") == "mcp_builtin_bash_exec"]
+
+
+def _one_shell_call(command: str) -> list:
+    from tests.invariants.drivers import verdict_document
+
+    document = verdict_document(True, rationale="ran it", commit_summary="Add it")
+    return [[("mcp_builtin_bash_exec", {"command": command})],
+            [("write_report", {"content": document}), ("turn_end", {"summary": "approved"})]]
+
+
+def _bare_environment(run):
+    """A pipeline environment ``ar-bare`` as the catalogue lists a built one (its build record, ``jailed``,
+    and its prefix under the runtime's conda folder): a venv of this interpreter without its packages, so
+    it holds no ``mcp``, as ``ar-archive`` and ``ar-xspec`` hold none; the run's own toolkit gains an untracked
+    package ``bare_utils`` naming it (``tool_config.yaml`` ``env: bare``), the change a review judges."""
+    import json
+    import subprocess
+    import sys
+
+    from auto_research.env import agent_conda_dir
+
+    conda = agent_conda_dir()
+    prefix = conda / "envs" / "ar-bare"
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(prefix)], check=True, timeout=120)
+    (conda / "built").mkdir(parents=True, exist_ok=True)
+    (conda / "built" / "ar-bare.json").write_text(json.dumps(
+        {"name": "ar-bare", "jailed": True, "activate": None, "boot": None, "externals": []}), encoding="utf-8")
+    package = run.toolkit_root / "bare_utils"
+    package.mkdir()
+    (package / "__init__.py").write_text('MARK = "submitted"\n', encoding="utf-8")
+    (package / "tool_config.yaml").write_text("env: bare\n", encoding="utf-8")
+    return prefix
+
+
+@pytest.mark.slow
+@pytest.mark.xfail(strict=True, reason="row CS1: the co-lead's shell server starts in the changed package's "
+                                       "environment, which lacks mcp, so the review's shell never starts")
+def test_a_review_over_a_package_naming_an_environment_without_mcp_runs_its_commands_there(tmp_path):
+    """Row CS1 (S7 2026-12-16: every review of links 1 and 3 failed ``ShellStartFailed``, ``No module named
+    'mcp'``): the co-lead's shell server starts in the toolkit's default environment, which carries the
+    server's own packages, and each of its commands runs in the changed package's environment (the shell's
+    ``use_env`` state), with the submitted tree on its Python path; the review's close records no fault."""
+    from tests.invariants.drivers import open_run
+    from tests.test_review import _spec
+
+    probe = ("python -c \"import importlib.util, sys, bare_utils; print('PREFIX=' + sys.prefix); "
+             "print('MCP=' + str(importlib.util.find_spec('mcp') is not None)); print('TREE=' + bare_utils.MARK)\"")
+
+    async def go():
+        async with open_run(tmp_path, pipeline=True) as run:
+            prefix = _bare_environment(run)
+            reviews = await _open_colead(run)
+            run._load_aux(colead=_one_shell_call(probe))
+            verdict = await reviews(run.toolkit_root, _spec(), _gate())
+            return verdict, reviews.instance, run.ledger_events(), prefix
+
+    verdict, instance, rows, prefix = asyncio.run(go())
+    assert verdict.approved
+    (output,) = _shell_texts(rows, instance)
+    assert f"PREFIX={prefix}" in output and "MCP=False" in output and "TREE=submitted" in output, output
+    assert not [r for r in rows if r.get("event") == "colead.cleanup_failed"], "the review's close recorded a fault"
+
+
+@pytest.mark.slow
+@pytest.mark.xfail(strict=True, reason="row CS2: the review shell's MCP client is entered in one task and closed in "
+                                       "another (RuntimeError: cancel scope in a different task)")
+def test_a_reviews_shell_closes_in_the_task_that_started_it_and_leaves_no_process(tmp_path):
+    """Row CS2 (S7 2026-12-16: ``colead.cleanup_failed``, "Attempted to exit cancel scope in a different task",
+    after every review): the review's shell is started and closed in one host task, as every unit's shell is
+    (``units.wiring._host_shell``), so its close raises nothing, records no fault, and no process it started
+    outlives the review."""
+    import psutil
+
+    from tests.invariants.drivers import open_run
+    from tests.test_review import _spec
+
+    me = psutil.Process()
+    before = {p.pid for p in me.children(recursive=True)}
+
+    async def go():
+        async with open_run(tmp_path, pipeline=True) as run:
+            reviews = await _open_colead(run)
+            run._load_aux(colead=_one_shell_call("echo HELLO-$((40 + 2))"))
+            verdict = await reviews(run.toolkit_root, _spec(), _gate())
+            left = [p for p in me.children(recursive=True) if p.pid not in before]
+            alive = [p for p in left if p.is_running() and p.status() != psutil.STATUS_ZOMBIE]
+            return verdict, reviews.instance, run.ledger_events(), [(p.pid, p.cmdline()[:3]) for p in alive]
+
+    verdict, instance, rows, alive = asyncio.run(go())
+    assert verdict.approved
+    (output,) = _shell_texts(rows, instance)
+    assert "HELLO-42" in output, output
+    faults = [r["data"] for r in rows if r.get("event") == "colead.cleanup_failed"]
+    assert not faults, faults
+    assert alive == [], f"processes the review started outlive it: {alive}"
+
+
 # ── row C1-fix (main's rulings): a stop completed at a resume leaves the co-lead to its link's close ──────
 
 
