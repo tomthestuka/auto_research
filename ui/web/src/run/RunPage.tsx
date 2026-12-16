@@ -9,7 +9,7 @@
 // the store and the run's summary.
 import { useQueryClient } from '@tanstack/react-query'
 import { Bot, ChevronDown, FileText, Loader2, MessageSquareShare, OctagonX, RotateCcw, Activity } from 'lucide-react'
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { errorText, resumeRun, status, stop } from '@/api/client'
@@ -83,8 +83,11 @@ function ReportMenu({ run }: { run: RunListItem }) {
   )
 }
 
+/** A thread entry's words as plain text (a box reads as its shown value). */
+const plainText = (entry: ConversationEntry) => entry.text.map((s) => ('shown' in s ? s.shown : s.text)).join('')
+
 /** The stop request in this tab: in flight, or answered (`ok` false: the route's own words, with Retry). */
-type StopRequest = { phase: 'sending' } | { phase: 'answered'; ok: boolean; text: string }
+type StopRequest = { phase: 'sending'; from: number } | { phase: 'answered'; from: number; ok: boolean; text: string }
 
 function Header({ run, launching, launchedQuestion, stopRequest, stopState, resuming, onStop, onRetryStop, onResume }: {
   run: RunListItem
@@ -103,8 +106,10 @@ function Header({ run, launching, launchedQuestion, stopRequest, stopState, resu
   const running = run.state === 'running'
   const title = run.question ?? (launching ? (launchedQuestion ?? `Launching run ${run.id}`) : run.id)
   const failed = stopRequest?.phase === 'answered' && !stopRequest.ok
-  // in flight, or the stream says the run is closing
-  const stopping = stopRequest?.phase === 'sending' || stopState === 'requested' || stopState === 'stopping'
+  // the stream says the run is closing: its card has the steps, this button the state
+  const closing = stopState === 'requested' || stopState === 'stopping'
+  // in flight, or the stream says the run is closing; a run that ended is not stopping
+  const stopping = running && (stopRequest?.phase === 'sending' || closing)
   return (
     <header className="flex min-h-14 shrink-0 items-center gap-4 border-b px-5 py-2">
       <div className="min-w-0 flex-1">
@@ -137,7 +142,7 @@ function Header({ run, launching, launchedQuestion, stopRequest, stopState, resu
           </Button>
         )}
         {/* what the stop request is doing, in the route's own words; once the run answers the map says the rest */}
-        {stopRequest && (stopRequest.phase === 'sending' || failed || stopState === null) && (
+        {stopRequest && !closing && (stopRequest.phase === 'sending' || failed || stopState === null) && (
           <div role="status" aria-label="Stop" className={`flex max-w-72 items-center gap-2 text-[12px] leading-4 ${failed ? 'text-destructive' : 'text-muted-foreground'}`}>
             <span>{stopRequest.phase === 'sending' ? 'Sent to the run; waiting for it to take /stop' : stopRequest.text}</span>
             {failed && <Button variant="outline" size="sm" className="h-6 shrink-0" onClick={onRetryStop}>Retry stop</Button>}
@@ -237,7 +242,30 @@ function RunView({ runId }: { runId: string }) {
   const [resumeFrom, setResumeFrom] = useState<number | null>(null)
   const launch = useRunView((s) => s.runs[runId]?.launch ?? null)
   const stopState = useRunView((s) => s.runs[runId]?.stop?.state ?? null)
+  const streamState = useRunView((s) => s.runs[runId]?.run?.state ?? null)
+  const runSeq = useRunView((s) => s.runs[runId]?.runSeq ?? 0)
   const launchedQuestion = useLaunched((s) => s.questions[runId] ?? null)
+
+  // a stop's local reply is dropped when the stream's stop clears (a resume, from here or elsewhere), and when the thread
+  // shows the run resumed after the stop was sent
+  const stopSeen = useRef(stopState)
+  useEffect(() => {
+    if (stopSeen.current !== null && stopState === null) setStopRequest(null)
+    stopSeen.current = stopState
+  }, [stopState])
+  useEffect(() => {
+    if (stopRequest && entries.some((e) => e.kind === 'run' && e.run === 'resumed' && e.seq > stopRequest.from)) setStopRequest(null)
+  }, [entries, stopRequest])
+  // a resume refused after its 202 (`run.resume.refused`) or a process that died before `run.resume`: the wait ends when
+  // the stream reports the run not running after Resume was sent, or the run's refusal notice shows in the thread
+  const refusal = resumeFrom === null ? undefined
+    : entries.find((e) => e.kind === 'notice' && e.sender === 'run' && e.seq > resumeFrom && plainText(e).startsWith('Resume refused'))
+  const resumeEnded = resumeFrom !== null && streamState !== null && streamState !== 'running' && runSeq > resumeFrom
+  useEffect(() => {
+    if (!refusal && !resumeEnded) return
+    setResumeFrom(null)
+    toast.error(refusal ? plainText(refusal) : 'The run did not resume.')
+  }, [refusal, resumeEnded])
   // the line under the dock's box: a command's hint, from the box or the palette
   const [hint, setHint] = useState<string | null>(null)
   // a "/" text the palette handed to the dock that names no command (the dock sends it as its answer)
@@ -301,12 +329,13 @@ function RunView({ runId }: { runId: string }) {
 
   /** Sends /stop and shows the route's outcome plainly: its words under the button, "Retry stop" after a failure. */
   const sendStop = async () => {
-    setStopRequest({ phase: 'sending' })
+    const from = useRunView.getState().runs[runId]?.lastSeq ?? 0
+    setStopRequest({ phase: 'sending', from })
     try {
       const reply = await stop(runId)
-      setStopRequest({ phase: 'answered', ok: reply.ok, text: reply.text })
+      setStopRequest({ phase: 'answered', from, ok: reply.ok, text: reply.text })
     } catch (error) {
-      setStopRequest({ phase: 'answered', ok: false, text: errorText(error) })
+      setStopRequest({ phase: 'answered', from, ok: false, text: errorText(error) })
     }
   }
   const confirmStop = () => {
@@ -394,7 +423,7 @@ function RunView({ runId }: { runId: string }) {
         map={unstarted ? <Launching runId={runId} running={running} /> : (
           <div className="relative flex min-h-0 min-w-0 flex-1">
             <RunMap run={summary} units={units} links={links} selected={link ? linkNodeId(link.id) : selected} onSelect={select} asker={asker} beside={panel !== null} />
-            <Stopping runId={runId} />
+            <Stopping runId={runId} running={running} />
           </div>
         )}
         panel={unstarted ? null : panel}

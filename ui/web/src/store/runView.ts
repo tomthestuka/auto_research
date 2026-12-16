@@ -6,6 +6,8 @@ import type { Connection, RunEvent } from '@/api/events'
 export interface RunViewState {
   /** What the stream told of the run (`state`, `cost_usd`); `useRunSummary` merges it over the fetched summary. */
   run: RunUpdate | null
+  /** The seq of the last `run` or `end` event: a state is newer than a moment (a resume sent) when this is greater. */
+  runSeq: number
   units: Record<string, UnitUpdate>
   /** The run's launch as the stream last told it (checks, tally, refusal); null before the first `launch` event. */
   launch: LaunchUpdate | null
@@ -33,7 +35,7 @@ export interface RunViewStore {
 }
 
 export const emptyRunView = (): RunViewState => ({
-  run: null, units: {}, launch: null, links: {}, stop: null, conversation: [], lastSeq: 0, connection: 'closed', streamError: null,
+  run: null, runSeq: 0, units: {}, launch: null, links: {}, stop: null, conversation: [], lastSeq: 0, connection: 'closed', streamError: null,
 })
 
 /** One event applied to one run's view. A conversation entry is identified by its own `seq` (the ledger line it
@@ -46,7 +48,7 @@ function applied(view: RunViewState, event: RunEvent): RunViewState {
   switch (event.type) {
     case 'run':
     case 'end':
-      return { ...view, run: { ...view.run, ...event.data }, lastSeq }
+      return { ...view, run: { ...view.run, ...event.data }, runSeq: Math.max(view.runSeq, event.seq), lastSeq }
     case 'launch':
       return { ...view, launch: event.data, lastSeq }
     case 'unit':
