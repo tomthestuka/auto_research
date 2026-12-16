@@ -21,6 +21,8 @@ from typing import Any
 from ui.server.models import (
     Activity,
     ConversationEntry,
+    LaunchCheck,
+    LaunchUpdate,
     RunUpdate,
     Segment,
     StreamEvent,
@@ -67,6 +69,12 @@ COMMANDS = frozenset({"status", "steer", "stop", "help"})
 STEER = "steer"
 
 _RUN = ("run", "")
+_LAUNCH = ("launch", "")
+#: A launch check's line is ``preflight.<name>`` (``preflight.Preflight.run_checklist``); the checklist's tally is
+#: ``preflight.summary``, ``{passed, total}``.
+PREFLIGHT_PREFIX, PREFLIGHT_SUMMARY = "preflight.", "preflight.summary"
+#: The ``run.end`` statuses that end a launch before its start (``monitor.events.END_STATUSES``).
+LAUNCH_ENDED = frozenset({"refused", "failed"})
 
 
 class RunView:
@@ -88,6 +96,7 @@ class RunView:
         self._decided: str | None = None  # the last deciding run.end's state
         self._closed = False  # whether the last row read is a run.end
         self._launched = False  # whether a run.start was read
+        self._launch: dict[str, Any] | None = None  # the launch before run.start (None once none row was read)
         self._cost = 0.0
         self._units: dict[str, dict[str, Any]] = {}  # in the order they opened
         self._spend: dict[str, float] = {}
@@ -141,9 +150,11 @@ class RunView:
         return self._send(touched, self.seq)
 
     def snapshot(self) -> list[StreamEvent]:
-        """The whole view: the run, every unit (parents before their children, siblings in the order
-        they opened), every conversation entry in ledger order; each at the row it last changed on."""
-        keys = [_RUN, *(("unit", name) for name in self._tree()),
+        """The whole view: the run, the launch while the run has not started, every unit (parents before their
+        children, siblings in the order they opened), every conversation entry in ledger order; each at the row it
+        last changed on."""
+        keys = [_RUN, *([_LAUNCH] if self._launch is not None and not self._launched else []),
+                *(("unit", name) for name in self._tree()),
                 *(("conversation", seq) for seq in sorted(self._entries))]
         return [StreamEvent(type=key[0], seq=self._shown[key][1], data=self._shown[key][0]) for key in keys]
 
@@ -156,6 +167,9 @@ class RunView:
         actor = row.get("actor") if isinstance(row.get("actor"), str) else None
         touched: list[tuple[str, Any]] = []
         self._closed = event == RUN_END  # every other row reopens it: a resume's, or a refused attempt's
+        if not self._launched:
+            touched.append(_LAUNCH)
+            self._launch_row(event, data)
         if event == RUN_START:
             if not self._launched:  # the run's first start; a resume's run.start repeats it and reads as none
                 touched.append(self._entry(row, "run", sender="run", run="started", text=[]))
@@ -226,6 +240,24 @@ class RunView:
         else:
             touched += self._converse(event, data, actor, row)
         return [key for key in touched if key[0] != "unit" or key[1] in self._units]
+
+    def _launch_row(self, event: str, data: Mapping[str, Any]) -> None:
+        """Fold a row read before the run's first ``run.start`` into the launch: any row after a refused end is a
+        launch again (fresh checks), a check or the tally lands, an end that refused or failed it closes it, and
+        the start marks it started."""
+        launch = self._launch
+        if launch is None or (launch["state"] == "refused" and event != RUN_END):
+            launch = self._launch = {"state": "starting", "checks": [], "passed": None, "total": None,
+                                     "error": None}
+        if event == RUN_START:
+            launch["state"] = "started"
+        elif event == PREFLIGHT_SUMMARY:
+            launch.update(state="checking", passed=_count(data.get("passed")), total=_count(data.get("total")))
+        elif event.startswith(PREFLIGHT_PREFIX):
+            launch["state"] = "checking"
+            launch["checks"] = [*launch["checks"], _check(event[len(PREFLIGHT_PREFIX):], data)]
+        elif event == RUN_END and data.get("status") in LAUNCH_ENDED:
+            launch.update(state="refused", error=_text(data.get("error")))
 
     def _converse(self, event: str, data: Mapping[str, Any], actor: str | None,
                   row: Mapping[str, Any]) -> list[tuple[str, Any]]:
@@ -380,6 +412,8 @@ class RunView:
         kind, name = key
         if kind == "run":
             return self._run()
+        if kind == "launch":
+            return LaunchUpdate(**self._launch)  # type: ignore[arg-type]
         if kind == "conversation":
             entry = self._entries[name]
             if entry.get("open"):  # open only while the run runs: nothing awaits a reply otherwise
@@ -420,6 +454,24 @@ class RunView:
                 order.append(name)
                 stack += reversed(children.get(name, []))
         return order + [name for name in self._units if name not in order]  # a parent cycle, still shown
+
+
+def _count(value: Any) -> int | None:
+    return value if type(value) is int else None
+
+
+def _check(name: str, data: Mapping[str, Any]) -> LaunchCheck:
+    """A ``preflight.<name>`` line as a check: ``ok`` False failed (its ``error``), None not run (its ``note``),
+    True passed (its ``note``), or a warning (its ``warning``) when it carries one."""
+    name = _text(data.get("check")) or name
+    ok = data.get("ok")
+    if ok is False:
+        return LaunchCheck(name=name, result="failed", note=_text(data.get("error")))
+    if ok is None:
+        return LaunchCheck(name=name, result="not_run", note=_text(data.get("note")))
+    if data.get("warning"):
+        return LaunchCheck(name=name, result="warning", note=_text(data["warning"]))
+    return LaunchCheck(name=name, result="passed", note=_text(data.get("note")))
 
 
 def _text(value: Any) -> str | None:

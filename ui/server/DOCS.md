@@ -144,6 +144,15 @@ and keys it reads are module constants.
   its `run.resume.refused` and its `run.end refused`, as `run_summary` does (F7); a line written after
   `run.end` would read the run `died` in both readers (row L's contract: `run.end` is the last line, F8).
   Spend: the last row's `cost_usd_total`.
+- Launch (row L2 of ui_launch_nav): the rows before the run's first `run.start` fold into one `launch` entity
+  (`LaunchUpdate {state, checks: [LaunchCheck {name, result, note}], passed, total, error}`). The first row of any
+  kind makes it (`starting`, no check: the store's start comes first); `preflight.<name>`
+  (`preflight.Preflight.run_checklist`) adds a check (`ok` True `passed`, with a `warning` `warning` (its note the
+  warning), False `failed` (its note the `error`), None `not_run` (its `note`)) and state `checking`;
+  `preflight.summary` sets `passed` and `total`; a `run.end` `refused` or `failed` sets `refused` and its `error`;
+  any row after a refused end (a launch again under the id) starts a fresh list; `run.start` sends `started`
+  once. Each change is sent; the snapshot (after the run, before the units) holds the launch only while the run
+  has not started, and rows after the first `run.start` (a resume's checks) send none.
 - Conversation: `channel.message` to `human` -> `question`, closed (re-sent) by `channel.reply*` or an
   `inbox.put` of `answer/<id>`; `channel.reply` -> `reply` (sender `human`, its `source`); the reply's
   timeout, error and unanswered lines -> `notice`; `run.report` -> `report` (closed, no text); `run.human.sent`
@@ -184,7 +193,7 @@ the server's shutdown sends no `end`. Any exception while reading the view is lo
 {reason}` with `retry: ERROR_RETRY_MS` (600 000 ms) and no `id`, and the stream closes. `end` relies on
 ui_runtime row L's lock being held before the ledger's first line.
 
-- Contract C's stream events (`models.StreamEvent`): `run`, `unit`, `conversation`, `activity` from the
+- Contract C's stream events (`models.StreamEvent`): `run`, `launch`, `unit`, `conversation`, `activity` from the
   fold; `end` (its data the run's final `RunUpdate`) closes the stream of a run that does not run; `error`
   (`StreamError {reason}`, the person's text) closes a stream whose view could not be read; the browser
   closes its `EventSource` on either (main's round-3 rulings, row S2b).
@@ -295,6 +304,8 @@ A socket file is never read as a running run. Each call uses a fresh client and 
 - `routes.PREFLIGHT` (`hitl.router.PREFLIGHT`, the launch ping's asker); `routes._waiting(summary)`;
   `routes._unit_session(run_id, instance)`, `_brief(entry)`, `_titles(run_id, instance)` (row SV).
 - `routes._launching(summary)`, `routes._item(summary)` (row L1).
+- `models.LaunchUpdate`, `LaunchCheck`, `LaunchState`, `CheckResult`; `fold.PREFLIGHT_PREFIX`, `PREFLIGHT_SUMMARY`,
+  `LAUNCH_ENDED`; `fold._launch_row`, `_check`, `_count`.
 - `models.RunListItem` (`RunSummary` + `waiting`, `launching`), `UnitSession`, `UnitSessionTurn`, `UnitSessionEntry`
   (`SessionEntry` + `brief`, `title`): the runtime's models extended, never copied; `models.RunMark`,
   `Command` (the literals of `ConversationEntry.run` and `.command`).
@@ -371,3 +382,6 @@ A socket file is never read as a running run. Each call uses a fresh client and 
   `cost.call` but a coder's, `unit.turn.start`, `session.open`); `GET /api/runs/{id}` answers `RunListItem`, and a
   run holding its lock before its first ledger line reads running and launching; `RunListItem.launching`
   (list and run); the stream waits for the ledger while the lock is held.
+- 2026-12-16 — Row L2 of ui_launch_nav: the `launch` stream event (`LaunchUpdate`, `LaunchCheck`) folded from the
+  rows before `run.start`; `test_ui_server_fold`'s guard for unknown rows starts after a `run.start` (before it
+  any row is the launch's).

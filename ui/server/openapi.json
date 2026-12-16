@@ -494,6 +494,115 @@
         "title": "LaunchBody",
         "type": "object"
       },
+      "LaunchCheck": {
+        "additionalProperties": false,
+        "description": "One launch check as the preflight checklist recorded it (`preflight.<name>`).",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "What the check recorded: a passing check's note, a warning, a failure's error, the reason one did not run.",
+            "title": "Note"
+          },
+          "result": {
+            "description": "`passed`; `warning` (passed, unproven: its note the warning); `failed` (its note the error); `not_run` (skipped after an earlier failure).",
+            "enum": [
+              "passed",
+              "warning",
+              "failed",
+              "not_run"
+            ],
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "result"
+        ],
+        "title": "LaunchCheck",
+        "type": "object"
+      },
+      "LaunchUpdate": {
+        "additionalProperties": false,
+        "description": "The run's launch before it started, folded from the ledger lines before `run.start` (row L2 of\nui_launch_nav): sent as each check lands, `started` once at `run.start`; the snapshot holds it only while\nthe run has not started.",
+        "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/LaunchCheck"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "A refused launch's error.",
+            "title": "Error"
+          },
+          "passed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Checks passed (warnings included), once the checklist summed them.",
+            "title": "Passed"
+          },
+          "state": {
+            "description": "`starting` (no check yet: the store's start comes first), `checking`, `refused` (the launch's `run.end` refused or failed it), `started`.",
+            "enum": [
+              "starting",
+              "checking",
+              "refused",
+              "started"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Checks registered, with `passed`.",
+            "title": "Total"
+          }
+        },
+        "required": [
+          "state",
+          "checks"
+        ],
+        "title": "LaunchUpdate",
+        "type": "object"
+      },
       "Launched": {
         "additionalProperties": false,
         "properties": {
@@ -955,6 +1064,9 @@
                 "$ref": "#/components/schemas/RunUpdate"
               },
               {
+                "$ref": "#/components/schemas/LaunchUpdate"
+              },
+              {
                 "$ref": "#/components/schemas/UnitUpdate"
               },
               {
@@ -976,6 +1088,7 @@
           "type": {
             "enum": [
               "run",
+              "launch",
               "unit",
               "conversation",
               "activity",

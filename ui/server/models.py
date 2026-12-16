@@ -22,7 +22,7 @@ from auto_research.schemas.run_view import BoxSegment, PlainSegment, Problem, Ru
 from auto_research.schemas.run_view import RunSummary, SessionEntry
 
 __all__ = ["Activity", "AnswerBody", "BoxSegment", "CheckBody", "Command", "ConversationEntry", "DesignSchemas",
-           "Duplicate", "LaunchBody", "Launched", "Models", "PlainSegment", "Problem", "Problems", "Refused",
+           "Duplicate", "LaunchBody", "LaunchCheck", "LaunchUpdate", "Launched", "Models", "PlainSegment", "Problem", "Problems", "Refused",
            "RunListItem", "RunMark", "RunState", "RunUpdate", "Segment", "StatusBody", "SteerBody", "StreamError",
            "StreamEvent", "TalkReply", "Templates", "UnitKind", "UnitSession", "UnitSessionEntry", "UnitSessionTurn",
            "UnitStatus", "UnitUpdate"]
@@ -70,6 +70,34 @@ class UnitUpdate(_Model):
                                                         "of the row that set it; a status shown only because the "
                                                         "run reads dead keeps the time of the last row that set "
                                                         "one.")
+
+
+LaunchState = Literal["starting", "checking", "refused", "started"]
+CheckResult = Literal["passed", "warning", "failed", "not_run"]
+
+
+class LaunchCheck(_Model):
+    """One launch check as the preflight checklist recorded it (`preflight.<name>`)."""
+
+    name: str
+    result: CheckResult = Field(description="`passed`; `warning` (passed, unproven: its note the warning); `failed` "
+                                            "(its note the error); `not_run` (skipped after an earlier failure).")
+    note: str | None = Field(default=None, description="What the check recorded: a passing check's note, a "
+                                                       "warning, a failure's error, the reason one did not run.")
+
+
+class LaunchUpdate(_Model):
+    """The run's launch before it started, folded from the ledger lines before `run.start` (row L2 of
+    ui_launch_nav): sent as each check lands, `started` once at `run.start`; the snapshot holds it only while
+    the run has not started."""
+
+    state: LaunchState = Field(description="`starting` (no check yet: the store's start comes first), `checking`, "
+                                           "`refused` (the launch's `run.end` refused or failed it), `started`.")
+    checks: list[LaunchCheck]
+    passed: int | None = Field(default=None, description="Checks passed (warnings included), once the checklist "
+                                                         "summed them.")
+    total: int | None = Field(default=None, description="Checks registered, with `passed`.")
+    error: str | None = Field(default=None, description="A refused launch's error.")
 
 
 ConversationKind = Literal["question", "report", "reply", "notice", "run"]
@@ -122,9 +150,9 @@ class StreamEvent(_Model):
     final ``RunUpdate``) closes the stream of a run that does not run; ``error`` (a :class:`StreamError`)
     closes a stream whose view could not be read. The browser closes its ``EventSource`` on either."""
 
-    type: Literal["run", "unit", "conversation", "activity", "end", "error"]
+    type: Literal["run", "launch", "unit", "conversation", "activity", "end", "error"]
     seq: int
-    data: RunUpdate | UnitUpdate | ConversationEntry | Activity | StreamError
+    data: RunUpdate | LaunchUpdate | UnitUpdate | ConversationEntry | Activity | StreamError
 
 
 class RunListItem(RunSummary):
