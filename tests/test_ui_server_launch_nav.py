@@ -316,20 +316,45 @@ def _stops(events) -> list[Any]:
     return [e.data for e in events if e.type == "stop"]
 
 
-#: A stop as production records it: the person's /stop through the UI socket and the run's answer, each unit
-#: ending leaf to root, the landing checklist, the run's end.
-STOP_LINES = [
-    ("unit.spawn", "root", {"instance": "root", "definition": "reviewer", "parent": None, "call": None}),
-    ("unit.spawn", "w", {"instance": "w", "definition": "analyst", "parent": "root", "call": "c1"}),
-    ("run.start", None, {"request": {"question": "q?"}, "ledger_format": 7}),
-    ("hitl.command", "human", {"command": "stop", "source": "ui", "text": "/stop"}),
-    ("hitl.command.reply", "human", {"command": "stop", "accepted": True,
-                                     "reply": "/stop received, cleaning up…"}),
-    ("unit.end", "w", {"instance": "w", "reason": "the run was stopped"}),
-    ("unit.end", "root", {"instance": "root", "reason": "the run was stopped"}),
-    ("hitl.notice", "human", {"text": "/stop landed; cleanup:\nchild units closed leaf to root ✓"}),
-    ("run.end", None, {"status": "stopped", "error": "run interrupted by human: human /stop."}),
-]
+def _commands(path: Path, *texts: str, failing: bool = False) -> list[dict]:
+    """The person's commands as production records them: each text through ``hitl.commands.dispatch_command`` on the
+    UI socket's source, over a run in flight (a task to stop); with ``failing``, a run a channel failure is already
+    ending (``RunControl.fail``). The ledger's rows."""
+    import contextlib
+
+    from auto_research.hitl.commands import CommandContext, dispatch_command
+    from auto_research.monitor import RunMonitor
+    from auto_research.monitor.events import read_rows
+    from auto_research.run_control import RunControl
+
+    async def send() -> None:
+        control = RunControl()
+        task = asyncio.create_task(asyncio.sleep(60))
+        control.register_run_task(task)
+        if failing:
+            control.fail(RuntimeError("the channel failed"))
+        ctx = CommandContext(run_control=control, roster=lambda: [],
+                             monitor=RunMonitor(run_id=path.parent.name, jsonl_path=path))
+        for text in texts:
+            await dispatch_command(text, ctx, source="ui")
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    asyncio.run(send())
+    return list(read_rows(path))
+
+
+#: The lines of a run a stop closes that production's command dispatcher does not write: the units, the landing
+#: checklist, the run's end.
+UNITS = [("unit.spawn", "root", {"instance": "root", "definition": "reviewer", "parent": None, "call": None}),
+         ("unit.spawn", "w", {"instance": "w", "definition": "analyst", "parent": "root", "call": "c1"}),
+         ("run.start", None, {"request": {"question": "q?"}, "ledger_format": 7})]
+UNIT_ENDS = [("unit.end", "w", {"instance": "w", "reason": "the run was stopped"}),
+             ("unit.end", "root", {"instance": "root", "reason": "the run was stopped"}),
+             ("hitl.notice", "human", {"text": "/stop landed; cleanup:\nchild units closed leaf to root ✓"})]
+STOPPED = ("run.end", None, {"status": "stopped", "error": "run interrupted by human: human /stop."})
 
 
 def test_s1_a_stop_streams_requested_accepted_each_unit_ended_the_checklist_and_its_end(tmp_path, monkeypatch):
@@ -338,7 +363,11 @@ def test_s1_a_stop_streams_requested_accepted_each_unit_ended_the_checklist_and_
     at its ledger time; its state ``requested`` → ``stopping`` → ``stopped``. The run's own state stays
     production's (main's call 1): running until ``run.end``."""
     path = _ledger(tmp_path, monkeypatch)
-    rows = _write(path, STOP_LINES)
+    _write(path, UNITS)
+    _commands(path, "/stop")
+    _write(path, [*UNIT_ENDS])
+    before_end = _fold(_write(path, []))[0]
+    rows = _write(path, [STOPPED])
     view, sent = _fold(rows)
     stops = _stops(sent)
     assert [s.state for s in stops] == ["requested", "stopping", "stopping", "stopping", "stopping", "stopped"]
@@ -346,41 +375,43 @@ def test_s1_a_stop_streams_requested_accepted_each_unit_ended_the_checklist_and_
     assert [step.kind for step in last.steps] == ["requested", "accepted", "unit_ended", "unit_ended", "notice", "ended"]
     assert [step.unit for step in last.steps if step.kind == "unit_ended"] == ["w", "root"]
     assert last.steps[0].source == "ui" and all(step.at for step in last.steps)
-    assert "leaf to root" in last.steps[4].text
+    assert "/stop received" in last.steps[1].text and "leaf to root" in last.steps[4].text
     (run,) = [e.data for e in view.snapshot() if e.type == "run"]
     assert run.state == "stopped"
-    before_end = _fold(rows[:-1])[0]
     assert [e.data.state for e in before_end.snapshot() if e.type == "run"] == ["running"]
 
 
-def test_s1_a_refused_stop_reads_refused_and_a_resume_clears_the_stop(tmp_path, monkeypatch):
-    """A /stop the run refuses reads ``refused`` with the run's words; a resumed run's snapshot holds no stop."""
-    path = _ledger(tmp_path, monkeypatch)
-    rows = _write(path, [*STOP_LINES[:3], ("hitl.command", "human", {"command": "stop", "source": "ui", "text": "/stop"}),
-                         ("hitl.command.reply", "human", {"command": "stop", "accepted": False,
-                                                          "reply": "the run is already stopping"})])
-    view, _ = _fold(rows)
-    (stop,) = _stops(view.snapshot())
-    assert stop.state == "refused" and stop.steps[-1].text == "the run is already stopping"
-    rows = _write(path, [*STOP_LINES[3:], ("run.resume", None, {})])
-    view, _ = _fold(rows)
-    assert _stops(view.snapshot()) == []
+def test_s1_a_stop_the_run_is_already_ending_on_reads_stopping_and_closes_with_the_runs_end(tmp_path, monkeypatch):
+    """Production accepts every /stop: one sent to a run a failure is already ending is answered "already ending"
+    as accepted, and the run ends ``failed``, never ``stopped``. The stop closes with that end (state ``ended``, a
+    last ``ended`` step carrying its error), as does one the run finishes under; a ``refused`` end of a resume
+    attempt is not the run's end and closes nothing."""
+    for status, state in (("failed", "ended"), ("finished", "ended"), ("stopped", "stopped"), ("refused", "stopping")):
+        path = _ledger(tmp_path / status, monkeypatch)
+        _write(path, UNITS)
+        rows = _commands(path, "/stop", failing=True)
+        assert "already ending on a failure" in [r for r in rows if r["event"] == "hitl.command.reply"][-1]["data"]["reply"]
+        view, _ = _fold(rows)
+        assert [(s.state, [step.kind for step in s.steps]) for s in _stops(view.snapshot())] == [
+            ("stopping", ["requested", "accepted"])]
+        view, sent = _fold(_write(path, [("run.end", None, {"status": status, "error": "the channel failed"})]))
+        (stop,) = _stops(view.snapshot())
+        assert stop.state == state
+        assert [s.kind for s in stop.steps] == ["requested", "accepted", *(["ended"] if state != "stopping" else [])]
+        if state != "stopping":
+            assert stop.steps[-1].text == "the channel failed"
 
 
 def test_s1_a_second_stop_while_closing_adds_nothing_a_pipeline_closing_is_a_step_and_a_resume_sends_the_clearing(
         tmp_path, monkeypatch):
-    """A /stop sent while one closes (the run answers it refused) leaves the stop as it was; a holder's pipeline
-    closing is a ``link_closed`` step naming the holder; a notice before any stop is no step; the resume sends one
-    ``cleared`` update and the snapshot holds no stop."""
+    """A /stop sent while one closes (the run answers "already stopping") leaves the stop as it was; a holder's
+    pipeline closing is a ``link_closed`` step naming the holder; a notice before any stop is no step; the resume
+    sends one ``cleared`` update and the snapshot holds no stop."""
     path = _ledger(tmp_path, monkeypatch)
-    command = ("hitl.command", "human", {"command": "stop", "source": "ui", "text": "/stop"})
-    rows = _write(path, [
-        *STOP_LINES[:3],
-        ("hitl.notice", "human", {"text": "no stop yet"}),
-        command, STOP_LINES[4], command,
-        ("hitl.command.reply", "human", {"command": "stop", "accepted": False, "reply": "already stopping"}),
-        ("pipeline.chain.stopped", "w", {"holder": "w", "by": "human", "groups": ["g"], "unopened": [], "committed": []}),
-    ])
+    _write(path, [*UNITS, ("hitl.notice", "human", {"text": "no stop yet"})])
+    _commands(path, "/stop", "/stop")
+    rows = _write(path, [("pipeline.chain.stopped", "w", {"holder": "w", "by": "human", "groups": ["g"],
+                                                          "unopened": [], "committed": []})])
     view, sent = _fold(rows)
     (stop,) = _stops(view.snapshot())
     assert stop.state == "stopping" and [s.kind for s in stop.steps] == ["requested", "accepted", "link_closed"]
@@ -393,12 +424,16 @@ def test_s1_a_second_stop_while_closing_adds_nothing_a_pipeline_closing_is_a_ste
     assert [(s.state, s.steps) for s in cleared] == [("cleared", [])] and _stops(view.snapshot()) == []
 
 
-def test_s1_units_ending_and_notices_after_a_refused_stop_are_no_steps(tmp_path, monkeypatch):
-    """The steps are what happens while the run closes: a refused stop is over, so a unit ending later or a
-    notice to the human adds nothing to it."""
+def test_s1_units_ending_and_notices_after_the_stop_ended_are_no_steps(tmp_path, monkeypatch):
+    """The steps are what happens while the run closes: once the run's end closed the stop, a unit ending later or
+    a notice to the human adds nothing; a /stop after a resume starts a stop again."""
     path = _ledger(tmp_path, monkeypatch)
-    rows = _write(path, [*STOP_LINES[:3], STOP_LINES[3],
-                         ("hitl.command.reply", "human", {"command": "stop", "accepted": False, "reply": "no"}),
-                         STOP_LINES[5], ("hitl.notice", "human", {"text": "later"})])
+    _write(path, UNITS)
+    _commands(path, "/stop")
+    rows = _write(path, [STOPPED, *UNIT_ENDS])
     (stop,) = _stops(_fold(rows)[0].snapshot())
-    assert stop.state == "refused" and [s.kind for s in stop.steps] == ["requested", "notice"]
+    assert stop.state == "stopped" and [s.kind for s in stop.steps] == ["requested", "accepted", "ended"]
+    rows = _write(path, [("run.resume", None, {})])
+    rows = _commands(path, "/stop")
+    (stop,) = _stops(_fold(rows)[0].snapshot())
+    assert stop.state == "stopping" and [s.kind for s in stop.steps] == ["requested", "accepted"]

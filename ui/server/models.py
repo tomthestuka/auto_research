@@ -130,13 +130,25 @@ class LinkUpdate(_Model):
 
     id: str = Field(description="`<group>#<brief_id>`.")
     holder: str = Field(description="The unit whose pipeline opened it (the `pipeline.link.open` line's actor).")
-    number: int | None = Field(description="The link's number in the run (`coder.session_start`), None before "
-                                           "its session started.")
+    number: int = Field(description="The link's number among its holder's links in the run: the count of the "
+                                    "holder's `pipeline.link.open` lines up to its own, across the holder's turns "
+                                    "(unique per holder, the number its co-lead's instance carries). Not the "
+                                    "`link` its coder lines are tagged with, which restarts in each turn.")
     tool: str | None = Field(description="The tool its brief names (`coder.session_start`).")
     toolkit: str | None = Field(description="The toolkit it authors into.")
     coder: str | None = Field(description="The model member of its coder (`pipeline.link.open`).")
-    colead: str | None = Field(description="The instance of its co-lead unit (`UnitUpdate.instance`), once the "
-                                           "link has its number.")
+    colead: str = Field(description="The instance of its co-lead unit (`UnitUpdate.instance`; the unit itself "
+                                    "opens with the link).")
+    call: str | None = Field(default=None, description="The holder's `author_chain` call that filed the link's brief "
+                                                       "(its call id: the `call` of `pipeline.chain.filing`); None "
+                                                       "when no filing names the link's group.")
+    brief_index: int | None = Field(default=None, description="The brief's index in that call's `links`: its id's "
+                                                              "number less the number the call's first brief took "
+                                                              "(`first` of `pipeline.chain.filing`).")
+    last_seq: int | None = Field(default=None, description="The ledger sequence of the link's latest coder line "
+                                                           "(`coder.text`, `coder.tool_use`, `coder.tool_result`); "
+                                                           "None before any. A change tells the web there is "
+                                                           "activity to fetch (`?after=`).")
     status: LinkStatus
     submissions: list[LinkSubmission]
     commit: str | None = Field(description="The commit's sha (the `commit` line), else None.")
@@ -233,7 +245,8 @@ class StopStep(_Model):
                     "(`hitl.command.reply`); `unit_ended`: a unit's end (`unit.end`, in ledger order, leaf to "
                     "root); `link_closed`: a holder's coding pipeline closed (`pipeline.chain.stopped`); `notice`: "
                     "the run's notice to the human, the landing checklist (`hitl.notice`); `ended`: the run ended "
-                    "stopped (`run.end`).")
+                    "(`run.end`; its `text` the end's error): stopped, or, when a failure or a finish met the stop, "
+                    "as that status says.")
     at: str = Field(description="The row's `created_at`.")
     text: str | None = Field(description="What the step says: the unit's end reason, the run's reply or notice, "
                                          "a closed pipeline's summary.")
@@ -249,10 +262,12 @@ class StopUpdate(_Model):
     the run's `run.end`). A `run.resume` ends it: the snapshot holds no stop, and the stream sends one last update
     with state `cleared` and no steps, so a browser drops what it held."""
 
-    state: Literal["requested", "stopping", "stopped", "refused", "cleared"] = Field(
-        description="`requested`: sent, the run has not answered; `stopping`: the run accepted it and is closing; "
-                    "`stopped`: the run ended stopped; `refused`: the run refused it (the last step's `text` is "
-                    "its reply); `cleared`: a resume ended the stop (the stream only).")
+    state: Literal["requested", "stopping", "stopped", "ended", "cleared"] = Field(
+        description="`requested`: sent, the run has not answered; `stopping`: the run accepted it and is closing "
+                    "(production accepts every /stop: one sent to a run already stopping or ending on a failure is "
+                    "answered so too); `stopped`: the run ended stopped; `ended`: the run ended another way (a "
+                    "failure or a finish the stop met; the last step's `text` is the end's error); `cleared`: a "
+                    "resume ended the stop (the stream only).")
     steps: list[StopStep]
 
 

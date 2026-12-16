@@ -15,6 +15,7 @@ snapshot."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
@@ -68,13 +69,27 @@ CODER_ROLE = "coder"
 #: link's ``group`` and ``brief_id`` (the session's tagging monitor), the session's also its ``link`` number.
 LINK_OPEN, LINK_REOPEN, LINK_CLOSED, CHAIN_STOPPED = ("pipeline.link.open", "pipeline.link.reopen",
                                                       "analyst.tool.link_record", "pipeline.chain.stopped")
+#: The line a holder writes before each ``author_chain`` call runs, ``{call, first}``: the call's id and the number its
+#: first brief takes (``units.pipeline.FILING_EVENT``).
+FILING_EVENT = "pipeline.chain.filing"
+#: A brief's id, ``spec<n>``: ``n`` its place in the holder's turn (``units.pipeline.Chain``).
+BRIEF_ID = re.compile(r"spec(\d+)")
+#: What a call id is made of in a group's name (``sandbox.merge_queue.link_name``: anything else becomes ``_``).
+_NOT_NAME = re.compile(r"[^A-Za-z0-9._-]")
+#: The coder's own lines of a link: each moves the link's ``last_seq``.
+CODER_LINES = frozenset({"coder.text", "coder.tool_use", "coder.tool_result"})
 #: Link statuses no later line but a reopen changes (the link ended).
 LINK_ENDED = frozenset({"committed", "closed", "stopped", "failed"})
 
 
 def colead_of(holder: str, number: int) -> str:
-    """The co-lead instance of ``holder``'s ``number``-th coding link (``units.colead.colead_instance``)."""
+    """The co-lead instance of ``holder``'s ``number``-th coding link of the run (``units.colead.colead_instance``)."""
     return f"{holder}_l{number}_colead"
+
+
+def _segment(call: str) -> str:
+    """A call id as the one path segment of the group it opens (``sandbox.merge_queue.link_name``)."""
+    return _NOT_NAME.sub("_", str(call)).strip("._")[:120] or "link"
 
 
 #: The tool whose call holds a unit waiting.
@@ -88,7 +103,7 @@ COMMANDS = frozenset({"status", "steer", "stop", "help"})
 STEER = "steer"
 #: The line the run's notice to the human is recorded as (``hitl.edge``): the stop's landing checklist is one.
 HITL_NOTICE = "hitl.notice"
-#: A stop's states while the run still closes (the rest are final: the run ended, the run refused, or a resume).
+#: A stop's states while the run still closes (the rest are final: the run ended, or a resume).
 STOP_ACTIVE = frozenset({"requested", "stopping"})
 
 _RUN = ("run", "")
@@ -122,6 +137,8 @@ class RunView:
         self._launched = False  # whether a run.start was read
         self._links: dict[str, dict[str, Any]] = {}  # link id -> its fields, in the order they opened
         self._coleads: dict[str, str] = {}  # a co-lead's instance -> its link's id
+        self._opened: dict[str, int] = {}  # a holder -> the pipeline.link.open lines it wrote (its links' numbers)
+        self._filings: dict[str, list[tuple[str, str, int]]] = {}  # a holder -> its filings: (segment, call, first)
         self._link_spend: dict[tuple[str, int], float] = {}  # (group, link number) -> its coder's booked spend
         self._launch: dict[str, Any] | None = None  # the launch before run.start (None before any row)
         self._stop: dict[str, Any] | None = None  # the person's stop: {state, steps}; None before one, after a resume
@@ -276,6 +293,10 @@ class RunView:
     def _link_row(self, event: str, data: Mapping[str, Any], actor: str | None) -> list[tuple[str, Any]]:
         """Fold a coding pipeline line into its link; return the keys it changed. A link is identified by the
         ``group`` and ``brief_id`` every line of its session carries."""
+        if event == RUN_RESUME:  # the gates a restart runs on a link that waited to land come before its restore line
+            for link in self._links.values():
+                link["restoring"] = True
+            return []
         if event == "cost.call":
             group, number = data.get("group"), data.get("link")
             spent = data.get("total_cost_usd")
@@ -284,7 +305,7 @@ class RunView:
                 return []
             self._link_spend[(group, number)] = self._link_spend.get((group, number), 0.0) + float(spent)
             return [("link", key) for key, link in self._links.items()
-                    if (link["group"], link["number"]) == (group, number)]
+                    if (link["group"], link["tag"]) == (group, number)]
         if event == CHAIN_STOPPED:
             groups = data.get("groups") if isinstance(data.get("groups"), list) else []
             stopped = [key for key, link in self._links.items()
@@ -292,31 +313,39 @@ class RunView:
             for key in stopped:
                 self._links[key]["status"] = "stopped"
             return [("link", key) for key in stopped]
+        if event == FILING_EVENT and actor and data.get("call") is not None:
+            call = str(data["call"])
+            self._filings.setdefault(actor, []).append((_segment(call), call, _count(data.get("first")) or 1))
+            return []
         group, brief = data.get("group"), data.get("brief_id")
         if not isinstance(group, str) or not isinstance(brief, str):
             return []
         key = f"{group}#{brief}"
         if event == LINK_OPEN:
-            self._links[key] = {"group": group, "holder": _text(data.get("holder")) or actor or "", "number": None,
-                                "tool": None, "toolkit": _text(data.get("toolkit")),
-                                "coder": _text(data.get("coder")), "status": "coding", "submissions": [],
-                                "commit": None}
-            return [("link", key)]
+            holder = _text(data.get("holder")) or actor or ""
+            self._opened[actor or ""] = number = self._opened.get(actor or "", 0) + 1
+            call, index = self._filed_by(actor or holder, group, brief)
+            self._links[key] = {"group": group, "holder": holder, "number": number, "tag": None, "tool": None,
+                                "toolkit": _text(data.get("toolkit")), "coder": _text(data.get("coder")),
+                                "status": "coding", "submissions": [], "commit": None, "call": call,
+                                "brief_index": index, "last_seq": None, "restoring": False}
+            self._coleads[colead_of(holder, number)] = key
+            return [("link", key), ("unit", colead_of(holder, number))]
         link = self._links.get(key)
         if link is None:
             return []
         touched: list[tuple[str, Any]] = [("link", key)]
         status, submissions = link["status"], link["submissions"]
         open_now = status not in LINK_ENDED
-        if event == "coder.session_start":
-            if type(data.get("link")) is int:
-                link["number"] = data["link"]
-                self._coleads[colead_of(link["holder"], link["number"])] = key
-                touched.append(("unit", colead_of(link["holder"], link["number"])))
+        if event in CODER_LINES:
+            link["last_seq"] = self.seq
+        elif event == "coder.session_start":
+            link["tag"] = data["link"] if type(data.get("link")) is int else link["tag"]
             link["tool"] = _text(data.get("tool")) or link["tool"]
             if status != "committed":  # a link a stop ended is restored by a new session of the same link
                 link["status"] = "coding"
         elif event == LINK_REOPEN:
+            link["restoring"] = False
             outcome = data.get("outcome")
             if outcome == "adopted":
                 link.update(status="committed", commit=_text(data.get("sha")) or link["commit"])
@@ -328,6 +357,17 @@ class RunView:
             link["status"] = "checking"
         elif event == "coder.ci.result" and status == "checking":
             link["status"] = "coding"
+        elif event in ("gate.start", "gate.result") and link["restoring"] and submissions \
+                and submissions[-1]["review"] == "approved":
+            # a restart's gate on the tree that waited to land judges the submission the co-lead approved again
+            if event == "gate.start":
+                link["status"] = "checking" if open_now else status
+            else:
+                passed = data.get("passed") is True
+                submissions[-1].update(gate="passed" if passed else "rejected", failing=[] if passed else
+                                       [str(c) for c in data.get("failing_checks") or () if c])
+                if open_now:
+                    link["status"] = "reviewing" if passed else "coding"
         elif event == "gate.start" and open_now:
             link["status"] = "checking"
             if not submissions or submissions[-1]["gate"] is not None:
@@ -363,10 +403,23 @@ class RunView:
             return []
         return touched
 
+    def _filed_by(self, holder: str, group: str, brief: str) -> tuple[str | None, int | None]:
+        """The ``author_chain`` call that filed the brief of the link ``group`` opens, and the brief's index in its
+        ``links``: the holder's latest filing whose call names the group (its segment, ``.<k>`` for the k-th group a
+        call opens), and the brief's number less the one the call's first brief took."""
+        segment = group[len(holder) + 1:] if group.startswith(f"{holder}/") else ""
+        for named, call, first in reversed(self._filings.get(holder, [])):
+            rest = segment[len(named):]
+            if segment.startswith(named) and (not rest or (rest[0] == "." and rest[1:].isdigit())):
+                number = BRIEF_ID.fullmatch(brief)
+                return call, int(number[1]) - first if number and int(number[1]) >= first else None
+        return None, None
+
     def _stop_row(self, event: str, data: Mapping[str, Any], row: Mapping[str, Any]) -> list[tuple[str, Any]]:
         """Fold a row into the person's stop; return the keys it changed. A /stop sent while one is still
-        closing adds nothing (the run's refusal of it is no news); one sent after a refusal starts again. The
-        rows a stop reads (units ending, a pipeline closed, the run's notice) count only while it closes."""
+        closing adds nothing (production accepts it as already stopping, no news). The rows a stop reads (units
+        ending, a pipeline closed, the run's notice) count only while it closes; the run's end closes it, whatever
+        status ended the run (a failure or a finish the stop met), but an end a resume attempt refused."""
         stop = self._stop
         active = stop is not None and stop["state"] in STOP_ACTIVE
         step: dict[str, Any] = {"kind": None, "at": str(row.get("created_at") or ""), "text": None, "unit": None,
@@ -382,12 +435,8 @@ class RunView:
         if stop is None:
             return []
         if event == "hitl.command.reply" and _command(data) == "stop" and stop["state"] == "requested":
-            if data.get("accepted") is True:
-                stop.update(state="stopping", steps=[*stop["steps"], {**step, "kind": "accepted",
-                                                                       "text": _text(data.get("reply"))}])
-            else:
-                stop.update(state="refused", steps=[*stop["steps"], {**step, "kind": "notice",
-                                                                      "text": _text(data.get("reply"))}])
+            stop.update(state="stopping", steps=[*stop["steps"], {**step, "kind": "accepted",
+                                                                   "text": _text(data.get("reply"))}])
         elif event == "unit.end" and active:
             stop["steps"] = [*stop["steps"], {**step, "kind": "unit_ended", "unit": _text(data.get("instance")),
                                                "text": _text(data.get("reason"))}]
@@ -396,9 +445,9 @@ class RunView:
                                                "text": _text(row.get("summary"))}]
         elif event == HITL_NOTICE and active:
             stop["steps"] = [*stop["steps"], {**step, "kind": "notice", "text": _text(data.get("text"))}]
-        elif event == RUN_END and data.get("status") == "stopped":
-            stop.update(state="stopped", steps=[*stop["steps"], {**step, "kind": "ended",
-                                                                  "text": _text(data.get("error"))}])
+        elif event == RUN_END and active and data.get("status") != "refused":
+            stop.update(state="stopped" if data.get("status") == "stopped" else "ended",
+                        steps=[*stop["steps"], {**step, "kind": "ended", "text": _text(data.get("error"))}])
         else:
             return []
         return [_STOP]
@@ -587,12 +636,12 @@ class RunView:
             return ConversationEntry(seq=name, **entry)
         if kind == "link":
             link = self._links[name]
-            number = link["number"]
             return LinkUpdate(
-                id=name, holder=link["holder"], number=number, tool=link["tool"], toolkit=link["toolkit"],
-                coder=link["coder"], colead=colead_of(link["holder"], number) if number is not None else None,
-                status=link["status"], submissions=[LinkSubmission(**sub) for sub in link["submissions"]],
-                commit=link["commit"], cost_usd=self._link_spend.get((link["group"], number)))
+                id=name, holder=link["holder"], number=link["number"], tool=link["tool"], toolkit=link["toolkit"],
+                coder=link["coder"], colead=colead_of(link["holder"], link["number"]), call=link["call"],
+                brief_index=link["brief_index"], status=link["status"],
+                submissions=[LinkSubmission(**sub) for sub in link["submissions"]], commit=link["commit"],
+                cost_usd=self._link_spend.get((link["group"], link["tag"])), last_seq=link["last_seq"])
         unit, status, held = self._units[name], self._status(name), self._held(name)
         since = self._since.get(name)
         if since is None or since[0] != held:  # the rows' status changed at this row; liveness alone changes no time
@@ -630,13 +679,16 @@ class RunView:
         return order + [name for name in self._units if name not in order]  # a parent cycle, still shown
 
 
-def link_activity(rows: Iterable[Mapping[str, Any]], link: str) -> LinkActivity | None:
+def link_activity(rows: Iterable[Mapping[str, Any]], link: str, after: int | None = None) -> LinkActivity | None:
     """The coder activity of link ``link`` (``<group>#<brief_id>``) read from ``rows``: its ``coder.text`` and
     ``coder.tool_use`` lines in ledger order, each ``coder.tool_result`` attached to the oldest tool use of the link
-    still without a result (the Claude runtime writes a tool's result as a line of its own; the Codex runtime's
-    tool use holds its own output). ``None`` when the ledger has no such link."""
+    still without a result in its session (the Claude runtime writes a tool's result as a line of its own; the Codex
+    runtime's tool use holds its own output). A session that starts again (``coder.session_start``, a
+    ``pipeline.link.reopen``) answers no use of the one before: a tool the stop cut stays without a result.
+    With ``after``, only the entries written or completed after that sequence (a result is the news of its use).
+    ``None`` when the ledger has no such link."""
     group, _, brief = link.rpartition("#")
-    opened, entries, waiting = False, [], []
+    opened, entries, changed, waiting = False, [], [], []
     for row in rows:
         event, data = row.get("event"), row.get("data") if isinstance(row.get("data"), Mapping) else {}
         if not isinstance(data, Mapping) or data.get("group") != group or data.get("brief_id") != brief:
@@ -644,16 +696,23 @@ def link_activity(rows: Iterable[Mapping[str, Any]], link: str) -> LinkActivity 
         seq, at = row.get("sequence"), str(row.get("created_at") or "")
         if event == LINK_OPEN:
             opened = True
+        elif event in (LINK_REOPEN, "coder.session_start"):
+            waiting.clear()
         elif event == "coder.text" and type(seq) is int:
             entries.append(LinkEntry(seq=seq, at=at, kind="text", text=_text(data.get("text"))))
+            changed.append(seq)
         elif event == "coder.tool_use" and type(seq) is int:
             entries.append(LinkEntry(seq=seq, at=at, kind="tool", tool=_text(data.get("tool")),
                                      input=_text(data.get("input")), result=_text(data.get("text"))))
+            changed.append(seq)
             waiting.append(len(entries) - 1)
         elif event == "coder.tool_result" and waiting:
             used = waiting.pop(0)
             entries[used] = entries[used].model_copy(update={"result": _text(data.get("text")),
                                                              "is_error": bool(data.get("is_error"))})
+            changed[used] = seq if type(seq) is int else changed[used]
+    if after is not None:
+        entries = [entry for entry, last in zip(entries, changed) if last > after]
     return LinkActivity(link=link, entries=entries) if opened and group else None
 
 

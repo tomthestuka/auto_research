@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
@@ -121,14 +121,16 @@ def session(run_id: str, instance: str) -> Any:
 
 @router.get("/runs/{run_id}/links/{link:path}/activity", response_model=LinkActivity, responses={
     404: {"model": Refused, "description": "No such run, or no such coding link in it."}})
-def activity(run_id: str, link: str) -> Any:
+def activity(run_id: str, link: str, after: int | None = Query(
+        default=None, ge=0, description="Only the entries written or completed after this ledger sequence "
+                                        "(a tool use whose result came after it is one).")) -> Any:
     """What a coding link's coder did, in ledger order: its texts and its tool uses with their results
     (``fold.link_activity``). ``link`` is the link's id, ``<group>#<brief_id>`` (a group holds a ``/``: the
     id is URL-encoded, and read to the route's end)."""
     if not _exists(run_id):
         return _no_run(run_id)
     rows, _ = run_access.rows_from(run_id, 0)
-    found = link_activity(rows, link)
+    found = link_activity(rows, link, after)
     return found if found is not None else _reason(404, f"no link {link} in run {run_id}")
 
 

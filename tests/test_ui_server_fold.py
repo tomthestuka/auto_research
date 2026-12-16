@@ -412,6 +412,36 @@ def test_the_folds_run_line_names_are_productions():
 
     assert (fold.RUN_END, fold.RUN_START) == (RUN_END, RUN_START)
     assert fold.END_STATES == set(END_STATUSES) - {"refused"}
+    assert fold.LAUNCH_ENDED == {"refused", "failed"} <= set(END_STATUSES)
+
+
+def test_the_folds_copies_of_the_pipelines_and_the_channels_names_are_productions():
+    """Guard (review F6): every line name, role and command name the fold copies from production is pinned to
+    production's constant, or to what production's own code writes where it names none."""
+    from auto_research.hitl.commands import _known_commands
+    from auto_research.hitl.router import ANSWER_PREFIX, HUMAN, QUERY_CLOSED
+    from auto_research.units.pipeline import CHAIN_STOPPED, FILING_EVENT, LINK_OPEN, REOPEN_EVENT
+    from ui.server import fold
+
+    assert (fold.LINK_OPEN, fold.LINK_REOPEN, fold.CHAIN_STOPPED, fold.FILING_EVENT) == (
+        LINK_OPEN, REOPEN_EVENT, CHAIN_STOPPED, FILING_EVENT)
+    assert (fold.HUMAN, fold.ANSWER_PREFIX, fold.QUESTION_CLOSERS) == (HUMAN, ANSWER_PREFIX, QUERY_CLOSED)
+    assert fold.COMMANDS == {name.lstrip("/").split()[0] for name, _ in _known_commands()}
+
+
+def test_the_folds_preflight_and_coder_names_are_what_productions_code_writes(tmp_path, monkeypatch):
+    """Guard (review F6): production's checklist writes ``preflight.<check>`` and ``preflight.summary``; the coder
+    runtimes book their calls under ``coder``, the model registry's role of that name, which the fold excludes from
+    a unit's model."""
+    from tests.test_ui_server_launch_nav import _checklist, _ledger
+    from ui.server import fold
+
+    rows = _checklist(_ledger(tmp_path, monkeypatch), [("config_keys", lambda: None)])
+    events = [row["event"] for row in rows]
+    assert events == [f"{fold.PREFLIGHT_PREFIX}config_keys", fold.PREFLIGHT_SUMMARY]
+    from auto_research.models import load_registry
+
+    assert fold.CODER_ROLE in load_registry().config.roles
 
 
 def test_rows_the_fold_does_not_know_change_nothing():

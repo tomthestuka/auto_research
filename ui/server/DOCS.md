@@ -157,29 +157,46 @@ and keys it reads are module constants.
   opens a `link` entity, id `<group>#<brief_id>`; every later line of the session carries the same `group` and
   `brief_id` (the session's tagging monitor; checked on the freeze suite's chain ledger: `gate.result`,
   `review.result` and `commit` all carry `group`, `brief_id` and `link`, so two parallel links of a holder stay
-  apart) and says what changed. `coder.session_start` gives its `number` (`link`) and `tool`; its `colead` is
-  `colead_of(holder, number)` (`units.colead.colead_instance`'s format, copied, pinned by a test), and that co-lead
-  unit's `UnitUpdate.link` names the link (`parent` stays its holder). Status: `coding` at open, a new session
+  apart) and says what changed. Its `number` is the count of the holder's `pipeline.link.open` lines up to its own,
+  run-wide (production's co-lead numbering, `Chain._open_colead`; pinned by a test calling it), so it is unique per
+  holder across the holder's turns and is the one the person sees; the `link` its coder lines carry restarts in each
+  turn (`coder.session_start` gives it, `tag` in the fold: the key of the link's spend). Its `colead` is
+  `colead_of(holder, number)` (`units.colead.colead_instance`'s format, copied, pinned by a test), set at the open,
+  and that co-lead unit's `UnitUpdate.link` names the link (`parent` stays its holder). `call` and `brief_index`
+  (row W7): the holder writes `pipeline.chain.filing {call, first}` before each `author_chain` call runs; the link
+  opened by the holder's group named after that call (the segment `merge_queue.link_name` makes of its id, `.<k>`
+  for the k-th group of the call: `fold._segment`, pinned) takes its `call` and the index of its brief in the
+  call's `links` (the `spec<n>` number less `first`); None when no filing names the group. `last_seq`: the sequence
+  of the link's latest `coder.text`, `coder.tool_use` or `coder.tool_result` line (each such line sends the link, so
+  the web refetches the activity exactly then). Status: `coding` at open, a new session
   (a resume's restore) and a rejection; `checking` from `coder.ci.start` (back to `coding` at `coder.ci.result`) and
   `gate.start`; `reviewing` once the gate passed or the co-lead approved; `committed` at `commit` (its `commit_sha`),
   or at a `link_record` or a `link.reopen` that adopts one; `stopped` for the groups a `pipeline.chain.stopped`
   names (or a `link_record` `stopped`); `failed` at `coder.start_failed` (the coding program never started);
   `closed` at any other `analyst.tool.link_record` (ended with no commit). An ended link changes only through a new
-  session or a reopen. A submission is opened by `gate.start` or `gate.result`: `gate` `passed`/`rejected` (its
+  session or a reopen. A restart's gate on the tree of a link that waited in the merge queue
+  (`Chain._land_again`, written after `run.resume` and before the link's own `pipeline.link.reopen` line) is the
+  approved submission's gate again: while a link is restoring (after a `run.resume`, until its `link.reopen`) a
+  `gate.start` or `gate.result` on a link whose last submission the co-lead approved updates that submission and
+  opens none; after the reopen line a gate is the driven coder's next submission. A submission is opened by
+  `gate.start` or `gate.result`: `gate` `passed`/`rejected` (its
   `failing` the `failing_checks`, else the first line of the reason), `review` `approved`/`rejected` (its `issues`)
   on the latest submission the gate passed; the pipeline writes nothing for a `submit_for_review` met by a closed
   link, so a cap of one gives one submission. `cost_usd`: the sum of `cost.call` with role `coder` whose `group`
-  and `link` match (row R2 of ui_launch_nav books them so; None while no booked call names the link). The snapshot
+  and `link` (the turn's own, above) match (row R2 of ui_launch_nav books them so; None while no booked call names the link). The snapshot
   sends links after the units, in the order they opened.
 - Stop (row S1 of ui_launch_nav, user report 7): one `stop` entity per run, `StopUpdate {state requested|stopping|
-  stopped|refused|cleared, steps [StopStep {kind requested|accepted|unit_ended|link_closed|notice|ended, at, text,
+  stopped|ended|cleared, steps [StopStep {kind requested|accepted|unit_ended|link_closed|notice|ended, at, text,
   unit, source}]}`, `at` the row's `created_at`. A `hitl.command` stop opens it (`requested`, `source`); the
-  `hitl.command.reply` for stop answers it (`accepted` true: step `accepted`, state `stopping`; otherwise state
-  `refused` and a `notice` step holding the run's reply); while it is `requested` or `stopping`, every `unit.end`
+  `hitl.command.reply` for stop answers it (step `accepted`, its `text` the reply, state `stopping`: production
+  accepts every /stop, one sent to a run already stopping or ending on a failure is answered "already stopping" or
+  "already ending" as accepted, so the fold has no refused state); while it is `requested` or `stopping`, every `unit.end`
   (`unit_ended`, its `instance` and `reason`, in ledger order), `pipeline.chain.stopped` (`link_closed`, its
   `holder`, the line's summary) and `hitl.notice` (`notice`, its text, the landing checklist) adds a step; a
-  `run.end` with status `stopped` ends it (`stopped`, step `ended`). A /stop sent while one is closing adds
-  nothing (the run refuses it); one after a refusal starts a new entity. `run.resume` clears it: the snapshot holds
+  `run.end` ends it, step `ended` (its `text` the end's `error`): state `stopped` for status `stopped`, `ended` for
+  any other status the stop met (a failure the run was already ending on, a finish); an end a resume attempt
+  refused (`refused`) closes nothing. A /stop sent while one is closing adds nothing (the run answers it already
+  stopping); one after the stop ended starts a new entity. `run.resume` clears it: the snapshot holds
   no stop and the stream sends one last `stop` update with state `cleared` and no steps (a state outside the
   closed set a snapshot holds). The run's own state is untouched: `RunUpdate.state` reads `running` until the
   run's `run.end`. The snapshot sends the stop after the links.
@@ -201,7 +218,9 @@ and keys it reads are module constants.
 **The event stream** (`stream.py`, row S2): `GET /api/runs/{run_id}/events` -> `text/event-stream`
 (`sse_starlette.EventSourceResponse`, pings every 15 s); a ledger not yet written is waited for (polled every
 `LEDGER_POLL_S` 0.2 s, up to `LEDGER_WAIT_S` 30 s for a run nobody holds, and as long as the run's process
-holds its lock (`run_access.is_running`: the store's start may take longer; row L1 of ui_launch_nav); ended early by
+holds its lock (`run_access.is_running`: the store's start may take longer; row L1 of ui_launch_nav; that wait has
+no bound of its own: a process that holds the lock and never writes a line keeps the stream open until the client
+disconnects, each open stream polling the ledger every `LEDGER_POLL_S`); ended early by
 the client's disconnect), then 404
 `{"reason": "no run <id>"}`. Each
 event: `event` = the update's type, `id` = its `seq`, `data` = the update's data JSON. A connection builds a
@@ -245,7 +264,11 @@ duplicate (409 `Duplicate`).
 - `GET /api/runs/{run_id}/links/{link}/activity` -> `LinkActivity {link, entries: [LinkEntry]}` (row K2 of
   ui_launch_nav; `link` the link id, URL-encoded, read to the route's end as a `path` parameter since a group holds
   a `/`): the link's own coder lines in ledger order (`fold.link_activity`, rows read by `run_access.rows_from`,
-  matched by `group` and `brief_id`). A `LinkEntry` is `{seq, at, kind}`: `text` (`coder.text`: `text`) or `tool`
+  matched by `group` and `brief_id`; the whole ledger is read and parsed on each request, since `rows_from` takes no
+  line filter: a `needles` argument there would let this route and `_launching` parse only the lines they read).
+  A session that starts again (`coder.session_start`, `pipeline.link.reopen`) answers no tool use of the one
+  before. `?after=<seq>` (integer, at least 0): only the entries written or completed after that sequence (an entry
+  whose result line came after it too: its result is news); the web keeps the link's `last_seq` it fetched at. A `LinkEntry` is `{seq, at, kind}`: `text` (`coder.text`: `text`) or `tool`
   (`coder.tool_use`: `tool`, `input`, and `result` and `is_error` when recorded: the Claude runtime writes a tool's
   result as a `coder.tool_result` line, joined to the oldest tool use of the link still without one; the Codex
   runtime's use holds its output, taken as the result). `seq` is the text's or the use's own line. Nothing is cut:
@@ -342,9 +365,10 @@ A socket file is never read as a running run. Each call uses a fresh client and 
 - `routes.PREFLIGHT` (`hitl.router.PREFLIGHT`, the launch ping's asker); `routes._waiting(summary)`;
   `routes._unit_session(run_id, instance)`, `_brief(entry)`, `_titles(run_id, instance)` (row SV).
 - `routes._launching(summary)`, `routes._item(summary)` (row L1).
-- `models.LinkUpdate`, `LinkSubmission`, `LinkStatus`, `LinkEntry`, `LinkActivity`; `fold.colead_of(holder, number)`,
-  `fold.link_activity(rows, link)`, `LINK_OPEN`, `LINK_REOPEN`, `LINK_CLOSED`, `CHAIN_STOPPED`, `LINK_ENDED`;
-  `fold._link_row`, `_submission`; `routes.activity`.
+- `models.LinkUpdate` (`number`, `colead`, `call`, `brief_index`, `last_seq`), `LinkSubmission`, `LinkStatus`,
+  `LinkEntry`, `LinkActivity`; `fold.colead_of(holder, number)`, `fold.link_activity(rows, link, after)`, `LINK_OPEN`,
+  `LINK_REOPEN`, `LINK_CLOSED`, `CHAIN_STOPPED`, `FILING_EVENT`, `BRIEF_ID`, `CODER_LINES`, `LINK_ENDED`, `_segment`;
+  `fold._link_row`, `_filed_by`, `_submission`; `routes.activity`.
 - `models.StopUpdate`, `StopStep`; `fold.HITL_NOTICE`, `STOP_ACTIVE`, `RunView._stop_row`.
 - `models.LaunchUpdate`, `LaunchCheck`, `LaunchState`, `CheckResult`; `fold.PREFLIGHT_PREFIX`, `PREFLIGHT_SUMMARY`,
   `LAUNCH_ENDED`; `fold._launch_row`, `_check`, `_count`.
@@ -434,3 +458,11 @@ A socket file is never read as a running run. Each call uses a fresh client and 
 - 2026-12-16 — Row S1 of ui_launch_nav: the `stop` stream entity (`StopUpdate`, `StopStep`), folded from the /stop command, its
   reply, `unit.end`, `pipeline.chain.stopped`, `hitl.notice` and `run.end` stopped; cleared by `run.resume` with a
   `cleared` update; the run's own state unchanged.
+- 2026-12-17 — Review fixes of ui_launch_nav (server): a link's `number` is run-wide per holder (production's co-lead
+  numbering, the co-lead named at the open); `LinkUpdate` gains `call`, `brief_index` (from `pipeline.chain.filing`)
+  and `last_seq`; `number` and `colead` are never null; the activity route takes `?after=` and no longer pairs a
+  result with a tool use of an earlier session; a restart's gate on an approved link is no new submission; the stop
+  closes with any `run.end` but a refused one (state `ended` new, `refused` removed: production accepts every /stop);
+  the fold's copied line names are pinned to production's. Open: the activity route and `_launching` parse the
+  whole ledger (needs `rows_from(..., needles=)` in `run_access`, a runtime change); results carry no id on the
+  coder's lines, so pairing is by order within a session.
