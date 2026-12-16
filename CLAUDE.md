@@ -204,7 +204,7 @@ criterion, scratch folder and the documents to read; this part holds what every 
   points at the main checkout, so run every test with `PYTHONPATH=<worktree>/src`. `config/orchestration.yaml` is machine-local and
   untracked (user 2026-12-05): `.worktreeinclude` copies the main checkout's into every worktree Claude Code makes
   (copy it by hand into one you make yourself); an agent's worktree branches from its spawner's HEAD
-  (`worktree.baseRef: "head"` in the checkout's untracked `.claude/settings.json`; Claude Code's default is
+  (`worktree.baseRef: "head"` in the tracked `.claude/settings.json`; Claude Code's default is
   `origin/main`, which here lags local `main`); a row adding a setting
   adds it to `orchestration.yaml.example` and sends main the line for the main checkout's copy.
 - **Plan files** (user ruling 2026-12-03; gitignored, in the main checkout's root): one **master plan** per session,
