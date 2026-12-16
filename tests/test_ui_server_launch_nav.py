@@ -308,3 +308,62 @@ def test_l2_guard_a_launch_line_names_productions_ledger_events():
     from ui.server import fold
 
     assert (fold.RUN_START, fold.RUN_END) == (RUN_START, RUN_END)
+
+
+# ── S1: a stop on the stream, step by step (user report 7; main's rulings 2026-12-16) ────────────────
+
+def _stops(events) -> list[Any]:
+    return [e.data for e in events if e.type == "stop"]
+
+
+#: A stop as production records it: the person's /stop through the UI socket and the run's answer, each unit
+#: ending leaf to root, the landing checklist, the run's end.
+STOP_LINES = [
+    ("unit.spawn", "root", {"instance": "root", "definition": "reviewer", "parent": None, "call": None}),
+    ("unit.spawn", "w", {"instance": "w", "definition": "analyst", "parent": "root", "call": "c1"}),
+    ("run.start", None, {"request": {"question": "q?"}, "ledger_format": 7}),
+    ("hitl.command", "human", {"command": "stop", "source": "ui", "text": "/stop"}),
+    ("hitl.command.reply", "human", {"command": "stop", "accepted": True,
+                                     "reply": "/stop received, cleaning up…"}),
+    ("unit.end", "w", {"instance": "w", "reason": "the run was stopped"}),
+    ("unit.end", "root", {"instance": "root", "reason": "the run was stopped"}),
+    ("hitl.notice", "human", {"text": "/stop landed; cleanup:\nchild units closed leaf to root ✓"}),
+    ("run.end", None, {"status": "stopped", "error": "run interrupted by human: human /stop."}),
+]
+
+
+@pytest.mark.xfail(strict=True, reason="row S1: a stop's steps stream from the ledger")
+def test_s1_a_stop_streams_requested_accepted_each_unit_ended_the_checklist_and_its_end(tmp_path, monkeypatch):
+    """From the person's /stop on: one ``stop`` entity whose steps are the request (its source), the run's
+    acceptance, each unit's end in the order the run ended them, the landing checklist and the run's end, each
+    at its ledger time; its state ``requested`` → ``stopping`` → ``stopped``. The run's own state stays
+    production's (main's call 1): running until ``run.end``."""
+    path = _ledger(tmp_path, monkeypatch)
+    rows = _write(path, STOP_LINES)
+    view, sent = _fold(rows)
+    stops = _stops(sent)
+    assert [s.state for s in stops] == ["requested", "stopping", "stopping", "stopping", "stopping", "stopped"]
+    last = stops[-1]
+    assert [step.kind for step in last.steps] == ["requested", "accepted", "unit_ended", "unit_ended", "notice", "ended"]
+    assert [step.unit for step in last.steps if step.kind == "unit_ended"] == ["w", "root"]
+    assert last.steps[0].source == "ui" and all(step.at for step in last.steps)
+    assert "leaf to root" in last.steps[4].text
+    (run,) = [e.data for e in view.snapshot() if e.type == "run"]
+    assert run.state == "stopped"
+    before_end = _fold(rows[:-1])[0]
+    assert [e.data.state for e in before_end.snapshot() if e.type == "run"] == ["running"]
+
+
+@pytest.mark.xfail(strict=True, reason="row S1: a stop refused, and a resume, end the stop entity")
+def test_s1_a_refused_stop_reads_refused_and_a_resume_clears_the_stop(tmp_path, monkeypatch):
+    """A /stop the run refuses reads ``refused`` with the run's words; a resumed run's snapshot holds no stop."""
+    path = _ledger(tmp_path, monkeypatch)
+    rows = _write(path, [*STOP_LINES[:3], ("hitl.command", "human", {"command": "stop", "source": "ui", "text": "/stop"}),
+                         ("hitl.command.reply", "human", {"command": "stop", "accepted": False,
+                                                          "reply": "the run is already stopping"})])
+    view, _ = _fold(rows)
+    (stop,) = _stops(view.snapshot())
+    assert stop.state == "refused" and stop.steps[-1].text == "the run is already stopping"
+    rows = _write(path, [*STOP_LINES[3:], ("run.resume", None, {})])
+    view, _ = _fold(rows)
+    assert _stops(view.snapshot()) == []
