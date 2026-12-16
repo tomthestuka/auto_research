@@ -148,7 +148,8 @@ channels, topologies) lives in react-query's cache. The open run's live view com
   (`FIT_MARGIN`: the mockup's 40px top to bottom and 32px left to right, widened on the sides the overlays hold).
   **Room beside a panel** (main's finding on the look shots, 2026-12-08, replacing row C's `fitPadding`; since row P1 the
   panel is a pane, so the map's own pane is the narrower one): `AgentMap`'s `beside` (both maps pass whether a panel is
-  open) and `panelView` set the view: the whole graph in the pane, at most zoom 1, when it reads there (`READABLE_ZOOM`
+  open **and the window is `xl` wide**: below `xl` the panel stands in the dock's place and the map's pane does not narrow;
+  the section shows it as `data-beside`) and `panelView` set the view: the whole graph in the pane, at most zoom 1, when it reads there (`READABLE_ZOOM`
   0.8); else at 0.8 with the selected node in the pane and no empty band beside the graph, the rest a pan away. While a
   panel is open the sidebar folds to its rail (`useSidebarChoice.folded`, never kept; the person may open it again), so
   at 1440px a two-column run tree fits whole beside the panel. Below `xl` the panel stands in the dock's place and the
@@ -279,14 +280,16 @@ null)` (idle for null), `useDesignSchemas()`, `useTemplates()`, `useChannels()`,
 stale).
 
 `useLinkActivity(runId, link | null)` (K3; `GET /api/runs/{id}/links/{link}/activity`, the id encoded whole; key
-`queryKeys.linkActivity`; refetched on each `link` update of that link in the store).
+`queryKeys.linkActivity`; fetched whole once, then each `link` update that moves the link's `last_seq` fetches only
+`?after=<the last_seq the data stands at>` and merges the entries by seq (a tool use gains its result in place); one
+fetch at a time, none while the whole fetch is in flight, none for an update that leaves `last_seq` alone).
 
 **`run/LinkPanel.tsx`** — `LinkPanel({runId, link, running, onOpenUnit})`, the content of the panel slot for `?link=<id>`
 (`RunPage` wraps it in a `FloatingPanel`, region `linkPanelLabel(link)` = "Link <n> <tool>"; an id the run does not
 hold reads "No coding link X in this run yet."). Header: label, status pill, spend, coder and toolkit. Tabs: **Brief**
-(`briefOf(holderSession, link)`: the item of the holder's `author_chain` call, matched by its `proposed_tool_name` to the
-link's tool, latest call wins; its science context, expected behaviour and observed issue; when the session holds no
-such call, it says so and shows the link line's facts), **Coder** (the activity: a `text` entry as markdown, a `tool`
+(`briefOf(holderSession, link)`: the item at `link.brief_index` of the `links` of the holder's `author_chain` call whose
+call id is `link.call` (as the server saw it filed); its science context, expected behaviour and observed issue; when no
+filing names the link or the session holds no such call, it says so and shows the link line's facts), **Coder** (the activity: a `text` entry as markdown, a `tool`
 entry collapsed under the tool's name with input and result inside), **CI** (each submission's gate and failing checks),
 **Review** (each submission's verdict and issues, "Open <co-lead>" opening its own session), **Commit** (the sha, else
 why none). It has no steer box.
@@ -300,7 +303,7 @@ unmount or a run change. Called by `AppShell` only. `reopenRunStream(runId)`: op
 `setConnection(runId, c)`, `reset(runId)`}; `RunViewState` {`run` (the stream's `RunUpdate`; read the whole
 summary through `useRunSummary`), `units` (by instance), `launch` (the stream's latest `LaunchUpdate`, null before one), `links` (`LinkUpdate` by id), `stop` (the latest `StopUpdate`; null
 before one and after `cleared`), `conversation` (in seq order), `lastSeq`, `connection`, `streamError`}; `epochs`, `reopen(runId)`;
-`isLaunching(launch, summary)` (the latest `launch` is not `started`; before any, the summary's `launching`); **`store/launched.ts`** — `useLaunched {questions, put(runId, question)}` (the question this browser launched, put by the new-run page on 201), `resetLaunchedStore()` (tests);
+`neverStarted(launch, summary)` (the latest `launch` is not `started`; before any, the summary's `launching`: the Launch region shows), `isLaunching(launch, summary)` (never started, not refused and `state` `running`: the pill, the title and the sidebar read Launching), `runSeq` (the seq of the last `run`/`end` event); **`store/launched.ts`** — `useLaunched {questions, put(runId, question), drop(runId)}` (the question this browser launched, put by the new-run page on 201 and kept in the tab's `sessionStorage` under `auto_research.launched.<runId>`, so a reload keeps it; dropped once the run's summary carries `question`), `useLaunchedQuestion(runId)`, `resetLaunchedStore()` (tests; clears the storage too);
 `emptyRunView()`, `resetRunViewStore()` (tests). `apply`: `run` and `end` merge, `error` keeps its reason, `unit` upserts by instance, `launch` and `stop` replace (`stop` with state `cleared` drops it), `link` upserts by id,
 `conversation` upserts by entry `seq` in seq order, `activity` only moves `lastSeq` (the highest seq applied). **`store/auth.ts`** — `useAuth {signedOut, setSignedOut}`. **`store/theme.ts`** —
 `useTheme {theme: light | dark, setTheme}`, `applyTheme()`, `THEME_KEY` (the key `public/theme-init.js` reads).
@@ -457,15 +460,24 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   `target="_blank"`, `rel="noopener noreferrer"`); "Resume" only when the summary's `resumable` is true; "Stop"
   while `running` (the page's one "Stop"). Both behind a `ConfirmPopover` ("Resume" / "Stop run"); resume →
   `resumeRun` (202), `reopenRunStream`, the run and runs-list queries refetched; stop → `stop`; a resume's refusal a
-  toast (`showError`). **Stop in progress** (S2): the button reads "Stopping…" and is disabled while the POST is in
-  flight and while the stream's `stop` is `requested` or `stopping`; a `role=status` named "Stop" reads "Sent to
+  toast (`showError`). **Stop in progress** (S2): the button reads "Stopping…" and is disabled while the run runs and the POST is in
+  flight or the stream's `stop` is `requested` or `stopping` (a run that ended is not stopping); a `role=status` named "Stop" reads "Sent to
   the run; waiting for it to take /stop", then the route's own words (`TalkReply.text`, or the error's), and, after a
-  failure (`ok: false`, 504 or any other), a "Retry stop" button; it is hidden once the stream's `stop` exists, unless
-  the request failed. **Resume in progress**: "Resuming…" (disabled) from the confirmation until the thread holds a
+  failure (`ok: false`, 504 or any other), a "Retry stop" button; it is hidden while the stream's `stop` is `requested` or `stopping`
+  (the card has the steps), and dropped when the stream's `stop` goes from a state to none (a resume, here or
+  elsewhere) or the thread shows a `resumed` divider after the stop was sent. **Resume in progress**: "Resuming…" (disabled) from the confirmation until the thread holds a
   `run` divider with `run: resumed` whose seq is above the stream's last seq at the click (a divider from an earlier
-  resume does not end it); a refused resume ends it with a toast. **Launching** (L3): while `isLaunching`, the
-  title is the question this browser launched (`useLaunched`), else "Launching run <id>", the pill reads
-  "Launching" and the map is replaced by `Launching`. The sidebar's open-run entry (and a listed run with
+  resume does not end it); a resume `resumeRun` refuses (a non-2xx) ends it with a toast, and so does a resume refused **after its 202**
+  (`run.resume.refused`, or the process dying before `run.resume`): the wait ends when the stream reports the run not
+  running with a `run`/`end` event after the seq at the click (`runSeq`), or the thread holds a notice from the run
+  starting "Resume refused" after it; a toast then shows the run's words (the notice's), else "The run did not
+  resume." (the server folds no notice for `run.resume.refused` yet, so the state ends it). **Launching** (L3): while
+  `isLaunching`, the title is the question this browser launched (`useLaunchedQuestion`), else "Launching run <id>", the pill reads
+  "Launching"; while the run has `neverStarted`, the map is replaced by `Launching`. A run that is no longer
+  running and never started keeps `Launching` with "The run's process ended before it started." (`role=alert`; a
+  refused launch shows its own error instead) and its title is the question or the run id. A run the first fetch
+  did not know yet (a 404 ahead of its ledger) reads "Loading the run…" while its stream is open, and the stream's
+  launch stands in for the missing summary (`useRunSummary`). The sidebar's open-run entry (and a listed run with
   `launching`) reads "Launching" instead of the state. "Commands" (its ⌘K hint, `aria-keyshortcuts`; the word visible
   from `xl`) opens the palette.
 - The palette (`CommandPalette`, row P) with the page's groups: "Run" ("Ask status" while running: `status({question:
@@ -487,21 +499,28 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   status legend (list "Status legend") with only the states the tree holds, each "<State> <count>"; a banner for a
   run not running (`role="status"`, the summary's `error` appended; two lines shown, the whole text on hover),
   centred in the room beside the chip. `beside` (a panel stands in the next pane) goes to `AgentMap`'s fit.
-- `Launching({runId})` (run/Launching.tsx; row L3), region "Launch", in place of the map while the run launches: the
+- `Launching({runId, running})` (run/Launching.tsx; row L3), region "Launch", in place of the map while the run has not started: the
   `launch` event's checks as list items named by the check (result and note), "<passed> of <total> checks passed"
   once summed, a refused launch's error as `role=alert`; at `started` the stream hook refetches the run and the runs
-  list and the map shows. `Stopping({runId})` (run/Stopping.tsx; row S2), region "Stopping", over the map from the
-  stream's `stop`: each step as a list item (its time, its words, "+<elapsed>" from the request), "Stopping · <elapsed>"
-  while the run closes, "Stopped at <time>" once it ended, "The run refused the stop" when it did; nothing before a
+  list and the map shows. `Stopping({runId, running})` (run/Stopping.tsx; row S2), region "Stopping", over the map from the
+  stream's `stop`, at most `min(24rem, 60%)` high with its list scrolling inside: each step as a list item (its time,
+  its words, "+<elapsed>" from the request), "Stopping · <elapsed>" while the run closes, "Stopped at <time>" once it
+  ended (collapsed: the steps behind the "Show steps" disclosure), "The run ended at <time>" when the run ended
+  while the stop still closed (no live timer), and likewise when the server's stop state is `ended` (the run ended
+  another way: a failure or a finish the stop met; the `ended` step's text is the end's error); nothing before a
   stop or after `cleared`.
-- Selection is the URL's `?unit=<instance>` (a node, the overseer chip): the unit's session in a `FloatingPanel` in
+- Selection is the URL's `?unit=<instance>` (a node, the overseer chip) or `?link=<id>` (a coding link's node): the
+  panel in a `FloatingPanel`, keyed on the selection (focus returns to the node that opened the current panel; the
+  frame remounts across a resize over 1280px, a residual) in
   `PanelSplit id="run"` (map | panel | dock; region "Session <instance>", header its `StatusDot` and name; one at a
   time; an instance the run does not hold yet reads "No unit named X in this run yet."). The panel area renders what
   the selection chooses (`RunView`'s `panel`: a link's panel takes its own branch there). Closing (the control, Escape,
-  the selected node again, the empty map, Back) clears the selection. **History** (module ui_launch_nav row N3): opening
+  the selected node or the overseer chip again, the empty map, Back) clears the selection. **History** (module ui_launch_nav row N3): opening
   from no selection pushes one entry marked `state.panel`, choosing another unit replaces it, closing goes back one
   entry (`navigate(-1)`) when the entry was pushed, else replaces the URL without `unit` (a panel opened by a link
-  closes in place); the palette's Agents item and a typed `/steer` follow the same rule (`select(id | null)`).
+  closes in place); the palette's Agents item and a typed `/steer` follow the same rule (`select(id | null)`). Below `xl` the open panel
+  covers the dock: a palette command whose hint belongs to the dock, and words it hands over (a "/" text naming no
+  command), close the panel first, so the dock shows them.
 - A coding link (row K3 of ui_launch_nav; user report 4) is one node: `treeOf(units, attended, asker, links = [])` adds
   `link:<id>` (`linkNodeId`), labelled "link <n> · <tool>" (`linkLabel`), with an edge from its holder, its
   status (`LINK_COLOUR` maps coding / checking / reviewing to working, committed / closed to filed, stopped, failed;
@@ -882,3 +901,15 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
 - 2026-12-16 — Row K3 of ui_launch_nav: a coding link is one node on the run map (`treeOf` links, `link:<id>`, the co-lead
   hanging from it) with its panel `run/LinkPanel.tsx` (`?link=<id>`, in the same panel slot and history as a unit's session: Brief from the holder's `author_chain`, Coder from
   `useLinkActivity`, CI, Review, Commit; no steer box); `runs[id].links` and the `link` event (W2 owns the full row).
+- 2026-12-16 — Review fixes of ui_launch_nav (web): a run that ended before it started stops "Launching" and says so
+  (`neverStarted` / `isLaunching`); a resume refused after its 202 ends "Resuming…" (`runSeq`, the run's refusal
+  notice); the stop button and the Stopping card hold only while the run runs, the card scrolls inside a bounded height and
+  collapses once stopped, the stream's stop hides the route's failure text, and the local stop reply is dropped at a
+  resume; below `xl` the dock-bound palette commands close the panel and the map's pane does not narrow
+  (`data-beside`); the panel frame is keyed on its selection, the overseer chip closes its panel; the launched
+  question lives in `sessionStorage`; a 404 ahead of a launching run's ledger shows loading, then the launch;
+  the setup clears the saved split layouts; narrow-width tests added.
+- 2026-12-17 — Review fixes of ui_launch_nav, after the server's: the Brief tab picks the item of the call that filed
+  the link (`link.call`, `link.brief_index`), not the first brief naming its tool; `useLinkActivity` fetches the whole
+  once, then `?after=` when `link.last_seq` moves, merging by seq; the stop state `refused` is gone (the server's
+  `ended`: the card reads "The run ended"). Types regenerated.

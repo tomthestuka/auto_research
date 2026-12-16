@@ -65,9 +65,9 @@ export function treeOf(units: UnitUpdate[], attended = true, asker: string | nul
   return { nodes: [...unitNodes, ...linkNodes], edges }
 }
 
-/** The overseer as a small chip: its status dot, name and cost, a button opening its inspector; what it does on
- *  hover. */
-function OverseerChip({ unit, selected, onSelect, live }: { unit: UnitUpdate; selected: boolean; onSelect(id: string): void; live: boolean }) {
+/** The overseer as a small chip: its status dot, name and cost, a button opening its inspector (closing it while selected); what it
+ *  does on hover. */
+function OverseerChip({ unit, selected, onSelect, live }: { unit: UnitUpdate; selected: boolean; onSelect(id: string | null): void; live: boolean }) {
   return (
     <section
       aria-label="Overseer"
@@ -77,7 +77,7 @@ function OverseerChip({ unit, selected, onSelect, live }: { unit: UnitUpdate; se
       <button
         type="button"
         aria-pressed={selected}
-        onClick={() => onSelect(unit.instance)}
+        onClick={() => onSelect(selected ? null : unit.instance)}
         className="flex h-7 items-center gap-1.5 rounded-full pr-2.5 pl-2 text-[12px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
       >
         <Eye aria-hidden="true" className="size-3.5 text-muted-foreground" />

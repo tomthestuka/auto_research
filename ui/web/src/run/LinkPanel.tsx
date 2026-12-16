@@ -33,24 +33,20 @@ function Label({ children }: { children: ReactNode }) {
 
 // ---------- Brief ----------
 
-/** The link's brief: the item of the holder's `author_chain` call (its `links` list) that names this link's tool, the
- *  latest such call when a tool was briefed twice. Null when the session holds none (not read yet, or no call). */
+/** The link's brief: the item at `link.brief_index` of the `links` list of the holder's `author_chain` call whose call
+ *  id is `link.call` (the call the server saw file it). Null when no filing names the link, or the session does not
+ *  hold that call or item yet. */
 export function briefOf(session: UnitSession | undefined, link: LinkUpdate): Record<string, unknown> | null {
-  if (!link.tool) return null
-  let found: Record<string, unknown> | null = null
+  if (!link.call || link.brief_index == null) return null
   for (const turn of session?.turns ?? []) {
     for (const entry of turn.entries ?? []) {
-      if (entry.kind !== 'tool_call' || entry.name?.split('.').at(-1) !== 'author_chain') continue
+      if (entry.kind !== 'tool_call' || entry.call_id !== link.call) continue
       const items = entry.arguments?.links
-      if (!Array.isArray(items)) continue
-      for (const item of items) {
-        if (item && typeof item === 'object' && (item as { proposed_tool_name?: unknown }).proposed_tool_name === link.tool) {
-          found = item as Record<string, unknown>
-        }
-      }
+      const item = Array.isArray(items) ? items[link.brief_index] : undefined
+      return item && typeof item === 'object' ? (item as Record<string, unknown>) : null
     }
   }
-  return found
+  return null
 }
 
 const BRIEF_FIELDS: [string, string][] = [
