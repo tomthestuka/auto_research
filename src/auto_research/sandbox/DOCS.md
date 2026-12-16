@@ -1254,7 +1254,9 @@ production symptom in miniature.
 
 Both stream the same `coder.*` events (`coder.session_start`, `coder.text`, `coder.tool_use`,
 `coder.tool_result`, `coder.turn_end`), which is what makes two harnesses comparable inside one
-campaign.
+campaign. A `coder.tool_use` line carries the vendor's `id` of the call (Claude: `ToolUseBlock.id`; Codex: the item's
+`id`) and Claude's `coder.tool_result` line the `tool_use_id` it answers, so a result is joined to its call by id even
+when an earlier call was never answered; Codex's use line holds its own output and has no result line.
 
 **Not every pairing is proven.** `UNVERIFIED_PAIRINGS` marks the ones configured correctly and
 never run against the real service, and `check_coder_harness_supported` raises a
@@ -2717,3 +2719,5 @@ says otherwise.
   run's `-m` statically; a data mark it cannot pin to one test (one inside a `pytest.param`) is kept and fetched
   (conservative: a set is never missed, a run may fetch a set its selection does not run).
 - 2026-12-16 — Row R2 (module ui_launch_nav): both coder harnesses book their spend with `coder.events.link_of(self._monitor)`, so a coder's `cost.call` carries `group` and `link` (the link's `coder.session_start` values).
+- 2026-12-17 — Row R3 (module ui_launch_nav): both coder harnesses record the call's `id` on `coder.tool_use` and Claude's
+  `coder.tool_result` records `tool_use_id`; additive, no `LEDGER_FORMAT` bump (the UI fold joins by them).

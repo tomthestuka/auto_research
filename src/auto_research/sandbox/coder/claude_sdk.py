@@ -317,7 +317,7 @@ async def _drive_author(
                     await emit(
                         monitor, "coder.tool_use", level=7,
                         summary=f"coder → {block.name}",
-                        data={"tool": block.name,
+                        data={"id": block.id, "tool": block.name,
                               "input": json.dumps(block.input, default=str, sort_keys=True)},
                     )
         elif isinstance(msg, UserMessage):
@@ -329,7 +329,8 @@ async def _drive_author(
                     await emit(
                         monitor, "coder.tool_result", level=7,
                         summary=f"coder tool result{' (error)' if block.is_error else ''}",
-                        data={"is_error": bool(block.is_error), "text": text},
+                        data={"tool_use_id": block.tool_use_id, "is_error": bool(block.is_error),
+                              "text": text},
                     )
         elif isinstance(msg, ResultMessage):
             turn_usd = await _record_coder_cost(msg, coder_model, billed, link_of(monitor))

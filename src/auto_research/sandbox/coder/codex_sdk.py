@@ -678,7 +678,7 @@ class CodexBackend(CodingPipeline):
         return method in _TERMINAL_TURN_METHODS
 
     async def _record_tool_item(self, root: Any, kind: str) -> None:
-        data: dict[str, Any] = {"tool": kind}
+        data: dict[str, Any] = {"id": getattr(root, "id", None), "tool": kind}
         summary = f"coder → {kind}"
         if kind == "commandExecution":
             command = str(getattr(root, "command", "") or "")

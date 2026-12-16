@@ -270,8 +270,9 @@ duplicate (409 `Duplicate`).
   before. `?after=<seq>` (integer, at least 0): only the entries written or completed after that sequence (an entry
   whose result line came after it too: its result is news); the web keeps the link's `last_seq` it fetched at. A `LinkEntry` is `{seq, at, kind}`: `text` (`coder.text`: `text`) or `tool`
   (`coder.tool_use`: `tool`, `input`, and `result` and `is_error` when recorded: the Claude runtime writes a tool's
-  result as a `coder.tool_result` line, joined to the oldest tool use of the link still without one; the Codex
-  runtime's use holds its output, taken as the result). `seq` is the text's or the use's own line. Nothing is cut:
+  result as a `coder.tool_result` line, joined to the tool use whose `id` its `tool_use_id` names while that use is
+  still without a result; a result naming none, or a ledger written before the ids, takes the oldest use of the
+  session still without an id and without a result; the Codex runtime's use holds its output, taken as the result). `seq` is the text's or the use's own line. Nothing is cut:
   an entry is as long as the ledger line. 404 for an absent run and for a link the run never opened.
 - `GET /api/runs/{run_id}/units/{instance}/session` -> `UnitSession` (no turns for an unknown instance); 404 for
   an absent run. It is `run_access.session`'s `SessionView`, each entry a `UnitSessionEntry` (its
@@ -466,3 +467,6 @@ A socket file is never read as a running run. Each call uses a fresh client and 
   the fold's copied line names are pinned to production's. Open: the activity route and `_launching` parse the
   whole ledger (needs `rows_from(..., needles=)` in `run_access`, a runtime change); results carry no id on the
   coder's lines, so pairing is by order within a session.
+- 2026-12-17 — Row R3 of ui_launch_nav: `link_activity` joins a `coder.tool_result` to its call by id (`tool_use_id` = the
+  use's `id`), so a call left unanswered by an interruption no longer takes a later call's result; lines without ids keep
+  the pairing in order within a session.
