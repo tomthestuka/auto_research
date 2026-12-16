@@ -132,40 +132,35 @@ handle, a misquoted span) and assert no unfiled artifact, silent exit or ungroun
 
 ## 3. Coding-agent contract (read this every session)
 
-**Start of session:** read this file (loaded at start), the rules and reference files §0 maps to your work, and the `DOCS.md` of every module you will touch (and its parents); state
-in one or two sentences what you will change and which `DOCS.md` files you will update. **Hard rules:**
+**Start of session:** read this file (loaded at start), the rules and reference files §0 maps to your work, and the
+`DOCS.md` of every module you will touch (and its parents); state in one or two sentences what you will change and
+which `DOCS.md` files you will update. **The way of working** (main, coordinators, coders, review and triage, plan
+files and the board, worktrees, replies, handoffs, log audits, live-run discipline) is the `dev-conventions` plugin
+(`/home/tomth/AR/dev-conventions`, enabled here: its skill, agent templates and hooks) with the user-level
+`~/.claude/CLAUDE.md` (user ruling 2026-12-16); this section holds what is particular to auto_research.
+
+**Hard rules:**
+- **Main** hands each module to a `dev-conventions:coordinator`, spawns no coder itself, merges module branches and
+  rules design findings; it loads the `dev-conventions` skill before coordinating.
 - **Wheel first outside the core delta** (§1, minimal maintenance surface): a plan, a row's API or a review fix
   that hand-builds infrastructure, a client, error classification or retry names the wheel it checked and why that
   wheel falls short; main rejects one that does not.
-- **Plan and debate before coding**, to convergence with the human, **except** when the human told or permitted you to
-  proceed (a go-ahead, an approved plan, a change waved on). Use a plan mode where offered. Reading and searching to form
-  the plan are always allowed.
-- **Git: read and write, never destructive** (ruling 2026-11-28, both repos; replacing 2026-11-21's read-only rule):
-  `add`, `commit`, creating a branch or worktree and other non-force operations are allowed; never `reset --hard`, a
-  force push, deleting a branch or tag, rewriting history, `clean -f`, dropping a stash, or a checkout or restore that
-  discards work; the one deletion allowed is a merged row's worktree and branch, removed by its coordinator at the merge with
-  `git worktree remove` and `git branch -d` (no force; user ruling 2026-12-16). Stage explicit paths (never a secret); push only when the human asks; summarise what changed in
-  which files. (The runtime's git workflow, P2 §9.9, is application code.)
-- **Keep every `DOCS.md` synced** in the same session, with a changelog entry (out-of-sync docs are a bug), and
-  **`README.md`** whenever a change touches what it describes; a change is not complete until the README reflects it
-  (a precise edit). The README is for users (rulings 2026-11-28, 2026-11-30): what the system does and how to install,
-  configure and run it, what works today and what is not yet available, in user terms; never dev material (test
-  tiers and conventions, step numbers, row codes, rulings, plan files, a roadmap, how agents work on the code: those
-  live here and in the module `DOCS.md`).
-  **No model identifiers in code** ([§6](.claude/rules/models.md#6-config-driven-model-registry)); **no secrets committed** (`.env` +
-  `.env.example`); **minimal code**.
-- **Never leak governance files into runtime:** this repository's `CLAUDE.md` and `DOCS.md` files never enter a runtime
-  model's context; prompts come only from `prompts/` (§4). A toolkit's own `CLAUDE.md`/`AGENTS.md` is its contract,
-  readable by every unit that works on or uses it (ruling 2026-11-18).
+- **Git** (rulings 2026-11-28, 2026-12-16): read and write in both repos, never destructive (user-level rules); the
+  one deletion allowed is a merged row's worktree and branch, removed by its coordinator at the merge. The runtime's
+  git workflow (P2 §9.9) is application code.
+- **Keep every `DOCS.md` synced** (§5) in the same session, and **`README.md`** whenever a change touches what it
+  describes, a precise edit (rulings 2026-11-28, 2026-11-30): for users, never dev material (test tiers and
+  conventions, step numbers, row codes, rulings, plan files, a roadmap, how agents work on the code: those live here
+  and in the module `DOCS.md`); CLAUDE.md and the README are main's: other agents send main the wording. **No model identifiers in code** ([§6](.claude/rules/models.md#6-config-driven-model-registry));
+  **no secrets committed** (`.env` + `.env.example`); **minimal code**.
+- **Never leak governance files into runtime:** this repository's `CLAUDE.md`, its mapped files and `DOCS.md` files
+  never enter a runtime model's context; prompts come only from `prompts/` (§4). A toolkit's own `CLAUDE.md`/`AGENTS.md`
+  is its contract, readable by every unit that works on or uses it (ruling 2026-11-18).
 - **Positive actions only** in runtime prompts and in what a model reads (tool and field descriptions): state what to do;
   turn each prohibition into its action. Sanctioned prohibitions: this rule, and the **no-fabrication ban** ("never
   fabricate data/results/citations", the banned vocabulary), kept explicit because it is safety-critical.
-- **Consult the human before fixing the unexpected** (a failure, tooling oddity, ambiguous runtime behaviour, suspected
-  dependency issue): collect the minimal facts and ask before any fix, workaround or architectural change.
-- **A stateless adversarial review after every module change:** a fresh agent with no memory of the session attacks the
-  code (weaknesses; shortcuts: a check that cannot fail, a fallback hiding a failure, a test double standing in for the
-  thing under test; tradeoffs). Fix every confirmed finding in scope and re-run the tests; the human sees what was
-  fixed, what was rejected and why, and the findings needing a ruling, each ruled before the next module begins.
+- **A stateless adversarial review after every module change** (the skill's Review): the human sees what was fixed,
+  what was rejected and why, and the findings needing a ruling, each ruled before the next module begins.
 - **Every test drives the module API:** production logic through its own entry points and wiring; fake only what lies
   outside the code under test (a provider's network, a clock); build every role, handle or provider through the
   functions the run path calls. A test sends a control action (`/stop`, `/steer`, `/status`, a resume) through the
@@ -187,6 +182,11 @@ in one or two sentences what you will change and which `DOCS.md` files you will 
 - **Every test is classified and each tier runs at its point** (ruling 2026-11-21, [§10](.claude/rules/testing.md#10-tech-stack--conventions)):
   quick (unmarked), full (`slow`) or live (`live`) when it lands; quick while building, the full suite plus
   `tests/invariants` when a module is complete (before its review and report), live cells at a step's end.
+- **Schemas:** one concept, one field (never a look-alike pair such as `first_link` + `additional_links`); a rule the
+  schema cannot express (at least one item) lives in our validator, never in a cardinality keyword; guidance lives in
+  `Field(description=...)`; a declared tool stays declared, gated by an `is_error`.
+- **Config:** a small tuning number is a setting in `config/orchestration.yaml` beside its family, its reason in
+  `config/DOCS.md`; a config file carries one terse line per comment.
 
 **Phase 3 additions:**
 - **Generalize, don't extend:** move role-specific code behind the unit and its definition; add no capability a
@@ -195,93 +195,23 @@ in one or two sentences what you will change and which `DOCS.md` files you will 
   unchanged, and one live cell per role whose wiring moved. The oracle is `pytest tests/invariants`; a step rewrites only
   `tests/invariants/drivers.py` (and `test_drivers.py`); a strict xfail naming that step must pass and loses its marker.
 - **Claim before editing shared code** (born of the environments stream, which shares the sandbox and execution code):
-  parallel agents claim symbols on their module plan's board (below), edit only what they own, and keep the
-  environments stream's settled decisions ([§9.6](.claude/rules/sandbox.md#96-execution-sandbox-and-environments-per-unit)).
+  parallel agents claim symbols on their module plan's board, edit only what they own, and keep the environments
+  stream's settled decisions ([§9.6](.claude/rules/sandbox.md#96-execution-sandbox-and-environments-per-unit)).
 
-**Coding subagents** (rulings 2026-11-09 → 11-30). The coordinating session (**main**) holds the plan, its build-status
-table and every ruling; a coding subagent builds one row of it. Main's brief names the row, its owned regions, exit
-criterion, scratch folder and the documents to read; this part holds what every brief would repeat.
-- **A coordinator per module, tests first** (user ruling 2026-12-03): main hands each module (a plan's set of rows) to a
-  coordinator. Before any row's coding starts, the coordinator defines each row's API (entry points, signatures, the
-  ledger lines and records it writes) and writes the rows' tests against it, each marked `xfail(strict=True)` naming its
-  row; then it spawns one `dev-conventions:coder` per row (rows sharing code go to one coder in sequence; rows run at
-  once share no owned region); main spawns no coder itself (user ruling 2026-12-16). The markers come off when the
-  module's coding is done.
-  The coordinator merges the rows onto its module branch and reports to main, which merges and rules. The coordinator
-  keeps its module plan current (build status, board, log, rulings) at each row's start, merge and ruling, writing the
-  main checkout's file directly (user ruling 2026-12-04); main keeps the master plan.
-  Rules learned from the first module (user ruling 2026-12-03, `logs/dev/reviews/store_liveness_test_team.md`):
-  - **Signals and size before tests:** a row's API names the wheel's or server's signal each decision reads (an
-    exception class, a status, a ping, a lock), and the coordinator sends main each row's behaviours, states and
-    settings, one line each; tests are written once main has ruled the size. A test pins our decision on that signal,
-    never the wheel's own behaviour.
-  - **Tests that can fail:** the coordinator mutation-checks its tests before the rows start (each strict xfail fails on
-    today's code for the reason its name gives, or its docstring calls it a guard); a test for a reported defect
-    reproduces it first; a test of a timeout or a retry budget asserts the elapsed time's upper bound.
-  - **Commit hygiene:** the markers come off in a commit that changes nothing else, the suite passing there; a row that
-    changes its API updates the API document and the coordinator's tests in the same commit, naming the finding; a
-    row's reply names each test it added after its code.
-  - **One scaffold:** a test needing a harness another test built reuses its helper (`tests/` helpers, on `HELPERS`).
-  - **A report-only agent** returns its report's text in its reply: a gitignored file in an unchanged worktree is
-    removed with it.
-- **Worktree:** work in the git worktree you were started in and commit on its branch; main merges. The editable install
-  points at the main checkout, so run every test with `PYTHONPATH=<worktree>/src`. `config/orchestration.yaml` is machine-local and
-  untracked (user 2026-12-05): `.worktreeinclude` copies the main checkout's into every worktree Claude Code makes
-  (copy it by hand into one you make yourself); an agent's worktree branches from its spawner's HEAD
-  (`worktree.baseRef: "head"` in the tracked `.claude/settings.json`; Claude Code's default is
-  `origin/main`, which here lags local `main`); a row adding a setting
-  adds it to `orchestration.yaml.example` and sends main the line for the main checkout's copy.
-- **Plan files** (user ruling 2026-12-03; gitignored, in the main checkout's root): one **master plan** per session,
-  `tmp_plan_master_<name>.md` (the session's goals, its modules and their status, main's rulings, and the machine's
-  one "Suite running" line); one **module plan** per module, `tmp_plan_module_<name>.md` (the module's rows, each row's
-  API and tests, the build status table, its rulings, and at the bottom its **board**: claims by symbol and an
-  append-only log). No other root `tmp_*` file but the two handoffs and living research (`tmp_landscape_*`); a closed
-  module's plan moves to `logs/dev/archive/tmp_<date>/`.
-- **The board:** claim your regions by symbol in your module plan's board before editing, edit only what you claim,
-  release at the end. A board you cannot write is main's to update: send main the line.
-- **Toolkit:** edit `research_toolkit` only where your row names it, on its authoring branch; the toolkit never imports
-  `auto_research`.
-- **Secrets:** check that a secret file exists, never open it; name a variable, never print its value.
-- **Tests:** mutation-check every new test (break the code it guards, see it fail, restore). Tiers (§10, `.claude/rules/testing.md`): quick
-  `pytest tests -m "not live and not slow" --ignore=tests/invariants -n 4`, full `pytest tests -m "not live" -n 4`,
-  oracle `pytest tests/invariants -n 4`, live only with `--live -rs`. One full suite or oracle runs at a time on this machine: take the board's "Suite running" line first, and run
-  targeted and quick tests at `-n 2` while several agents build. A failure in a region you do not own is reported, never
-  fixed; the known failures are in §13 (`.claude/reference/loose_ends.md`, "Known non-live failures" and
-  "Flaky under load").
-- **Docs:** update your modules' `DOCS.md` (interfaces and a changelog line at the bottom). CLAUDE.md and README are
-  main's: send main the wording.
-- **Config files:** one terse line per comment; the reason goes in `DOCS.md`.
-- **Schemas:** one concept, one field (never a look-alike pair such as `first_link` + `additional_links`); a rule the
-  schema cannot express (at least one item) lives in our validator, never in a cardinality keyword; guidance lives in
-  `Field(description=...)`; a declared tool stays declared, gated by an `is_error`.
-- **Provider rules** come from each touched provider's documentation, cited beside the code, and are confirmed by a live
-  round trip; an error message names a symptom, never the rule.
-- **Inherited explanations** (a note, docstring, changelog, memory, a reviewer's claim) are hypotheses: re-derive one from
-  the code, config or ledger before repeating or acting on it.
-- **A property the system claims and lacks is a bug:** fix its root cause and verify end to end; keep the claim's wording.
-- **The review** (the clause above; user ruling 2026-12-16: the coordinator owns it) is one `dev-conventions:reviewer`
-  the coordinator spawns on the merged module diff (two for a very large diff, split by area), given the diff range,
-  the module plan's rows and rulings, the threat model and where to attack first, the trust boundary (`provenance`,
-  `guard`, `units`, `store`, `sandbox`) first; it runs on Opus at effort medium. The coordinator
-  triages every finding and files the review as `logs/dev/reviews/<module>.md` in the main checkout (a review is a dev
-  log, never a root `tmp_*` file; user 2026-12-02). A coder spawns no reviewer.
-  - Threat model: honest LLM agents and coders under deadline pressure, not attackers; the bounding structure is the
-    jail, read-only `.git`, the decorrelated co-lead and the human merge; security is set aside.
-  - Fix every confirmed finding that can change a result (a wrong or lost record, a wrong verdict, lost human words, a
-    silent exit, a check or test that cannot fail, a hang), then re-run the tests.
-  - Record a hostile-actor or implausible-fault finding as a one-line residual with its justification.
-- **Templates and gates** (user rulings 2026-12-16; plugin `dev-conventions`, `/home/tomth/AR/dev-conventions`,
-  enabled for this project): agents are spawned from its templates, `coordinator` (Opus), `coder` (Sonnet, effort
-  high, its own worktree, compacting at 400k), `reviewer` (Opus, effort medium, read-only, without CLAUDE.md), `reader` (Haiku, one ledger
-  or log slice), `researcher` (Sonnet); a brief to a template that skips CLAUDE.md restates the rules it needs. A coder
-  finishes only with its tree committed and `scripts/agent_gate` passing (the quick tier of every test file changed
-  since main, a strict xfail that passes counted as passing); a whole-file read over 2,000 lines and destructive git
-  are refused, and a Bash output over 300 lines reaches the model as its head and tail.
-- **Main rules design:** send main each behavioural, design or tradeoff finding (one line and your recommendation) and
-  wait for the ruling. A design question the rulings leave open, or a permission denial: stop and report it.
-- **Reply** in at most 12 lines: what was built; test counts (quick, full, oracle) with each failure named; mutation
-  checks; findings awaiting a ruling (a coordinator: the review's fixed, rejected with the reason, and awaiting a
-  ruling); branch and commits; files changed.
+**Bindings** (the values the `dev-conventions` skill names by role):
+
+| Binding | auto_research |
+|---|---|
+| Plan files | the main checkout's root (the handoff's working rules at its top): `tmp_plan_master_<name>.md` (with the "Suite running" line), `tmp_plan_module_<name>.md`; handoffs `tmp_handoff_run_todos.md`, `tmp_handoff_closed.md`; living research `tmp_landscape_*`; closed plans to `logs/dev/archive/tmp_<date>/` |
+| Tests | quick `pytest tests -m "not live and not slow" --ignore=tests/invariants -n 4`; full `pytest tests -m "not live" -n 4`; oracle `pytest tests/invariants -n 4`; live only with `--live -rs`; at `-n 2` while several agents build; in a worktree with `PYTHONPATH=<worktree>/src` (the editable install points at the main checkout) |
+| Known failures | §13, `.claude/reference/loose_ends.md` ("Known non-live failures", "Flaky under load") |
+| Worktrees | `worktree.baseRef: "head"` in the tracked `.claude/settings.json` (Claude Code's default, `origin/main`, lags local `main` here); `.worktreeinclude` copies the machine-local `config/orchestration.yaml` (user 2026-12-05); a worktree made by hand gets it copied by hand; a row adding a setting adds it to `orchestration.yaml.example` and sends main the line for the main checkout's copy |
+| Guards | the plugin's hooks refuse a whole-file read over 2,000 lines and destructive git, and cut a Bash output over 300 lines to its head and tail |
+| Coder stop gate | `scripts/agent_gate`: the quick tier of every test file changed since `main`; a strict xfail that passes counts as passing; unbuilt strict xfails and a source change with no test are a note shown once |
+| Review | the trust boundary attacked first: `provenance`, `guard`, `units`, `store`, `sandbox`; the threat model's bounding structure: the jail, read-only `.git`, the decorrelated co-lead and the human merge; filed as `logs/dev/reviews/<module>.md` in the main checkout (a dev log, never a root `tmp_*` file; user 2026-12-02) |
+| Logs | a run's ledger `ledgers/<run_id>/monitor.jsonl` and its receipts, audited by `reader` windows; dev logs, live outputs, usage and cost under `logs/dev/` |
+| Toolkit | `research_toolkit` is edited only where a row names it, with the user's approval for that task (never carried over; offer "edit research_toolkit directly" as an option), on its authoring branch; its reliability-bearing modules are built by the user and a build agent, never the runtime coder; never add `-e ../research_toolkit` to `environment.yml`; the toolkit never imports `auto_research` |
+| Live spend | the user's own keys (§13 "This machine"): keep it deliberate and reported, each cell audited before it spends |
 
 ## 5. `DOCS.md` convention (every module/folder)
 

@@ -360,3 +360,9 @@ periods, one clause per ruling; detail in git history.
   `orchestration.yaml`; model rules on `preflight.py`, `sandbox/coder/`, `harness/`; toolkits on `units/`; provenance
   on `prompts/`); the §0 map generated from the headers; tier commands and the known-failures file named in §3;
   rules re-read after a compaction; anchors repointed to the files now holding them.
+- 2026-12-16 — **Working conventions moved to the `dev-conventions` plugin** (user go): the generic rules of §3 and of
+  19 memory items now live in its always-on `user/CLAUDE.md` (linked as `~/.claude/CLAUDE.md`), its
+  `dev-conventions` skill and its agent templates; §3 keeps auto_research's rules, a Main line and a **Bindings**
+  table (plan files, tests, known failures, worktrees, gate, guards, review, logs, toolkit, live spend); live-cell
+  wiring rules to `testing.md`, the collector-test rule to `models.md`. A stateless "nothing lost" check found 23
+  gaps (git deletion loosened, main's rules on-demand only, board rules weakened, dropped how-tos), all fixed.

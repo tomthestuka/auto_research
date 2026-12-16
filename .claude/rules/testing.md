@@ -73,3 +73,10 @@ paths:
   seeded defects), never in a model's instructions.
 - **Development logs:** anything emitting logs, live outputs, usage or cost writes under `logs/dev/` (JSONL plus a
   Markdown summary); local artifacts, not runtime memory.
+- **Wire, meter, preserve, probe** (moved from working memory 2026-12-16): a live cell wires each role through the run
+  path's own lines (a mis-wired role reads as a weak model); installs the cost meter inside the task
+  (`install_cost_meter(run_id=, monitor=)`, else the run reports no cost); preserves its artifact before asserting
+  (`git bundle create <log>/<run>_ai.bundle <branch>` beside the ledger: pytest keeps only three tmpdirs); asserts the
+  invariant, not a naming guess (a commit's file list, not a `test_<tool>*.py` glob). A probe checks each actor's own
+  capability (exit codes, its own words), not stage coverage; one draw is not validation; a live cell's seat is also
+  built in a free deterministic test.

@@ -59,3 +59,6 @@ with any provider (no routing framework).
   response cut at the output limit, or stopped as a refusal, runs none of its unfinished or refused calls.
 - **Phase 3:** a unit's model is its definition's `model` role; a new definition adds a role entry. The decorrelation
   rule is checked for every unit granted the pipeline (§9.7).
+- **A provider-limit 400 earns a collector test** (user 2026-11-30, moved from working memory 2026-12-16): a quick test
+  builds every structured output through production's builders and checks the documented limit, guarded by an AST scan
+  that every strict or output-schema site is covered (`tests/test_schema_limits.py`).
