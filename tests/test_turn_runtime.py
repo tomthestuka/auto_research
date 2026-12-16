@@ -33,3 +33,20 @@ def test_r1_a_turn_on_our_own_loop_records_auto_research(tmp_path):
 @pytest.mark.xfail(strict=True, reason="row R1: the turn start names its runtime")
 def test_r1_a_turn_on_an_agent_runtime_records_the_runtime_its_member_names(tmp_path):
     assert _runtimes(tmp_path, SESSION_LEG) == [SESSION_LEG]
+
+
+@pytest.mark.slow
+@pytest.mark.xfail(strict=True, reason="row R2: the coder's booked calls name their link")
+def test_r2_a_coders_booked_calls_name_their_link(tmp_path):
+    """Row R2 (user report 4, main's call 3): the coding pipeline books its coder's calls under the holder
+    (role ``coder``); each names the link it served (``group``, ``link``, the link's ``coder.session_start``
+    values), so the agent map shows spend per link. One approved link of the freeze suite's lead
+    (``drivers.run_chain``)."""
+    from tests.invariants import drivers as d
+
+    chain = asyncio.run(d.run_chain(tmp_path))
+    rows = chain.run.ledger_events()
+    (started,) = [r["data"] for r in rows if r["event"] == "coder.session_start"]
+    booked = [r["data"] for r in rows if r["event"] == "cost.call" and r["data"].get("role") == "coder"]
+    assert booked, "premise: the coder's calls are booked"
+    assert {(b.get("group"), b.get("link")) for b in booked} == {(started["group"], started["link"])}
