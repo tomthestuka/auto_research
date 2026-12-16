@@ -23,9 +23,6 @@ import pytest
 from auto_research import toolkit_contract
 from tests.test_toolkit_ci import _check, _config, _toolkit
 
-DS1 = pytest.mark.xfail(strict=True, reason="DS1: data sets declared in ci.yaml, pinned at launch")
-DS2 = pytest.mark.xfail(strict=True, reason="DS2: the CI store seeds pinned data sets")
-DS3 = pytest.mark.xfail(strict=True, reason="DS3: config test_data and TOOLKIT_DATA_<NAME> retired")
 
 _JOBS = "jobs:\n  - name: support\n    tests: [support/tests/]\n    env: archive\n"
 _SETS = ("data_sets:\n"
@@ -45,7 +42,6 @@ def _pin(name: str = "demo_rows", **record):
 # ── DS1: the declaration ──────────────────────────────────────────────────────────────────────────
 
 
-@DS1
 def test_ci_yaml_declares_data_sets_by_catalog_entry_read_from_the_launch_commit(tmp_path):
     root = _toolkit(tmp_path, _JOBS + _SETS)
     contract = toolkit_contract.bind(_config(root))[0]
@@ -56,7 +52,6 @@ def test_ci_yaml_declares_data_sets_by_catalog_entry_read_from_the_launch_commit
     assert ci.sha256 == hashlib.sha256((_JOBS + _SETS).encode()).hexdigest()
 
 
-@DS1
 @pytest.mark.parametrize("sets, needle", [
     ("data_sets:\n  Demo-Rows: {bucket: a, kind: k, subject: s}\n", "Demo-Rows"),
     ("data_sets:\n  rows: {bucket: a, kind: k}\n", "subject"),
@@ -75,7 +70,6 @@ def test_a_data_set_declaration_that_is_not_one_catalog_entry_is_the_files_probl
     assert not ci.data_sets
 
 
-@DS1
 def test_the_launch_refuses_a_data_mark_its_toolkits_ci_yaml_does_not_declare(tmp_path):
     root = _toolkit(tmp_path, _JOBS + _SETS.replace("demo_rows", "demo_cols"),
                     extra={"demo_utils/tests/test_rows.py": _DATA_TEST})
@@ -87,7 +81,6 @@ def test_the_launch_refuses_a_data_mark_its_toolkits_ci_yaml_does_not_declare(tm
         _check("toolkit_data_sets")()
 
 
-@DS1
 def test_the_launch_refuses_a_declared_data_set_the_store_does_not_hold_naming_how_to_store_it(tmp_path):
     root = _toolkit(tmp_path, _JOBS + _SETS, extra={"demo_utils/tests/test_rows.py": _DATA_TEST})
     toolkit_contract.bind(_config(root))
@@ -100,7 +93,6 @@ def test_the_launch_refuses_a_declared_data_set_the_store_does_not_hold_naming_h
     assert "store produce" in text and "ingest" in text and "demo_rows" not in text, text
 
 
-@DS1
 def test_the_launch_passes_when_every_mark_is_declared_and_every_set_is_pinned(tmp_path):
     root = _toolkit(tmp_path, _JOBS + _SETS, extra={"demo_utils/tests/test_rows.py": _DATA_TEST})
     toolkit_contract.bind(_config(root))
@@ -110,7 +102,6 @@ def test_the_launch_passes_when_every_mark_is_declared_and_every_set_is_pinned(t
     assert toolkit_contract.declared_data_sets(toolkit_contract.toolkits()[0]) == pins
 
 
-@DS1
 def test_outside_a_launch_no_data_set_is_bound(tmp_path):
     """A gate run by hand (a test, a benchmark) has no pins, as it has no declared CI."""
     toolkit_contract.reset()
@@ -119,7 +110,6 @@ def test_outside_a_launch_no_data_set_is_bound(tmp_path):
     assert toolkit_contract.declared_data_sets(contract) == {}
 
 
-@DS1
 @pytest.mark.slow
 def test_the_launch_pins_each_declared_data_set_to_its_current_product_and_names_the_missing(tmp_path):
     """``store.ci.pin_data_sets`` reads the catalog's current pointer of each (bucket, kind, subject) and
@@ -175,7 +165,6 @@ def _seed(store, **request):
     return json.loads(link.makefile().readline())
 
 
-@DS2
 @pytest.mark.slow
 def test_the_ci_store_seeds_a_pinned_product_whole_or_named_files_and_names_the_sets(tmp_path):
     """``seed(data=)`` copies the pinned product from the run's store into the CI store: the same keys at
@@ -214,7 +203,6 @@ def test_the_ci_store_seeds_a_pinned_product_whole_or_named_files_and_names_the_
             assert store.sweep() == [], "seeded data sets are no write outside a call"
 
 
-@DS2
 @pytest.mark.slow
 def test_a_pinned_version_the_run_store_no_longer_holds_is_infrastructure_not_the_test(tmp_path):
     """The pin is the run's, not the change's: a seed whose pinned product cannot be read from the run's
@@ -236,14 +224,12 @@ def test_a_pinned_version_the_run_store_no_longer_holds_is_infrastructure_not_th
 # ── DS3: the host's folders retired ───────────────────────────────────────────────────────────────
 
 
-@DS3
 def test_a_configuration_still_naming_test_data_is_refused_naming_ci_yaml(monkeypatch):
     from auto_research import preflight
 
     assert "ci.yaml" in preflight.RETIRED_KEYS["test_data"] and "data_sets" in preflight.RETIRED_KEYS["test_data"]
 
 
-@DS3
 def test_no_production_code_names_a_data_folder_variable_or_test_data():
     """The folder route is gone from the runtime: no ``TOOLKIT_DATA_<NAME>`` (``TOOLKIT_DATA_SETS``, the CI
     store's list of the sets it seeds, is no folder variable), no ``test_data`` reader."""
@@ -290,7 +276,6 @@ def _bind_demo_rows(real_store) -> None:
         bucket="data", kind="k", subject="s", recipe_hash="cd" * 32, record=product)}})
 
 
-@DS2
 @pytest.mark.slow
 def test_a_data_test_reads_its_pinned_data_set_through_the_seed_channel_in_the_gate(
         tmp_path, store_config, real_store, monkeypatch):
@@ -308,7 +293,6 @@ def test_a_data_test_reads_its_pinned_data_set_through_the_seed_channel_in_the_g
     assert next(c for c in report.layer_b if c.name == "layer_b.data").detail == "1 data tests ran"
 
 
-@DS2
 @pytest.mark.slow
 def test_a_package_whose_tests_name_a_data_set_gets_a_store_without_a_store_tool(
         tmp_path, store_config, real_store, monkeypatch):
@@ -336,7 +320,6 @@ def test_a_package_whose_tests_name_a_data_set_gets_a_store_without_a_store_tool
     assert report.passed, [(c.name, c.detail) for c in (*report.layer_a, *report.layer_b) if not c.passed]
 
 
-@DS2
 def test_the_texts_a_lead_and_coder_read_name_the_seed_channel_never_a_folder_variable():
     """What the lead reads where it briefs a chain, and what a coder reads when a data test skipped."""
     from auto_research.sandbox import gate
