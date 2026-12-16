@@ -261,8 +261,8 @@ criterion, scratch folder and the documents to read; this part holds what every 
 - **A property the system claims and lacks is a bug:** fix its root cause and verify end to end; keep the claim's wording.
 - **The review** (the clause above; user ruling 2026-12-16: the coordinator owns it) is one `dev-conventions:reviewer`
   the coordinator spawns on the merged module diff (two for a very large diff, split by area), given the diff range,
-  the module plan's rows and rulings, the threat model and where to attack first; `model: opus` when the diff touches
-  the trust boundary (`provenance`, `guard`, `units`, `store`, `sandbox`), else its Sonnet default. The coordinator
+  the module plan's rows and rulings, the threat model and where to attack first, the trust boundary (`provenance`,
+  `guard`, `units`, `store`, `sandbox`) first; it runs on Opus at effort medium. The coordinator
   triages every finding and files the review as `logs/dev/reviews/<module>.md` in the main checkout (a review is a dev
   log, never a root `tmp_*` file; user 2026-12-02). A coder spawns no reviewer.
   - Threat model: honest LLM agents and coders under deadline pressure, not attackers; the bounding structure is the
@@ -272,7 +272,7 @@ criterion, scratch folder and the documents to read; this part holds what every 
   - Record a hostile-actor or implausible-fault finding as a one-line residual with its justification.
 - **Templates and gates** (user rulings 2026-12-16; plugin `dev-conventions`, `/home/tomth/AR/dev-conventions`,
   enabled for this project): agents are spawned from its templates, `coordinator` (Opus), `coder` (Sonnet, effort
-  high, its own worktree, compacting at 400k), `reviewer` (read-only, without CLAUDE.md), `reader` (Haiku, one ledger
+  high, its own worktree, compacting at 400k), `reviewer` (Opus, effort medium, read-only, without CLAUDE.md), `reader` (Haiku, one ledger
   or log slice), `researcher` (Sonnet); a brief to a template that skips CLAUDE.md restates the rules it needs. A coder
   finishes only with its tree committed and `scripts/agent_gate` passing (the quick tier of every test file changed
   since main, a strict xfail that passes counted as passing); a whole-file read over 2,000 lines and destructive git
