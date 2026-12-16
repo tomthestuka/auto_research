@@ -364,30 +364,78 @@ def test_a_validation_record_the_real_store_lacks_fails_the_tests_job(tmp_path, 
     assert not report.passed and {j.name: j.status for j in report.jobs}["tests"] == "fail"
 
 
-def test_a_record_seeded_from_a_data_set_reaches_the_tool(tmp_path, store_config, real_store):
-    """A data test asks the run's store for a data set's file and hands the record to the tool."""
+def test_a_record_seeded_from_a_data_set_reaches_the_tool(tmp_path, store_config, real_store, monkeypatch):
+    """A data test asks the run's store for its pinned data set's whole product (naming the pin's
+    bucket) and hands the record of one of its files to the tool."""
+    from auto_research import toolkit_contract
     from tests.fixtures.toolkit import ROOT_CONFTEST
+    from tests.test_data_sets import _bind_demo_rows
 
-    rows = tmp_path / "rows"
-    rows.mkdir()
-    (rows / "rows.csv").write_text("a,b\n1,2\n")
-    store_config(test_data={"demo_rows": str(rows)})
+    monkeypatch.setattr(toolkit_contract, "_PINS", None, raising=False)
+    _bind_demo_rows(real_store)
     test = ("import json\nimport os\nimport socket\n\nimport pytest\n\n"
             "from demo_utils.lib.demo_help import my_tool\n\n\n"
             '@pytest.mark.data("demo_rows")\n'
             "def test_my_tool():\n"
             "    link = socket.socket(socket.AF_UNIX)\n"
             "    link.connect(os.environ['TOOLKIT_STORE_SEED'])\n"
-            "    link.sendall(json.dumps({'data': 'demo_rows', 'path': 'rows.csv', 'bucket': 'beta'}).encode() + b'\\n')\n"
+            "    link.sendall(json.dumps({'data': 'demo_rows', 'bucket': 'data'}).encode() + b'\\n')\n"
             "    answer = json.loads(link.makefile().readline())\n"
-            "    assert answer['record']['bucket'] == 'beta', answer\n"
-            "    assert my_tool(answer['record'], 's1')['stdout'] == 'rows=2'\n")
+            "    assert answer['record']['bucket'] == 'data' and answer['record']['key'].endswith('/recipe.json'), answer\n"
+            "    one = next(o for o in answer['objects'] if o['key'].endswith('/one.txt'))\n"
+            "    assert my_tool(one, 's1')['stdout'] == 'rows=1'\n")
     (tmp_path / "t").mkdir()
     repo = _store_repo(tmp_path / "t", _tool(), "    res = 1\n", _WRITES, base_files={"conftest.py": ROOT_CONFTEST},
                        extra_files={"demo_utils/tests/test_my_tool.py": test})
     report = _run(repo, [real_store["plain"]])
     assert report.passed, [(c.name, c.detail) for c in (*report.layer_a, *report.layer_b) if not c.passed]
     assert next(c for c in report.layer_b if c.name == "layer_b.data").detail == "1 data tests ran"
+
+
+def test_a_data_test_runs_on_the_data_set_the_launch_pinned(tmp_path, store_config, real_store, monkeypatch):
+    """A package with no store tool whose data test names a pinned data set: the test reads the whole
+    product from the run's store, and the tests job passes counting it (moved from
+    ``test_gate_returns``, where the set was a host folder)."""
+    from auto_research import toolkit_contract
+    from tests.fixtures.toolkit import ROOT_CONFTEST
+    from tests.test_data_sets import _bind_demo_rows
+    from tests.test_gate_returns import _CLEAN_TOOL, _DATA_TEST
+
+    monkeypatch.setattr(toolkit_contract, "_PINS", None, raising=False)
+    _bind_demo_rows(real_store)
+    repo = _repo(tmp_path, *_CLEAN_TOOL, base_files={"conftest.py": ROOT_CONFTEST},
+                 extra_files={"demo_utils/tests/test_rows.py": _DATA_TEST})
+    report = _gate(repo)
+    assert report.passed, report.reason
+    data = next(c for c in report.layer_b if c.name == "layer_b.data")
+    assert data.passed and data.detail == "1 data tests ran"
+    assert [j.status for j in report.jobs if j.name == "tests"] == ["pass"]
+
+
+def test_a_pinned_data_set_the_real_store_cannot_serve_stops_the_run_as_infrastructure(
+        tmp_path, store_config, real_store, monkeypatch):
+    """A seed whose pinned version the run's store no longer holds is the run's fault, not the change's:
+    the gate stops Layer B with ``infrastructure.real_store`` naming the data set, likely to recur."""
+    from auto_research import toolkit_contract
+    from auto_research.store.ci import DataPin
+    from tests.fixtures.toolkit import ROOT_CONFTEST
+    from tests.test_gate_returns import _CLEAN_TOOL, _DATA_TEST
+
+    monkeypatch.setattr(toolkit_contract, "_PINS", None, raising=False)
+    toolkit_contract.bind_data_pins({toolkit_contract.pipeline_toolkit().name: {"demo_rows": DataPin(
+        bucket="data", kind="k", subject="s", recipe_hash="cd" * 32,
+        record={**real_store["product"], "version_id": "no-such-version"})}})
+    from tests.test_data_sets import _jailed_runs
+
+    repo = _repo(tmp_path, *_CLEAN_TOOL, base_files={"conftest.py": ROOT_CONFTEST},
+                 extra_files={"demo_utils/tests/test_rows.py": _DATA_TEST})
+    runs = _jailed_runs(monkeypatch)
+    report = _gate(repo)
+    assert not report.passed and report.infrastructure == "recurring", report
+    check = next(c for c in report.layer_b if not c.passed)
+    assert check.name == gate.INFRA_REAL_STORE and "demo_rows" in check.detail, check
+    assert [c.name for c in report.layer_b] == [gate.INFRA_REAL_STORE], "no partial verdict beside it"
+    assert runs == [], "the prefetch (M1) stops the run before any test runs"
 
 
 def test_a_toolkit_with_no_store_tool_runs_without_a_store(tmp_path, store_config):
@@ -555,13 +603,22 @@ def test_the_throwaway_store_serves_seeds_and_two_keys_then_leaves_nothing(tmp_p
     from botocore.config import Config
     from botocore.exceptions import ClientError
 
-    data = tmp_path / "rows"
-    (data / "sub").mkdir(parents=True)
-    (data / "sub" / "rows.csv").write_text("a,b\n1,2\n")
-    (tmp_path / "outside.csv").write_text("x\n")
-    with ci.throwaway(_mirror(), data_sets={"rows": data}) as store:
+    @contextlib.contextmanager
+    def pinned():
+        """The run's store (standing for the configured one) holding the product the launch pinned as
+        data set ``rows``, and a throwaway store mirroring it."""
+        with ci.throwaway(_mirror()) as real:
+            _objects, product = real._store_seeded("alpha", {
+                "kind": "rows", "subject": "s0", "tool": "research_toolkit.demo_utils.make", "algorithm_version": "1",
+                "settings": {}, "inputs": []}, {"sub/rows.csv": b"a,b\n1,2\n", "other.csv": b"x\n"})
+            pin = ci.DataPin(bucket="alpha", kind="rows", subject="s0", recipe_hash="ab" * 32, record=product)
+            with ci.throwaway(real.store, data_sets={"rows": pin}) as store:
+                yield store
+
+    with pinned() as store:
         env = store.env
         assert env[ci.ENV_STORE] == "db" and env["PGHOST"] == str(store.socket_dir)
+        assert env[ci.ENV_DATA_SETS] == "rows"
         assert store.store.buckets == ("alpha", "beta") and store.socket_dir.parent == ci.ci_parent()
         # The jail's folder: the relay, bracket, seed and Postgres sockets, never the IAM one.
         assert sorted(p.name for p in store.socket_dir.iterdir()) == sorted(
@@ -615,9 +672,10 @@ def test_the_throwaway_store_serves_seeds_and_two_keys_then_leaves_nothing(tmp_p
         assert "synthetic" in seen["carried"], seen
         assert store.sweep() == [], "seeded products are no write outside a call"
         for request, needle in (({"data": "other", "path": "x", "bucket": "alpha"}, "name a data set this CI pipeline provides"),
-                                ({"data": "rows", "path": "../outside.csv", "bucket": "alpha"}, "name a file inside data set"),
-                                ({"data": "rows", "path": "sub/rows.csv", "bucket": "gamma"}, "name a bucket of store db"),
-                                ({"data": "rows", "bucket": "alpha"}, 'send {"data"')):
+                                ({"data": "rows", "path": "../outside.csv", "bucket": "alpha"},
+                                 "holds no file '../outside.csv'; name one of its files: other.csv, sub/rows.csv"),
+                                ({"data": "rows", "path": "sub/rows.csv", "bucket": "gamma"}, "lies in bucket alpha"),
+                                ({"data": "rows", "paths": []}, 'send {"data"')):
             assert needle in _seed(store, **request)["error"], request
 
         reader = client(ci.READER_PREFIX)

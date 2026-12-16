@@ -136,8 +136,14 @@ def bind_run_contract(orch: dict[str, Any], run_id: str) -> None:
 
 
 def release_run_contract(run_id: str) -> None:
-    """``run_id`` no longer holds the bound contract (its run ended, however it ended)."""
+    """``run_id`` no longer holds the bound contract (its run ended, however it ended); when no run of
+    this process holds it any more, the data set pins go with it (``toolkit_contract.release_data_pins``),
+    so outside a launch none is bound."""
+    from auto_research import toolkit_contract
+
     _CONTRACT_RUNS.discard(run_id)
+    if not _CONTRACT_RUNS:
+        toolkit_contract.release_data_pins()
 
 
 #: The runs of this process that hold the bound stores (``bind_run_stores``), by run id.
@@ -171,7 +177,37 @@ def bind_run_stores(orch: dict[str, Any], run_id: str) -> None:
 def _bound_toolkit_ci() -> dict[str, dict] | None:
     from auto_research import toolkit_contract
 
-    return toolkit_contract.ci_record(toolkit_contract.bound_ci())
+    return toolkit_contract.data_sets_record(toolkit_contract.bound_ci())
+
+
+async def bind_run_data_sets(orch: dict[str, Any], run_id: str, monitor: Any, recorded: Any = None) -> None:
+    """Pin the toolkits' declared data sets for the run (module data_sets), after the store launch step
+    (whose reconcile moves "current") and before the preflight: a fresh launch pins each to the current
+    product of the store a CI test run mirrors (``toolkit_contract.resolve_data_pins``); a resume binds
+    the pins its launch recorded (``recorded``, ``run.start``'s ``toolkit_ci``) and never resolves again.
+    While another run of this process holds the contract, a fresh launch shares its pins, and a resume
+    recording other pins is refused, as a changed ``ci.yaml`` is (:func:`bind_run_contract`). A declared
+    set the store lacks is bound as missing (preflight ``toolkit_data_sets`` refuses it); a store that does
+    not answer is recorded (``store.launch.error``) and raised."""
+    from auto_research import toolkit_contract
+
+    shared = toolkit_contract.bound_data_pins() if _CONTRACT_RUNS - {run_id} else None
+    if recorded is None and shared is not None:
+        return
+    if recorded is not None:
+        pins, missing = toolkit_contract.recorded_data_pins(recorded), {}
+    else:
+        try:
+            pins, missing = await asyncio.to_thread(toolkit_contract.resolve_data_pins, orch)
+        except Exception as exc:
+            await _record(monitor, "store.launch.error", level=1,
+                          summary=f"The toolkits' data sets could not be pinned: {exc}", data={"error": repr(exc)})
+            raise
+    if shared is not None and pins != shared:
+        raise RuntimeError(f"run {run_id}: the data sets its launch recorded differ from those run(s) "
+                           f"{sorted(_CONTRACT_RUNS - {run_id})} in this process run on; resume it when they "
+                           "finish, or in a process of its own")
+    toolkit_contract.bind_data_pins(pins, missing)
 
 
 def _toolkit_ci_refusal(recorded: Any) -> str | None:
@@ -342,8 +378,10 @@ class RunLaunch:
     ``start()`` holds the run's lock (``run_lock.hold``, re-entrant; ``release()`` lets go of it), reads
     the configuration once,
     binds the toolkit contract and the stores to the run (:func:`bind_run_contract`,
-    :func:`bind_run_stores`) and takes :func:`start_run_stores` with the run's keys (``keys``, a
-    ``store.keys.RunKeys``); it returns the configuration. ``hold(control)`` hands the keys to the
+    :func:`bind_run_stores`), takes :func:`start_run_stores` with the run's keys (``keys``, a
+    ``store.keys.RunKeys``) and pins the toolkits' data sets (:func:`bind_run_data_sets`; ``recorded_ci``,
+    a resume's recorded ``toolkit_ci`` given at construction, binds its pins as recorded); it returns the
+    configuration. ``hold(control)`` hands the keys to the
     run's stop channel (``RunControl.credentials``), so a stop's cleanup revokes them in its order.
     ``revoke()`` revokes every key (recorded, ``run.teardown.credentials_error`` on a failure, never
     raised; idempotent); ``release()`` lets go of the contract and the stores; ``end()`` does both,
@@ -351,10 +389,10 @@ class RunLaunch:
     ends on exit, however the block ends. A store that cannot serve raises :class:`StoreNotReady`
     from ``start``, so a caller tells it from any other failure of the start."""
 
-    def __init__(self, run_id: str, monitor: Any) -> None:
+    def __init__(self, run_id: str, monitor: Any, recorded_ci: Any = None) -> None:
         from auto_research.store.keys import RunKeys
 
-        self.run_id, self.monitor = run_id, monitor
+        self.run_id, self.monitor, self.recorded_ci = run_id, monitor, recorded_ci
         self.keys = RunKeys(run_id)
         self.orch: dict[str, Any] | None = None
         self._lock = contextlib.ExitStack()
@@ -369,6 +407,8 @@ class RunLaunch:
         bind_run_stores(self.orch, self.run_id)
         bind_run_report_jobs(self.orch.get("report_jobs"), self.run_id)
         await start_run_stores(self.run_id, self.keys, self.monitor)
+        # The toolkits' data sets, pinned once the store reconciled "current"; a resume's as recorded.
+        await bind_run_data_sets(self.orch, self.run_id, self.monitor, self.recorded_ci)
         return self.orch
 
     def hold(self, control: Any) -> None:
@@ -1603,7 +1643,7 @@ async def _run_research(
     from auto_research.hitl.resolve import close_killed_pings
 
     await close_killed_pings(run_monitor)
-    launch = RunLaunch(run_id, run_monitor)
+    launch = RunLaunch(run_id, run_monitor, launched.get("toolkit_ci") if resume and launched is not None else None)
     store_keys = launch.keys
     try:
         orch = await launch.start()
@@ -1698,7 +1738,8 @@ async def _run_research(
                 # Each report class's jobs, bound at the launch (row RC0); a resume binds these.
                 "report_jobs": _bound_report_jobs(),
                 # Each toolkit's own CI jobs (its ci.yaml at the launch commit, step 6 K3), with the
-                # file's SHA-256; a resume whose toolkit's file changed is refused.
+                # file's SHA-256; a resume whose toolkit's file changed is refused. With them each
+                # data set the launch pinned (module data_sets), which a resume binds again.
                 "toolkit_ci": _bound_toolkit_ci(),
                 # Whether a human attends, and through which channel (main's ruling S1-7): a resume
                 # attended otherwise is refused.

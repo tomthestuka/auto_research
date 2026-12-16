@@ -135,6 +135,45 @@ def test_run_research_takes_its_launch_through_the_seam(monkeypatch, tmp_path):
     assert RUN not in runtime._STORE_RUNS and RUN not in runtime._CONTRACT_RUNS
 
 
+def test_a_launch_whose_store_does_not_answer_its_data_set_pins_records_store_launch_error(make_store, monkeypatch,
+                                                                                         tmp_path):
+    """Review L8: a fresh launch pins its toolkits' data sets from the store's catalog; a store that does
+    not answer (here declared, its servers never started: the catalog connection's own signal, after
+    ``store_catalog_retry_s``) is recorded ``store.launch.error`` and raised, and the launch ends."""
+    import json
+
+    from auto_research.monitor import RunMonitor
+    from auto_research.store.records import StoreUnreachable
+    from tests.fixtures import toolkit as fixture
+    from tests.test_store_servers import set_settings
+    from tests.test_toolkit_contract import _declare_data_sets
+
+    monkeypatch.setenv("AUTO_RESEARCH_RUNTIME_DIR", str(tmp_path / "runtime"))
+    root = fixture.build_toolkit(tmp_path / "toolkit", env_base="astropy")
+    _declare_data_sets(root, "demo_rows")
+    make_store(extra_config={"toolkits": [{
+        "name": fixture.TOOLKIT_NAME, "root": str(root), "package_glob": "*_utils",
+        "template_package": fixture.PKG_NAME, "authoring_branch": fixture.BRANCH, "default_env": fixture.ENV_ID}]})
+    set_settings(store_catalog_retry_s=0.5, store_connect_timeout_s=0.5)
+
+    async def started(run_id, held, monitor):  # the store's start is not under test: it never answers
+        return None
+
+    monkeypatch.setattr(runtime, "start_run_stores", started)
+    ledger = tmp_path / "ledger" / "monitor.jsonl"
+
+    async def go():
+        async with runtime.RunLaunch(RUN, RunMonitor(jsonl_path=ledger)):
+            pass
+
+    with pytest.raises(StoreUnreachable):
+        asyncio.run(go())
+    events = [json.loads(line) for line in ledger.read_text().splitlines()]
+    (error,) = [e for e in events if e["event"] == "store.launch.error"]
+    assert error["level"] == 1 and "data sets could not be pinned" in error["summary"], error
+    assert RUN not in runtime._CONTRACT_RUNS and RUN not in runtime._STORE_RUNS
+
+
 def test_the_live_cells_take_their_launch_through_the_seam():
     """``tests/live_store.run_stores`` calls ``RunLaunch`` and restates none of its steps (user rule
     2026-10-28: tests use module endpoints, never a hand-rolled equivalent)."""

@@ -288,7 +288,7 @@ def _build_structure_context(workdir: Path, target: ToolkitContract) -> str:
             if src.is_file():
                 parts.append(f"# {src}\n```python\n{src.read_text(encoding='utf-8')}\n```")
 
-    data_sets = _data_set_context()
+    data_sets = _data_set_context(contract)
     if data_sets:
         parts.append(data_sets)
     environments = _environment_context(workdir, contract)
@@ -297,23 +297,24 @@ def _build_structure_context(workdir: Path, target: ToolkitContract) -> str:
     return "\n\n".join(parts)
 
 
-def _data_set_context() -> str:
-    """The data sets the CI pipeline provides to a ``data("<name>")`` test (config ``test_data``,
-    each whose folder exists: ``gate._gate_data``), and the variable a test reads each one's folder
-    from. Empty when the host provides none."""
+def _data_set_context(target: ToolkitContract | None = None) -> str:
+    """The data sets the CI pipeline provides to a ``data("<name>")`` test of the toolkit ``target``
+    (the launch's pins of its ``ci.yaml`` data sets: ``gate._gate_data``), and how a test reads each
+    one. Empty when the run pinned none."""
     from auto_research.sandbox.gate import _gate_data
-    from auto_research.toolkit_contract import data_variable
 
     try:
-        provided = _gate_data()
-    except Exception:  # noqa: BLE001 — names for the seed only; a config gap leaves them out
+        provided = _gate_data(target)
+    except Exception:  # noqa: BLE001 — names for the seed only; no single toolkit leaves them out
         return ""
     if not provided:
         return ""
-    lines = "\n".join(f"- `{name}`: a test marked `data(\"{name}\")` reads its folder from "
-                       f"`{data_variable(name)}`" for name in sorted(provided))
-    return ("# Data sets the CI pipeline provides (bound read-only in its test run; unset in your own "
-            "shell, where a data test skips with its reason):\n" + lines)
+    lines = "\n".join(f"- `{name}`: a test marked `data(\"{name}\")` takes the `seed` fixture and asks "
+                       f"`seed(data=\"{name}\")` for its whole product, or `seed(data=\"{name}\", paths=[...])` "
+                       "for some of its files, and reads them by record through storelib" for name in sorted(provided))
+    return ("# Data sets the CI pipeline provides (products of the run's store, seeded into its test run's "
+            "throwaway store on request; your own shell has no such store, so a data test skips there with its "
+            "reason and runs in run_ci):\n" + lines)
 
 
 def _environment_context(workdir: Path, target: ToolkitContract) -> str:

@@ -73,7 +73,7 @@ uninstalled configuration rather than silently falling back here.
   config-free `schemas.topology.default_topology` (each seat on its definition's role's first member).
 - `orchestration.yaml` — runtime data dir, the run's caps (`max_agents`, `max_depth`, `max_briefs`),
   ReAct/structured retry caps, the toolkit contract (`toolkits:`), `human_envs`, `env_externals`,
-  `test_data`, the stores (`stores:`), report settings, authoring caps, compaction keys, the
+  the stores (`stores:`), report settings, authoring caps, compaction keys, the
   raise-to-human channel default + ping timeout. Machine-local (gitignored; tracked as
   `orchestration.yaml.example`).
 - `units/<name>.yaml` — one unit definition per file (CLAUDE.md §9.11 q1, ruled 2026-11-18; Phase 3
@@ -406,20 +406,16 @@ uninstalled configuration rather than silently falling back here.
     Unix sockets; their paths ≤ 107 bytes), `ports` (`s3`, `iam`, `catalog` on 127.0.0.1, distinct, ≥ 1024), `catalog` (`database` default
     `db`, `admin_user` default `ar_admin`). `root` and `state_dir` must take `user.` xattrs; none of
     the three may meet a folder a jail may bind (every folder a unit's reach may name: the runs
-    folder, the papers, `agent_fs_readonly`; `test_data`, toolkit roots, `human_envs`, `env_externals` roots, the runtime dir; preflight `store_config`). A run's launch step starts the servers before its preflight (`graph.runtime.start_run_stores`; `store_servers` only checks) and leaves them running; `python -m auto_research.store status|stop` shows and stops them.
+    folder, the papers, `agent_fs_readonly`; toolkit roots, `human_envs`, `env_externals` roots, the runtime dir; preflight `store_config`). A run's launch step starts the servers before its preflight (`graph.runtime.start_run_stores`; `store_servers` only checks) and leaves them running; `python -m auto_research.store status|stop` shows and stops them.
   - `remote`: `endpoint` (http(s) URL), `region` (default `us-east-1`), `catalog_dsn` (libpq conninfo
     naming host, dbname and user, no password).
   Live: `db`, local, root `/xray02/fzhou_db`, state `/xray02/fzhou_db.d` (both made at migration, S11,
   2026-11-11), sockets `/scratch/fzhou_db.run`,
   ports 18070/18076/18432, buckets `ixpe`, `nicer`, `nustar` (default D-names, to confirm).
-- `orchestration.yaml.test_data` — `{name: folder}`: the host's data sets the toolkit's
-  `data("<name>")` tests read (the toolkit names a need, the host satisfies it by name). The gate binds
-  each existing folder read-only into its test run only (never in a unit's reach) and names it by
-  `TOOLKIT_DATA_<NAME>`; a data test skipped in the gate fails the change. Names `[a-z][a-z0-9_]*`,
-  folders absolute (launch check); every data set a toolkit test names must be declared and every
-  declared folder must exist (preflight `toolkit_test_data`). Live: `cygx1_ixpe`, `cygx1_nustar`
-  (Cyg X-1's IXPE and NuSTAR folders, read by `xspec_utils/tests/test_outputs.py`, the only tests on
-  the toolkit's `main` that read real data). Replaces `gate_readonly_roots`.
+- `orchestration.yaml.test_data` — retired (module data_sets, user ruling 2026-12-08: "we completely rely
+  on our formal db"), refused at launch (`preflight.RETIRED_KEYS`): a toolkit declares each data set its
+  `data("<name>")` tests read in its own `ci.yaml` `data_sets` by catalog entry (bucket, kind, subject),
+  pinned at the launch to the current product of the run's store (`toolkit_contract`, `src/auto_research/DOCS.md`).
 - `orchestration.yaml.human_envs` — `{name: conda prefix}`: the human's own conda environments a
   toolkit environment definition may name as its `base` (a derived environment layers its activation
   on that prefix, read-only). The toolkit names its base by name and this host supplies the prefix,
@@ -604,3 +600,6 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   the run's lock (`env.RuntimeTimeouts.run_launch_wait_s`; a backend that exits first ends the wait at once).
 - 2026-12-07 — Row T4 (module ui_runtime): docs: `human_channel` names the channel table's names (`ui`, `telegram` were missing); `human_response_timeout_s` described; the ping tests the channel itself.
 - 2026-12-08 — Module retire (row RT2): `store_min_free_gib` (10) and `store_space_lines` (50), read at each use by `store.retire.retire_settings` (a missing, malformed or non-positive value takes its default).
+- 2026-12-09 — Module data_sets (rows DS1, DS3): `test_data` retired and refused at launch (`RETIRED_KEYS`, as
+  `gate_readonly_roots` now points); a toolkit's data sets are declared in its `ci.yaml` `data_sets` and pinned in
+  the run's store; the store's placement check no longer reads `test_data` folders.

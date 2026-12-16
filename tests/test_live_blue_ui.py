@@ -5,9 +5,9 @@ Chromium (``tests/ui_e2e.py``), the design view's Launch → ``run_access.launch
 backend (``python -m auto_research --human ui``) on the configured default team with real models, its
 preflight, store and toolkit. Nothing is faked. The cell's one piece of configuration is its own config
 folder (``AUTO_RESEARCH_CONFIG_DIR``): the configuration in force copied whole (the reviewer template without
-its ``retire`` tool set: the run is on the real store, module live_close), with this machine's two
-absent ``test_data`` folders (CLAUDE.md §13 "This machine": ``/data/fzhou``) pointed at an empty folder, so
-the launch's ``toolkit_test_data`` check passes (only a coding chain's data tests read them).
+its ``retire`` tool set: the run is on the real store, module live_close). The toolkit's data sets live in the
+run's store (its ``ci.yaml`` ``data_sets``, pinned at the launch), so no host folder (CLAUDE.md §13 "This
+machine": ``/data/fzhou``) stands in the way of the launch's ``toolkit_data_sets``.
 
 The story, every step through the page: configure (the default team, the question), Check, Launch; watch the
 units (starting seats under the root, a spawned analyst under its parent if one appears) and open
@@ -51,8 +51,6 @@ STOP1_USD, STOP2_USD, HARD_USD, WATCHDOG_USD = 3.5, 6.5, 8.0, 8.5
 SEATS = ("librarian_io", "analyst_lead")
 ROOT = "reviewer"
 LOG_ROOT = Path(__file__).resolve().parents[1] / "logs" / "dev" / "lv6b"
-#: The two test_data folders this machine lacks (CLAUDE.md §13).
-ABSENT_TEST_DATA = ("cygx1_ixpe", "cygx1_nustar")
 
 
 #: The words a wait raises with (a ``RuntimeError``) once the spend reached :data:`HARD_USD`: the cell then
@@ -248,23 +246,17 @@ def _plain_phrase(text: str) -> str | None:
 
 
 def _cell_config(log: Path) -> Path:
-    """The configuration in force copied whole; only the absent test_data folders changed, and the
-    reviewer template without its ``retire`` tool set (``live_team.without_retire``: the run is on the real
-    store)."""
+    """The configuration in force copied whole, the reviewer template without its ``retire`` tool set
+    (``live_team.without_retire``: the run is on the real store); premise: it names no host data folder
+    (``test_data`` retired; the toolkit's data sets are its ``ci.yaml``'s, in the store)."""
     import yaml
 
     from auto_research.config_paths import config_dir
 
     folder = log / "config"
     shutil.copytree(config_dir(), folder, ignore=shutil.ignore_patterns(".env*"))  # the configuration in force
-    empty = log / "empty_test_data"
-    empty.mkdir()
-    path = folder / "orchestration.yaml"
-    settings = yaml.safe_load(path.read_text(encoding="utf-8"))
-    for name in ABSENT_TEST_DATA:
-        assert name in settings["test_data"], f"premise: test_data names {name}"
-        settings["test_data"][name] = str(empty)
-    path.write_text(yaml.safe_dump(settings, sort_keys=False), encoding="utf-8")
+    settings = yaml.safe_load((folder / "orchestration.yaml").read_text(encoding="utf-8"))
+    assert "test_data" not in settings, "premise: the configuration names no host data folder (test_data retired)"
     from tests.live_team import without_retire
 
     return without_retire(folder)  # the real store: the reviewer retires no real product (main 2026-12-08)
@@ -281,9 +273,8 @@ def test_a_real_run_is_launched_watched_steered_stopped_and_resumed_from_the_bro
     monkeypatch.setenv(CONFIG_DIR_ENV, str(_cell_config(log)))
     monkeypatch.setenv("LANGSMITH_TRACING", "false")
     notes: list[str] = [f"# LV6b {log.name}", "", f"question: {QUESTION}", "",
-                        "config: the repository's config/ with test_data "
-                        f"{', '.join(ABSENT_TEST_DATA)} -> an empty folder (this machine lacks /data/fzhou; "
-                        "CLAUDE.md §13)", ""]
+                        "config: the repository's config/ as it is (the toolkit's data sets are pinned in "
+                        "the store; no host data folder)", ""]
     shot = iter(range(1, 100))
     run_id: str | None = None
     dog: subprocess.Popen | None = None

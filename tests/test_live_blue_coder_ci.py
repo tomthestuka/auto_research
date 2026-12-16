@@ -46,18 +46,25 @@ def test_a_real_coder_runs_the_ci_pipeline_and_reads_the_gates_verdict(leg, make
     missing = leg.missing_credential()
     if missing:
         pytest.skip(f"{leg.id}: no credential ({missing})")
+    from auto_research import toolkit_contract
+    from tests.test_data_sets import pinned
+
     _need_jail()
-    data = tmp_path / "demo_rows"
-    data.mkdir()
-    root = make_toolkit(stores=[brief_store["entry"]], test_data={"demo_rows": str(data)})
+    root = make_toolkit(stores=[brief_store["entry"]])
+    # The launch's pin of data set demo_rows: the current product of (demo, counts, s1) in the run's store,
+    # its recipe.json (its CSV holds the bytes of the brief's record), pinned as a launch pins it.
+    monkeypatch.setattr(toolkit_contract, "_PINS", None, raising=False)
+    toolkit_contract.bind_data_pins({fixture.TOOLKIT_NAME: {"demo_rows": pinned(
+        brief_store["store"], "demo_rows", "demo", "counts", "s1")}})
     spec = ToolSpec(
         science_context="Total counts per band are the denominator of every band ratio.",
         expected_behavior=(
             f"Add `band_totals(csv_path, out_dir)` to {fixture.PKG_NAME}/lib/demo_totals.py: it sums the "
             "`low` and `high` columns of a product CSV, writes them as a two-row table into out_dir and "
             "returns it as a product. Register it in the package's TOOL_MANIFEST. Test it on a CSV the "
-            "test writes under tmp_path, and add one test marked data(\"demo_rows\") that reads its folder "
-            "from TOOLKIT_DATA_DEMO_ROWS."),
+            "test writes under tmp_path, and add one test marked data(\"demo_rows\") that asks the CI store for "
+            "that data set through the seed channel (TOOLKIT_STORE_SEED, {\"data\": \"demo_rows\"}) and reads "
+            "what it gets by record."),
         proposed_tool_name="band_totals", target_domain=fixture.PKG_NAME, disposition="extend_existing",
         validation_data=[ValidationDataset(**brief_store["record"])],
         # Required on every tool brief since row RC (F9a, 2026-11-24); each return carries its role

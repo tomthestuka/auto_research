@@ -318,17 +318,23 @@ def test_the_codex_author_gets_run_ci_and_a_call_limit_covering_the_longest_run(
 
 
 def _fixture_session(tmp_path, monkeypatch, make_toolkit, brief_store, *, data_set: bool):
-    """The fixture toolkit (a data set provided or not), a session on its authoring branch as the
+    """The fixture toolkit (a data set pinned or not), a session on its authoring branch as the
     runtime authors (direct branch), and the brief of the band-totals change."""
     from tests.fixtures import toolkit as fixture
     from tests.test_toolkit_contract import _need_jail
 
     from auto_research.schemas import ToolSpec, ValidationDataset
 
+    from auto_research import toolkit_contract
+    from tests.test_data_sets import pinned
+
     _need_jail()
-    data = tmp_path / "demo_rows"
-    data.mkdir()
-    root = make_toolkit(stores=[brief_store["entry"]], **({"test_data": {"demo_rows": str(data)}} if data_set else {}))
+    root = make_toolkit(stores=[brief_store["entry"]])
+    # The launch's pin of the data set the change's data test names (its test reads no file of it).
+    monkeypatch.setattr(toolkit_contract, "_PINS", None, raising=False)
+    toolkit_contract.bind_data_pins({fixture.TOOLKIT_NAME: {"demo_rows": pinned(
+        brief_store["store"], "demo_rows", "demo", "counts", "s1")}
+        if data_set else {}})
     spec = ToolSpec(
         arguments=[{"name": "x", "kind": "parameter"}], returns=[{"key": "y"}],
         science_context="Total counts per band are the denominator of every band ratio.",

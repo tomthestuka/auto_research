@@ -26,20 +26,22 @@ from __future__ import annotations
 import fnmatch
 import re
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from auto_research.config_paths import load_yaml, orchestration_yaml
 
+if TYPE_CHECKING:
+    from auto_research.store.ci import DataPin
+
 
 #: The toolkit's top-level folder of environment definitions (``envs/<name>/``): never a package.
 RESERVED_FOLDER = "envs"
 
 
-#: The variable naming a data set's root in a test run: ``TOOLKIT_DATA_<NAME>`` for ``data("<name>")``.
-DATA_VARIABLE_PREFIX = "TOOLKIT_DATA_"
-
+#: A data set's name, as ``data("<name>")`` marks a test with it and ``ci.yaml`` ``data_sets`` declares it.
 _DATA_NAME = re.compile(r"[a-z][a-z0-9_]*")
 
 
@@ -57,8 +59,9 @@ class ToolkitTestClasses(BaseModel):
                       description="The tests that reach the network (a pytest -m expression); the gate's test "
                                   "run has none, so it deselects them.")
     data: str = Field("data", pattern=r"^[A-Za-z_][A-Za-z0-9_]*$",
-                      description="The marker of a test that reads a named data set, data(\"<name>\"): its root "
-                                  "is the folder TOOLKIT_DATA_<NAME> names, absent → skipped with the reason.")
+                      description="The marker of a test that reads a named data set, data(\"<name>\"): a catalog "
+                                  "entry the toolkit's ci.yaml data_sets declares, read by record from the CI "
+                                  "store; a set the run does not provide → skipped with the reason.")
 
 
 class ToolkitContract(BaseModel):
@@ -240,23 +243,26 @@ def toolkit_named(name: str, config: dict | None = None) -> ToolkitContract:
 
 def bind(config: dict) -> list[ToolkitContract]:
     """Bind the process to ``config``'s ``toolkits:`` block (validated) and return it, with each
-    toolkit's own CI declaration read from its checkout's ``HEAD`` (:func:`read_ci`, step 6 K3): the
+    toolkit's own CI declaration read from its checkout's ``HEAD`` (:func:`read_ci`, step 6 K3), and no
+    data set pinned yet (:func:`bind_data_pins`): the
     launch's binding (``graph.runtime.bind_run_contract``), and a caller that holds the configuration
     as data, e.g. a test that stands a configuration in for the file. A first read without a bind
     (:func:`toolkits`) binds the contract and no CI declaration."""
-    global _BOUND, _CI
+    global _BOUND, _CI, _PINS, _MISSING
     _BOUND = _parse(config, "orchestration config")
     _CI = {contract.name: read_ci(contract) for contract in _BOUND}
+    _PINS, _MISSING = None, {}
     return _BOUND
 
 
 def reset() -> None:
     """Unbind the process's contract and its CI declarations; the next read binds the configured
     contract again. For a process whose configuration changed (a test pointing
-    ``AUTO_RESEARCH_CONFIG_DIR`` elsewhere)."""
-    global _BOUND, _CI
+    ``AUTO_RESEARCH_CONFIG_DIR`` elsewhere). Its data set pins go with it."""
+    global _BOUND, _CI, _PINS, _MISSING
     _BOUND = None
     _CI = None
+    _PINS, _MISSING = None, {}
 
 
 # ----------------------------------------------------------------------------
@@ -264,9 +270,10 @@ def reset() -> None:
 # ----------------------------------------------------------------------------
 
 #: The toolkit's CI declaration, at its root: the jobs the CI pipeline runs after its own required
-#: ones (``schemas.merge.GATE_JOBS``), each reported as ``toolkit.<name>``. Outside the coder's change
-#: scope (only package files and environment definitions are), read once at the launch from the
-#: launch commit and bound for the run (:func:`bind`).
+#: ones (``schemas.merge.GATE_JOBS``), each reported as ``toolkit.<name>``, and the data sets its
+#: ``data("<name>")`` tests read, each one catalog entry of the run's store (``data_sets``). Outside
+#: the coder's change scope (only package files and environment definitions are), read once at the
+#: launch from the launch commit and bound for the run (:func:`bind`).
 CI_FILE = "ci.yaml"
 
 #: The prefix of a declared job's name on the CI pipeline's report.
@@ -308,14 +315,38 @@ class CiJob(BaseModel):
         return CI_JOB_PREFIX + self.name
 
 
+class DataSet(BaseModel):
+    """One data set the toolkit's ``data("<name>")`` tests read, declared in its ``ci.yaml``
+    ``data_sets`` by catalog entry (user ruling 2026-12-08: the store's catalog, never a host folder):
+    the product the run's store holds as "current" for (``bucket``, ``kind``, ``subject``), pinned at
+    the launch (:func:`bind_data_pins`). Each a plain name written as a string: an ObsID left unquoted
+    in YAML reads as a number and is refused, never converted."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    bucket: str = Field(description="The store bucket holding the product.")
+    kind: str = Field(description="The product's kind, as its recipe names it.")
+    subject: str = Field(description="The product's subject, as its recipe names it.")
+
+    @field_validator("bucket", "kind", "subject")
+    @classmethod
+    def _plain(cls, value: str) -> str:
+        if not value or value != value.strip() or "/" in value or value in (".", ".."):
+            raise ValueError(f"{value!r} is not a plain name (non-empty, no '/', no surrounding spaces, "
+                             "not '.' or '..'); quote it as a string")
+        return value
+
+
 class ToolkitCi(BaseModel):
-    """A toolkit's CI declaration as the launch read it: its ``jobs`` (defaults filled), the SHA-256
-    of the file's bytes at the launch commit (``None``: the commit holds no ``ci.yaml``), or the
-    ``problem`` that kept it from reading (preflight ``toolkit_ci`` refuses it)."""
+    """A toolkit's CI declaration as the launch read it: its ``jobs`` (defaults filled), its
+    ``data_sets`` by name, the SHA-256 of the file's bytes at the launch commit (``None``: the commit
+    holds no ``ci.yaml``), or the ``problem`` that kept it from reading (preflight ``toolkit_ci``
+    refuses it)."""
 
     model_config = ConfigDict(frozen=True)
 
     jobs: tuple[CiJob, ...] = ()
+    data_sets: dict[str, DataSet] = Field(default_factory=dict)
     sha256: str | None = None
     problem: str | None = None
 
@@ -327,8 +358,10 @@ _CI: dict[str, ToolkitCi] | None = None
 def read_ci(contract: ToolkitContract) -> ToolkitCi:
     """``contract``'s CI declaration as its checkout's ``HEAD`` commit holds it (never the working
     tree, which a coding session may be editing): the root's ``ci.yaml``, a mapping whose ``jobs`` is a
-    list of :class:`CiJob`, names unique. Never raises: a commit that does not read, a file that does
-    not parse or a job that does not validate is the result's ``problem``."""
+    list of :class:`CiJob`, names unique, and whose optional ``data_sets`` maps a data set name
+    (``[a-z][a-z0-9_]*``) to its :class:`DataSet`; no other key. Never raises: a commit that does not
+    read, a file that does not parse or a job or data set that does not validate is the result's
+    ``problem``."""
     import hashlib
     import subprocess
 
@@ -347,9 +380,25 @@ def read_ci(contract: ToolkitContract) -> ToolkitCi:
     where = f"toolkit {contract.name}: {contract.root / CI_FILE}"
     try:
         block = load_yaml(data.decode("utf-8"))
-        if not isinstance(block, dict) or set(block) != {"jobs"} or not isinstance(block["jobs"], list):
-            raise ValueError("the file holds one key, `jobs:`, a list of jobs {name, tests, marks, env}")
+        if not isinstance(block, dict) or not isinstance(block.get("jobs"), list):
+            raise ValueError("the file holds one key, `jobs:`, a list of jobs {name, tests, marks, env}, beside "
+                             "an optional `data_sets:`")
+        unknown = sorted(str(key) for key in block if key not in ("jobs", "data_sets"))
+        if unknown:
+            raise ValueError(f"the file holds `jobs:` and `data_sets:` only; remove {', '.join(unknown)}")
         jobs = [CiJob.model_validate(entry) for entry in block["jobs"]]
+        sets = block.get("data_sets") or {}
+        if not isinstance(sets, dict):
+            raise ValueError("`data_sets:` is a mapping of data set name to its catalog entry {bucket, kind, subject}")
+        data_sets = {}
+        for name, entry in sets.items():
+            if not (isinstance(name, str) and _DATA_NAME.fullmatch(name)):
+                raise ValueError(f"data_sets: {name!r} is not a data set name (lowercase letters, digits and '_', "
+                                 "starting with a letter)")
+            try:
+                data_sets[name] = DataSet.model_validate(entry)
+            except ValueError as exc:
+                raise ValueError(f"data_sets.{name}: {exc}") from exc
     except (UnicodeDecodeError, yaml.YAMLError, ValueError) as exc:  # pydantic's ValidationError is a ValueError
         return ToolkitCi(sha256=sha, problem=f"{where}: {exc}")
     names = [job.name for job in jobs]
@@ -358,7 +407,7 @@ def read_ci(contract: ToolkitContract) -> ToolkitCi:
         return ToolkitCi(sha256=sha, problem=f"{where}: the job name(s) {', '.join(twice)} appear more than once")
     filled = tuple(job.model_copy(update={"marks": job.marks or contract.test_classes.fast,
                                           "env": job.env or contract.default_env}) for job in jobs)
-    return ToolkitCi(jobs=filled, sha256=sha)
+    return ToolkitCi(jobs=filled, data_sets=data_sets, sha256=sha)
 
 
 def declared_ci(contract: ToolkitContract) -> ToolkitCi:
@@ -412,6 +461,95 @@ def ci_resume_problem(recorded: dict | None, contracts: list[ToolkitContract]) -
         return None
     return (f"the {CI_FILE} of toolkit(s) {', '.join(changed)} differs from the one the run was launched with; "
             "a resume runs on the CI its launch recorded: restore that file, or start a new run")
+
+
+# ----------------------------------------------------------------------------
+# The toolkit's data sets, pinned at the launch (module data_sets)
+# ----------------------------------------------------------------------------
+
+#: The data sets the launch pinned (:func:`bind_data_pins`), by toolkit name, then data set name, each a
+#: ``store.ci.DataPin``; ``None`` outside a launch.
+_PINS: "dict[str, dict[str, DataPin]] | None" = None
+#: The declared data sets the launch found no current product for, by toolkit name (preflight
+#: ``toolkit_data_sets`` refuses each).
+_MISSING: dict[str, list[str]] = {}
+
+
+def bind_data_pins(pins: "dict[str, dict[str, DataPin]]", missing: dict[str, list[str]] | None = None) -> None:
+    """Bind the run's data set pins, by toolkit then name (``graph.runtime.bind_run_data_sets``: a fresh
+    launch's :func:`resolve_data_pins`, a resume's recorded ones), and the declared sets the store held
+    no current product for (``missing``)."""
+    global _PINS, _MISSING
+    _PINS = {toolkit_name: dict(sets) for toolkit_name, sets in pins.items()}
+    _MISSING = {toolkit_name: sorted(names) for toolkit_name, names in (missing or {}).items() if names}
+
+
+def release_data_pins() -> None:
+    """Unbind the data set pins and the missing sets (the last run holding the contract ended,
+    ``graph.runtime.release_run_contract``): :func:`declared_data_sets` is empty again."""
+    global _PINS, _MISSING
+    _PINS, _MISSING = None, {}
+
+
+def bound_data_pins() -> "dict[str, dict[str, DataPin]] | None":
+    """Every toolkit's data set pins the launch bound; ``None`` outside a launch."""
+    return {name: dict(sets) for name, sets in _PINS.items()} if _PINS is not None else None
+
+
+def declared_data_sets(contract: ToolkitContract) -> "dict[str, DataPin]":
+    """The data sets the launch pinned for ``contract``, by name: what the CI pipeline's test runs may
+    seed. Empty outside a launch (a gate run by hand: a test, a benchmark), as it has no declared CI."""
+    return dict((_PINS or {}).get(contract.name) or {})
+
+
+def resolve_data_pins(config: dict | None = None) -> "tuple[dict[str, dict[str, DataPin]], dict[str, list[str]]]":
+    """``(pins, missing)``: each declared toolkit's ``ci.yaml`` data sets (the bound declaration, else
+    read from its HEAD; one that does not read is ``toolkit_ci``'s) pinned to the current products of
+    the store a CI test run mirrors (``store.ci.mirror_of(config)``, ``config`` default the configured
+    ``orchestration.yaml``; ``store.ci.pin_data_sets``, one catalog read per toolkit declaring any). With
+    no store configured every declared set is missing. A store that does not answer raises its client's
+    error (``store.records.StoreUnreachable``)."""
+    from auto_research.store.ci import mirror_of, pin_data_sets
+
+    if config is None:
+        with orchestration_yaml().open("r", encoding="utf-8") as handle:
+            config = load_yaml(handle) or {}
+    store = mirror_of(config)
+    pins: dict = {}
+    missing: dict[str, list[str]] = {}
+    for contract in toolkits():
+        ci = (_CI or {}).get(contract.name) or read_ci(contract)
+        declared = {} if ci.problem else ci.data_sets
+        if not declared:
+            pins[contract.name] = {}
+        elif store is None:
+            pins[contract.name], missing[contract.name] = {}, sorted(declared)
+        else:
+            pins[contract.name], missing[contract.name] = pin_data_sets(store, declared)
+    return pins, missing
+
+
+def data_sets_record(declarations: "dict[str, ToolkitCi] | None") -> dict[str, dict] | None:
+    """What ``run.start`` records of the toolkits' CI: :func:`ci_record` and, per toolkit, its bound
+    data set pins (``data_sets``: ``{name: DataPin}`` as data), which a resume binds again
+    (:func:`recorded_data_pins`). Kept apart from :func:`ci_record`, which a resume compares."""
+    record = ci_record(declarations)
+    if record is None:
+        return None
+    pins = _PINS or {}
+    return {name: {**entry, "data_sets": {set_name: pin.model_dump(mode="json")
+                                          for set_name, pin in sorted((pins.get(name) or {}).items())}}
+            for name, entry in record.items()}
+
+
+def recorded_data_pins(recorded: dict | None) -> "dict[str, dict[str, DataPin]]":
+    """The data set pins a launch recorded on ``run.start`` (``toolkit_ci``, :func:`data_sets_record`), by
+    toolkit; a toolkit recorded without any (a run launched before data sets) has none."""
+    from auto_research.store.ci import DataPin
+
+    return {name: {set_name: DataPin.model_validate(pin)
+                   for set_name, pin in ((entry or {}).get("data_sets") or {}).items()}
+            for name, entry in (recorded or {}).items()}
 
 
 def _top_level_test_folders(contract: ToolkitContract) -> list[str]:
@@ -684,67 +822,61 @@ def check_toolkits_git_identity() -> None:
         check_toolkit_git_identity(contract.root)
 
 
-def data_variable(name: str) -> str:
-    """The variable a test run reads data set ``name``'s root from (``TOOLKIT_DATA_<NAME>``)."""
-    return DATA_VARIABLE_PREFIX + name.upper()
-
-
-def test_data(config: dict | None = None) -> dict[str, Path]:
-    """The host's data sets for the toolkit's ``data`` tests: ``orchestration.yaml`` ``test_data``,
-    ``{name: folder}`` (the toolkit names a need, the host satisfies it by name). Raises on a name
-    that is not lowercase ``[a-z][a-z0-9_]*`` or a folder that is not an absolute path."""
-    if config is None:
-        with orchestration_yaml().open("r", encoding="utf-8") as handle:
-            config = load_yaml(handle) or {}
-    block = config.get("test_data") or {}
-    if not isinstance(block, dict):
-        raise ValueError(f"test_data is a mapping of data set name to folder (found {type(block).__name__})")
-    out: dict[str, Path] = {}
-    for name, folder in block.items():
-        if not (isinstance(name, str) and _DATA_NAME.fullmatch(name)):
-            raise ValueError(f"test_data: {name!r} is not a data set name (lowercase letters, digits and '_')")
-        if not (isinstance(folder, str) and Path(folder).expanduser().is_absolute()):
-            raise ValueError(f"test_data: {name}: {folder!r} is not an absolute path")
-        out[name] = Path(folder).expanduser()
-    return out
-
-
-def data_needs(contract: "ToolkitContract | None" = None) -> tuple[dict[str, list[str]], list[str]]:
+def data_needs(contract: "ToolkitContract | None" = None, root: Path | None = None, *,
+               paths: "list[str] | None" = None, marks: str | None = None) -> tuple[dict[str, list[str]], list[str]]:
     """``({data set name: [files naming it]}, problems)``: every ``data("<name>")`` mark in the
-    toolkit's package sources, read statically (no test is collected or imported). A mark is
+    toolkit's package sources and in the test paths of the jobs its ``ci.yaml`` declares (the
+    declaration the launch bound, else read from its HEAD; module data_sets, main's ruling M2), read
+    statically (no test is collected or imported). A mark is
     ``pytest.mark.<data>(...)``, ``mark.<data>(...)`` with ``mark`` imported from pytest (under any
     name), or a name bound to either (``needs = pytest.mark.<data>``); ``<data>`` is the contract's
     ``test_classes.data``. A mark whose name is not one positional string literal is a problem,
-    ``file:line``. A source that does not parse is skipped: the gate judges it."""
+    ``file:line``. A source that does not parse is skipped: the gate judges it. ``root``: the tree to
+    read (default the contract's root), e.g. the worktree a CI test run judges.
+
+    ``paths`` (files or folders relative to ``root``): read only those, the files one CI test run executes
+    (the re-review's H1: a run prefetches only the sets its own files name), and with ``marks`` (that
+    run's ``-m`` expression) only the marks on a test it selects (:func:`_selected_marks`: a slow data test
+    is not the fast regression run's); a mark it cannot place on a test is kept."""
     import ast
 
     contract = contract or toolkit()
+    root = Path(root) if root is not None else contract.root
     marker = contract.test_classes.data
     needs: dict[str, list[str]] = {}
     problems: list[str] = []
-    for package in contract.packages():
-        for path in sorted((contract.root / package).rglob("*.py")):
+    if paths is None:
+        sources = [p for package in contract.packages(root) for p in sorted((root / package).rglob("*.py"))]
+        sources += _job_sources(contract, root)
+    else:
+        sources = [f for rel in paths for f in _py_files(root / rel)]
+    for path in dict.fromkeys(sources):
+        if path.is_file():
             try:
                 tree = ast.parse(path.read_bytes())
             except (SyntaxError, ValueError, RecursionError, MemoryError):
                 continue
-            rel = str(path.relative_to(contract.root))
+            rel = str(path.relative_to(root))
             # Names bound to pytest's `mark`, then names bound to the data mark itself.
-            marks = {a.asname or a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
-                     and n.module == "pytest" for a in n.names if a.name == "mark"}
+            mark_names = {a.asname or a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
+                          and n.module == "pytest" for a in n.names if a.name == "mark"}
 
             def is_mark(node) -> bool:
                 return ((isinstance(node, ast.Attribute) and node.attr == "mark")
-                        or (isinstance(node, ast.Name) and node.id in marks))
+                        or (isinstance(node, ast.Name) and node.id in mark_names))
 
             def is_data(node) -> bool:
                 return isinstance(node, ast.Attribute) and node.attr == marker and is_mark(node.value)
 
             aliases = {t.id for n in ast.walk(tree) if isinstance(n, ast.Assign) and is_data(n.value)
                        for t in n.targets if isinstance(t, ast.Name)}
+            dropped = (_unselected_marks(tree, marks, is_mark, aliases, marker) if marks is not None
+                       else set())
             for node in ast.walk(tree):
                 if not (isinstance(node, ast.Call) and (is_data(node.func) or (
                         isinstance(node.func, ast.Name) and node.func.id in aliases))):
+                    continue
+                if id(node) in dropped:  # it marks only tests this run does not select
                     continue
                 first = node.args[0] if len(node.args) == 1 and not node.keywords else None
                 if not (isinstance(first, ast.Constant) and isinstance(first.value, str)):
@@ -756,20 +888,133 @@ def data_needs(contract: "ToolkitContract | None" = None) -> tuple[dict[str, lis
     return needs, problems
 
 
-def check_toolkit_test_data() -> None:
-    """Launch-time preflight (no LLM, no test collected): every data set the toolkit's tests name
-    (``data_needs``) is one ``test_data`` declares, and every declared folder exists, so the gate's
-    test runs find each one."""
-    declared = test_data()
-    problems = []
+def _py_files(where: Path) -> list[Path]:
+    """The Python files at ``where``: a folder's, sorted, or the file itself."""
+    return sorted(where.rglob("*.py")) if where.is_dir() else [where] if where.suffix == ".py" else []
+
+
+def _unselected_marks(tree, marks: str, is_mark, aliases: set[str], marker: str) -> set[int]:
+    """The ``id`` of each mark call in ``tree`` that applies only to tests the ``-m`` expression ``marks``
+    deselects: a test (a ``test*`` function at module level or in a ``Test*`` class) carries its own
+    decorators' marks, its classes' (decorators and ``pytestmark``) and the module's ``pytestmark``, by
+    name (``pytest.mark.<name>``, called or not; a name bound to the data mark is ``<marker>``). A mark
+    call on no such test (a ``pytest.param``'s, a fixture's) is never dropped; an expression that does not
+    compile drops nothing."""
+    import ast
+
+    from _pytest.mark.expression import Expression
+
+    try:
+        selection = Expression.compile(marks)
+    except Exception:  # noqa: BLE001 — pytest's ParseError: read every mark, as without a selection
+        return set()
+
+    def names(expr) -> set[str]:
+        if isinstance(expr, (ast.List, ast.Tuple)):
+            return set().union(*(names(e) for e in expr.elts)) if expr.elts else set()
+        if isinstance(expr, ast.Call):
+            return names(expr.func)
+        if isinstance(expr, ast.Attribute) and is_mark(expr.value):
+            return {expr.attr}
+        return {marker} if isinstance(expr, ast.Name) and expr.id in aliases else set()
+
+    def pytestmark(body) -> list:
+        return [n.value for n in body if isinstance(n, ast.Assign)
+                and any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in n.targets)]
+
+    applied: dict[int, bool] = {}  # mark call id -> whether a selected test carries it
+
+    def visit(body, inherited: list) -> None:
+        for node in body:
+            if isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
+                visit(node.body, [*inherited, *node.decorator_list, *pytestmark(node.body)])
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
+                exprs = [*inherited, *node.decorator_list]
+                carried = set().union(*(names(e) for e in exprs)) if exprs else set()
+                kept = bool(selection.evaluate(lambda name, /, **kwargs: name in carried))
+                for expr in exprs:
+                    for call in (n for n in ast.walk(expr) if isinstance(n, ast.Call)):
+                        applied[id(call)] = applied.get(id(call), False) or kept
+
+    visit(tree.body, pytestmark(tree.body))
+    return {call for call, kept in applied.items() if not kept}
+
+
+def _job_sources(contract: ToolkitContract, root: Path) -> list[Path]:
+    """The Python files under the test paths of the jobs ``contract``'s ``ci.yaml`` declares (the
+    declaration the launch bound, else read from its HEAD; none when it does not read), in ``root``."""
+    ci = (_CI or {}).get(contract.name) or read_ci(contract)
+    sources: list[Path] = []
+    for test_path in (job_path for job in (() if ci.problem else ci.jobs) for job_path in job.tests):
+        sources += _py_files(root / test_path)
+    return sources
+
+
+#: The toolkit conftest's fixtures that give a test the throwaway store (``seed`` takes ``store``).
+STORE_FIXTURES = ("store", "seed")
+
+
+def store_needs(contract: "ToolkitContract | None" = None, root: Path | None = None) -> list[str]:
+    """The files, relative to ``root`` (default the contract's root), under the test paths of the jobs the
+    toolkit's ``ci.yaml`` declares whose tests take the throwaway store: a function with a parameter named
+    one of :data:`STORE_FIXTURES`, or a ``usefixtures(...)`` naming one, read statically as
+    :func:`data_needs` reads its marks (no test collected or imported; a source that does not parse is
+    skipped). The CI pipeline gives such a job's runs a throwaway store, as it gives one to a package
+    declaring a store tool (main's ruling 2026-12-15, closing R8-8)."""
+    import ast
+
+    contract = contract or toolkit()
+    root = Path(root) if root is not None else contract.root
+    out: list[str] = []
+    for path in dict.fromkeys(_job_sources(contract, root)):
+        try:
+            tree = ast.parse(path.read_bytes()) if path.is_file() else None
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
+            tree = None
+        if tree is None:
+            continue
+        for node in ast.walk(tree):
+            takes = (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                     and any(a.arg in STORE_FIXTURES for a in (*node.args.posonlyargs, *node.args.args,
+                                                                *node.args.kwonlyargs)))
+            uses = (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "usefixtures"
+                    and any(isinstance(a, ast.Constant) and a.value in STORE_FIXTURES for a in node.args))
+            if takes or uses:
+                out.append(str(path.relative_to(root)))
+                break
+    return out
+
+
+def check_toolkit_data_sets() -> None:
+    """Launch-time preflight ``toolkit_data_sets`` (no LLM, no test collected): every data set a
+    toolkit's tests name (``data_needs``) is one its own ``ci.yaml`` ``data_sets`` declares, and every
+    declared data set is pinned to a current product of the run's store (the launch's pins,
+    :func:`bind_data_pins`; outside a launch, :func:`resolve_data_pins` read now), so the CI pipeline's
+    test runs can seed each one. A refused set is named with its catalog entry and how to store it. A
+    toolkit whose ``ci.yaml`` does not read is ``toolkit_ci``'s."""
+    if _PINS is None:
+        _, missing = resolve_data_pins()
+    else:
+        missing = _MISSING
+    problems: list[str] = []
     for contract in toolkits():
+        ci = (_CI or {}).get(contract.name) or read_ci(contract)
+        if ci.problem:
+            continue
         needs, unreadable = data_needs(contract)
         problems += unreadable
-        problems += [f"{', '.join(files)} name{'s' if len(files) == 1 else ''} data set {name!r}, which "
-                     f"orchestration.yaml test_data does not declare: add `{name}: <folder>` to test_data"
-                     for name, files in sorted(needs.items()) if name not in declared]
-    problems += [f"test_data.{name}: {folder} is not a folder" for name, folder in declared.items()
-                 if not folder.is_dir()]
+        problems += [f"{', '.join(files)} name{'s' if len(files) == 1 else ''} data set {name!r}, which the "
+                     f"{CI_FILE} of toolkit {contract.name} does not declare: add `{name}: {{bucket: <bucket>, "
+                     f"kind: <kind>, subject: <subject>}}` under data_sets in {contract.root / CI_FILE}"
+                     for name, files in sorted(needs.items()) if name not in ci.data_sets]
+        for name in missing.get(contract.name) or []:
+            entry = ci.data_sets[name]
+            problems.append(
+                f"data set {name!r} of toolkit {contract.name} ({CI_FILE} data_sets: bucket {entry.bucket}, kind "
+                f"{entry.kind}, subject {entry.subject}) has no current product in the run's store; store it "
+                f"with the toolkit's own tools (`python -m auto_research.store produce`), or as files "
+                f"(`python -m auto_research.store ingest`, then `move-current` to that product)")
     if problems:
         raise RuntimeError("; ".join(problems))
 
@@ -795,15 +1040,8 @@ def shared_folders(contracts: list[ToolkitContract]) -> list[str]:
 def check_toolkit_contract() -> None:
     """Launch-time preflight (no LLM): the ``toolkits:`` block validates, each root is a directory and
     holds its template package, its default environment's definition and a ``README.md`` at its root and
-    in every package (the domain briefing the roles read), and ``test_data``'s names and
-    folders are well formed (that each folder exists, and that every data set the tests name is
-    declared, is ``check_toolkit_test_data``'s, preflight ``toolkit_test_data``).
-    Registered in ``auto_research.preflight``; the manifest keys are checked with the packages' import
-    (``sandbox.registry.check_toolkit_manifests``)."""
-    try:
-        test_data()
-    except (OSError, ValueError, yaml.YAMLError) as exc:
-        raise RuntimeError(f"orchestration.yaml: {exc}") from exc
+    in every package (the domain briefing the roles read). Registered in ``auto_research.preflight``;
+    the manifest keys are checked with the packages' import (``sandbox.registry.check_toolkit_manifests``)."""
     for contract in toolkits():
         if not contract.root.is_dir():
             raise RuntimeError(f"toolkit {contract.name}: root {str(contract.root)!r} is not a directory; "

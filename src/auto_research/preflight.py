@@ -149,7 +149,8 @@ RETIRED_KEYS: dict[str, str] = {
     "analyze_ini_sh": "is retired; write the default environment's envs/<id>/activate.sh in the toolkit",
     "repl_init_py": "is retired; write the default environment's envs/<id>/boot.py in the toolkit",
     "analyze_probe": "is retired; write the default environment's envs/<id>/env.yaml probe",
-    "gate_readonly_roots": "is retired; list the data sets under test_data",
+    "gate_readonly_roots": "is retired; declare each data set in the toolkit's ci.yaml data_sets (bucket, kind, subject)",
+    "test_data": "is retired; declare each data set in the toolkit's ci.yaml data_sets (bucket, kind, subject)",
     "structured_retry_cap": "is retired (no role makes a structured call over a payload); delete the key",
 }
 
@@ -237,9 +238,9 @@ def build_default_preflight(human_handler: Any | None = None) -> Preflight:
     from auto_research.toolkit_contract import (
         check_toolkit_ci,
         check_toolkit_contract,
+        check_toolkit_data_sets,
         check_toolkit_grants,
         check_toolkit_stores,
-        check_toolkit_test_data,
         check_toolkits_clean,
         check_toolkits_git_identity,
     )
@@ -280,11 +281,12 @@ def build_default_preflight(human_handler: Any | None = None) -> Preflight:
     # A unit reading papers on claude-agent-sdk pages them with the host's pdftoppm, in its jail.
     preflight.register("pdf_pager", check_pdf_pager)
     preflight.register("toolkit_contract", check_toolkit_contract)
-    preflight.register("toolkit_test_data", check_toolkit_test_data)
     preflight.register("toolkit_git_identity", check_toolkits_git_identity)
     preflight.register("toolkit_branch_clean", check_toolkits_clean)
     # Each toolkit's own CI jobs (its ci.yaml): outside the coder's change scope, every root check covered.
     preflight.register("toolkit_ci", check_toolkit_ci)
+    # Every data set a toolkit's data("<name>") tests read is declared in its ci.yaml and pinned in the run's store.
+    preflight.register("toolkit_data_sets", check_toolkit_data_sets)
     # Every toolkit tool declares the role of each value it returns (value boxes).
     preflight.register("toolkit_returns", check_toolkit_returns)
     preflight.register("toolkit_manifests", check_toolkit_manifests)

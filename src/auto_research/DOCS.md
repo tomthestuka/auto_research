@@ -89,7 +89,8 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
 - `auto_research.preflight.run_preflight(*, human_handler=None, monitor=None)` (async) is the
   launch-time entry that runs the whole deterministic checklist (registered via
   `build_default_preflight(human_handler)`): `check_config_keys` (no retired `orchestration.yaml`
-  key, each named with what to do instead; `agent_fs_allow` is read by nothing since step 3 L1d,
+  key, each named with what to do instead, `RETIRED_KEYS`: `test_data` and `gate_readonly_roots` point
+  to the toolkit's `ci.yaml` `data_sets`; `agent_fs_allow` is read by nothing since step 3 L1d,
   and a root over this repository is refused by `reach_excludes_repo`),
   `units.run.check_restart_intensity` (`restart_intensity` reads: whole numbers, `1 <= failures <= window`),
   `check_required_env`,
@@ -139,7 +140,9 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   reads, and holds no job whose test path lies inside a package or `envs/`, no name equal to one of
   `schemas.merge.GATE_JOBS`, no `marks` pytest cannot compile, no environment the toolkit does not define, no test path the checkout
   lacks; every test folder outside the packages, a `tests/` at the root or in a top-level folder, is
-  named by a job),
+  named by a job), `toolkit_contract.check_toolkit_data_sets` (`toolkit_data_sets`, after it, module
+  data_sets: every `data("<name>")` mark declared in its toolkit's `ci.yaml` `data_sets`, every declared
+  set pinned to a current product of the run's store),
   `units.definitions.check_unit_definitions` (`unit_definitions`: every `units/<name>.yaml` loads and
   each role class has a definition, so a bad one fails at launch rather than at a seat's first turn),
   `graph.runtime.check_topology_file` (`topology`: the configuration's `topology.yaml`, when present,
@@ -446,18 +449,26 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   reading a named data set, `data("<name>")`). Methods: `is_package(name)`, `packages(root=None)`
   (top-level folders matching the glob), `owns(produced_by)` (the producer starts `<name>.`; the registry serves only keys `<name>.<package>.<tool>`), `key_problem(key, package)` (why a manifest key is outside the
   contract, or `None`).
-- `toolkit_contract.test_data(config=None) -> dict[str, Path]` — the host's data sets for the
-  toolkit's `data` tests, `orchestration.yaml` `test_data: {name: folder}`; raises on a name outside
-  `[a-z][a-z0-9_]*` or a folder that is not absolute (an absent folder is allowed: its tests skip, and
-  the gate fails a change that leaves one skipped). Checked at launch by `check_toolkit_contract`.
-  `data_variable(name)` → `TOOLKIT_DATA_<NAME>` (`DATA_VARIABLE_PREFIX`), the variable the gate sets to
-  the folder and the toolkit's root `conftest.py` reads.
-- `toolkit_contract.data_needs(contract=None) -> (dict[str, list[str]], list[str])` — `({data set:
-  [files]}, problems)`: every data mark in the toolkit's package sources, read with `ast` (no test
-  collected or imported): `pytest.mark.<test_classes.data>(...)`, `mark.<data>(...)` with `mark`
+- `toolkit_contract.store_needs(contract=None, root=None) -> list[str]` — the files under the declared
+  `ci.yaml` jobs' test paths whose tests take the throwaway store (a parameter named one of
+  `STORE_FIXTURES`, `("store", "seed")`, or a `usefixtures(...)` naming one), read with `ast`; the gate
+  gives such a job a CI store (R8-8). `_job_sources(contract, root)` lists those paths' files, shared with
+  `data_needs`.
+- `toolkit_contract.data_needs(contract=None, root=None, *, paths=None, marks=None)` with `paths`: only
+  those files or folders (what one CI run executes), and with `marks` (its `-m` expression) only the marks
+  on tests it selects (`_unselected_marks`: a test's own, its classes' and the module's `pytestmark`, by
+  name; a mark on no test kept); the re-review's H1.
+- `toolkit_contract.data_needs(contract=None, root=None) -> (dict[str, list[str]], list[str])` — `({data set:
+  [files]}, problems)`: every data mark in the toolkit's package sources and in the test paths of the
+  jobs its `ci.yaml` declares (the bound declaration, else read from its HEAD; `root` the tree read,
+  default the contract's), read with `ast` (no test collected or imported): `pytest.mark.<test_classes.data>(...)`, `mark.<data>(...)` with `mark`
   imported from pytest under any name, or a name bound to either; a name that is not one string
-  literal is a problem, `file:line`. `check_toolkit_test_data()` — launch preflight `toolkit_test_data`:
-  every named data set is declared in `test_data` and every declared folder exists.
+  literal is a problem, `file:line`. `check_toolkit_data_sets()` — launch preflight `toolkit_data_sets`
+  (module data_sets): every named data set is declared in its own toolkit's `ci.yaml` `data_sets` (else
+  refused naming the files and the `ci.yaml`), and every declared set is pinned (the launch's pins; with
+  none bound, `resolve_data_pins()` read now), else refused naming the set, its `bucket <b>, kind <k>,
+  subject <s>` and how to store it (`python -m auto_research.store produce`, or `ingest` then
+  `move-current`); a toolkit whose `ci.yaml` does not read is `toolkit_ci`'s.
 - `toolkit_contract.toolkits(config=None) -> list[ToolkitContract]` — without `config`, the
   process's **bound** contract: bound by the first successful read of the configured
   `orchestration.yaml` (the launch preflight, in a run) and kept for the process's life, so the
@@ -499,11 +510,16 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   tip (each manifest key, `<package>.<tool>` and `<tool>`), read from git as data, so a running coding
   session's uncommitted work is not counted (row RC0: a tool brief's `depends_on {"tool"}` names one).
 - **The toolkit's own CI jobs** (step 6 K3, CLAUDE.md §9.5): `CI_FILE = "ci.yaml"` at the toolkit root,
-  one key `jobs:`, a list of `CiJob {name ([a-z][a-z0-9_]*), tests (paths below the root, '/'-written,
+  `jobs:`, a list of `CiJob {name ([a-z][a-z0-9_]*), tests (paths below the root, '/'-written,
   no '..'), marks (pytest -m; default the contract's fast class), env (envs/<name>; default
-  default_env)}`, names unique; `CiJob.report_name` is `toolkit.<name>` (`CI_JOB_PREFIX`).
+  default_env)}`, names unique; `CiJob.report_name` is `toolkit.<name>` (`CI_JOB_PREFIX`); and an
+  optional `data_sets:` (module data_sets), `{name ([a-z][a-z0-9_]*): DataSet}`; no other key.
+  `DataSet` (frozen, `extra="forbid"`) — `bucket`, `kind`, `subject`: one catalog entry of the run's
+  store, each a strict string (an unquoted YAML number refused, never converted), a plain name (non-empty,
+  no '/', no surrounding whitespace, not '.' or '..').
   `read_ci(contract) -> ToolkitCi` — read from the checkout's `HEAD` commit (never the working tree),
-  defaults filled; never raises: `ToolkitCi(jobs, sha256 (of the file's bytes; None: no file), problem)`.
+  defaults filled; never raises: `ToolkitCi(jobs, data_sets, sha256 (of the file's bytes; None: no
+  file), problem)`.
   `bind(config)` reads each declared toolkit's declaration (the launch's binding, through
   `graph.runtime.bind_run_contract`); a contract read without a bind binds none; `reset()` clears them.
   `declared_ci(contract) -> ToolkitCi` — the bound declaration of that toolkit (same name and root);
@@ -514,6 +530,19 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `check_toolkit_ci()` — launch check `toolkit_ci` (above). The gate runs the bound jobs
   (`sandbox.gate`); an edit to `ci.yaml` fails `change_scope` (only package files and environment
   definitions are in scope).
+- **The toolkit's data sets, pinned at the launch** (module data_sets; user ruling 2026-12-08: "we
+  completely rely on our formal db"): `resolve_data_pins(config=None) -> (pins, missing)` — each declared
+  toolkit's `ci.yaml` data sets pinned to the current products of the store a CI test run mirrors
+  (`store.ci.mirror_of(config)`, `store.ci.pin_data_sets`, one catalog read per toolkit declaring any;
+  no store configured: every declared set missing; a store that does not answer raises its client's
+  error). `bind_data_pins(pins, missing=None)` — bind the run's pins (`{toolkit: {name: DataPin}}`) and the
+  sets the store lacked; `bound_data_pins()` (`None` outside a launch); `declared_data_sets(contract) ->
+  {name: DataPin}` (empty outside a launch: a gate run by hand has none); `bind()` and `reset()` clear
+  them, and so does `release_data_pins()`, which `graph.runtime.release_run_contract` calls when the last
+  run of the process holding the contract releases it. `data_sets_record(declarations)` — `run.start`'s `toolkit_ci`: `ci_record` plus each toolkit's
+  `data_sets: {name: DataPin as data}` (`ci_resume_problem` and `bind_run_contract` compare only the CI
+  record); `recorded_data_pins(recorded)` — the pins a resume binds back. The launch pins them in
+  `graph.runtime.bind_run_data_sets` (after the store reconcile, before the preflight).
 
 ## Changelog
 Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git history.
@@ -526,7 +555,7 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-11-04 — `unclosed_sessions` (C2c); `AUTO_RESEARCH_RUNTIME_DIR` honoured (D4); preflight
   `member_capabilities` and `member_media` (Z1d, Z1e); the setup's preflight metered (Z1f, Z1g).
 - 2026-11-09 -> 2026-11-11 — Phase 3 steps 0a/0b: `toolkit_contract` (bound once per process,
-  `default_env`, test classes, `test_data`, `data_needs`); private variables (D19); jailing
+  `default_env`, test classes, `ci.yaml` `data_sets`, `data_needs`); private variables (D19); jailing
   unconditional and retired keys refused at launch (ruling D25); the `store` package and its preflight
   items, `RunControl.credentials`, the store CLI; `observations.py` deleted; `store_ci_leftovers` a
   notice (main's ruling 1).
@@ -621,3 +650,17 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   raw `ValidationError` (main's ruling F9); such a run's `run_summary` reads `resumable` false (review F3).
 - 2026-12-08 — Row LV6b-P (module ui_e2e): a preflight check may return a note (recorded) and be marked `not_run_after_failure` (not run once an earlier check failed, its line naming them).
 - 2026-12-08 — Row LV6b-R (module ui_e2e): `run_access.launch` and `resume` tell the backend `--requested-by ui`, so `run.start` and `run.resume` record `requested_by: ui` (user ruling).
+- 2026-12-09 — Module data_sets (rows DS1, DS3): `toolkit_contract.DataSet`, `ToolkitCi.data_sets` (ci.yaml
+  `data_sets`), the launch's pins (`resolve_data_pins`, `bind_data_pins`, `bound_data_pins`,
+  `declared_data_sets`, `data_sets_record`, `recorded_data_pins`), preflight `toolkit_data_sets` replacing
+  `toolkit_test_data`; `test_data`, `data_variable`, `DATA_VARIABLE_PREFIX` and `check_toolkit_test_data`
+  retired, config `test_data` refused at launch (`preflight.RETIRED_KEYS`).
+- 2026-12-15 — Module data_sets, review L4: `toolkit_contract.release_data_pins()`, called when the last run
+  holding the contract releases it (`graph.runtime.release_run_contract`), so outside a launch no pin is bound.
+- 2026-12-15 — Module data_sets, main's ruling M2: `toolkit_contract.data_needs` also reads the test paths of
+  the toolkit's declared `ci.yaml` jobs, so preflight `toolkit_data_sets` refuses an undeclared mark there
+  and the CI pipeline gives such a job a throwaway store seeding the pinned sets.
+- 2026-12-15 — R8-8 (main's ruling 2026-12-15): `toolkit_contract.store_needs` and `STORE_FIXTURES`; the
+  declared jobs' files read by `_job_sources` for both it and `data_needs`.
+- 2026-12-15 — Re-review H1: `data_needs(paths=, marks=)`, the sets one CI run's files name on the tests it
+  selects (`_unselected_marks`, `_py_files`).

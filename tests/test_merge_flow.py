@@ -123,20 +123,23 @@ def test_structure_context_states_absolute_cwd_and_paths(tmp_path):
 
 
 def test_the_coder_seed_names_the_data_sets_the_ci_pipeline_provides(tmp_path, monkeypatch):
-    """The coder learns each data set a ``data("<name>")`` test can name, and the variable it reads,
-    from its seed (W6) rather than from a failed submission; a configured folder that is absent is
-    not offered."""
-    from auto_research.sandbox import gate
+    """The coder learns each data set a ``data("<name>")`` test can name, and how the test reads it
+    (the ``seed`` fixture, by record), from its seed (W6) rather than from a failed submission; a
+    declared set the launch could not pin is not offered."""
+    from auto_research import toolkit_contract
+    from auto_research.store.ci import DataPin
 
-    rows = tmp_path / "rows"
-    rows.mkdir()
-    monkeypatch.setattr(gate, "_orchestration_config", lambda: {
-        "test_data": {"demo_rows": str(rows), "gone": str(tmp_path / "absent")}})
-    ctx = _build_structure_context(tmp_path, pipeline_toolkit())
-    assert 'data("demo_rows")' in ctx and "TOOLKIT_DATA_DEMO_ROWS" in ctx
+    target = pipeline_toolkit()
+    monkeypatch.setattr(toolkit_contract, "_PINS", None, raising=False)
+    toolkit_contract.bind_data_pins({target.name: {"demo_rows": DataPin(
+        bucket="data", kind="k", subject="s", recipe_hash="ab" * 32,
+        record={"store": "db", "bucket": "data", "key": "k/s/ab12cd34/recipe.json", "version_id": "v1"})}},
+        missing={target.name: ["gone"]})
+    ctx = _build_structure_context(tmp_path, target)
+    assert 'data("demo_rows")' in ctx and 'seed(data="demo_rows")' in ctx and "TOOLKIT_DATA_" not in ctx
     assert "gone" not in ctx
-    monkeypatch.setattr(gate, "_orchestration_config", lambda: {"test_data": {}})
-    assert "Data sets the CI pipeline provides" not in _build_structure_context(tmp_path, pipeline_toolkit())
+    toolkit_contract.bind_data_pins({target.name: {}})
+    assert "Data sets the CI pipeline provides" not in _build_structure_context(tmp_path, target)
 
 
 def test_drive_author_streams_sdk_blocks_to_monitor():

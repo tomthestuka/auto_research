@@ -15,7 +15,7 @@ and the report of the toolkit's CI pipeline, which has already passed — your r
 *second* check. The submitted tree (`submitted_tree`) is yours to investigate and to run: read its files
 with `read_file`, and use your shell (`bash_exec`, in the environment the run built for the changed
 package, so a change to `envs/` itself runs only in the CI pipeline; the tree on its Python path,
-read-only; data tests skip there, as no data set is mounted) to list folders, run the change's tests and call the tool on inputs of your
+read-only; data tests skip there, as no data set is provided) to list folders, run the change's tests and call the tool on inputs of your
 own, writing anything you make under `/tmp`. Your shell has no network. When the tree holds a store
 tool, the task's `ci_store` names a throwaway store seeded with the brief's validation records and how
 to run tests against it. What your shell prints records where you looked, and your verdict's

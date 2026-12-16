@@ -233,24 +233,50 @@ def _commit_data_test(root: Path, name: str) -> None:
     fixture.git(root, "commit", "-qm", "a data test")
 
 
-def test_the_launch_refuses_a_data_set_the_toolkits_tests_name_and_the_host_lacks(make_toolkit, tmp_path):
+def _declare_data_sets(root: Path, *names: str) -> None:
+    """The toolkit's ``ci.yaml``, committed, declaring each of ``names`` as one catalog entry
+    (bucket ``b``, kind ``k``, subject the name)."""
+    sets = "".join(f"  {name}: {{bucket: b, kind: k, subject: {name}}}\n" for name in names)
+    (root / toolkit_contract.CI_FILE).write_text("jobs: []\ndata_sets:\n" + sets, encoding="utf-8")
+    fixture.git(root, "add", "-A")
+    fixture.git(root, "commit", "-qm", "declare data sets")
+
+
+def _pin(*names: str) -> None:
+    """The launch's pins of ``names`` in the toolkit, bound as the launch binds them."""
+    from auto_research.store.ci import DataPin
+
+    toolkit_contract.bind_data_pins({fixture.TOOLKIT_NAME: {name: DataPin(
+        bucket="b", kind="k", subject=name, recipe_hash="ab" * 32,
+        record={"store": "db", "bucket": "b", "key": f"k/{name}/abababab/recipe.json", "version_id": "v1"})
+        for name in names}})
+
+
+def test_the_launch_refuses_a_data_set_the_toolkits_tests_name_and_its_ci_yaml_lacks(make_toolkit):
     """Read statically from the test sources (no test collected): a data set a test names must be
-    declared in test_data, and every declared folder must exist."""
+    declared in its toolkit's ci.yaml data_sets."""
     from auto_research.preflight import PreflightError
 
-    root = make_toolkit(test_data={"elsewhere": str(tmp_path)})
+    root = make_toolkit()
+    _declare_data_sets(root, "elsewhere")
     _commit_data_test(root, "demo_rows")
-    assert "toolkit_test_data" in set(_toolkit_checks().names())
-    with pytest.raises(PreflightError, match=r"(?s)toolkit_test_data.*test_rows_on_data\.py names data set "
-                                             r"'demo_rows'.*add `demo_rows: <folder>`"):
+    _pin("elsewhere")
+    assert "toolkit_data_sets" in set(_toolkit_checks().names())
+    with pytest.raises(PreflightError, match=r"(?s)toolkit_data_sets.*test_rows_on_data\.py names data set "
+                                             r"'demo_rows'.*add `demo_rows: \{bucket: .*under data_sets"):
         asyncio.run(_toolkit_checks().run_checklist())
 
 
-def test_the_launch_refuses_a_declared_data_set_whose_folder_is_absent(make_toolkit, tmp_path):
+def test_the_launch_refuses_a_declared_data_set_no_store_holds(make_toolkit):
+    """Outside a launch (nothing bound) the item pins the sets itself; with no store configured every
+    declared set is missing, named with its catalog entry."""
     from auto_research.preflight import PreflightError
 
-    make_toolkit(test_data={"demo_rows": str(tmp_path / "absent")})
-    with pytest.raises(PreflightError, match=r"test_data\.demo_rows: .*absent is not a folder"):
+    root = make_toolkit()
+    _declare_data_sets(root, "demo_rows")
+    assert toolkit_contract.bound_data_pins() is None
+    with pytest.raises(PreflightError, match=r"(?s)toolkit_data_sets.*data set 'demo_rows' .*bucket b, kind k, "
+                                             r"subject demo_rows.*no current product"):
         asyncio.run(_toolkit_checks().run_checklist())
 
 
@@ -259,7 +285,9 @@ def test_the_data_sets_a_toolkit_names_are_read_from_every_spelling_of_the_mark(
     `pytest.mark.data`; a name that is not one string literal is refused, naming file and line."""
     from auto_research.preflight import PreflightError
 
-    root = make_toolkit(test_data={"a": str(tmp_path), "b": str(tmp_path), "c": str(tmp_path)})
+    root = make_toolkit()
+    _declare_data_sets(root, "a", "b", "c")
+    _pin("a", "b", "c")
     (root / fixture.PKG_NAME / "tests" / "test_spellings.py").write_text(
         "import pytest\nfrom pytest import mark as m\n\nneeds = pytest.mark.data\nSET = 'c'\n\n\n"
         "@m.data('a')\ndef test_a():\n    pass\n\n\n@needs('b')\ndef test_b():\n    pass\n\n\n"
@@ -274,10 +302,110 @@ def test_the_data_sets_a_toolkit_names_are_read_from_every_spelling_of_the_mark(
         asyncio.run(_toolkit_checks().run_checklist())
 
 
-def test_the_launch_passes_a_data_set_the_host_declares(make_toolkit, tmp_path):
-    root = make_toolkit(test_data={"demo_rows": str(tmp_path)})
+def test_the_launch_passes_a_data_set_its_ci_yaml_declares_and_the_launch_pinned(make_toolkit):
+    root = make_toolkit()
+    _declare_data_sets(root, "demo_rows")
     _commit_data_test(root, "demo_rows")
+    _pin("demo_rows")
     asyncio.run(_toolkit_checks().run_checklist())
+
+
+def test_a_fresh_launch_pins_its_data_sets_and_a_resume_binds_the_recorded_ones_without_reading_the_store(
+        make_toolkit, monkeypatch):
+    """``graph.runtime.bind_run_data_sets``: a fresh launch resolves (here: no store configured, so the
+    declared set is missing); ``run.start``'s ``toolkit_ci`` records the bound pins beside the CI record a
+    resume compares; a resume binds that record and never resolves again."""
+    from auto_research.graph import runtime
+
+    root = make_toolkit()
+    _declare_data_sets(root, "demo_rows")
+    orch = {"toolkits": _contract(root)}
+    toolkit_contract.bind(orch)
+    asyncio.run(runtime.bind_run_data_sets(orch, "run-a", monitor=None))
+    assert toolkit_contract.bound_data_pins() == {fixture.TOOLKIT_NAME: {}}
+    with pytest.raises(RuntimeError, match="'demo_rows'"):
+        toolkit_contract.check_toolkit_data_sets()
+    _pin("demo_rows")
+    recorded = runtime._bound_toolkit_ci()
+    entry = recorded[fixture.TOOLKIT_NAME]
+    assert entry["data_sets"]["demo_rows"]["record"]["key"].endswith("/recipe.json")
+    assert toolkit_contract.ci_resume_problem(recorded, toolkit_contract.toolkits()) is None
+
+    def never(*args, **kwargs):
+        raise AssertionError("a resume resolved its data sets again")
+
+    toolkit_contract.bind(orch)  # the resume's launch binds the contract afresh, no pin bound
+    assert toolkit_contract.bound_data_pins() is None
+    monkeypatch.setattr(toolkit_contract, "resolve_data_pins", never)
+    asyncio.run(runtime.bind_run_data_sets(orch, "run-b", monitor=None, recorded=recorded))
+    assert toolkit_contract.declared_data_sets(toolkit_contract.toolkits()[0])["demo_rows"].record == \
+        entry["data_sets"]["demo_rows"]["record"]
+    toolkit_contract.check_toolkit_data_sets()
+
+
+def test_the_pins_go_when_the_last_run_holding_the_contract_releases_it(make_toolkit):
+    """Review L4: the data set pins live as long as a run of the process holds the contract
+    (``graph.runtime.release_run_contract``), so outside a launch ``declared_data_sets`` is empty again."""
+    from auto_research.graph import runtime
+
+    root = make_toolkit()
+    _declare_data_sets(root, "demo_rows")
+    orch = {"toolkits": _contract(root)}
+    runtime.bind_run_contract(orch, "run-a")
+    runtime.bind_run_contract(orch, "run-b")
+    _pin("demo_rows")
+    contract = toolkit_contract.toolkits()[0]
+    runtime.release_run_contract("run-a")
+    assert list(toolkit_contract.declared_data_sets(contract)) == ["demo_rows"], "run-b still holds them"
+    runtime.release_run_contract("run-b")
+    assert toolkit_contract.declared_data_sets(contract) == {}
+    assert toolkit_contract.bound_data_pins() is None
+
+
+def test_a_resume_through_run_research_binds_the_pins_its_launch_recorded_and_reads_no_store(
+        make_toolkit, monkeypatch, tmp_path):
+    """Review L8: ``run_research(resume=True)`` hands its launch the ``toolkit_ci`` that ``run.start``
+    recorded (``RunLaunch(recorded_ci=)``), so the run binds those pins and pins nothing again: no read
+    of the store, whatever it holds now."""
+    from auto_research.config_paths import load_orchestration_config
+    from auto_research.graph import runtime
+    from auto_research.monitor import RunMonitor
+    from auto_research.monitor.events import LEDGER_FORMAT
+    from auto_research.preflight import PreflightError
+    from auto_research.schemas import ResearchRequest
+    from auto_research.store import ci as store_ci
+
+    root = make_toolkit()
+    _declare_data_sets(root, "demo_rows")
+    monkeypatch.setenv("AUTO_RESEARCH_RUNTIME_DIR", str(tmp_path / "runtime"))
+    toolkit_contract.bind(load_orchestration_config())  # the launch's binding, its pins, what run.start records
+    _pin("demo_rows")
+    recorded = runtime._bound_toolkit_ci()
+    toolkit_contract.reset()
+    run_id, ledger = "resume-pins", tmp_path / "monitor.jsonl"
+    asyncio.run(RunMonitor(run_id=run_id, jsonl_path=ledger, chatter=10).record("run", "run.start", level=1,
+        summary="run.start", data={"run_id": run_id, "request": ResearchRequest(question="q").model_dump(mode="json"),
+                                   "ledger_format": LEDGER_FORMAT, "human_attended": False, "human_channel": None,
+                                   "overseer": True, "toolkit_ci": recorded}))
+
+    def never(*args, **kwargs):
+        raise AssertionError("a resume pinned its data sets again")
+
+    monkeypatch.setattr(store_ci, "pin_data_sets", never)
+    monkeypatch.setattr(toolkit_contract, "resolve_data_pins", never)
+    monkeypatch.setattr(runtime, "start_run_stores", lambda *a, **k: asyncio.sleep(0))
+    seen: dict = {}
+
+    async def preflight(**_):  # the launch step is done here: what it bound is read, and the run stops
+        seen["pins"] = toolkit_contract.bound_data_pins()
+        raise PreflightError("stopped by the test after the launch step")
+
+    monkeypatch.setattr(runtime, "run_preflight", preflight)
+    with pytest.raises(PreflightError, match="stopped by the test"):
+        asyncio.run(runtime.run_research(None, run_id=run_id, resume=True, human_channel="none",
+                                         monitor_jsonl=ledger))
+    assert seen["pins"] == toolkit_contract.recorded_data_pins(recorded)
+    assert seen["pins"][fixture.TOOLKIT_NAME]["demo_rows"].record["key"].endswith("/recipe.json")
 
 
 def test_the_launch_checks_refuse_a_toolkit_with_uncommitted_files(make_toolkit):
@@ -627,11 +755,16 @@ def _add_band_totals(root: Path, *, extra_test: str = "") -> None:
 def brief_store(tmp_path_factory):
     """The store the fixture's configuration declares (the toolkit has store tools, so the gate checks
     the brief's validation record there and gives store-tool test runs a throwaway copy):
-    ``{"entry", "record"}``."""
+    ``{"entry", "store", "record", "product"}``: ``record`` a product CSV the brief names, ``product`` a
+    current product of (demo, counts, s1) holding the same bytes (``tests.test_data_sets.current_product``),
+    which a launch pins as a data set."""
+    from tests.test_data_sets import current_product
     from tests.test_gate_store import serving_real_store
 
-    with serving_real_store(tmp_path_factory.mktemp("brief_store"), ["demo"]) as (entry, _real, put):
-        yield {"entry": entry, "record": put("demo", "counts/s1/1a2b3c4d/rows.csv", b"obsid,low,high\n")}
+    with serving_real_store(tmp_path_factory.mktemp("brief_store"), ["demo"]) as (entry, real, put):
+        record = put("demo", "counts/s1/1a2b3c4d/rows.csv", b"obsid,low,high\n")
+        product = current_product(real, "demo", "counts", "s1", {"rows.csv": b"obsid,low,high\n"})
+        yield {"entry": entry, "store": real, "record": record, "product": product}
 
 
 def _gate(root: Path, record: dict | None = None):
@@ -721,6 +854,8 @@ def test_the_gate_report_lists_every_job_with_its_status(make_toolkit, brief_sto
 
 
 def test_a_data_test_whose_data_the_gate_lacks_fails_the_commit(make_toolkit, brief_store):
+    """No data set is pinned for the toolkit (none outside a launch): the change's data test gets a CI
+    store whose TOOLKIT_DATA_SETS lacks its set, skips there, and the skip fails the change."""
     _need_jail()
     root = make_toolkit(stores=[brief_store["entry"]])
     _add_band_totals(root, extra_test=_DATA_TEST)
