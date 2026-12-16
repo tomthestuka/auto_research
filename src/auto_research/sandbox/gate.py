@@ -1469,7 +1469,32 @@ def _layer_b_verdict(rc1: int, outcomes: dict[str, str], out1: str) -> tuple[boo
     return True, ""
 
 
-async def _default_test_runner(
+async def _default_test_runner(worktree: Path, test_paths: list[str], *, runner: Any | None = None,
+                               **kwargs: Any) -> dict:
+    """:func:`_default_test_run` in a thread, so the run's event loop (every other unit, the UI socket,
+    the human's ``/stop``) keeps turning while the tests run, as the coder's ``run_ci`` runs do.
+    ``runner``: the ``env_build.StoppableRunner`` its pytest runs start through, a fresh one when none
+    is given. A cancel of the awaiting coroutine (the stop's cancel of the run task) stops it, which
+    kills the pytest under way and lets a queued one start nothing; the cancel propagates once the
+    thread has returned, so no test run outlives the gate."""
+    from auto_research.sandbox.env_build import StoppableRunner
+
+    runner = runner if runner is not None else StoppableRunner()
+    run = asyncio.ensure_future(asyncio.to_thread(_default_test_run, worktree, test_paths, runner=runner,
+                                                  **kwargs))
+    try:
+        return await asyncio.shield(run)
+    except asyncio.CancelledError:
+        runner.stop()
+        while not run.done():
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.wait({run})
+        if not run.cancelled():
+            run.exception()  # retrieved: the thread's own end (the stop's "stopped while it ran") is not news
+        raise
+
+
+def _default_test_run(
     worktree: Path, test_paths: list[str], *, timeout_s: int = 900,
     returns_tools: dict[str, tuple[str, str]] | None = None, masked: Path | None = None,
     environment: Any, regression: list[str] | tuple[str, ...] = (), validation: list | tuple = (),
@@ -1671,7 +1696,8 @@ async def _default_test_runner(
         # scratch is gone before run 2, whatever TMPDIR says.
         argv = [*argv, "--basetemp=/tmp/pytest-gate"]
         try:
-            # ``runner``: a ``StoppableRunner`` whose stop kills the run (the coder's run_ci), else as is.
+            # ``runner``: a ``StoppableRunner`` whose stop kills the run (a cancel of the gate, the coder's
+            # run_ci's stop); ``subprocess.run`` only for a call of this body by hand.
             proc = (runner or subprocess.run)(
                 argv,
                 cwd=str(worktree), capture_output=True, text=True, env=run_env, timeout=timeout_s,
@@ -1679,7 +1705,9 @@ async def _default_test_runner(
         except subprocess.TimeoutExpired as exc:
             # A test that runs longer than the cap is a Layer-B *failure* (rework, then honest
             # failure), never an exception that aborts the whole run. Keep any partial output.
-            partial_out = "".join(p for p in (exc.stdout, exc.stderr) if isinstance(p, str))
+            # (a ``StoppableRunner`` hands it over undecoded, as ``Popen.communicate`` raises it)
+            partial_out = "".join(p.decode(errors="replace") if isinstance(p, bytes) else p
+                                  for p in (exc.stdout, exc.stderr) if isinstance(p, (str, bytes)))
             return 124, f"pytest timed out after {exc.timeout:.0f}s\n{partial_out}".strip(), {}
         return (
             proc.returncode,
