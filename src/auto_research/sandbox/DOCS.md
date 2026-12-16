@@ -2423,6 +2423,8 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
 - `coder.events.emit` / `cap_text(text, limit)` — the shared ledger emission, so a backend
   records without importing the flow that drives it; `cap_text` bounds only one-line summaries and
   model-visible notes, ledger data fields are recorded whole. `merge_flow._emit`/`_cap_text` alias them.
+  `coder.events.link_of(monitor)` reads the coding link (`group`, `link`) off a `merge_flow.LinkTagged` monitor; each harness
+  passes it to the cost meter so the coder's `cost.call` lines name the link (row R2, module ui_launch_nav).
 - `merge_flow.AuthoringSession.run_ci()` → `str` — the coder's `run_ci` (above); `merge_flow.ci_run_text(run)`
   → what the coder reads.
 - `gate.run_tests_job(worktree, tool_spec, *, runner=None, target=None)` → `gate.CiTestRun(passed, jobs, checks)` —
@@ -2714,3 +2716,4 @@ says otherwise.
 - 2026-12-15 — Main's ruling: the prefetch selects a run's data sets by reading each test's marks against the
   run's `-m` statically; a data mark it cannot pin to one test (one inside a `pytest.param`) is kept and fetched
   (conservative: a set is never missed, a run may fetch a set its selection does not run).
+- 2026-12-16 — Row R2 (module ui_launch_nav): both coder harnesses book their spend with `coder.events.link_of(self._monitor)`, so a coder's `cost.call` carries `group` and `link` (the link's `coder.session_start` values).

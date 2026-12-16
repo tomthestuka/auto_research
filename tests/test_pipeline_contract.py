@@ -180,6 +180,37 @@ def test_a_pipeline_takes_a_turn_records_it_and_books_its_spend(runtime, monkeyp
 
 
 @pytest.mark.parametrize("runtime", REGISTERED)
+def test_a_pipelines_booked_calls_name_the_link_its_monitor_is_tagged_with(runtime, monkeypatch, tmp_path):
+    """Row R2 (module ui_launch_nav): each harness books its spend with the coding link its (tagged)
+    monitor names, whichever harness it is: the ``cost.call`` lines carry ``group`` and ``link``."""
+    from auto_research.observability.costs import install_cost_meter
+    from auto_research.sandbox.merge_flow import LinkTagged
+
+    class _Rows(_Monitor):
+        def __init__(self) -> None:
+            super().__init__()
+            self.rows: list[tuple[str, dict]] = []
+
+        async def record(self, team: str, event: str, **kw: Any) -> None:
+            self.rows.append((event, kw.get("data") or {}))
+
+    ledger = _Rows()
+    tagged = LinkTagged(ledger, {"group": "lead/c1_0", "link": 3})
+    pipeline, program = _build(runtime, monkeypatch, tmp_path, tagged)
+
+    async def scenario() -> None:
+        install_cost_meter(run_id="contract", monitor=ledger)
+        program.release.set()
+        await pipeline.start("write the tool")
+        await pipeline.stop()
+
+    asyncio.run(scenario())
+    booked = [data for event, data in ledger.rows if event == "cost.call" and data.get("role") == "coder"]
+    assert booked, "the turn's spend reached no cost.call line"
+    assert {(d.get("group"), d.get("link")) for d in booked} == {("lead/c1_0", 3)}
+
+
+@pytest.mark.parametrize("runtime", REGISTERED)
 def test_a_failed_turn_reads_as_a_harness_error_never_as_an_empty_reply(runtime, monkeypatch, tmp_path):
     monitor = _Monitor()
     pipeline, program = _build(runtime, monkeypatch, tmp_path, monitor)

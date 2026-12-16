@@ -883,7 +883,7 @@ answers from its own lines. Three lines, actor = the instance:
 
 | Line | Written by | Data |
 |---|---|---|
-| `unit.turn.start` | `Unit._react`, before the turn's history opens (every turn: fresh, brief, resume, drive_authoring; not again for a continued turn) | `key, turn, action, args_sha256, task_receipt, base` |
+| `unit.turn.start` | `Unit._react`, before the turn's history opens (every turn: fresh, brief, resume, drive_authoring; not again for a continued turn) | `key, turn, action, args_sha256, task_receipt, runtime, base` (+ `toolkits`, role fields); `runtime` = `runtime_name(unit)`, the runtime its model member names and `driver_for` wires the driver from |
 | `unit.turn.diverged` | `keyed_turn`, a key re-issued with other arguments (`KeyDiverged` raised) | `key, turn, recorded, given` |
 | `unit.turn.end` | `Unit._react`, once the driver returned or raised (after the loop's end hooks; a cancel writes none: unfinished) | `key, turn, action, outcome, error_type` + `failure_data` |
 | `unit.turn.result` | `keyed_turn`, after the role adapter (the commit point of a keyed call) | `key, turn, entry, outcome, state, result` or `raised`, a filed turn's `admitted` and `briefs` (`{id: {value, sha256}}`, row BR) |
@@ -2295,3 +2295,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   passes `space`; `Unit._default_prompt` passes `retire=`; `units.wiring` `_wire_retire` (wiring step 9: the space
   check on every executing unit's storing calls, the retire context) and `retirers(run)`.
 - 2026-12-08 — Module retire, review fixes F1, F2a, F3, F4, F6: `retirers(run)` names only holders live on the run's quick channel (neither stopped nor unwired), and a storing call refused for space in a unit holding `retire` tells it to call `store_space` (`space_refusal(..., own=)`; F6). F1, F2a, F3, F4 are the store's and the tools' (`store/DOCS.md`, `agents/DOCS.md`).
+- 2026-12-16 — Row R1 (module ui_launch_nav): `unit.turn.start` names its `runtime` (`units.runtime.runtime_name`, the name `driver_for` wires the driver from), so the agent map reads a unit's runtime from the record; additive, no `LEDGER_FORMAT` bump (every reader of the line reads named keys; `TurnRecord.start` keeps the whole dict).

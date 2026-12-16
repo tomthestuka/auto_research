@@ -901,6 +901,7 @@ class Unit(AgentRole):
         ``unit.turn.end`` once it returned or raised (a cancel writes none: the turn is unfinished).
         The key is the entry's (:func:`keyed_turn`), on its first turn only."""
         from auto_research.agents.history import new_turn_id
+        from auto_research.units.runtime import runtime_name
 
         continuing = kwargs.get("continuing")
         if continuing is not None and not getattr(self.driver, "resumes", False):
@@ -928,6 +929,9 @@ class Unit(AgentRole):
                                   f"{kwargs.get('action')} turn", {
                                       **line, "args_sha256": call.args_sha256 if mine else None,
                                       "task_receipt": kwargs.get("task_receipt"),
+                                      # The runtime its model member names (the one ``driver_for`` wires
+                                      # the driver from), so the agent map reads it from the record.
+                                      "runtime": runtime_name(self),
                                       "base": dict(kwargs["history_base"]) if kwargs.get("history_base")
                                       else None,
                                       # The commit each toolkit's REPL reads this turn (rows K7, T1).

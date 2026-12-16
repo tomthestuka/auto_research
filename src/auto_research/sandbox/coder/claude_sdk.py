@@ -35,7 +35,7 @@ from auto_research.sandbox.coder.backend import (
     settle_bring_up,
     run_version,
 )
-from auto_research.sandbox.coder.events import cap_text, emit
+from auto_research.sandbox.coder.events import cap_text, emit, link_of
 
 
 def _make_escalation_server(
@@ -238,7 +238,8 @@ def _default_sdk_client_factory(options):
     return ClaudeSDKClient(options=options)
 
 
-async def _record_coder_cost(result_message: Any, coder_model: str, billed: str = "api") -> float | None:
+async def _record_coder_cost(result_message: Any, coder_model: str, billed: str = "api",
+                             link: dict[str, Any] | None = None) -> float | None:
     """Feed one coder turn's spend to the run's cost meter; return the turn's delta in USD.
 
     ``ResultMessage.total_cost_usd`` is **session-cumulative** (verified against real runs: it grows
@@ -261,6 +262,7 @@ async def _record_coder_cost(result_message: Any, coder_model: str, billed: str 
             session_id=str(getattr(result_message, "session_id", "") or "coder"),
             cumulative_usd=float(cumulative),
             billed=billed,
+            link=link,
         )
     except Exception:  # noqa: BLE001 — cost accounting never breaks an authoring turn
         return None
@@ -330,7 +332,7 @@ async def _drive_author(
                         data={"is_error": bool(block.is_error), "text": text},
                     )
         elif isinstance(msg, ResultMessage):
-            turn_usd = await _record_coder_cost(msg, coder_model, billed)
+            turn_usd = await _record_coder_cost(msg, coder_model, billed, link_of(monitor))
             if billed == "subscription" and getattr(msg, "is_error", False):
                 from auto_research.models.logins import refuse_login
                 from auto_research.units.runtimes.claude_agent_sdk import login_refusal
