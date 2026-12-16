@@ -1525,7 +1525,7 @@ with the runtime's own functions, as Layer-B checks:
   `GateReport.infrastructure` — only when every failing check is one. Both `infrastructure.real_store`
   and `infrastructure.ci_copy` are `recurring` (`_INFRA_RECURRING`; main's ruling 2026-12-15), the rest
   `passing`, under the existing policy (`agents/DOCS.md`, `react._gate_infrastructure_failure`): a
-  `passing` failure is refunded to the holder's submit up to `INFRA_REFUNDS` (3) per session, a
+  `passing` failure is refunded to the holder's submit up to `tool_author_infra_refunds` (default 3) per session, a
   `recurring` one counts against the submission budget (likely to recur until a human acts, so the
   link's caps bound the retries); neither is judged against the change. A run
   that cannot be judged (its store, or the brief's data) ends Layer B with that one check. A run gets a store only when its packages include
@@ -1647,7 +1647,7 @@ its state, `spec1: not committed`, shown to the co-lead as a fact, user ruling 6
   investigates surrounding code/conventions, then files its verdict as its report through its own
   `turn_end` (RC3; `agents/DOCS.md`, `verdict_problems`). An unfiled review raises
   `roles.VerdictUnfiled`, which `submit_for_review`/`respond_to_review` answer as a co-lead
-  failure (`react._colead_failure`: a vendor's transient stop refunded within `COLEAD_REFUNDS`, any
+  failure (`react._colead_failure`: a vendor's transient stop refunded within `tool_author_colead_refunds`, any
   other counted), never a commit.
 
 Heavy agent/source imports are deferred into the functions (mirroring `merge_flow`), so
@@ -2714,3 +2714,4 @@ says otherwise.
 - 2026-12-15 — Main's ruling: the prefetch selects a run's data sets by reading each test's marks against the
   run's `-m` statically; a data mark it cannot pin to one test (one inside a `pytest.param`) is kept and fetched
   (conservative: a set is never missed, a run may fetch a set its selection does not run).
+- 2026-12-16 — Module colead_shell, row CS3: the constants `INFRA_REFUNDS` and `COLEAD_REFUNDS` became the settings `tool_author_infra_refunds` and `tool_author_colead_refunds`.

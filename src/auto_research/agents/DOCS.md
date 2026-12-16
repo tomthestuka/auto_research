@@ -674,7 +674,7 @@ Role wrappers:
   `review_tool`): the co-lead's review ended unfiled; `cause` the `ReactBudgetExhausted` or the
   unfiled end, `stop` the last model turn's stop class, `reason` the cause in plain words.
   `react._colead_failure` answers the holder's call with it: a `transient` stop (a vendor ending the
-  response early) is refunded within `COLEAD_REFUNDS`, any other is counted.
+  response early) is refunded within `tool_author_colead_refunds` (`orchestration.yaml`, default 3; the infrastructure failure of the CI pipeline likewise within `tool_author_infra_refunds`), any other is counted.
 - All wrappers accept an injected `model`; otherwise they resolve their role
   from `config/models.yaml` and use the first configured group member unless
   `model_name` is supplied.
@@ -1233,3 +1233,4 @@ Rulings in force (detail in the body where it states current behaviour):
 - 2026-12-08 — Module retire, row RT5: `ReviewerRender.retirements` (read at each attempt into `retired`, every format, before the formats' early return) passed to both renderers; `roles._render_record`/`_render_restore` keep `retired`, so a resumed version sends and publishes the same list.
 - 2026-12-08 — Module retire, review fixes F1, F2a, F3, F4, F6: `retire_tools` keeps and refuses a product a live claim is being made from (`InUse`, `store.retire.products_being_made_from`; F2a) and a nondeterministic one (`not_reproducible`; F3); `versions_in_use` returns the runs whose receipts cannot be read, which keep every product (named once by `store_space`, refused `in_use`), and a raced catalog refusal is answered by its rule (F4); `SandboxToolProvider`'s space refusal tells a unit holding `retire` to call `store_space` (F6).
 - 2026-12-08 — Module retire, main's ruling F2(b): `retire_tools.open_call_records(rows)` (the store records a run's toolkit calls still in flight name: a door `tool_call` line with no `tool_result` of the same unit and call id; a record without a version names its key) feeds `versions_in_use`, so an unfinished run's open call keeps the products it names and their recipe ancestors.
+- 2026-12-16 — Module colead_shell, row CS3: the refunds `react._colead_failure` and `react._gate_infrastructure_failure` grant are the settings `tool_author_colead_refunds` and `tool_author_infra_refunds`, read at the call; the constants `COLEAD_REFUNDS`, `INFRA_REFUNDS` are gone.

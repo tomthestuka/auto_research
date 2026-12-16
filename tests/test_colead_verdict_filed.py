@@ -211,7 +211,7 @@ def test_a_review_out_of_rounds_is_the_coleads_failure(tmp_path, monkeypatch):
 def test_a_transient_stop_that_leaves_the_verdict_unfiled_is_refunded(tmp_path):
     """A vendor ending the co-lead's response early (stop ``transient``) is the vendor's passing
     failure, not the co-lead's: the lead is told so plainly and the submission is not counted
-    (``COLEAD_REFUNDS``), so its next submission is reviewed and commits."""
+    (``tool_author_colead_refunds``), so its next submission is reviewed and commits."""
     from tests.invariants.drivers import review_script
 
     colead = [ModelResponse(content="", stop="transient"), *review_script(True)]
