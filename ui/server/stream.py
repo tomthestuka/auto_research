@@ -35,8 +35,9 @@ from ui.server.models import StreamError, StreamEvent
 #: The longest a follower sleeps without a ledger change (ms): how soon a run whose process died with no
 #: end line reads ``died``, and the bound on a row written while the watcher was starting.
 LIVENESS_MS = 2000
-#: The longest a stream opened before its run's ledger exists waits for it (s): a browser opens the stream
-#: right after a launch, before the run's process wrote its first line (main's ruling); then a 404.
+#: The longest a stream opened before its run's ledger exists waits for it (s) when no process holds the run's
+#: lock: a browser opens the stream right after a launch, before the run's process wrote its first line (main's
+#: ruling); then a 404. A run whose process holds the lock is waited for as long as it does.
 LEDGER_WAIT_S = 30
 #: How often that wait looks for the ledger (s).
 LEDGER_POLL_S = 0.2
@@ -77,13 +78,16 @@ async def events(run_id: str, request: Request) -> Response:
 
 
 async def _ledger(run_id: str, request: Request) -> Path | None:
-    """The run's ledger, waited for up to :data:`LEDGER_WAIT_S`; None when it did not come, or the client
+    """The run's ledger, waited for while its process holds the run's lock (the store's start may take
+    long) and up to :data:`LEDGER_WAIT_S` for a run nobody holds; None when it did not come, or the client
     left while it waited."""
-    with anyio.move_on_after(LEDGER_WAIT_S):
-        while not run_access.ledger_path(run_id).is_file():
-            if await request.is_disconnected():
-                return None
-            await anyio.sleep(LEDGER_POLL_S)
+    started = anyio.current_time()
+    while not run_access.ledger_path(run_id).is_file():
+        if anyio.current_time() - started >= LEDGER_WAIT_S and not run_access.is_running(run_id):
+            break
+        if await request.is_disconnected():
+            return None
+        await anyio.sleep(LEDGER_POLL_S)
     ledger = run_access.ledger_path(run_id)
     return ledger if ledger.is_file() else None
 

@@ -745,6 +745,12 @@
             "title": "Id",
             "type": "string"
           },
+          "launching": {
+            "default": false,
+            "description": "The run's process holds its lock and its ledger holds no `run.start` yet: its launch is still checking (a run with no ledger yet reads running and launching).",
+            "title": "Launching",
+            "type": "boolean"
+          },
           "question": {
             "anyOf": [
               {
@@ -803,112 +809,6 @@
           "state"
         ],
         "title": "RunListItem",
-        "type": "object"
-      },
-      "RunSummary": {
-        "additionalProperties": false,
-        "description": "One run: its question, where it stands, who attends it, what it spent and the report versions it published.",
-        "properties": {
-          "attended": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Attended"
-          },
-          "channel": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Channel"
-          },
-          "cost_usd": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Cost Usd"
-          },
-          "error": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Error"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "question": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Question"
-          },
-          "reports": {
-            "items": {
-              "type": "integer"
-            },
-            "title": "Reports",
-            "type": "array"
-          },
-          "resumable": {
-            "default": false,
-            "title": "Resumable",
-            "type": "boolean"
-          },
-          "started": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Started"
-          },
-          "state": {
-            "enum": [
-              "running",
-              "finished",
-              "stopped",
-              "failed",
-              "died",
-              "absent"
-            ],
-            "title": "State",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "state"
-        ],
-        "title": "RunSummary",
         "type": "object"
       },
       "RunUpdate": {
@@ -1562,6 +1462,19 @@
             "description": "Its model member, as its spawn or seat recorded it.",
             "title": "Model"
           },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The model id its latest turn start named (`unit.turn.start`), else its latest booked call's; None before either.",
+            "title": "Model Id"
+          },
           "parent": {
             "anyOf": [
               {
@@ -1573,6 +1486,32 @@
             ],
             "description": "The instance it reports to; None for a top node.",
             "title": "Parent"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The provider of its latest booked call (`cost.call` by instance, its coder's calls excluded); None before any.",
+            "title": "Provider"
+          },
+          "runtime": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The agent runtime its latest `session.open` or turn start recorded; None: not recorded (never inferred).",
+            "title": "Runtime"
           },
           "since": {
             "anyOf": [
@@ -1868,7 +1807,7 @@
     },
     "/api/runs": {
       "get": {
-        "description": "Every run with a ledger, newest started first, each with what awaits the human (:func:`_waiting`).",
+        "description": "Every run with a ledger, newest started first, each with what awaits the human (:func:`_waiting`) and\nwhether its launch is still running (:func:`_launching`).",
         "operationId": "list_runs_api_runs_get",
         "responses": {
           "200": {
@@ -1948,6 +1887,7 @@
     },
     "/api/runs/{run_id}": {
       "get": {
+        "description": "One run as the list shows it. A run whose process holds its lock before its first ledger line (the\nstore starts first) reads running and launching, not absent.",
         "operationId": "run_summary_api_runs__run_id__get",
         "parameters": [
           {
@@ -1965,7 +1905,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RunSummary"
+                  "$ref": "#/components/schemas/RunListItem"
                 }
               }
             },

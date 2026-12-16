@@ -53,6 +53,14 @@ class UnitUpdate(_Model):
     definition: str
     kind: UnitKind
     model: str | None = Field(default=None, description="Its model member, as its spawn or seat recorded it.")
+    provider: str | None = Field(default=None, description="The provider of its latest booked call (`cost.call` "
+                                                           "by instance, its coder's calls excluded); None before "
+                                                           "any.")
+    model_id: str | None = Field(default=None, description="The model id its latest turn start named "
+                                                           "(`unit.turn.start`), else its latest booked call's; "
+                                                           "None before either.")
+    runtime: str | None = Field(default=None, description="The agent runtime its latest `session.open` or turn "
+                                                          "start recorded; None: not recorded (never inferred).")
     status: UnitStatus
     cost_usd: float = Field(description="The spend booked to its turns (`cost.call` by instance).")
     stopped_by: str | None = Field(default=None, description="The parent whose stop ended it; None otherwise.")
@@ -126,6 +134,9 @@ class RunListItem(RunSummary):
                                                 "(``run_access.open_questions``, the launch ping excluded), "
                                                 "counted only while the run's process holds its lock; 0 "
                                                 "otherwise.")
+    launching: bool = Field(default=False, description="The run's process holds its lock and its ledger holds no "
+                                                       "`run.start` yet: its launch is still checking (a run "
+                                                       "with no ledger yet reads running and launching).")
 
 
 class UnitSessionEntry(SessionEntry):

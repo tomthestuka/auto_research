@@ -118,7 +118,13 @@ and keys it reads are module constants.
   `total_cost_usd` by `data.instance`. `can_steer`: the run runs, kind `unit`, not stopped. `since` (row SV of
   ui_attention): the `created_at` of the row at which the status the rows give last changed; a status liveness
   alone changes (`set_alive`: a working unit of a run reading dead shows `stopped`) keeps that row's time, so
-  liveness changes no `since` (a run with an end reads the same alive or not).
+  liveness changes no `since` (a run with an end reads the same alive or not). What model a unit runs (row M1 of
+  ui_launch_nav): `provider` is its latest `cost.call` (by `data.instance`) whose `data.role` is not `coder`
+  (the pipeline books its coder's calls under the holder's instance with role `coder`: they belong to the link,
+  not to the holder; the spend still counts in `cost_usd`); `model_id` its latest `unit.turn.start`
+  `data.model` (by actor), else its latest such `cost.call`'s `model`; `runtime` its latest `session.open`
+  `data.runtime` or `unit.turn.start` `data.runtime` (by actor): None where neither names it, never inferred.
+  `model` stays the member its spawn recorded.
 - Run (row S1b, main's round-2 ruling 8): its state is `run_access.run_summary`'s, read from the rows alone.
   The run has an **end** when the last row read is a `run.end` (`monitor.events.RUN_END`, the line a run's
   process writes last): its state is then the last `run.end` whose `status` is not `refused` (`finished`,
@@ -155,7 +161,9 @@ and keys it reads are module constants.
 
 **The event stream** (`stream.py`, row S2): `GET /api/runs/{run_id}/events` -> `text/event-stream`
 (`sse_starlette.EventSourceResponse`, pings every 15 s); a ledger not yet written is waited for (polled every
-`LEDGER_POLL_S` 0.2 s, up to `LEDGER_WAIT_S` 30 s, ended early by the client's disconnect), then 404
+`LEDGER_POLL_S` 0.2 s, up to `LEDGER_WAIT_S` 30 s for a run nobody holds, and as long as the run's process
+holds its lock (`run_access.is_running`: the store's start may take longer; row L1 of ui_launch_nav); ended early by
+the client's disconnect), then 404
 `{"reason": "no run <id>"}`. Each
 event: `event` = the update's type, `id` = its `seq`, `data` = the update's data JSON. A connection builds a
 `RunView` with liveness read first (`run_access.is_running`), then reads the ledger from byte 0
@@ -191,7 +199,10 @@ duplicate (409 `Duplicate`).
 - `GET /api/runs` -> `list[RunListItem]` (row SV): each `RunSummary` and `waiting`, the questions and reports
   awaiting the human (`run_access.open_questions`, `open` and not asked by `preflight`, the launch ping, answered
   on its channel only), counted only while the summary reads `running` (`run_summary` reads `run_access.is_running` first, so
-  the count agrees with the state shown; 0 otherwise: a run that does not run has no ledger read for it). `GET /api/runs/{run_id}` -> `RunSummary`, 404 for an absent run.
+  the count agrees with the state shown; 0 otherwise: a run that does not run has no ledger read for it). `launching` (row L1): the summary reads `running` and the ledger holds no `run.start` (a resume's ledger
+  holds one; read only for a run that runs). `GET /api/runs/{run_id}` -> `RunListItem` (the same item), 404 for
+  an absent run; a run whose lock is held and whose ledger does not exist yet is `{id, state: running,
+  launching: true}` (the backend holds the lock before its first ledger line).
 - `GET /api/runs/{run_id}/units/{instance}/session` -> `UnitSession` (no turns for an unknown instance); 404 for
   an absent run. It is `run_access.session`'s `SessionView`, each entry a `UnitSessionEntry` (its
   `SessionEntry` plus two fields, row SV): `brief`, on a `user` entry whose text is a task the runtime sent (its
@@ -265,7 +276,7 @@ A socket file is never read as a running run. Each call uses a fresh client and 
 - `security.PolicyHeaders`, `OriginCheck`, `SignedIn` — our ASGI walls; `security.walls(*, port)` — the middleware list,
   outermost first.
 - `fold.RunView`; constants `HUMAN`, `ANSWER_PREFIX`, `QUESTION_CLOSERS`, `RUN_END`, `END_STATES`, `RUN_START`,
-  `RUN_RESUME`, `REPORT_NOTICES`,
+  `RUN_RESUME`, `REPORT_NOTICES`, `CODER_ROLE`,
   `RUN_STOPPED`, `RUN_FAILED`, `RUN_ENDED`, `WAIT_TOOL`, `SOURCES`, `KINDS`, `COMMANDS`, `STEER`;
   `fold._command(data)` (a command line's command, `""` as `help`).
 - `stream.LEDGER_WAIT_S`, `LEDGER_POLL_S`, `ERROR_RETRY_MS`; `_ledger(run_id, request)` (the bounded wait);
@@ -283,7 +294,8 @@ A socket file is never read as a running run. Each call uses a fresh client and 
   `_refused`, `_first_problem`; `routes._exists`, `_reason`, `_no_run`; `talk._unreachable(run_id)`.
 - `routes.PREFLIGHT` (`hitl.router.PREFLIGHT`, the launch ping's asker); `routes._waiting(summary)`;
   `routes._unit_session(run_id, instance)`, `_brief(entry)`, `_titles(run_id, instance)` (row SV).
-- `models.RunListItem` (`RunSummary` + `waiting`), `UnitSession`, `UnitSessionTurn`, `UnitSessionEntry`
+- `routes._launching(summary)`, `routes._item(summary)` (row L1).
+- `models.RunListItem` (`RunSummary` + `waiting`, `launching`), `UnitSession`, `UnitSessionTurn`, `UnitSessionEntry`
   (`SessionEntry` + `brief`, `title`): the runtime's models extended, never copied; `models.RunMark`,
   `Command` (the literals of `ConversationEntry.run` and `.command`).
 - `models.Templates`, `Models`, `DesignSchemas` — `RootModel` names for the design routes' answers
@@ -355,3 +367,7 @@ A socket file is never read as a running run. Each call uses a fresh client and 
   `RunListItem` with `waiting` (live runs only, the launch ping excluded); the session route -> `UnitSession`
   with each task's `brief` and each toolkit call's `title` (read from its result's receipt); the web's type
   generator keeps a field named `title`.
+- 2026-12-16 — Rows M1, L1 of ui_launch_nav: `UnitUpdate` gains `provider`, `model_id`, `runtime` (read from
+  `cost.call` but a coder's, `unit.turn.start`, `session.open`); `GET /api/runs/{id}` answers `RunListItem`, and a
+  run holding its lock before its first ledger line reads running and launching; `RunListItem.launching`
+  (list and run); the stream waits for the ledger while the lock is held.

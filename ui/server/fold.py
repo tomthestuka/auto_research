@@ -53,6 +53,9 @@ RUN_STOPPED, RUN_FAILED = "the run was stopped", "the run failed"
 #: ``unit.end`` reasons of a run that ended around its units: a turn still open (no turn end, a cancel
 #: writes none) reads stopped by nobody (main's round-2 ruling 4).
 RUN_ENDED = frozenset({"the run ended", "the run's setup failed"})
+#: The role the coding pipeline books its coder's calls under, on the holder's instance (``cost.call``'s
+#: ``data.role``): they belong to the link, not to the holder's model.
+CODER_ROLE = "coder"
 #: The tool whose call holds a unit waiting.
 WAIT_TOOL = "wait_for_reply"
 #: The front-ends a reply or command names (contract A).
@@ -175,6 +178,9 @@ class RunView:
                 touched.append(("unit", named))
         elif event in ("unit.turn.start", "unit.turn.end") and actor in self._units:
             unit = self._units[actor]
+            if event == "unit.turn.start":
+                unit["turn_model"] = _text(data.get("model")) or unit["turn_model"]
+                unit["runtime"] = _text(data.get("runtime")) or unit["runtime"]
             outcome = "working" if event == "unit.turn.start" else (
                 "filed" if data.get("outcome") == "filed" else "failed")
             self._settle(unit, outcome)
@@ -199,11 +205,18 @@ class RunView:
             if self._human_hold == named:
                 self._human_hold = None
             touched.append(("unit", named))
+        elif event == "session.open" and actor in self._units:
+            self._units[actor]["runtime"] = _text(data.get("runtime")) or self._units[actor]["runtime"]
+            touched.append(("unit", actor))
         elif event == "cost.call" and isinstance(data.get("instance"), str):
+            booked = self._units.get(data["instance"])
+            if booked is not None and data.get("role") != CODER_ROLE:  # a coder's calls are its link's
+                booked["provider"] = _text(data.get("provider")) or booked["provider"]
+                booked["booked_model"] = _text(data.get("model")) or booked["booked_model"]
             spent = data.get("total_cost_usd")
             if isinstance(spent, (int, float)) and not isinstance(spent, bool):
                 self._spend[data["instance"]] = self._spend.get(data["instance"], 0.0) + float(spent)
-                touched.append(("unit", data["instance"]))
+            touched.append(("unit", data["instance"]))
         elif event == RUN_END:
             status = data.get("status")
             if status != "refused":  # run_access reads a missing status as failed; production writes no other
@@ -297,7 +310,9 @@ class RunView:
         failure set returns to what it was (a turn the run stopped in goes on with no new turn line)."""
         definition = str(data.get("definition") or "")
         unit = self._units.setdefault(name, {"status": "not_started", "stopped_by": None, "final": False,
-                                             "waiting": False, "model": None, "resumes": None})
+                                             "waiting": False, "model": None, "resumes": None,
+                                             "provider": None, "booked_model": None, "turn_model": None,
+                                             "runtime": None})
         if unit["resumes"] is not None and not unit["final"]:
             unit.update(status=unit["resumes"], stopped_by=None)
         unit["resumes"] = None
@@ -375,7 +390,9 @@ class RunView:
         if since is None or since[0] != held:  # the rows' status changed at this row; liveness alone changes no time
             since = self._since[name] = (held, self._at)
         return UnitUpdate(instance=name, parent=unit["parent"], definition=unit["definition"], kind=unit["kind"],
-                          model=unit["model"], status=status, cost_usd=self._spend.get(name, 0.0),
+                          model=unit["model"], provider=unit["provider"],
+                          model_id=unit["turn_model"] or unit["booked_model"], runtime=unit["runtime"],
+                          status=status, cost_usd=self._spend.get(name, 0.0),
                           stopped_by=unit["stopped_by"], since=since[1],
                           can_steer=self._running() and unit["kind"] == "unit" and status != "stopped")
 
@@ -403,6 +420,10 @@ class RunView:
                 order.append(name)
                 stack += reversed(children.get(name, []))
         return order + [name for name in self._units if name not in order]  # a parent cycle, still shown
+
+
+def _text(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
 
 
 def _source(data: Mapping[str, Any]) -> str | None:

@@ -22,6 +22,7 @@ from starlette.staticfiles import StaticFiles
 from auto_research import run_access
 from auto_research.schemas import ResearchRequest, Topology
 from auto_research.schemas.run_view import Channel, PlainSegment, Problem, RunSummary, SessionEntry
+from ui.server.fold import RUN_START
 from ui.server.models import (
     CheckBody,
     DesignSchemas,
@@ -75,16 +76,39 @@ def _waiting(summary: RunSummary) -> int:
     return sum(1 for query in run_access.open_questions(summary.id) if query.open and query.asked_by != PREFLIGHT)
 
 
+def _launching(summary: RunSummary) -> bool:
+    """Whether the run's process holds its lock and the ledger holds no ``run.start`` yet: its launch is
+    checking (a resume's ledger holds the first start already). Read only for a run that runs."""
+    if summary.state != "running":
+        return False
+    rows, _ = run_access.rows_from(summary.id, 0)
+    return not any(row.get("event") == RUN_START for row in rows)
+
+
+def _item(summary: RunSummary) -> RunListItem:
+    return RunListItem(**dict(summary), waiting=_waiting(summary), launching=_launching(summary))
+
+
 @router.get("/runs")
 def list_runs() -> list[RunListItem]:
-    """Every run with a ledger, newest started first, each with what awaits the human (:func:`_waiting`)."""
-    return [RunListItem(**dict(summary), waiting=_waiting(summary)) for summary in run_access.runs()]
+    """Every run with a ledger, newest started first, each with what awaits the human (:func:`_waiting`) and
+    whether its launch is still running (:func:`_launching`)."""
+    return [_item(summary) for summary in run_access.runs()]
 
 
-@router.get("/runs/{run_id}", response_model=RunSummary, responses=_ABSENT)
+@router.get("/runs/{run_id}", response_model=RunListItem, responses=_ABSENT)
 def run_summary(run_id: str) -> Any:
+    """One run as the list shows it. A run whose process holds its lock before its first ledger line (the
+    store starts first) reads running and launching, not absent."""
     summary = run_access.run_summary(run_id)
-    return _no_run(run_id) if summary.state == "absent" else summary
+    if summary.state == "absent":
+        # The lock is read after the ledger: a run that wrote its first line between the two reads is found.
+        if not run_access.is_running(run_id):
+            return _no_run(run_id)
+        summary = run_access.run_summary(run_id)
+        return _item(summary) if summary.state != "absent" else RunListItem(id=run_id, state="running",
+                                                                           launching=True)
+    return _item(summary)
 
 
 @router.get("/runs/{run_id}/units/{instance}/session", response_model=UnitSession, responses=_ABSENT)
