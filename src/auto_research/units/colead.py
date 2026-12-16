@@ -69,6 +69,8 @@ class AnalystColeadAgent(Unit):
     report_models = (ToolReviewVerdict,)
     #: The reach bound for the turn running now (``{submission, base}``), recorded on its start line.
     binding: dict[str, Any] | None = None
+    #: Where the turn's shell commands run and why (``{env, reason}``, ``colead.shell_env``), told beside the tree.
+    shell_env: dict[str, str] | None = None
 
     def _turn_start_fields(self) -> dict[str, Any]:
         return {"reach": dict(self.binding)} if self.binding else {}
@@ -105,6 +107,8 @@ class AnalystColeadAgent(Unit):
         # minted task names no folder, so it is the same bytes in every run.
         where = (self.binding or {}).get("submission")
         system = f"{self.prompt}\n\nThis review's submitted tree: {where}" if where else self.prompt
+        if self.shell_env:
+            system += f"\nYour shell's commands run in {self.shell_env['env']} ({self.shell_env['reason']})."
         messages = [ModelMessage(role="system", content=system), ModelMessage(role="user", content=task)]
         self.last_response = None  # the stop an unfiled end reads is this turn's
         try:
@@ -301,22 +305,26 @@ def _git_head(worktree: Path) -> str | None:
         return None
 
 
-def _package_environment(worktree: Path, target: Any, settings: Any) -> Any:
+def _package_environment(worktree: Path, target: Any, settings: Any) -> tuple[Any, str]:
     """The environment of the package the change touches (its ``tool_config.yaml`` ``env``), as the run's
-    catalogue lists it; the toolkit's default otherwise."""
+    catalogue lists it, else the toolkit's default; with the reason, recorded and told (review F5)."""
     from auto_research.sandbox.gate import _package_env, collect_targets
 
     try:
         packages = {path.relative_to(worktree).parts[0] for path in collect_targets(worktree, target)}
     except Exception:  # noqa: BLE001 — an unreadable change runs in the default environment
-        packages = set()
+        return settings.environment, "default: the change could not be read"
     names = {_package_env(worktree / package) for package in packages} - {None, target.default_env}
-    if len(names) == 1:
-        wanted = f"ar-{next(iter(names))}"
-        found = next((env for env in (settings.catalogue() if settings.catalogue else ()) if env.name == wanted), None)
-        if found is not None:
-            return found
-    return settings.environment
+    if not names:
+        return settings.environment, "default: no package names an environment"
+    if len(names) > 1:
+        return settings.environment, f"default: packages name several environments ({', '.join(sorted(names))})"
+    wanted = f"ar-{next(iter(names))}"
+    found = next((env for env in (settings.catalogue() if settings.catalogue else ()) if env.name == wanted), None)
+    if found is None:
+        return settings.environment, (f"default: {wanted} is not built in this run (a change to envs/ runs only "
+                                      "in the CI pipeline)")
+    return found, "package environment"
 
 
 class LinkReviews:
@@ -422,9 +430,14 @@ class LinkReviews:
         unit.sandbox = PersistentSandbox(toolkit_root=worktree, workdir=unit.report_dir, mcp_client=shell,
                                          environment=environment, environments=settings.catalogue, reach=reach,
                                          tmp=tmp, label=f"repl-{instance}")
-        package = _package_environment(worktree, self.target, settings)
+        package, reason = _package_environment(worktree, self.target, settings)
         if package.name != environment.name:
             unit.sandbox.shell_environment = package.name
+        unit.shell_env = {"env": package.name, "reason": reason}
+        if self.monitor is not None:
+            await self.monitor.record("run", "colead.shell_env", level=3, actor=instance,
+                                      summary=f"{instance}'s shell runs in {package.name} ({reason})",
+                                      data=dict(unit.shell_env))
         shell.tmp = tmp
         return shell
 
@@ -447,6 +460,7 @@ class LinkReviews:
             await shell.close()
         finally:
             opener, unit.opener, unit.sandbox, unit.registry, unit.binding = unit.opener, None, None, None, None
+            unit.shell_env = None
             if opener is not None:
                 opener.close()
             bind_submission(self.run_id, self.instance, None)

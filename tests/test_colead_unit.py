@@ -368,13 +368,50 @@ def test_a_review_over_a_package_naming_an_environment_without_mcp_runs_its_comm
             reviews = await _open_colead(run)
             run._load_aux(colead=_one_shell_call(probe))
             verdict = await reviews(run.toolkit_root, _spec(), _gate())
-            return verdict, reviews.instance, run.ledger_events(), prefix
+            return verdict, reviews.instance, run.ledger_events(), prefix, run.aux["colead"].sent[0].messages[0]
 
-    verdict, instance, rows, prefix = asyncio.run(go())
+    verdict, instance, rows, prefix, system = asyncio.run(go())
     assert verdict.approved
     (output,) = _shell_texts(rows, instance)
     assert f"PREFIX={prefix}" in output and "MCP=False" in output and "TREE=submitted" in output, output
+    # Review F5: where the shell's commands run, and why, is on the ledger and in the turn's instructions.
+    (chosen,) = [r["data"] for r in rows if r.get("actor") == instance and r.get("event") == "colead.shell_env"]
+    assert chosen == {"env": "ar-bare", "reason": "package environment"}, chosen
+    assert system.role == "system" and "ar-bare" in system.content, system.content
     assert not [r for r in rows if r.get("event") == "colead.cleanup_failed"], "the review's close recorded a fault"
+
+
+def test_a_review_over_a_package_naming_an_unbuilt_environment_says_its_shell_runs_in_the_default(tmp_path):
+    """Review F5 (main's ruling): a changed package naming an environment the run's catalogue does not list (a
+    change to ``envs/<name>/`` is built only in the CI pipeline) leaves the review's shell in the toolkit's default
+    environment, and says so: ``colead.shell_env`` names the default and the reason, and the review turn's
+    instructions name both in one line beside the submitted tree; the minted task names neither."""
+    from tests.invariants.drivers import open_run, verdict_document
+    from tests.test_review import _spec
+
+    document = verdict_document(True, rationale="read it", commit_summary="Add it")
+
+    async def go():
+        async with open_run(tmp_path, pipeline=True) as run:
+            package = run.toolkit_root / "ghost_utils"
+            package.mkdir()
+            (package / "__init__.py").write_text("", encoding="utf-8")
+            (package / "tool_config.yaml").write_text("env: ghost\n", encoding="utf-8")
+            reviews = await _open_colead(run)
+            run._load_aux(colead=[[("write_report", {"content": document}), ("turn_end", {"summary": "approved"})]])
+            verdict = await reviews(run.toolkit_root, _spec(), _gate())
+            default = reviews._settings.environment.name
+            return verdict, reviews.instance, run.ledger_events(), run.aux["colead"].sent[0].messages, default
+
+    verdict, instance, rows, messages, default = asyncio.run(go())
+    assert verdict.approved
+    reason = "default: ar-ghost is not built in this run (a change to envs/ runs only in the CI pipeline)"
+    (chosen,) = [r["data"] for r in rows if r.get("actor") == instance and r.get("event") == "colead.shell_env"]
+    assert chosen == {"env": default, "reason": reason}, chosen
+    system, task = messages[0].content, messages[1].content
+    (line,) = [text for text in system.splitlines() if reason in text]
+    assert default in line, line
+    assert "ar-ghost" not in task and reason not in task, "the minted task names the shell's environment"
 
 
 @pytest.mark.slow

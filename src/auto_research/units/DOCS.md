@@ -1395,7 +1395,11 @@ team: the run-only definition `colead` (`config/units/colead.yaml`: model role `
   every unit's shell does) and each `bash_exec` in the changed package's environment
   (`_package_environment`, set as the sandbox's `use_env` state `shell_environment` when it differs; the
   backend wraps the command there with the submitted tree on `PYTHONPATH`, `react._in_environment`; a
-  `use_env` with no name returns the shell to the default, accepted; row CS1); a tree holding a store tool first starts a
+  `use_env` with no name returns the shell to the default, accepted; row CS1); the choice and its reason
+  (`_package_environment` returns both: `package environment`, or the default because no package names an
+  environment, packages name several, the named `ar-<env>` is not built in this run, or the change could not
+  be read) are recorded at the turn's start (`colead.shell_env {env, reason}`, actor the instance) and told in
+  one line of the turn's instructions beside the submitted tree, never in the minted task (review F5); a tree holding a store tool first starts a
   throwaway CI store (`store.ci.CIStore`, the brief's validation records copied in, its socket folder
   bound, its relay plugin in `/tmp/ar-ci-plugins`, `AR_CI_PLUGINS`). The shell's start and close run in one
   host task of its own (`units.wiring._host_shell`, its `_make`/`_client` handle shape; row CS2: an MCP
@@ -2311,3 +2315,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-16 — Module colead_shell, rows CS2 and CS1 (S7: every review failed `ShellStartFailed`, `No module named 'mcp'`, then `colead.cleanup_failed`, cancel scope in a different task): the review shell starts and closes in one host task (`_ReviewShell` over `wiring._host_shell`, the CI store stopped in that task); its server runs in the toolkit's default environment and each command in the changed package's (`shell_environment`), the submitted tree its shell's root (`_ReviewRegistry`).
 - 2026-12-16 — Module colead_shell, row ST4 (S7: `spawn.close_error CancelledError()` at the run's stop): `Spawner.close` cancels a child task once (a second close awaits it, bounded) and records `spawn.close_timeout` once per child; `Spawner.close_problems()`.
 - 2026-12-16 — Module colead_shell, review fix F3: a review stopped while its CI store starts waits for the build thread (`_ReviewShell._made`) before the store stops, so no store server or folder outlives it.
+- 2026-12-16 — Module colead_shell, review fix F5 (main's ruling): the review shell's environment is no silent fallback: `colead.shell_env {env, reason}` on the ledger and one line of the review turn's instructions name where its commands run and why (`AnalystColeadAgent.shell_env`).
