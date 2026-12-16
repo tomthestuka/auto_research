@@ -332,7 +332,6 @@ STOP_LINES = [
 ]
 
 
-@pytest.mark.xfail(strict=True, reason="row S1: a stop's steps stream from the ledger")
 def test_s1_a_stop_streams_requested_accepted_each_unit_ended_the_checklist_and_its_end(tmp_path, monkeypatch):
     """From the person's /stop on: one ``stop`` entity whose steps are the request (its source), the run's
     acceptance, each unit's end in the order the run ended them, the landing checklist and the run's end, each
@@ -354,7 +353,6 @@ def test_s1_a_stop_streams_requested_accepted_each_unit_ended_the_checklist_and_
     assert [e.data.state for e in before_end.snapshot() if e.type == "run"] == ["running"]
 
 
-@pytest.mark.xfail(strict=True, reason="row S1: a stop refused, and a resume, end the stop entity")
 def test_s1_a_refused_stop_reads_refused_and_a_resume_clears_the_stop(tmp_path, monkeypatch):
     """A /stop the run refuses reads ``refused`` with the run's words; a resumed run's snapshot holds no stop."""
     path = _ledger(tmp_path, monkeypatch)
