@@ -309,7 +309,10 @@ further (`units.seats`).
   `Run.teardown_order()` is the run's one order (every spawned instance deepest first, newest first
   within a depth, then the starting units as they started); `Spawner.close()` shuts the spawn door
   (`SpawnRefused` `stopping`) and cancels and awaits each child in that order (bounded, `child_close_timeout_s`;
-  `spawn.close_timeout`), each closing its processes in its own task. It runs as the run's stop step
+  `spawn.close_timeout`, recorded once per child), each closing its processes in its own task. A second close
+  (the stop's own step, then the cleanup's first) awaits a child still closing and never cancels it again
+  (`Task.cancelling()`), which would land inside its processes' shutdown; `close_problems()` lists the children
+  whose close timed out or failed, for the stop checklist. It runs as the run's stop step
   (`RunControl.add_stop_step`: at `/stop` and a channel failure, before the run task's cancel ends the
   starting units' turns), first in `graph.runtime.end_units` (run end, a failed run) and in a stop's
   cleanup, and on the setup's close; the `unit.end` lines follow the same order
@@ -2305,3 +2308,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   check on every executing unit's storing calls, the retire context) and `retirers(run)`.
 - 2026-12-08 — Module retire, review fixes F1, F2a, F3, F4, F6: `retirers(run)` names only holders live on the run's quick channel (neither stopped nor unwired), and a storing call refused for space in a unit holding `retire` tells it to call `store_space` (`space_refusal(..., own=)`; F6). F1, F2a, F3, F4 are the store's and the tools' (`store/DOCS.md`, `agents/DOCS.md`).
 - 2026-12-16 — Module colead_shell, rows CS2 and CS1 (S7: every review failed `ShellStartFailed`, `No module named 'mcp'`, then `colead.cleanup_failed`, cancel scope in a different task): the review shell starts and closes in one host task (`_ReviewShell` over `wiring._host_shell`, the CI store stopped in that task); its server runs in the toolkit's default environment and each command in the changed package's (`shell_environment`), the submitted tree its shell's root (`_ReviewRegistry`).
+- 2026-12-16 — Module colead_shell, row ST4 (S7: `spawn.close_error CancelledError()` at the run's stop): `Spawner.close` cancels a child task once (a second close awaits it, bounded) and records `spawn.close_timeout` once per child; `Spawner.close_problems()`.

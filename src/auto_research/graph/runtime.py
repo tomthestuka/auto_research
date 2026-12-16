@@ -2310,8 +2310,9 @@ async def _interrupt_cleanup(
     # loops beside the run task (E12); the run task's own turns already ended with the cancel that
     # delivered the stop.
     if spawner is not None:
-        await _step("child units closed leaf to root", "close_child_units", spawner.close(),
-                    timeout=_INTERRUPT_STEP_TIMEOUT_S + 1)
+        if await _step("child units closed leaf to root", "close_child_units", spawner.close(),
+                       timeout=_INTERRUPT_STEP_TIMEOUT_S + 1) and (problems := spawner.close_problems()):
+            steps[-1] = (steps[-1][0], False, "; ".join(problems)[:200])  # a child's close timed out or failed
     await _step("agents interrupted and closed", "cancel_resumed_seats",
                 run_control.cancel_resumed(timeout=_INTERRUPT_STEP_TIMEOUT_S),
                 timeout=_INTERRUPT_STEP_TIMEOUT_S + 1)
