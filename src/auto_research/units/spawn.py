@@ -2621,11 +2621,17 @@ class Spawner:
                                    data={"instance": name, "error": repr(task.exception())})
 
     def close_problems(self) -> list[str]:
-        """The children whose close timed out or failed (``spawn.close_timeout``, ``spawn.close_error``), each
-        as ``"<name>: <why>"``, for the run's stop checklist; empty when every child closed."""
-        return [*(f"{name}: did not close within {wait:g} s" for name, wait in self._close_timed_out.items()),
-                *(f"{name}: spawn.close_error recorded" for name in sorted(self._close_failed)
-                  if name not in self._close_timed_out)]
+        """The children not closed after the last close (still closing past ``child_close_timeout_s``) or whose
+        close failed (``spawn.close_error``), each as ``"<name>: <why>"`` as a parent's stop words them, for the
+        run's stop checklist; empty when every child closed (a late close stays on the ledger as its
+        ``spawn.close_timeout``)."""
+        def running(name: str) -> bool:
+            task = getattr(self.children.get(name), "task", None)
+            return task is not None and not task.done()
+
+        return [*(f"{name}: still closing after {wait:g} s" for name, wait in self._close_timed_out.items()
+                  if running(name) and name not in self._close_failed),
+                *(f"{name}: spawn.close_error recorded" for name in sorted(self._close_failed))]
 
     def teardown_order(self) -> list[str]:
         """The run's leaf-to-root order (``Run.teardown_order``), for the ``unit.end`` lines."""
