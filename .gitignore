@@ -29,7 +29,8 @@ logs/dev/
 
 # agents
 .agents/
-.claude/
+.claude/*
+!.claude/settings.json
 .codex/
 
 # verification tests

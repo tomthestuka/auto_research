@@ -1,0 +1,8 @@
+{
+  "enabledPlugins": {
+    "dev-conventions@personal": true
+  },
+  "worktree": {
+    "baseRef": "head"
+  }
+}
