@@ -8,6 +8,7 @@ import { http, HttpResponse } from 'msw'
 import { renderAt } from '@/test/render'
 import { requestsTo, server } from '@/test/server'
 import * as f from '@/test/fixtures'
+import { viewport } from '@/test/viewport'
 import type { Topology } from '@/types/api'
 
 const map = () => screen.findByRole('region', { name: 'Team map' })
@@ -55,6 +56,7 @@ describe('row D — new run', () => {
   })
 
   test('D2 a seat opens its form in the side panel; an edit clears the last check', async () => {
+    viewport(1440) // from xl the control is "Close seat"; below it, "Back to request" (row N1)
     server.use(http.post('*/api/design/check', () => HttpResponse.json([{ path: '/topology/seats/1/edits/model', message: 'unknown member' }])))
     const { user } = renderAt('/new')
     await user.click(await seatNode('analyst_lead'))

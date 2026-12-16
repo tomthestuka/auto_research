@@ -7,6 +7,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import { renderAt } from '@/test/render'
 import { requestsTo } from '@/test/server'
 import * as f from '@/test/fixtures'
+import { viewport } from '@/test/viewport'
 import type { SeatSpec, Topology } from '@/types/api'
 
 const map = () => screen.findByRole('region', { name: 'Team map' })
@@ -20,10 +21,12 @@ const checked = async (user: ReturnType<typeof renderAt>['user']) => {
 const seatOf = (seats: SeatSpec[], name: string) => seats.find((s) => s.name === name)!
 
 describe('row D — the seat inspector and the request dock', () => {
-  test('D1 a seat opens over the canvas; the request stays in the dock, untabbed', async () => {
+  test('D1 a seat opens in a pane beside the map; the request stays in the dock, untabbed', async () => {
+    viewport(1440) // main's ruling P1 option 1: from xl the panel is a pane beside the map and the dock, below it in the dock's place
     const { user } = renderAt('/new')
     await user.click(await seatNode('analyst_lead'))
-    expect(await within(await map()).findByRole('region', { name: 'Seat analyst_lead' })).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Seat analyst_lead' })).toBeInTheDocument()
+    expect(within(await map()).queryByRole('region', { name: 'Seat analyst_lead' })).not.toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Request' })).toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: 'Question' })).toBeInTheDocument()
     expect(screen.queryByRole('tab', { name: /Request/ })).not.toBeInTheDocument()
@@ -78,6 +81,7 @@ describe('row D — the seat inspector and the request dock', () => {
 
   // a guard: RJSF's form wrote no default either (`skipDefaults`); the hand-built form must keep it so
   test('D3 opening and closing a seat writes nothing into it', async () => {
+    viewport(1440) // from xl the control is "Close seat"; below it, "Back to request" (row N1)
     const { user } = renderAt('/new')
     await user.click(await seatNode('librarian_io'))
     await user.click(within(await seatForm('librarian_io')).getByRole('button', { name: 'Close seat' }))
@@ -160,6 +164,7 @@ describe('row D review (logs/dev/reviews/ui_attention_D.md finding 5)', () => {
 
 describe('module ui_attention — added after the code (review ui_attention_D finding 1)', () => {
   test('an Escape typed in the dock\'s Question box is the box\'s: the open seat stays', async () => {
+    viewport(1440) // main's ruling P1 option 1: from xl the panel is a pane beside the map and the dock, below it in the dock's place
     const { user } = renderAt('/new')
     await user.click(await seatNode('analyst_lead'))
     await seatForm('analyst_lead')

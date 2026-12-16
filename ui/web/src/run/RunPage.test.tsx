@@ -8,6 +8,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { requestsTo, server } from '@/test/server'
 import { openConnections } from '@/test/stream'
+import { viewport } from '@/test/viewport'
 import { openRun as open } from '@/test/openRun'
 import * as f from '@/test/fixtures'
 
@@ -55,6 +56,7 @@ describe('row R — run view', () => {
   })
 
   test('R2 a click opens the unit\'s session as a tab; closing it returns to the conversation', async () => {
+    viewport(1440) // from xl the control is "Close session"; below it, "Back to conversation" (row N1)
     const { user } = await open('/runs/r-live')
     await user.click(await unitNode('a1'))
     expect(await screen.findByRole('region', { name: 'Session a1' })).toBeInTheDocument()
@@ -235,6 +237,7 @@ describe('row E2 of ui_e2e — found in a real browser', () => {
   // that is not a function, so leaving the run page threw ("destroy_ is not a function") and the next page
   // failed to draw.
   test('leaving the run page draws the next page where scrollIntoView answers a Promise', async () => {
+    viewport(1440) // from xl the control is "Close session"; below it, "Back to conversation" (row N1)
     const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(
       () => Promise.resolve() as unknown as undefined)
     try {

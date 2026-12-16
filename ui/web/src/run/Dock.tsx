@@ -117,7 +117,7 @@ function Entry({ runId, e }: { runId: string; e: ConversationEntry }) {
     case 'notice':
       return (
         <div className="mx-auto flex max-w-[92%] items-start justify-center gap-1.5 text-center text-[11.5px] leading-snug text-muted-foreground">
-          <Segments segments={e.text} className="text-[11.5px] leading-snug" />
+          <Segments segments={e.text} className="min-w-0 text-[11.5px] leading-snug" />
           <span className="shrink-0 font-mono text-[10px] opacity-70">{clock(e.at)}</span>
         </div>
       )

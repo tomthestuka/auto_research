@@ -3,8 +3,8 @@
 // it has a status, and keyboard select. A run's unit is a compact card (module ui_attention row C: icon, name,
 // cost; status dot and word with its time in state; "needs you" while its question waits), its definition and
 // model in a tooltip on hover and focus; a design's seat keeps its summary line, problem badge and "root". A ghost
-// node (what a seat may spawn) is role="note". `children` are drawn inside React Flow (a `Panel` such as
-// `common/FloatingPanel`); `rightInset` keeps the fitted graph clear of such a panel.
+// node (what a seat may spawn) is role="note". `children` are drawn inside React Flow (a `Panel`); `beside` says an
+// agent's panel stands in a pane next to the map (module ui_launch_nav row P1), so the fit reads the narrower pane.
 import {
   Background, BackgroundVariant, Controls, Handle, MarkerType, Position, ReactFlow, useReactFlow, useViewportStore,
   type Edge, type Node, type NodeProps,
@@ -23,17 +23,20 @@ export interface AgentMapProps {
   nodes: MapNode[]
   edges: MapEdge[]
   selected?: string | null
-  onSelect(id: string): void
+  /** A node chosen; `null`: the selected node clicked again, or the empty map clicked while one is selected (the
+   *  caller closes its panel). */
+  onSelect(id: string | null): void
   /** Accessible name of the map region, e.g. "Team map". */
   label: string
   /** `TB` (default): children below parents, the new-run map; `LR`: children to the right, the run's tree. */
   direction?: Direction
   /** Whether the statuses are live (a running run): a working node pulses only then. Default true. */
   live?: boolean
-  /** Drawn inside React Flow, over the map: a `Panel` (the run's inspector). */
+  /** Drawn inside React Flow, over the map: a `Panel`. */
   children?: ReactNode
-  /** Pixels a panel floating over the map's right part covers: the fit leaves them free (call C-2). Default 0. */
-  rightInset?: number
+  /** A panel stands in a pane beside the map (this map's pane is the narrower for it): the fit draws the graph at a
+   *  readable zoom with the selected node in view when the whole graph does not read there. Default false. */
+  beside?: boolean
 }
 
 interface StatusNodeData extends Record<string, unknown> {
@@ -43,7 +46,7 @@ interface StatusNodeData extends Record<string, unknown> {
   selected: boolean
   direction: Direction
   live: boolean
-  onSelect(id: string): void
+  onSelect(id: string | null): void
 }
 
 /** "<label>[, <status words>][, <n> problem(s)][, needs you]": the node's accessible name (plan §4b). */
@@ -94,7 +97,7 @@ export const StatusNode = memo(function StatusNode({ data }: NodeProps<Node<Stat
       </div>
     )
   }
-  const select = () => onSelect(node.id)
+  const select = () => onSelect(selected ? null : node.id)
   const status = node.status
   const Icon = node.definition ? (DEFINITION_ICON[node.definition] ?? FlaskConical) : null
   const card: CardProps = {
@@ -219,28 +222,28 @@ function RunCard({ node, status, Icon, live, direction, frame, card }: {
 
 const nodeTypes = { status: StatusNode }
 
-/** Fits the view when nodes come or go (a unit spawned, a seat added), the pane resizes, or a floating panel opens or
- *  closes (`rightInset`); with a panel open, also when the selection moves (its node is kept in view). A status
- *  change keeps the view. */
-function FitOnChange({ ids, direction, rightInset, bounds, focus }: {
+/** Fits the view when nodes come or go (a unit spawned, a seat added), the pane resizes (a window resize, a panel
+ *  opening beside the map, its handle dragged) or a panel opens or closes (`beside`); with a panel open, also when the
+ *  selection moves (its node is kept in view). A status change keeps the view. */
+function FitOnChange({ ids, direction, beside, bounds, focus }: {
   ids: string
   direction: Direction
-  rightInset: number
+  beside: boolean
   bounds: Box
   focus: Box | null
 }) {
   const flow = useReactFlow()
   const width = useViewportStore((s) => s.width)
   const height = useViewportStore((s) => s.height)
-  const target = rightInset > 0 ? JSON.stringify(focus) : ''
+  const target = beside ? JSON.stringify(focus) : ''
   const key = JSON.stringify(bounds)
   useEffect(() => {
     if (width <= 0 || height <= 0 || bounds.width <= 0) return
-    const view = panelView({ pane: { width, height }, inset: rightInset, margin: FIT_MARGIN[direction], graph: bounds, focus })
+    const view = panelView({ pane: { width, height }, beside, margin: FIT_MARGIN[direction], graph: bounds, focus })
     const frame = requestAnimationFrame(() => void flow.setViewport(view, { duration: 0 }))
     return () => cancelAnimationFrame(frame)
     // `key` and `target` stand for `bounds` and `focus` by value
-  }, [ids, width, height, flow, rightInset, direction, key, target])
+  }, [ids, width, height, flow, beside, direction, key, target])
   return null
 }
 
@@ -261,26 +264,26 @@ const MIN_ZOOM = 0.3
 export interface Box { x: number; y: number; width: number; height: number }
 
 /** The view (`x`, `y` translate, `zoom`) that draws `graph` (flow coordinates) in a pane `pane` wide and high,
- *  within `margin`, left of a floating panel `inset` pixels wide on the right:
- *  - the whole graph centred in that room, at most zoom 1, when it reads there (zoom ≥ READABLE_ZOOM; with no
- *    panel, the whole graph at any zoom from MIN_ZOOM);
+ *  within `margin`; `beside`: a panel stands in the next pane:
+ *  - the whole graph centred in the pane, at most zoom 1, when it reads there (zoom ≥ READABLE_ZOOM; with no
+ *    panel beside, the whole graph at any zoom from MIN_ZOOM);
  *  - else at READABLE_ZOOM with `focus` (the selected node; none: the graph's left edge, the root) in the room, and
  *    no empty band where the graph could be. */
-export function panelView({ pane, inset, margin, graph, focus = null }: {
+export function panelView({ pane, beside, margin, graph, focus = null }: {
   pane: { width: number; height: number }
-  inset: number
+  beside: boolean
   margin: { top: number; bottom: number; x: number }
   graph: Box
   focus?: Box | null
 }): { x: number; y: number; zoom: number } {
   const left = margin.x
   const top = margin.top
-  const fw = Math.max(1, pane.width - Math.max(0, inset) - 2 * margin.x)
+  const fw = Math.max(1, pane.width - 2 * margin.x)
   const fh = Math.max(1, pane.height - margin.top - margin.bottom)
   const fit = Math.min(1, fw / graph.width, fh / graph.height)
   const centre = (from: number, room: number, start: number, size: number, z: number) => from + (room - size * z) / 2 - start * z
-  if (inset <= 0 || fit >= READABLE_ZOOM) {
-    const zoom = inset <= 0 ? Math.max(MIN_ZOOM, fit) : fit
+  if (!beside || fit >= READABLE_ZOOM) {
+    const zoom = !beside ? Math.max(MIN_ZOOM, fit) : fit
     return { zoom, x: centre(left, fw, graph.x, graph.width, zoom), y: centre(top, fh, graph.y, graph.height, zoom) }
   }
   const zoom = READABLE_ZOOM
@@ -310,7 +313,7 @@ function extent(placed: Placed[]): Box {
   return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y }
 }
 
-export function AgentMap({ nodes, edges, selected = null, onSelect, label, direction = 'TB', live = true, children, rightInset = 0 }: AgentMapProps) {
+export function AgentMap({ nodes, edges, selected = null, onSelect, label, direction = 'TB', live = true, children, beside = false }: AgentMapProps) {
   const placed = useMemo(() => layoutGraph(nodes, edges, direction), [nodes, edges, direction])
   const graph = useMemo(() => extent(placed), [placed])
   const focus = useMemo(() => {
@@ -366,13 +369,14 @@ export function AgentMap({ nodes, edges, selected = null, onSelect, label, direc
         elementsSelectable={false}
         fitView
         fitViewOptions={{ padding: { top: `${FIT_MARGIN[direction].top}px`, bottom: `${FIT_MARGIN[direction].bottom}px`, left: `${FIT_MARGIN[direction].x}px`, right: `${FIT_MARGIN[direction].x}px` }, maxZoom: 1 }}
+        onPaneClick={() => { if (selected !== null) onSelect(null) }}
         minZoom={MIN_ZOOM}
         maxZoom={1.6}
         proOptions={{ hideAttribution: true }}
       >
         <Background variant={BackgroundVariant.Dots} gap={18} size={1.2} color="var(--canvas-dot)" />
         <Controls showInteractive={false} position="bottom-right" />
-        <FitOnChange ids={nodes.map((n) => n.id).join('\n')} direction={direction} rightInset={rightInset} bounds={graph} focus={focus} />
+        <FitOnChange ids={nodes.map((n) => n.id).join('\n')} direction={direction} beside={beside} bounds={graph} focus={focus} />
         {children}
       </ReactFlow>
     </section>
