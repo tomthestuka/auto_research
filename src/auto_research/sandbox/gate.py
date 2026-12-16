@@ -1356,31 +1356,6 @@ _DATA_HOWTO = ("takes the seed fixture, asks seed(data=\"<name>\") for the data 
                "through storelib")
 
 
-def ci_test_rules(target: ToolkitContract | None = None) -> str:
-    """The test-class rules the CI pipeline applies, and the data sets it provides (``_gate_data``),
-    as the lead reads them where it briefs a coding chain (W6): model-facing text, one paragraph."""
-    from auto_research.store import ci
-
-    try:
-        provided = sorted(_gate_data(target))
-    except Exception:  # noqa: BLE001 — no single toolkit names no data set; the rules still hold
-        provided = []
-    sets = (", ".join(provided) if provided else
-            "none, so a tool's tests run on synthetic inputs under tmp_path or staged through the seed fixture")
-    return ("The CI pipeline runs every test of a change, and each one runs and passes: a skipped or "
-            "xfail test fails the change. A test marked live (it reaches the network) is listed for "
-            "the co-lead to judge, and the change also needs tests that run offline. Real data "
-            "reaches a test through a data set, a product of the store the toolkit's ci.yaml names: a test "
-            f"marked data(\"<name>\") {_DATA_HOWTO}. Data sets the CI pipeline provides: {sets}. A toolkit "
-            "with store tools (\"writes\", \"reads\" or a record argument) or data tests gets a fresh throwaway "
-            "store in each test run: the tests reach it with the producer's keys in the standard AWS_* and "
-            f"PG* variables, {ci.ENV_STORE} names it, and a test stages its inputs through the seed fixture "
-            f"({ci.ENV_SEED}: a data set, or synthetic bytes stored as a product), and through it only. Each product a "
-            "new tool stores is create-only, carries the store helper's metadata, ends with its recipe.json, "
-            "is committed by the tool's own login and names among its inputs what the call read. A toolkit "
-            "tool calls library code only, so every product names the tool the agent called.")
-
-
 def _junit_classes(junit_path: Path) -> dict[str, tuple[list[str], str, bool]]:
     """``{test_id: (data sets, skip reason, xfail)}`` for every test a ``--junitxml`` report holds, from
     the labels ``ar_test_classes`` adds: one ``data`` property per data set a test names, and

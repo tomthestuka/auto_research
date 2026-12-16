@@ -432,10 +432,16 @@ def test_a_package_whose_tests_name_a_data_set_gets_a_store_without_a_store_tool
     assert report.passed, [(c.name, c.detail) for c in (*report.layer_a, *report.layer_b) if not c.passed]
 
 
-def test_the_texts_a_lead_and_coder_read_name_the_seed_channel_never_a_folder_variable():
-    """What the lead reads where it briefs a chain, and what a coder reads when a data test skipped."""
+def test_the_text_a_coder_reads_when_a_data_test_skipped_names_the_seed_channel_never_a_folder_variable():
     from auto_research.sandbox import gate
 
-    rules = gate.ci_test_rules()
-    assert "TOOLKIT_DATA_" not in rules and "seed" in rules and "data=" in rules, rules
-    assert "TOOLKIT_DATA_" not in gate._data_skip_detail(["x (data demo_rows) was skipped: absent"])
+    detail = gate._data_skip_detail(["x (data demo_rows) was skipped: absent"])
+    assert "TOOLKIT_DATA_" not in detail and "seed" in detail and "data=" in detail, detail
+
+
+def test_no_production_code_keeps_the_lead_facing_test_rules():
+    """``gate.ci_test_rules`` had no production reader (the lead never read it): deleted, main's ruling
+    2026-12-15."""
+    from auto_research.sandbox import gate
+
+    assert not hasattr(gate, "ci_test_rules")

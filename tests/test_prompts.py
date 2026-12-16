@@ -428,8 +428,8 @@ def test_the_coder_is_taught_the_ci_pipeline_and_the_test_classes() -> None:
 
 def test_the_coders_store_paragraph_gives_every_seed_form_the_ci_pipeline_answers() -> None:
     """Review L5: where coder.md teaches a store tool's test to stage its inputs (the seed fixture), it
-    gives every form the seed channel answers (``store.ci.CIStore._seed``), as the lead reads them
-    (``gate.ci_test_rules``): a data set's whole product, some of its files, synthetic bytes."""
+    gives every form the seed channel answers (``store.ci.CIStore._seed``): a data set's whole product,
+    some of its files, synthetic bytes."""
     coder = " ".join(_as_loaded("coder").split())
     paragraph = coder[coder.index("A store tool's test"):coder.index("documents both fixtures")]
     for form in ('seed(data="<name>")', 'seed(data="<name>", paths=[...])', "synthetic bytes"):
