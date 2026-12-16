@@ -246,8 +246,8 @@ is not used; revert any package it adds).
 out; `credentials: 'same-origin'`.
 - `RUNS_REFETCH_MS = 10_000`; `class ApiError {status, body}` (body parsed JSON, else the text);
   `apiUrl(path)`.
-- `listRuns()` (`RunListItem[]`: a `RunSummary` and `waiting`, the questions and reports awaiting the human in a
-  live run, row SV), `getRun(runId)` (`RunSummary`), `getSession(runId, instance)` (`UnitSession`: turns of
+- `listRuns()` (`RunListItem[]`: a run's summary, `waiting` and `launching`, the questions and reports awaiting the human in a
+  live run, row SV), `getRun(runId)` (`RunListItem`; `RunSummary` is gone from the server's contract), `getSession(runId, instance)` (`UnitSession`: turns of
   `UnitSessionTurn`, entries of `UnitSessionEntry`, each with `brief`, a task's brief as segments, and `title`,
   a toolkit tool's own name; row SV), `launchRun(DesignLaunch)` (201 `Launched`;
   409 ApiError with a `Duplicate` body; 422 with `Problems`), `resumeRun(runId)` (202 `Launched`; a refusal 404
@@ -275,7 +275,7 @@ An event whose data is not JSON is logged to the console and skipped.
 **`api/queries.ts`** — `queryKeys` (`runs`, `run(id)`, `session(id, instance)`, `design(what)`,
 `runTopology(id)`; all run keys sit under `['runs']`, so invalidate `queryKeys.runs` with `exact: true` to refetch
 only the list); `useRuns()` (`RunListItem[]`; refetch every `RUNS_REFETCH_MS` and on focus), `useRun(runId?)`,
-`useRunSummary(runId?) → RunSummary | null` (fetched, then listed, then the stream's update), `useSeatSchema()`,
+`useRunSummary(runId?) → RunListItem | null` (fetched, then listed, then the stream's update), `useSeatSchema()`,
 `useModels()`, `useSession(runId, instance |
 null)` (idle for null), `useDesignSchemas()`, `useTemplates()`, `useChannels()`, `useDefaultTopology()` (never
 stale).
@@ -287,8 +287,10 @@ unmount or a run change. Called by `AppShell` only. `reopenRunStream(runId)`: op
 
 **`store/runView.ts`** — `useRunView` {`runs: Record<runId, RunViewState>`, `apply(runId, event)`,
 `setConnection(runId, c)`, `reset(runId)`}; `RunViewState` {`run` (the stream's `RunUpdate`; read the whole
-summary through `useRunSummary`), `units` (by instance), `conversation` (in seq order), `lastSeq`, `connection`, `streamError`}; `epochs`, `reopen(runId)`;
-`emptyRunView()`, `resetRunViewStore()` (tests). `apply`: `run` and `end` merge, `error` keeps its reason, `unit` upserts by instance,
+summary through `useRunSummary`), `units` (by instance), `launch` (the stream's latest `LaunchUpdate`, null before one), `links` (`LinkUpdate` by id), `stop` (the latest `StopUpdate`; null
+before one and after `cleared`), `conversation` (in seq order), `lastSeq`, `connection`, `streamError`}; `epochs`, `reopen(runId)`;
+`isLaunching(launch, summary)` (the latest `launch` is not `started`; before any, the summary's `launching`); **`store/launched.ts`** — `useLaunched {questions, put(runId, question)}` (the question this browser launched, put by the new-run page on 201), `resetLaunchedStore()` (tests);
+`emptyRunView()`, `resetRunViewStore()` (tests). `apply`: `run` and `end` merge, `error` keeps its reason, `unit` upserts by instance, `launch` and `stop` replace (`stop` with state `cleared` drops it), `link` upserts by id,
 `conversation` upserts by entry `seq` in seq order, `activity` only moves `lastSeq` (the highest seq applied). **`store/auth.ts`** — `useAuth {signedOut, setSignedOut}`. **`store/theme.ts`** —
 `useTheme {theme: light | dark, setTheme}`, `applyTheme()`, `THEME_KEY` (the key `public/theme-init.js` reads).
 
@@ -442,8 +444,17 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   latest first, each `report.html` / `report.pdf` / `report.tex` a menuitem link (`reportFileUrl`,
   `target="_blank"`, `rel="noopener noreferrer"`); "Resume" only when the summary's `resumable` is true; "Stop"
   while `running` (the page's one "Stop"). Both behind a `ConfirmPopover` ("Resume" / "Stop run"); resume →
-  `resumeRun` (202), `reopenRunStream`, the run and runs-list queries refetched; stop → `stop`; each reply or
-  refusal a toast (`showReply` / `showError`). "Commands" (its ⌘K hint, `aria-keyshortcuts`; the word visible
+  `resumeRun` (202), `reopenRunStream`, the run and runs-list queries refetched; stop → `stop`; a resume's refusal a
+  toast (`showError`). **Stop in progress** (S2): the button reads "Stopping…" and is disabled while the POST is in
+  flight and while the stream's `stop` is `requested` or `stopping`; a `role=status` named "Stop" reads "Sent to
+  the run; waiting for it to take /stop", then the route's own words (`TalkReply.text`, or the error's), and, after a
+  failure (`ok: false`, 504 or any other), a "Retry stop" button; it is hidden once the stream's `stop` exists, unless
+  the request failed. **Resume in progress**: "Resuming…" (disabled) from the confirmation until the thread holds a
+  `run` divider with `run: resumed` whose seq is above the stream's last seq at the click (a divider from an earlier
+  resume does not end it); a refused resume ends it with a toast. **Launching** (L3): while `isLaunching`, the
+  title is the question this browser launched (`useLaunched`), else "Launching run <id>", the pill reads
+  "Launching" and the map is replaced by `Launching`. The sidebar's open-run entry (and a listed run with
+  `launching`) reads "Launching" instead of the state. "Commands" (its ⌘K hint, `aria-keyshortcuts`; the word visible
   from `xl`) opens the palette.
 - The palette (`CommandPalette`, row P) with the page's groups: "Run" ("Ask status" while running: `status({question:
   ''})`, the reply a toast; "Stop run" while running and "Resume run" when `resumable`, each the top bar's own
@@ -465,6 +476,13 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   run not running (`role="status"`, the summary's `error` appended; two lines shown, the whole text on hover),
   centred in the room beside the chip. `children` are drawn inside React Flow; while they hold a panel the fit
   leaves `usePanelInset`'s room free (`AgentMap`'s `rightInset`) and the chip and banner row ends clear of it.
+- `Launching({runId})` (run/Launching.tsx; row L3), region "Launch", in place of the map while the run launches: the
+  `launch` event's checks as list items named by the check (result and note), "<passed> of <total> checks passed"
+  once summed, a refused launch's error as `role=alert`; at `started` the stream hook refetches the run and the runs
+  list and the map shows. `Stopping({runId})` (run/Stopping.tsx; row S2), region "Stopping", over the map from the
+  stream's `stop`: each step as a list item (its time, its words, "+<elapsed>" from the request), "Stopping · <elapsed>"
+  while the run closes, "Stopped at <time>" once it ended, "The run refused the stop" when it did; nothing before a
+  stop or after `cleared`.
 - Selection is the URL's `?unit=<instance>` (a node, the overseer chip): the unit's session floats over the map in
   a `FloatingPanel` (region "Session <instance>", header its `StatusDot` and name, "Close session" and Escape clear
   the selection; one at a time; an instance the run does not hold yet reads "No unit named X in this run yet.").
@@ -472,7 +490,8 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   Figma / tldraw inspector). `useSession` (the shell invalidates it on that unit's `activity`). Header: the name
   (h2), its `StatusPill` ("stopped by X" when so), "for <duration>" (`durationSince(unit.since, useNow(5_000))`; none
   for a stopped unit, whose `since` may be the last working row's when the run reads dead), the session's
-  `cost_usd` (the unit's until it loads), the model. Tabs (shadcn `tabs`, controlled; Activity stays mounted
+  `cost_usd` (the unit's until it loads), the member and the model id (`model · model_id`, whichever exist; row M2); Details lists
+  Definition, Model (`provider · model_id`, else "not recorded"), Member (`model`), Runtime (`runtime`, else "not recorded"), Parent, Instance, Turns. Tabs (shadcn `tabs`, controlled; Activity stays mounted
   behind the others, `hidden` while they show, so its opened calls and the reader's place survive a switch; Brief
   and Details mount when shown; one visible `tabpanel` at a time): "Activity" (default), "Brief", "Details". The body of each scrolls;
   header, tab list and steer box stay. **Activity**: each turn (a region "Turn <id>" under a thin divider with its
@@ -606,7 +625,10 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
 | `useRunStream`, `reopenRunStream` | api/stream.ts | the open run's stream into the store; open it again |
 | `Segment`, `BoxKind`, `UnitStatus`, `RunState`, `UnitKind`, `DesignCheck`, `DesignLaunch`, `isBox` | types/view.ts | names for parts of the contract types |
 | `useTheme`, `applyTheme`, `Theme` | store/theme.ts | light or dark |
-| `useRunView`, `RunViewState`, `RunViewStore`, `emptyRunView`, `resetRunViewStore` | store/runView.ts | live run views |
+| `useRunView`, `RunViewState`, `RunViewStore`, `emptyRunView`, `resetRunViewStore`, `isLaunching` | store/runView.ts | live run views; whether the run is still launching |
+| `useLaunched`, `resetLaunchedStore` | store/launched.ts | the question this browser launched, by run id |
+| `Launching` | run/Launching.tsx | the launch's checks in place of the map |
+| `Stopping` | run/Stopping.tsx | the stream's stop steps over the map |
 | `useAuth` | store/auth.ts | signed-out flag |
 | `AppShell` | layout/AppShell.tsx | sidebar and page; opens the stream |
 | `SignInPage` | layout/SignInPage.tsx | shown after a 401 |
@@ -796,3 +818,10 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
 - 2026-12-08 — Main's ruling on "/" answers: only `/status`, `/stop`, `/steer` are commands (`run/command.ts`
   `COMMAND_NAMES`, `commandOf`); any other text starting with "/" is the answer, sent unchanged; the palette's item
   reads "Send <text>" for it and hands it to the dock (`Dock`'s `handed`).
+- 2026-12-16 — Rows M2, L3, S2 of ui_launch_nav: the stream handles `launch`, `link` and `stop` (store: `launch`, `links`,
+  `stop`; `isLaunching`; `store/launched.ts`); `Launching` in place of the map while a run launches (title, pill
+  and sidebar entry read Launching; the run and runs list refetched at `started`); `Stopping` over the map; Stop reads
+  "Stopping…" with the route's outcome and "Retry stop"; Resume reads "Resuming…" until the thread's resumed divider;
+  `SessionPanel` names the model id, provider, member and runtime. Types regenerated: `RunSummary` is `RunListItem`
+  (the server dropped the name). Tests: `run/LaunchNav.test.tsx` (the rows), `run/StopResume.test.tsx` (a stop held by
+  the stream, an earlier divider; mutation-checked).
