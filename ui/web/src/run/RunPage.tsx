@@ -2,8 +2,8 @@
 // place"). The run level lives in fixed chrome: the top bar (the question, state, run id, start, channel and
 // cost, the Report menu, Resume (only when the server marks the run resumable) or Stop (while it runs), each behind
 // a confirmation, and "Commands" opening the palette) and the dock on the right (`Dock`: the thread with the human
-// and what needs the human). The unit level floats over the map: the selected unit's session (`?unit=<instance>`)
-// in a `FloatingPanel`. The command palette (row P) holds the run's commands: Ask status, Stop run or Resume run
+// and what needs the human). The unit level is a pane between them (module ui_launch_nav row P1, `PanelSplit`): the
+// selected unit's session (`?unit=<instance>`) in a `FloatingPanel`, beside the map from xl and in the dock's place below. The command palette (row P) holds the run's commands: Ask status, Stop run or Resume run
 // (behind the same confirmations), its reports, each agent, Steer <agent>…, and a typed "/" command run through the
 // dock's handler (`runCommand`), its hints under the dock's box. The shell opens the run's stream; this page reads
 // the store and the run's summary.
@@ -19,6 +19,7 @@ import { CommandPalette, type PaletteGroup } from '@/common/CommandPalette'
 import { ConfirmPopover } from '@/common/ConfirmPopover'
 import { Cost } from '@/common/Cost'
 import { FloatingPanel } from '@/common/FloatingPanel'
+import { PanelSplit } from '@/common/PanelSplit'
 import { RunStatePill, StatusDot } from '@/common/StatusDot'
 import { Button } from '@/components/ui/button'
 import {
@@ -287,30 +288,34 @@ function RunView({ runId }: { runId: string }) {
   // the unit whose question or report waits for the human, while the run can take an answer
   const asker = running ? (openQuery(entries)?.sender ?? null) : null
 
+  // the panel area renders what the selection chooses: the selected unit's session (a link's panel takes its own
+  // branch here); one `FloatingPanel` at a time, placed by `PanelSplit`
+  const panel = selected === null ? null : (
+    <FloatingPanel
+      label={`Session ${selected}`}
+      closeLabel="Close session"
+      backTo="Conversation"
+      waiting={waitingCount(entries)}
+      onClose={closeSession}
+      title={<>{unit && <StatusDot value={unit.status} live={running} />}<span className="truncate text-foreground">{selected}</span></>}
+    >
+      {unit ? (
+        <SessionPanel key={unit.instance} runId={runId} unit={unit} running={running} />
+      ) : (
+        <p className="px-4 py-3 text-[13px] text-muted-foreground">No unit named {selected} in this run yet.</p>
+      )}
+    </FloatingPanel>
+  )
+
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col">
       <Header run={summary} onStop={() => setAsking('stop')} onResume={() => setAsking('resume')} />
-      <div className="flex min-h-0 flex-1">
-        <RunMap run={summary} units={units} selected={selected} onSelect={select} asker={asker}>
-          {selected !== null && (
-            <FloatingPanel
-              label={`Session ${selected}`}
-              closeLabel="Close session"
-              backTo="Conversation"
-              waiting={waitingCount(entries)}
-              onClose={closeSession}
-              title={<>{unit && <StatusDot value={unit.status} live={running} />}<span className="truncate text-foreground">{selected}</span></>}
-            >
-              {unit ? (
-                <SessionPanel key={unit.instance} runId={runId} unit={unit} running={running} />
-              ) : (
-                <p className="px-4 py-3 text-[13px] text-muted-foreground">No unit named {selected} in this run yet.</p>
-              )}
-            </FloatingPanel>
-          )}
-        </RunMap>
-        <Dock run={summary} entries={entries} units={unitsById} onStop={() => setAsking('stop')} onSteer={steerDraft} hint={hint} onHint={setHint} handed={handed} />
-      </div>
+      <PanelSplit
+        id="run"
+        map={<RunMap run={summary} units={units} selected={selected} onSelect={select} asker={asker} beside={panel !== null} />}
+        panel={panel}
+        dock={<Dock run={summary} entries={entries} units={unitsById} onStop={() => setAsking('stop')} onSteer={steerDraft} hint={hint} onHint={setHint} handed={handed} />}
+      />
       <CommandPalette groups={groups} onCommand={running ? command : undefined} verb={(text) => (commandOf(text) ? 'Run' : 'Send')} />
       <ConfirmPopover open={asking === 'stop'} title="Stop this run?" confirmLabel="Stop run" destructive onConfirm={() => void confirmStop()} onCancel={() => setAsking(null)}>
         Every unit stops, leaf to root; a report already accepted is still delivered. Nothing new starts. You can resume

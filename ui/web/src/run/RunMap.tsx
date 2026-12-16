@@ -1,11 +1,10 @@
 // The run's instance tree (row R, after ui/mockup's instance-map.tsx): every team unit and co-lead the stream sent,
 // left to right under its parent; the overseer as a small chip at the map's top left (it reviews every spawn and
 // holds no edge); a status legend listing the states the tree holds, with counts; a banner naming a state that is
-// not running, beside the chip. The unit whose question or report waits for the human is marked (`attention`);
-// `children` float over the map (the inspector), and while one does the fit and the banner keep clear of it.
+// not running, beside the chip. The unit whose question or report waits for the human is marked (`attention`); the
+// agent's panel is a pane of its own beside the map (`PanelSplit`), `beside` telling the fit so.
 import { Eye } from 'lucide-react'
-import { usePanelInset } from '@/common/FloatingPanel'
-import { useMemo, type ReactNode } from 'react'
+import { useMemo } from 'react'
 import { Cost } from '@/common/Cost'
 import { StatusDot, statusWords } from '@/common/StatusDot'
 import { cn } from '@/lib/utils'
@@ -101,15 +100,15 @@ function Banner({ run }: { run: RunSummary }) {
 }
 
 
-export function RunMap({ run, units, selected, onSelect, asker = null, children }: {
+export function RunMap({ run, units, selected, onSelect, asker = null, beside = false }: {
   run: RunSummary
   units: UnitUpdate[]
   selected: string | null
   onSelect(id: string | null): void
   /** The unit waiting on the human (`openQuery`'s sender), if any. */
   asker?: string | null
-  /** Floats over the map, inside React Flow (the inspector's `FloatingPanel`). */
-  children?: ReactNode
+  /** A panel stands in the pane next to the map. */
+  beside?: boolean
 }) {
   const live = run.state === 'running'
   const attended = run.attended !== false && run.channel !== 'none'
@@ -120,15 +119,12 @@ export function RunMap({ run, units, selected, onSelect, asker = null, children 
     for (const node of nodes) if (node.status) n[node.status] = (n[node.status] ?? 0) + 1
     return n
   }, [nodes])
-  const inset = usePanelInset(Boolean(children))
   const shown = STATUSES.filter((st) => counts[st])
   return (
     <div className="relative h-full min-w-0 flex-1 bg-canvas">
-      <AgentMap nodes={nodes} edges={edges} selected={selected} onSelect={onSelect} label="Team map" direction="LR" live={live} rightInset={inset}>
-        {children}
-      </AgentMap>
-      {/* top: the overseer chip at the left, the banner centred in the room beside it, both clear of an open panel */}
-      <div className="pointer-events-none absolute top-3 left-3 z-10 flex items-start gap-3" style={{ right: 12 + inset }}>
+      <AgentMap nodes={nodes} edges={edges} selected={selected} onSelect={onSelect} label="Team map" direction="LR" live={live} beside={beside} />
+      {/* top: the overseer chip at the left, the banner centred in the room beside it */}
+      <div className="pointer-events-none absolute top-3 right-3 left-3 z-10 flex items-start gap-3">
         {overseer && (
           <div className="pointer-events-auto">
             <OverseerChip unit={overseer} selected={selected === overseer.instance} onSelect={onSelect} live={live} />

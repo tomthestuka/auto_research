@@ -12,6 +12,7 @@ import { requestsTo, server } from '@/test/server'
 import * as f from '@/test/fixtures'
 import { renderAt } from '@/test/render'
 import { openConnections } from '@/test/stream'
+import { viewport } from '@/test/viewport'
 
 const question = f.conversation[0]
 const report = f.conversation[1]
@@ -20,6 +21,7 @@ const location = () => screen.getByTestId('location').textContent
 
 describe('row A — the dock and what needs you', () => {
   test('A1 the dock holds the thread while a unit is open: no Conversation tab', async () => {
+    viewport(1440) // main's ruling P1 option 1: from xl the dock stays beside an open panel; below it the panel takes its place
     await openRun('/runs/r-live?unit=a1')
     expect(await screen.findByRole('region', { name: 'Session a1' })).toBeInTheDocument()
     expect(await conversation()).toBeInTheDocument()
@@ -87,6 +89,7 @@ describe('row A — the dock and what needs you', () => {
   })
 
   test('A7 a typed /steer opens the agent\'s inspector with the words in its steer box, sending nothing', async () => {
+    viewport(1440) // main's ruling P1 option 1: from xl the dock stays beside an open panel; below it the panel takes its place
     const { user } = await openRun('/runs/r-live')
     await user.type(await message(), '/steer a1 use 2-8 keV{Enter}')
     await waitFor(() => expect(location()).toBe('/runs/r-live?unit=a1'))
@@ -215,6 +218,7 @@ describe('row A — added after the code (review ui_attention_A.md)', () => {
   })
 
   test('F3 a /steer into an open inspector adds its words after the steer box\'s own', async () => {
+    viewport(1440) // main's ruling P1 option 1: from xl the dock stays beside an open panel; below it the panel takes its place
     const { user } = await openRun('/runs/r-live?unit=a1')
     const panel = await screen.findByRole('region', { name: 'Session a1' })
     await user.type(within(panel).getByRole('textbox', { name: 'Steer a1' }), 'first')

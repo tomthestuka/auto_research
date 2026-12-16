@@ -42,7 +42,7 @@ ui/web/
                         SignInPage, ErrorBoundary
     map/                AgentMap (React Flow), StatusNode, layoutGraph (dagre), the map's types
     common/             Segments (markdown with boxes), ValueBox, StatusDot + StatusPill, Cost, ConfirmPopover,
-                        FloatingPanel (a React Flow Panel over the map), CommandPalette (⌘K)
+                        FloatingPanel (a panel's frame), PanelSplit (map | panel | dock), CommandPalette (⌘K)
     components/ui/      shadcn/ui components, copied by its CLI (button, card, badge, input, textarea, label,
                         select, popover, alert-dialog, dropdown-menu, collapsible, scroll-area, separator,
                         tooltip, tabs, switch, checkbox, dialog, command (cmdk; `CommandDialog` gains `contentProps`
@@ -102,9 +102,9 @@ channels, topologies) lives in react-query's cache. The open run's live view com
 - **Widths** (row E3 of ui_e2e; the sidebar module ui_attention row C): the sidebar is shadcn's 16rem (256px)
   open and a 3rem icon rail collapsed; with no choice made it is open from Tailwind's `xl` (1280px) and collapsed
   below. From `xl` the run's dock and the new-run side panel are the mockup's 440 and 400px; below it 360 and
-  340px, so a 1024px window keeps a usable map. The run's floating inspector (`FloatingPanel`) is 400px from `xl`,
-  380px below (at most the map's width less its margins), its foot 5.5rem above the map's bottom, clear of the
-  zoom controls. Below `xl` a problem's pointer stacks above its message. The run map's overseer chip sits at its
+  340px, so a 1024px window keeps a usable map. The agent's panel (`FloatingPanel` in `PanelSplit`, row P1) is a
+  pane between the map and the dock from `xl` (42% of map and panel, 28–62% by its handle) and 360px in the dock's place
+  below. Below `xl` a problem's pointer stacks above its message. The run map's overseer chip sits at its
   top left, the banner centred in the room beside it; the status legend at its bottom left, clear of the zoom
   controls.
 - **The sidebar** (the mockup's, on shadcn's `Sidebar collapsible="icon"`, row C): a header with the app's name
@@ -119,8 +119,7 @@ channels, topologies) lives in react-query's cache. The open run's live view com
   run", then the runs in the server's order (newest first) cut into
 - **Widths** (row E3 of ui_e2e): from Tailwind's `xl` (1280px) the sidebar, the run's dock and the new-run
   dock are the mockup's 264, 440 and 400px; below it 232, 360 and 340px, so a 1024px window keeps a usable
-  map. The floating inspector (`FloatingPanel`: the run's session, the new-run page's seat) is 400px from `xl`, 380px below (at most the map's width
-  less its margins), its foot 5.5rem above the map's bottom, clear of the zoom controls. A problem's pointer sits above its message (the new-run dock is narrow); while a seat is open the design map's overseer card is hidden (the inspector sits there) and its legend keeps clear of the inspector, hidden below `xl`. The run map's overseer card and status legend share
+  map. The panel (`FloatingPanel`: the run's session, the new-run page's seat) is a pane of `PanelSplit` (row P1): beside the map from `xl`, in the dock's place below. A problem's pointer sits above its message (the new-run dock is narrow); the design map's overseer card and legend stay on its top (the panel is no longer over them). The run map's overseer card and status legend share
   one column at its bottom left (a legend that wraps pushes the card up), clear of the zoom controls.
 - **The sidebar** (the mockup's): "New run", then the runs in the server's order (newest first) cut into
   Today / Yesterday / Earlier (local days of `started`), each with its state dot, state word and cost; the open
@@ -144,17 +143,16 @@ channels, topologies) lives in react-query's cache. The open run's live view com
   any other is plain text (`isBox`).
 - **The map** (`AgentMap`) lays nodes out with dagre, top to bottom (`TB`, the new-run map) or left to right
   (`LR`, the run's tree), from the nodes and edges alone (no stored positions, ruling round 3 (d)); nodes are
-  not draggable, the view fits the graph and refits when nodes come or go, the pane resizes or a floating panel
-  opens or closes; a dot grid and floating zoom controls as the mockup; the fit keeps a margin around the graph
+  not draggable, the view fits the graph and refits when nodes come or go, the pane resizes (a window resize, a panel
+  opening beside the map, its handle dragged) or a panel opens or closes; a dot grid and floating zoom controls as the mockup; the fit keeps a margin around the graph
   (`FIT_MARGIN`: the mockup's 40px top to bottom and 32px left to right, widened on the sides the overlays hold).
-  **Room for a floating panel** (main's finding on the look shots, 2026-12-08, replacing row C's `fitPadding`):
-  `AgentMap`'s `rightInset` (px; both maps pass `usePanelInset(open)`: `PANEL_INSET`, 424, from `xl`, else 0) and
-  `panelView` set the view: the whole graph in the room left of the panel, at most zoom 1, when it reads there
-  (`READABLE_ZOOM` 0.8); else at 0.8 with the selected node in that room and no empty band beside the graph, the
-  rest a pan away. While a panel is open the sidebar folds to its rail (`useSidebarChoice.folded`, never kept; the
-  person may open it again), so at 1440px a two-column run tree fits whole beside the inspector. Below `xl` the
-  panel covers the dock (fixed to the window's right edge) and the map keeps its width. The view is set again when
-  the panel opens or closes, the pane resizes, nodes come or go, or (a panel open) the selection moves, so a zoom
+  **Room beside a panel** (main's finding on the look shots, 2026-12-08, replacing row C's `fitPadding`; since row P1 the
+  panel is a pane, so the map's own pane is the narrower one): `AgentMap`'s `beside` (both maps pass whether a panel is
+  open) and `panelView` set the view: the whole graph in the pane, at most zoom 1, when it reads there (`READABLE_ZOOM`
+  0.8); else at 0.8 with the selected node in the pane and no empty band beside the graph, the rest a pan away. While a
+  panel is open the sidebar folds to its rail (`useSidebarChoice.folded`, never kept; the person may open it again), so
+  at 1440px a two-column run tree fits whole beside the panel. Below `xl` the panel stands in the dock's place and the
+  map keeps its width. The view is set again when the panel opens or closes, the pane resizes, nodes come or go, or (a panel open) the selection moves, so a zoom
   the person set is replaced then. A node is a `StatusNode`. **A run's unit** (a node with a status; module ui_attention row
   C) is a compact card, `RUN_NODE_SIZE` 196×60: its definition's icon, label and cost; the status stripe, the
   status's dot and word (or "stopped by X") with its time in state "· 4m" (`durationSince(since)`, moving with
@@ -301,9 +299,10 @@ setOpen(open)}` (null: nothing chosen; `setOpen` keeps the choice), `readSidebar
 `SidebarMenuItem`, `SidebarMenuButton` (`tooltip` shown on the rail only), `useSidebar`;
 `SignInPage`; `ErrorBoundary({children, resetKey?})` (a new `resetKey` clears the error without a remount).
 
-**`map/`** — `AgentMap({nodes, edges, selected?, onSelect(id), label, direction?: TB | LR, live?, children?,
-rightInset?})` (`live` false: a working node does not pulse, as for a run no longer running; `rightInset` the px
-a floating panel covers on the right, default 0); `panelView({pane, inset, margin, graph, focus?})` (the view beside a panel, above),
+**`map/`** — `AgentMap({nodes, edges, selected?, onSelect(id | null), label, direction?: TB | LR, live?, children?,
+beside?})` (`live` false: a working node does not pulse, as for a run no longer running; `beside` a panel stands in the
+pane next to the map, default false; `onSelect(null)`: the selected node clicked again, or the empty pane clicked while
+one is selected: the page closes its panel, row N2); `panelView({pane, beside, margin, graph, focus?})` (the view beside a panel, above),
 `READABLE_ZOOM`, `Box`; `MapNode {id, label, sublabel?, status?, costUsd?, stoppedBy?, ghost?, problems?,
 definition?, root?, detail?, attention?, since?}` (`definition`, `root`, `detail` look only: the icon, the root
 marker or the run root's tooltip line, a design's third line; `since` a run unit's time in state); `MapEdge {from,
@@ -358,8 +357,8 @@ so nothing of a draft outlives the page.
   overlays. A node's problem count is the problems whose pointer is `/topology/seats/<i>[/…]`.
 - Two levels, two places (module ui_attention row D): the dock on the right is the run level, always (`Dock`):
   region "Request" (heading "Request", then `RequestPanel`), then region "Problems"; it is never tabbed with a
-  seat. A seat, the unit level, opens in `common/FloatingPanel` over the map's right part, inside `AgentMap`'s
-  `children` (`SeatInspector`): region "Seat <name>" (within region "Team map"), its header the definition's icon,
+  seat. A seat, the unit level, opens in `common/FloatingPanel` in `PanelSplit`'s panel pane
+  (`SeatInspector`; the page's `PanelSplit id="new-run"`: map | seat panel | request dock): region "Seat <name>" (beside region "Team map"), its header the definition's icon,
   the name, "· the root" or "· under <parent>" and the seat's problem count; "Close seat" and Escape close it
   (Escape in a text field holding words leaves the field first; a menu or select open inside takes it first).
 - Problems (in the dock, under the request): "Checking…" (`role="status"`) while a check runs; region "Problems":
@@ -455,7 +454,7 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   a text that is no command ("/", "/tmp/x") reads "<text> is not a command." with the commands, never silently.
   Search keywords: Ask status `/status`, Stop run `/stop`, Steer `/steer`, a report `report.html`, an agent its
   definition.
-- `RunMap({run, units, selected, onSelect, asker, children})`: `AgentMap direction="LR"` ("Team map") over
+- `RunMap({run, units, selected, onSelect(id | null), asker, beside})`: `AgentMap direction="LR"` ("Team map") over
   `treeOf(units, attended, asker)` (the top unit marked root when a person attends; the unit named `asker`, the
   sender of `openQuery` while the run runs, marked `attention`): units of kind `unit` and `colead` (a co-lead
   under its holder, its `parent`), sublabel `definition · model` (the card's tooltip), status, `since`, cost,
@@ -463,11 +462,15 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   `StatusDot`, name, cost, one button opening its session, `aria-pressed` when open; what it does on hover); the
   status legend (list "Status legend") with only the states the tree holds, each "<State> <count>"; a banner for a
   run not running (`role="status"`, the summary's `error` appended; two lines shown, the whole text on hover),
-  centred in the room beside the chip. `children` are drawn inside React Flow; while they hold a panel the fit
-  leaves `usePanelInset`'s room free (`AgentMap`'s `rightInset`) and the chip and banner row ends clear of it.
-- Selection is the URL's `?unit=<instance>` (a node, the overseer chip): the unit's session floats over the map in
-  a `FloatingPanel` (region "Session <instance>", header its `StatusDot` and name, "Close session" and Escape clear
-  the selection; one at a time; an instance the run does not hold yet reads "No unit named X in this run yet.").
+  centred in the room beside the chip. `beside` (a panel stands in the next pane) goes to `AgentMap`'s fit.
+- Selection is the URL's `?unit=<instance>` (a node, the overseer chip): the unit's session in a `FloatingPanel` in
+  `PanelSplit id="run"` (map | panel | dock; region "Session <instance>", header its `StatusDot` and name; one at a
+  time; an instance the run does not hold yet reads "No unit named X in this run yet."). The panel area renders what
+  the selection chooses (`RunView`'s `panel`: a link's panel takes its own branch there). Closing (the control, Escape,
+  the selected node again, the empty map, Back) clears the selection. **History** (module ui_launch_nav row N3): opening
+  from no selection pushes one entry marked `state.panel`, choosing another unit replaces it, closing goes back one
+  entry (`navigate(-1)`) when the entry was pushed, else replaces the URL without `unit` (a panel opened by a link
+  closes in place); the palette's Agents item and a typed `/steer` follow the same rule (`select(id | null)`).
 - `SessionPanel({runId, unit, running})`, keyed by instance: the unit inspector inside the panel (row I; the
   Figma / tldraw inspector). `useSession` (the shell invalidates it on that unit's `activity`). Header: the name
   (h2), its `StatusPill` ("stopped by X" when so), "for <duration>" (`durationSince(unit.since, useNow(5_000))`; none
@@ -526,10 +529,24 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   `open` true, not the launch ping) and their count, what `layout/Attention` reads from the open run's stream.
 - `notify.ts`: `showReply(reply)` (an error toast when `ok` is false), `showError(error)` (`errorText`),
   `REPORT_FILES`, `reportFileUrl(runId, version, file)`, `clock(iso)`, `dateTime(iso)`.
-- `common/FloatingPanel({label, title, closeLabel, onClose, children})`: React Flow's `<Panel position="top-right">`
-  (render it inside `AgentMap`'s `children`), a region named `label`, a header with `title` and a close button
-  named `closeLabel`; Escape (a window keydown, bubbling) closes it unless a Radix layer above already used the key
-  (`defaultPrevented`); in a text field of the panel holding words, Escape leaves the field and a second closes; `nowheel nopan nodrag`, so the map does not move under it.
+- `common/FloatingPanel({label, title, closeLabel, backTo?, waiting?, onClose, children})`: the frame of the panel of the
+  selected agent or seat: a region named `label` (a card filling its pane), a header with `title` and the control that
+  closes it. From `xl` that control is named `closeLabel` and reads "Close" beside its ×; below `xl` (the panel stands in
+  the dock's place) with `backTo` it reads "← <backTo>" and is named "Back to <backTo lower-cased>", with `waiting` (> 0)
+  shown as a count and appended to the name (", <n> needs you") (row N1): the run page passes "Conversation" and the
+  thread's `waitingCount`, the design page "Request". Escape (a window keydown, bubbling) closes it unless a Radix layer
+  above already used the key (`defaultPrevented`); in a text field of the panel holding words, Escape leaves the field
+  and a second closes. It remembers the element focused when it mounted (the node that opened it) and, unmounting with
+  focus lost to the body, focuses it again if it is still in the document (row N4). While it is mounted the sidebar
+  folds. `useWide()` is whether the window is `xl` (1280px) wide.
+- `common/PanelSplit({id, map, panel, dock})` (row P1, main's ruling option 1; `components/ui/resizable.tsx` is shadcn's
+  `resizable` over react-resizable-panels 4): the work area's one split. The `map` is always the group's first pane (one
+  element: opening a panel never remounts it). With a `panel` (a `FloatingPanel`, or null) from `xl` a second pane holds
+  it, drawn as a card, behind a handle (`role=separator`, "Resize agent panel", focusable, moved by the arrow keys; the
+  panel 28–62% of the two, 42% by default, the map at least 30%); the layout is saved per browser (`useDefaultLayout`,
+  localStorage key `auto_research.split.<id>`, user input only) and restored when the panel opens. Below `xl` the panel
+  is a 360px `aside` in the dock's place and the dock (`dock`: a fixed-width `aside`, outside the group) is not drawn,
+  kept mounted under `hidden` so what was typed in it stays (report 6: the dock showed through a panel laid over it).
 - `run/command.ts` `runCommand(text, {units, status(question), stop(), steer(agent, words), hint(text)}) → boolean`
   (false: not a command, nothing done), `COMMAND_WORDS`.
 - `common/CommandPalette({groups, onCommand?})`, `PaletteGroup {heading, items: PaletteItem[]}`, `PaletteItem {id (React's
@@ -639,7 +656,8 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
 | `Tabs`, `TabsList`, `TabsTrigger`, `TabsContent`, `tabsListVariants` | components/ui/tabs.tsx | shadcn tabs (Radix) |
 | `RunMap`, `treeOf` | run/RunMap.tsx | the instance tree, overseer chip, legend, banner |
 | `Dock`, `DockProps`, `openQuery`, `awaitsHuman`, `waitingCount`, `LAUNCH_PING` | run/Dock.tsx | the run's dock: thread, Needs you, the message box and commands |
-| `FloatingPanel`, `FloatingPanelProps`, `PANEL_INSET`, `usePanelInset` | common/FloatingPanel.tsx | a panel floating over the map (over the dock below `xl`); the room a map leaves for it |
+| `FloatingPanel`, `FloatingPanelProps`, `useWide` | common/FloatingPanel.tsx | a panel's frame: header, back or close control, Escape, focus back; `xl` or wider |
+| `PanelSplit`, `PanelSplitProps` | common/PanelSplit.tsx | the map, the open panel and the dock: a resizable split from `xl`, the panel in the dock's place below |
 | `usePalette`, `PaletteState` | store/palette.ts | whether the command palette is open, and its text |
 | `useSidebarChoice`, `SidebarChoice`, `sidebarOpen`, `SIDEBAR_KEY`, `WIDE` | store/sidebar.ts | the person's sidebar choice, else the width's |
 | `CommandPalette`, `CommandPaletteProps`, `PaletteGroup`, `PaletteItem` | common/CommandPalette.tsx | the ⌘K palette |
@@ -796,3 +814,15 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
 - 2026-12-08 — Main's ruling on "/" answers: only `/status`, `/stop`, `/steer` are commands (`run/command.ts`
   `COMMAND_NAMES`, `commandOf`); any other text starting with "/" is the answer, sent unchanged; the palette's item
   reads "Send <text>" for it and hands it to the dock (`Dock`'s `handed`).
+- 2026-12-16 — Module ui_launch_nav, rows N1–N5 and P1 (web): the way back from an agent's panel. N1 `FloatingPanel`
+  `backTo`/`waiting` ("Back to conversation, N needs you" below `xl`, "Close" from it); N2 `AgentMap.onSelect(id | null)`
+  (the selected node again, the empty pane); N3 history (one pushed entry, replace on switching, back one on closing);
+  N4 focus returns to the opener; N5 a notice's text may shrink in the dock (`min-w-0`). P1 (main's ruling option 1):
+  `PanelSplit` and shadcn's `resizable` (react-resizable-panels 4.27: its `useDefaultLayout` keeps the width, not the
+  v3 `autoSaveId`); the panel is a pane (a card) between the map and the dock from `xl` and takes the dock's place
+  below, the dock not drawn (report 6); React Flow's `Panel` for the inspector, `PANEL_INSET` and `usePanelInset` are
+  gone; `AgentMap.rightInset` became `beside`, `panelView`'s `inset` too (its tests moved to the narrower pane). Pinned
+  tests at the default narrow width that click "Close session" or "Close seat" or look for the dock beside an open
+  panel now run at 1440 (`viewport`). Test scaffold: `test/polyfills.ts` gives a ResizeObserver entry its boxes,
+  user-event's pointer events their window (d3-zoom's mousedown on the pane) and a resize handle a rect out of every
+  pointer's reach (jsdom has no layout, so every pointer would start a drag).

@@ -8,7 +8,8 @@ globalThis.EventSource = EventSource as unknown as typeof globalThis.EventSource
 class ResizeObserverStub {
   constructor(private cb: ResizeObserverCallback) {}
   observe(target: Element) {
-    this.cb([{ target, contentRect: { width: 160, height: 60 } } as unknown as ResizeObserverEntry], this as never)
+    const box = [{ inlineSize: 160, blockSize: 60 }] // react-resizable-panels reads the boxes, React Flow the rect
+    this.cb([{ target, contentRect: { width: 160, height: 60 }, borderBoxSize: box, contentBoxSize: box } as unknown as ResizeObserverEntry], this as never)
   }
   unobserve() {}
   disconnect() {}
@@ -48,3 +49,11 @@ Object.defineProperty = ((target: object, key: PropertyKey, descriptor: Property
   key === 'view' && target instanceof UIEvent && descriptor.get
     ? define(target, key, { ...descriptor, get: () => descriptor.get?.call(target) ?? window })
     : define(target, key, descriptor)) as typeof Object.defineProperty
+
+// jsdom has no layout: every rect is empty, so a pointer event (user-event gives no coordinates) lands on every
+// resize handle's hit area, and react-resizable-panels starts a drag on it and cancels the press (module
+// ui_launch_nav row P1). A handle is drawn out of every pointer's reach.
+const rect = Element.prototype.getBoundingClientRect
+Element.prototype.getBoundingClientRect = function (this: Element) {
+  return this.hasAttribute('data-separator') ? new DOMRect(-1e6, -1e6, 1, 1) : rect.call(this)
+}

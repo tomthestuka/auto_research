@@ -11,7 +11,8 @@ import { toast } from 'sonner'
 import { ApiError, check as checkTeam, defaultTopology as fetchDefaultTopology, errorText, launchRun, resumeRun, runTopology } from '@/api/client'
 import { queryKeys, useDefaultTopology, useRuns, useTemplates } from '@/api/queries'
 import { CommandPalette, type PaletteGroup } from '@/common/CommandPalette'
-import { FloatingPanel, usePanelInset } from '@/common/FloatingPanel'
+import { FloatingPanel } from '@/common/FloatingPanel'
+import { PanelSplit } from '@/common/PanelSplit'
 import { StatusDot } from '@/common/StatusDot'
 import { Button } from '@/components/ui/button'
 import {
@@ -331,21 +332,18 @@ function TeamMap() {
     () => (topology ? teamMap(topology, templates.data, problems) : { nodes: [], edges: [] }),
     [topology, templates.data, problems],
   )
-  const inset = usePanelInset(selected !== null)
   const onSelect = useCallback((id: string | null) => {
     if (id === null) return select(null)
     const match = /^seat:(\d+)$/.exec(id)
     if (match) select(Number(match[1]))
   }, [select])
   return (
-    <AgentMap nodes={nodes} edges={edges} selected={selected === null ? null : seatNodeId(selected)} onSelect={onSelect} label="Team map" direction="TB" live={false} rightInset={inset}>
-      <SeatInspector />
-    </AgentMap>
+    <AgentMap nodes={nodes} edges={edges} selected={selected === null ? null : seatNodeId(selected)} onSelect={onSelect} label="Team map" direction="TB" live={false} beside={selected !== null} />
   )
 }
 const NO_PROBLEMS: Problem[] = []
 
-/** The open seat, floating over the map's right part: "Close seat" and Escape close it. */
+/** The open seat's panel (`PanelSplit` places it): "Close seat" and Escape close it. */
 function SeatInspector() {
   const selected = useDesign((s) => s.selected)
   const seat = useDesign((s) => (s.selected === null ? undefined : s.topology?.seats[s.selected]))
@@ -416,7 +414,7 @@ function DesignView() {
   const source = useDesign((s) => s.source)
   const loadError = useDesign((s) => s.loadError)
   const checking = useDesign((s) => s.check.state === 'checking')
-  const seatOpen = useDesign((s) => s.selected !== null)
+  const seatOpen = useDesign((s) => s.selected !== null && s.topology?.seats[s.selected] !== undefined)
   const defaults = useDefaultTopology()
   const fileInput = useRef<HTMLInputElement>(null)
   const { runCheck, launch, busy, dialog } = useCheckAndLaunch()
@@ -468,31 +466,34 @@ function DesignView() {
           <Button variant="ghost" size="sm" onClick={() => store.getState().setLoadError(null)}>Dismiss</Button>
         </div>
       )}
-      <div className="flex min-h-0 flex-1">
-        <section className="flex min-w-0 flex-1 flex-col bg-canvas">
-          <div className="relative min-h-0 flex-1">
-            {defaults.isError && !topology ? (
-              <p role="alert" className="p-5 text-[13px] text-destructive">The default team could not be read: {errorText(defaults.error)}</p>
-            ) : (
-              <TeamMap />
-            )}
-            <div className={cn('pointer-events-none absolute top-3 left-3 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md bg-canvas/85 px-2 py-1 text-[11px] text-muted-foreground backdrop-blur', seatOpen ? 'max-w-[calc(100%-440px)] max-xl:hidden' : 'max-w-[calc(100%-250px)]')}>
-              <span className="flex items-center gap-1.5">
-                <svg width="22" height="6" aria-hidden="true"><line x1="0" y1="3" x2="22" y2="3" stroke="currentColor" strokeWidth="1.5" /></svg>
-                starting child
-              </span>
-              <span className="flex items-center gap-1.5">
-                <svg width="22" height="6" aria-hidden="true"><line x1="0" y1="3" x2="22" y2="3" stroke="currentColor" strokeWidth="1.2" strokeDasharray="4 3" /></svg>
-                may spawn
-              </span>
-              <span>Click a seat to edit it.</span>
+      <PanelSplit
+        id="new-run"
+        map={(
+          <section className="flex min-w-0 flex-1 flex-col bg-canvas">
+            <div className="relative min-h-0 flex-1">
+              {defaults.isError && !topology ? (
+                <p role="alert" className="p-5 text-[13px] text-destructive">The default team could not be read: {errorText(defaults.error)}</p>
+              ) : (
+                <TeamMap />
+              )}
+              <div className="pointer-events-none absolute top-3 left-3 flex max-w-[calc(100%-250px)] flex-wrap items-center gap-x-4 gap-y-1 rounded-md bg-canvas/85 px-2 py-1 text-[11px] text-muted-foreground backdrop-blur">
+                <span className="flex items-center gap-1.5">
+                  <svg width="22" height="6" aria-hidden="true"><line x1="0" y1="3" x2="22" y2="3" stroke="currentColor" strokeWidth="1.5" /></svg>
+                  starting child
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <svg width="22" height="6" aria-hidden="true"><line x1="0" y1="3" x2="22" y2="3" stroke="currentColor" strokeWidth="1.2" strokeDasharray="4 3" /></svg>
+                  may spawn
+                </span>
+                <span>Click a seat to edit it.</span>
+              </div>
+              <div className="absolute top-3 right-3"><OverseerNote /></div>
             </div>
-            {/* the open seat floats where this note sits */}
-            {!seatOpen && <div className="absolute top-3 right-3"><OverseerNote /></div>}
-          </div>
-        </section>
-        <Dock />
-      </div>
+          </section>
+        )}
+        panel={seatOpen ? <SeatInspector /> : null}
+        dock={<Dock />}
+      />
       {dialog}
       <DesignPalette onCheck={() => void runCheck()} onLaunch={() => void launch()} disabled={checking || busy} />
     </div>

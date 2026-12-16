@@ -15,11 +15,13 @@ const location = () => screen.getByTestId('location').textContent
 const inspector = (instance: string) => screen.findByRole('region', { name: `Session ${instance}` })
 
 describe('row I — the floating inspector', () => {
-  test('I1 a click opens the inspector over the canvas; the thread stays beside it', async () => {
+  test('I1 a click opens the inspector in a pane beside the map; the thread stays beside it', async () => {
+    viewport(1440) // main's ruling P1 option 1: from xl the panel is a pane beside the map and the dock, below it in the dock's place
     const { user } = await openRun('/runs/r-live')
     await user.click(await unitNode('a1'))
     const map = await teamMap()
-    expect(await within(map).findByRole('region', { name: 'Session a1' })).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Session a1' })).toBeInTheDocument()
+    expect(within(map).queryByRole('region', { name: 'Session a1' })).not.toBeInTheDocument()
     expect(location()).toBe('/runs/r-live?unit=a1')
     expect(await conversation()).toBeInTheDocument()
   })
@@ -127,6 +129,7 @@ describe('row I — the floating inspector', () => {
   })
 
   test('I6 a steer\'s acknowledgement shows under its box, not in the thread', async () => {
+    viewport(1440) // main's ruling P1 option 1: from xl the panel is a pane beside the map and the dock, below it in the dock's place
     const { user } = await openRun('/runs/r-live?unit=a1')
     const panel = await inspector('a1')
     await user.type(within(panel).getByRole('textbox', { name: 'Steer a1' }), 'use 2-8 keV{Enter}')
@@ -148,7 +151,7 @@ describe('row I — the floating inspector', () => {
   test('I7 the overseer opens in the same inspector', async () => {
     const { user } = await openRun('/runs/r-live')
     await user.click(within(await screen.findByRole('region', { name: 'Overseer' })).getByRole('button'))
-    expect(await within(await teamMap()).findByRole('region', { name: 'Session overseer' })).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Session overseer' })).toBeInTheDocument()
     expect(within(await inspector('overseer')).getByRole('textbox', { name: 'Steer overseer' })).toBeDisabled()
   })
 })
@@ -161,6 +164,7 @@ test('I fixture guard: the session fixture holds a task with a brief and a tool 
 
 describe('module ui_attention — added after the code (review ui_attention_D finding 1)', () => {
   test('an Escape typed in the thread\'s Message box is the box\'s: the inspector stays', async () => {
+    viewport(1440) // main's ruling P1 option 1: from xl the panel is a pane beside the map and the dock, below it in the dock's place
     const { user } = await openRun('/runs/r-live?unit=a1')
     await inspector('a1')
     await user.type(await screen.findByRole('textbox', { name: 'Message' }), 'later{Escape}')
