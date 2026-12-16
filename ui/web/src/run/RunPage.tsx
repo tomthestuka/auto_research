@@ -27,14 +27,16 @@ import {
 import { usePalette } from '@/store/palette'
 import { useRunView } from '@/store/runView'
 import { draftKey, useSteerDraft } from '@/store/steerDraft'
-import type { ConversationEntry, RunSummary, UnitUpdate } from '@/types/api'
+import type { ConversationEntry, LinkUpdate, RunSummary, UnitUpdate } from '@/types/api'
 import { commandOf, runCommand } from './command'
 import { Dock, openQuery } from './Dock'
 import { REPORT_FILES, dateTime, reportFileUrl, showError, showReply } from './notify'
-import { RunMap } from './RunMap'
+import { LinkPanel, linkPanelLabel } from './LinkPanel'
+import { linkLabel, linkNodeId, RunMap } from './RunMap'
 import { SessionPanel } from './SessionPanel'
 
 const NO_UNITS: Record<string, UnitUpdate> = {}
+const NO_LINKS: Record<string, LinkUpdate> = {}
 const NO_ENTRIES: ConversationEntry[] = []
 
 /** The human channel in words. */
@@ -189,19 +191,23 @@ export function RunPage() {
 function RunView({ runId }: { runId: string }) {
   const [params, setParams] = useSearchParams()
   const selected = params.get('unit')
+  const linkId = params.get('link')
   const summary = useRunSummary(runId)
   const fetched = useRun(runId)
   const client = useQueryClient()
   const unitsById = useRunView((s) => s.runs[runId]?.units ?? NO_UNITS)
   const entries = useRunView((s) => s.runs[runId]?.conversation ?? NO_ENTRIES)
   const units = useMemo(() => Object.values(unitsById), [unitsById])
+  const linksById = useRunView((s) => s.runs[runId]?.links ?? NO_LINKS)
+  const links = useMemo(() => Object.values(linksById), [linksById])
   const [asking, setAsking] = useState<'stop' | 'resume' | null>(null)
   // the line under the dock's box: a command's hint, from the box or the palette
   const [hint, setHint] = useState<string | null>(null)
   // a "/" text the palette handed to the dock that names no command (the dock sends it as its answer)
   const [handed, setHanded] = useState<{ text: string; seq: number } | null>(null)
 
-  const select = useCallback((instance: string) => setParams({ unit: instance }), [setParams])
+  // a link's node is `link:<id>` (`linkNodeId`): it opens `?link=<id>`, any other node `?unit=<instance>`
+  const select = useCallback((id: string) => setParams(id.startsWith('link:') ? { link: id.slice('link:'.length) } : { unit: id }), [setParams])
   const closeSession = useCallback(() => setParams({}), [setParams])
   /** A `/steer <agent> <text>` typed in the thread: the agent's inspector opens with the words in its steer box. */
   const steerDraft = useCallback((agent: string, words: string) => {
@@ -273,6 +279,7 @@ function RunView({ runId }: { runId: string }) {
   }
   const running = summary.state === 'running'
   const unit = selected === null ? undefined : unitsById[selected]
+  const link = linkId === null ? undefined : linksById[linkId]
   // the unit whose question or report waits for the human, while the run can take an answer
   const asker = running ? (openQuery(entries)?.sender ?? null) : null
 
@@ -280,8 +287,23 @@ function RunView({ runId }: { runId: string }) {
     <div className="flex h-full min-w-0 flex-1 flex-col">
       <Header run={summary} onStop={() => setAsking('stop')} onResume={() => setAsking('resume')} />
       <div className="flex min-h-0 flex-1">
-        <RunMap run={summary} units={units} selected={selected} onSelect={select} asker={asker}>
-          {selected !== null && (
+        <RunMap run={summary} units={units} links={links} selected={link ? linkNodeId(link.id) : selected} onSelect={select} asker={asker}>
+          {link && (
+            <FloatingPanel
+              label={linkPanelLabel(link)}
+              closeLabel="Close link"
+              onClose={closeSession}
+              title={<span className="truncate text-foreground">{linkLabel(link)}</span>}
+            >
+              <LinkPanel key={link.id} runId={runId} link={link} running={running} onOpenUnit={select} />
+            </FloatingPanel>
+          )}
+          {linkId !== null && !link && (
+            <FloatingPanel label="Link" closeLabel="Close link" onClose={closeSession} title={<span className="truncate text-foreground">{linkId}</span>}>
+              <p className="px-4 py-3 text-[13px] text-muted-foreground">No coding link {linkId} in this run yet.</p>
+            </FloatingPanel>
+          )}
+          {linkId === null && selected !== null && (
             <FloatingPanel
               label={`Session ${selected}`}
               closeLabel="Close session"
