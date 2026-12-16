@@ -5,9 +5,9 @@ import { renderAt } from './render'
 import { openConnections } from './stream'
 import * as f from './fixtures'
 
-export async function openRun(path: string) {
+export async function openRun(path: string, options: { before?: string[] } = {}) {
   const runId = path.split('/')[2].split('?')[0]
-  const view = renderAt(path)
+  const view = renderAt(path, options)
   await waitFor(() => expect(openConnections(runId)).toHaveLength(1))
   const conn = openConnections(runId)[0]
   let seq = 0

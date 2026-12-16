@@ -4,6 +4,7 @@ import { toast } from 'sonner'
 import { afterAll, afterEach, beforeAll } from 'vitest'
 import { server, resetRecorded } from './server'
 import { resetStreams } from './stream'
+import { resetViewport } from './viewport'
 import { resetRunViewStore } from '@/store/runView'
 import { usePalette } from '@/store/palette'
 import { SIDEBAR_KEY, useSidebarChoice } from '@/store/sidebar'
@@ -18,6 +19,7 @@ afterEach(() => {
   server.resetHandlers()
   resetRecorded()
   resetStreams()
+  resetViewport()
   resetRunViewStore()
   usePalette.setState({ open: false, text: '' })
   window.localStorage.removeItem(SIDEBAR_KEY)
