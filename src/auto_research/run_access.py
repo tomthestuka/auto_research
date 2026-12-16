@@ -289,14 +289,16 @@ def runs() -> list[RunSummary]:
 # -- content ---------------------------------------------------------------------------------------
 
 
-def rows_from(run_id: str, offset: int) -> tuple[list[dict[str, Any]], int]:
+def rows_from(run_id: str, offset: int, needles: Sequence[str] = ()) -> tuple[list[dict[str, Any]], int]:
     """The ledger's complete lines from byte ``offset`` (``read_rows`` bounded at ``ledger_end``) and the
-    offset to read from next: a follower reads each line once, and never a line still being written."""
+    offset to read from next: a follower reads each line once, and never a line still being written. With
+    ``needles``, only the lines holding one are parsed and returned (the offset still moves past every
+    complete line)."""
     path = ledger_path(run_id)
     end = ledger_end(path)
     if end <= offset:
         return [], offset
-    return list(read_rows(path, start=offset, end=end)), end
+    return list(read_rows(path, start=offset, end=end, needles=needles)), end
 
 
 def receipts(run_id: str) -> Any:

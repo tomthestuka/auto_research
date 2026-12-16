@@ -44,7 +44,6 @@ def _started(run_id: str, question: str = "why is the sky blue", *, attended: bo
     return monitor
 
 
-@pytest.mark.xfail(strict=True, reason="needles on rows_from (ui_launch_nav, main's ruling on review F7)")
 def test_rows_from_with_needles_parses_only_the_lines_holding_one_and_moves_the_cursor_past_all(runtime):
     """``rows_from(run_id, offset, needles=...)`` hands back only the complete lines holding one of the needles (the
     reader's own filter, ``monitor.events.read_rows``), and the offset past every complete line read, so a follower
