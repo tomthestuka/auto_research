@@ -136,8 +136,10 @@ put extra read-only software folders under `agent_fs_readonly` instead.
 2. `cp config/orchestration.yaml.example config/orchestration.yaml` and edit it: `runtime_dir` (all
    run data, outside both repositories), the toolkit block `toolkits:` (`name`, `root`,
    `package_glob`, `template_package`, `authoring_branch`, `default_env`, `test_classes`),
-   `human_envs`, `env_externals`, `test_data`, `stores:`, and `agent_fs_readonly` (the analysis
-   software folders agents may read).
+   `human_envs`, `env_externals`, `stores:`, and `agent_fs_readonly` (the analysis software folders agents may
+   read). Test data sets: the toolkit declares each one in its `ci.yaml` (`data_sets`, by bucket, kind and
+   subject); every declared set must be in the store before a launch (store it with the toolkit's tools through
+   `python -m auto_research.store produce`).
 3. **The toolkit.** Clone `research_toolkit` beside this repository, check out its authoring branch
    (`ai`), and give the checkout a git `user.name` and `user.email`. The checkout must be clean at
    launch: every receipt records its commit. Each package names its environment in
@@ -160,7 +162,7 @@ put extra read-only software folders under `agent_fs_readonly` instead.
 | `.env` | Never committed (`cp .env.example .env`). Provider keys: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `DEEPSEEK_API_KEY`, `ZAI_API_KEY`, `DASHSCOPE_API_KEY`; optional `<PROVIDER>_API_KEY_FALLBACK` (a key of another organization, used on a rate limit or spent balance; Anthropic and OpenAI). `ADS_DEV_KEY`, `TAVILY_API_KEY`. The data store's admin secrets. Optional LangSmith tracing. Your chat connector's tokens (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`; or `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `SLACK_HUMAN_CHANNEL`). |
 | `config/models.yaml` | Each role's models (below). No model identifier lives in code. |
 | `config/model_capabilities.yaml` | What each model accepts (images, PDFs), from each vendor's model page. A model without an entry is refused at launch. |
-| `config/orchestration.yaml` | Machine-local (gitignored; template `orchestration.yaml.example`): `runtime_dir`, caps (`max_briefs`, `react_loop_cap`, `max_agents`, `max_depth`, `tool_author_cap`), the toolkit block `toolkits:`, `human_envs`, `env_externals`, `test_data`, `stores:`, `agent_fs_readonly`, compaction and `view_receipt` settings, how long to wait for an agent SDK's own context-size reading (`runtime_context_usage_timeout_s`), `report_formats`, `report_jobs` (each report type's validation steps; keep the template's), the chat channel (`human_channel`, `channel_mirror`, `human_response_timeout_s`), provider retry policy. |
+| `config/orchestration.yaml` | Machine-local (gitignored; template `orchestration.yaml.example`): `runtime_dir`, caps (`max_briefs`, `react_loop_cap`, `max_agents`, `max_depth`, `tool_author_cap`), the toolkit block `toolkits:`, `human_envs`, `env_externals`, `stores:`, `agent_fs_readonly`, compaction and `view_receipt` settings, how long to wait for an agent SDK's own context-size reading (`runtime_context_usage_timeout_s`), `report_formats`, `report_jobs` (each report type's validation steps; keep the template's), the chat channel (`human_channel`, `channel_mirror`, `human_response_timeout_s`), provider retry policy. |
 | `config/topology.yaml` | The default team (template `topology.yaml.example`): the starting seats, the root holding the human edge, each seat's definition, model member and edits, and an optional first brief. A run launched without a topology runs it. |
 | `config/units/<name>.yaml` | One template per role: `reviewer`, `librarian_io`, `analyst` (and the run-only `overseer`, one in every run, and `colead`, one per coding link). Each agent of a run runs from its own copy, `<runtime_dir>/runs/<run_id>/seats/<instance>.yaml`, written at launch from its template plus its seat's edits in the run's topology (`run_research(topology=…)`, or `--topology FILE`), or at spawn from the template and its parent's choices, so, for example, one analyst can use another toolkit. |
 | `config/code_gate.yaml` | The coding pipeline's no-fabrication scan lists. |

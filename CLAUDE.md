@@ -522,8 +522,8 @@ each watched tool's recorded returns and arguments against its declared roles: a
 declared measured, a constant that varies, plus findings for the co-lead), earlier fast tests and the toolkit's
 jobs the toolkit declares in its own `ci.yaml` (frozen at launch, outside the coder's change scope, run as `toolkit.<name>`; step 6 row K3) → the decorrelated co-lead → `approve_edit`, one commit per tool. **Commit ⇔ gate ∧
 review.** A persuaded commit advances the chain, and every commit goes through one tail (C1, C2, 2026-11-04).
-Per-attempt base refs, resets with a saved patch, submission snapshots. A tree with a store tool gets a throwaway CI
-store per test run (`store/ci.py`), seeded with the brief's validation records, every store call judged from its
+Per-attempt base refs, resets with a saved patch, submission snapshots. A tree with a store tool, a data test, or a declared job whose tests take the `store`/`seed` fixture gets a
+throwaway CI store per test run (`store/ci.py`), seeded with the brief's validation records, every store call judged from its
 records and a final sweep failing any write outside a call. A fault outside the change is `infrastructure`; one likely
 to pass costs no submission (up to three). A coding program that does not start closes its link `start_failed`
 (one fact sentence to the holder, the credit refunded, undelivered messages listed); a second for the same coder member
@@ -885,8 +885,13 @@ state under the data dir).
     recorded (`Receipt.defaulted`) and boxed fixed;
   - environments: `envs/<id>/{env.yaml, env.lock, env.pip, activate.sh, boot.py}`, built or derived (layered on a human
     environment named by `base:`, from config `human_envs`); externals by name, from config `env_externals`;
-  - tests: `<package>/tests/`, classes fast / `slow` / `live` / `data("<name>")` (config `test_data` maps a name to a
-    folder, read through `TOOLKIT_DATA_<NAME>`); briefing: root and package `README.md`s; returns: `products`/`figures`
+  - tests: `<package>/tests/`, classes fast / `slow` / `live` / `data("<name>")` (a data set the toolkit's `ci.yaml` `data_sets` declares by
+    catalog entry `{bucket, kind, subject}`, one product per name, pinned at launch to the run's store's current product
+    and recorded on `run.start` (`toolkit_ci.<toolkit>.data_sets`), a resume binding the recorded pins; preflight
+    `toolkit_data_sets` refuses an undeclared mark (in a package or a declared job's tests) or a set the store lacks,
+    naming how to store it; a CI run prefetches the pinned products its own selected tests name, outside pytest's
+    timeout, into one cache per gate run, and its throwaway store seeds them on request (whole product or named files),
+    naming the provided sets in `TOOLKIT_DATA_SETS`); briefing: root and package `README.md`s; returns: `products`/`figures`
     under the call's `output` argument; **its own CI** (step 6 row K3): `<root>/ci.yaml`, jobs `{name, tests, marks,
     env}` (pytest), read from the launch commit and frozen for the run (SHA-256 on `run.start`; a changed file refuses
     resume), run after our seven jobs as `toolkit.<name>`; preflight `toolkit_ci` refuses a job path inside a package or
@@ -1472,7 +1477,7 @@ when closed.
   echo of a whole container passed by `$ref` takes the container's role; a call minted before 2026-11-28 whose tool
   returned no keys stored no arguments, so its quotes stay evidence; a returned key literally named `*`, or an argument
   name holding a comma, cannot be given a role; the CI pipeline does not watch a tool whose computation changed only in
-  a library helper (R8-5), records call arguments whole (R8-7), gives a toolkit-declared job no CI store, so `storelib`'s store tests skip there (R8-8), and its role comparison differs slightly from `box_of` (text normalisation,
+  a library helper (R8-5), records call arguments whole (R8-7), and its role comparison differs slightly from `box_of` (text normalisation,
   flags, R8-9); `toolkit_returns` cannot see a tool its package failed to import (`toolkit_manifests` refuses it);
   the parser is quadratic on thousands of broken `{{` on one line (F3); a toolkit figure caption holding ⟦ would block
   filing (r1); a failure text (`safe_str(exc)`) reaching a parent is not escaped (r2); a `self:` citation reaches
@@ -1642,7 +1647,7 @@ when closed.
   teardown; a hard kill can leave a commit on a clean tree (bounded at 30 s).
 - **Gate** (B3, G4): output classes (declared product, store records, scratch, else `unclassified`); the coder's `run_ci`
   runs the tests and regression jobs as a submission does (data sets, CI store, return checks), its own shell still skips
-  data and store tests, and each `run_ci` after an `envs/` edit builds a gate prefix (accepted, L1f); hiding an earlier test is left to the co-lead; `PFILES` private per call,
+  data and store tests, and each `run_ci` after an `envs/` edit builds a gate prefix (accepted, L1f); hiding an earlier test is left to the co-lead; a declared `ci.yaml` job whose tests take the `store` or `seed` fixture gets a CI store (R8-8, closed 2026-12-15) and is not swept, since storelib's tests write through `produce` by design (main's ruling A), so a changed tool that leaks a write outside its call only during a declared job's run is not caught there; a data mark the prefetch cannot pin to one test (inside a `pytest.param`) is fetched; `infrastructure.real_store` (the run's store did not serve a pinned set) and `infrastructure.ci_copy` (our own copy failed) are recurring; `PFILES` private per call,
   but a heasoftpy task held at module level keeps learned values.
 - **Environments** (2026-10-07): an unjailed build record is rebuilt (an old taint refuses until moved); pip wheels still
   download; a failed rebuild keeps the earlier build, flagged untested; input hashing resolves worker paths on the host
@@ -1823,7 +1828,7 @@ would run model calls no script holds. Scripted tests outside the drivers keep p
 there can still run past their scripts.
 
 **This machine** (moved 2026-11-21 to `/home/tomth/AR`)
-- **Set up 2026-11-21:** HEASoft 6.37.1 (HEASARC conda, XSPEC 13.0.1, python 3.14, + `mcp`) at `~/astro-software/heasoft` as the human `astropy` env; CALDB (IXPE, NuSTAR, geomag) at `~/astro-software/CALDB`; local store under `ar_runtime/store{,.d,.run}`; fixture paper in `ar_runtime/papers/`. **Absent:** `/data/fzhou` (test data, relxill), `lualatex`, XSPEC model data (`ftgetmodeldata` when needed; the toolkit's models need none), a compiler for relxill (the slow fits and `boot.py` report it not loaded); `envs/xspec` re-locked for 6.37.1 / Python 3.14 (toolkit `efff693`; PyXspec loads gsl, fftw, icu and tcl from the HEASoft prefix, which the external's stamp does not cover, §9.6 accepted risk), xspec_utils' Cyg X-1 refusal test marked `slow` (`3826205`); preflight fails only `toolkit_test_data`. `test_live_blue_ref_chain.py` and the provenance-html worker cells need the IXPE data.
+- **Set up 2026-11-21:** HEASoft 6.37.1 (HEASARC conda, XSPEC 13.0.1, python 3.14, + `mcp`) at `~/astro-software/heasoft` as the human `astropy` env; CALDB (IXPE, NuSTAR, geomag) at `~/astro-software/CALDB`; local store under `ar_runtime/store{,.d,.run}`; fixture paper in `ar_runtime/papers/`. **Absent:** `/data/fzhou` (test data, relxill), `lualatex`, XSPEC model data (`ftgetmodeldata` when needed; the toolkit's models need none), a compiler for relxill (the slow fits and `boot.py` report it not loaded); `envs/xspec` re-locked for 6.37.1 / Python 3.14 (toolkit `efff693`; PyXspec loads gsl, fftw, icu and tcl from the HEASoft prefix, which the external's stamp does not cover, §9.6 accepted risk), xspec_utils' Cyg X-1 refusal test marked `slow` (`3826205`); preflight `toolkit_data_sets` fails until every declared data set is stored. `test_live_blue_ref_chain.py` and the provenance-html worker cells need the IXPE data.
 - **Known non-live failures (3, 2026-11-28):** google-genai census ×2, `test_sandbox` unknown-tool exit 127 ×1 (the
   conda Terms-of-Service errors closed: the builder passes `--override-channels -c conda-forge`).
 - **Live cells to re-check:** run on the 6a-tails code (2026-12-02/03, `logs/dev/l6a-tails/`): compaction B9 ($0.80),
@@ -1893,8 +1898,6 @@ leak stands as ruled.
   `channel.reply.timeout` and a refused launch. A run's page and link name its question only from `run.start`, so a
   launch waiting on its ping and a refused launch show the run id there.
 - `requested_by` has no reader yet; a UI-launched run resumed at the shell records `cli` on that resume.
-- This machine: production's launch needs `test_data` folders absent here (`/data/fzhou`); the live UI cell
-  (`tests/test_live_blue_ui.py`) runs on its own config folder pointing them at an empty one.
 - Live LV6b (2026-12-08, `logs/dev/lv6b/`, $8.52 over five attempts): production met steps 1–8 per the ledger
   (launch on `ui` alone with no ping, watch, session, steer, `/status`, stop, resume, stop); the cell recorded FAILED
   on its own design (its step-7 check wanted a new `unit.turn.start`; a resumed unit goes on in its turn); its fixed
@@ -2251,3 +2254,12 @@ periods, one clause per ruling; detail in git history.
   stays model-dependent (its coordinator honestly waits), its premise awaiting a ruling. Rulings (user): no paths or
   folders for test data, the formal store only (module data_sets, in progress); finish the paused nustar-l2 branch
   first; verdicts from logs read in full by reader subagents, never grep.
+- 2026-12-15 — **Module data_sets merged** (and the toolkit's `nustar-l2` and `data-sets` into `ai-xspec`): toolkit data
+  sets by catalog entry in the toolkit's `ci.yaml`, pinned at launch, recorded on `run.start`, prefetched and seeded
+  into the CI store by record; config `test_data`, `TOOLKIT_DATA_<NAME>` and folder binds retired; a declared job
+  using the store gets a CI store (R8-8). NuSTAR in the toolkit: download and reduction apart, regions by a correct
+  sky projection, one background circle per module ranked by counts per exposure, `/background` returned, W-stat by
+  default. Rulings (user): the formal store only, no paths or folders (12-08); finish nustar-l2 first; "move on"
+  (12-15: main's recommendations taken, `check_metsim_files` at its official default). Main's: refuse a missing set
+  at launch; one product per name; prefetch outside the timeout; a declared job unswept (A); infrastructure classes
+  recurring.
