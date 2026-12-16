@@ -1515,8 +1515,12 @@ with the runtime's own functions, as Layer-B checks:
   pytest, before the sweep, row G1), `infrastructure.real_store` (the real store did not answer the
   validation precheck, or did not serve a pinned data set) and `infrastructure.ci_copy` (`INFRA_CI_COPY`:
   the pipeline could not keep its own copy, a full disk while caching) fail the tests job and set
-  `GateReport.infrastructure` (`passing`, `recurring` for the last two, `_INFRA_RECURRING`),
-  which the holder's submit refunds (`agents/DOCS.md`) — only when every failing check is one: a run
+  `GateReport.infrastructure` — only when every failing check is one. Both `infrastructure.real_store`
+  and `infrastructure.ci_copy` are `recurring` (`_INFRA_RECURRING`; main's ruling 2026-12-15), the rest
+  `passing`, under the existing policy (`agents/DOCS.md`, `react._gate_infrastructure_failure`): a
+  `passing` failure is refunded to the holder's submit up to `INFRA_REFUNDS` (3) per session, a
+  `recurring` one counts against the submission budget (likely to recur until a human acts, so the
+  link's caps bound the retries); neither is judged against the change. A run
   that cannot be judged (its store, or the brief's data) ends Layer B with that one check. A run gets a store only when its packages include
   one declaring a store tool (ruling C) or one whose tests name a data set (main's ruling Q6). The test
   run reaches the store as the toolkit's tools do (`AWS_*`, `PG*`, `TOOLKIT_STORE`; `store/DOCS.md`
@@ -2685,3 +2689,5 @@ says otherwise.
   (`INFRA_CI_COPY`, recurring; L1's follow-up); a declared job whose tests name a data set gets a store and
   the pinned sets (`data_needs` over its test paths; M2); `ci_run_limit_s` counts the prefetch (four test
   timeouts); `ci_test_rules` deleted (no production reader).
+- 2026-12-15 — `infrastructure.real_store` and `infrastructure.ci_copy` stated `recurring` under the existing
+  refund policy (main's ruling 2026-12-15).
