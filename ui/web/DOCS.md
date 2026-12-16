@@ -280,6 +280,19 @@ only the list); `useRuns()` (`RunListItem[]`; refetch every `RUNS_REFETCH_MS` an
 null)` (idle for null), `useDesignSchemas()`, `useTemplates()`, `useChannels()`, `useDefaultTopology()` (never
 stale).
 
+`useLinkActivity(runId, link | null)` (K3; `GET /api/runs/{id}/links/{link}/activity`, the id encoded whole; key
+`queryKeys.linkActivity`; refetched on each `link` update of that link in the store).
+
+**`run/LinkPanel.tsx`** — `LinkPanel({runId, link, running, onOpenUnit})`, the content of the panel slot for `?link=<id>`
+(`RunPage` wraps it in a `FloatingPanel`, region `linkPanelLabel(link)` = "Link <n> <tool>"; an id the run does not
+hold reads "No coding link X in this run yet."). Header: label, status pill, spend, coder and toolkit. Tabs: **Brief**
+(`briefOf(holderSession, link)`: the item of the holder's `author_chain` call, matched by its `proposed_tool_name` to the
+link's tool, latest call wins; its science context, expected behaviour and observed issue; when the session holds no
+such call, it says so and shows the link line's facts), **Coder** (the activity: a `text` entry as markdown, a `tool`
+entry collapsed under the tool's name with input and result inside), **CI** (each submission's gate and failing checks),
+**Review** (each submission's verdict and issues, "Open <co-lead>" opening its own session), **Commit** (the sha, else
+why none). It has no steer box.
+
 **`api/stream.ts`** — `useRunStream(runId | undefined) → Connection`: resets the run's view, connects, applies
 every event to the store, invalidates `queryKeys.session(runId, instance)` (exactly) on `activity`; closes on
 unmount or a run change. Called by `AppShell` only. `reopenRunStream(runId)`: open it again (the store's
@@ -465,6 +478,13 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   run not running (`role="status"`, the summary's `error` appended; two lines shown, the whole text on hover),
   centred in the room beside the chip. `children` are drawn inside React Flow; while they hold a panel the fit
   leaves `usePanelInset`'s room free (`AgentMap`'s `rightInset`) and the chip and banner row ends clear of it.
+- A coding link (row K3 of ui_launch_nav; user report 4) is one node: `treeOf(units, attended, asker, links = [])` adds
+  `link:<id>` (`linkNodeId`), labelled "link <n> · <tool>" (`linkLabel`), with an edge from its holder, its
+  status (`LINK_COLOUR` maps coding / checking / reviewing to working, committed / closed to filed, stopped, failed;
+  the card and the node's name say the link's own word, `MapNode.linkStatus`), its coder and toolkit as the tooltip
+  and its spend; a co-lead whose `UnitUpdate.link` names a link held hangs from that node, never from its holder
+  (its `parent` stays the holder, as production records it). The card is dashed with a pipeline icon
+  (`DEFINITION_ICON.link`); the legend counts units only. `RunMap`'s `links` come from `runs[id].links`.
 - Selection is the URL's `?unit=<instance>` (a node, the overseer chip): the unit's session floats over the map in
   a `FloatingPanel` (region "Session <instance>", header its `StatusDot` and name, "Close session" and Escape clear
   the selection; one at a time; an instance the run does not hold yet reads "No unit named X in this run yet.").
@@ -636,6 +656,7 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
 | `RunPage`, `RunView` | run/RunPage.tsx | the run view, remounted per run |
 | `RunMap`, `treeOf` | run/RunMap.tsx | the instance tree, overseer card, legend, banner |
 | `SessionPanel` | run/SessionPanel.tsx | the unit inspector: header, Activity / Brief / Details, the steer box and its reply |
+| `LinkPanel`, `linkPanelLabel`, `briefOf` | run/LinkPanel.tsx | a coding link's panel: Brief, Coder, CI, Review, Commit |
 | `Tabs`, `TabsList`, `TabsTrigger`, `TabsContent`, `tabsListVariants` | components/ui/tabs.tsx | shadcn tabs (Radix) |
 | `RunMap`, `treeOf` | run/RunMap.tsx | the instance tree, overseer chip, legend, banner |
 | `Dock`, `DockProps`, `openQuery`, `awaitsHuman`, `waitingCount`, `LAUNCH_PING` | run/Dock.tsx | the run's dock: thread, Needs you, the message box and commands |
@@ -796,3 +817,6 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
 - 2026-12-08 — Main's ruling on "/" answers: only `/status`, `/stop`, `/steer` are commands (`run/command.ts`
   `COMMAND_NAMES`, `commandOf`); any other text starting with "/" is the answer, sent unchanged; the palette's item
   reads "Send <text>" for it and hands it to the dock (`Dock`'s `handed`).
+- 2026-12-16 — Row K3 of ui_launch_nav: a coding link is one node on the run map (`treeOf` links, `link:<id>`, the co-lead
+  hanging from it) with its panel `run/LinkPanel.tsx` (`?link=<id>`: Brief from the holder's `author_chain`, Coder from
+  `useLinkActivity`, CI, Review, Commit; no steer box); `runs[id].links` and the `link` event (W2 owns the full row).
