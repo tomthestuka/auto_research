@@ -1300,8 +1300,14 @@ answers only the escalation server's elicitations (accepted) and another server'
 
 ```python
 async def run_gate(worktree: Path, tool_spec: ToolSpec, *, target=None,
-                   test_runner=None, config=None) -> GateReport
+                   test_runner=None, config=None, runner=None) -> GateReport
 ```
+
+`runner` (an `env_build.StoppableRunner`): the gate's stop. Its stop kills the default runner's pytest
+runs and cancels the gate (`gate._stops_with`, shared with `run_tests_job`), which then raises
+`gate.CiStopped`, never a verdict; a cancel from outside goes on as itself. The authoring session's
+default gate passes the session's (`AuthoringSession._runner`), which its halt stops; an injected
+`run_gate` hook keeps its two arguments `(worktree, tool_spec)` and gets none.
 
 `target` (row K1) is the toolkit the change is to (a `ToolkitContract`: its packages, manifest-key
 naming, default environment, test classes, store tools): the authoring session's
@@ -2005,8 +2011,10 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   directly (so the holder diagnoses each verdict rather than the run terminating).
   **The holder<->coder channel** (the holder's `message` to `coder` / `wait_for_reply` / `submit_for_review`):
   `start_drive(message)` runs one instruction in a background task and returns at once (a second
-  one while it runs raises); `send(message, *, mid_turn=False)` → `"started"` | `"queued"` |
-  `"steered"` | `"answered"` — an idle coder gets a new turn; a working one has the message
+  one while it runs raises; a halted session starts none and records nothing); `send(message, *,
+  mid_turn=False)` → `"started"` | `"queued"` | `"steered"` | `"answered"`, or `"not_run"` once halted
+  (`execute_coder_message` answers the holder `NOT_RUN`); a coder turn of a halted session (`_turn`)
+  raises `CancelledError("the run is stopping")` — an idle coder gets a new turn; a working one has the message
   **queued** and run as its next turn in the same task (`coder.queued` / `coder.queued.delivered`),
   unless `mid_turn` is set or the coder has an open question, in which case it is steered into the
   running turn (`CodingPipeline.steer`); `mark_question_open()` (the coder's `message(to="lead")`,
@@ -2096,7 +2104,7 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   and re-exported here for back-compat; the author's `message(to="human")` builds a typed
   `HumanQuery` and routes through `hitl.router.SeatRouter` (the channel every unit uses).
 
-- `gate.run_gate(worktree, tool_spec, *, target=None, test_runner=None, config=None)` → `GateReport` —
+- `gate.run_gate(worktree, tool_spec, *, target=None, test_runner=None, config=None, runner=None)` → `GateReport` —
   the deterministic gate (§9.4), run as the CI pipeline: `GateReport.jobs` lists every job of
   `gate.JOBS` (`change_scope`, `environments`, `no_fabrication`, `structural`, `minting`, `tests`,
   `regression`) with its status, reason and checks; `_job_of(name)` maps a check to its job,
@@ -2456,8 +2464,17 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   cancels the drive task. From then on `run_ci` and the environment tools (`env_solve`, `env_pin_wheels`,
   `cand_env_activate`, through `merge_flow._SessionEnvTools`, the wrapper over the attempt's `CandidateEnvs` that the backend
   is handed and the session keeps) answer
-  `guard.stop.NOT_RUN.format(name=<tool>)`. The disconnect, the tree's reset and the patch stay with
-  `aclose` in the teardown's step 3. `build_authoring_session` hands `_build_backend(..., ci_run=)` a
+  `guard.stop.NOT_RUN.format(name=<tool>)` (a `run_ci` halted while it records its read of the brief
+  too, with no `coder.ci.start` and no result); the session's default gate stops with it
+  (`run_gate(runner=)`), and `run_gate_step` on a halted session, or a gate a halt stopped, returns a
+  failing report (reason "the run is stopping"), kept as `last_gate`, recording `gate.stopped` and
+  neither `gate.result` nor the submission's checkpoint record; `start_drive` and `send` refuse
+  (above). The disconnect, the tree's reset and the patch stay with `aclose` in the teardown's step 3,
+  which first cancels a halt's interrupt still under way. Windows left open (residual): a Codex halt
+  while `turn_start`'s request is in flight finds no turn id and sends no interrupt (that turn runs to
+  the teardown's disconnect); a Claude interrupt may reach the CLI before the turn's query is written.
+  Codex's answer to an interrupt of a turn already over ("no active turn", "turn not found", the
+  app-server's own words in codex_cli_bin 0.171; its documentation names none) counts as done. `build_authoring_session` hands `_build_backend(..., ci_run=)` a
   callable reaching the session late (the same one-slot holder as the `message` handlers).
 - `merge_flow._build_backend(...)` → a `CodingPipeline` — the host's build: the implementation
   `harness.pipeline_class(member.runtime)` selects, refused (`ValueError`, nothing started) when it
@@ -2737,3 +2754,4 @@ says otherwise.
   (conservative: a set is never missed, a run may fetch a set its selection does not run).
 - 2026-12-16 — Module colead_shell, row CS3: the constants `INFRA_REFUNDS` and `COLEAD_REFUNDS` became the settings `tool_author_infra_refunds` and `tool_author_colead_refunds`.
 - 2026-12-16 — Module colead_shell, rows ST1, ST2: the gate's test runs leave the event loop (`_default_test_runner` → `_default_test_run` in a thread, a cancel kills its pytest); the run's stop halts every open coding session at its request (`AuthoringSession.halt`: CI runs stopped, `run_ci` and env tools answer not run, the coder interrupted through the new `CodingPipeline.interrupt`, the drive cancelled).
+- 2026-12-16 — Module colead_shell, review of ST1/ST2: the halt reaches the gate under way (`run_gate(runner=)`, `gate._stops_with`, `gate.stopped`, no verdict), a session halted before it registered starts no drive (`start_drive`, `send` → `not_run`, `_turn`), `run_ci` re-checks the halt after its brief read, `aclose` cancels the halt's interrupt, Codex's turn-already-over answer is not an error.

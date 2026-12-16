@@ -1900,7 +1900,8 @@ with no overseer seat, gate or line.
   `CODER_ARG`; row K8: `Chain.restore(rows, actor, turn)` and its helpers (`_refile`, `_restore_link`,
   `_reopen_of`, `_restore_layout`, `_opening_mark`, `_land_again`, `_close_restored`,
   `_fail_restored`, `_open_state`), `Chain._open(..., reopen=, drive=, number=, mark=)` returning the
-  session, `stopped_links`, `filed_chains`, `filed_chain_calls`, `record_counts(session)`, `COUNTS_EVENT`
+  session (a run ending when it registers, a stop requested while it connected: halted, `AuthoringSession.halt`,
+  and its coder handed nothing), `stopped_links`, `filed_chains`, `filed_chain_calls`, `record_counts(session)`, `COUNTS_EVENT`
   (`pipeline.link.counts`), `REOPEN_EVENT` (`pipeline.link.reopen`), `FILING_EVENT`
   (`pipeline.chain.filing {call, first}`, written before each `author_chain` runs), `COUNTERS`,
   `INTERRUPTED_DRIVE`, `Group.reopened`, `_carry_counts`, `_adopt_on_record`, `_unknown_brief`,
@@ -2317,3 +2318,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-16 — Module colead_shell, row ST4 (F6): `Spawner.close_problems()` names only children still closing after the last close ("still closing after N s") or whose close failed; a late close stays the ledger's `spawn.close_timeout`.
 - 2026-12-16 — Module colead_shell, review fix F3: a review stopped while its CI store starts waits for the build thread (`_ReviewShell._made`) before the store stops, so no store server or folder outlives it.
 - 2026-12-16 — Module colead_shell, review fix F5 (main's ruling): the review shell's environment is no silent fallback: `colead.shell_env {env, reason}` on the ledger and one line of the review turn's instructions name where its commands run and why (`AnalystColeadAgent.shell_env`).
+- 2026-12-16 — Module colead_shell, review of ST2: `Chain._open` halts a session registered while the run is ending and starts no drive (a stop requested during its connect).
