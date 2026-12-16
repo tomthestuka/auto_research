@@ -699,19 +699,29 @@ class CIStore:
         return out
 
     def _run_store(self, read):
-        """``read(client)`` with the run's (mirrored) store's admin S3 client; any failure is
-        :class:`_RunStoreUnread`, saying whether the store answered that it holds no such version or did
-        not answer (botocore's signal: an HTTP status, else its transport error)."""
+        """``read(client)`` with the run's (mirrored) store's admin S3 client. Whether the store answered
+        is the wheel's signal (CLAUDE.md §1), never ours: botocore's ``ClientError`` (it answered and
+        refused; its error code named, ``NoSuchVersion`` for a version it no longer holds), botocore's
+        ``BotoCoreError`` (a connection or read error, after the client's standard retries) and
+        s3transfer's ``RetriesExceededError`` (a download's stream cut past its retries: it did not
+        answer), and a recipe file it holds that does not read as one (pydantic's ``ValidationError``),
+        are each :class:`_RunStoreUnread`, the run's store's fault. Anything else (an ``OSError`` writing
+        the cache, a fault of this code) is raised as itself."""
+        from botocore.exceptions import BotoCoreError, ClientError
+        from pydantic import ValidationError
+        from s3transfer.exceptions import RetriesExceededError
+
+        self._real = self._real or self.mirror.admin_client("s3")
         try:
-            self._real = self._real or self.mirror.admin_client("s3")
             return read(self._real)
-        except Exception as exc:  # noqa: BLE001 — named as a fault outside the change
-            status = (getattr(exc, "response", None) or {}).get("ResponseMetadata", {}).get("HTTPStatusCode")
-            if status in (400, 404, 405):
-                raise _RunStoreUnread("the run's store no longer holds that version") from exc
-            if isinstance(exc, ValueError):  # a recipe file that does not parse (pydantic's ValidationError)
-                raise _RunStoreUnread(f"its recipe.json does not read as one ({str(exc).splitlines()[0]})") from exc
+        except ClientError as exc:
+            error = exc.response.get("Error") or {}
+            raise _RunStoreUnread(f"the run's store refused the read ({error.get('Code') or 'no error code'}: "
+                                  f"{error.get('Message') or exc})") from exc
+        except (BotoCoreError, RetriesExceededError) as exc:
             raise _RunStoreUnread(f"the run's store did not answer ({type(exc).__name__}: {exc})") from exc
+        except ValidationError as exc:
+            raise _RunStoreUnread(f"its recipe.json does not read as one ({str(exc).splitlines()[0]})") from exc
 
     def _fetch(self, bucket: str, key: str, version: str, refuse, *, count: bool = True) -> tuple[Path, dict]:
         """One object version of the run's store, as a file of :attr:`cache` (fetched once per runner)

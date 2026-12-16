@@ -120,7 +120,7 @@ def test_the_launch_pins_each_declared_data_set_to_its_current_product_and_names
     from tests.test_gate_store import _mirror
 
     with ci.throwaway(_mirror()) as real:
-        made = _current_product(real, "alpha", "rows", "0101", {"rows.csv": b"a,b\n1,2\n"})
+        made = current_product(real.store, "alpha", "rows", "0101", {"rows.csv": b"a,b\n1,2\n"})
         declared = {"demo_rows": DataSet(bucket="alpha", kind="rows", subject="0101"),
                     "demo_other": DataSet(bucket="beta", kind="raw", subject="s2")}
         pins, missing = ci.pin_data_sets(real.store, declared)
@@ -128,29 +128,56 @@ def test_the_launch_pins_each_declared_data_set_to_its_current_product_and_names
         pin = pins["demo_rows"]
         assert (pin.bucket, pin.kind, pin.subject, pin.recipe_hash) == ("alpha", "rows", "0101", made["recipe_hash"])
         assert pin.record == made["record"] and pin.record["key"].endswith("/recipe.json")
-        later = _current_product(real, "alpha", "rows", "0101", {"rows.csv": b"a,b\n3,4\n"})
+        later = current_product(real.store, "alpha", "rows", "0101", {"rows.csv": b"a,b\n3,4\n"})
         assert later["recipe_hash"] != made["recipe_hash"]
         assert pin.record == made["record"], "a pin is a value: the run keeps it"
 
 
-def _current_product(ci_store, bucket: str, kind: str, subject: str, files: dict[str, bytes]) -> dict:
-    """A verified product in ``ci_store`` (a store standing for the run's, its catalog real), made the
-    current one of (bucket, kind, subject) with the admin login: ``{"recipe_hash", "record"}``."""
-    from auto_research.store import catalog
+def current_product(store, bucket: str, kind: str, subject: str, files: dict[str, bytes]) -> dict:
+    """A product of ``files`` in ``store`` (a store standing for the run's: a throwaway CI store's ``.store``,
+    or one a test serves), stored as production stores files (``store.ingest``, with the admin login),
+    verified and made the current one of (bucket, kind, subject): ``{"recipe_hash", "record"`` (its
+    ``recipe.json`` version, what a launch pins) ``, "objects"}``. Pin it as production does:
+    ``store.ci.pin_data_sets``."""
+    import shutil
+    import tempfile
 
-    objects, marker = ci_store._store_seeded(bucket, {
-        "kind": kind, "subject": subject, "tool": "research_toolkit.demo_utils.make", "algorithm_version": "1",
-        "settings": {"n": len(files), "files": {n: hashlib.sha256(b).hexdigest() for n, b in files.items()}},
-        "inputs": []}, files)
-    with catalog.connect(ci_store.store.admin_dsn(), autocommit=True) as conn:
-        recipe_hash = conn.execute("SELECT recipe_hash FROM catalog.object WHERE key = %s AND version_id = %s",
-                                   (marker["key"], marker["version_id"])).fetchone()[0]
-        seq = conn.execute("SELECT seq FROM catalog.current WHERE bucket = %s AND kind = %s AND subject = %s",
-                           (bucket, kind, subject)).fetchone()
-        moved = conn.execute("SELECT catalog.move_current(%s, %s, %s, %s, %s, %s)",
-                             (bucket, kind, subject, recipe_hash, seq[0] if seq else 0, "data_sets test")).fetchone()[0]
-        assert moved["status"] == "moved", moved
-    return {"recipe_hash": recipe_hash, "record": marker}
+    from auto_research.store import catalog, ingest
+
+    folder = Path(tempfile.mkdtemp(prefix="data-sets-"))
+    try:
+        for name, body in files.items():
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_bytes(body)
+        (planned,) = ingest.plan(store, ingest.IngestMapping(products=[ingest.IngestProduct(
+            bucket=bucket, kind=kind, subject=subject, folder=folder, files=tuple(files))]))
+
+        async def store_it() -> dict:
+            async with await catalog.aconnect(store.admin_dsn(), autocommit=True) as conn:
+                done = await ingest.ingest_one(store, planned, conn=conn, s3=ingest.client(store))
+                await conn.execute("SELECT catalog.verify(%s)", (done["recipe_hash"],))
+                seq = await (await conn.execute(
+                    "SELECT seq FROM catalog.current WHERE bucket = %s AND kind = %s AND subject = %s",
+                    (bucket, kind, subject))).fetchone()
+                moved = (await (await conn.execute("SELECT catalog.move_current(%s, %s, %s, %s, %s, %s)", (
+                    bucket, kind, subject, done["recipe_hash"], seq[0] if seq else 0, "data_sets test"))).fetchone())[0]
+                assert moved["status"] == "moved", moved
+            return done
+
+        done = asyncio.run(store_it())
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    return {"recipe_hash": done["recipe_hash"], "record": done["record"], "objects": done["objects"][:-1]}
+
+
+def _pinned(store, name: str, bucket: str, kind: str, subject: str):
+    """``name``'s pin as the launch makes it (``store.ci.pin_data_sets`` over ``store``'s catalog)."""
+    from auto_research.store.ci import pin_data_sets
+    from auto_research.toolkit_contract import DataSet
+
+    pins, missing = pin_data_sets(store, {name: DataSet(bucket=bucket, kind=kind, subject=subject)})
+    assert missing == [], missing
+    return pins[name]
 
 
 # ── DS2: the CI store seeds a pinned product ──────────────────────────────────────────────────────
@@ -173,14 +200,13 @@ def test_the_ci_store_seeds_a_pinned_product_whole_or_named_files_and_names_the_
     names every pinned set; a set nobody pinned, a file the product lacks and another bucket are refused."""
     import psycopg
 
-    from auto_research.store import ci
-    from auto_research.store.ci import DataPin
+    from auto_research.store import ci, ingest
     from tests.test_gate_store import _mirror
 
     with ci.throwaway(_mirror()) as real:
-        made = _current_product(real, "alpha", "rows", "0101", {"rows.csv": b"a,b\n1,2\n", "sub/more.csv": b"m\n"})
-        pin = DataPin(bucket="alpha", kind="rows", subject="0101", recipe_hash=made["recipe_hash"],
-                      record=made["record"])
+        made = current_product(real.store, "alpha", "rows", "0101", {"rows.csv": b"a,b\n1,2\n", "sub/more.csv": b"m\n"})
+        pin = _pinned(real.store, "demo_rows", "alpha", "rows", "0101")
+        assert pin.record == made["record"]
         with ci.throwaway(real.store, data_sets={"demo_rows": pin}) as store:
             assert store.env[ci.ENV_DATA_SETS].split() == ["demo_rows"]
             whole = _seed(store, data="demo_rows")
@@ -191,7 +217,7 @@ def test_the_ci_store_seeds_a_pinned_product_whole_or_named_files_and_names_the_
             with psycopg.connect(store.store.admin_dsn()) as conn:
                 row = conn.execute("SELECT recipe->>'tool', state FROM catalog.product WHERE recipe_hash = %s",
                                    (made["recipe_hash"],)).fetchone()
-            assert row == ("research_toolkit.demo_utils.make", "verified"), row
+            assert row == (ingest.TOOL, "verified"), row
             part = _seed(store, data="demo_rows", paths=["sub/more.csv"])
             assert part["record"]["key"].startswith(f"{ci.SEED_KIND}/demo_rows/")
             assert [o["key"].rsplit("/", 2)[-2:] for o in part["objects"]] == [["sub", "more.csv"]]
@@ -205,20 +231,44 @@ def test_the_ci_store_seeds_a_pinned_product_whole_or_named_files_and_names_the_
 
 @pytest.mark.slow
 def test_a_pinned_version_the_run_store_no_longer_holds_is_infrastructure_not_the_test(tmp_path):
-    """The pin is the run's, not the change's: a seed whose pinned product cannot be read from the run's
-    store is answered as an error and recorded on the CI store (``infrastructure``), which the gate reads
-    as a fault outside the change."""
+    """The pin is the run's, not the change's: a seed whose pinned product the run's store no longer holds
+    (its recipe.json version deleted since the launch) is answered as an error and recorded on the CI
+    store (``infrastructure``), which the gate reads as a fault outside the change; the line names the
+    store's own answer (botocore's error code), never a reading of ours."""
     from auto_research.store import ci
-    from auto_research.store.ci import DataPin
     from tests.test_gate_store import _mirror
 
     with ci.throwaway(_mirror()) as real:
-        made = _current_product(real, "alpha", "rows", "0101", {"rows.csv": b"x\n"})
-        gone = DataPin(bucket="alpha", kind="rows", subject="0101", recipe_hash=made["recipe_hash"],
-                       record={**made["record"], "version_id": "no-such-version"})
+        current_product(real.store, "alpha", "rows", "0101", {"rows.csv": b"x\n"})
+        gone = _pinned(real.store, "demo_rows", "alpha", "rows", "0101")
+        real.store.admin_client("s3").delete_object(Bucket="alpha", Key=gone.record["key"],
+                                                    VersionId=gone.record["version_id"])
         with ci.throwaway(real.store, data_sets={"demo_rows": gone}) as store:
             assert "error" in _seed(store, data="demo_rows")
-            assert store.infrastructure and "demo_rows" in store.infrastructure[0], store.infrastructure
+            assert len(store.infrastructure) == 1 and "demo_rows" in store.infrastructure[0], store.infrastructure
+            assert "the run's store refused the read (NoSuchKey" in store.infrastructure[0], store.infrastructure
+
+
+@pytest.mark.slow
+def test_a_full_disk_while_caching_a_data_set_is_raised_as_itself_never_read_as_the_store(tmp_path):
+    """Whether the run's store answered is botocore's signal (CLAUDE.md §1): an ``OSError`` writing the
+    fetched bytes into the runner's cache (here a disk that is full) is no store fault, so it is answered
+    as itself and recorded as no infrastructure line."""
+    from auto_research.store import ci
+    from tests.test_gate_store import _mirror
+
+    with ci.throwaway(_mirror()) as real:
+        made = current_product(real.store, "alpha", "rows", "0101", {"rows.csv": b"r" * (64 << 10)})
+        pin = _pinned(real.store, "demo_rows", "alpha", "rows", "0101")
+        (cache := tmp_path / "cache").mkdir()
+        rows = made["objects"][0]
+        # The cache's partial file of rows.csv lies on a full disk.
+        name = hashlib.sha256(f"alpha\0{rows['key']}\0{rows['version_id']}".encode()).hexdigest()
+        (cache / f"{name}.part").symlink_to("/dev/full")
+        with ci.throwaway(real.store, data_sets={"demo_rows": pin}, cache=cache) as store:
+            answer = _seed(store, data="demo_rows", path="rows.csv")
+            assert "No space left on device" in answer.get("error", ""), answer
+            assert store.infrastructure == [], store.infrastructure
 
 
 # ── DS3: the host's folders retired ───────────────────────────────────────────────────────────────
