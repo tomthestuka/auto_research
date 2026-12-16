@@ -751,7 +751,8 @@ class CIStore:
         """Copy ``record``'s object version (for a recipe file, every object it lists too) from the run's
         store into this one, at the same bucket and key with the same metadata; a recipe file becomes a
         committed, verified product here, its recipe as it is, its listing naming the new versions.
-        ``(the record's copy, its listed objects' copies)``, once per record. ``refuse(why)``: the
+        ``(the record's copy, its listed objects' copies)``, once per record; each object is copied once,
+        whether a record names it alone or a recipe file lists it. ``refuse(why)``: the
         exception for a copy this run cannot take (past :data:`SEED_MAX_BYTES`, a recipe the catalog
         refuses); a failed read of the run's store raises :class:`_RunStoreUnread`."""
         from psycopg.types.json import Jsonb
@@ -761,6 +762,9 @@ class CIStore:
 
         bucket, where = record["bucket"], (record["bucket"], record["key"], record["version_id"])
         if where in self._products:
+            return self._products[where]
+        if where in self._copied:  # one object a product copied earlier listed (review L3)
+            self._products[where] = (self._copied[where], [])
             return self._products[where]
         members = self._run_store(lambda c: _members(c, record))
         listed_copies = []
@@ -774,9 +778,11 @@ class CIStore:
             listed_copies.append(self._copied[(bucket, key, version)])
         path, head = self._fetch(*where, refuse)
         meta = dict(head.get("Metadata") or {})
-        if len(members) == 1:
+        if len(members) == 1:  # one object, kept in `_copied` too: a later product listing it reuses it (L3)
             with open(path, "rb") as handle:
-                self._products[where] = (self._put(bucket, record["key"], handle, meta), [])
+                self._copied[where] = {**self._put(bucket, record["key"], handle, meta), "sha256": _sha256(path),
+                                       "size": path.stat().st_size}
+            self._products[where] = (self._copied[where], [])
             return self._products[where]
         listed = rc.RecipeFile.model_validate_json(path.read_bytes())
         listed.objects = [rc.RecipeObject(key=o.key, version_id=c["version_id"], sha256=o.sha256, size=o.size)
@@ -967,7 +973,8 @@ class CIStore:
           folder, where its ``recipe.json`` lies), as a product of kind :data:`SEED_KIND`, subject the
           data set; the record is the file's own;
         * ``{"data", "paths": [<file>, ...]}`` — those files as one such product; the record is its
-          ``recipe.json``, ``objects`` each file's;
+          ``recipe.json``, ``objects`` each file's (either form's recipe names the pin's record in its
+          settings, ``from``: the product the files were cut from);
         * ``{"kind", "subject", "bucket", "files": {<name>: <base64 bytes>}}`` — synthetic bytes a test
           stages (main's ruling 2), as a product of that kind and subject; answered as ``paths``.
 
@@ -1020,9 +1027,11 @@ class CIStore:
             self.infrastructure.append(line)
             raise SeedRefused(f"{line}. This lies outside the change; the CI pipeline does not judge this run.") from None
         _check_names(self.store.name, SEED_KIND, name, files)
+        # The pin's record names the product the files were cut from (review L2): one recipe per pin.
         recipe = {"kind": SEED_KIND, "subject": name, "tool": SEED_TOOL, "algorithm_version": "1",
-                  "settings": {"bucket": pin.bucket, **({"path": next(iter(files))} if "path" in request
-                                                         else {"paths": sorted(files)})}, "inputs": []}
+                  "settings": {"bucket": pin.bucket, "from": dict(pin.record),
+                               **({"path": next(iter(files))} if "path" in request else {"paths": sorted(files)})},
+                  "inputs": []}
         objects, marker = self._store_seeded(pin.bucket, recipe, files)
         return {"record": objects[0]} if "path" in request else {"record": marker, "objects": objects}
 

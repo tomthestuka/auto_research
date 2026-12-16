@@ -271,6 +271,58 @@ def test_a_full_disk_while_caching_a_data_set_is_raised_as_itself_never_read_as_
             assert store.infrastructure == [], store.infrastructure
 
 
+@pytest.mark.slow
+def test_a_seeded_subset_names_the_pinned_product_it_was_cut_from(tmp_path):
+    """Review L2: the recipe of ``seed(data=, paths=)`` names the pin's record in its settings, so the same
+    file names cut from two pins never share a recipe (nor its hash, nor its folder)."""
+    import psycopg
+
+    from auto_research.store import ci
+    from tests.test_gate_store import _mirror
+
+    with ci.throwaway(_mirror()) as real:
+        current_product(real.store, "alpha", "rows", "0101", {"rows.csv": b"a\n"})
+        first = _pinned(real.store, "demo_rows", "alpha", "rows", "0101")
+        current_product(real.store, "alpha", "rows", "0101", {"rows.csv": b"b\n"})
+        second = _pinned(real.store, "demo_rows", "alpha", "rows", "0101")
+        cut = []
+        for pin in (first, second):
+            with ci.throwaway(real.store, data_sets={"demo_rows": pin}) as store:
+                part = _seed(store, data="demo_rows", paths=["rows.csv"])
+                with psycopg.connect(store.store.admin_dsn()) as conn:
+                    (recipe,) = conn.execute("SELECT p.recipe FROM catalog.product p JOIN catalog.object o ON "
+                                             "o.recipe_hash = p.recipe_hash WHERE o.key = %s AND o.version_id = %s",
+                                             (part["record"]["key"], part["record"]["version_id"])).fetchone()
+                assert recipe["settings"]["from"] == pin.record, recipe
+                cut.append(part["record"]["key"])
+        assert cut[0] != cut[1], cut
+
+
+@pytest.mark.slow
+def test_a_whole_seed_after_a_validation_copy_of_one_of_its_files_reuses_that_copy(tmp_path):
+    """Review L3: the brief's validation record names one file of the pinned product, so the run's store
+    already holds a copy of it; ``seed(data=)`` of that set reuses it, never storing the key again. A file
+    named after its product's recipe.json is the copy the product made."""
+    from auto_research.store import ci
+    from tests.test_gate_store import _mirror
+
+    with ci.throwaway(_mirror()) as real:
+        made = current_product(real.store, "alpha", "rows", "0101", {"rows.csv": b"a\n", "more.csv": b"m\n"})
+        pin = _pinned(real.store, "demo_rows", "alpha", "rows", "0101")
+        file_record = {k: made["objects"][0][k] for k in ("store", "bucket", "key", "version_id")}
+        with ci.throwaway(real.store, data_sets={"demo_rows": pin}, validation=[file_record]) as store:
+            (copied,) = json.loads(store.env[ci.ENV_VALIDATION])
+            whole = _seed(store, data="demo_rows")
+            assert "error" not in whole, whole
+            assert copied in [{k: o[k] for k in copied} for o in whole["objects"]], (copied, whole)
+            assert store.sweep() == []
+        # And the other order: the product's recipe.json first, then one file it lists.
+        with ci.throwaway(real.store, validation=[pin.record, file_record]) as store:
+            product, single = json.loads(store.env[ci.ENV_VALIDATION])
+            assert single["key"] == file_record["key"] and single["version_id"] != file_record["version_id"]
+            assert store.sweep() == []
+
+
 # ── DS3: the host's folders retired ───────────────────────────────────────────────────────────────
 
 
