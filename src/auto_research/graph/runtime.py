@@ -136,8 +136,14 @@ def bind_run_contract(orch: dict[str, Any], run_id: str) -> None:
 
 
 def release_run_contract(run_id: str) -> None:
-    """``run_id`` no longer holds the bound contract (its run ended, however it ended)."""
+    """``run_id`` no longer holds the bound contract (its run ended, however it ended); when no run of
+    this process holds it any more, the data set pins go with it (``toolkit_contract.release_data_pins``),
+    so outside a launch none is bound."""
+    from auto_research import toolkit_contract
+
     _CONTRACT_RUNS.discard(run_id)
+    if not _CONTRACT_RUNS:
+        toolkit_contract.release_data_pins()
 
 
 #: The runs of this process that hold the bound stores (``bind_run_stores``), by run id.

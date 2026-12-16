@@ -343,6 +343,71 @@ def test_a_fresh_launch_pins_its_data_sets_and_a_resume_binds_the_recorded_ones_
     toolkit_contract.check_toolkit_data_sets()
 
 
+def test_the_pins_go_when_the_last_run_holding_the_contract_releases_it(make_toolkit):
+    """Review L4: the data set pins live as long as a run of the process holds the contract
+    (``graph.runtime.release_run_contract``), so outside a launch ``declared_data_sets`` is empty again."""
+    from auto_research.graph import runtime
+
+    root = make_toolkit()
+    _declare_data_sets(root, "demo_rows")
+    orch = {"toolkits": _contract(root)}
+    runtime.bind_run_contract(orch, "run-a")
+    runtime.bind_run_contract(orch, "run-b")
+    _pin("demo_rows")
+    contract = toolkit_contract.toolkits()[0]
+    runtime.release_run_contract("run-a")
+    assert list(toolkit_contract.declared_data_sets(contract)) == ["demo_rows"], "run-b still holds them"
+    runtime.release_run_contract("run-b")
+    assert toolkit_contract.declared_data_sets(contract) == {}
+    assert toolkit_contract.bound_data_pins() is None
+
+
+def test_a_resume_through_run_research_binds_the_pins_its_launch_recorded_and_reads_no_store(
+        make_toolkit, monkeypatch, tmp_path):
+    """Review L8: ``run_research(resume=True)`` hands its launch the ``toolkit_ci`` that ``run.start``
+    recorded (``RunLaunch(recorded_ci=)``), so the run binds those pins and pins nothing again: no read
+    of the store, whatever it holds now."""
+    from auto_research.config_paths import load_orchestration_config
+    from auto_research.graph import runtime
+    from auto_research.monitor import RunMonitor
+    from auto_research.monitor.events import LEDGER_FORMAT
+    from auto_research.preflight import PreflightError
+    from auto_research.schemas import ResearchRequest
+    from auto_research.store import ci as store_ci
+
+    root = make_toolkit()
+    _declare_data_sets(root, "demo_rows")
+    monkeypatch.setenv("AUTO_RESEARCH_RUNTIME_DIR", str(tmp_path / "runtime"))
+    toolkit_contract.bind(load_orchestration_config())  # the launch's binding, its pins, what run.start records
+    _pin("demo_rows")
+    recorded = runtime._bound_toolkit_ci()
+    toolkit_contract.reset()
+    run_id, ledger = "resume-pins", tmp_path / "monitor.jsonl"
+    asyncio.run(RunMonitor(run_id=run_id, jsonl_path=ledger, chatter=10).record("run", "run.start", level=1,
+        summary="run.start", data={"run_id": run_id, "request": ResearchRequest(question="q").model_dump(mode="json"),
+                                   "ledger_format": LEDGER_FORMAT, "human_attended": False, "human_channel": None,
+                                   "overseer": True, "toolkit_ci": recorded}))
+
+    def never(*args, **kwargs):
+        raise AssertionError("a resume pinned its data sets again")
+
+    monkeypatch.setattr(store_ci, "pin_data_sets", never)
+    monkeypatch.setattr(toolkit_contract, "resolve_data_pins", never)
+    monkeypatch.setattr(runtime, "start_run_stores", lambda *a, **k: asyncio.sleep(0))
+    seen: dict = {}
+
+    async def preflight(**_):  # the launch step is done here: what it bound is read, and the run stops
+        seen["pins"] = toolkit_contract.bound_data_pins()
+        raise PreflightError("stopped by the test after the launch step")
+
+    monkeypatch.setattr(runtime, "run_preflight", preflight)
+    with pytest.raises(PreflightError, match="stopped by the test"):
+        asyncio.run(runtime.run_research(None, run_id=run_id, resume=True, human_channel="none",
+                                         monitor_jsonl=ledger))
+    assert seen["pins"] == toolkit_contract.recorded_data_pins(recorded)
+    assert seen["pins"][fixture.TOOLKIT_NAME]["demo_rows"].record["key"].endswith("/recipe.json")
+
+
 def test_the_launch_checks_refuse_a_toolkit_with_uncommitted_files(make_toolkit):
     from auto_research.preflight import PreflightError
 
