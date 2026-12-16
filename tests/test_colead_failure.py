@@ -237,8 +237,6 @@ def test_a_review_set_up_fault_is_raised_as_what_it_is(tmp_path, monkeypatch, fa
 
 
 
-@pytest.mark.xfail(strict=True, reason="row CS3: COLEAD_REFUNDS and INFRA_REFUNDS are constants in agents/react.py, "
-                                       "not orchestration.yaml settings")
 def test_the_refunds_a_coding_link_grants_are_settings(tmp_path):
     """Row CS3 (main's ruling 2026-12-16): how many passing co-lead failures, and how many passing CI-pipeline
     infrastructure failures, a coding link refunds before they count are ``orchestration.yaml`` settings

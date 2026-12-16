@@ -351,8 +351,6 @@ def _bare_environment(run):
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="row CS1: the co-lead's shell server starts in the changed package's "
-                                       "environment, which lacks mcp, so the review's shell never starts")
 def test_a_review_over_a_package_naming_an_environment_without_mcp_runs_its_commands_there(tmp_path):
     """Row CS1 (S7 2026-12-16: every review of links 1 and 3 failed ``ShellStartFailed``, ``No module named
     'mcp'``): the co-lead's shell server starts in the toolkit's default environment, which carries the
@@ -380,8 +378,6 @@ def test_a_review_over_a_package_naming_an_environment_without_mcp_runs_its_comm
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="row CS2: the review shell's MCP client is entered in one task and closed in "
-                                       "another (RuntimeError: cancel scope in a different task)")
 def test_a_reviews_shell_closes_in_the_task_that_started_it_and_leaves_no_process(tmp_path):
     """Row CS2 (S7 2026-12-16: ``colead.cleanup_failed``, "Attempted to exit cancel scope in a different task",
     after every review): the review's shell is started and closed in one host task, as every unit's shell is
