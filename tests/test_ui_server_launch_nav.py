@@ -105,7 +105,6 @@ CHECKS = [("config_keys", lambda: None), ("human_envs", lambda: "not applicable:
 
 # ── M1: what model a unit runs, as the run recorded it ──────────────────────────────────────────────
 
-@pytest.mark.xfail(strict=True, reason="row M1: a unit's provider and model id from its booked calls")
 def test_m1_a_units_provider_and_model_id_are_what_its_booked_calls_name(tmp_path, monkeypatch):
     """The cost meter books each call with the member's provider and model id (``cost.call``, by instance):
     the unit's box carries both; its ``model`` stays the member its spawn recorded."""
@@ -120,7 +119,6 @@ def test_m1_a_units_provider_and_model_id_are_what_its_booked_calls_name(tmp_pat
     assert (unit.provider, unit.model_id, unit.model) == ("anthropic", "claude-sonnet-4-5", "analyst/sonnet")
 
 
-@pytest.mark.xfail(strict=True, reason="row M1: a holder's coder calls are its link's, not its own model")
 def test_m1_a_holders_model_skips_the_calls_its_coders_book_under_its_name(tmp_path, monkeypatch):
     """The coding pipeline books its coder's calls under the holder's instance with role ``coder`` (the step-7
     ledger: deepseek-flash under analyst_lead): the holder's box names its own member's provider and model,
@@ -155,7 +153,6 @@ def test_m1_a_holders_model_skips_the_calls_its_coders_book_under_its_name(tmp_p
     assert (unit.provider, unit.model_id) == ("anthropic", "claude-sonnet-4-5")
 
 
-@pytest.mark.xfail(strict=True, reason="row M1: the model id from the turn's start, the runtime when recorded")
 def test_m1_the_model_id_reads_from_the_turn_start_and_the_runtime_only_where_recorded(tmp_path, monkeypatch):
     """Before any call is booked, the turn's start names its model id; the runtime is read from an SDK
     session's ``session.open`` or the turn start's ``runtime`` (row R1) and is None where neither names it
@@ -182,7 +179,6 @@ def test_m1_the_model_id_reads_from_the_turn_start_and_the_runtime_only_where_re
 
 # ── L1: a launching run reads running, never absent ─────────────────────────────────────────────────
 
-@pytest.mark.xfail(strict=True, reason="row L1: a run whose lock is held before its first line reads running")
 def test_l1_a_run_holding_its_lock_before_its_first_line_reads_running_and_launching(tmp_path, monkeypatch):
     """Production's launcher returns once the backend holds the run's lock, before the backend's first ledger
     line (the step-7 launch: lock at 21:01:15.8, first line at 17.2): the run reads running and launching, not
@@ -198,7 +194,6 @@ def test_l1_a_run_holding_its_lock_before_its_first_line_reads_running_and_launc
         assert (body["id"], body["state"], body["launching"]) == (RID, "running", True)
 
 
-@pytest.mark.xfail(strict=True, reason="row L1: launching until run.start, in the run and the runs list")
 def test_l1_launching_holds_until_the_runs_start_while_its_process_lives(tmp_path, monkeypatch):
     """With the checks written and no ``run.start``: launching, in ``GET /api/runs/{id}`` and the list; once
     ``run.start`` is written, not; a run whose process is gone is not launching (it ended or died)."""
@@ -215,7 +210,6 @@ def test_l1_launching_holds_until_the_runs_start_while_its_process_lives(tmp_pat
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="row L1: the stream waits for the ledger while the lock is held")
 def test_l1_the_stream_waits_for_the_ledger_while_the_runs_lock_is_held(tmp_path, monkeypatch):
     """A stream opened while the backend holds the lock and has written nothing waits past ``LEDGER_WAIT_S``
     (the store's start may take longer) and then follows; it opens within ``REACH_S`` of the first line."""
@@ -243,7 +237,6 @@ def test_l1_the_stream_waits_for_the_ledger_while_the_runs_lock_is_held(tmp_path
 
 # ── L2: the launch's checks on the stream ───────────────────────────────────────────────────────────
 
-@pytest.mark.xfail(strict=True, reason="row L2: each check reaches the stream as production records it")
 def test_l2_the_checks_stream_in_one_by_one_with_their_results_then_the_refusal(tmp_path, monkeypatch):
     """Each ``preflight.<check>`` line sends the launch with that check added (passed, passed with its note, a
     warning, failed with its error, not run with its note), the summary its counts, and the refused end the
@@ -267,7 +260,6 @@ def test_l2_the_checks_stream_in_one_by_one_with_their_results_then_the_refusal(
     assert [l.passed for l in launches[:5]] == [None] * 5, "counts only once the checklist summed them"
 
 
-@pytest.mark.xfail(strict=True, reason="row L2: started once; a started run's snapshot holds no launch")
 def test_l2_the_start_sends_started_once_and_only_a_run_not_started_has_a_launch_in_its_snapshot(tmp_path,
                                                                                                     monkeypatch):
     """A snapshot before ``run.start`` holds the launch (``checking``); ``run.start`` sends ``started`` once; a
@@ -285,7 +277,6 @@ def test_l2_the_start_sends_started_once_and_only_a_run_not_started_has_a_launch
     assert _launches(view.snapshot()) == []
 
 
-@pytest.mark.xfail(strict=True, reason="row L2: a relaunch after a refusal starts a fresh list")
 def test_l2_a_launch_again_after_a_refused_one_starts_its_checks_afresh(tmp_path, monkeypatch):
     """A refused launch's ledger holds its checks and its refused end; a launch again under the same id writes
     its own checks after it: the list restarts there, state ``checking`` again, no error."""
@@ -299,7 +290,6 @@ def test_l2_a_launch_again_after_a_refused_one_starts_its_checks_afresh(tmp_path
     assert launch.error is None and (launch.passed, launch.total) == (2, 2), "the new attempt's own tally"
 
 
-@pytest.mark.xfail(strict=True, reason="row L2: a run with no check yet is starting")
 def test_l2_a_launch_with_no_check_yet_is_starting(tmp_path, monkeypatch):
     """The store's start comes first (``store.launch``, ``store.reconcile``): the snapshot holds the launch,
     ``starting``, no checks."""

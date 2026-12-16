@@ -40,7 +40,6 @@ def _opened(rows) -> dict:
     return opened
 
 
-@pytest.mark.xfail(strict=True, reason="row K1: a committed link is one link entity under its holder")
 def test_k1_a_committed_link_is_one_link_under_its_holder_with_its_verdicts_and_commit(tmp_path):
     """The approved chain: one link, id ``<group>#<brief_id>``, under the lead, number 1, the tool its brief
     names, its coder's member, status committed, one submission (gate passed, review approved), the commit's
@@ -60,7 +59,6 @@ def test_k1_a_committed_link_is_one_link_under_its_holder_with_its_verdicts_and_
     assert coleads and all(u.link == link.id and u.parent == holder for u in coleads)
 
 
-@pytest.mark.xfail(strict=True, reason="row K1: each submission's verdicts, a link closed uncommitted")
 @pytest.mark.parametrize(("passing", "approved", "verdicts"), [
     pytest.param(False, None, [("rejected", None)], id="gate-fails"),
     pytest.param(True, False, [("passed", "rejected")], id="colead-rejects"),
@@ -78,7 +76,6 @@ def test_k1_a_link_closed_without_a_commit_shows_each_submissions_verdicts(passi
         assert bool(submission.issues) == (submission.review == "rejected")
 
 
-@pytest.mark.xfail(strict=True, reason="row K2: a link's coder activity by its own route")
 def test_k2_a_links_activity_is_its_coders_lines_in_order_and_an_unknown_link_is_404(tmp_path, monkeypatch):
     """``GET /api/runs/{id}/links/{link}/activity``: the coder's own lines of that link (its texts and tool
     uses), in ledger order, each with its ledger sequence; another link's id, or none, is 404."""
@@ -102,7 +99,6 @@ def test_k2_a_links_activity_is_its_coders_lines_in_order_and_an_unknown_link_is
     assert unknown.status_code == 404
 
 
-@pytest.mark.xfail(strict=True, reason="row K1: the fold names a link's co-lead as production does")
 def test_k1_the_coleads_name_is_productions():
     """The fold nests a co-lead under its link by production's instance name for it
     (``units.colead.colead_instance``)."""
