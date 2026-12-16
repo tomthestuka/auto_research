@@ -54,7 +54,10 @@ def test_k1_a_committed_link_is_one_link_under_its_holder_with_its_verdicts_and_
     assert (link.holder, link.number, link.tool, link.coder) == (holder, 1, d.NEW_TOOL, opened["coder"])
     assert link.status == "committed" and link.commit == commit["commit_sha"]
     assert [(s.gate, s.review) for s in link.submissions] == [("passed", "approved")]
-    assert link.cost_usd is None
+    # row R2 merged: the coder's booked calls name their link, so the link's spend is theirs
+    booked = [r["data"] for r in rows if r["event"] == "cost.call" and r["data"].get("role") == "coder"]
+    assert booked and all((b.get("group"), b.get("link")) == (opened["group"], 1) for b in booked)
+    assert link.cost_usd == pytest.approx(sum(b["total_cost_usd"] for b in booked))
     coleads = [e.data for e in snapshot if e.type == "unit" and e.data.kind == "colead"]
     assert coleads and all(u.link == link.id and u.parent == holder for u in coleads)
 

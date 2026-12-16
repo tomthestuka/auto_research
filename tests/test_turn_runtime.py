@@ -25,18 +25,15 @@ def _runtimes(tmp_path, leg: str) -> list:
     return [e["data"].get("runtime") for e in turn.unit_events("unit.turn.start")]
 
 
-@pytest.mark.xfail(strict=True, reason="row R1: the turn start names its runtime")
 def test_r1_a_turn_on_our_own_loop_records_auto_research(tmp_path):
     assert _runtimes(tmp_path, OWN_LEG) == ["auto_research"]
 
 
-@pytest.mark.xfail(strict=True, reason="row R1: the turn start names its runtime")
 def test_r1_a_turn_on_an_agent_runtime_records_the_runtime_its_member_names(tmp_path):
     assert _runtimes(tmp_path, SESSION_LEG) == [SESSION_LEG]
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="row R2: the coder's booked calls name their link")
 def test_r2_a_coders_booked_calls_name_their_link(tmp_path):
     """Row R2 (user report 4, main's call 3): the coding pipeline books its coder's calls under the holder
     (role ``coder``); each names the link it served (``group``, ``link``, the link's ``coder.session_start``
