@@ -5,12 +5,16 @@ Runs, in the coder's checkout, the quick tier of every test file changed since t
 branch's tests included). Exit 0 passes; 1 fails with the lines the coder must fix; 3 is advisory (the plugin shows
 it once, then lets the coder finish): strict xfails still unbuilt (some may be other rows'), or source changed with
 no test selected.
-A strict xfail that now passes (XPASS(strict): the row's code works before its marker comes off) counts as passing.
+A strict xfail that now passes (XPASS(strict): the row's code works before its marker comes off) counts as passing;
+it is read from pytest's junit XML (the failure message of the test), never from the short summary, whose reason
+pytest cuts off a long line.
 """
 import os
 import re
 import subprocess
 import sys
+import tempfile
+import xml.etree.ElementTree as ET
 
 
 def git(*args):
@@ -30,8 +34,9 @@ if not files:
     sys.exit(0)
 
 python = os.environ.get("AGENT_GATE_PYTHON") or os.path.expanduser("~/miniconda3/envs/auto_research/bin/python")
+junit = os.path.join(tempfile.mkdtemp(prefix="agent_gate_"), "junit.xml")
 cmd = [python, "-m", "pytest", *files, "-m", "not live and not slow", "-n", "2", "-q", "-rfEx",
-       "-p", "no:cacheprovider"]
+       "-p", "no:cacheprovider", f"--junitxml={junit}"]
 run = subprocess.run(cmd, cwd=root, capture_output=True, text=True,
                      env={**os.environ, "PYTHONPATH": os.path.join(root, "src")})
 out = run.stdout + run.stderr
@@ -39,8 +44,14 @@ lines = out.splitlines()
 if run.returncode == 5:
     print("agent_gate: no quick test in the changed files")
     sys.exit(0)
-failed = [l for l in lines if l.startswith(("FAILED", "ERROR"))]
-bad = [l for l in failed if "XPASS(strict)" not in l]
+try:
+    cases = ET.parse(junit).getroot().iter("testcase")
+except (OSError, ET.ParseError):
+    cases = []
+failed = [(c, r) for c in cases for r in c if r.tag in ("failure", "error")]
+built_rows = [c for c, r in failed if r.get("message", "").startswith("[XPASS(strict)]")]
+bad = [f"FAILED {c.get('classname')}::{c.get('name')} - {r.get('message', '')[:200]}"
+       for c, r in failed if c not in built_rows]
 summary = next((l for l in reversed(lines) if re.search(r"\d+ (passed|failed|xfailed|xpassed|error)", l)), "")
 ran_ok = run.returncode == 0 or (run.returncode == 1 and failed and not bad)
 if not ran_ok or not summary:
@@ -53,5 +64,5 @@ if xfailed:
           f"finish it; if all are other rows', finish again:")
     print("\n".join(xfailed[:30]))
     sys.exit(3)
-built = f", {len(failed)} strict xfail(s) now passing (their markers come off at the module's end)" if failed else ""
+built = f", {len(built_rows)} strict xfail(s) now passing (their markers come off at the module's end)" if built_rows else ""
 print(f"agent_gate: quick tests of {len(files)} changed file(s) pass{built}")
