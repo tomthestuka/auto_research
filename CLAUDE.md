@@ -108,7 +108,7 @@ handle, a misquoted span) and assert no unfiled artifact, silent exit or ungroun
 
 ## 3. Coding-agent contract (read this every session)
 
-**Start of session:** read this file in full and the `DOCS.md` of every module you will touch (and its parents); state
+**Start of session:** read this file in full (it is loaded at start; a re-read goes by range) and the `DOCS.md` of every module you will touch (and its parents); state
 in one or two sentences what you will change and which `DOCS.md` files you will update. **Hard rules:**
 - **Wheel first outside the core delta** (§1, minimal maintenance surface): a plan, a row's API or a review fix
   that hand-builds infrastructure, a client, error classification or retry names the wheel it checked and why that
@@ -179,7 +179,9 @@ criterion, scratch folder and the documents to read; this part holds what every 
 - **A coordinator per module, tests first** (user ruling 2026-12-03): main hands each module (a plan's set of rows) to a
   coordinator. Before any row's coding starts, the coordinator defines each row's API (entry points, signatures, the
   ledger lines and records it writes) and writes the rows' tests against it, each marked `xfail(strict=True)` naming its
-  row; then it spawns one coding agent per row, concurrently. The markers come off when the module's coding is done.
+  row; then it spawns one `dev-conventions:coder` per row (rows sharing code go to one coder in sequence; rows run at
+  once share no owned region); main spawns no coder itself (user ruling 2026-12-16). The markers come off when the
+  module's coding is done.
   The coordinator merges the rows onto its module branch and reports to main, which merges and rules. The coordinator
   keeps its module plan current (build status, board, log, rulings) at each row's start, merge and ruling, writing the
   main checkout's file directly (user ruling 2026-12-04); main keeps the master plan.
@@ -227,18 +229,29 @@ criterion, scratch folder and the documents to read; this part holds what every 
 - **Inherited explanations** (a note, docstring, changelog, memory, a reviewer's claim) are hypotheses: re-derive one from
   the code, config or ledger before repeating or acting on it.
 - **A property the system claims and lacks is a bug:** fix its root cause and verify end to end; keep the claim's wording.
-- **The review** (the clause above) is yours to spawn when your row is done: a fresh agent (opus or sonnet, never fable)
-  given your row, the review clause and the threat model, writing `logs/dev/reviews/<row>.md` in the main checkout (a review is a dev log, never a root `tmp_*` file;
-    user 2026-12-02).
+- **The review** (the clause above; user ruling 2026-12-16: the coordinator owns it) is one `dev-conventions:reviewer`
+  the coordinator spawns on the merged module diff (two for a very large diff, split by area), given the diff range,
+  the module plan's rows and rulings, the threat model and where to attack first; `model: opus` when the diff touches
+  the trust boundary (`provenance`, `guard`, `units`, `store`, `sandbox`), else its Sonnet default. The coordinator
+  triages every finding and files the review as `logs/dev/reviews/<module>.md` in the main checkout (a review is a dev
+  log, never a root `tmp_*` file; user 2026-12-02). A coder spawns no reviewer.
   - Threat model: honest LLM agents and coders under deadline pressure, not attackers; the bounding structure is the
     jail, read-only `.git`, the decorrelated co-lead and the human merge; security is set aside.
   - Fix every confirmed finding that can change a result (a wrong or lost record, a wrong verdict, lost human words, a
     silent exit, a check or test that cannot fail, a hang), then re-run the tests.
   - Record a hostile-actor or implausible-fault finding as a one-line residual with its justification.
+- **Templates and gates** (user rulings 2026-12-16; plugin `dev-conventions`, `/home/tomth/AR/dev-conventions`,
+  enabled for this project): agents are spawned from its templates, `coordinator` (Opus), `coder` (Sonnet, effort
+  high, its own worktree, compacting at 400k), `reviewer` (read-only, without CLAUDE.md), `reader` (Haiku, one ledger
+  or log slice), `researcher` (Sonnet); a brief to a template that skips CLAUDE.md restates the rules it needs. A coder
+  finishes only with its tree committed and `scripts/agent_gate` passing (the quick tier of every test file changed
+  since main, a strict xfail that passes counted as passing); a whole-file read over 2,000 lines and destructive git
+  are refused, and a Bash output over 300 lines reaches the model as its head and tail.
 - **Main rules design:** send main each behavioural, design or tradeoff finding (one line and your recommendation) and
   wait for the ruling. A design question the rulings leave open, or a permission denial: stop and report it.
 - **Reply** in at most 12 lines: what was built; test counts (quick, full, oracle) with each failure named; mutation
-  checks; review fixed, rejected with the reason, and awaiting a ruling; branch and commits; files changed.
+  checks; findings awaiting a ruling (a coordinator: the review's fixed, rejected with the reason, and awaiting a
+  ruling); branch and commits; files changed.
 
 ## 4. `CLAUDE.md` and `DOCS.md` are build-time only
 
@@ -2263,3 +2276,8 @@ periods, one clause per ruling; detail in git history.
   (12-15: main's recommendations taken, `check_metsim_files` at its official default). Main's: refuse a missing set
   at launch; one product per name; prefetch outside the timeout; a declared job unswept (A); infrastructure classes
   recurring.
+- 2026-12-16 — **Working conventions for token use** (session conventions; audit of 30 days of transcripts: Opus 97.6%
+  of spend, coding rows 54%, reviewers 18%, the 52k repo prefix 14%, cache expiry 10%; `logs/dev/token_audit_20261216/`).
+  Rulings (user): coders on Sonnet at effort high; the coordinator owns review, one reviewer per module diff; agent
+  templates and mechanical gates in a personal plugin (`dev-conventions`), the coder's stop gate bound by
+  `scripts/agent_gate`; coders compact at 400k; next, the CLAUDE.md split, then the conventions moved into the plugin.
