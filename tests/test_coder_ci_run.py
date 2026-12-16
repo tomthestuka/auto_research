@@ -632,9 +632,11 @@ def test_a_stop_halts_every_open_coding_session_at_its_request(tmp_path, monkeyp
                 after = await session.run_ci()
                 starts = sum(event == "coder.ci.start" for event, _ in recorder.events)
             finally:
-                release.set()
+                # Closed before the stop's held step is let go: the step's end cancels the run task,
+                # which here is this test's own (production's teardown closes it after that cancel).
                 run.control.authoring_sessions.pop("analyst_lead/link1", None)
                 await session.aclose()
+                release.set()
             return first, after, starts
 
     first, after, starts = asyncio.run(go())
