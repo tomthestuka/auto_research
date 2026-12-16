@@ -171,6 +171,18 @@ and keys it reads are module constants.
   link, so a cap of one gives one submission. `cost_usd`: the sum of `cost.call` with role `coder` whose `group`
   and `link` match (row R2 of ui_launch_nav books them so; None while no booked call names the link). The snapshot
   sends links after the units, in the order they opened.
+- Stop (row S1 of ui_launch_nav, user report 7): one `stop` entity per run, `StopUpdate {state requested|stopping|
+  stopped|refused|cleared, steps [StopStep {kind requested|accepted|unit_ended|link_closed|notice|ended, at, text,
+  unit, source}]}`, `at` the row's `created_at`. A `hitl.command` stop opens it (`requested`, `source`); the
+  `hitl.command.reply` for stop answers it (`accepted` true: step `accepted`, state `stopping`; otherwise state
+  `refused` and a `notice` step holding the run's reply); while it is `requested` or `stopping`, every `unit.end`
+  (`unit_ended`, its `instance` and `reason`, in ledger order), `pipeline.chain.stopped` (`link_closed`, its
+  `holder`, the line's summary) and `hitl.notice` (`notice`, its text, the landing checklist) adds a step; a
+  `run.end` with status `stopped` ends it (`stopped`, step `ended`). A /stop sent while one is closing adds
+  nothing (the run refuses it); one after a refusal starts a new entity. `run.resume` clears it: the snapshot holds
+  no stop and the stream sends one last `stop` update with state `cleared` and no steps (a state outside the
+  closed set a snapshot holds). The run's own state is untouched: `RunUpdate.state` reads `running` until the
+  run's `run.end`. The snapshot sends the stop after the links.
 - Conversation: `channel.message` to `human` -> `question`, closed (re-sent) by `channel.reply*` or an
   `inbox.put` of `answer/<id>`; `channel.reply` -> `reply` (sender `human`, its `source`); the reply's
   timeout, error and unanswered lines -> `notice`; `run.report` -> `report` (closed, no text); `run.human.sent`
@@ -211,7 +223,7 @@ the server's shutdown sends no `end`. Any exception while reading the view is lo
 {reason}` with `retry: ERROR_RETRY_MS` (600 000 ms) and no `id`, and the stream closes. `end` relies on
 ui_runtime row L's lock being held before the ledger's first line.
 
-- Contract C's stream events (`models.StreamEvent`): `run`, `launch`, `unit`, `link`, `conversation`, `activity` from the
+- Contract C's stream events (`models.StreamEvent`): `run`, `launch`, `unit`, `link`, `stop`, `conversation`, `activity` from the
   fold; `end` (its data the run's final `RunUpdate`) closes the stream of a run that does not run; `error`
   (`StreamError {reason}`, the person's text) closes a stream whose view could not be read; the browser
   closes its `EventSource` on either (main's round-3 rulings, row S2b).
@@ -333,6 +345,7 @@ A socket file is never read as a running run. Each call uses a fresh client and 
 - `models.LinkUpdate`, `LinkSubmission`, `LinkStatus`, `LinkEntry`, `LinkActivity`; `fold.colead_of(holder, number)`,
   `fold.link_activity(rows, link)`, `LINK_OPEN`, `LINK_REOPEN`, `LINK_CLOSED`, `CHAIN_STOPPED`, `LINK_ENDED`;
   `fold._link_row`, `_submission`; `routes.activity`.
+- `models.StopUpdate`, `StopStep`; `fold.HITL_NOTICE`, `STOP_ACTIVE`, `RunView._stop_row`.
 - `models.LaunchUpdate`, `LaunchCheck`, `LaunchState`, `CheckResult`; `fold.PREFLIGHT_PREFIX`, `PREFLIGHT_SUMMARY`,
   `LAUNCH_ENDED`; `fold._launch_row`, `_check`, `_count`.
 - `models.RunListItem` (`RunSummary` + `waiting`, `launching`), `UnitSession`, `UnitSessionTurn`, `UnitSessionEntry`
@@ -418,3 +431,6 @@ A socket file is never read as a running run. Each call uses a fresh client and 
   read from the pipeline's lines by `group` and `brief_id`; spend from role-`coder` `cost.call`s naming the link),
   `UnitUpdate.link` on a co-lead, and `GET /api/runs/{id}/links/{link}/activity` (`LinkActivity`); the gate, review
   and commit lines carry the link's tags today, so no runtime row is needed to tell two parallel links apart.
+- 2026-12-16 — Row S1 of ui_launch_nav: the `stop` stream entity (`StopUpdate`, `StopStep`), folded from the /stop command, its
+  reply, `unit.end`, `pipeline.chain.stopped`, `hitl.notice` and `run.end` stopped; cleared by `run.resume` with a
+  `cleared` update; the run's own state unchanged.
