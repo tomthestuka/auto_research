@@ -804,7 +804,7 @@ def test_a_data_test_the_gate_skips_fails_the_change(tmp_path, analysis_env, mon
     status = {j.name: j for j in report.jobs}
     check = next(c for c in report.layer_b if c.name == ("layer_b.regression" if earlier else "layer_b.data"))
     assert not report.passed and not check.passed, [(c.name, c.detail) for c in report.layer_b]
-    assert "test_reads_the_named_rows (data demo_rows) was skipped: data: demo_rows is absent" in check.detail
+    assert "test_reads_the_named_rows (data demo_rows) was skipped: data: demo_rows is not provided" in check.detail
     assert "Data sets this pipeline provides: elsewhere" in check.detail
     assert status["regression" if earlier else "tests"].status == "fail"
 
