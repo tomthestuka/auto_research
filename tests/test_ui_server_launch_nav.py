@@ -296,7 +296,7 @@ def test_l2_a_launch_again_after_a_refused_one_starts_its_checks_afresh(tmp_path
     view, _ = _fold(rows)
     (launch,) = _launches(view.snapshot())
     assert launch.state == "checking" and [c.name for c in launch.checks] == ["config_keys", "human_envs"]
-    assert launch.error is None and launch.passed is None
+    assert launch.error is None and (launch.passed, launch.total) == (2, 2), "the new attempt's own tally"
 
 
 @pytest.mark.xfail(strict=True, reason="row L2: a run with no check yet is starting")
