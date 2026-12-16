@@ -401,6 +401,12 @@ def test_a_review_over_a_package_naming_an_unbuilt_environment_says_its_shell_ru
             run._load_aux(colead=[[("write_report", {"content": document}), ("turn_end", {"summary": "approved"})]])
             verdict = await reviews(run.toolkit_root, _spec(), _gate())
             default = reviews._settings.environment.name
+            # A package naming the toolkit's default environment runs in its package's environment, the default.
+            from auto_research.units.colead import _package_environment
+
+            (package / "tool_config.yaml").write_text(f"env: {reviews.target.default_env}\n", encoding="utf-8")
+            own = _package_environment(run.toolkit_root, reviews.target, reviews._settings)
+            assert (own[0].name, own[1]) == (default, "package environment (the toolkit's default)"), own
             return verdict, reviews.instance, run.ledger_events(), run.aux["colead"].sent[0].messages, default
 
     verdict, instance, rows, messages, default = asyncio.run(go())

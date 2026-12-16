@@ -314,9 +314,11 @@ def _package_environment(worktree: Path, target: Any, settings: Any) -> tuple[An
         packages = {path.relative_to(worktree).parts[0] for path in collect_targets(worktree, target)}
     except Exception:  # noqa: BLE001 — an unreadable change runs in the default environment
         return settings.environment, "default: the change could not be read"
-    names = {_package_env(worktree / package) for package in packages} - {None, target.default_env}
+    named = {_package_env(worktree / package) for package in packages} - {None}
+    names = named - {target.default_env}
     if not names:
-        return settings.environment, "default: no package names an environment"
+        return settings.environment, ("package environment (the toolkit's default)" if named
+                                      else "default: no package names an environment")
     if len(names) > 1:
         return settings.environment, f"default: packages name several environments ({', '.join(sorted(names))})"
     wanted = f"ar-{next(iter(names))}"

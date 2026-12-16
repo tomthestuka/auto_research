@@ -1396,7 +1396,7 @@ team: the run-only definition `colead` (`config/units/colead.yaml`: model role `
   (`_package_environment`, set as the sandbox's `use_env` state `shell_environment` when it differs; the
   backend wraps the command there with the submitted tree on `PYTHONPATH`, `react._in_environment`; a
   `use_env` with no name returns the shell to the default, accepted; row CS1); the choice and its reason
-  (`_package_environment` returns both: `package environment`, or the default because no package names an
+  (`_package_environment` returns both: `package environment` (`(the toolkit's default)` when the package names it), or the default because no package names an
   environment, packages name several, the named `ar-<env>` is not built in this run, or the change could not
   be read) are recorded at the turn's start (`colead.shell_env {env, reason}`, actor the instance) and told in
   one line of the turn's instructions beside the submitted tree, never in the minted task (review F5); a tree holding a store tool first starts a
