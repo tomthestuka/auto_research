@@ -3,6 +3,9 @@ paths:
   - "src/auto_research/guard/**"
   - "src/auto_research/agents/**"
   - "src/auto_research/schemas/**"
+  - "config/orchestration.yaml*"
+  - "src/auto_research/report/**"
+  - "src/auto_research/provenance/**"
 ---
 <!-- CLAUDE.md sections moved here 2026-12-16; loaded by Claude Code when an agent touches a file above -->
 

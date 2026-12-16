@@ -10,6 +10,12 @@ paths:
   - "config/units/**"
   - "config/topology.yaml"
   - "tests/invariants/**"
+  - "src/auto_research/sandbox/**"
+  - "src/auto_research/*.py"
+  - "src/auto_research/cli/**"
+  - "src/auto_research/hitl/**"
+  - "src/auto_research/monitor/**"
+  - "config/**"
 ---
 <!-- CLAUDE.md sections moved here 2026-12-16; loaded by Claude Code when an agent touches a file above -->
 

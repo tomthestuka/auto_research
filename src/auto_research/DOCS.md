@@ -38,7 +38,7 @@ A src-layout package. Submodules (CLAUDE.md §8 is the tour; §9 the Phase 3 bui
 | `monitor` | 12 | Async-safe run monitor with 1-10 chatter, JSONL logs, and team-block Markdown reports. |
 | `cli` | 12 | `python -m auto_research "..."` entry point. |
 
-Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventions)).
+Async-first throughout ([CLAUDE.md §10](../../.claude/rules/testing.md#10-tech-stack--conventions)).
 
 ## Interfaces / Contracts
 - Package exports its version as `auto_research.__version__`.

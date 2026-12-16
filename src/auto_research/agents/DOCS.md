@@ -342,7 +342,7 @@ ReAct tool result gets a compact monitor event (tool name, ok/error status,
 result character count, and figure count) before the iteration summary.
 
 Critical: **runtime LLMs never see `CLAUDE.md` or any `DOCS.md`**
-([CLAUDE.md §4](../../../CLAUDE.md#4-claudemd-and-docsmd-are-build-time-only)).
+([CLAUDE.md §4](../../../.claude/rules/prompts.md#4-claudemd-and-docsmd-are-build-time-only)).
 Only the file in `prompts/` plus task data goes into the model.
 
 Current role capability surfaces:

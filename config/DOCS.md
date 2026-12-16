@@ -7,7 +7,7 @@ default parameters per call tier, runtime data-dir path, and any other knob that
 should change without a code edit.
 
 Per [§3](../CLAUDE.md#3-coding-agent-contract-read-this-every-session) and
-[§6](../CLAUDE.md#6-config-driven-model-registry) of the project `CLAUDE.md`, **no
+[§6](../.claude/rules/models.md#6-config-driven-model-registry) of the project `CLAUDE.md`, **no
 model identifier appears in source code**. Role-to-provider bindings, model
 identifiers, role-group memberships, and per-call parameters live here.
 
@@ -55,7 +55,7 @@ uninstalled configuration rather than silently falling back here.
   its seat or spawn names one; the configured topology's coordinating seat names `analyst/claude_opus_5`. Reviewer and
   analyst-tier members **must** be models whose capability entry takes images so figure references
   can be passed at the multimodal boundary (see
-  [§7](../CLAUDE.md#7-schemas--protocols)). The tool-authoring roles: `coder` — the tool author, which names **both a model and the harness
+  [§7](../.claude/rules/provenance.md#7-schemas--protocols)). The tool-authoring roles: `coder` — the tool author, which names **both a model and the harness
   that drives it** (`harness: claude-agent-sdk | openai-codex`, runtimes by package name; a chat member names none = `auto_research`, plus `base_url`/`key_env` when the vendor is
   not that harness's native one; legal pairings and their documented endpoints are in
   `sandbox/coder/harness.py`, checked at launch by `coder_harness_supported` /

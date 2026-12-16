@@ -4,6 +4,9 @@ paths:
   - "config/model_capabilities.yaml"
   - "src/auto_research/models/**"
   - "src/auto_research/observability/**"
+  - "src/auto_research/preflight.py"
+  - "src/auto_research/sandbox/coder/**"
+  - "src/auto_research/harness/**"
 ---
 <!-- CLAUDE.md sections moved here 2026-12-16; loaded by Claude Code when an agent touches a file above -->
 

@@ -3,7 +3,7 @@
 ## Purpose
 Wires every LLM call through LangSmith for tracing and records per-call token
 counts and dollar cost. Cost-tiering is a design pillar
-([CLAUDE.md §6](../../../CLAUDE.md#6-config-driven-model-registry)), so visibility
+([CLAUDE.md §6](../../../.claude/rules/models.md#6-config-driven-model-registry)), so visibility
 into per-role spend must exist from day one. **Billing belongs to an external service** (user rulings
 2026-12-02): dollars are litellm's cost functions over the vendor's own usage object, or Claude Code's
 own figure for its processes; no price arithmetic is ours. Also houses `plot_run.py` (per-run Gantt +

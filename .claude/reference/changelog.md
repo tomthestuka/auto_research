@@ -355,3 +355,8 @@ periods, one clause per ruling; detail in git history.
   Claude Code when an agent touches a file its `paths:` names (checked live: `units.md` attached on reading
   `units/run.py`); §8, §9.10, §12, §13 and this changelog to `.claude/reference/`, read on demand; section numbers
   unchanged; every original line kept (a script compared line multisets), 7 lines edited; 251 KB → 29 KB.
+- 2026-12-16 — Split review (`logs/dev/reviews/claude_split.md`): globs widened (the coding pipeline's §9.7 on
+  `sandbox/`, `config/**`, `hitl/`, `monitor/`, `cli/`, top-level modules; report jobs on `report/`, `provenance/` and
+  `orchestration.yaml`; model rules on `preflight.py`, `sandbox/coder/`, `harness/`; toolkits on `units/`; provenance
+  on `prompts/`); the §0 map generated from the headers; tier commands and the known-failures file named in §3;
+  rules re-read after a compaction; anchors repointed to the files now holding them.

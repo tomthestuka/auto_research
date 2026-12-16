@@ -5,7 +5,7 @@ Holds the **only** text that runtime LLM agents see as their system prompt. One
 file per agent role.
 
 Per [§3](../CLAUDE.md#3-coding-agent-contract-read-this-every-session) and
-[§4](../CLAUDE.md#4-claudemd-and-docsmd-are-build-time-only) of the project
+[§4](../.claude/rules/prompts.md#4-claudemd-and-docsmd-are-build-time-only) of the project
 `CLAUDE.md`: **`CLAUDE.md` and any `DOCS.md` must never enter a runtime LLM's
 context.** Build-time governance lives in `CLAUDE.md` / `DOCS.md`; runtime
 governance lives here.

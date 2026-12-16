@@ -5,6 +5,7 @@ paths:
   - "src/auto_research/report/**"
   - "src/auto_research/guard/**"
   - "src/auto_research/agents/**"
+  - "prompts/**"
 ---
 <!-- CLAUDE.md sections moved here 2026-12-16; loaded by Claude Code when an agent touches a file above -->
 

@@ -4,6 +4,7 @@ paths:
   - "src/auto_research/sandbox/**"
   - "src/auto_research/store/**"
   - "src/auto_research/preflight.py"
+  - "src/auto_research/units/**"
 ---
 <!-- CLAUDE.md sections moved here 2026-12-16; loaded by Claude Code when an agent touches a file above -->
 

@@ -19,5 +19,5 @@ config ([P2 §9.3](CLAUDE_p2.md#93-actors-and-the-propose--author--review-flow))
   toolkit's root and package `README.md`s, read like any file (a recorded read, never evidence).
 - **`prompts/runtime_<package>.md`** is an agent runtime's tool-name note (claude-agent-sdk, openai-codex), loaded
   after `conventions.md` for a unit on that runtime; a test requires one per registered runtime.
-- **`prompts/session_compactor.md`** is the compaction fork's instruction ([§9.12](#912-context-and-compaction)), read by
+- **`prompts/session_compactor.md`** is the compaction fork's instruction ([§9.12](compaction.md#912-context-and-compaction)), read by
   each unit's own model; it is no role's system prompt (`compactor.md` no longer exists).

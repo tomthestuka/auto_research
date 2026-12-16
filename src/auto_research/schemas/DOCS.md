@@ -42,7 +42,7 @@ descriptions say "set automatically; leave it alone").
 
 All public models are re-exported from `auto_research.schemas`. Figures are
 carried by **reference** (`FigureRef`), never embedded
-([CLAUDE.md §7](../../../CLAUDE.md#7-schemas--protocols)).
+([CLAUDE.md §7](../../../.claude/rules/provenance.md#7-schemas--protocols)).
 
 ## Interfaces / Contracts
 - All schema classes inherit from `MessageModel`, which forbids unknown fields

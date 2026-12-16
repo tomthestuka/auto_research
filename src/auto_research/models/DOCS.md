@@ -5,7 +5,7 @@ Resolves an agent role (e.g. `reviewer`) to a configured group of LLM calls,
 using `config/models.yaml`. Hides the per-provider SDK differences behind a
 thin common interface so a capability-compatible role group can use any of the six configured
 providers by editing YAML alone
-([CLAUDE.md §6](../../../CLAUDE.md#6-config-driven-model-registry)).
+([CLAUDE.md §6](../../../.claude/rules/models.md#6-config-driven-model-registry)).
 
 ## Architecture
 - `types.py` — provider-neutral Pydantic models, `ModelHandle`, and

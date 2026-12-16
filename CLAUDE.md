@@ -16,19 +16,20 @@ this file and its mapped files state the rule and the module's `DOCS.md` is corr
 Section numbers are unchanged, so "CLAUDE.md §9.7" anywhere still names its text. **Rules** in `.claude/rules/` are
 loaded by Claude Code when an agent reads or edits a file their `paths:` header names; on a harness that does not
 (Codex), read the ones for the files you touch. **Reference** in `.claude/reference/` is read when the work needs it.
+After a compaction, read again the rule files of the files you are working on.
 
-| § | Where | Loaded or read when |
+| § | Where | Loaded when an agent touches (`ar/` = `src/auto_research/`) |
 |---|---|---|
 | 1, 2, 2b, 3, 5, 11 | this file | always |
-| 4 build-time only, prompts | `.claude/rules/prompts.md` | `prompts/`, `agents/prompts.py` |
-| 6 model registry | `.claude/rules/models.md` | `config/models*.yaml`, `models/`, `observability/` |
-| 7 schemas, receipts, citing, value boxes | `.claude/rules/provenance.md` | `schemas/`, `provenance/`, `report/`, `guard/`, `agents/` |
-| 9 head, 9.1–9.4, 9.7, 9.9, 9.11 the unit | `.claude/rules/units.md` | `units/`, `guard/`, `harness/`, `graph/`, `agents/`, `config/units/`, `config/topology.yaml`, `tests/invariants/` |
-| 9.5 toolkits | `.claude/rules/toolkits.md` | `toolkit_contract.py`, `sandbox/`, `store/`, `preflight.py` |
-| 9.6 sandbox and environments | `.claude/rules/sandbox.md` | `sandbox/`, `env.py` |
-| 9.8 reports and validators | `.claude/rules/reports.md` | `guard/`, `agents/`, `schemas/` |
-| 9.12 context and compaction | `.claude/rules/compaction.md` | `harness/`, `units/runtimes/` |
-| 10 tech stack, tests, live cells | `.claude/rules/testing.md` | `tests/`, `benchmarks/`, `scripts/`, `environment.yml` |
+| 4 build-time only, prompts | `.claude/rules/prompts.md` | `prompts/**`, `ar/agents/prompts.py` |
+| 6 model registry | `.claude/rules/models.md` | `config/models.yaml`, `config/model_capabilities.yaml`, `ar/models/**`, `ar/observability/**`, `ar/preflight.py`, `ar/sandbox/coder/**`, `ar/harness/**` |
+| 7 schemas, receipts, citing, value boxes | `.claude/rules/provenance.md` | `ar/schemas/**`, `ar/provenance/**`, `ar/report/**`, `ar/guard/**`, `ar/agents/**`, `prompts/**` |
+| 9 head, 9.1–9.4, 9.7, 9.9, 9.11 the unit, spawning, the coding pipeline, resume | `.claude/rules/units.md` | `ar/units/**`, `ar/guard/**`, `ar/harness/**`, `ar/graph/**`, `ar/agents/**`, `ar/schemas/unit.py`, `ar/schemas/topology.py`, `config/units/**`, `config/topology.yaml`, `tests/invariants/**`, `ar/sandbox/**`, `ar/*.py`, `ar/cli/**`, `ar/hitl/**`, `ar/monitor/**`, `config/**` |
+| 9.5 toolkits | `.claude/rules/toolkits.md` | `ar/toolkit_contract.py`, `ar/sandbox/**`, `ar/store/**`, `ar/preflight.py`, `ar/units/**` |
+| 9.6 sandbox and environments | `.claude/rules/sandbox.md` | `ar/sandbox/**`, `ar/env.py` |
+| 9.8 reports and validators | `.claude/rules/reports.md` | `ar/guard/**`, `ar/agents/**`, `ar/schemas/**`, `config/orchestration.yaml*`, `ar/report/**`, `ar/provenance/**` |
+| 9.12 context and compaction | `.claude/rules/compaction.md` | `ar/harness/**`, `ar/units/runtimes/**` |
+| 10 tech stack, tests, live cells | `.claude/rules/testing.md` | `tests/**`, `benchmarks/**`, `scripts/**`, `environment.yml`, `pyproject.toml` |
 | 8 the system as it stands | `.claude/reference/system.md` | before a change that crosses modules |
 | 9.10 Phase 3 build order | `.claude/reference/build_order.md` | planning a step |
 | 12 deferred, 13 loose ends | `.claude/reference/loose_ends.md` | before calling something a new defect, and to record one |
@@ -56,8 +57,8 @@ execution backend and environments; whether it may spawn a unit or the coding pi
 door carries every call into our tools (the input validator on the way in, `turn_end`'s validator on the way out), a
 driver owns its lifecycle; the agent inside is any runtime (`auto_research`, `claude-agent-sdk`, `openai-codex`).
 **An MTA unit is any agent harness plus the MTA membrane, usable under any orchestrator, its mechanisms kept as
-decoupled as possible** (ruling 2026-11-22, retiring the 2026-10-06 scope; [§9.1](#91-scope)). [§9](#9-phase-3--generalize-the-mta-unit-the-active-phase) is the
-spec; [§12](#12-deferred-beyond-phase-3-do-not-build-now--leave-stubs) is parked and not built now.
+decoupled as possible** (ruling 2026-11-22, retiring the 2026-10-06 scope; [§9.1](.claude/rules/units.md#91-scope)). [§9](.claude/rules/units.md#9-phase-3--generalize-the-mta-unit-the-active-phase) is the
+spec; [§12](.claude/reference/loose_ends.md#12-deferred-beyond-phase-3-do-not-build-now--leave-stubs) is parked and not built now.
 
 **Minimal** means the fewest modules, functions and lines that satisfy the interface: no knobs, layers, retries, caching
 or features nobody requested; when in doubt write less and document the extension point. In Phase 3 an option on the
@@ -151,7 +152,7 @@ in one or two sentences what you will change and which `DOCS.md` files you will 
   configure and run it, what works today and what is not yet available, in user terms; never dev material (test
   tiers and conventions, step numbers, row codes, rulings, plan files, a roadmap, how agents work on the code: those
   live here and in the module `DOCS.md`).
-  **No model identifiers in code** ([§6](#6-config-driven-model-registry)); **no secrets committed** (`.env` +
+  **No model identifiers in code** ([§6](.claude/rules/models.md#6-config-driven-model-registry)); **no secrets committed** (`.env` +
   `.env.example`); **minimal code**.
 - **Never leak governance files into runtime:** this repository's `CLAUDE.md` and `DOCS.md` files never enter a runtime
   model's context; prompts come only from `prompts/` (§4). A toolkit's own `CLAUDE.md`/`AGENTS.md` is its contract,
@@ -183,7 +184,7 @@ in one or two sentences what you will change and which `DOCS.md` files you will 
   under test (the coder's SDK client: `tests.doubles.fake_coder`). A test's record has one writer per name
   (`tests/record.py`); process state changes only through `monkeypatch` (`tests/conftest.py` fails a test that
   leaves `os.environ` or a per-run table changed); nothing loads `.env` at import.
-- **Every test is classified and each tier runs at its point** (ruling 2026-11-21, [§10](#10-tech-stack--conventions)):
+- **Every test is classified and each tier runs at its point** (ruling 2026-11-21, [§10](.claude/rules/testing.md#10-tech-stack--conventions)):
   quick (unmarked), full (`slow`) or live (`live`) when it lands; quick while building, the full suite plus
   `tests/invariants` when a module is complete (before its review and report), live cells at a step's end.
 
@@ -195,7 +196,7 @@ in one or two sentences what you will change and which `DOCS.md` files you will 
   `tests/invariants/drivers.py` (and `test_drivers.py`); a strict xfail naming that step must pass and loses its marker.
 - **Claim before editing shared code** (born of the environments stream, which shares the sandbox and execution code):
   parallel agents claim symbols on their module plan's board (below), edit only what they own, and keep the
-  environments stream's settled decisions ([§9.6](#96-execution-sandbox-and-environments-per-unit)).
+  environments stream's settled decisions ([§9.6](.claude/rules/sandbox.md#96-execution-sandbox-and-environments-per-unit)).
 
 **Coding subagents** (rulings 2026-11-09 → 11-30). The coordinating session (**main**) holds the plan, its build-status
 table and every ruling; a coding subagent builds one row of it. Main's brief names the row, its owned regions, exit
@@ -241,10 +242,12 @@ criterion, scratch folder and the documents to read; this part holds what every 
 - **Toolkit:** edit `research_toolkit` only where your row names it, on its authoring branch; the toolkit never imports
   `auto_research`.
 - **Secrets:** check that a secret file exists, never open it; name a variable, never print its value.
-- **Tests:** mutation-check every new test (break the code it guards, see it fail, restore). The tier commands are in
-  §10. One full suite or oracle runs at a time on this machine: take the board's "Suite running" line first, and run
+- **Tests:** mutation-check every new test (break the code it guards, see it fail, restore). Tiers (§10, `.claude/rules/testing.md`): quick
+  `pytest tests -m "not live and not slow" --ignore=tests/invariants -n 4`, full `pytest tests -m "not live" -n 4`,
+  oracle `pytest tests/invariants -n 4`, live only with `--live -rs`. One full suite or oracle runs at a time on this machine: take the board's "Suite running" line first, and run
   targeted and quick tests at `-n 2` while several agents build. A failure in a region you do not own is reported, never
-  fixed; the known failures are in §13.
+  fixed; the known failures are in §13 (`.claude/reference/loose_ends.md`, "Known non-live failures" and
+  "Flaky under load").
 - **Docs:** update your modules' `DOCS.md` (interfaces and a changelog line at the bottom). CLAUDE.md and README are
   main's: send main the wording.
 - **Config files:** one terse line per comment; the reason goes in `DOCS.md`.

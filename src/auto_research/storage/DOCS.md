@@ -3,7 +3,7 @@
 ## Purpose
 Persists everything durable: paper metadata + abstracts + keywords, memory items
 (librarian abstractions), and a query log. Lives in the runtime data dir
-([CLAUDE.md §10](../../../CLAUDE.md#10-tech-stack--conventions)), not in the repo.
+([CLAUDE.md §10](../../../.claude/rules/testing.md#10-tech-stack--conventions)), not in the repo.
 
 ## Architecture
 A small set of tables, accessed through an async-signature wrapper around the
