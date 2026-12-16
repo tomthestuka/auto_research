@@ -10,7 +10,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Bot, ChevronDown, FileText, MessageSquareShare, OctagonX, RotateCcw, Activity } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
-import { useParams, useSearchParams } from 'react-router'
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { errorText, resumeRun, status, stop } from '@/api/client'
 import { queryKeys, useRun, useRunSummary } from '@/api/queries'
@@ -201,13 +201,24 @@ function RunView({ runId }: { runId: string }) {
   // a "/" text the palette handed to the dock that names no command (the dock sends it as its answer)
   const [handed, setHanded] = useState<{ text: string; seq: number } | null>(null)
 
-  const select = useCallback((instance: string | null) => setParams(instance === null ? {} : { unit: instance }), [setParams])
+  // History (module ui_launch_nav row N3): opening a panel from none pushes one entry (marked `state.panel`), choosing
+  // another agent replaces it, closing goes back one when the panel's entry was pushed, else replaces the URL: Back
+  // never walks through the agents opened, and a closed panel leaves no entry.
+  const navigate = useNavigate()
+  const entryState = useLocation().state as { panel?: boolean } | null
+  const pushed = entryState?.panel === true
+  const selecting = selected !== null
+  const select = useCallback((instance: string | null) => {
+    if (instance !== null) return setParams({ unit: instance }, selecting ? { replace: true, state: entryState } : { state: { panel: true } })
+    if (pushed) void navigate(-1)
+    else setParams({}, { replace: true })
+  }, [entryState, navigate, pushed, selecting, setParams])
   const closeSession = useCallback(() => select(null), [select])
   /** A `/steer <agent> <text>` typed in the thread: the agent's inspector opens with the words in its steer box. */
   const steerDraft = useCallback((agent: string, words: string) => {
     useSteerDraft.getState().put(draftKey(runId, agent), words)
-    setParams({ unit: agent })
-  }, [runId, setParams])
+    select(agent)
+  }, [runId, select])
 
   /** Asks the run's status (the palette's Ask status and a `/status` run from it); the reply as a toast. */
   const askStatus = useCallback(async (question: string) => {
@@ -236,7 +247,7 @@ function RunView({ runId }: { runId: string }) {
       askStatus: () => void askStatus(''),
       stop: () => setAsking('stop'),
       resume: () => setAsking('resume'),
-      select,
+      select: (instance) => select(instance),
       steer: (instance) => steerDraft(instance, ''),
     }) : []),
     [askStatus, select, steerDraft, summary, units],
