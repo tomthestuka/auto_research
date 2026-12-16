@@ -417,6 +417,7 @@ def test_the_folds_run_line_names_are_productions():
 def test_rows_the_fold_does_not_know_change_nothing():
     """Guard: a row of an event the fold does not read, or with no data, sends no update but moves ``seq``."""
     view = _view()
+    view.apply([{"sequence": 2, "event": "run.start", "team": "run", "data": {}}])  # before it, any row is the launch's
     assert view.apply([{"sequence": 3, "event": "store.reconcile", "team": "run", "data": {"x": 1}},
                        {"sequence": 4, "event": "unit.turn.start", "team": "run"}]) == []
     assert view.seq == 4

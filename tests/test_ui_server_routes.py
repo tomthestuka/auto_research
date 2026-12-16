@@ -96,10 +96,11 @@ def test_the_run_routes_answer_what_run_access_reads(tmp_path, monkeypatch):
     spawn_run(tmp_path, monkeypatch)
     app = _app()
     # The list and a session extend run_access's answers (row SV of ui_attention): each list item is the run's
-    # summary and ``waiting`` (0: this run's lock is not held); each session entry run_access's and ``brief``,
-    # ``title``, read in tests/test_ui_server_attention.py.
-    assert app.get("/api/runs").json() == [{**summary, "waiting": 0} for summary in _json(run_access.runs())]
-    assert app.get(f"/api/runs/{RUN_ID}").json() == _json(run_access.run_summary(RUN_ID))
+    # summary, ``waiting`` (0: this run's lock is not held) and ``launching`` (row L1 of ui_launch_nav: false, no
+    # process); each session entry run_access's and ``brief``, ``title``, read in tests/test_ui_server_attention.py.
+    idle = {"waiting": 0, "launching": False}
+    assert app.get("/api/runs").json() == [{**summary, **idle} for summary in _json(run_access.runs())]
+    assert app.get(f"/api/runs/{RUN_ID}").json() == {**_json(run_access.run_summary(RUN_ID)), **idle}
     session = app.get(f"/api/runs/{RUN_ID}/units/band_worker/session").json()
     expected = _json(run_access.session(RUN_ID, "band_worker"))
     added = {"brief", "title"}

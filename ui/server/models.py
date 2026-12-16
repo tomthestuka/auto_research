@@ -22,7 +22,8 @@ from auto_research.schemas.run_view import BoxSegment, PlainSegment, Problem, Ru
 from auto_research.schemas.run_view import RunSummary, SessionEntry
 
 __all__ = ["Activity", "AnswerBody", "BoxSegment", "CheckBody", "Command", "ConversationEntry", "DesignSchemas",
-           "Duplicate", "LaunchBody", "Launched", "Models", "PlainSegment", "Problem", "Problems", "Refused",
+           "Duplicate", "LaunchBody", "LaunchCheck", "LaunchUpdate", "Launched", "LinkActivity", "LinkEntry", "LinkSubmission",
+           "LinkUpdate", "Models", "PlainSegment", "Problem", "Problems", "Refused",
            "RunListItem", "RunMark", "RunState", "RunUpdate", "Segment", "StatusBody", "SteerBody", "StreamError",
            "StreamEvent", "TalkReply", "Templates", "UnitKind", "UnitSession", "UnitSessionEntry", "UnitSessionTurn",
            "UnitStatus", "UnitUpdate"]
@@ -53,15 +54,120 @@ class UnitUpdate(_Model):
     definition: str
     kind: UnitKind
     model: str | None = Field(default=None, description="Its model member, as its spawn or seat recorded it.")
+    provider: str | None = Field(default=None, description="The provider of its latest booked call (`cost.call` "
+                                                           "by instance, its coder's calls excluded); None before "
+                                                           "any.")
+    model_id: str | None = Field(default=None, description="The model id its latest turn start named "
+                                                           "(`unit.turn.start`), else its latest booked call's; "
+                                                           "None before either.")
+    runtime: str | None = Field(default=None, description="The agent runtime its latest `session.open` or turn "
+                                                          "start recorded; None: not recorded (never inferred).")
     status: UnitStatus
     cost_usd: float = Field(description="The spend booked to its turns (`cost.call` by instance).")
     stopped_by: str | None = Field(default=None, description="The parent whose stop ended it; None otherwise.")
     can_steer: bool = Field(description="A steer to it can be sent now: the run runs and it is a team unit "
                                         "not stopped.")
+    link: str | None = Field(default=None, description="A co-lead: the id of the coding link it reviews "
+                                                       "(`LinkUpdate.id`); None for any other unit. Its `parent` "
+                                                       "is its holder, as production records it.")
     since: str | None = Field(default=None, description="When the status shown began: the ledger time (ISO 8601) "
                                                         "of the row that set it; a status shown only because the "
                                                         "run reads dead keeps the time of the last row that set "
                                                         "one.")
+
+
+LaunchState = Literal["starting", "checking", "refused", "started"]
+CheckResult = Literal["passed", "warning", "failed", "not_run"]
+
+
+class LaunchCheck(_Model):
+    """One launch check as the preflight checklist recorded it (`preflight.<name>`)."""
+
+    name: str
+    result: CheckResult = Field(description="`passed`; `warning` (passed, unproven: its note the warning); `failed` "
+                                            "(its note the error); `not_run` (skipped after an earlier failure).")
+    note: str | None = Field(default=None, description="What the check recorded: a passing check's note, a "
+                                                       "warning, a failure's error, the reason one did not run.")
+
+
+class LaunchUpdate(_Model):
+    """The run's launch before it started, folded from the ledger lines before `run.start` (row L2 of
+    ui_launch_nav): sent as each check lands, `started` once at `run.start`; the snapshot holds it only while
+    the run has not started."""
+
+    state: LaunchState = Field(description="`starting` (no check yet: the store's start comes first), `checking`, "
+                                           "`refused` (the launch's `run.end` refused or failed it), `started`.")
+    checks: list[LaunchCheck]
+    passed: int | None = Field(default=None, description="Checks passed (warnings included), once the checklist "
+                                                         "summed them.")
+    total: int | None = Field(default=None, description="Checks registered, with `passed`.")
+    error: str | None = Field(default=None, description="A refused launch's error.")
+
+
+#: Where a coding link stands (row K1 of ui_launch_nav): its coder writes (`coding`), a CI run or the gate runs
+#: (`checking`), the co-lead reviews what the gate passed (`reviewing`), landed (`committed`), ended with no commit
+#: (`closed`), ended by a stop (`stopped`), its coding program never started (`failed`).
+LinkStatus = Literal["coding", "checking", "reviewing", "committed", "closed", "stopped", "failed"]
+GateVerdict = Literal["passed", "rejected"]
+ReviewVerdict = Literal["approved", "rejected"]
+
+
+class LinkSubmission(_Model):
+    """One submission of a coding link: the CI pipeline's verdict (`gate.result`) and, for a submission the gate
+    passed, the co-lead's (`review.result`)."""
+
+    n: int = Field(description="Its place among the link's submissions, from 1.")
+    gate: GateVerdict | None = Field(description="None while the gate runs.")
+    failing: list[str] = Field(description="A rejected gate's failing checks.")
+    review: ReviewVerdict | None = Field(description="None until the co-lead judged it (never, for a gate "
+                                                     "rejection).")
+    issues: list[str] = Field(description="A rejected review's issues.")
+
+
+class LinkUpdate(_Model):
+    """One coding link of a holder's coding pipeline (row K1 of ui_launch_nav): its coder, its CI, its co-lead
+    and its submissions, folded from the lines the pipeline records with the link's `group` and `brief_id`."""
+
+    id: str = Field(description="`<group>#<brief_id>`.")
+    holder: str = Field(description="The unit whose pipeline opened it (the `pipeline.link.open` line's actor).")
+    number: int | None = Field(description="The link's number in the run (`coder.session_start`), None before "
+                                           "its session started.")
+    tool: str | None = Field(description="The tool its brief names (`coder.session_start`).")
+    toolkit: str | None = Field(description="The toolkit it authors into.")
+    coder: str | None = Field(description="The model member of its coder (`pipeline.link.open`).")
+    colead: str | None = Field(description="The instance of its co-lead unit (`UnitUpdate.instance`), once the "
+                                           "link has its number.")
+    status: LinkStatus
+    submissions: list[LinkSubmission]
+    commit: str | None = Field(description="The commit's sha (the `commit` line), else None.")
+    cost_usd: float | None = Field(description="The spend of its coder's calls (`cost.call` with role `coder` "
+                                               "naming the link's `group` and `link`); None when no booked "
+                                               "call names the link.")
+
+
+class LinkEntry(_Model):
+    """One thing a link's coder did (row K2 of ui_launch_nav): a text it wrote, or a tool it used with the result
+    the ledger holds for it. `seq` is the ledger sequence of the `coder.text` or `coder.tool_use` line."""
+
+    seq: int
+    at: str = Field(description="When the line was written (the ledger's time, ISO 8601).")
+    kind: Literal["text", "tool"]
+    text: str | None = Field(default=None, description="A `text` entry: what the coder wrote.")
+    tool: str | None = Field(default=None, description="A `tool` entry: the tool's name as the coder's runtime "
+                                                       "reports it.")
+    input: str | None = Field(default=None, description="A `tool` entry: what it was called with (JSON or the "
+                                                        "command, as recorded).")
+    result: str | None = Field(default=None, description="A `tool` entry: its result's text, when recorded "
+                                                         "(`coder.tool_result`, or the call's own output).")
+    is_error: bool | None = Field(default=None, description="A `tool` entry: whether its result is an error, "
+                                                            "when recorded.")
+
+
+class LinkActivity(_Model):
+    """A coding link's coder activity, in ledger order (`GET /api/runs/{id}/links/{link}/activity`)."""
+
+    link: str
+    entries: list[LinkEntry]
 
 
 ConversationKind = Literal["question", "report", "reply", "notice", "run"]
@@ -114,9 +220,9 @@ class StreamEvent(_Model):
     final ``RunUpdate``) closes the stream of a run that does not run; ``error`` (a :class:`StreamError`)
     closes a stream whose view could not be read. The browser closes its ``EventSource`` on either."""
 
-    type: Literal["run", "unit", "conversation", "activity", "end", "error"]
+    type: Literal["run", "launch", "unit", "link", "conversation", "activity", "end", "error"]
     seq: int
-    data: RunUpdate | UnitUpdate | ConversationEntry | Activity | StreamError
+    data: RunUpdate | LaunchUpdate | UnitUpdate | LinkUpdate | ConversationEntry | Activity | StreamError
 
 
 class RunListItem(RunSummary):
@@ -126,6 +232,9 @@ class RunListItem(RunSummary):
                                                 "(``run_access.open_questions``, the launch ping excluded), "
                                                 "counted only while the run's process holds its lock; 0 "
                                                 "otherwise.")
+    launching: bool = Field(default=False, description="The run's process holds its lock and its ledger holds no "
+                                                       "`run.start` yet: its launch is still checking (a run "
+                                                       "with no ledger yet reads running and launching).")
 
 
 class UnitSessionEntry(SessionEntry):
