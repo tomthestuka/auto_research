@@ -24,13 +24,13 @@ from tests.test_toolkit_contract import brief_store, make_toolkit  # noqa: F401 
 from tests.doubles import EventRecorder as _Recorder
 
 
-def _call_sdk_tool(server: dict, name: str, arguments: dict | None = None) -> str:
+def _call_sdk_tool(server: dict, name: str) -> str:
     """Call ``name`` on a Claude SDK in-process MCP server, as the CLI does."""
     from mcp import types
 
     handler = server["instance"].request_handlers[types.CallToolRequest]
     result = asyncio.run(handler(types.CallToolRequest(
-        method="tools/call", params=types.CallToolRequestParams(name=name, arguments=arguments or {}))))
+        method="tools/call", params=types.CallToolRequestParams(name=name, arguments={}))))
     return result.root.content[0].text
 
 
@@ -709,15 +709,155 @@ def test_after_a_halt_the_coders_tools_that_start_work_run_nothing(tmp_path, mon
     server = captured["options"].mcp_servers["escalation"]
     assert {"env_solve", "env_pin_wheels", "cand_env_activate", "run_ci"} <= _sdk_tool_names(server)
 
-    async def halt() -> None:
-        session.halt()
-        session.halt()  # idempotent
+    from mcp import types
 
-    asyncio.run(halt())
     arguments = {"env_solve": {"env_id": "demo", "specs": ["numpy"]},
                  "env_pin_wheels": {"env_id": "demo", "requirements": ["numpy==2.0.0"]},
                  "cand_env_activate": {"env_id": "demo"}, "run_ci": {}}
-    texts = {name: _call_sdk_tool(server, name, args) for name, args in arguments.items()}
-    asyncio.run(session.aclose())
+    handler = server["instance"].request_handlers[types.CallToolRequest]
+
+    async def main() -> dict[str, str]:  # one loop, as a run's: the halt, the coder's calls, the close
+        session.halt()
+        session.halt()  # idempotent
+        texts = {}
+        for name, args in arguments.items():
+            result = await handler(types.CallToolRequest(
+                method="tools/call", params=types.CallToolRequestParams(name=name, arguments=args)))
+            texts[name] = result.root.content[0].text
+        await session.aclose()
+        return texts
+
+    texts = asyncio.run(main())
     assert texts == {name: f"{name} was not run: the run is stopping." for name in texts}, texts
     assert state["calls"] == []
+
+
+@pytest.mark.slow
+def test_a_halt_ends_a_gate_under_way_and_records_no_verdict(make_toolkit, brief_store, tmp_path, monkeypatch):
+    """A gate under way when its session halts (the run's stop, ``AuthoringSession.halt``): its pytest is
+    killed and the gate ends within a bound, recording ``gate.stopped`` and no verdict (no ``gate.result``
+    after the halt), its report failing; the session's default gate is production's ``gate.run_gate``."""
+    import uuid
+
+    from tests.fixtures import toolkit as fixture
+    from tests.test_toolkit_contract import _add_band_totals
+
+    root, spec, session, server, recorder = _fixture_session(tmp_path, monkeypatch, make_toolkit, brief_store,
+                                                             data_set=False)
+    _add_band_totals(root)
+    probe = f"test_gate_nap_{uuid.uuid4().hex[:12]}"
+    (root / fixture.PKG_NAME / "tests" / f"{probe}.py").write_text(_NAPPING_TEST % 25, encoding="utf-8")
+
+    async def main():
+        gate = asyncio.create_task(session.run_gate_step())
+        deadline = time.monotonic() + 180
+        while not gate.done() and time.monotonic() < deadline and not _pytest_running(probe):
+            await asyncio.sleep(0.2)
+        seen = _pytest_running(probe)
+        at = len(recorder.events)
+        started = time.monotonic()
+        session.halt()
+        report = await asyncio.wait_for(gate, 60)  # a hang guard
+        took = time.monotonic() - started
+        await session.aclose()
+        return seen, report, recorder.events[at:], took
+
+    seen, report, after, took = asyncio.run(main())
+    assert seen, "the gate's pytest was never seen running"
+    assert not _pytest_running(probe), "the gate's pytest outlived the halt"
+    assert took < 20, took
+    assert not report.passed and "the run is stopping" in report.reason, report
+    assert [e for e, _ in after if e == "gate.result"] == [], after
+    assert [e for e, _ in after if e == "gate.stopped"] == ["gate.stopped"], after
+
+
+def test_a_stop_during_a_links_connect_starts_no_drive_and_sends_the_coder_nothing(tmp_path, monkeypatch):
+    """A /stop requested while a link's session connects (it is not yet among the run's open sessions,
+    so the stop cannot halt it): the link registers it halted and hands the coder nothing; a later
+    ``start_drive`` starts no task and the lead's ``message`` to the coder answers not run. The vendor
+    program is the fake coder (``tests.doubles.fake_coder``); the connect is held on an event."""
+    from auto_research.agents.react import execute_coder_message
+    from auto_research.agents.roles import _ChainDriver
+    from auto_research.run_control import RunControl
+    from tests.doubles import fake_coder
+    from tests.test_merge_flow import _direct_session, _git, _toolkit_repo
+
+    program = fake_coder(monkeypatch)
+    repo = _toolkit_repo(tmp_path)
+    _git(repo, "checkout", "-q", "-b", "ai")
+
+    class HeldMonitor:
+        def __init__(self) -> None:
+            self.events: list[str] = []
+            self.connecting = asyncio.Event()
+            self.release = asyncio.Event()
+
+        async def record(self, _team, event, **_kw):
+            self.events.append(event)
+            if event == "coder.session_start":
+                self.connecting.set()
+                await self.release.wait()
+
+    control = RunControl()
+
+    class Lead:
+        run_control, agent_key = control, "analyst_lead"
+
+        async def _record(self, *_a, **_k):
+            return None
+
+    async def main():
+        monitor = HeldMonitor()
+        session = _direct_session(tmp_path, repo, sdk_client_factory=None, monitor=monitor)
+        driver = _ChainDriver(lead=Lead())
+
+        async def build(_spec):
+            return session
+
+        driver._build_session = build
+        opening = asyncio.create_task(driver._open(session.tool_spec))
+        async with asyncio.timeout(30):  # a hang guard
+            await monitor.connecting.wait()
+            control.request_stop("human /stop")
+            monitor.release.set()
+            opened = await opening
+        session.start_drive("Build it.")
+        told = await execute_coder_message(session, "Build it.")
+        status, task = session.drive_status, session._drive_task
+        await session.aclose()
+        return opened is session, list(control.authoring_sessions.values()) == [session], status, task, told
+
+    is_session, registered, status, task, told = asyncio.run(main())
+    assert is_session and registered
+    assert task is None and status == "idle", (task, status)
+    assert told.is_error and told.text == "message was not run: the run is stopping.", told
+    assert program.sent == [] and program.starts == 0, (program.sent, program.starts)
+
+
+def test_a_halt_while_run_ci_reads_the_brief_starts_no_run(tmp_path, monkeypatch):
+    """The session halts while ``run_ci`` records its read of the brief (its one await before a run
+    starts): the call answers not run and records neither ``coder.ci.start`` nor a result."""
+    from auto_research.agents.react import BriefReport
+
+    state = _fake_tests_job(monkeypatch, lambda _n, _r: _run(passed=True))
+    holder: dict = {}
+
+    class HaltingMonitor(_Recorder):  # the ledger: the stop lands while it records the read
+        async def record(self, team, event, **kw):
+            await super().record(team, event, **kw)
+            if event == "coder.toolspec.read":
+                holder["session"].halt()
+
+    recorder = HaltingMonitor()
+    session, _ = _session(tmp_path, monkeypatch, run_gate=_no_submission_gate, monitor=recorder)
+    holder["session"] = session
+    session.brief = BriefReport(id="brief1", value=session.tool_spec)  # bound, as a link binds its brief
+
+    async def main() -> str:
+        text = await session.run_ci()
+        await session.aclose()
+        return text
+
+    text = asyncio.run(main())
+    assert text == "run_ci was not run: the run is stopping.", text
+    assert [e for e, _ in recorder.events if e.startswith("coder.ci.")] == [] and state["calls"] == []

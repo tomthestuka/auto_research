@@ -2458,6 +2458,10 @@ async def execute_coder_message(
             "submit_for_review to run the CI pipeline.)"
         )
     outcome = await session.send(instructions, mid_turn=bool(mid_turn))
+    if outcome == "not_run":  # the session halted: the run is stopping (``AuthoringSession.halt``)
+        from auto_research.guard.stop import NOT_RUN
+
+        return ToolOutcome(text=NOT_RUN.format(name="message"), is_error=True)
     if outcome == "answered":
         text = (
             "Delivered inside the turn the coder is running, as the answer to its question. "
