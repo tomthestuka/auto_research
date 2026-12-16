@@ -22,13 +22,14 @@ from starlette.staticfiles import StaticFiles
 from auto_research import run_access
 from auto_research.schemas import ResearchRequest, Topology
 from auto_research.schemas.run_view import Channel, PlainSegment, Problem, RunSummary, SessionEntry
-from ui.server.fold import RUN_START
+from ui.server.fold import RUN_START, link_activity
 from ui.server.models import (
     CheckBody,
     DesignSchemas,
     Duplicate,
     LaunchBody,
     Launched,
+    LinkActivity,
     Models,
     Problems,
     Refused,
@@ -116,6 +117,19 @@ def session(run_id: str, instance: str) -> Any:
     """A unit's whole recorded conversation, turn by turn (no turns for an instance the run never had):
     ``run_access.session``'s, each task's brief and each toolkit tool's name added (:func:`_unit_session`)."""
     return _unit_session(run_id, instance) if _exists(run_id) else _no_run(run_id)
+
+
+@router.get("/runs/{run_id}/links/{link:path}/activity", response_model=LinkActivity, responses={
+    404: {"model": Refused, "description": "No such run, or no such coding link in it."}})
+def activity(run_id: str, link: str) -> Any:
+    """What a coding link's coder did, in ledger order: its texts and its tool uses with their results
+    (``fold.link_activity``). ``link`` is the link's id, ``<group>#<brief_id>`` (a group holds a ``/``: the
+    id is URL-encoded, and read to the route's end)."""
+    if not _exists(run_id):
+        return _no_run(run_id)
+    rows, _ = run_access.rows_from(run_id, 0)
+    found = link_activity(rows, link)
+    return found if found is not None else _reason(404, f"no link {link} in run {run_id}")
 
 
 #: The history part a tool result's ledger line carries (``agents.history``: ``data.history.part``).

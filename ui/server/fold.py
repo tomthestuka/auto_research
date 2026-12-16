@@ -23,6 +23,10 @@ from ui.server.models import (
     ConversationEntry,
     LaunchCheck,
     LaunchUpdate,
+    LinkActivity,
+    LinkEntry,
+    LinkSubmission,
+    LinkUpdate,
     RunUpdate,
     Segment,
     StreamEvent,
@@ -58,6 +62,19 @@ RUN_ENDED = frozenset({"the run ended", "the run's setup failed"})
 #: The role the coding pipeline books its coder's calls under, on the holder's instance (``cost.call``'s
 #: ``data.role``): they belong to the link, not to the holder's model.
 CODER_ROLE = "coder"
+#: The coding pipeline's lines a link is folded from (``units.pipeline``, ``sandbox.merge_flow``); each carries the
+#: link's ``group`` and ``brief_id`` (the session's tagging monitor), the session's also its ``link`` number.
+LINK_OPEN, LINK_REOPEN, LINK_CLOSED, CHAIN_STOPPED = ("pipeline.link.open", "pipeline.link.reopen",
+                                                      "analyst.tool.link_record", "pipeline.chain.stopped")
+#: Link statuses no later line but a reopen changes (the link ended).
+LINK_ENDED = frozenset({"committed", "closed", "stopped", "failed"})
+
+
+def colead_of(holder: str, number: int) -> str:
+    """The co-lead instance of ``holder``'s ``number``-th coding link (``units.colead.colead_instance``)."""
+    return f"{holder}_l{number}_colead"
+
+
 #: The tool whose call holds a unit waiting.
 WAIT_TOOL = "wait_for_reply"
 #: The front-ends a reply or command names (contract A).
@@ -96,7 +113,10 @@ class RunView:
         self._decided: str | None = None  # the last deciding run.end's state
         self._closed = False  # whether the last row read is a run.end
         self._launched = False  # whether a run.start was read
-        self._launch: dict[str, Any] | None = None  # the launch before run.start (None once none row was read)
+        self._links: dict[str, dict[str, Any]] = {}  # link id -> its fields, in the order they opened
+        self._coleads: dict[str, str] = {}  # a co-lead's instance -> its link's id
+        self._link_spend: dict[tuple[str, int], float] = {}  # (group, link number) -> its coder's booked spend
+        self._launch: dict[str, Any] | None = None  # the launch before run.start (None before any row)
         self._cost = 0.0
         self._units: dict[str, dict[str, Any]] = {}  # in the order they opened
         self._spend: dict[str, float] = {}
@@ -155,6 +175,7 @@ class RunView:
         last changed on."""
         keys = [_RUN, *([_LAUNCH] if self._launch is not None and not self._launched else []),
                 *(("unit", name) for name in self._tree()),
+                *(("link", key) for key in self._links),
                 *(("conversation", seq) for seq in sorted(self._entries))]
         return [StreamEvent(type=key[0], seq=self._shown[key][1], data=self._shown[key][0]) for key in keys]
 
@@ -170,6 +191,7 @@ class RunView:
         if not self._launched:
             touched.append(_LAUNCH)
             self._launch_row(event, data)
+        touched += self._link_row(event, data, actor)
         if event == RUN_START:
             if not self._launched:  # the run's first start; a resume's run.start repeats it and reads as none
                 touched.append(self._entry(row, "run", sender="run", run="started", text=[]))
@@ -240,6 +262,96 @@ class RunView:
         else:
             touched += self._converse(event, data, actor, row)
         return [key for key in touched if key[0] != "unit" or key[1] in self._units]
+
+    def _link_row(self, event: str, data: Mapping[str, Any], actor: str | None) -> list[tuple[str, Any]]:
+        """Fold a coding pipeline line into its link; return the keys it changed. A link is identified by the
+        ``group`` and ``brief_id`` every line of its session carries."""
+        if event == "cost.call":
+            group, number = data.get("group"), data.get("link")
+            spent = data.get("total_cost_usd")
+            if data.get("role") != CODER_ROLE or not isinstance(group, str) or type(number) is not int \
+                    or not isinstance(spent, (int, float)) or isinstance(spent, bool):
+                return []
+            self._link_spend[(group, number)] = self._link_spend.get((group, number), 0.0) + float(spent)
+            return [("link", key) for key, link in self._links.items()
+                    if (link["group"], link["number"]) == (group, number)]
+        if event == CHAIN_STOPPED:
+            groups = data.get("groups") if isinstance(data.get("groups"), list) else []
+            stopped = [key for key, link in self._links.items()
+                       if link["group"] in groups and link["status"] not in LINK_ENDED]
+            for key in stopped:
+                self._links[key]["status"] = "stopped"
+            return [("link", key) for key in stopped]
+        group, brief = data.get("group"), data.get("brief_id")
+        if not isinstance(group, str) or not isinstance(brief, str):
+            return []
+        key = f"{group}#{brief}"
+        if event == LINK_OPEN:
+            self._links[key] = {"group": group, "holder": _text(data.get("holder")) or actor or "", "number": None,
+                                "tool": None, "toolkit": _text(data.get("toolkit")),
+                                "coder": _text(data.get("coder")), "status": "coding", "submissions": [],
+                                "commit": None}
+            return [("link", key)]
+        link = self._links.get(key)
+        if link is None:
+            return []
+        touched: list[tuple[str, Any]] = [("link", key)]
+        status, submissions = link["status"], link["submissions"]
+        open_now = status not in LINK_ENDED
+        if event == "coder.session_start":
+            if type(data.get("link")) is int:
+                link["number"] = data["link"]
+                self._coleads[colead_of(link["holder"], link["number"])] = key
+                touched.append(("unit", colead_of(link["holder"], link["number"])))
+            link["tool"] = _text(data.get("tool")) or link["tool"]
+            if status != "committed":  # a link a stop ended is restored by a new session of the same link
+                link["status"] = "coding"
+        elif event == LINK_REOPEN:
+            outcome = data.get("outcome")
+            if outcome == "adopted":
+                link.update(status="committed", commit=_text(data.get("sha")) or link["commit"])
+            elif outcome == "failed" and status != "committed":
+                link["status"] = "closed"
+            elif status != "committed":
+                link["status"] = "coding"
+        elif event == "coder.ci.start" and open_now:
+            link["status"] = "checking"
+        elif event == "coder.ci.result" and status == "checking":
+            link["status"] = "coding"
+        elif event == "gate.start" and open_now:
+            link["status"] = "checking"
+            if not submissions or submissions[-1]["gate"] is not None:
+                submissions.append(_submission(len(submissions) + 1))
+        elif event == "gate.result":
+            if not submissions or submissions[-1]["gate"] is not None:
+                submissions.append(_submission(len(submissions) + 1))
+            passed = data.get("passed") is True
+            failing = [str(c) for c in data.get("failing_checks") or () if c]
+            reason = str(data.get("reason") or "").strip().splitlines()
+            submissions[-1].update(gate="passed" if passed else "rejected",
+                                   failing=[] if passed else failing or reason[:1])
+            if open_now:
+                link["status"] = "reviewing" if passed else "coding"
+        elif event == "review.result":
+            if not submissions or submissions[-1]["review"] is not None or submissions[-1]["gate"] != "passed":
+                submissions.append(_submission(len(submissions) + 1))
+            approved = data.get("approved") is True
+            submissions[-1].update(review="approved" if approved else "rejected",
+                                   issues=[] if approved else [str(i) for i in data.get("issues") or () if i])
+            if open_now:
+                link["status"] = "reviewing" if approved else "coding"
+        elif event == "commit":
+            link.update(status="committed", commit=_text(data.get("commit_sha")) or link["commit"])
+        elif event == "coder.start_failed" and open_now:
+            link["status"] = "failed"
+        elif event == LINK_CLOSED:
+            if data.get("status") == "committed":
+                link.update(status="committed", commit=link["commit"] or _text(data.get("commit_sha")))
+            elif open_now:
+                link["status"] = "stopped" if data.get("status") == "stopped" else "closed"
+        else:
+            return []
+        return touched
 
     def _launch_row(self, event: str, data: Mapping[str, Any]) -> None:
         """Fold a row read before the run's first ``run.start`` into the launch: any row after a refused end is a
@@ -419,6 +531,14 @@ class RunView:
             if entry.get("open"):  # open only while the run runs: nothing awaits a reply otherwise
                 entry = {**entry, "open": self._running()}
             return ConversationEntry(seq=name, **entry)
+        if kind == "link":
+            link = self._links[name]
+            number = link["number"]
+            return LinkUpdate(
+                id=name, holder=link["holder"], number=number, tool=link["tool"], toolkit=link["toolkit"],
+                coder=link["coder"], colead=colead_of(link["holder"], number) if number is not None else None,
+                status=link["status"], submissions=[LinkSubmission(**sub) for sub in link["submissions"]],
+                commit=link["commit"], cost_usd=self._link_spend.get((link["group"], number)))
         unit, status, held = self._units[name], self._status(name), self._held(name)
         since = self._since.get(name)
         if since is None or since[0] != held:  # the rows' status changed at this row; liveness alone changes no time
@@ -427,7 +547,7 @@ class RunView:
                           model=unit["model"], provider=unit["provider"],
                           model_id=unit["turn_model"] or unit["booked_model"], runtime=unit["runtime"],
                           status=status, cost_usd=self._spend.get(name, 0.0),
-                          stopped_by=unit["stopped_by"], since=since[1],
+                          stopped_by=unit["stopped_by"], link=self._coleads.get(name), since=since[1],
                           can_steer=self._running() and unit["kind"] == "unit" and status != "stopped")
 
     def _send(self, touched: list[tuple[str, Any]], seq: int) -> list[StreamEvent]:
@@ -454,6 +574,37 @@ class RunView:
                 order.append(name)
                 stack += reversed(children.get(name, []))
         return order + [name for name in self._units if name not in order]  # a parent cycle, still shown
+
+
+def link_activity(rows: Iterable[Mapping[str, Any]], link: str) -> LinkActivity | None:
+    """The coder activity of link ``link`` (``<group>#<brief_id>``) read from ``rows``: its ``coder.text`` and
+    ``coder.tool_use`` lines in ledger order, each ``coder.tool_result`` attached to the oldest tool use of the link
+    still without a result (the Claude runtime writes a tool's result as a line of its own; the Codex runtime's
+    tool use holds its own output). ``None`` when the ledger has no such link."""
+    group, _, brief = link.rpartition("#")
+    opened, entries, waiting = False, [], []
+    for row in rows:
+        event, data = row.get("event"), row.get("data") if isinstance(row.get("data"), Mapping) else {}
+        if not isinstance(data, Mapping) or data.get("group") != group or data.get("brief_id") != brief:
+            continue
+        seq, at = row.get("sequence"), str(row.get("created_at") or "")
+        if event == LINK_OPEN:
+            opened = True
+        elif event == "coder.text" and type(seq) is int:
+            entries.append(LinkEntry(seq=seq, at=at, kind="text", text=_text(data.get("text"))))
+        elif event == "coder.tool_use" and type(seq) is int:
+            entries.append(LinkEntry(seq=seq, at=at, kind="tool", tool=_text(data.get("tool")),
+                                     input=_text(data.get("input")), result=_text(data.get("text"))))
+            waiting.append(len(entries) - 1)
+        elif event == "coder.tool_result" and waiting:
+            used = waiting.pop(0)
+            entries[used] = entries[used].model_copy(update={"result": _text(data.get("text")),
+                                                             "is_error": bool(data.get("is_error"))})
+    return LinkActivity(link=link, entries=entries) if opened and group else None
+
+
+def _submission(n: int) -> dict[str, Any]:
+    return {"n": n, "gate": None, "failing": [], "review": None, "issues": []}
 
 
 def _count(value: Any) -> int | None:

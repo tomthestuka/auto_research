@@ -156,10 +156,12 @@ def _resent(updates: list[StreamEvent], view: RunView) -> list[StreamEvent]:
 
 
 def _key(event: StreamEvent) -> tuple[str, Any]:
-    """Which entity an update is of: the run, a unit by instance, an entry by its sequence."""
+    """Which entity an update is of: the run, a unit by instance, a link by id, an entry by its sequence."""
     data: Any = event.data
     if event.type == "unit":
         return ("unit", data.instance)
+    if event.type == "link":
+        return ("link", data.id)
     if event.type == "conversation":
         return ("conversation", data.seq)
     return (event.type, data.seq if event.type == "activity" else "")

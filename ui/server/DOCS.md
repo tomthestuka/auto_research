@@ -153,6 +153,24 @@ and keys it reads are module constants.
   any row after a refused end (a launch again under the id) starts a fresh list; `run.start` sends `started`
   once. Each change is sent; the snapshot (after the run, before the units) holds the launch only while the run
   has not started, and rows after the first `run.start` (a resume's checks) send none.
+- Links (row K1 of ui_launch_nav): `pipeline.link.open` (actor the holder; `group`, `brief_id`, `toolkit`, `coder`)
+  opens a `link` entity, id `<group>#<brief_id>`; every later line of the session carries the same `group` and
+  `brief_id` (the session's tagging monitor; checked on the freeze suite's chain ledger: `gate.result`,
+  `review.result` and `commit` all carry `group`, `brief_id` and `link`, so two parallel links of a holder stay
+  apart) and says what changed. `coder.session_start` gives its `number` (`link`) and `tool`; its `colead` is
+  `colead_of(holder, number)` (`units.colead.colead_instance`'s format, copied, pinned by a test), and that co-lead
+  unit's `UnitUpdate.link` names the link (`parent` stays its holder). Status: `coding` at open, a new session
+  (a resume's restore) and a rejection; `checking` from `coder.ci.start` (back to `coding` at `coder.ci.result`) and
+  `gate.start`; `reviewing` once the gate passed or the co-lead approved; `committed` at `commit` (its `commit_sha`),
+  or at a `link_record` or a `link.reopen` that adopts one; `stopped` for the groups a `pipeline.chain.stopped`
+  names (or a `link_record` `stopped`); `failed` at `coder.start_failed` (the coding program never started);
+  `closed` at any other `analyst.tool.link_record` (ended with no commit). An ended link changes only through a new
+  session or a reopen. A submission is opened by `gate.start` or `gate.result`: `gate` `passed`/`rejected` (its
+  `failing` the `failing_checks`, else the first line of the reason), `review` `approved`/`rejected` (its `issues`)
+  on the latest submission the gate passed; the pipeline writes nothing for a `submit_for_review` met by a closed
+  link, so a cap of one gives one submission. `cost_usd`: the sum of `cost.call` with role `coder` whose `group`
+  and `link` match (row R2 of ui_launch_nav books them so; None while no booked call names the link). The snapshot
+  sends links after the units, in the order they opened.
 - Conversation: `channel.message` to `human` -> `question`, closed (re-sent) by `channel.reply*` or an
   `inbox.put` of `answer/<id>`; `channel.reply` -> `reply` (sender `human`, its `source`); the reply's
   timeout, error and unanswered lines -> `notice`; `run.report` -> `report` (closed, no text); `run.human.sent`
@@ -193,7 +211,7 @@ the server's shutdown sends no `end`. Any exception while reading the view is lo
 {reason}` with `retry: ERROR_RETRY_MS` (600 000 ms) and no `id`, and the stream closes. `end` relies on
 ui_runtime row L's lock being held before the ledger's first line.
 
-- Contract C's stream events (`models.StreamEvent`): `run`, `launch`, `unit`, `conversation`, `activity` from the
+- Contract C's stream events (`models.StreamEvent`): `run`, `launch`, `unit`, `link`, `conversation`, `activity` from the
   fold; `end` (its data the run's final `RunUpdate`) closes the stream of a run that does not run; `error`
   (`StreamError {reason}`, the person's text) closes a stream whose view could not be read; the browser
   closes its `EventSource` on either (main's round-3 rulings, row S2b).
@@ -212,6 +230,14 @@ duplicate (409 `Duplicate`).
   holds one; read only for a run that runs). `GET /api/runs/{run_id}` -> `RunListItem` (the same item), 404 for
   an absent run; a run whose lock is held and whose ledger does not exist yet is `{id, state: running,
   launching: true}` (the backend holds the lock before its first ledger line).
+- `GET /api/runs/{run_id}/links/{link}/activity` -> `LinkActivity {link, entries: [LinkEntry]}` (row K2 of
+  ui_launch_nav; `link` the link id, URL-encoded, read to the route's end as a `path` parameter since a group holds
+  a `/`): the link's own coder lines in ledger order (`fold.link_activity`, rows read by `run_access.rows_from`,
+  matched by `group` and `brief_id`). A `LinkEntry` is `{seq, at, kind}`: `text` (`coder.text`: `text`) or `tool`
+  (`coder.tool_use`: `tool`, `input`, and `result` and `is_error` when recorded: the Claude runtime writes a tool's
+  result as a `coder.tool_result` line, joined to the oldest tool use of the link still without one; the Codex
+  runtime's use holds its output, taken as the result). `seq` is the text's or the use's own line. Nothing is cut:
+  an entry is as long as the ledger line. 404 for an absent run and for a link the run never opened.
 - `GET /api/runs/{run_id}/units/{instance}/session` -> `UnitSession` (no turns for an unknown instance); 404 for
   an absent run. It is `run_access.session`'s `SessionView`, each entry a `UnitSessionEntry` (its
   `SessionEntry` plus two fields, row SV): `brief`, on a `user` entry whose text is a task the runtime sent (its
@@ -304,6 +330,9 @@ A socket file is never read as a running run. Each call uses a fresh client and 
 - `routes.PREFLIGHT` (`hitl.router.PREFLIGHT`, the launch ping's asker); `routes._waiting(summary)`;
   `routes._unit_session(run_id, instance)`, `_brief(entry)`, `_titles(run_id, instance)` (row SV).
 - `routes._launching(summary)`, `routes._item(summary)` (row L1).
+- `models.LinkUpdate`, `LinkSubmission`, `LinkStatus`, `LinkEntry`, `LinkActivity`; `fold.colead_of(holder, number)`,
+  `fold.link_activity(rows, link)`, `LINK_OPEN`, `LINK_REOPEN`, `LINK_CLOSED`, `CHAIN_STOPPED`, `LINK_ENDED`;
+  `fold._link_row`, `_submission`; `routes.activity`.
 - `models.LaunchUpdate`, `LaunchCheck`, `LaunchState`, `CheckResult`; `fold.PREFLIGHT_PREFIX`, `PREFLIGHT_SUMMARY`,
   `LAUNCH_ENDED`; `fold._launch_row`, `_check`, `_count`.
 - `models.RunListItem` (`RunSummary` + `waiting`, `launching`), `UnitSession`, `UnitSessionTurn`, `UnitSessionEntry`
@@ -385,3 +414,7 @@ A socket file is never read as a running run. Each call uses a fresh client and 
 - 2026-12-16 — Row L2 of ui_launch_nav: the `launch` stream event (`LaunchUpdate`, `LaunchCheck`) folded from the
   rows before `run.start`; `test_ui_server_fold`'s guard for unknown rows starts after a `run.start` (before it
   any row is the launch's).
+- 2026-12-16 — Rows K1, K2 of ui_launch_nav: the `link` stream entity (`LinkUpdate`, its `LinkSubmission`s, status
+  read from the pipeline's lines by `group` and `brief_id`; spend from role-`coder` `cost.call`s naming the link),
+  `UnitUpdate.link` on a co-lead, and `GET /api/runs/{id}/links/{link}/activity` (`LinkActivity`); the gate, review
+  and commit lines carry the link's tags today, so no runtime row is needed to tell two parallel links apart.
