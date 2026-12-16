@@ -690,11 +690,16 @@ def _add_band_totals(root: Path, *, extra_test: str = "") -> None:
 def brief_store(tmp_path_factory):
     """The store the fixture's configuration declares (the toolkit has store tools, so the gate checks
     the brief's validation record there and gives store-tool test runs a throwaway copy):
-    ``{"entry", "record"}``."""
+    ``{"entry", "store", "record", "product"}``: ``record`` a product CSV the brief names, ``product`` a
+    current product of (demo, counts, s1) holding the same bytes (``tests.test_data_sets.current_product``),
+    which a launch pins as a data set."""
+    from tests.test_data_sets import current_product
     from tests.test_gate_store import serving_real_store
 
-    with serving_real_store(tmp_path_factory.mktemp("brief_store"), ["demo"]) as (entry, _real, put):
-        yield {"entry": entry, "record": put("demo", "counts/s1/1a2b3c4d/rows.csv", b"obsid,low,high\n")}
+    with serving_real_store(tmp_path_factory.mktemp("brief_store"), ["demo"]) as (entry, real, put):
+        record = put("demo", "counts/s1/1a2b3c4d/rows.csv", b"obsid,low,high\n")
+        product = current_product(real, "demo", "counts", "s1", {"rows.csv": b"obsid,low,high\n"})
+        yield {"entry": entry, "store": real, "record": record, "product": product}
 
 
 def _gate(root: Path, record: dict | None = None):

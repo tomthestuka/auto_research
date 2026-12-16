@@ -46,7 +46,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from pydantic import BaseModel, ConfigDict, PrivateAttr
+from pydantic import BaseModel, ConfigDict, PrivateAttr, field_validator
 
 from auto_research.store.config import AdminEnv
 
@@ -459,7 +459,8 @@ class DataPin(BaseModel):
     """A toolkit data set as the launch pinned it (module data_sets): the catalog entry its ``ci.yaml``
     declares (``bucket``, ``kind``, ``subject``), the current product the run's store held for it at the
     launch (``recipe_hash``) and that product's ``recipe.json`` version (``record``: ``{store, bucket,
-    key, version_id}``). Recorded on ``run.start``; a resume binds the recorded pins."""
+    key, version_id}``; a record of any other object is refused, as :func:`pin_data_sets` pins only
+    recipe files). Recorded on ``run.start``; a resume binds the recorded pins."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -468,6 +469,16 @@ class DataPin(BaseModel):
     subject: str
     recipe_hash: str
     record: dict[str, str]
+
+    @field_validator("record")
+    @classmethod
+    def _a_recipe_file(cls, record: dict[str, str]) -> dict[str, str]:
+        from auto_research.store.reconcile import RECIPE_FILE
+
+        if not str(record.get("key", "")).endswith("/" + RECIPE_FILE):
+            raise ValueError(f"a data set pins its product's {RECIPE_FILE} version: name a record whose key "
+                             f"ends in /{RECIPE_FILE}, not {record.get('key')!r}")
+        return record
 
 
 def pin_data_sets(store, declared: Mapping[str, Any]) -> tuple[dict[str, DataPin], list[str]]:

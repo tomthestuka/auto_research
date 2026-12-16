@@ -47,14 +47,15 @@ def test_a_real_coder_runs_the_ci_pipeline_and_reads_the_gates_verdict(leg, make
     if missing:
         pytest.skip(f"{leg.id}: no credential ({missing})")
     from auto_research import toolkit_contract
-    from auto_research.store.ci import DataPin
+    from tests.test_data_sets import pinned
 
     _need_jail()
     root = make_toolkit(stores=[brief_store["entry"]])
-    # The launch's pin of data set demo_rows: the brief's record, a product CSV in the run's store.
+    # The launch's pin of data set demo_rows: the current product of (demo, counts, s1) in the run's store,
+    # its recipe.json (its CSV holds the bytes of the brief's record), pinned as a launch pins it.
     monkeypatch.setattr(toolkit_contract, "_PINS", None, raising=False)
-    toolkit_contract.bind_data_pins({fixture.TOOLKIT_NAME: {"demo_rows": DataPin(
-        bucket="demo", kind="counts", subject="s1", recipe_hash="ab" * 32, record=brief_store["record"])}})
+    toolkit_contract.bind_data_pins({fixture.TOOLKIT_NAME: {"demo_rows": pinned(
+        brief_store["store"], "demo_rows", "demo", "counts", "s1")}})
     spec = ToolSpec(
         science_context="Total counts per band are the denominator of every band ratio.",
         expected_behavior=(

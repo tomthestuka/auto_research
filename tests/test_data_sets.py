@@ -39,6 +39,16 @@ def _pin(name: str = "demo_rows", **record):
     return DataPin(bucket=rec["bucket"], kind="rows", subject="0101", recipe_hash="ab" * 32, record=rec)
 
 
+def test_a_pin_names_its_products_recipe_file_and_no_other_object():
+    """Review L7: production pins only a ``recipe.json`` version (``pin_data_sets``), so a pin of any other
+    object (a single file of a product) is refused where it is made."""
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match=r"ends in /recipe\.json"):
+        _pin(key="rows/0101/1a2b3c4d/rows.csv")
+    assert _pin().record["key"].endswith("/recipe.json")
+
+
 # ── DS1: the declaration ──────────────────────────────────────────────────────────────────────────
 
 
@@ -170,7 +180,7 @@ def current_product(store, bucket: str, kind: str, subject: str, files: dict[str
     return {"recipe_hash": done["recipe_hash"], "record": done["record"], "objects": done["objects"][:-1]}
 
 
-def _pinned(store, name: str, bucket: str, kind: str, subject: str):
+def pinned(store, name: str, bucket: str, kind: str, subject: str):
     """``name``'s pin as the launch makes it (``store.ci.pin_data_sets`` over ``store``'s catalog)."""
     from auto_research.store.ci import pin_data_sets
     from auto_research.toolkit_contract import DataSet
@@ -205,7 +215,7 @@ def test_the_ci_store_seeds_a_pinned_product_whole_or_named_files_and_names_the_
 
     with ci.throwaway(_mirror()) as real:
         made = current_product(real.store, "alpha", "rows", "0101", {"rows.csv": b"a,b\n1,2\n", "sub/more.csv": b"m\n"})
-        pin = _pinned(real.store, "demo_rows", "alpha", "rows", "0101")
+        pin = pinned(real.store, "demo_rows", "alpha", "rows", "0101")
         assert pin.record == made["record"]
         with ci.throwaway(real.store, data_sets={"demo_rows": pin}) as store:
             assert store.env[ci.ENV_DATA_SETS].split() == ["demo_rows"]
@@ -240,7 +250,7 @@ def test_a_pinned_version_the_run_store_no_longer_holds_is_infrastructure_not_th
 
     with ci.throwaway(_mirror()) as real:
         current_product(real.store, "alpha", "rows", "0101", {"rows.csv": b"x\n"})
-        gone = _pinned(real.store, "demo_rows", "alpha", "rows", "0101")
+        gone = pinned(real.store, "demo_rows", "alpha", "rows", "0101")
         real.store.admin_client("s3").delete_object(Bucket="alpha", Key=gone.record["key"],
                                                     VersionId=gone.record["version_id"])
         with ci.throwaway(real.store, data_sets={"demo_rows": gone}) as store:
@@ -259,7 +269,7 @@ def test_a_full_disk_while_caching_a_data_set_is_raised_as_itself_never_read_as_
 
     with ci.throwaway(_mirror()) as real:
         made = current_product(real.store, "alpha", "rows", "0101", {"rows.csv": b"r" * (64 << 10)})
-        pin = _pinned(real.store, "demo_rows", "alpha", "rows", "0101")
+        pin = pinned(real.store, "demo_rows", "alpha", "rows", "0101")
         (cache := tmp_path / "cache").mkdir()
         rows = made["objects"][0]
         # The cache's partial file of rows.csv lies on a full disk.
@@ -282,9 +292,9 @@ def test_a_seeded_subset_names_the_pinned_product_it_was_cut_from(tmp_path):
 
     with ci.throwaway(_mirror()) as real:
         current_product(real.store, "alpha", "rows", "0101", {"rows.csv": b"a\n"})
-        first = _pinned(real.store, "demo_rows", "alpha", "rows", "0101")
+        first = pinned(real.store, "demo_rows", "alpha", "rows", "0101")
         current_product(real.store, "alpha", "rows", "0101", {"rows.csv": b"b\n"})
-        second = _pinned(real.store, "demo_rows", "alpha", "rows", "0101")
+        second = pinned(real.store, "demo_rows", "alpha", "rows", "0101")
         cut = []
         for pin in (first, second):
             with ci.throwaway(real.store, data_sets={"demo_rows": pin}) as store:
@@ -308,7 +318,7 @@ def test_a_whole_seed_after_a_validation_copy_of_one_of_its_files_reuses_that_co
 
     with ci.throwaway(_mirror()) as real:
         made = current_product(real.store, "alpha", "rows", "0101", {"rows.csv": b"a\n", "more.csv": b"m\n"})
-        pin = _pinned(real.store, "demo_rows", "alpha", "rows", "0101")
+        pin = pinned(real.store, "demo_rows", "alpha", "rows", "0101")
         file_record = {k: made["objects"][0][k] for k in ("store", "bucket", "key", "version_id")}
         with ci.throwaway(real.store, data_sets={"demo_rows": pin}, validation=[file_record]) as store:
             (copied,) = json.loads(store.env[ci.ENV_VALIDATION])

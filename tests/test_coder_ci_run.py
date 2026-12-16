@@ -326,14 +326,14 @@ def _fixture_session(tmp_path, monkeypatch, make_toolkit, brief_store, *, data_s
     from auto_research.schemas import ToolSpec, ValidationDataset
 
     from auto_research import toolkit_contract
-    from auto_research.store.ci import DataPin
+    from tests.test_data_sets import pinned
 
     _need_jail()
     root = make_toolkit(stores=[brief_store["entry"]])
     # The launch's pin of the data set the change's data test names (its test reads no file of it).
     monkeypatch.setattr(toolkit_contract, "_PINS", None, raising=False)
-    toolkit_contract.bind_data_pins({fixture.TOOLKIT_NAME: {"demo_rows": DataPin(
-        bucket="demo", kind="counts", subject="s1", recipe_hash="ab" * 32, record=brief_store["record"])}
+    toolkit_contract.bind_data_pins({fixture.TOOLKIT_NAME: {"demo_rows": pinned(
+        brief_store["store"], "demo_rows", "demo", "counts", "s1")}
         if data_set else {}})
     spec = ToolSpec(
         arguments=[{"name": "x", "kind": "parameter"}], returns=[{"key": "y"}],
