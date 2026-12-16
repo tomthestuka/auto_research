@@ -6,7 +6,7 @@
 // panel holding words (the dock's Question or Message box) it is that field's, never the panel's (review
 // ui_attention_D finding 1); from an empty field it closes the panel. One at a time: the caller renders one.
 import { Panel } from '@xyflow/react'
-import { X } from 'lucide-react'
+import { ArrowLeft, X } from 'lucide-react'
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import { WIDE, useSidebarChoice } from '@/store/sidebar'
 
@@ -20,10 +20,15 @@ function subscribeWide(onChange: () => void): () => void {
   return () => query?.removeEventListener?.('change', onChange)
 }
 
+/** Whether the window is `xl` wide (1280px) or more; follows a resize. */
+export function useWide(): boolean {
+  return useSyncExternalStore(subscribeWide, () => window.matchMedia?.(WIDE).matches ?? true)
+}
+
 /** The room the map leaves for an open panel: PANEL_INSET from `xl`; none below it, where the panel covers the
  *  dock instead of the map (main's finding, 2026-12-08: a 1024px window leaves the map too little room beside it). */
 export function usePanelInset(open: boolean): number {
-  const wide = useSyncExternalStore(subscribeWide, () => window.matchMedia?.(WIDE).matches ?? true)
+  const wide = useWide()
   return open && wide ? PANEL_INSET : 0
 }
 
@@ -38,13 +43,21 @@ export interface FloatingPanelProps {
   label: string
   /** What the header shows beside the close button. */
   title?: ReactNode
-  /** The close button's accessible name, e.g. "Close session". */
+  /** The close button's accessible name from `xl`, e.g. "Close session"; it reads "Close" beside its ×. */
   closeLabel: string
+  /** What the panel covers below `xl` (the dock): the control there reads "← <backTo>" and is named "Back to
+   *  <backTo lower-cased>", e.g. "Conversation" (module ui_launch_nav row N1). Absent: the close button at every width. */
+  backTo?: string
+  /** What waits for the person behind the panel; shown beside the back control and in its name when above 0. */
+  waiting?: number
   onClose(): void
   children: ReactNode
 }
 
-export function FloatingPanel({ label, title, closeLabel, onClose, children }: FloatingPanelProps) {
+export function FloatingPanel({ label, title, closeLabel, backTo, waiting = 0, onClose, children }: FloatingPanelProps) {
+  // below xl the panel covers the dock: its control is the way back to what it covers
+  const wide = useWide()
+  const back = wide ? undefined : backTo
   const close = useRef(onClose)
   close.current = onClose
   const panel = useRef<HTMLElement>(null)
@@ -84,16 +97,34 @@ export function FloatingPanel({ label, title, closeLabel, onClose, children }: F
         className="flex min-h-0 w-full flex-col overflow-hidden rounded-xl border bg-background text-foreground shadow-lg"
       >
         <div className="flex h-9 shrink-0 items-center gap-1.5 border-b bg-muted/40 pr-1 pl-3 text-[12px] font-medium text-muted-foreground">
+          {back !== undefined && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={`Back to ${back.toLowerCase()}${waiting > 0 ? `, ${waiting} needs you` : ''}`}
+              title={`Back to ${back.toLowerCase()} (Esc)`}
+              className="-ml-1.5 flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-[12px] font-medium text-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50"
+            >
+              <ArrowLeft aria-hidden="true" className="size-3.5" />
+              {back}
+              {waiting > 0 && (
+                <span aria-hidden="true" className="grid h-4 min-w-4 place-items-center rounded-full bg-status-waiting-bg px-1 text-[10px] font-semibold text-status-waiting-fg">{waiting}</span>
+              )}
+            </button>
+          )}
           <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate">{title}</span>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={closeLabel}
-            title={`${closeLabel} (Esc)`}
-            className="grid size-7 place-items-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
-          >
-            <X aria-hidden="true" className="size-3.5" />
-          </button>
+          {back === undefined && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={closeLabel}
+              title={`${closeLabel} (Esc)`}
+              className="flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-[12px] text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+            >
+              Close
+              <X aria-hidden="true" className="size-3.5" />
+            </button>
+          )}
         </div>
         <div className="min-h-0 flex-1">{children}</div>
       </section>

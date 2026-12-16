@@ -358,6 +358,7 @@ function SeatInspector() {
     <FloatingPanel
       label={`Seat ${seat.name}`}
       closeLabel="Close seat"
+      backTo="Request"
       onClose={() => select(null)}
       title={(
         <>

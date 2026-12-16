@@ -9,6 +9,7 @@ import { conversation, openRun, teamMap, unitNode } from '@/test/openRun'
 import { requestsTo, server } from '@/test/server'
 import * as f from '@/test/fixtures'
 import { openConnections } from '@/test/stream'
+import { viewport } from '@/test/viewport'
 
 const location = () => screen.getByTestId('location').textContent
 const inspector = (instance: string) => screen.findByRole('region', { name: `Session ${instance}` })
@@ -24,6 +25,7 @@ describe('row I — the floating inspector', () => {
   })
 
   test('I1 Escape closes it, and so does "Close session"', async () => {
+    viewport(1440) // from xl the control is "Close session"; below it, "Back to conversation" (row N1)
     const { user } = await openRun('/runs/r-live?unit=a1')
     await inspector('a1')
     await user.keyboard('{Escape}')

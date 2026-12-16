@@ -29,7 +29,7 @@ import { useRunView } from '@/store/runView'
 import { draftKey, useSteerDraft } from '@/store/steerDraft'
 import type { ConversationEntry, RunSummary, UnitUpdate } from '@/types/api'
 import { commandOf, runCommand } from './command'
-import { Dock, openQuery } from './Dock'
+import { Dock, openQuery, waitingCount } from './Dock'
 import { REPORT_FILES, dateTime, reportFileUrl, showError, showReply } from './notify'
 import { RunMap } from './RunMap'
 import { SessionPanel } from './SessionPanel'
@@ -285,6 +285,8 @@ function RunView({ runId }: { runId: string }) {
             <FloatingPanel
               label={`Session ${selected}`}
               closeLabel="Close session"
+              backTo="Conversation"
+              waiting={waitingCount(entries)}
               onClose={closeSession}
               title={<>{unit && <StatusDot value={unit.status} live={running} />}<span className="truncate text-foreground">{selected}</span></>}
             >

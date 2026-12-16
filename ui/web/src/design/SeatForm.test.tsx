@@ -7,6 +7,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import { renderAt } from '@/test/render'
 import { requestsTo } from '@/test/server'
 import * as f from '@/test/fixtures'
+import { viewport } from '@/test/viewport'
 import type { SeatSpec, Topology } from '@/types/api'
 
 const map = () => screen.findByRole('region', { name: 'Team map' })
@@ -78,6 +79,7 @@ describe('row D — the seat inspector and the request dock', () => {
 
   // a guard: RJSF's form wrote no default either (`skipDefaults`); the hand-built form must keep it so
   test('D3 opening and closing a seat writes nothing into it', async () => {
+    viewport(1440) // from xl the control is "Close seat"; below it, "Back to request" (row N1)
     const { user } = renderAt('/new')
     await user.click(await seatNode('librarian_io'))
     await user.click(within(await seatForm('librarian_io')).getByRole('button', { name: 'Close seat' }))
