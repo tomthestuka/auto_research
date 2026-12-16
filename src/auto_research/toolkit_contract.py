@@ -324,9 +324,9 @@ class DataSet(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    bucket: str = Field(strict=True, description="The store bucket holding the product.")
-    kind: str = Field(strict=True, description="The product's kind, as its recipe names it.")
-    subject: str = Field(strict=True, description="The product's subject, as its recipe names it.")
+    bucket: str = Field(description="The store bucket holding the product.")
+    kind: str = Field(description="The product's kind, as its recipe names it.")
+    subject: str = Field(description="The product's subject, as its recipe names it.")
 
     @field_validator("bucket", "kind", "subject")
     @classmethod
