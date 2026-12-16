@@ -20,6 +20,13 @@ needs_servers = pytest.mark.skipif(
 RUN = "run-launch"
 
 
+async def _pins_not_under_test(*_args, **_kwargs):
+    """The launch's data set pinning (``runtime.bind_run_data_sets``) reads the configured store's catalog
+    with its admin login, as ``start_run_stores`` does: a test that stubs the store launch step stubs it
+    too, so a deterministic test on the repository's configuration needs no store secret (module
+    data_sets: the configured toolkit declares data sets since 2026-12-15)."""
+
+
 def _declare_store(make_store, tmp_path):
     """A throwaway store declared beside the fixture toolkit (the reconciler judges products against
     the declared toolkits), its buckets made, as the migration makes the real one's."""
@@ -120,6 +127,7 @@ def test_run_research_takes_its_launch_through_the_seam(monkeypatch, tmp_path):
             calls.append("end")
             await super().end()
 
+    monkeypatch.setattr(runtime, "bind_run_data_sets", _pins_not_under_test)
     monkeypatch.setattr(runtime, "start_run_stores", started)
 
     async def refuse(**_):
@@ -335,6 +343,7 @@ def test_the_live_cells_skip_on_a_store_that_is_not_ready_and_fail_on_anything_e
     async def not_ready(run_id, held, monitor):
         raise runtime.StoreNotReady("store db is not ready: store_servers: not answering: gateway")
 
+    monkeypatch.setattr(runtime, "bind_run_data_sets", _pins_not_under_test)
     monkeypatch.setattr(runtime, "start_run_stores", not_ready)
     with pytest.raises(pytest.skip.Exception, match="launch step.*store_servers: not answering"):
         asyncio.run(cell())
@@ -478,6 +487,7 @@ def test_the_preflight_reads_each_seat_of_the_launchs_topology_beside_the_templa
     async def started(run_id, held, monitor):  # the store servers are not under test here
         return None
 
+    monkeypatch.setattr(runtime, "bind_run_data_sets", _pins_not_under_test)
     monkeypatch.setattr(runtime, "start_run_stores", started)
     read: list[dict] = []
 
