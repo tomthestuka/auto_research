@@ -1384,13 +1384,22 @@ team: the run-only definition `colead` (`config/units/colead.yaml`: model role `
   raises `roles.VerdictUnfiled` (a budget spent, or a stop without `turn_end`). At the turn's start
   (`LinkReviews._begin`) the place `submission` is bound to the tree (`units.reach.bind_submission`) and
   recorded on `unit.turn.start` as `reach: {submission, base}` (`Unit._turn_start_fields`); its opener
-  over that reach, a registry of its shell's tools only (no toolkit tool: what it runs is navigation),
-  an unstarted `PersistentSandbox` carrying its shell (no REPL: a REPL pins a toolkit view at a commit,
+  over that reach, a registry of its shell's tools only (`_ReviewRegistry`: no toolkit tool, what it runs is
+  navigation; its shell's root, `root_of`, the submitted tree), an unstarted `PersistentSandbox` carrying its shell (no REPL: a REPL pins a toolkit view at a commit,
   the base, never the submitted tree; main told). The shell (`_ReviewShell`) starts once, at the turn's
-  first shell call (a start that fails raises `ShellStartFailed`: the review turn's recorded failure, answered to the holder as `VerdictUnfiled` stop `infrastructure`, no submission spent; main's ruling, row C1-fix), jailed over the reach without network, the tree read-only and on its `PYTHONPATH`, in the
-  changed package's environment (`_package_environment`); a tree holding a store tool first starts a
+  first shell call (a start that fails raises `ShellStartFailed`: the review turn's recorded failure, answered to the holder as `VerdictUnfiled` stop `infrastructure`, no submission spent; main's ruling, row C1-fix), jailed over the reach without network, the tree read-only and on its `PYTHONPATH`; its server runs in
+  the toolkit's default environment (`SandboxSettings.environment`, which carries the server's own `mcp`, as
+  every unit's shell does) and each `bash_exec` in the changed package's environment
+  (`_package_environment`, set as the sandbox's `use_env` state `shell_environment` when it differs; the
+  backend wraps the command there with the submitted tree on `PYTHONPATH`, `react._in_environment`; a
+  `use_env` with no name returns the shell to the default, accepted; row CS1); a tree holding a store tool first starts a
   throwaway CI store (`store.ci.CIStore`, the brief's validation records copied in, its socket folder
-  bound, its relay plugin in `/tmp/ar-ci-plugins`, `AR_CI_PLUGINS`). At the turn's end (`_end`) the
+  bound, its relay plugin in `/tmp/ar-ci-plugins`, `AR_CI_PLUGINS`). The shell's start and close run in one
+  host task of its own (`units.wiring._host_shell`, its `_make`/`_client` handle shape; row CS2: an MCP
+  client's cancel scope is left by the task that entered it): the CI store (held before its start), the
+  plugin file and the client built in a thread, the client started under `shell_start_s`, held until
+  `_ReviewShell.close`, then shut down and the store stopped, all in that task; `close` sets the stop, cuts a
+  start still under way and awaits the task shielded. At the turn's end (`_end`) the
   shell and its CI store stop, the opener closes, the shell's home and the unit's `/tmp` are removed and
   the place is unbound; a cleanup fault is recorded (`colead.cleanup_failed`), never raised over the turn's
   verdict. `LinkReviews.close` closes the unit's driver too (an agent runtime's kept session). Measured: a
@@ -2295,3 +2304,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   passes `space`; `Unit._default_prompt` passes `retire=`; `units.wiring` `_wire_retire` (wiring step 9: the space
   check on every executing unit's storing calls, the retire context) and `retirers(run)`.
 - 2026-12-08 — Module retire, review fixes F1, F2a, F3, F4, F6: `retirers(run)` names only holders live on the run's quick channel (neither stopped nor unwired), and a storing call refused for space in a unit holding `retire` tells it to call `store_space` (`space_refusal(..., own=)`; F6). F1, F2a, F3, F4 are the store's and the tools' (`store/DOCS.md`, `agents/DOCS.md`).
+- 2026-12-16 — Module colead_shell, rows CS2 and CS1 (S7: every review failed `ShellStartFailed`, `No module named 'mcp'`, then `colead.cleanup_failed`, cancel scope in a different task): the review shell starts and closes in one host task (`_ReviewShell` over `wiring._host_shell`, the CI store stopped in that task); its server runs in the toolkit's default environment and each command in the changed package's (`shell_environment`), the submitted tree its shell's root (`_ReviewRegistry`).
