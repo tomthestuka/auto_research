@@ -790,7 +790,8 @@ gate process (host)                                    the CI test run (bwrap --
 - **The sweep** (ruling E). After each run `CIStore.sweep()` lists every version and delete marker in
   the store; one no bracketed call wrote and the pipeline did not seed or copy in (a test's own write,
   a tool's thread or process writing after its call returned) fails the run (`layer_b.returns.store`,
-  "written outside a call").
+  "written outside a call"). A declared `ci.yaml` job's runs are not swept (R8-8, main's ruling A:
+  storelib's tests write through `produce` by design); see `sandbox/DOCS.md`.
 - **Validation data** (main's ruling after S9). The brief's `validation_data` records (`{store, bucket,
   key, version_id}`) are copied from the real store with its admin key, outside every jail, into each
   run's store before the run: the same bucket and key, the same metadata, a new version id; a
@@ -1340,3 +1341,4 @@ current behaviour; this list keeps each one-line.
   disk while caching) is `CIStore.copy_failures` (a seed) or `CopyFailed` (the prefetch, a validation copy),
   worded as such (L1's follow-up, closing the residual that charged it to the change); `_read_run_store` the
   one reading of the run's store's answer.
+- 2026-12-15 — R8-8: a declared job's store tests get a CI store, its runs unswept (main's ruling A).

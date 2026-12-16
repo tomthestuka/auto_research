@@ -1520,17 +1520,19 @@ async def _default_test_runner(
                                       *((environment.activate.parent,) if environment.activate else ())))
 
     from auto_research.store import ci
-    from auto_research.toolkit_contract import data_needs
+    from auto_research.toolkit_contract import data_needs, store_needs
 
     classes = target.test_classes
     # The data sets the launch pinned for the toolkit, seeded into a run's store on a test's request.
     data = _gate_data(target)
-    # A store tool in the tree under test (`writes`, or a `record` argument), or a test naming a data
-    # set (main's ruling Q6): each run of its package gets a throwaway store of its own, mirroring the
-    # configured one (`store.ci`); the real one stays out.
+    # A store tool in the tree under test (`writes`, or a `record` argument), a test naming a data set
+    # (main's ruling Q6), or a declared job's test taking the store fixture (R8-8): each run of its
+    # package (a declared job's: the first part of its test path) gets a throwaway store of its own,
+    # mirroring the configured one (`store.ci`); the real one stays out.
     tools = ci.store_tools(worktree, target)
-    store_packages = tools.packages | {f.split("/", 1)[0] for files in data_needs(target, root=worktree)[0].values()
-                                       for f in files}
+    store_packages = (tools.packages
+                      | {f.split("/", 1)[0] for files in data_needs(target, root=worktree)[0].values() for f in files}
+                      | {f.split("/", 1)[0] for f in store_needs(target, root=worktree)})
     mirror = ci.mirror_of(cfg) if store_packages else None
     # The brief's validation records are copied in from the real store before each run that has a
     # store (S9): a record the real store lacks fails `layer_b.validation_data` before any test runs.
@@ -1552,11 +1554,14 @@ async def _default_test_runner(
                     + "; ".join(unreachable) + ". The change was not judged; this lies outside it.")))
             return {"results": stopped, "findings": [], "deterministic": True, "determinism_detail": ""}
 
-    def _run(junit_path: str, paths: list[str] | None = None, *,
-             packages: frozenset[str] = frozenset()) -> tuple[int, str, dict[str, str], list[dict] | None]:
+    def _run(junit_path: str, paths: list[str] | None = None, *, packages: frozenset[str] = frozenset(),
+             sweep: bool = True) -> tuple[int, str, dict[str, str], list[dict] | None]:
         """One pytest run: ``(exit code, output, outcomes, what its store recorded of each call)``,
         the last ``None`` for a run without a store. ``packages``: the packages whose tests it holds;
-        it gets a store only when one of them declares a store tool (ruling C) or names a data set (Q6)."""
+        it gets a store only when one of them declares a store tool (ruling C), names a data set (Q6) or
+        is a declared job's taking the store fixture (R8-8). ``sweep``: whether the store is swept after
+        it (ruling E); a declared job's run is not (main's ruling A on R8-8: the toolkit's own frozen
+        checks, whose store helper's tests write through produce by design)."""
         with contextlib.ExitStack() as stack:
             ci_store = None
             if mirror is not None and packages & store_packages:
@@ -1588,7 +1593,9 @@ async def _default_test_runner(
                         f"the throwaway store did not answer a watched call ({unanswered.get('error', '')}). "
                         "The change was not judged; this lies outside it.")))
                 try:
-                    outside.extend(f"{v['bucket']}/{v['key']} version {v['version_id']}" for v in ci_store.sweep())
+                    if sweep:
+                        outside.extend(f"{v['bucket']}/{v['key']} version {v['version_id']}"
+                                       for v in ci_store.sweep())
                 except Exception as exc:  # noqa: BLE001 — the sweep could not list the store
                     raise _Stopped(CheckResult(name=INFRA_STORE_START, layer="B", passed=False, detail=(
                         f"the throwaway store could not be listed after the run ({type(exc).__name__}: {exc}). "
@@ -1687,7 +1694,7 @@ async def _default_test_runner(
             serial = itertools.count()
 
             def once(check: str, runs: list[tuple[str, list[str]]], marks: str, *, what: str, one: str,
-                     ignored: list[str], closing: str, selects: bool = False) -> None:
+                     ignored: list[str], closing: str, selects: bool = False, sweep: bool = True) -> None:
                 """Each of ``runs`` (``(label, paths)``) once, its ``marks`` selected, outside the
                 determinism maps, one pytest call per run (two packages' test files may share a name);
                 one check ``check`` for all of them, and the recorder's judgement of the watched tools
@@ -1706,7 +1713,8 @@ async def _default_test_runner(
                     # junit_logging=all: each failure's captured output travels with it in the report.
                     rc3, out3, map3, calls3 = _run(str(junit3), ["-m", marks, "-o", "junit_logging=all", *ignored,
                                                                   *paths],
-                                                   packages=frozenset(p.split("/", 1)[0] for p in paths))
+                                                   packages=frozenset(p.split("/", 1)[0] for p in paths),
+                                                   sweep=sweep)
                     texts = _junit_failures(junit3)
                     broken = [t for t, outcome in map3.items() if outcome not in ("PASSED", "SKIPPED")]
                     failing.update({t: texts.get(t, "") for t in broken})
@@ -1764,7 +1772,7 @@ async def _default_test_runner(
                 # its marks selected, over test paths outside every package (preflight toolkit_ci).
                 once(job.report_name, [(", ".join(job.tests), list(job.tests))], job.marks,
                      what=f"tests of the toolkit's CI job {job.name}",
-                     one=f"a test of the toolkit's CI job {job.name}", ignored=[], selects=True,
+                     one=f"a test of the toolkit's CI job {job.name}", ignored=[], selects=True, sweep=False,
                      closing=(f"Make the job pass on the toolkit's branch (its tests or its {CI_FILE}), commit, "
                               "and launch again." if on_base else
                               f"Make the change keep the toolkit's CI job {job.name} passing (its {CI_FILE})."))

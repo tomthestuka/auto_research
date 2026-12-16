@@ -840,12 +840,8 @@ def data_needs(contract: "ToolkitContract | None" = None,
     marker = contract.test_classes.data
     needs: dict[str, list[str]] = {}
     problems: list[str] = []
-    ci = (_CI or {}).get(contract.name) or read_ci(contract)
     sources = [p for package in contract.packages(root) for p in sorted((root / package).rglob("*.py"))]
-    for test_path in (job_path for job in (() if ci.problem else ci.jobs) for job_path in job.tests):
-        where = root / test_path
-        sources += sorted(where.rglob("*.py")) if where.is_dir() else [where] if where.suffix == ".py" else []
-    for path in dict.fromkeys(sources):
+    for path in dict.fromkeys([*sources, *_job_sources(contract, root)]):
         if path.is_file():
             try:
                 tree = ast.parse(path.read_bytes())
@@ -877,6 +873,53 @@ def data_needs(contract: "ToolkitContract | None" = None,
                 if rel not in needs.setdefault(first.value, []):
                     needs[first.value].append(rel)
     return needs, problems
+
+
+def _job_sources(contract: ToolkitContract, root: Path) -> list[Path]:
+    """The Python files under the test paths of the jobs ``contract``'s ``ci.yaml`` declares (the
+    declaration the launch bound, else read from its HEAD; none when it does not read), in ``root``."""
+    ci = (_CI or {}).get(contract.name) or read_ci(contract)
+    sources: list[Path] = []
+    for test_path in (job_path for job in (() if ci.problem else ci.jobs) for job_path in job.tests):
+        where = root / test_path
+        sources += sorted(where.rglob("*.py")) if where.is_dir() else [where] if where.suffix == ".py" else []
+    return sources
+
+
+#: The toolkit conftest's fixtures that give a test the throwaway store (``seed`` takes ``store``).
+STORE_FIXTURES = ("store", "seed")
+
+
+def store_needs(contract: "ToolkitContract | None" = None, root: Path | None = None) -> list[str]:
+    """The files, relative to ``root`` (default the contract's root), under the test paths of the jobs the
+    toolkit's ``ci.yaml`` declares whose tests take the throwaway store: a function with a parameter named
+    one of :data:`STORE_FIXTURES`, or a ``usefixtures(...)`` naming one, read statically as
+    :func:`data_needs` reads its marks (no test collected or imported; a source that does not parse is
+    skipped). The CI pipeline gives such a job's runs a throwaway store, as it gives one to a package
+    declaring a store tool (main's ruling 2026-12-15, closing R8-8)."""
+    import ast
+
+    contract = contract or toolkit()
+    root = Path(root) if root is not None else contract.root
+    out: list[str] = []
+    for path in dict.fromkeys(_job_sources(contract, root)):
+        try:
+            tree = ast.parse(path.read_bytes()) if path.is_file() else None
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
+            tree = None
+        if tree is None:
+            continue
+        for node in ast.walk(tree):
+            takes = (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                     and any(a.arg in STORE_FIXTURES for a in (*node.args.posonlyargs, *node.args.args,
+                                                                *node.args.kwonlyargs)))
+            uses = (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "usefixtures"
+                    and any(isinstance(a, ast.Constant) and a.value in STORE_FIXTURES for a in node.args))
+            if takes or uses:
+                out.append(str(path.relative_to(root)))
+                break
+    return out
 
 
 def check_toolkit_data_sets() -> None:

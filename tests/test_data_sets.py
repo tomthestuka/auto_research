@@ -477,17 +477,18 @@ _JOB_DATA_TEST = ('import json\nimport os\nimport socket\n\nimport pytest\n\n\n@
                   '    assert answer["record"]["key"].endswith("/recipe.json"), answer\n')
 
 
-def _job_repo(tmp_path, env: str | None = None):
-    """A toolkit whose package has a data test on ``demo_rows`` and whose declared job ``support`` (in
-    ``env``, default the contract's) has one too; bound as a launch binds it, ``demo_rows`` pinned."""
+def _job_repo(tmp_path, env: str | None = None, job_files: dict[str, str] | None = None, package_data: bool = True):
+    """A toolkit whose package has a data test on ``demo_rows`` (unless ``package_data`` is false) and whose
+    declared job ``support`` (in ``env``, default the contract's) runs ``job_files`` (default one data test
+    on ``demo_rows``); bound as a launch binds it."""
     from tests.fixtures.toolkit import ROOT_CONFTEST
     from tests.test_gate_returns import _CLEAN_TOOL, _DATA_TEST as PACKAGE_DATA_TEST, _bind_repo, _repo
 
     job = "jobs:\n  - name: support\n    tests: [support/tests/]\n" + (f"    env: {env}\n" if env else "")
+    files = job_files if job_files is not None else {"support/tests/test_job_set.py": _JOB_DATA_TEST}
     repo = _repo(tmp_path, *_CLEAN_TOOL, base_files={
-        "conftest.py": ROOT_CONFTEST, "ci.yaml": job, "support/__init__.py": "",
-        "support/tests/__init__.py": "", "support/tests/test_job_set.py": _JOB_DATA_TEST},
-        extra_files={"demo_utils/tests/test_rows.py": PACKAGE_DATA_TEST})
+        "conftest.py": ROOT_CONFTEST, "ci.yaml": job, "support/__init__.py": "", "support/tests/__init__.py": "",
+        **files}, extra_files={"demo_utils/tests/test_rows.py": PACKAGE_DATA_TEST} if package_data else None)
     _bind_repo(repo)
     return repo
 
@@ -691,3 +692,81 @@ def test_a_full_disk_while_caching_is_the_pipelines_infrastructure_never_the_cha
     assert "No space left on device" in check.detail and named in check.detail, check.detail
     assert "did not answer" not in check.detail and "lies outside it" in check.detail, check.detail
     assert (runs == []) is (route != "seed"), runs
+
+
+# ── R8-8 (main's ruling 2026-12-15): a declared job's store tests get a throwaway store ──────────
+
+
+_STORE_FIXTURE = ("import os\n\nimport pytest\n\n\n@pytest.fixture\ndef store():\n"
+                  "    if not os.environ.get('TOOLKIT_STORE'):\n        pytest.skip('store: TOOLKIT_STORE is unset')\n"
+                  "    return {'store': os.environ['TOOLKIT_STORE']}\n")
+
+
+@pytest.mark.parametrize("test, named", [
+    ("def test_x(store):\n    pass\n", True),
+    ("def test_x(tmp_path, *, seed):\n    pass\n", True),
+    ("import pytest\n\n\n@pytest.mark.usefixtures('store')\ndef test_x():\n    pass\n", True),
+    ("def test_x(tmp_path):\n    store = 1\n", False),
+], ids=["store", "seed", "usefixtures", "a_local_name"])
+def test_a_declared_jobs_test_taking_the_store_fixture_is_found_statically(tmp_path, test, named):
+    """R8-8: ``store_needs`` names each file under a declared job's test paths whose tests take the
+    throwaway store (the toolkit conftest's ``store`` or ``seed`` fixture), read as ``data_needs`` reads
+    its marks; a package's tests are not its (a package gets a store from its store tools)."""
+    root = _toolkit(tmp_path, _JOBS, extra={"support/tests/test_store.py": test,
+                                            "demo_utils/tests/test_pkg.py": "def test_p(store):\n    pass\n"})
+    contract = toolkit_contract.bind(_config(root))[0]
+    assert toolkit_contract.store_needs(contract) == (["support/tests/test_store.py"] if named else [])
+
+
+_JOB_STORE_TEST = ("import os\n\n\ndef test_the_job_has_the_store(store):\n"
+                   "    assert store['store'] == os.environ['TOOLKIT_STORE']\n"
+                   "    assert os.environ.get('AWS_ACCESS_KEY_ID') and os.environ.get('PGUSER')\n")
+
+
+@pytest.mark.slow
+def test_a_declared_jobs_store_test_runs_against_a_throwaway_store_and_never_skips(
+        tmp_path, store_config, monkeypatch):
+    """R8-8: a declared job whose tests take the store fixture gets a throwaway CI store, as a package
+    declaring a store tool does, so its store test runs (it skipped before, and the job then passed no
+    test)."""
+    from auto_research.sandbox import gate
+    from tests.test_gate_returns import _gate
+
+    outcomes, parse = [], gate._parse_junit_outcomes
+    monkeypatch.setattr(gate, "_parse_junit_outcomes", lambda path: outcomes.append(parse(path)) or outcomes[-1])
+    repo = _job_repo(tmp_path, package_data=False, job_files={
+        "support/tests/conftest.py": _STORE_FIXTURE, "support/tests/test_job_store.py": _JOB_STORE_TEST})
+    report = _gate(repo)
+    job = next(c for c in report.layer_b if c.name == "toolkit.support")
+    assert job.passed and report.passed, (job.detail, report.reason)
+    ran = {t: o for run in outcomes for t, o in run.items() if "test_the_job_has_the_store" in t}
+    assert ran and set(ran.values()) == {"PASSED"}, ran
+
+
+_JOB_WRITES = ("import boto3\n\n\ndef test_the_helper_writes_the_store_itself(store):\n"
+               "    boto3.client('s3').put_object(Bucket='alpha', Key='helper/x.txt', Body=b'x')\n")
+
+
+@pytest.mark.slow
+def test_a_declared_jobs_own_writes_are_not_swept_while_the_changes_tests_still_are(tmp_path, store_config,
+                                                                                      real_store):
+    """R8-8, main's ruling A: a declared job's runs get no final sweep (the toolkit's own frozen checks;
+    storelib's tests write through produce by design), so a write its test makes outside every tool call
+    fails nothing. The change's own tests keep the sweep (``test_a_version_written_outside_every_call_fails_the_run``)."""
+    from tests.test_gate_returns import _gate
+
+    repo = _job_repo(tmp_path, package_data=False, job_files={
+        "support/tests/conftest.py": _STORE_FIXTURE, "support/tests/test_job_writes.py": _JOB_WRITES})
+    report = _gate(repo)
+    assert report.passed, [(c.name, c.detail) for c in report.layer_b if not c.passed]
+    assert "layer_b.returns.store" not in {c.name for c in report.layer_b}
+    # The change's own test writing the same way still fails the change.
+    (tmp_path / "own").mkdir()
+    own = _store_repo(tmp_path / "own", _tool(), "    res = 1\n", _WRITES, extra_files={
+        "demo_utils/tests/test_own_writes.py": "import boto3\n\n\ndef test_own_writes():\n"
+        "    boto3.client('s3').put_object(Bucket='alpha', Key='helper/y.txt', Body=b'y')\n"})
+    from tests.test_gate_store import _run as gate_run
+
+    swept = gate_run(own, [real_store["plain"]])
+    check = next(c for c in swept.layer_b if c.name == "layer_b.returns.store")
+    assert not check.passed and "alpha/helper/y.txt" in check.detail and not swept.passed, check

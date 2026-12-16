@@ -1522,7 +1522,13 @@ with the runtime's own functions, as Layer-B checks:
   `recurring` one counts against the submission budget (likely to recur until a human acts, so the
   link's caps bound the retries); neither is judged against the change. A run
   that cannot be judged (its store, or the brief's data) ends Layer B with that one check. A run gets a store only when its packages include
-  one declaring a store tool (ruling C) or one whose tests name a data set (main's ruling Q6). The test
+  one declaring a store tool (ruling C) or one whose tests name a data set (main's ruling Q6), or it is a
+  declared `ci.yaml` job's whose tests take the toolkit's `store` or `seed` fixture
+  (`toolkit_contract.store_needs`, read statically; R8-8, main's ruling 2026-12-15), so storelib's store
+  tests run in their declared job. **A declared job's runs are not swept** (main's ruling A): they are the
+  toolkit's own frozen checks, and storelib's tests write through `produce` by design; the change's own
+  tests and the regression runs keep the sweep (ruling E). Residual: a changed tool that leaks a write
+  outside its call only during a declared job's run is not caught there. The test
   run reaches the store as the toolkit's tools do (`AWS_*`, `PG*`, `TOOLKIT_STORE`; `store/DOCS.md`
   "CI"), and a test asks for a pinned data set, or stages synthetic bytes, through `TOOLKIT_STORE_SEED`;
   no data folder is bound into the jail. Limits: only what the watched calls write is judged (a test's own
@@ -2691,3 +2697,6 @@ says otherwise.
   timeouts); `ci_test_rules` deleted (no production reader).
 - 2026-12-15 — `infrastructure.real_store` and `infrastructure.ci_copy` stated `recurring` under the existing
   refund policy (main's ruling 2026-12-15).
+- 2026-12-15 — R8-8 (main's ruling A): a declared job whose tests take the `store` or `seed` fixture
+  (`toolkit_contract.store_needs`) gets a throwaway CI store, its runs unswept (`_run(sweep=False)` from
+  `once(sweep=False)`); the change's tests and regression runs keep the sweep; residual named above.

@@ -449,6 +449,11 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   reading a named data set, `data("<name>")`). Methods: `is_package(name)`, `packages(root=None)`
   (top-level folders matching the glob), `owns(produced_by)` (the producer starts `<name>.`; the registry serves only keys `<name>.<package>.<tool>`), `key_problem(key, package)` (why a manifest key is outside the
   contract, or `None`).
+- `toolkit_contract.store_needs(contract=None, root=None) -> list[str]` — the files under the declared
+  `ci.yaml` jobs' test paths whose tests take the throwaway store (a parameter named one of
+  `STORE_FIXTURES`, `("store", "seed")`, or a `usefixtures(...)` naming one), read with `ast`; the gate
+  gives such a job a CI store (R8-8). `_job_sources(contract, root)` lists those paths' files, shared with
+  `data_needs`.
 - `toolkit_contract.data_needs(contract=None, root=None) -> (dict[str, list[str]], list[str])` — `({data set:
   [files]}, problems)`: every data mark in the toolkit's package sources and in the test paths of the
   jobs its `ci.yaml` declares (the bound declaration, else read from its HEAD; `root` the tree read,
@@ -651,3 +656,5 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-12-15 — Module data_sets, main's ruling M2: `toolkit_contract.data_needs` also reads the test paths of
   the toolkit's declared `ci.yaml` jobs, so preflight `toolkit_data_sets` refuses an undeclared mark there
   and the CI pipeline gives such a job a throwaway store seeding the pinned sets.
+- 2026-12-15 — R8-8 (main's ruling 2026-12-15): `toolkit_contract.store_needs` and `STORE_FIXTURES`; the
+  declared jobs' files read by `_job_sources` for both it and `data_needs`.
