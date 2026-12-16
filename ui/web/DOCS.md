@@ -280,14 +280,16 @@ null)` (idle for null), `useDesignSchemas()`, `useTemplates()`, `useChannels()`,
 stale).
 
 `useLinkActivity(runId, link | null)` (K3; `GET /api/runs/{id}/links/{link}/activity`, the id encoded whole; key
-`queryKeys.linkActivity`; refetched on each `link` update of that link in the store).
+`queryKeys.linkActivity`; fetched whole once, then each `link` update that moves the link's `last_seq` fetches only
+`?after=<the last_seq the data stands at>` and merges the entries by seq (a tool use gains its result in place); one
+fetch at a time, none while the whole fetch is in flight, none for an update that leaves `last_seq` alone).
 
 **`run/LinkPanel.tsx`** — `LinkPanel({runId, link, running, onOpenUnit})`, the content of the panel slot for `?link=<id>`
 (`RunPage` wraps it in a `FloatingPanel`, region `linkPanelLabel(link)` = "Link <n> <tool>"; an id the run does not
 hold reads "No coding link X in this run yet."). Header: label, status pill, spend, coder and toolkit. Tabs: **Brief**
-(`briefOf(holderSession, link)`: the item of the holder's `author_chain` call, matched by its `proposed_tool_name` to the
-link's tool, latest call wins; its science context, expected behaviour and observed issue; when the session holds no
-such call, it says so and shows the link line's facts), **Coder** (the activity: a `text` entry as markdown, a `tool`
+(`briefOf(holderSession, link)`: the item at `link.brief_index` of the `links` of the holder's `author_chain` call whose
+call id is `link.call` (as the server saw it filed); its science context, expected behaviour and observed issue; when no
+filing names the link or the session holds no such call, it says so and shows the link line's facts), **Coder** (the activity: a `text` entry as markdown, a `tool`
 entry collapsed under the tool's name with input and result inside), **CI** (each submission's gate and failing checks),
 **Review** (each submission's verdict and issues, "Open <co-lead>" opening its own session), **Commit** (the sha, else
 why none). It has no steer box.
@@ -504,7 +506,8 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   stream's `stop`, at most `min(24rem, 60%)` high with its list scrolling inside: each step as a list item (its time,
   its words, "+<elapsed>" from the request), "Stopping · <elapsed>" while the run closes, "Stopped at <time>" once it
   ended (collapsed: the steps behind the "Show steps" disclosure), "The run ended at <time>" when the run ended
-  while the stop still closed (no live timer), "The run refused the stop" when it did (steps shown); nothing before a
+  while the stop still closed (no live timer), and likewise when the server's stop state is `ended` (the run ended
+  another way: a failure or a finish the stop met; the `ended` step's text is the end's error); nothing before a
   stop or after `cleared`.
 - Selection is the URL's `?unit=<instance>` (a node, the overseer chip) or `?link=<id>` (a coding link's node): the
   panel in a `FloatingPanel`, keyed on the selection (focus returns to the node that opened the current panel; the
@@ -906,3 +909,7 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
   (`data-beside`); the panel frame is keyed on its selection, the overseer chip closes its panel; the launched
   question lives in `sessionStorage`; a 404 ahead of a launching run's ledger shows loading, then the launch;
   the setup clears the saved split layouts; narrow-width tests added.
+- 2026-12-17 — Review fixes of ui_launch_nav, after the server's: the Brief tab picks the item of the call that filed
+  the link (`link.call`, `link.brief_index`), not the first brief naming its tool; `useLinkActivity` fetches the whole
+  once, then `?after=` when `link.last_seq` moves, merging by seq; the stop state `refused` is gone (the server's
+  `ended`: the card reads "The run ended"). Types regenerated.

@@ -1,7 +1,7 @@
 // A run's stop in progress (row S2 of ui_launch_nav): the stream's `stop` as the steps the run took, over the map.
 // Each step with its time and how long after the request; while the run closes, how long it has been closing;
-// "Stopped at <time>" once it ended (collapsed, its steps behind a disclosure); a refused stop with the run's reply; a
-// run that ended while the stop still closed reads its end, with no running timer. The card is as tall as half the map
+// "Stopped at <time>" once it ended stopped (collapsed, its steps behind a disclosure); "The run ended at <time>" when
+// the run ended another way (a failure or a finish the stop met) or ended while the stop still closed, with no timer. The card is as tall as half the map
 // at most, its list scrolling inside. Nothing before a stop and after a resume (the store holds none then).
 import { useState } from 'react'
 import { ChevronDown } from 'lucide-react'
@@ -30,18 +30,17 @@ export function Stopping({ runId, running }: { runId: string; running: boolean }
   const first = stop.steps[0]?.at
   const ended = stop.steps.find((s) => s.kind === 'ended')
   const closing = (stop.state === 'requested' || stop.state === 'stopping') && running
-  const finished = stop.state === 'stopped' || (!closing && stop.state !== 'refused')
+  const finished = !closing
   const last = ended?.at ?? stop.steps.at(-1)?.at
-  // a finished stop shows its steps on request; one in progress or refused shows them
+  // a stop that finished shows its steps on request; one in progress shows them
   const steps = !finished || open
   return (
     <section aria-label="Stopping" className="pointer-events-auto absolute top-14 left-3 z-20 flex max-h-[min(24rem,60%)] w-80 max-w-[calc(100%-1.5rem)] flex-col rounded-xl border bg-background/95 px-3.5 py-2.5 text-[12.5px] shadow-sm backdrop-blur">
       <p className="flex shrink-0 items-center gap-2 font-medium">
         <span className="min-w-0 flex-1">
           {stop.state === 'stopped' ? `Stopped at ${clock(last)}`
-            : stop.state === 'refused' ? 'The run refused the stop'
-              : closing ? <>Stopping · <span className="tabular-nums">{durationSince(first, now) ?? '0s'}</span></>
-                : `The run ended at ${clock(last)}`}
+            : closing ? <>Stopping · <span className="tabular-nums">{durationSince(first, now) ?? '0s'}</span></>
+              : `The run ended at ${clock(last)}`}
         </span>
         {finished && (
           <button

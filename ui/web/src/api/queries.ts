@@ -1,8 +1,8 @@
 // react-query hooks and keys (row F).
 import { useQueryClient, useQuery, type UseQueryResult } from '@tanstack/react-query'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { useRunView } from '@/store/runView'
-import type { Channel, DesignSchemas, LinkActivity, Models, RunListItem, Templates, Topology, UnitSession } from '@/types/api'
+import type { Channel, DesignSchemas, LinkActivity, LinkEntry, Models, RunListItem, Templates, Topology, UnitSession } from '@/types/api'
 import * as api from './client'
 
 export const queryKeys = {
@@ -52,19 +52,49 @@ export function useSession(runId: string, instance: string | null): UseQueryResu
   })
 }
 
-/** One link's coder activity; idle while no link is chosen. Each `link` update of that link (its status, spend and
- *  submissions move as the coder works) refetches it. */
+/** One link's coder activity; idle while no link is chosen. Fetched whole once; then each `link` update that moves the
+ *  link's `last_seq` (its latest coder line) fetches only what came after the one the data stands at (`?after=`) and
+ *  merges it by entry seq (a tool use completes in place). One fetch at a time, in order. */
 export function useLinkActivity(runId: string, link: string | null): UseQueryResult<LinkActivity> {
   const client = useQueryClient()
-  const update = useRunView((s) => (link === null ? undefined : s.runs[runId]?.links[link]))
-  useEffect(() => {
-    if (link !== null) void client.invalidateQueries({ queryKey: queryKeys.linkActivity(runId, link), exact: true })
-  }, [client, runId, link, update])
-  return useQuery({
-    queryKey: queryKeys.linkActivity(runId, link ?? ''),
-    queryFn: () => api.getLinkActivity(runId, link as string),
+  const lastSeq = useRunView((s) => (link === null ? null : (s.runs[runId]?.links[link]?.last_seq ?? null)))
+  const key = queryKeys.linkActivity(runId, link ?? '')
+  // the `last_seq` the held data stands at (read when its whole fetch started), and the fetches' queue
+  const at = useRef<number | null>(null)
+  const queue = useRef<Promise<void>>(Promise.resolve())
+  const query = useQuery({
+    queryKey: key,
+    queryFn: () => {
+      at.current = useRunView.getState().runs[runId]?.links[link as string]?.last_seq ?? 0
+      return api.getLinkActivity(runId, link as string)
+    },
     enabled: link !== null,
   })
+  const loaded = query.isSuccess
+  useEffect(() => {
+    if (link === null || !loaded || lastSeq === null || at.current === null || lastSeq <= at.current) return
+    const from = at.current
+    at.current = lastSeq
+    queue.current = queue.current.then(async () => {
+      try {
+        const more = await api.getLinkActivity(runId, link, from)
+        client.setQueryData<LinkActivity>(key, (held) => (held ? { ...held, entries: merged(held.entries, more.entries) } : more))
+      } catch {
+        // a miss leaves a gap: read the whole again
+        at.current = null
+        void client.invalidateQueries({ queryKey: key, exact: true })
+      }
+    })
+    // `key` is `runId` and `link`
+  }, [client, runId, link, loaded, lastSeq])
+  return query
+}
+
+/** `held` with `more` in it: an entry of the same seq is replaced (a tool use gains its result), the rest appended; in seq order. */
+function merged(held: LinkEntry[], more: LinkEntry[]): LinkEntry[] {
+  const bySeq = new Map(held.map((e) => [e.seq, e]))
+  for (const e of more) bySeq.set(e.seq, e)
+  return [...bySeq.values()].sort((a, b) => a.seq - b.seq)
 }
 
 // Design data does not change while the UI server runs.

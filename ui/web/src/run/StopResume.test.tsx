@@ -129,6 +129,17 @@ describe('the Stopping card', () => {
     expect(within(card).getByRole('list').className).toMatch(/overflow-y-auto/)
   })
 
+  test('a stop the run met with another end reads "The run ended", its steps behind the disclosure', async () => {
+    const { user, conn } = await openRun('/runs/r-live')
+    conn.send('run', 399, { state: 'failed', cost_usd: 1 })
+    conn.send('stop', 400, { state: 'ended', steps: [...steps, step('ended', '2026-12-07T10:40:09Z', { text: 'the model API went away' })] })
+    const card = await screen.findByRole('region', { name: 'Stopping' })
+    expect(card).toHaveTextContent(/The run ended at/)
+    expect(within(card).queryByRole('listitem')).not.toBeInTheDocument()
+    await user.click(within(card).getByRole('button', { name: 'Show steps' }))
+    expect(card).toHaveTextContent('The run ended: the model API went away')
+  })
+
   test('once stopped it collapses to "Stopped at" with a disclosure for the steps', async () => {
     const { user, conn } = await openRun('/runs/r-live')
     conn.send('stop', 400, { state: 'stopped', steps: [...steps, step('ended', '2026-12-07T10:40:09Z')] })
