@@ -114,6 +114,21 @@ def test_a_tool_use_left_unanswered_by_a_stop_takes_no_result_of_the_restored_se
     assert [(e["tool"], e["result"]) for e in entries] == [("Bash", None), ("Read", "contents of a.py")]
 
 
+def test_a_result_is_shown_against_the_call_its_id_names_though_an_earlier_call_stayed_unanswered(tmp_path, monkeypatch):
+    """Row R3 (module ui_launch_nav): an interrupted call before an answered one, in one session; the result
+    carries its call's id, so it is shown against that call and the first stays without one. A line pair
+    without ids (a ledger written before) keeps the pairing in order."""
+    entries = _activity(
+        tmp_path, monkeypatch, *_open_lines(),
+        ("coder.tool_use", "coder", {**TAGS, "id": "c1", "tool": "Bash", "input": "sleep 100"}),
+        ("coder.tool_use", "coder", {**TAGS, "id": "c2", "tool": "Read", "input": "a.py"}),
+        ("coder.tool_result", "coder", {**TAGS, "tool_use_id": "c2", "text": "contents of a.py"}),
+        ("coder.tool_use", "coder", {**TAGS, "tool": "Grep", "input": "x"}),
+        ("coder.tool_result", "coder", {**TAGS, "text": "found x"}))
+    assert [(e["tool"], e["result"]) for e in entries] == [
+        ("Bash", None), ("Read", "contents of a.py"), ("Grep", "found x")]
+
+
 # ── F4: the landing again of a restored link is its approved submission ──────────────────────────────
 
 def _approved_submission() -> list[tuple[str, str | None, dict]]:

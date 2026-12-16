@@ -1396,6 +1396,9 @@ class RecordingLoopHost:
 
 TEXT = "the change is in the tree"
 
+#: The ids the vendor gives the two tool calls of a turn whose program has ``tool_calls`` set.
+TOOL_IDS = ("call_1", "call_2")
+
 
 class CoderProgram:
     """The vendor program, scripted: a turn answers :data:`TEXT` once ``release`` is set, and
@@ -1420,6 +1423,9 @@ class CoderProgram:
         self.hold_start: threading.Event | None = None
         #: The bring-up and close, in the order they happened.
         self.log: list[str] = []
+        #: Set for a turn that makes two tool calls, the first left unanswered (an interrupted call):
+        #: the vendor's call ids are :data:`TOOL_IDS`; only the second call is answered.
+        self.tool_calls = False
 
     def bring_up(self) -> None:
         """The program coming up: held while :attr:`hold_start` is unset, then counted."""
@@ -1454,11 +1460,18 @@ class ProgramClaudeClient:
             self.program.sent.append(message)
 
     async def receive_response(self):
-        from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock
+        from claude_agent_sdk import (
+            AssistantMessage, ResultMessage, TextBlock, ToolResultBlock, ToolUseBlock, UserMessage,
+        )
 
         while not self.program.release.is_set():
             await asyncio.sleep(0.005)
         failure = self.program.fail
+        if self.program.tool_calls:  # two calls; the result of the second only
+            yield AssistantMessage(content=[ToolUseBlock(id=i, name="Bash", input={"command": f"run {i}"})
+                                            for i in TOOL_IDS], model="m")
+            yield UserMessage(content=[ToolResultBlock(tool_use_id=TOOL_IDS[1], content=f"out of {TOOL_IDS[1]}",
+                                                       is_error=False)])
         if failure is None:
             yield AssistantMessage(content=[TextBlock(text=self.program.text)], model="m")
         self.in_turn = False
@@ -1508,6 +1521,12 @@ class ProgramCodexClient:
         def feed() -> None:
             self.program.release.wait()
             failure = self.program.fail
+            if self.program.tool_calls:  # two shell items; the first ended with no output (interrupted)
+                for item_id, output in zip(TOOL_IDS, (None, f"out of {TOOL_IDS[1]}")):
+                    notes.put(SimpleNamespace(method="item/completed", payload=SimpleNamespace(
+                        item=SimpleNamespace(type="commandExecution", id=item_id, command=f"run {item_id}",
+                                             exit_code=None if output is None else 0,
+                                             aggregated_output=output))))
             if failure is None:
                 notes.put(SimpleNamespace(method="item/completed", payload=SimpleNamespace(
                     item=SimpleNamespace(type="agentMessage", text=self.program.text))))

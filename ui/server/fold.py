@@ -681,14 +681,16 @@ class RunView:
 
 def link_activity(rows: Iterable[Mapping[str, Any]], link: str, after: int | None = None) -> LinkActivity | None:
     """The coder activity of link ``link`` (``<group>#<brief_id>``) read from ``rows``: its ``coder.text`` and
-    ``coder.tool_use`` lines in ledger order, each ``coder.tool_result`` attached to the oldest tool use of the link
-    still without a result in its session (the Claude runtime writes a tool's result as a line of its own; the Codex
-    runtime's tool use holds its own output). A session that starts again (``coder.session_start``, a
+    ``coder.tool_use`` lines in ledger order, each ``coder.tool_result`` attached to the tool use its ``tool_use_id``
+    names (the use's ``id``) while one of the session is still waiting for a result; a result with no such use, or
+    a ledger written without ids, takes the oldest use still without an id and without a result in its session
+    (the Claude runtime writes a tool's result as a line of its own; the Codex runtime's tool use holds its own
+    output). A session that starts again (``coder.session_start``, a
     ``pipeline.link.reopen``) answers no use of the one before: a tool the stop cut stays without a result.
     With ``after``, only the entries written or completed after that sequence (a result is the news of its use).
     ``None`` when the ledger has no such link."""
     group, _, brief = link.rpartition("#")
-    opened, entries, changed, waiting = False, [], [], []
+    opened, entries, changed, waiting, ids = False, [], [], [], {}
     for row in rows:
         event, data = row.get("event"), row.get("data") if isinstance(row.get("data"), Mapping) else {}
         if not isinstance(data, Mapping) or data.get("group") != group or data.get("brief_id") != brief:
@@ -706,8 +708,15 @@ def link_activity(rows: Iterable[Mapping[str, Any]], link: str, after: int | Non
                                      input=_text(data.get("input")), result=_text(data.get("text"))))
             changed.append(seq)
             waiting.append(len(entries) - 1)
+            if _text(data.get("id")):
+                ids[len(entries) - 1] = data["id"]
         elif event == "coder.tool_result" and waiting:
-            used = waiting.pop(0)
+            named = [i for i in waiting if _text(data.get("tool_use_id")) and ids.get(i) == data["tool_use_id"]]
+            plain = [i for i in waiting if i not in ids]
+            if not (named or plain):
+                continue
+            used = (named or plain)[0]
+            waiting.remove(used)
             entries[used] = entries[used].model_copy(update={"result": _text(data.get("text")),
                                                              "is_error": bool(data.get("is_error"))})
             changed[used] = seq if type(seq) is int else changed[used]
