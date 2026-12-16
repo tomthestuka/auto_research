@@ -21,6 +21,16 @@ def cap_text(text: str, limit: int) -> str:
     return text[:limit] + f"… [+{len(text) - limit:,} chars]"
 
 
+def link_of(monitor: Any | None) -> dict[str, Any]:
+    """The coding link a harness's monitor is tagged with (``merge_flow.LinkTagged``): its ``group`` and
+    ``link``, as ``coder.session_start`` names them, so the coder's booked calls (``cost.call``) carry
+    them; empty for an untagged monitor or a link not yet numbered."""
+    tags = getattr(monitor, "tags", None)
+    if not isinstance(tags, dict):
+        return {}
+    return {name: tags[name] for name in ("group", "link") if tags.get(name) is not None}
+
+
 async def emit(
     monitor: Any | None,
     event: str,
