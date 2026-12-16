@@ -1,36 +1,57 @@
 #!/usr/bin/env python3
 """The coder's stop gate for auto_research (bound by the dev-conventions plugin's coder gate).
 
-Runs, in the coder's checkout, the quick tier of every test file changed since the branch left main. A strict xfail
-that now passes (XPASS(strict): the row's code works before its marker comes off) counts as passing; every other
-failure or error fails the gate, its lines printed for the coder.
+Runs, in the coder's checkout, the quick tier of every test file changed since the branch left main (a module
+branch's tests included). Exit 0 passes; 1 fails with the lines the coder must fix; 3 is advisory (the plugin shows
+it once, then lets the coder finish): strict xfails still unbuilt (some may be other rows'), or source changed with
+no test selected.
+A strict xfail that now passes (XPASS(strict): the row's code works before its marker comes off) counts as passing.
 """
 import os
 import re
 import subprocess
 import sys
 
+
+def git(*args):
+    return subprocess.run(["git", *args], capture_output=True, text=True, cwd=root).stdout
+
+
 root = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True).stdout.strip()
-base = subprocess.run(["git", "merge-base", "HEAD", "main"], capture_output=True, text=True, cwd=root).stdout.strip()
-changed = subprocess.run(["git", "diff", "--name-only", f"{base}...HEAD", "--", "tests"],
-                         capture_output=True, text=True, cwd=root).stdout.split()
-files = [f for f in changed if re.search(r"(^|/)test_[^/]*\.py$", f) and os.path.exists(os.path.join(root, f))]
+base = git("merge-base", "HEAD", "main").strip()
+changed = git("diff", "--name-only", f"{base}...HEAD").split()
+files = [f for f in changed if re.search(r"^tests/(.*/)?test_[^/]*\.py$", f) and os.path.exists(os.path.join(root, f))]
 if not files:
+    if any(f.startswith("src/") for f in changed):
+        print("agent_gate: source changed since main but no test file did; name in your reply the tests that cover "
+              "your change and their result")
+        sys.exit(3)
     print("agent_gate: no test file changed since main; nothing to run")
     sys.exit(0)
 
 python = os.environ.get("AGENT_GATE_PYTHON") or os.path.expanduser("~/miniconda3/envs/auto_research/bin/python")
-cmd = [python, "-m", "pytest", *files, "-m", "not live and not slow", "-n", "2", "-q", "-rfE",
+cmd = [python, "-m", "pytest", *files, "-m", "not live and not slow", "-n", "2", "-q", "-rfEx",
        "-p", "no:cacheprovider"]
 run = subprocess.run(cmd, cwd=root, capture_output=True, text=True,
                      env={**os.environ, "PYTHONPATH": os.path.join(root, "src")})
 out = run.stdout + run.stderr
+lines = out.splitlines()
 if run.returncode == 5:
     print("agent_gate: no quick test in the changed files")
     sys.exit(0)
-bad = [l for l in out.splitlines() if l.startswith(("FAILED", "ERROR")) and "XPASS(strict)" not in l]
-if run.returncode not in (0, 1) or bad:
+failed = [l for l in lines if l.startswith(("FAILED", "ERROR"))]
+bad = [l for l in failed if "XPASS(strict)" not in l]
+summary = next((l for l in reversed(lines) if re.search(r"\d+ (passed|failed|xfailed|xpassed|error)", l)), "")
+ran_ok = run.returncode == 0 or (run.returncode == 1 and failed and not bad)
+if not ran_ok or not summary:
     print(f"agent_gate: quick tests of {len(files)} changed file(s) failed (exit {run.returncode}):")
-    print("\n".join(bad[:40] or out.splitlines()[-40:]))
+    print("\n".join(bad[:40] or lines[-40:]))
     sys.exit(1)
-print(f"agent_gate: quick tests of {len(files)} changed file(s) pass")
+xfailed = [l for l in lines if l.startswith("XFAIL")]
+if xfailed:
+    print(f"agent_gate: tests pass, but {len(xfailed)} strict xfail(s) are still unbuilt. If any is your row's, "
+          f"finish it; if all are other rows', finish again:")
+    print("\n".join(xfailed[:30]))
+    sys.exit(3)
+built = f", {len(failed)} strict xfail(s) now passing (their markers come off at the module's end)" if failed else ""
+print(f"agent_gate: quick tests of {len(files)} changed file(s) pass{built}")
