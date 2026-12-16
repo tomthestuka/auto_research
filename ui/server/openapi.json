@@ -802,6 +802,32 @@
         "additionalProperties": false,
         "description": "One coding link of a holder's coding pipeline (row K1 of ui_launch_nav): its coder, its CI, its co-lead\nand its submissions, folded from the lines the pipeline records with the link's `group` and `brief_id`.",
         "properties": {
+          "brief_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The brief's index in that call's `links`: its id's number less the number the call's first brief took (`first` of `pipeline.chain.filing`).",
+            "title": "Brief Index"
+          },
+          "call": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The holder's `author_chain` call that filed the link's brief (its call id: the `call` of `pipeline.chain.filing`); None when no filing names the link's group.",
+            "title": "Call"
+          },
           "coder": {
             "anyOf": [
               {
@@ -815,16 +841,9 @@
             "title": "Coder"
           },
           "colead": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The instance of its co-lead unit (`UnitUpdate.instance`), once the link has its number.",
-            "title": "Colead"
+            "description": "The instance of its co-lead unit (`UnitUpdate.instance`; the unit itself opens with the link).",
+            "title": "Colead",
+            "type": "string"
           },
           "commit": {
             "anyOf": [
@@ -860,7 +879,7 @@
             "title": "Id",
             "type": "string"
           },
-          "number": {
+          "last_seq": {
             "anyOf": [
               {
                 "type": "integer"
@@ -869,8 +888,14 @@
                 "type": "null"
               }
             ],
-            "description": "The link's number in the run (`coder.session_start`), None before its session started.",
-            "title": "Number"
+            "default": null,
+            "description": "The ledger sequence of the link's latest coder line (`coder.text`, `coder.tool_use`, `coder.tool_result`); None before any. A change tells the web there is activity to fetch (`?after=`).",
+            "title": "Last Seq"
+          },
+          "number": {
+            "description": "The link's number among its holder's links in the run: the count of the holder's `pipeline.link.open` lines up to its own, across the holder's turns (unique per holder, the number its co-lead's instance carries). Not the `link` its coder lines are tagged with, which restarts in each turn.",
+            "title": "Number",
+            "type": "integer"
           },
           "status": {
             "enum": [
@@ -1365,7 +1390,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "`requested`: the person's /stop (`hitl.command`); `accepted`: the run took it (`hitl.command.reply`); `unit_ended`: a unit's end (`unit.end`, in ledger order, leaf to root); `link_closed`: a holder's coding pipeline closed (`pipeline.chain.stopped`); `notice`: the run's notice to the human, the landing checklist (`hitl.notice`); `ended`: the run ended stopped (`run.end`).",
+            "description": "`requested`: the person's /stop (`hitl.command`); `accepted`: the run took it (`hitl.command.reply`); `unit_ended`: a unit's end (`unit.end`, in ledger order, leaf to root); `link_closed`: a holder's coding pipeline closed (`pipeline.chain.stopped`); `notice`: the run's notice to the human, the landing checklist (`hitl.notice`); `ended`: the run ended (`run.end`; its `text` the end's error): stopped, or, when a failure or a finish met the stop, as that status says.",
             "enum": [
               "requested",
               "accepted",
@@ -1429,12 +1454,12 @@
         "description": "A run's stop, step by step (row S1 of ui_launch_nav, user report 7): one entity per run, folded from the\n/stop command to the run's end. It never changes the run's own state (`RunUpdate.state` reads `running` until\nthe run's `run.end`). A `run.resume` ends it: the snapshot holds no stop, and the stream sends one last update\nwith state `cleared` and no steps, so a browser drops what it held.",
         "properties": {
           "state": {
-            "description": "`requested`: sent, the run has not answered; `stopping`: the run accepted it and is closing; `stopped`: the run ended stopped; `refused`: the run refused it (the last step's `text` is its reply); `cleared`: a resume ended the stop (the stream only).",
+            "description": "`requested`: sent, the run has not answered; `stopping`: the run accepted it and is closing (production accepts every /stop: one sent to a run already stopping or ending on a failure is answered so too); `stopped`: the run ended stopped; `ended`: the run ended another way (a failure or a finish the stop met; the last step's `text` is the end's error); `cleared`: a resume ended the stop (the stream only).",
             "enum": [
               "requested",
               "stopping",
               "stopped",
-              "refused",
+              "ended",
               "cleared"
             ],
             "title": "State",
@@ -2649,6 +2674,25 @@
             "schema": {
               "title": "Link",
               "type": "string"
+            }
+          },
+          {
+            "description": "Only the entries written or completed after this ledger sequence (a tool use whose result came after it is one).",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the entries written or completed after this ledger sequence (a tool use whose result came after it is one).",
+              "title": "After"
             }
           }
         ],
