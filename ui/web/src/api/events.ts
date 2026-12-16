@@ -1,5 +1,5 @@
 // The run's event stream (row F): native EventSource; its own reconnect sends Last-Event-ID.
-import type { Activity, ConversationEntry, RunUpdate, StreamError, UnitUpdate } from '@/types/api'
+import type { Activity, ConversationEntry, LinkUpdate, RunUpdate, StreamError, UnitUpdate } from '@/types/api'
 import { apiUrl } from './client'
 
 /** `ended`: the server sent the run's terminal `end` event (a finished run); `failed`: its terminal
@@ -10,6 +10,7 @@ export type RunEvent =
   | { type: 'run'; seq: number; data: RunUpdate }
   | { type: 'end'; seq: number; data: RunUpdate }
   | { type: 'unit'; seq: number; data: UnitUpdate }
+  | { type: 'link'; seq: number; data: LinkUpdate }
   | { type: 'conversation'; seq: number; data: ConversationEntry }
   | { type: 'activity'; seq: number; data: Activity }
   | { type: 'error'; seq: number; data: StreamError }
@@ -19,7 +20,7 @@ export interface StreamHandlers {
   onConnection(connection: Connection): void
 }
 
-const EVENT_TYPES = ['run', 'unit', 'conversation', 'activity', 'end', 'error'] as const
+const EVENT_TYPES = ['run', 'unit', 'link', 'conversation', 'activity', 'end', 'error'] as const
 /** The terminal events: the stream is over after either. */
 const TERMINAL: Record<string, Connection> = { end: 'ended', error: 'failed' }
 
