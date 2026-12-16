@@ -29,16 +29,18 @@ import { useLaunched } from '@/store/launched'
 import { usePalette } from '@/store/palette'
 import { isLaunching, useRunView } from '@/store/runView'
 import { draftKey, useSteerDraft } from '@/store/steerDraft'
-import type { ConversationEntry, RunListItem, StopUpdate, UnitUpdate } from '@/types/api'
+import type { ConversationEntry, LinkUpdate, RunListItem, StopUpdate, UnitUpdate } from '@/types/api'
 import { commandOf, runCommand } from './command'
 import { Dock, openQuery, waitingCount } from './Dock'
 import { Launching } from './Launching'
 import { REPORT_FILES, dateTime, reportFileUrl, showError, showReply } from './notify'
-import { RunMap } from './RunMap'
+import { LinkPanel, linkPanelLabel } from './LinkPanel'
+import { linkLabel, linkNodeId, RunMap } from './RunMap'
 import { SessionPanel } from './SessionPanel'
 import { Stopping } from './Stopping'
 
 const NO_UNITS: Record<string, UnitUpdate> = {}
+const NO_LINKS: Record<string, LinkUpdate> = {}
 const NO_ENTRIES: ConversationEntry[] = []
 
 /** The human channel in words. */
@@ -220,12 +222,15 @@ export function RunPage() {
 function RunView({ runId }: { runId: string }) {
   const [params, setParams] = useSearchParams()
   const selected = params.get('unit')
+  const linkId = params.get('link')
   const summary = useRunSummary(runId)
   const fetched = useRun(runId)
   const client = useQueryClient()
   const unitsById = useRunView((s) => s.runs[runId]?.units ?? NO_UNITS)
   const entries = useRunView((s) => s.runs[runId]?.conversation ?? NO_ENTRIES)
   const units = useMemo(() => Object.values(unitsById), [unitsById])
+  const linksById = useRunView((s) => s.runs[runId]?.links ?? NO_LINKS)
+  const links = useMemo(() => Object.values(linksById), [linksById])
   const [asking, setAsking] = useState<'stop' | 'resume' | null>(null)
   const [stopRequest, setStopRequest] = useState<StopRequest | null>(null)
   // the stream's last seq when Resume was sent: the thread's "resumed" divider after it ends the wait
@@ -239,14 +244,18 @@ function RunView({ runId }: { runId: string }) {
   const [handed, setHanded] = useState<{ text: string; seq: number } | null>(null)
 
   // History (module ui_launch_nav row N3): opening a panel from none pushes one entry (marked `state.panel`), choosing
-  // another agent replaces it, closing goes back one when the panel's entry was pushed, else replaces the URL: Back
-  // never walks through the agents opened, and a closed panel leaves no entry.
+  // another agent or link replaces it, closing goes back one when the panel's entry was pushed, else replaces the URL:
+  // Back never walks through the panels opened, and a closed panel leaves no entry. A link's node is `link:<id>`
+  // (`linkNodeId`, row K3): it opens `?link=<id>`, any other node `?unit=<instance>`.
   const navigate = useNavigate()
   const entryState = useLocation().state as { panel?: boolean } | null
   const pushed = entryState?.panel === true
-  const selecting = selected !== null
-  const select = useCallback((instance: string | null) => {
-    if (instance !== null) return setParams({ unit: instance }, selecting ? { replace: true, state: entryState } : { state: { panel: true } })
+  const selecting = selected !== null || linkId !== null
+  const select = useCallback((id: string | null) => {
+    if (id !== null) {
+      const next: Record<string, string> = id.startsWith('link:') ? { link: id.slice('link:'.length) } : { unit: id }
+      return setParams(next, selecting ? { replace: true, state: entryState } : { state: { panel: true } })
+    }
     if (pushed) void navigate(-1)
     else setParams({}, { replace: true })
   }, [entryState, navigate, pushed, selecting, setParams])
@@ -333,17 +342,34 @@ function RunView({ runId }: { runId: string }) {
   // Resume was sent and the thread has not yet shown the run's "resumed" divider
   const resuming = resumeFrom !== null && !entries.some((e) => e.kind === 'run' && e.run === 'resumed' && e.seq > resumeFrom)
   const unit = selected === null ? undefined : unitsById[selected]
+  const link = linkId === null ? undefined : linksById[linkId]
   // the unit whose question or report waits for the human, while the run can take an answer
   const asker = running ? (openQuery(entries)?.sender ?? null) : null
 
-  // the panel area renders what the selection chooses: the selected unit's session (a link's panel takes its own
-  // branch here); one `FloatingPanel` at a time, placed by `PanelSplit`
-  const panel = selected === null ? null : (
+  // the panel area renders what the selection chooses: a coding link's panel (row K3), else the selected unit's
+  // session; one `FloatingPanel` at a time, placed by `PanelSplit`
+  const waiting = waitingCount(entries)
+  const panel = linkId !== null ? (
+    <FloatingPanel
+      label={link ? linkPanelLabel(link) : 'Link'}
+      closeLabel="Close link"
+      backTo="Conversation"
+      waiting={waiting}
+      onClose={closeSession}
+      title={<span className="truncate text-foreground">{link ? linkLabel(link) : linkId}</span>}
+    >
+      {link ? (
+        <LinkPanel key={link.id} runId={runId} link={link} running={running} onOpenUnit={select} />
+      ) : (
+        <p className="px-4 py-3 text-[13px] text-muted-foreground">No coding link {linkId} in this run yet.</p>
+      )}
+    </FloatingPanel>
+  ) : selected === null ? null : (
     <FloatingPanel
       label={`Session ${selected}`}
       closeLabel="Close session"
       backTo="Conversation"
-      waiting={waitingCount(entries)}
+      waiting={waiting}
       onClose={closeSession}
       title={<>{unit && <StatusDot value={unit.status} live={running} />}<span className="truncate text-foreground">{selected}</span></>}
     >
@@ -366,7 +392,7 @@ function RunView({ runId }: { runId: string }) {
         id="run"
         map={launching ? <Launching runId={runId} /> : (
           <div className="relative flex min-h-0 min-w-0 flex-1">
-            <RunMap run={summary} units={units} selected={selected} onSelect={select} asker={asker} beside={panel !== null} />
+            <RunMap run={summary} units={units} links={links} selected={link ? linkNodeId(link.id) : selected} onSelect={select} asker={asker} beside={panel !== null} />
             <Stopping runId={runId} />
           </div>
         )}

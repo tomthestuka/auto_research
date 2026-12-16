@@ -1,7 +1,7 @@
 // Contract C, one typed call per endpoint (row F). URLs are absolute, built on window.location.origin.
 import { useAuth } from '@/store/auth'
 import type {
-  AnswerBody, Channel, DesignSchemas, Launched, Models, Problem, RunListItem, SteerBody, StatusBody,
+  AnswerBody, Channel, DesignSchemas, Launched, LinkActivity, Models, Problem, RunListItem, SteerBody, StatusBody,
   TalkReply, Templates, Topology, UnitSession,
 } from '@/types/api'
 import type { DesignCheck, DesignLaunch } from '@/types/view'
@@ -60,6 +60,10 @@ export async function listRuns(): Promise<RunListItem[]> { return get('/api/runs
 export async function getRun(runId: string): Promise<RunListItem> { return get(`/api/runs/${seg(runId)}`) }
 export async function getSession(runId: string, instance: string): Promise<UnitSession> {
   return get(`/api/runs/${seg(runId)}/units/${seg(instance)}/session`)
+}
+/** A coding link's coder activity in ledger order. The link id holds a `/` and a `#`: it is encoded whole. */
+export async function getLinkActivity(runId: string, link: string): Promise<LinkActivity> {
+  return get(`/api/runs/${seg(runId)}/links/${seg(link)}/activity`)
 }
 /** 201 → {run_id}; 409 → ApiError whose body is a `Duplicate`; 422 → ApiError whose body is `Problems`. */
 export async function launchRun(body: DesignLaunch): Promise<Launched> { return post('/api/runs', body) }

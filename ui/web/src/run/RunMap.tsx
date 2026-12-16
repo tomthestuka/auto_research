@@ -10,16 +10,28 @@ import { StatusDot, statusWords } from '@/common/StatusDot'
 import { cn } from '@/lib/utils'
 import { AgentMap } from '@/map/AgentMap'
 import type { MapEdge, MapNode } from '@/map/types'
-import type { RunListItem, UnitUpdate } from '@/types/api'
+import type { LinkUpdate, RunListItem, UnitUpdate } from '@/types/api'
 import type { UnitStatus } from '@/types/view'
 
 const STATUSES: UnitStatus[] = ['not_started', 'working', 'waiting', 'filed', 'failed', 'stopped']
 
-/** The tree's nodes and edges: units of kind `unit` and `colead` (a co-lead under its holder, its parent); `asker`,
- *  the sender of the question or report that waits for the human (`openQuery`), is marked `attention`. */
-export function treeOf(units: UnitUpdate[], attended = true, asker: string | null = null): { nodes: MapNode[]; edges: MapEdge[] } {
+/** A link's status as the unit status whose colour its card wears: in work (coding, checking, reviewing), filed
+ *  (committed, closed), stopped, failed. */
+export const LINK_COLOUR: Record<LinkUpdate['status'], UnitStatus> = {
+  coding: 'working', checking: 'working', reviewing: 'working', committed: 'filed', closed: 'filed', stopped: 'stopped', failed: 'failed',
+}
+
+/** The map node of a coding link: its id `link:<id>`, labelled "link <n> · <tool>". */
+export const linkNodeId = (id: string) => `link:${id}`
+export const linkLabel = (link: LinkUpdate) => `link ${link.number ?? '…'} · ${link.tool ?? '…'}`
+
+/** The tree's nodes and edges: units of kind `unit` and `colead`, and one node per coding link under its holder
+ *  (`links`). A co-lead whose `link` names a link held hangs from that link's node, never from its holder (its
+ *  `parent`, as production records it, is the holder); `asker`, the sender of the question or report that waits for
+ *  the human (`openQuery`), is marked `attention`. */
+export function treeOf(units: UnitUpdate[], attended = true, asker: string | null = null, links: LinkUpdate[] = []): { nodes: MapNode[]; edges: MapEdge[] } {
   const tree = units.filter((u) => u.kind === 'unit' || u.kind === 'colead')
-  const nodes = tree.map((u): MapNode => ({
+  const unitNodes = tree.map((u): MapNode => ({
     id: u.instance,
     label: u.instance,
     sublabel: u.model ? `${u.definition} · ${u.model}` : u.definition,
@@ -32,8 +44,25 @@ export function treeOf(units: UnitUpdate[], attended = true, asker: string | nul
     attention: asker !== null && u.instance === asker,
     since: u.since ?? null,
   }))
-  const edges = tree.filter((u) => u.parent).map((u) => ({ from: u.parent as string, to: u.instance, kind: 'solid' as const }))
-  return { nodes, edges }
+  const linkNodes = links.map((link): MapNode => ({
+    id: linkNodeId(link.id),
+    label: linkLabel(link),
+    sublabel: [link.coder, link.toolkit].filter(Boolean).join(' · ') || undefined,
+    status: LINK_COLOUR[link.status],
+    linkStatus: link.status,
+    costUsd: link.cost_usd ?? undefined,
+    definition: 'link',
+  }))
+  const held = new Set(links.map((l) => l.id))
+  const edges: MapEdge[] = [
+    ...tree.filter((u) => u.parent).map((u) => ({
+      from: u.kind === 'colead' && u.link && held.has(u.link) ? linkNodeId(u.link) : (u.parent as string),
+      to: u.instance,
+      kind: 'solid' as const,
+    })),
+    ...links.map((link) => ({ from: link.holder, to: linkNodeId(link.id), kind: 'solid' as const })),
+  ]
+  return { nodes: [...unitNodes, ...linkNodes], edges }
 }
 
 /** The overseer as a small chip: its status dot, name and cost, a button opening its inspector; what it does on
@@ -100,9 +129,11 @@ function Banner({ run }: { run: RunListItem }) {
 }
 
 
-export function RunMap({ run, units, selected, onSelect, asker = null, beside = false }: {
+export function RunMap({ run, units, links = [], selected, onSelect, asker = null, beside = false }: {
   run: RunListItem
   units: UnitUpdate[]
+  /** The coding links the stream sent: one node each. */
+  links?: LinkUpdate[]
   selected: string | null
   onSelect(id: string | null): void
   /** The unit waiting on the human (`openQuery`'s sender), if any. */
@@ -112,11 +143,11 @@ export function RunMap({ run, units, selected, onSelect, asker = null, beside = 
 }) {
   const live = run.state === 'running'
   const attended = run.attended !== false && run.channel !== 'none'
-  const { nodes, edges } = useMemo(() => treeOf(units, attended, asker), [units, attended, asker])
+  const { nodes, edges } = useMemo(() => treeOf(units, attended, asker, links), [units, attended, asker, links])
   const overseer = units.find((u) => u.kind === 'overseer')
   const counts = useMemo(() => {
     const n: Partial<Record<UnitStatus, number>> = {}
-    for (const node of nodes) if (node.status) n[node.status] = (n[node.status] ?? 0) + 1
+    for (const node of nodes) if (node.status && !node.linkStatus) n[node.status] = (n[node.status] ?? 0) + 1
     return n
   }, [nodes])
   const shown = STATUSES.filter((st) => counts[st])

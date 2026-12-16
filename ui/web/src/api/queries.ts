@@ -1,7 +1,8 @@
 // react-query hooks and keys (row F).
-import { useQuery, type UseQueryResult } from '@tanstack/react-query'
+import { useQueryClient, useQuery, type UseQueryResult } from '@tanstack/react-query'
+import { useEffect } from 'react'
 import { useRunView } from '@/store/runView'
-import type { Channel, DesignSchemas, Models, RunListItem, Templates, Topology, UnitSession } from '@/types/api'
+import type { Channel, DesignSchemas, LinkActivity, Models, RunListItem, Templates, Topology, UnitSession } from '@/types/api'
 import * as api from './client'
 
 export const queryKeys = {
@@ -9,6 +10,7 @@ export const queryKeys = {
   run: (runId: string) => ['runs', runId] as const,
   session: (runId: string, instance: string) => ['runs', runId, 'session', instance] as const,
   design: (what: 'schemas' | 'seat-schema' | 'templates' | 'models' | 'channels' | 'default-topology') => ['design', what] as const,
+  linkActivity: (runId: string, link: string) => ['runs', runId, 'link', link, 'activity'] as const,
   runTopology: (runId: string) => ['runs', runId, 'topology'] as const,
 }
 
@@ -43,6 +45,21 @@ export function useSession(runId: string, instance: string | null): UseQueryResu
     queryKey: queryKeys.session(runId, instance ?? ''),
     queryFn: () => api.getSession(runId, instance as string),
     enabled: instance !== null,
+  })
+}
+
+/** One link's coder activity; idle while no link is chosen. Each `link` update of that link (its status, spend and
+ *  submissions move as the coder works) refetches it. */
+export function useLinkActivity(runId: string, link: string | null): UseQueryResult<LinkActivity> {
+  const client = useQueryClient()
+  const update = useRunView((s) => (link === null ? undefined : s.runs[runId]?.links[link]))
+  useEffect(() => {
+    if (link !== null) void client.invalidateQueries({ queryKey: queryKeys.linkActivity(runId, link), exact: true })
+  }, [client, runId, link, update])
+  return useQuery({
+    queryKey: queryKeys.linkActivity(runId, link ?? ''),
+    queryFn: () => api.getLinkActivity(runId, link as string),
+    enabled: link !== null,
   })
 }
 

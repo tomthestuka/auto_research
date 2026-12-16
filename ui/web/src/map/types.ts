@@ -21,6 +21,9 @@ export interface MapNode {
   detail?: string
   /** A run's unit whose question or report waits for the human: "needs you" in its name and on its card. */
   attention?: boolean
+  /** A coding link's own status in words (coding, checking, reviewing, committed, closed, stopped, failed): the
+   *  card and the node's name say it where a unit's say `status`, which maps it onto the colour (`treeOf`). */
+  linkStatus?: string
   /** When a run's unit entered its status (ISO): the card's time in state. */
   since?: string | null
 }

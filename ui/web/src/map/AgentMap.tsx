@@ -9,7 +9,7 @@ import {
   Background, BackgroundVariant, Controls, Handle, MarkerType, Position, ReactFlow, useReactFlow, useViewportStore,
   type Edge, type Node, type NodeProps,
 } from '@xyflow/react'
-import { BookOpen, FlaskConical, GitBranch, MessageCircleQuestion, Scale, type LucideIcon } from 'lucide-react'
+import { BookOpen, FlaskConical, GitBranch, MessageCircleQuestion, Scale, Workflow, type LucideIcon } from 'lucide-react'
 import { memo, useEffect, useMemo, useState, type HTMLAttributes, type ReactNode } from 'react'
 import { Cost } from '@/common/Cost'
 import { StatusDot, statusVar, statusWords } from '@/common/StatusDot'
@@ -52,14 +52,14 @@ interface StatusNodeData extends Record<string, unknown> {
 /** "<label>[, <status words>][, <n> problem(s)][, needs you]": the node's accessible name (plan §4b). */
 export function nodeName(node: MapNode): string {
   const parts = [node.label]
-  if (node.status) parts.push(statusWords(node.status))
+  if (node.status) parts.push(node.linkStatus ?? statusWords(node.status))
   if (node.problems) parts.push(`${node.problems} problem${node.problems === 1 ? '' : 's'}`)
   if (node.attention) parts.push('needs you')
   return parts.join(', ')
 }
 
 /** A definition's icon (the mockup's DEF_ICON); any other definition reads as an analyst. */
-export const DEFINITION_ICON: Record<string, LucideIcon> = { reviewer: Scale, librarian_io: BookOpen, analyst: FlaskConical, colead: GitBranch }
+export const DEFINITION_ICON: Record<string, LucideIcon> = { reviewer: Scale, librarian_io: BookOpen, analyst: FlaskConical, colead: GitBranch, link: Workflow }
 
 const handle = '!size-1.5 !min-w-0 !min-h-0 !border-0 !bg-transparent'
 
@@ -119,7 +119,7 @@ export const StatusNode = memo(function StatusNode({ data }: NodeProps<Node<Stat
     'nopan relative h-full w-full cursor-pointer rounded-xl border bg-card text-card-foreground shadow-xs outline-none transition-shadow focus-visible:ring-[3px] focus-visible:ring-ring/50',
     // the needs-you halo is a shadow too: hover leaves it
     !node.attention && 'hover:shadow-md',
-    node.definition === 'colead' && 'border-dashed',
+    (node.definition === 'colead' || node.definition === 'link') && 'border-dashed',
     selected && 'ring-2 ring-ring ring-offset-2 ring-offset-canvas focus-visible:ring-2 focus-visible:ring-ring',
     node.problems ? 'border-destructive/60' : undefined,
   )
@@ -198,7 +198,7 @@ function RunCard({ node, status, Icon, live, direction, frame, card }: {
             <div className="flex min-w-0 items-center gap-1.5 text-[11.5px] leading-4">
               <StatusDot value={status} live={live} className="size-1.5" />
               <span className="truncate font-medium" style={{ color: statusVar(status, '-fg') }}>
-                {node.stoppedBy ? `stopped by ${node.stoppedBy}` : statusWords(status)}
+                {node.stoppedBy ? `stopped by ${node.stoppedBy}` : (node.linkStatus ?? statusWords(status))}
               </span>
               {time && <span className="shrink-0 tabular-nums text-muted-foreground">· {time}</span>}
               {node.attention && (
