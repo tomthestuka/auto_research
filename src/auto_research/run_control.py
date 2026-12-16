@@ -284,11 +284,20 @@ class RunControl:
         Sets the flag only. It is the flag that tells ``run_research``'s handler the incoming
         ``CancelledError`` is *ours* — an outer cancel (a kernel shutdown, a caller's timeout)
         arrives without it and is re-raised untouched rather than mislabelled as a human stop.
+
+        Every open coding session is halted here, before any await (``AuthoringSession.halt``): from the
+        stop request its coder starts nothing (§9.3.1); its close stays with the stop's cleanup.
         """
         self.stop_requested = True
         self.stop_reason = reason or self.stop_reason
         self.stopped_by = by or self.stopped_by
         self.stop_event.set()
+        self._halt_sessions()
+
+    def _halt_sessions(self) -> None:
+        """Halt every open coding session (synchronous, idempotent, never raising: ``halt``)."""
+        for session in list(self.authoring_sessions.values()):
+            session.halt()
 
     def register_run_task(self, task: asyncio.Task | None) -> None:
         """Record the task running the pipeline, so :meth:`interrupt` can cancel it."""
@@ -374,6 +383,7 @@ class RunControl:
             # first (the stop wins; this failure is in the ledger).
             return False
         self.fatal = exc
+        self._halt_sessions()  # the run is ending: its coders start nothing more, as at a stop
         task = self._run_task
         if task is None or task.done():
             return False

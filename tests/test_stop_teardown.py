@@ -336,6 +336,9 @@ def test_an_open_authoring_link_is_left_to_the_stop_cleanup():
     closed: list[str] = []
 
     class Session:
+        def halt(self):  # the stop's halt (``AuthoringSession.halt``): its close stays with the cleanup
+            closed.append("halt")
+
         async def aclose(self):
             closed.append("aclose")
 
@@ -357,7 +360,7 @@ def test_an_open_authoring_link_is_left_to_the_stop_cleanup():
     group = Group(name="analyst_lead/call_1", number=1, session=session, spec=object())
     driver.groups[group.name] = group
     asyncio.run(driver.close())
-    assert closed == [] and control.authoring_sessions["analyst_lead/call_1"] is session and driver.session is None
+    assert closed == ["halt"] and control.authoring_sessions["analyst_lead/call_1"] is session and driver.session is None
     # The link's record says it ended with the run (B5c), so a resume never reads it as open.
     assert [(e, d["status"], d["group"]) for e, d in recorded] == [
         ("analyst.tool.link_record", "stopped", "analyst_lead/call_1")]

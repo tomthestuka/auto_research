@@ -455,6 +455,15 @@ class ClaudeSdkBackend(CodingPipeline):
         )
         return True
 
+    async def interrupt(self) -> None:
+        """The SDK's own interrupt of the turn in flight (``ClaudeSDKClient.interrupt``, a control
+        request to the CLI, "only works with streaming mode", which this client is: claude_agent_sdk
+        ``client.py``, and the Agent SDK's Python reference, ``ClaudeSDKClient.interrupt()``): the CLI
+        ends the turn and makes no further model request in it. Nothing off a turn: ``query()`` is
+        all a turn needs, and off one there is nothing to end."""
+        if self._in_turn:
+            await self._client.interrupt()
+
     async def stop(self) -> None:
         """The CLI subprocess goes with the client; the escalation server is in-process. A start
         still in flight finishes first, so the CLI it started is closed too."""

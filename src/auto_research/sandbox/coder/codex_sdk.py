@@ -533,6 +533,19 @@ class CodexBackend(CodingPipeline):
                 await asyncio.to_thread(self._client.unregister_turn_notifications, turn_id)
         return "\n".join(texts)
 
+    async def interrupt(self) -> None:
+        """The app-server's ``turn/interrupt`` of the turn in flight (``openai_codex`` 0.171
+        ``Client.turn_interrupt(thread_id, turn_id)``; its turn handle's ``interrupt``: "Request
+        interruption of this active turn", ``openai_codex/api.py``): Codex ends the turn and makes no
+        further model request in it. Nothing when no turn is in flight; read before the first await,
+        so a cancel of the drive arriving next cannot clear it first."""
+        import asyncio
+
+        client, thread_id, turn_id = self._client, self._thread_id, self._turn_id
+        if client is None or thread_id is None or turn_id is None:
+            return
+        await asyncio.to_thread(client.turn_interrupt, thread_id, turn_id)
+
     async def steer(self, message: str) -> bool:
         """Append one message to the turn already running; False when there is none.
 

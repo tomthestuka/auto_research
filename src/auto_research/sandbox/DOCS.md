@@ -837,7 +837,8 @@ drives the bounded rework loop:
   (`_stop_ci`, before the tree is reset) stop it, so a queued run runs nothing, a running one's
   pytest process is killed and a watch cancels the run so an environment build ends through
   `_gate_environment`'s own cancel handler (`gate.CiStopped`); `aclose` waits, up to 60 s, until no
-  run is under way, and a call after the close runs nothing. **Limits:** the pipeline's own
+  run is under way, and a call after the close runs nothing. **The run's stop** halts the session at its
+  request (`halt`, below): from then on `run_ci` answers `guard.stop.NOT_RUN` and records no `coder.ci.start`. **Limits:** the pipeline's own
   (`gate_test_timeout_s` per pytest run, `env_build.build`'s per-command limit); the Codex endpoint's
   `tool_timeout_sec` is `gate.ci_run_limit_s(worktree)` (the build limit plus four configured test
   timeouts: the data sets' prefetch, the change's two runs and the regression run as the margin, plus one
@@ -2118,9 +2119,14 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   `config/code_gate.yaml`. When no `test_runner` is injected, the default is the real
   `_default_test_runner` with the per-package timeout bound via `partial` (so an injected
   runner keeps its `(worktree, test_paths)` signature).
-- `gate._default_test_runner(worktree, test_paths, *, timeout_s=900, returns_tools=None, masked=None,
-  environment, regression=(), validation=())` → `dict` — the real
-  Layer-B runner: runs pytest twice in `environment` (the one `_gate_environment` built) (`--junitxml` to a throwaway
+- `gate._default_test_runner(worktree, test_paths, *, runner=None, **kwargs)` → `dict` — the real Layer-B
+  runner: `gate._default_test_run(worktree, test_paths, *, timeout_s=900, returns_tools=None, masked=None,
+  environment, regression=(), validation=(), runner=None, ...)` (synchronous) in a thread
+  (`asyncio.to_thread`), so the run's event loop keeps turning during every gate and CI test run; its
+  pytest runs start through `runner` (an `env_build.StoppableRunner`, a fresh one when none is given),
+  which a cancel of the awaiting coroutine stops (the pytest under way killed, a queued one never
+  started); the cancel propagates once the thread has returned. A timeout's partial output is decoded
+  from the runner's bytes. The body: runs pytest twice in `environment` (the one `_gate_environment` built) (`--junitxml` to a throwaway
   temp dir), `timeout_s` per invocation, with `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` (only the plugins named
   with `-p` load; row T2). When `store.ci.store_tools(worktree)` finds a store tool and the
   configuration declares a store (`store.ci.mirror_of`), every pytest run but the live collection gets
@@ -2293,7 +2299,11 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
     `PipelineStartFailed` when it cannot come up); `async send(message) -> str` (one later turn; a
     failed turn returns text marked `[harness error]`); `async steer(message) -> bool` (into the turn
     in flight, the first included, else `False`); `async stop()` (disposes everything it started;
-    idempotent, tolerant of never started); `async reopen(brief, restored_note) -> str` (concrete:
+    idempotent, tolerant of never started); `async interrupt()` (concrete, a no-op by default: ends the
+    turn in flight inside the program, which stays up, so it makes no further model request; nothing
+    off a turn; a failure raises: `ClaudeSdkBackend` sends `ClaudeSDKClient.interrupt()` while in a
+    turn, `CodexBackend` the app-server's `turn/interrupt` on the live turn id);
+    `async reopen(brief, restored_note) -> str` (concrete:
     `stop`, then `start` on the brief and the note joined by a blank line); `async probe(member,
     home) -> PipelineProbe`
     (classmethod: the program started in its jail with no model call, name and version, stopped);
@@ -2436,7 +2446,18 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   its stop raises `gate.CiStopped`. `gate.ci_run_limit_s(worktree)` → the longest run the
   configuration allows (above).
 - `merge_flow.AuthoringSession._stop_ci(wait_s=60)` — stops every coder CI run and waits until none is
-  under way (called by `aclose`). `build_authoring_session` hands `_build_backend(..., ci_run=)` a
+  under way (called by `aclose`).
+- `merge_flow.AuthoringSession.halt()` — the run's stop reaching the session (`RunControl.request_stop` and
+  `fail` call it for every session in `authoring_sessions`, before any await; §9.3.1): synchronous,
+  idempotent, never raising. Stops every coder CI run (`_ci_closed`, each runner: a run under way ends
+  `stopped`, its pytest killed), closes the candidate environments (a solve or build under way killed),
+  schedules `_interrupt_coder` (the backend's `interrupt`, never awaited; a failure recorded
+  `coder.interrupt.error`), made before the drive's cancel so it reads the turn in flight first, then
+  cancels the drive task. From then on `run_ci` and the environment tools (`env_solve`, `env_pin_wheels`,
+  `cand_env_activate`, through `merge_flow._SessionEnvTools`, the wrapper over the attempt's `CandidateEnvs` that the backend
+  is handed and the session keeps) answer
+  `guard.stop.NOT_RUN.format(name=<tool>)`. The disconnect, the tree's reset and the patch stay with
+  `aclose` in the teardown's step 3. `build_authoring_session` hands `_build_backend(..., ci_run=)` a
   callable reaching the session late (the same one-slot holder as the `message` handlers).
 - `merge_flow._build_backend(...)` → a `CodingPipeline` — the host's build: the implementation
   `harness.pipeline_class(member.runtime)` selects, refused (`ValueError`, nothing started) when it
@@ -2715,3 +2736,4 @@ says otherwise.
   run's `-m` statically; a data mark it cannot pin to one test (one inside a `pytest.param`) is kept and fetched
   (conservative: a set is never missed, a run may fetch a set its selection does not run).
 - 2026-12-16 — Module colead_shell, row CS3: the constants `INFRA_REFUNDS` and `COLEAD_REFUNDS` became the settings `tool_author_infra_refunds` and `tool_author_colead_refunds`.
+- 2026-12-16 — Module colead_shell, rows ST1, ST2: the gate's test runs leave the event loop (`_default_test_runner` → `_default_test_run` in a thread, a cancel kills its pytest); the run's stop halts every open coding session at its request (`AuthoringSession.halt`: CI runs stopped, `run_ci` and env tools answer not run, the coder interrupted through the new `CodingPipeline.interrupt`, the drive cancelled).

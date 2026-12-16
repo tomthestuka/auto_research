@@ -24,13 +24,13 @@ from tests.test_toolkit_contract import brief_store, make_toolkit  # noqa: F401 
 from tests.doubles import EventRecorder as _Recorder
 
 
-def _call_sdk_tool(server: dict, name: str) -> str:
+def _call_sdk_tool(server: dict, name: str, arguments: dict | None = None) -> str:
     """Call ``name`` on a Claude SDK in-process MCP server, as the CLI does."""
     from mcp import types
 
     handler = server["instance"].request_handlers[types.CallToolRequest]
     result = asyncio.run(handler(types.CallToolRequest(
-        method="tools/call", params=types.CallToolRequestParams(name=name, arguments={}))))
+        method="tools/call", params=types.CallToolRequestParams(name=name, arguments=arguments or {}))))
     return result.root.content[0].text
 
 
@@ -643,3 +643,81 @@ def test_a_stop_halts_every_open_coding_session_at_its_request(tmp_path, monkeyp
     assert "stopped" in first, first
     assert after == "run_ci was not run: the run is stopping.", after
     assert starts == 1 and len(state["calls"]) == 1, (starts, state["calls"])
+
+
+@pytest.mark.parametrize("runtime", ["claude-agent-sdk", "openai-codex"])
+def test_a_stop_interrupts_the_coders_turn_in_flight_and_starts_no_other(runtime, tmp_path, monkeypatch):
+    """§9.3.1 at the coder: the human's ``/stop`` interrupts the coding program's turn in flight at the
+    request (``AuthoringSession.halt`` → ``CodingPipeline.interrupt``: the vendor's own interrupt, so the
+    program makes no further model request in that turn), before the stop's steps end, and the coder is
+    sent no other turn. The vendor program is the live cells' fake (``tests.doubles.fake_coder``), its turn
+    held until it ends; the stop's step is held on an event, so the window stays open; every outcome is
+    decided by an event, the bound below is a hang guard only."""
+    from auto_research.models.types import RoleModelConfig
+    from tests.doubles import fake_coder
+    from tests.invariants.drivers import open_run
+    from tests.test_merge_flow import _direct_session, _git, _toolkit_repo
+
+    member = {"claude-agent-sdk": RoleModelConfig(name="c", provider="anthropic", model="claude-sonnet-5",
+                                                  harness="claude-agent-sdk"),
+              "openai-codex": RoleModelConfig(name="c", provider="openai", model="gpt-5.6-terra",
+                                              harness="openai-codex")}[runtime]
+    monkeypatch.setenv("OPENAI_API_KEY", "not-a-real-key")
+    program = fake_coder(monkeypatch)
+    program.release.clear()  # the coder's turn runs until something ends it
+    repo = _toolkit_repo(tmp_path)
+    _git(repo, "checkout", "-q", "-b", "ai")
+    session = _direct_session(tmp_path, repo, coder=member, sdk_client_factory=None)
+
+    async def go():
+        async with open_run(tmp_path / "run") as run:
+            run.control.authoring_sessions["analyst_lead/link1"] = session
+            release = asyncio.Event()
+
+            async def held_step():
+                await release.wait()
+
+            run.control.add_stop_step(held_step)
+            try:
+                async with asyncio.timeout(30):  # a hang guard
+                    session.start_drive("Build the tool the brief names.")
+                    while not program.reading.is_set():
+                        await asyncio.sleep(0.01)
+                    await run.command("/stop")
+                    while "interrupted" not in program.log:
+                        await asyncio.sleep(0.01)
+                    while session.drive_status == "working":
+                        await asyncio.sleep(0.01)
+                sent, status = list(program.sent), session.drive_status
+            finally:
+                run.control.authoring_sessions.pop("analyst_lead/link1", None)
+                await session.aclose()
+                program.release.set()
+                release.set()
+            return sent, status
+
+    sent, status = asyncio.run(go())
+    assert len(sent) == 1 and "Build the tool" in sent[0], sent
+    assert status != "working", status
+
+
+def test_after_a_halt_the_coders_tools_that_start_work_run_nothing(tmp_path, monkeypatch):
+    """A halted session (the run's stop, ``AuthoringSession.halt``) answers each escalation tool that
+    starts work "not run: the run is stopping", through the server the coder calls, and runs none."""
+    state = _fake_tests_job(monkeypatch, lambda _n, _r: _run(passed=True))
+    session, captured = _session(tmp_path, monkeypatch, run_gate=_no_submission_gate)
+    server = captured["options"].mcp_servers["escalation"]
+    assert {"env_solve", "env_pin_wheels", "cand_env_activate", "run_ci"} <= _sdk_tool_names(server)
+
+    async def halt() -> None:
+        session.halt()
+        session.halt()  # idempotent
+
+    asyncio.run(halt())
+    arguments = {"env_solve": {"env_id": "demo", "specs": ["numpy"]},
+                 "env_pin_wheels": {"env_id": "demo", "requirements": ["numpy==2.0.0"]},
+                 "cand_env_activate": {"env_id": "demo"}, "run_ci": {}}
+    texts = {name: _call_sdk_tool(server, name, args) for name, args in arguments.items()}
+    asyncio.run(session.aclose())
+    assert texts == {name: f"{name} was not run: the run is stopping." for name in texts}, texts
+    assert state["calls"] == []
