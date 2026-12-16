@@ -23,6 +23,7 @@ LIVE = ("test_live_", "live_")
 #: Classes defined outside ``tests/doubles.py`` that another test file imports, none of them a double:
 #: each with what it is. A new entry here is a decision: a double belongs in ``tests/doubles.py``.
 HELPERS = {
+    "tests.test_ui_server_stream._Events": "an SSE reader of one stream connection, as a browser reads it (no double)",
     "tests.vendor_wire.Wire": "the vendor's HTTP service answered from scripted events (outside the code under test, faked at the wire; the vendor SDK client stays real)",
     "tests.invariants.drivers.Reply": "one scripted human answer (data)",
     "tests.invariants.drivers.Sent": "what one scripted model call was sent (data)",
