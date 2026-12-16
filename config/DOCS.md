@@ -343,6 +343,12 @@ uninstalled configuration rather than silently falling back here.
 - `orchestration.yaml.tool_author_cap` — author credits per toolkit per run (default 3): one pool per
   toolkit (`units.pipeline.ToolkitQueue` on the run's table, step 6 row K5), drawn by every holder, one
   credit per link opened (a link whose coding program never started gives it back), never refilled.
+- `orchestration.yaml.tool_author_colead_refunds` / `tool_author_infra_refunds` (default 3 each, row CS3) — how many
+  passing failures a coding link refunds to the lead's `submit_for_review` / `respond_to_review` before they count
+  against its budget: a co-lead review that did not run or ended unfiled for a transient cause
+  (`react._colead_failure`), a CI-pipeline infrastructure failure that is not likely to recur
+  (`react._gate_infrastructure_failure`). Read at the call (`merge_flow._cap`); the lead's text names the number.
+  Backstops like the other `tool_author_*` caps: the link's submit and debate caps bound a failure that recurs.
 - `orchestration.yaml.human_channel` — default raise-to-human connector for an unattended
   (library/non-TTY) run with no explicit channel: a name of the one channel table, `hitl.resolve.CHANNELS`
   (`ui`, `none`, `cli`, `telegram`, `slack`, `whatsapp`). Default `none`
@@ -603,3 +609,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-12-09 — Module data_sets (rows DS1, DS3): `test_data` retired and refused at launch (`RETIRED_KEYS`, as
   `gate_readonly_roots` now points); a toolkit's data sets are declared in its `ci.yaml` `data_sets` and pinned in
   the run's store; the store's placement check no longer reads `test_data` folders.
+- 2026-12-16 — Module colead_shell, row CS3: `tool_author_colead_refunds` and `tool_author_infra_refunds` (3 each) replace the constants `COLEAD_REFUNDS`, `INFRA_REFUNDS` in `agents/react.py`.
