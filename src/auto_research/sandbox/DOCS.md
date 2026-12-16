@@ -2711,3 +2711,6 @@ says otherwise.
   (`_run(files=, marks=, skip=)`, `data_needs(paths=, marks=)`; at the base check only the declared jobs'),
   into the one gate-run cache (`_gate_run_cache()`); the prefetch makes one attempt per request and
   `ci_run_limit_s` counts one stalled request past its bound.
+- 2026-12-15 — Main's ruling: the prefetch selects a run's data sets by reading each test's marks against the
+  run's `-m` statically; a data mark it cannot pin to one test (one inside a `pytest.param`) is kept and fetched
+  (conservative: a set is never missed, a run may fetch a set its selection does not run).
