@@ -536,8 +536,6 @@ def _pytest_running(probe: str) -> bool:
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="row ST1: the gate runs its pytest on the run's event loop, and a cancel "
-                                       "leaves the gate's pytest running")
 def test_a_gate_test_run_leaves_the_event_loop_free_and_a_cancel_kills_it(make_toolkit, brief_store, tmp_path,
                                                                            monkeypatch):
     """Row ST1: while the CI pipeline runs a submission's tests (``AuthoringSession.run_gate_step``, the
@@ -597,8 +595,6 @@ def test_a_gate_test_run_leaves_the_event_loop_free_and_a_cancel_kills_it(make_t
     assert not _pytest_running(probe), "the gate's pytest outlived its cancel"
 
 
-@pytest.mark.xfail(strict=True, reason="row ST2: a stop leaves an open coding session's CI runs going until the "
-                                       "run's teardown closes that session")
 def test_a_stop_halts_every_open_coding_session_at_its_request(tmp_path, monkeypatch):
     """Row ST2 (§9.3.1: from a run's stop request nothing new starts): the human's ``/stop`` (production's
     command) halts every open coding session at once, before the stop's own steps end: a CI run under way

@@ -295,8 +295,6 @@ def test_a_seats_close_that_will_not_finish_is_bounded_by_the_stop(monkeypatch):
         {"instance": "helper", "what": "processes"}]
 
 
-@pytest.mark.xfail(strict=True, reason="row ST4: a second Spawner.close cancels a child whose close is still under "
-                                       "way, cutting its processes' close (spawn.close_error CancelledError)")
 def test_a_second_run_close_waits_for_a_childs_close_under_way_and_never_cancels_it_again(monkeypatch):
     """Row ST4 (S7 2026-12-16: ``spawn.close_timeout`` then ``spawn.close_error CancelledError()`` for an idle
     child at the run's stop): the run's stop closes the spawn registry twice (the stop's own step, then the
