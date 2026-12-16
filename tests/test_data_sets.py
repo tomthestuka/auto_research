@@ -445,3 +445,59 @@ def test_no_production_code_keeps_the_lead_facing_test_rules():
     from auto_research.sandbox import gate
 
     assert not hasattr(gate, "ci_test_rules")
+
+
+# ── main's rulings 2026-12-15: M2, the declared jobs' data tests; M1, the prefetch; L1's follow-up ──
+
+
+def test_the_launch_refuses_an_undeclared_data_mark_in_a_declared_jobs_tests(tmp_path):
+    """M2: ``data_needs`` reads the test paths of the toolkit's declared ``ci.yaml`` jobs beside its
+    packages, so a mark there naming a set the file does not declare refuses the launch too."""
+    marked = _DATA_TEST.replace("demo_rows", "demo_cols")
+    root = _toolkit(tmp_path, _JOBS + _SETS, extra={"support/tests/test_cols.py": marked})
+    contract = toolkit_contract.bind(_config(root))[0]
+    assert toolkit_contract.data_needs(contract)[0] == {"demo_cols": ["support/tests/test_cols.py"]}
+    toolkit_contract.bind_data_pins({"research_toolkit": {"demo_rows": _pin(),
+                                                           "demo_other": _pin("demo_other", bucket="beta")}})
+    with pytest.raises(RuntimeError, match=r"support/tests/test_cols\.py names data set 'demo_cols'"):
+        _check("toolkit_data_sets")()
+
+
+_JOB_DATA_TEST = ('import json\nimport os\nimport socket\n\nimport pytest\n\n\n@pytest.mark.data("demo_rows")\n'
+                  'def test_the_job_reads_the_set():\n'
+                  '    link = socket.socket(socket.AF_UNIX)\n'
+                  '    link.connect(os.environ["TOOLKIT_STORE_SEED"])\n'
+                  '    link.sendall(json.dumps({"data": "demo_rows"}).encode() + b"\\n")\n'
+                  '    answer = json.loads(link.makefile().readline())\n'
+                  '    assert answer["record"]["key"].endswith("/recipe.json"), answer\n')
+
+
+def _job_repo(tmp_path, env: str | None = None):
+    """A toolkit whose package has a data test on ``demo_rows`` and whose declared job ``support`` (in
+    ``env``, default the contract's) has one too; bound as a launch binds it, ``demo_rows`` pinned."""
+    from tests.fixtures.toolkit import ROOT_CONFTEST
+    from tests.test_gate_returns import _CLEAN_TOOL, _DATA_TEST as PACKAGE_DATA_TEST, _bind_repo, _repo
+
+    job = "jobs:\n  - name: support\n    tests: [support/tests/]\n" + (f"    env: {env}\n" if env else "")
+    repo = _repo(tmp_path, *_CLEAN_TOOL, base_files={
+        "conftest.py": ROOT_CONFTEST, "ci.yaml": job, "support/__init__.py": "",
+        "support/tests/__init__.py": "", "support/tests/test_job_set.py": _JOB_DATA_TEST},
+        extra_files={"demo_utils/tests/test_rows.py": PACKAGE_DATA_TEST})
+    _bind_repo(repo)
+    return repo
+
+
+@pytest.mark.slow
+def test_a_declared_jobs_data_test_gets_a_store_and_its_pinned_set(tmp_path, store_config, real_store):
+    """M2: a declared job whose tests name a data set runs with a throwaway store seeding the pinned
+    sets, as a package's tests do, so its data test runs and the job passes."""
+    from auto_research.sandbox import gate
+    from tests.test_gate_returns import _gate
+
+    repo = _job_repo(tmp_path)
+    _bind_demo_rows(real_store)
+    report = _gate(repo)
+    job = next(c for c in report.layer_b if c.name == "toolkit.support")
+    assert job.passed and report.passed, (job.detail, report.reason)
+    assert {j.name: j.status for j in report.jobs}["toolkit.support"] == "pass"
+    assert gate.INFRA_REAL_STORE not in {c.name for c in report.layer_b}

@@ -449,9 +449,10 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   reading a named data set, `data("<name>")`). Methods: `is_package(name)`, `packages(root=None)`
   (top-level folders matching the glob), `owns(produced_by)` (the producer starts `<name>.`; the registry serves only keys `<name>.<package>.<tool>`), `key_problem(key, package)` (why a manifest key is outside the
   contract, or `None`).
-- `toolkit_contract.data_needs(contract=None) -> (dict[str, list[str]], list[str])` — `({data set:
-  [files]}, problems)`: every data mark in the toolkit's package sources, read with `ast` (no test
-  collected or imported): `pytest.mark.<test_classes.data>(...)`, `mark.<data>(...)` with `mark`
+- `toolkit_contract.data_needs(contract=None, root=None) -> (dict[str, list[str]], list[str])` — `({data set:
+  [files]}, problems)`: every data mark in the toolkit's package sources and in the test paths of the
+  jobs its `ci.yaml` declares (the bound declaration, else read from its HEAD; `root` the tree read,
+  default the contract's), read with `ast` (no test collected or imported): `pytest.mark.<test_classes.data>(...)`, `mark.<data>(...)` with `mark`
   imported from pytest under any name, or a name bound to either; a name that is not one string
   literal is a problem, `file:line`. `check_toolkit_data_sets()` — launch preflight `toolkit_data_sets`
   (module data_sets): every named data set is declared in its own toolkit's `ci.yaml` `data_sets` (else
@@ -647,3 +648,6 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   retired, config `test_data` refused at launch (`preflight.RETIRED_KEYS`).
 - 2026-12-15 — Module data_sets, review L4: `toolkit_contract.release_data_pins()`, called when the last run
   holding the contract releases it (`graph.runtime.release_run_contract`), so outside a launch no pin is bound.
+- 2026-12-15 — Module data_sets, main's ruling M2: `toolkit_contract.data_needs` also reads the test paths of
+  the toolkit's declared `ci.yaml` jobs, so preflight `toolkit_data_sets` refuses an undeclared mark there
+  and the CI pipeline gives such a job a throwaway store seeding the pinned sets.

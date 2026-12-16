@@ -825,7 +825,9 @@ def check_toolkits_git_identity() -> None:
 def data_needs(contract: "ToolkitContract | None" = None,
                root: Path | None = None) -> tuple[dict[str, list[str]], list[str]]:
     """``({data set name: [files naming it]}, problems)``: every ``data("<name>")`` mark in the
-    toolkit's package sources, read statically (no test is collected or imported). A mark is
+    toolkit's package sources and in the test paths of the jobs its ``ci.yaml`` declares (the
+    declaration the launch bound, else read from its HEAD; module data_sets, main's ruling M2), read
+    statically (no test is collected or imported). A mark is
     ``pytest.mark.<data>(...)``, ``mark.<data>(...)`` with ``mark`` imported from pytest (under any
     name), or a name bound to either (``needs = pytest.mark.<data>``); ``<data>`` is the contract's
     ``test_classes.data``. A mark whose name is not one positional string literal is a problem,
@@ -838,8 +840,13 @@ def data_needs(contract: "ToolkitContract | None" = None,
     marker = contract.test_classes.data
     needs: dict[str, list[str]] = {}
     problems: list[str] = []
-    for package in contract.packages(root):
-        for path in sorted((root / package).rglob("*.py")):
+    ci = (_CI or {}).get(contract.name) or read_ci(contract)
+    sources = [p for package in contract.packages(root) for p in sorted((root / package).rglob("*.py"))]
+    for test_path in (job_path for job in (() if ci.problem else ci.jobs) for job_path in job.tests):
+        where = root / test_path
+        sources += sorted(where.rglob("*.py")) if where.is_dir() else [where] if where.suffix == ".py" else []
+    for path in dict.fromkeys(sources):
+        if path.is_file():
             try:
                 tree = ast.parse(path.read_bytes())
             except (SyntaxError, ValueError, RecursionError, MemoryError):
