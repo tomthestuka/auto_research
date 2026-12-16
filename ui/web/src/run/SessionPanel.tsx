@@ -260,6 +260,11 @@ function Details({ unit, session }: { unit: UnitUpdate; session: ReturnType<type
     <div className="h-full space-y-3 overflow-y-auto px-4 py-3">
       <dl>
         <Fact label="Definition">{unit.definition}</Fact>
+        <Fact label="Model">
+          {unit.model_id ? [unit.provider, unit.model_id].filter(Boolean).join(' · ') : <span className="font-normal text-muted-foreground">not recorded</span>}
+        </Fact>
+        <Fact label="Member">{unit.model ?? <span className="font-normal text-muted-foreground">none</span>}</Fact>
+        <Fact label="Runtime">{unit.runtime ?? <span className="font-normal text-muted-foreground">not recorded</span>}</Fact>
         <Fact label="Parent">{unit.parent ?? 'none'}</Fact>
         <Fact label="Instance"><span className="font-mono">{unit.instance}</span></Fact>
         <Fact label="Turns">
@@ -403,7 +408,11 @@ function Header({ unit, running, cost }: { unit: UnitUpdate; running: boolean; c
         {since && <span className="shrink-0 text-[11.5px] text-muted-foreground tabular-nums">for {since}</span>}
         <Cost usd={cost} className="ml-auto shrink-0 font-mono text-[13px] font-medium" />
       </div>
-      {unit.model && <p className="mt-1 truncate font-mono text-[11.5px] text-muted-foreground" title="Model">{unit.model}</p>}
+      {(unit.model || unit.model_id) && (
+        <p className="mt-1 truncate font-mono text-[11.5px] text-muted-foreground" title="Model">
+          {[unit.model, unit.model_id].filter(Boolean).join(' · ')}
+        </p>
+      )}
     </div>
   )
 }
