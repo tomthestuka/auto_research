@@ -11,7 +11,7 @@ import { toast } from 'sonner'
 import { ApiError, check as checkTeam, defaultTopology as fetchDefaultTopology, errorText, launchRun, resumeRun, runTopology } from '@/api/client'
 import { queryKeys, useDefaultTopology, useRuns, useTemplates } from '@/api/queries'
 import { CommandPalette, type PaletteGroup } from '@/common/CommandPalette'
-import { FloatingPanel } from '@/common/FloatingPanel'
+import { FloatingPanel, useWide } from '@/common/FloatingPanel'
 import { PanelSplit } from '@/common/PanelSplit'
 import { StatusDot } from '@/common/StatusDot'
 import { Button } from '@/components/ui/button'
@@ -328,6 +328,8 @@ function TeamMap() {
   const check = useDesign((s) => s.check)
   const selected = useDesign((s) => s.selected)
   const select = useDesign((s) => s.select)
+  // the panel takes the map's pane only from xl; below it the panel takes the request's place
+  const wide = useWide()
   const templates = useTemplates()
   const problems = check.state === 'done' ? check.problems : NO_PROBLEMS
   const { nodes, edges } = useMemo(
@@ -340,7 +342,7 @@ function TeamMap() {
     if (match) select(Number(match[1]))
   }, [select])
   return (
-    <AgentMap nodes={nodes} edges={edges} selected={selected === null ? null : seatNodeId(selected)} onSelect={onSelect} label="Team map" direction="TB" live={false} beside={selected !== null} />
+    <AgentMap nodes={nodes} edges={edges} selected={selected === null ? null : seatNodeId(selected)} onSelect={onSelect} label="Team map" direction="TB" live={false} beside={selected !== null && wide} />
   )
 }
 const NO_PROBLEMS: Problem[] = []
@@ -357,6 +359,7 @@ function SeatInspector() {
   const Icon = DEFINITION_ICON[seat.definition] ?? FlaskConical
   return (
     <FloatingPanel
+      key={selected}
       label={`Seat ${seat.name}`}
       closeLabel="Close seat"
       backTo="Request"

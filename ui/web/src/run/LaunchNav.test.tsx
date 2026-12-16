@@ -10,6 +10,8 @@ import { conversation, openRun, teamMap, unitNode } from '@/test/openRun'
 import { renderAt } from '@/test/render'
 import { requestsTo, server } from '@/test/server'
 import { openConnections } from '@/test/stream'
+import { useLaunched } from '@/store/launched'
+import { usePalette } from '@/store/palette'
 import { viewport } from '@/test/viewport'
 import * as f from '@/test/fixtures'
 
@@ -344,5 +346,156 @@ describe('row P1 — the agent panel is resized by its handle and keeps its widt
     await user.click(await unitNode('a1'))
     await panel('a1')
     expect(screen.queryByRole('region', { name: 'Conversation' })).not.toBeInTheDocument()
+  })
+})
+
+// ── review fixes: the panel and the map ─────────────────────────────────────────────────────────
+
+describe('the panel, the dock and the map below xl', () => {
+  const runCommandInPalette = async (user: Awaited<ReturnType<typeof openRun>>['user'], text: string) => {
+    act(() => usePalette.getState().setOpen(true, text))
+    await screen.findByRole('dialog')
+    await user.keyboard('{Enter}')
+  }
+
+  test('a palette command whose hint belongs to the dock closes the panel so the hint shows', async () => {
+    viewport(1024)
+    const { user } = await openRun('/runs/r-live?unit=a1')
+    await panel('a1')
+    await runCommandInPalette(user, '/steer')
+    expect(await screen.findByText(/Usage: \/steer/)).toBeVisible()
+    expect(screen.queryByRole('region', { name: 'Session a1' })).not.toBeInTheDocument()
+    expect(await conversation()).toBeInTheDocument()
+  })
+
+  test('words the palette hands to the dock close the panel so the dock shows them sent', async () => {
+    viewport(1024)
+    const { user } = await openRun('/runs/r-live?unit=a1')
+    await panel('a1')
+    await runCommandInPalette(user, '/later')
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Session a1' })).not.toBeInTheDocument())
+    expect(await conversation()).toBeInTheDocument()
+    await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/answer')[0]?.body).toMatchObject({ text: '/later' }))
+  })
+
+  test('a steer typed in the palette keeps the panel it opens', async () => {
+    viewport(1024)
+    const { user } = await openRun('/runs/r-live?unit=a1')
+    await panel('a1')
+    await runCommandInPalette(user, '/steer analyst_lead use 2-8 keV')
+    expect(await panel('analyst_lead')).toBeInTheDocument()
+  })
+
+  test('Escape in the steer box holding words leaves the box, a second Escape closes the panel', async () => {
+    viewport(1024)
+    const { user } = await openRun('/runs/r-live?unit=a1')
+    const p = await panel('a1')
+    const box = within(p).getByRole('textbox', { name: 'Steer a1' })
+    await user.type(box, 'use 2-8 keV')
+    await user.keyboard('{Escape}')
+    expect(box).not.toHaveFocus()
+    expect(location()).toBe('/runs/r-live?unit=a1')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(location()).toBe('/runs/r-live'))
+  })
+
+  test('words typed in the dock survive opening and closing a panel', async () => {
+    viewport(1024)
+    const { user } = await openRun('/runs/r-live')
+    await user.type(await screen.findByRole('textbox', { name: 'Message' }), 'half a thought')
+    await user.click(await unitNode('a1'))
+    await panel('a1')
+    await user.click(screen.getByRole('button', { name: /^Back to conversation/ }))
+    expect(await screen.findByRole('textbox', { name: 'Message' })).toHaveValue('half a thought')
+  })
+
+  test('the back control counts a question that arrives while the panel covers the dock', async () => {
+    viewport(1024)
+    const { user, conn } = await openRun('/runs/r-live')
+    await user.click(await unitNode('a1'))
+    const p = await panel('a1')
+    expect(within(p).getByRole('button', { name: 'Back to conversation, 1 needs you' })).toBeInTheDocument()
+    conn.send('conversation', 500, { seq: 500, kind: 'question', sender: 'a1', at: '2026-12-07T10:50:00Z',
+      text: [{ type: 'plain', text: 'Is 2-8 keV right?' }], query_id: 'q2', open: true, source: null, version: null })
+    expect(await within(p).findByRole('button', { name: 'Back to conversation, 2 needs you' })).toBeInTheDocument()
+  })
+
+  test('the map\'s pane does not narrow for a panel below xl, and does from xl', async () => {
+    viewport(1024)
+    const narrow = await openRun('/runs/r-live?unit=a1')
+    await panel('a1')
+    expect(await teamMap()).toHaveAttribute('data-beside', 'false')
+    narrow.unmount()
+    viewport(1440)
+    await openRun('/runs/r-live?unit=a1')
+    await panel('a1')
+    expect(await teamMap()).toHaveAttribute('data-beside', 'true')
+  })
+
+  test('the new-run map\'s pane does not narrow for a seat below xl', async () => {
+    viewport(1024)
+    const { user } = renderAt('/new')
+    await user.click(await within(await teamMap()).findByRole('button', { name: /^analyst_lead\b/ }))
+    await screen.findByRole('region', { name: 'Seat analyst_lead' })
+    expect(await teamMap()).toHaveAttribute('data-beside', 'false')
+  })
+})
+
+describe('the overseer chip and the focus', () => {
+  test('the overseer chip clicked while selected closes its panel', async () => {
+    const { user } = await openRun('/runs/r-live?unit=overseer')
+    await panel('overseer')
+    await user.click(within(screen.getByRole('region', { name: 'Overseer' })).getByRole('button'))
+    await waitFor(() => expect(location()).toBe('/runs/r-live'))
+  })
+
+  test('focus returns to the node that opened the current panel, not the first one opened', async () => {
+    viewport(1440)
+    const { user } = await openRun('/runs/r-live')
+    await user.click(await unitNode('a1'))
+    await panel('a1')
+    await user.click(await unitNode('analyst_lead'))
+    await user.click(within(await panel('analyst_lead')).getByRole('button', { name: 'Close session' }))
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Session analyst_lead' })).not.toBeInTheDocument())
+    expect(document.activeElement).toBe(await unitNode('analyst_lead'))
+  })
+})
+
+describe('the question this browser launched', () => {
+  const NEW = { id: 'r-new', question: null, started: null, state: 'running', attended: null, channel: null,
+    cost_usd: null, error: null, resumable: false, reports: [], waiting: 0, launching: true }
+
+  test('survives a reload of the page, and is dropped once the run\'s own summary carries the question', async () => {
+    server.use(http.get('*/api/runs/r-new', () => HttpResponse.json(NEW)))
+    const first = renderAt('/new')
+    await first.user.type(await screen.findByRole('textbox', { name: 'Question' }), 'Is the line broadened?')
+    await first.user.click(screen.getByRole('button', { name: 'Launch' }))
+    await waitFor(() => expect(location()).toBe('/runs/r-new'))
+    first.unmount()
+    useLaunched.setState({ questions: {} }) // a reload: the page's memory is gone, the tab's session storage stays
+    server.use(http.get('*/api/runs/r-new', () => HttpResponse.json(NEW)))
+    renderAt('/runs/r-new')
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Is the line broadened?')
+    await waitFor(() => expect(openConnections('r-new')).toHaveLength(1))
+    server.use(http.get('*/api/runs/r-new', () => HttpResponse.json({ ...NEW, question: 'Is the line broadened?', launching: false })))
+    const conn = openConnections('r-new')[0]
+    conn.send('launch', 3, { state: 'started', checks: [], passed: 44, total: 44, error: null })
+    await waitFor(() => expect(window.sessionStorage.length).toBe(0))
+  })
+})
+
+describe('a run the first GET does not know yet', () => {
+  test('the stream\'s launching snapshot after a 404 shows the launch, never "no run"', async () => {
+    server.use(http.get('*/api/runs/r-new', () => HttpResponse.json({ reason: 'no run r-new' }, { status: 404 }), { once: true }))
+    renderAt('/runs/r-new')
+    await waitFor(() => expect(openConnections('r-new')).toHaveLength(1))
+    await waitFor(() => expect(requestsTo('GET', '/api/runs/r-new').length).toBeGreaterThan(0))
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(screen.queryByText(/no run/)).not.toBeInTheDocument()
+    const conn = openConnections('r-new')[0]
+    conn.send('run', 1, { state: 'running', cost_usd: 0 })
+    conn.send('launch', 2, { state: 'checking', checks: [check('config_keys', 'passed')], passed: null, total: null, error: null })
+    expect(await screen.findByRole('region', { name: 'Launch' })).toBeInTheDocument()
+    expect(screen.queryByText(/no run/)).not.toBeInTheDocument()
   })
 })

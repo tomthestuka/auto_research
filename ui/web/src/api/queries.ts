@@ -30,13 +30,17 @@ export function useRun(runId: string | undefined): UseQueryResult<RunListItem> {
 }
 
 /** The open run's summary: the fetched one, the runs list's newer copy over it, and the stream's `state` and
- *  `cost_usd` over both (a `run` event carries only those, contract C). Null until a summary has been fetched. */
+ *  `cost_usd` over both (a `run` event carries only those, contract C). Null until a summary has been fetched or the
+ *  stream has spoken: a run the first fetch did not know yet (a launch, ahead of its ledger) is a running one the
+ *  stream's launch describes. */
 export function useRunSummary(runId: string | undefined): RunListItem | null {
   const fetched = useRun(runId).data
   const listed = useRuns().data?.find((r) => r.id === runId)
   const streamed = useRunView((s) => (runId === undefined ? null : (s.runs[runId]?.run ?? null)))
+  const launching = useRunView((s) => (runId === undefined ? false : s.runs[runId]?.launch != null))
   const base = listed ?? fetched
-  return base ? { ...fetched, ...base, ...streamed } : null
+  if (base) return { ...fetched, ...base, ...streamed }
+  return runId !== undefined && (streamed || launching) ? { id: runId, state: 'running', ...streamed } : null
 }
 
 /** One unit's session; idle while no unit is chosen. The stream's `activity` for that unit invalidates it. */

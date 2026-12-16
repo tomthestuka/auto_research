@@ -18,14 +18,14 @@ import { reopenRunStream } from '@/api/stream'
 import { CommandPalette, type PaletteGroup } from '@/common/CommandPalette'
 import { ConfirmPopover } from '@/common/ConfirmPopover'
 import { Cost } from '@/common/Cost'
-import { FloatingPanel } from '@/common/FloatingPanel'
+import { FloatingPanel, useWide } from '@/common/FloatingPanel'
 import { PanelSplit } from '@/common/PanelSplit'
 import { RunStatePill, StatusDot } from '@/common/StatusDot'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { useLaunched } from '@/store/launched'
+import { useLaunched, useLaunchedQuestion } from '@/store/launched'
 import { usePalette } from '@/store/palette'
 import { isLaunching, neverStarted, useRunView } from '@/store/runView'
 import { draftKey, useSteerDraft } from '@/store/steerDraft'
@@ -241,10 +241,12 @@ function RunView({ runId }: { runId: string }) {
   // the stream's last seq when Resume was sent: the thread's "resumed" divider after it ends the wait
   const [resumeFrom, setResumeFrom] = useState<number | null>(null)
   const launch = useRunView((s) => s.runs[runId]?.launch ?? null)
+  // the stream is still opening or open: a run the first fetch did not know yet (a launch) may be about to speak on it
+  const streaming = useRunView((s) => ['connecting', 'live', 'reconnecting'].includes(s.runs[runId]?.connection ?? 'connecting'))
   const stopState = useRunView((s) => s.runs[runId]?.stop?.state ?? null)
   const streamState = useRunView((s) => s.runs[runId]?.run?.state ?? null)
   const runSeq = useRunView((s) => s.runs[runId]?.runSeq ?? 0)
-  const launchedQuestion = useLaunched((s) => s.questions[runId] ?? null)
+  const launchedQuestion = useLaunchedQuestion(runId)
 
   // a stop's local reply is dropped when the stream's stop clears (a resume, from here or elsewhere), and when the thread
   // shows the run resumed after the stop was sent
@@ -266,6 +268,11 @@ function RunView({ runId }: { runId: string }) {
     setResumeFrom(null)
     toast.error(refusal ? plainText(refusal) : 'The run did not resume.')
   }, [refusal, resumeEnded])
+  // the run's own summary carries the question now: the one this browser kept is done
+  const summaryQuestion = summary?.question ?? null
+  useEffect(() => {
+    if (summaryQuestion) useLaunched.getState().drop(runId)
+  }, [runId, summaryQuestion])
   // the line under the dock's box: a command's hint, from the box or the palette
   const [hint, setHint] = useState<string | null>(null)
   // a "/" text the palette handed to the dock that names no command (the dock sends it as its answer)
@@ -279,6 +286,7 @@ function RunView({ runId }: { runId: string }) {
   const entryState = useLocation().state as { panel?: boolean } | null
   const pushed = entryState?.panel === true
   const selecting = selected !== null || linkId !== null
+  const wide = useWide()
   const select = useCallback((id: string | null) => {
     if (id !== null) {
       const next: Record<string, string> = id.startsWith('link:') ? { link: id.slice('link:'.length) } : { unit: id }
@@ -303,19 +311,24 @@ function RunView({ runId }: { runId: string }) {
     }
   }, [runId])
   /** A "/" command typed in the palette, through the dock's own handler; a text that is no command is said so
-   *  under the box (the palette has closed, so it never passes silently). */
+   *  under the box (the palette has closed, so it never passes silently). Below xl an open panel covers the dock: what
+   *  belongs to the dock (a hint, words handed over) closes the panel first, so the dock shows it. */
   const command = useCallback((text: string) => {
+    const dock = () => { if (!wide && selecting) select(null) }
     setHint(null)
     const ran = runCommand(text, {
       units: unitsById,
       status: (question) => void askStatus(question),
       stop: () => setAsking('stop'),
       steer: steerDraft,
-      hint: setHint,
+      hint: (words) => { setHint(words); dock() },
     })
     // no command: the box's words, sent as the box sends them (main's ruling, 2026-12-08)
-    if (!ran) setHanded((last) => ({ text, seq: (last?.seq ?? 0) + 1 }))
-  }, [askStatus, steerDraft, unitsById])
+    if (!ran) {
+      setHanded((last) => ({ text, seq: (last?.seq ?? 0) + 1 }))
+      dock()
+    }
+  }, [askStatus, select, selecting, steerDraft, unitsById, wide])
   const groups = useMemo(
     () => (summary ? paletteGroups(summary, units, {
       askStatus: () => void askStatus(''),
@@ -362,7 +375,7 @@ function RunView({ runId }: { runId: string }) {
   if (!summary) {
     return (
       <div className="grid flex-1 place-items-center px-8 text-center text-sm text-muted-foreground">
-        {fetched.isError ? <p role="alert" className="text-destructive">{errorText(fetched.error)}</p> : <p>Loading the run…</p>}
+        {fetched.isError && !streaming ? <p role="alert" className="text-destructive">{errorText(fetched.error)}</p> : <p>Loading the run…</p>}
       </div>
     )
   }
@@ -381,6 +394,7 @@ function RunView({ runId }: { runId: string }) {
   const waiting = waitingCount(entries)
   const panel = linkId !== null ? (
     <FloatingPanel
+      key={`link:${linkId}`}
       label={link ? linkPanelLabel(link) : 'Link'}
       closeLabel="Close link"
       backTo="Conversation"
@@ -396,6 +410,7 @@ function RunView({ runId }: { runId: string }) {
     </FloatingPanel>
   ) : selected === null ? null : (
     <FloatingPanel
+      key={`unit:${selected}`}
       label={`Session ${selected}`}
       closeLabel="Close session"
       backTo="Conversation"
@@ -422,7 +437,7 @@ function RunView({ runId }: { runId: string }) {
         id="run"
         map={unstarted ? <Launching runId={runId} running={running} /> : (
           <div className="relative flex min-h-0 min-w-0 flex-1">
-            <RunMap run={summary} units={units} links={links} selected={link ? linkNodeId(link.id) : selected} onSelect={select} asker={asker} beside={panel !== null} />
+            <RunMap run={summary} units={units} links={links} selected={link ? linkNodeId(link.id) : selected} onSelect={select} asker={asker} beside={panel !== null && wide} />
             <Stopping runId={runId} running={running} />
           </div>
         )}

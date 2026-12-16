@@ -25,7 +25,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { isLaunching, useRunView } from '@/store/runView'
-import { useLaunched } from '@/store/launched'
+import { useLaunchedQuestion } from '@/store/launched'
 import { WIDE, readSidebarChoice, useSidebarChoice } from '@/store/sidebar'
 import { useTheme, type Theme } from '@/store/theme'
 import type { RunListItem } from '@/types/api'
@@ -181,7 +181,7 @@ function RunsSidebar({ openRun, connection }: { openRun: string | undefined; con
 function OpenRunEntry({ run, connection, waiting }: { run: RunListItem; connection: Connection; waiting: number }) {
   const streamed = useRunView((s) => s.runs[run.id]?.run ?? null)
   const launch = useRunView((s) => s.runs[run.id]?.launch ?? null)
-  const launchedQuestion = useLaunched((s) => s.questions[run.id] ?? null)
+  const launchedQuestion = useLaunchedQuestion(run.id)
   const summary = useRunSummary(run.id) ?? { ...run, ...streamed }
   const launching = isLaunching(launch, summary)
   const live = { ...summary, launching, question: summary.question ?? (launching ? launchedQuestion : null) }

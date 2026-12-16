@@ -34,7 +34,7 @@ export interface AgentMapProps {
   live?: boolean
   /** Drawn inside React Flow, over the map: a `Panel`. */
   children?: ReactNode
-  /** A panel stands in a pane beside the map (this map's pane is the narrower for it): the fit draws the graph at a
+  /** A panel stands in a pane beside the map (this map's pane is the narrower for it; shown as `data-beside`): the fit draws the graph at a
    *  readable zoom with the selected node in view when the whole graph does not read there. Default false. */
   beside?: boolean
 }
@@ -357,7 +357,7 @@ export function AgentMap({ nodes, edges, selected = null, onSelect, label, direc
   return (
     // its own tooltip provider (the app's delay), so the map works outside AppProviders too
     <TooltipProvider delayDuration={250}>
-    <section aria-label={label} className="h-full min-h-64 w-full bg-canvas">
+    <section aria-label={label} data-beside={beside} className="h-full min-h-64 w-full bg-canvas">
       <ReactFlow
         nodes={flowNodes}
         edges={flowEdges}
