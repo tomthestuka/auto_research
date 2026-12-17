@@ -63,7 +63,8 @@ MANIFEST = {
                                              "fail": {"kind": "setting", "default": False},
                                              "commit": {"kind": "setting", "default": True},
                                              "give_up": {"kind": "setting", "default": False},
-                                             "retry_in_call": {"kind": "setting", "default": False}}}},
+                                             "retry_in_call": {"kind": "setting", "default": False},
+                                             "abandon": {"kind": "setting", "default": False}}}},
     OPEN: {"module": "demo_utils.lib", "fn": "open_path", "description": "Open a file by path.",
            "args_schema": {"type": "object", "required": ["where"], "properties": {"where": {"kind": "path"}}}},
 }
@@ -187,6 +188,8 @@ class World:
                   "settings": {}, "inputs": inputs}
         with psycopg.connect(self.credentials.dsn(), autocommit=True) as conn:
             claim = conn.execute("SELECT catalog.claim(%s)", (Jsonb(recipe),)).fetchone()[0]
+            if args.get("abandon"):  # killed mid-download (a timeout): nothing stored, its own fail never runs
+                return {"exit_code": 1, "stdout": "", "stderr": "killed: the call timed out"}
             if args.get("give_up"):  # gives its claim up before storing anything (the archive answered 404)
                 conn.execute("SELECT catalog.fail(%s, %s)", (claim["recipe_hash"], "the archive answered 404"))
                 return {"exit_code": 1, "stdout": "", "stderr": "the archive answered 404"}
@@ -1094,6 +1097,73 @@ def test_a_stamp_delayed_past_the_retry_lands_on_the_generation_that_failed(worl
     assert reader.flags == []
     assert [(f["flag"], f["generation"]) for f in _flags_of(world, _product_of(world, obj.key))] == [("failed", 1)]
 
+
+
+# -- a claim does not outlive the call that opened it (flag_generation G3) ------------------------
+
+G3 = "flag_generation G3: a call's end gives up every claim it left held"
+
+
+def _events_of(world, recipe_hash: str) -> list[tuple]:
+    import psycopg
+
+    with psycopg.connect(world.store.admin_dsn(), autocommit=True) as conn:
+        return [tuple(r) for r in conn.execute(
+            "SELECT action, actor, detail->>'reason' FROM catalog.event WHERE recipe_hash = %s ORDER BY id",
+            (recipe_hash,)).fetchall()]
+
+
+@pytest.mark.xfail(strict=True, reason=G3)
+def test_a_claim_left_live_by_a_killed_call_is_given_up_so_the_retry_reads_clean(world, tmp_path):
+    """Step 7 by renewal (review F1): a call killed mid-download leaves its claim live (the helper's own
+    fail never runs) and its ``failed`` stamped on that generation. Left live, the retry within the lease
+    renews the same generation, so its clean commit reads ``failed``. The call's end gives the claim up
+    as the unit's own login, so the retry is a new generation and reads clean."""
+    _out, killed = world.call(PRODUCE, {"subject": "s7-renew", "abandon": True})
+    assert killed.flags == ["failed"] and killed.writes == []
+    _out, made = world.call(PRODUCE, {"subject": "s7-renew"})
+    (obj,) = made.writes
+    world.later_run(tmp_path)
+    _out, reader = world.call(READ, {"src": _record(obj)})
+    assert reader.flags == []
+    recipe_hash = _product_of(world, obj.key)
+    actions = _events_of(world, recipe_hash)
+    assert ("fail", world.credentials.principal, "the call that claimed it ended without a commit") in actions
+    assert [a for a, *_ in actions if a.startswith("claim")] == ["claim", "claim.retry"]
+    assert [(f["flag"], f["generation"]) for f in _flags_of(world, recipe_hash)] == [("failed", 1)]
+
+
+def test_a_call_that_committed_leaves_its_product_committed(world):
+    """Guard (G3): only a claim still held is given up; a call that committed, and one that committed and
+    then exited 1, leave their products committed with no fail event."""
+    for subject, args in (("s7-kept", {}), ("s7-kept-exit", {"fail": True})):
+        _out, made = world.call(PRODUCE, {"subject": subject, **args})
+        recipe_hash = _product_of(world, made.writes[0].key)
+        assert _state_of(world, recipe_hash) == "committed"
+        assert "fail" not in [a for a, *_ in _events_of(world, recipe_hash)]
+
+
+@pytest.mark.xfail(strict=True, reason=G3)
+def test_a_release_the_catalog_cannot_record_is_retried_after_the_next_call(world, monkeypatch):
+    """A claim the catalog could not give up at the call's end is named in the call's text and given up
+    after the unit's next call, never dropped."""
+    from auto_research.store import records as records_module
+
+    original, calls = records_module.StoreRecords._release, []
+
+    def flaky(self, *args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise OSError("catalog away")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(records_module.StoreRecords, "_release", flaky)
+    out, _killed = world.call(PRODUCE, {"subject": "s7-away", "abandon": True})
+    assert "could not be given up" in out.text
+    recipe_hash = _subject_product(world, "s7-away")
+    assert _state_of(world, recipe_hash) == "claimed"
+    world.call(PRODUCE, {"subject": "s7-away-next"})
+    assert _state_of(world, recipe_hash) == "failed"
 
 # -- the tool set (RT3) ----------------------------------------------------------------------------
 
