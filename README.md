@@ -86,31 +86,10 @@ python -m ui.server            # prints a sign-in link for your browser
 ```
 
 The browser shows the team as a map. Before a run, you set the question and arrange the team: which agents start,
-who reports to whom, which model each one uses, what each may start. During a run, each agent shows its state, how
-long it has been in it, and its spend; a tool being written shows as one node, its reviewer under it. Click an agent
-to open a panel beside the map with what it is doing, its brief, its model and a box to steer it; drag the panel's
-edge to widen it, and click the map, press Esc or go Back to close it. While a run launches, its launch checks appear
-as they pass; after Stop, the steps of the stop appear until the run has ended. When the team needs you, its question is marked in the conversation with a Reply button that opens the asking
-agent's box; the box under the conversation tells the whole team,
-and the run's entry and the tab's title say so. Press ⌘K (Ctrl+K) for every command: status, stop or resume, a
-report, any agent, the theme. Closing the browser leaves the run running.
-
-## A real run
-
-The run was asked to limit Faraday rotation of the X-ray polarization angle across energy in the black-hole binaries,
-and to turn that into a limit on the coronal magnetic field. The librarian read ten papers. The coordinating
-analyst started three analysts and opened ten coding links, nine of which committed: six new tools and three fixes
-to the archive download tool. In all three IXPE observations of Cyg X-1 the angle is consistent with constant across 2 to 8 keV,
-so the report gives upper limits: B∥ < 1.45 × 10⁶ to 2.24 × 10⁶ G in the hard state. The run took 7 h 41 min and
-cost $135.16 at list prices.
-
-One link never landed. Its reviewer, an OpenAI model reading code a DeepSeek model wrote, rejected the first Faraday
-fit three times: unwrapping the angles by multiples of 180° turned five nearly constant angles into
-RM = -2.441 × 10²⁰ rad m⁻². The analyst briefed a new link with unwrapping off, and that fit is the one the report uses.
-
-<p align="center">
-  <img alt="The report's first page: title, how to read the boxes, the abstract and the key findings, each computed value in a green box." src="docs/assets/run-report.png" width="560">
-</p>
+who reports to whom, which model each one uses, what each may start. During a run, each agent shows its state and
+its spend; click one to read what it is doing and to steer it. When an agent asks you something, the question waits
+in the conversation with a Reply button; the box under the conversation tells the whole team. Stop and resume
+from the same page; closing the browser leaves the run running.
 
 ## How it got this way
 
@@ -168,14 +147,13 @@ toolkit, analysis software) is in the [guide](docs/GUIDE.md).
 - Full runs from question to report, with your replies steering the next round.
 - Every boxed value traceable to the data store, with reproduce code for each step, in the HTML report; a LaTeX
   source and, with `lualatex`, a PDF.
-- Agents on Anthropic, OpenAI, DeepSeek, Z.AI and Alibaba models (Google's connection is being updated), on our own
+- Agents on Anthropic, OpenAI, DeepSeek, Z.AI and Alibaba models (Google's is not yet tested live), on our own
   loop, Claude Agent SDK or OpenAI Codex.
 - New tools written, tested, reviewed and landed during a run, and usable in the same run.
 - A team you arrange: the default team, a reviewer alone that starts the helpers it needs, or your own, in a file
   or on the browser's map.
 - Watch, steer, answer, stop and resume a run in the browser, or from Telegram or Slack; resume after a stop or a
   crash.
-
 - The reviewer frees disk space by retiring store products no unfinished run needs; each retirement is listed in
   the report, and the tool that made a product can make it again.
 
