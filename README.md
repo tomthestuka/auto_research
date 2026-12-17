@@ -92,23 +92,6 @@ its spend; click one to read what it is doing and to steer it. When an agent ask
 in the conversation with a Reply button; the box under the conversation tells the whole team. Stop and resume
 from the same page; closing the browser leaves the run running.
 
-## How it got this way
-
-We learned most of this by watching our own agents. Three stories:
-
-> **The numbers that were only read.** We checked 93 reports and found 137 numbers "backed" by nothing more than
-> something the agent had looked at: a file it opened, a search, a web page. That is why a number now counts only
-> if a tool computed it and its chain reaches the data store. Reading something is how an agent looks around, not
-> proof.
-
-> **The review that changed its mind.** A reviewer agent read a new tool and said no. One more question was asked
-> of it afterwards, it answered yes, and the tool went in. Now a review counts only if the reviewer files it
-> itself, and a review that never gets filed counts as a no.
-
-> **The finished work we threw away.** An agent finished reproducing all 14 numbers it was asked for. Eighteen
-> seconds later it wrote one short sentence, and our code took that as "done" and dropped the report. Now an agent is
-> finished only when it says so, by filing its report.
-
 ## How it works
 
 <p align="center">
