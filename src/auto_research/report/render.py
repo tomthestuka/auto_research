@@ -68,12 +68,9 @@ BOX_MEANING = {
     Box.PAPER: "a value attributed to a paper at the stated place, not checked against its text: verify it in the PDF",
 }
 
-#: The letter each box carries in both views, so the boxes read without colour (main's call D1).
-BOX_LETTER = {Box.EVIDENCE: "E", Box.CHOICE: "C", Box.FIXED: "F", Box.PAPER: "P"}
-
 #: The LaTeX colour (``xcolor``, the page's light values) and macro name of each box: a value is
-#: ``\arEvidence{…}`` (framed, its letter first), a quote ``\arEvidenceQuote{…}`` (coloured text
-#: after its letter, which breaks across lines; main's call F2).
+#: ``\arEvidence{…}`` (framed), a quote ``\arEvidenceQuote{…}`` (coloured text, which breaks
+#: across lines; main's call F2). No letter is drawn: the class is named in the legend.
 BOX_LATEX = {
     Box.EVIDENCE: ("arEvidence", "0A7D33"),
     Box.CHOICE: ("arChoice", "0B57D0"),
@@ -484,11 +481,6 @@ def _retired_list(retired: Sequence[Retirement]) -> str:
     )
 
 
-def _letter(box: Box) -> str:
-    """A box's letter as LaTeX: small, sans serif, before the value."""
-    return f"\\begingroup\\scriptsize\\sffamily {BOX_LETTER[box]}\\endgroup\\,"
-
-
 def _legend() -> str:
     """The boxes in words, under the title: each box's macro and what it means."""
     items = "; ".join(f"{_box(box, box.value)} {latex_escape(meaning)}" for box, meaning in BOX_MEANING.items())
@@ -509,15 +501,12 @@ def _preamble(title: str, run_id: str) -> str:
         "\\usepackage{booktabs}\n"
         "\\usepackage{xcolor}\n"
         + "".join(f"\\definecolor{{{name}}}{{HTML}}{{{rgb}}}\n" for name, rgb in BOX_LATEX.values())
-        # One macro per box: the value framed in its colour on a tint of it (robust, so it may sit in
-        # a title or a heading).
-        # Two macros per box, each led by the box's letter: a value framed in its colour on a tint of
-        # it, a quote as coloured text that breaks across lines (robust, so either may sit in a
-        # title or a heading).
+        # Two macros per box: a value framed in its colour on a tint of it, a quote as coloured text
+        # that breaks across lines (robust, so either may sit in a title or a heading).
         + "".join(f"\\DeclareRobustCommand{{\\{name}}}[1]{{\\begingroup\\setlength{{\\fboxsep}}{{1pt}}"
-                  f"\\fcolorbox{{{name}}}{{{name}!12}}{{\\strut{_letter(box)}#1}}\\endgroup}}\n"
-                  f"\\DeclareRobustCommand{{\\{name}Quote}}[1]{{\\textcolor{{{name}}}{{{_letter(box)}#1}}}}\n"
-                  for box, (name, _) in BOX_LATEX.items())
+                  f"\\fcolorbox{{{name}}}{{{name}!12}}{{\\strut#1}}\\endgroup}}\n"
+                  f"\\DeclareRobustCommand{{\\{name}Quote}}[1]{{\\textcolor{{{name}}}{{#1}}}}\n"
+                  for name, _ in BOX_LATEX.values())
         + "\\usepackage[colorlinks=true,linkcolor=blue,urlcolor=blue]{hyperref}\n"
         # A box in a heading reaches the PDF's bookmarks as its text.
         + "\\pdfstringdefDisableCommands{"

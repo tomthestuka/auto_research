@@ -14,7 +14,7 @@ text the model wrote.
   one fixed map; the page's `_render_range` is the same printer with HTML escaping), and writes `report.tex` for **lualatex** (DejaVu
   Serif plus luaotfload fallbacks, so χ², ± and ≲ typeset as written). Every value and quote the
   prose cites is typeset in the box `provenance.boxes.box_of` decides from its receipt, one
-  `xcolor` box led by its letter (E, C, F, P): a value framed in the box's colour on a tint of it
+  `xcolor` box, no letter drawn: a value framed in the box's colour on a tint of it
   (`\arEvidence`, `\arChoice`, `\arFixed`, `\arPaper`), a quote as coloured text that breaks
   across lines (`\arEvidenceQuote` …); a table or figure shown from its receipt carries its box on
   its reference (`receipt_box`); a legend under the title; a number written outside a
@@ -34,7 +34,7 @@ text the model wrote.
   `report.html` (also inside the reviewer's `turn_end`). Every value and quote the prose cites is a
   button in its box (`provenance.boxes.box_of`: `class="num box box-<box>"`, `data-box`, an
   `aria-label` naming the box; evidence green, choice blue, fixed grey, paper amber, each also with
-  its own border style and its letter E, C, F, P drawn by CSS `::before`), opening (tap, or hover with a mouse) a popover that says what the box
+  its own border style, no letter; the class is named in the popover and the legend), opening (tap, or hover with a mouse) a popover that says what the box
   means and why (an evidence value's chain to the store object it reaches, a choice's chooser and
   reason, a fixed value's default and commit, a paper value's place), where it is read, then the
   chain behind its receipt as steps back to the store (below) and a button to the full chain. The
@@ -156,7 +156,7 @@ The router (`graph.router.Router`) calls `publish_report` once the root's `turn_
 - `receipt_box(lookup, receipt) -> Boxed | None` (`render.py`) — the box of a table or figure shown
   from its receipt: evidence with its chain's store object for a toolkit receipt that is evidence and
   unflagged, a choice when its chain reaches none and every call on it took only chosen inputs
-  (`provenance.boxes.lineage`, user ruling 6), else `None` (a figure parsed from a paper). `BOX_LETTER` — E, C, F, P.
+  (`provenance.boxes.lineage`, user ruling 6), else `None` (a figure parsed from a paper).
 - `BOX_MEANING` (`render.py`) — each `provenance.boxes.Box` in the words both views print (the
   popovers, both legends). `BOX_LATEX` — each box's `xcolor` name and macro and its colour (the
   page's light values: evidence `0A7D33`, choice `0B57D0`, fixed `6B6B70`, paper `9A5400`).
@@ -259,8 +259,8 @@ Compacted 2026-10-19 (every entry), 2026-11-30 and 2026-12-02 (by period); detai
   lookup)`. Rulings and calls: `check_table` asks `is_evidence` and `is_toolkit_receipt` (main's call on row 3's
   residual 1); review 7 fixes (a table cited by a declared log refused F1, the legend names the prose only F3, box
   meanings cover the request, commit records and an unverified paper value F4, the compile cell holds boxes everywhere
-  F5, references and unboxed values drawn neutral D3 b); a quote typeset as coloured text after its box letter, never
-  framed (F2); every box carries its letter, E, C, F, P (D1); a table or figure shown from its receipt carries its box
+  F5, references and unboxed values drawn neutral D3 b); a quote typeset as coloured text, never
+  framed (F2); no box carries a letter, the class is named in the popover and the legend (D1 retired 2026-12-17); a table or figure shown from its receipt carries its box
   (`receipt_box`, D2) (main's calls on review 7); a value, table or figure computed only from chosen inputs drawn in the
   choice box, `BOX_MEANING[CHOICE]` reading "not from data: a value someone chose (…), or one a tool computed only from
   choices" (user ruling 6, row 12).
@@ -272,7 +272,7 @@ Compacted 2026-10-19 (every entry), 2026-11-30 and 2026-12-02 (by period); detai
   (`<toolkit root>/<package>.<function>`), not its name; printing the name was ruled look-only (main's D7) and done by module report_polish (2026-12-08).
 - 2026-12-08 — Module report_polish (rows P0–P7; main's rulings D1–D11): the page in the agent map's look (its
   tokens under the same names, system fonts, an article column, a header, the abstract as a lead, key findings as a
-  `card`, a print stylesheet); the legend as four chips (`BOX_SHORT`); box chips with a letter badge, tabular figures
+  `card`, a print stylesheet); the legend as four chips (`BOX_SHORT`); box chips without a letter, tabular figures
   and a focus ring; the chain as steps, newest first, to the store object (`_Chains.stepper`), compact in a value's
   popover with the cited step's copy button, whole in the full chain (the z-chain retired); one script placing a
   value's popover beside it, a sheet under 640 px, focus to close and back; tools named
@@ -284,3 +284,4 @@ Compacted 2026-10-19 (every entry), 2026-11-30 and 2026-12-02 (by period); detai
   Review (`logs/dev/reviews/report_polish.md`): F1–F9 and F11 fixed with tests; F10 (page size grows with values ×
   chain length, the copy code repeated per value popover, as `check_page` validates it on each button) a residual.
 - 2026-12-08 — Module retire, row RT5: "Products retired in this run" (runtime-drawn from the catalog): `render_report(retired=)` a LaTeX section and longtable after the verify list; `render_html(retired=)` the generic `card` (`<section class="card retired">`, every word escaped) before the references; `publish_report(retired=)` fills `ResearchReport.retired`.
+- 2026-12-17 — Module report_marks, row R1: the E/C/F/P letters removed from both views (user ruling: they break the reading; main's call D1 retired). HTML: the `::before` letter rules and `BOX_LETTER` deleted, box and tag paddings symmetric; LaTeX: `\arEvidence` etc. frame the bare value, `\arEvidenceQuote` colours it. Each box keeps its colour, tint and border style; the class is named in the popover and the legend chips.
