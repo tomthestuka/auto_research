@@ -9,8 +9,8 @@ Design mirrors :mod:`auto_research.hitl.slack`:
 
 * **Multi-question ready** — each query's message(s) are posted and the human's reply is matched
   by Telegram's native **reply-to** (``reply_to_message.message_id`` → the pending Future), and only
-  a reply-to answers (user ruling 2026-12-17): any other message is the human's announcement to the
-  whole team. This keeps concurrent raises (future parallel analysts) routable without a protocol change.
+  a reply-to answers (user ruling 2026-12-17): a reply-to a closed question reaches its asker as a
+  steer, any other message is the human's announcement to the whole team. This keeps concurrent raises (future parallel analysts) routable without a protocol change.
 * **Rich messages first** — Bot API 10.1 ``sendRichMessage`` renders the agents' Markdown natively
   (headings, tables, ``$…$`` math, details; 32768 chars / 500 blocks), sent through
   ``Bot.do_api_request`` because python-telegram-bot 22.8 does not wrap it yet
@@ -126,8 +126,12 @@ class TelegramHandler:
         # Message ids of replies that resolved a question (insertion-ordered, bounded), so an
         # edit to one can be answered with a notice instead of being silently dropped.
         self._answered: dict[int, None] = {}
-        # Message ids of messages announced to the team (bounded likewise), so an edit to one gets a notice.
-        self._announced: dict[int, None] = {}
+        # Message ids of messages passed on (announced, or a late reply steered to its asker; bounded
+        # likewise), so an edit to one gets a notice.
+        self._passed_on: dict[int, None] = {}
+        # Each closed question's message ids (every chunk and file message) → the agent that asked it
+        # (bounded likewise), so a late reply-to reaches its asker (main's ruling (b), 2026-12-17).
+        self._closed: dict[int, str] = {}
         # False once the server or library lacks sendRichMessage, so later sends skip straight
         # to HTML instead of paying a refused call each time.
         self._rich = True
@@ -221,7 +225,7 @@ class TelegramHandler:
                 "<i>That reply was already taken as the answer before the edit. "
                 "Send a new message to amend it.</i>"
             )
-        elif getattr(msg, "message_id", None) in self._announced:
+        elif getattr(msg, "message_id", None) in self._passed_on:
             await self._send("<i>Edits are not passed on; send a new message.</i>")
 
     def attach_commands(self, ctx: Any) -> None:
@@ -275,10 +279,10 @@ class TelegramHandler:
         """Resolve a pending Future from a human reply.
 
         Routes a **reply-to** one of a query's posted messages to that query's Future
-        (unambiguous even with several questions open). Any other text, a plain message or a reply
-        to a message that is no open question, is the human's announcement to the whole team (user
-        ruling 2026-12-17: only an explicit reply answers), run in its own task
-        (:meth:`_announce`). Ignores other chats, the bot's own messages, and empty text.
+        (unambiguous even with several questions open). Any other text answers nothing (user ruling
+        2026-12-17: only an explicit reply answers) and is passed on in its own task (:meth:`_pass_on`):
+        a reply-to a closed question to its asker as a steer, anything else announced to the whole
+        team. Ignores other chats, the bot's own messages, and empty text.
         Separated from the handler wiring so tests can drive it with a fake update.
         """
         msg = self._human_message(update)
@@ -292,17 +296,17 @@ class TelegramHandler:
             self._resolve(fut, _Reply(text), [msg])
             return
         try:
-            task = asyncio.get_running_loop().create_task(self._announce(text, msg))
-        except RuntimeError:  # no running loop (a synchronous test drive): nothing to announce
+            task = asyncio.get_running_loop().create_task(self._pass_on(text, msg))
+        except RuntimeError:  # no running loop (a synchronous test drive): nothing to pass on
             return
         self._tasks.add(task)
-        task.add_done_callback(self._announce_done)
+        task.add_done_callback(self._pass_on_done)
 
-    def _announce_done(self, task: asyncio.Task) -> None:
-        """Forget a finished announcement task; one that failed is logged, never silent."""
+    def _pass_on_done(self, task: asyncio.Task) -> None:
+        """Forget a finished task passing a message on; one that failed is logged, never silent."""
         self._tasks.discard(task)
         if not task.cancelled() and task.exception() is not None:
-            logger.warning("Telegram announcement failed: %r", task.exception())
+            logger.warning("Telegram message not passed on: %r", task.exception())
 
     def _human_message(self, update: Any) -> Any | None:
         """The update's message when it is a human's message in our chat, else ``None``."""
@@ -320,16 +324,18 @@ class TelegramHandler:
     def _route(self, msg: Any) -> asyncio.Future[Any] | None:
         """The open question ``msg`` answers: the one its reply-to names (any chunk of it), else
         ``None`` (user ruling 2026-12-17: only an explicit reply answers a question)."""
-        reply_to = getattr(msg, "reply_to_message", None)
-        rid = getattr(reply_to, "message_id", None) if reply_to is not None else None
-        fut = self._pending.get(rid) if rid is not None else None
+        fut = self._pending.get(_reply_to_id(msg))
         return fut if fut is not None and not fut.done() else None
 
-    async def _announce(self, text: str, msg: Any) -> None:
-        """Announce ``text`` (the words of ``msg``) to the whole team (``hitl.commands.announce_command``) and
-        post its reply; an edit to ``msg`` later gets a notice (:meth:`handle_edit`). Before the run wired its
-        commands, tell the human the words reached nobody: with a question open (the launch ping is asked
-        then), that the question is answered by a reply to it; else to send the words again shortly."""
+    async def _pass_on(self, text: str, msg: Any) -> None:
+        """Pass on ``text`` (the words of ``msg``, which answer no open question) and post the outcome: a reply-to
+        a closed question (answered, from the UI too, or timed out; :attr:`_closed`) goes to the agent that
+        asked it as a steer (``hitl.commands.steer_command``; its refusal posted as is: an asker off the roster,
+        the coder or the launch ping, or one a parent stopped); anything else is announced to the whole team
+        (``hitl.commands.announce_command``; main's ruling (b), 2026-12-17). An edit to ``msg`` later gets a
+        notice (:meth:`handle_edit`). Before the run wired its commands, tell the human the words reached
+        nobody: with a question open (the launch ping is asked then), that the question is answered by a reply
+        to it; else to send the words again shortly."""
         if self._cmd_ctx is None:
             if any(not fut.done() for fut in self._pending.values()):
                 await self._send("<i>That message reached nobody: it replied to no question. To answer the "
@@ -338,20 +344,24 @@ class TelegramHandler:
                 await self._send("<i>That message reached nobody: the run is not taking messages yet. "
                                  "Send it again shortly.</i>")
             return
-        from auto_research.hitl.commands import announce_command
+        from auto_research.hitl.commands import announce_command, steer_command
 
-        reply = await announce_command(self._cmd_ctx, text, source="telegram")
+        asker = self._closed.get(_reply_to_id(msg))
+        if asker is None:
+            reply = await announce_command(self._cmd_ctx, text, source="telegram")
+        else:
+            reply = await steer_command(self._cmd_ctx, asker, text, source="telegram")
         if reply.accepted:
-            _remember(self._announced, getattr(msg, "message_id", None))
+            _remember(self._passed_on, getattr(msg, "message_id", None))
         await self._send_md(str(reply))
 
     async def _unrouted_files(self, msg: Any) -> None:
-        """Files sent as no reply to an open question: the caption, if any, is announced; the human
-        is told files reach an agent only as a reply to its question (they become receipts of the
-        asker's reply)."""
+        """Files sent as no reply to an open question: the caption, if any, is passed on as a text is
+        (:meth:`_pass_on`); the human is told files reach an agent only as a reply to its question (they
+        become receipts of the asker's reply)."""
         caption = (getattr(msg, "caption", None) or "").strip()
         if caption:
-            await self._announce(caption, msg)
+            await self._pass_on(caption, msg)
         await self._send("<i>Files reach an agent only as a reply to its question (long-press the "
                          "question, then Reply); these files were not passed on.</i>")
 
@@ -692,6 +702,7 @@ class TelegramHandler:
         finally:
             for mid in ids:
                 self._pending.pop(mid, None)
+                _remember(self._closed, mid, query.asked_by)
             self._reply_dirs.pop(fut, None)
         if not isinstance(reply, _Reply):  # the /stop sentinel, or a bare text answer
             reply = _Reply(str(reply))
@@ -701,13 +712,18 @@ class TelegramHandler:
         )
 
 
-def _remember(ids: dict[Any, None], key: Any) -> None:
-    """Add ``key`` to the insertion-ordered ``ids``, keeping the newest ``_ANSWERED_KEEP``."""
+def _remember(ids: dict[Any, Any], key: Any, value: Any = None) -> None:
+    """Add ``key`` (mapped to ``value``) to the insertion-ordered ``ids``, keeping the newest ``_ANSWERED_KEEP``."""
     if key is None:
         return
-    ids[key] = None
+    ids[key] = value
     while len(ids) > _ANSWERED_KEEP:
         ids.pop(next(iter(ids)))
+
+
+def _reply_to_id(msg: Any) -> int | None:
+    """The message id ``msg`` replies to, or ``None``."""
+    return getattr(getattr(msg, "reply_to_message", None), "message_id", None)
 
 
 def _command_word(update: Any) -> str:
