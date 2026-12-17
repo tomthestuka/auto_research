@@ -213,14 +213,11 @@ _SPENT = {"react_loop_cap": 2, "react_loop_absolute_cap": 20, "react_grace_round
 
 
 class _Prompt(ScriptedRuntime):
-    """A runtime that asks for its next request the moment a door result is back (it yields to the
-    driver only while an event of its own is unread), counting each request as it starts it."""
+    """A runtime that asks for its next request the moment a door result is back (it waits for the
+    driver only until the driver has read its events and waits for the next, as an SDK's pre-tool
+    hook does), counting each request as it starts it."""
 
     asked = 0
-
-    async def _settled(self) -> None:
-        while not self._events.empty():
-            await asyncio.sleep(0)
 
     async def _model(self, conversation, definitions):
         self.asked += 1

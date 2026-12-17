@@ -413,6 +413,9 @@ class ScriptedRuntime:
         self.requests = 0
         self.closed = False
         self._events: asyncio.Queue = asyncio.Queue()
+        #: The driver's reads waiting in :meth:`next_event`; set at each change (:meth:`_settled`).
+        self._getters = 0
+        self._tick = asyncio.Event()
         self._turn: asyncio.Task | None = None
         self._stop = False
         self._pending: list[tuple[str, str]] = []
@@ -454,7 +457,13 @@ class ScriptedRuntime:
             self._call.cancel()
 
     async def next_event(self) -> Any:
-        return await self._events.get()
+        self._getters += 1
+        self._poke()
+        try:
+            return await self._events.get()
+        finally:
+            self._getters -= 1
+            self._poke()
 
     async def fork(self, instruction: str, schema: type) -> dict:
         """The session's model over its conversation plus ``instruction``, its tools declared and
@@ -486,14 +495,21 @@ class ScriptedRuntime:
     # -- the runtime's own loop --
 
     async def _settled(self) -> None:
-        """Wait until the driver has read every event, then a little longer (its reactions)."""
+        """Wait until the driver has read every event and handled it: the queue empty and the
+        driver back waiting for the next (``claude_agent_sdk`` ``_settled``, which its pre-tool
+        hook waits for), however long its handling took."""
         if self.eager:
             await asyncio.sleep(0)
             return
-        while not self._events.empty():
-            await asyncio.sleep(0)
-        for _ in range(20):
-            await asyncio.sleep(0)
+        while True:
+            tick = self._tick
+            if self._events.empty() and self._getters > 0:
+                return
+            await tick.wait()
+
+    def _poke(self) -> None:
+        tick, self._tick = self._tick, asyncio.Event()
+        tick.set()
 
     def _emit(self, event: Any) -> None:
         self._events.put_nowait(event)
