@@ -349,7 +349,6 @@ def test_a_stop_during_a_stage_retry_charges_nothing(tmp_path, monkeypatch, wher
     from tests.invariants.drivers import open_run
     from tests.test_coder_ci_run import _session
 
-    stage_retries(tmp_path, monkeypatch, retries=2, wait_s=30 if where == "wait" else 0)
     holder: dict = {"runs": 0}
 
     async def gate(_worktree, _spec):
@@ -368,7 +367,9 @@ def test_a_stop_during_a_stage_retry_charges_nothing(tmp_path, monkeypatch, wher
 
     async def go():
         holder["gate"] = asyncio.Event()
-        async with open_run(tmp_path / "run") as run:
+        # The run's configuration is the oracle's (wait_s 0): the wait this case needs is set on it.
+        retries = {"tool_author_stage_retries": {"retries": 2, "wait_s": 30 if where == "wait" else 0}}
+        async with open_run(tmp_path / "run", config=retries) as run:
             run.control.authoring_sessions["analyst_lead/link1"] = session
             release = asyncio.Event()
 
