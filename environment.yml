@@ -44,7 +44,7 @@ dependencies:
   - versitygw=1.11.0     # pinned: the gateway's behaviour is part of the store contract (probes 2026-11-10)
   - postgresql>=17       # initdb, pg_ctl, postgres for a local store's catalog
   - psycopg>=3.2
-  - tenacity>=9.1        # catalog connections: retry while Postgres does not answer (store.catalog.connect)
+  - tenacity>=9.1        # retries: catalog connections (store.catalog.connect), a coding link's gate and review stages
   - boto3>=1.43
   # the agent map's UI server (ui/server/, step 6b): outside the runtime, which imports none of it
   # (its uvicorn and httpx pins are the run socket's, above)
