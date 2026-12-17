@@ -1,27 +1,38 @@
 """Attended-terminal human handler (CLAUDE.md §9.8).
 
-The stdin connector for a CLI/interactive run. ``run_research`` and the CLI never call
-``input()`` themselves — only this handler does, behind the ``HumanHandler`` interface.
+The stdin connector for a CLI/interactive run. ``run_research`` and the CLI never read the terminal
+themselves — only this handler does, behind the ``HumanHandler`` interface.
 
 The query body is Markdown (the raising LLM composes it); ``rich`` renders it to the
 terminal so headings, bullet lists, and fenced code read cleanly. ``rich`` degrades to
 plain text on a non-tty (captured streams, tests), so it never garbles a redirected log.
+
+The answer is read by prompt_toolkit's prompt (``PromptSession.prompt_async``) on the run's event loop: it is
+cancellable, and its buffer tells whether typing has begun (user ruling 2026-12-17: a typed line answers only the
+question shown when its typing began). No thread reads the terminal, so a prompt nobody answers holds nothing at
+the process's exit.
 """
 
 from __future__ import annotations
 
 import asyncio
-import concurrent.futures
+import logging
+import signal
 import sys
-import threading
 import weakref
+from typing import Any
 
+from prompt_toolkit import PromptSession
+from prompt_toolkit.key_binding import KeyBindings
+from prompt_toolkit.output import create_output
 from rich.console import Console
 from rich.markdown import Markdown
 from rich.rule import Rule
 
 from auto_research.hitl.resolve import response_timeout_s
 from auto_research.schemas import HumanQuery, HumanResponse
+
+logger = logging.getLogger(__name__)
 
 
 def _render(query: HumanQuery) -> None:
@@ -30,74 +41,6 @@ def _render(query: HumanQuery) -> None:
     console.print(Rule(f"HUMAN INPUT NEEDED · {query.kind} · from {query.sender_label}"))
     console.print(Markdown(query.message))
     console.print(Rule())
-    print("> ", end="", file=sys.stderr, flush=True)
-
-
-#: The one read of the terminal in flight, shared by every question (step 6b row H review, finding 3): a
-#: question the UI answered leaves its read waiting, and the next question takes that read's line instead
-#: of starting a second reader that would lose the person's next answer to the first.
-_line_read: concurrent.futures.Future | None = None
-_line_lock = threading.Lock()
-
-
-def _stdin_read() -> concurrent.futures.Future:
-    """The read in flight, or a new one: ``input()`` on a daemon thread, its line (or error) on the future."""
-    global _line_read
-    with _line_lock:
-        if _line_read is None or _line_read.done():
-            read: concurrent.futures.Future = concurrent.futures.Future()
-
-            def _read() -> None:
-                try:
-                    read.set_result(input())
-                except BaseException as exc:  # noqa: BLE001 — handed to whoever waits on the read
-                    read.set_exception(exc)
-
-            threading.Thread(target=_read, name="hitl-stdin", daemon=True).start()
-            _line_read = read
-        return _line_read
-
-
-async def _read_stdin_line() -> str:
-    """Read one line from the terminal on a thread the interpreter will abandon at exit.
-
-    ``asyncio.to_thread`` would put this on the **default executor**, whose workers are non-daemon
-    and which ``concurrent.futures.thread._python_exit`` joins with no timeout and no daemon check
-    (bpo-39812). The timeout below then fired correctly and the process still hung forever on the
-    orphaned ``input()`` — measured 2026-09-12, the same class of defect as the Codex coder's
-    notification poll (CLAUDE.md §13).
-
-    Nothing can interrupt a thread parked in a read on stdin: closing the descriptor from another
-    thread is not guaranteed to wake the reader and risks the number being reused underneath it,
-    ``dup2`` does not touch a reader already inside ``read()``, and PEP 475 retries a signalled
-    syscall. So this does not try to reach the thread — it stops depending on it. A daemon thread
-    is abandoned at exit rather than joined, so an unanswered prompt costs nothing after the
-    timeout returns. A read a timed-out or UI-answered question left waiting serves the next
-    question (:func:`_stdin_read`); a line typed while no question waits is dropped.
-    """
-    loop = asyncio.get_running_loop()
-    answered: asyncio.Future[str] = loop.create_future()
-
-    def _settle(read: concurrent.futures.Future) -> None:
-        # The timeout (or the UI's answer) cancels this future while the read is still waiting, so a
-        # line arriving afterwards must land on a no-op rather than an InvalidStateError.
-        if answered.done():
-            return
-        exc = read.exception()
-        if exc is not None:
-            answered.set_exception(exc)
-        else:
-            answered.set_result(read.result())
-
-    def _hand_over(read: concurrent.futures.Future) -> None:
-        try:
-            loop.call_soon_threadsafe(_settle, read)
-        except RuntimeError:
-            # The loop is gone (the run ended while this prompt was unanswered). Nothing to tell.
-            return
-
-    _stdin_read().add_done_callback(_hand_over)
-    return await answered
 
 
 #: The terminal's turn, one per event loop (made lazily in the running loop; an ``asyncio.Lock`` serves one
@@ -113,18 +56,91 @@ def _turn() -> asyncio.Lock:
     return lock
 
 
-async def cli_stdin_handler(query: HumanQuery) -> HumanResponse:
-    """Prompt the attended terminal for an answer and return it (blocking, off-thread).
+#: The prompt's raw mode makes Ctrl-C a keystroke; it interrupts the run as it does at the terminal otherwise.
+_keys = KeyBindings()
+_keys.add("c-c")(lambda event: signal.raise_signal(signal.SIGINT))
 
-    One question at a time (main's ruling, 2026-12-17): a question waits for the terminal's turn
-    (:func:`_turn`, first come first served), then is shown, and a line answers only the question
-    shown; a question that ends (answered, from the UI too: the edge cancels this call; timed out)
-    frees the terminal for the next. Waits at most ``response_timeout_s()`` (shared across all HITL
-    channels) from when it is shown before raising ``TimeoutError`` — so even an attended terminal
-    no longer hangs the run forever, and since 2026-09-12 a timed-out prompt no longer hangs the
-    **process** either (see :func:`_read_stdin_line`).
+
+class TerminalHandler:
+    """The attended terminal's ``HumanHandler``: ``await handler(query) -> HumanResponse`` (source ``cli``).
+
+    One question at a time (main's ruling, 2026-12-17): a question waits for the terminal's turn (:func:`_turn`,
+    first come first served), then is shown and prompted for; the line entered answers it. It waits at most
+    ``response_timeout_s()`` from when it is shown, then raises ``TimeoutError``. A question that closes while
+    shown (answered from the UI: the edge cancels this call; or timed out): with nothing typed, the prompt ends
+    and the terminal goes to the next question; with typing begun, the prompt stays, and the line, once entered,
+    answers no question: it goes to the closed question's asker as a steer (:meth:`_pass_on`); only then is the
+    next question shown.
     """
-    async with _turn():
-        _render(query)
-        answer = await asyncio.wait_for(_read_stdin_line(), timeout=response_timeout_s())
-    return HumanResponse(query_id=query.id, answer=answer.strip(), source="cli")
+
+    def __init__(self) -> None:
+        self._ctx: Any = None
+        self._lines: set[asyncio.Task] = set()  # lines typed for a closed question, waiting for their Enter
+
+    def attach_commands(self, ctx: Any) -> None:
+        """Wire the run-scoped command context: a line typed for a closed question steers its asker."""
+        self._ctx = ctx
+
+    async def __call__(self, query: HumanQuery) -> HumanResponse:
+        turn = _turn()
+        await turn.acquire()
+        prompt: asyncio.Future[str] | None = None
+        try:
+            # The prompt shows where the question is (stderr), so a redirected stdout stays the run's own.
+            session: PromptSession[str] = PromptSession(key_bindings=_keys, output=create_output(sys.stderr))
+            _render(query)
+            prompt = asyncio.ensure_future(session.prompt_async(
+                "> ", handle_sigint=False, set_exception_handler=False))  # the run's own, left in place
+            answer = await asyncio.wait_for(asyncio.shield(prompt), timeout=response_timeout_s())
+        except (asyncio.CancelledError, TimeoutError):
+            if prompt is not None and session.default_buffer.text:  # typing began: the line keeps the turn
+                line = asyncio.ensure_future(self._closed_line(prompt, query, turn))
+                self._lines.add(line)
+                line.add_done_callback(self._line_done)
+                prompt = turn = None
+            raise
+        finally:
+            if turn is not None:
+                await _end(prompt, turn)
+        return HumanResponse(query_id=query.id, answer=answer.strip(), source="cli")
+
+    async def _closed_line(self, prompt: asyncio.Future[str], query: HumanQuery, turn: asyncio.Lock) -> None:
+        """Wait for the line typed for ``query`` (closed meanwhile), pass it on, then free the terminal."""
+        try:
+            await self._pass_on((await prompt).strip(), query.asked_by)
+        finally:
+            await _end(prompt, turn)
+
+    async def _pass_on(self, text: str, asker: str) -> None:
+        """A line typed for a closed question: to its asker as a steer (``hitl.commands.steer_command``, as a
+        Telegram reply-to a closed question), the run's reply printed; before the run attached its commands,
+        refused with a notice."""
+        if self._ctx is None:
+            print("That line reached nobody: its question was closed meanwhile and the run is not taking "
+                  "messages yet.", file=sys.stderr, flush=True)
+            return
+        from auto_research.hitl.commands import steer_command
+
+        reply = await steer_command(self._ctx, asker, text, source="cli")
+        print(str(reply), file=sys.stderr, flush=True)
+
+    def _line_done(self, task: asyncio.Task) -> None:
+        """Forget a finished line; one that failed is logged, never silent."""
+        self._lines.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            logger.warning("terminal line not passed on: %r", task.exception())
+
+
+async def _end(prompt: asyncio.Future[str] | None, turn: asyncio.Lock) -> None:
+    """End ``prompt`` (a no-op once it returned) and wait for prompt_toolkit to restore the terminal, then free
+    the terminal's turn."""
+    try:
+        if prompt is not None:
+            prompt.cancel()
+            await asyncio.gather(prompt, return_exceptions=True)
+    finally:
+        turn.release()
+
+
+#: The channel table's entry (``hitl.resolve.CHANNELS["cli"]``).
+cli_stdin_handler = TerminalHandler()

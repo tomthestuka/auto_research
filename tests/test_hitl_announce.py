@@ -557,83 +557,24 @@ def test_a_refused_announcement_shows_the_runs_refusal_under_the_humans_words(tm
 
 def test_the_terminal_shows_and_answers_one_question_at_a_time_in_order(monkeypatch):
     """Main's ruling (d), 2026-12-17: two questions open at once on the terminal are shown one at a time, in the
-    order asked; a typed line answers only the question shown, and the next is shown once it is answered."""
-    import builtins
-    import threading
+    order asked; a typed line answers only the question shown, and the next is shown once it is answered. (The
+    UI answering the shown question: ``tests/test_hitl_terminal.py``.)"""
+    from tests.test_hitl_terminal import _terminal, _until
 
-    from auto_research.hitl import cli
-
-    lines = ["first", "second"]
-    typed = threading.Semaphore(0)  # the human types one line per release
-    shown: list[tuple[str, int]] = []  # (question, lines typed when it was shown)
-    count = {"typed": 0}
-
-    def _input(*_a, **_k):
-        typed.acquire(timeout=10)
-        count["typed"] += 1
-        return lines[count["typed"] - 1]
-
-    monkeypatch.setattr(builtins, "input", _input)
-    monkeypatch.setattr(cli, "_line_read", None)  # no read another test left waiting
-    monkeypatch.setattr(cli, "_render", lambda query: shown.append((query.message, count["typed"])))
-
-    async def go():
-        one = asyncio.create_task(cli.cli_stdin_handler(HumanQuery(message="Q1", asked_by="a1")))
-        await asyncio.sleep(0.05)
-        two = asyncio.create_task(cli.cli_stdin_handler(HumanQuery(message="Q2", asked_by="reviewer")))
-        await asyncio.sleep(0.05)
-        typed.release()
-        first = await asyncio.wait_for(one, 5)
-        await asyncio.sleep(0.05)
-        typed.release()
-        second = await asyncio.wait_for(two, 5)
-        return first.answer, second.answer
-
-    assert asyncio.run(go()) == ("first", "second")
-    assert shown == [("Q1", 0), ("Q2", 1)], shown
-
-
-def test_a_terminal_question_answered_from_the_ui_hands_the_terminal_to_the_next(monkeypatch):
-    """The UI answers the question the terminal shows (production's edge cancels the terminal's call): the next
-    question is shown at once, and the line the human then types answers it (the read the first question left
-    waiting serves it, the documented residual)."""
-    import builtins
-    import threading
-
-    from auto_research.hitl import cli
-    from auto_research.hitl.edge import HumanEdge
-
-    typed = threading.Semaphore(0)
-    shown: list[str] = []
-
-    def _input(*_a, **_k):
-        typed.acquire(timeout=10)
-        return "typed"
-
-    monkeypatch.setattr(builtins, "input", _input)
-    monkeypatch.setattr(cli, "_line_read", None)
-    monkeypatch.setattr(cli, "_render", lambda query: shown.append(query.message))
-
-    async def go():
-        edge = HumanEdge(cli.cli_stdin_handler)
-        q1, q2 = HumanQuery(message="Q1", asked_by="a1"), HumanQuery(message="Q2", asked_by="reviewer")
-        one = asyncio.create_task(edge(q1))
-        await asyncio.sleep(0.05)
-        two = asyncio.create_task(edge(q2))
+    async def run(handler, keys, shown):
+        one = asyncio.create_task(handler(HumanQuery(message="Q1", asked_by="a1")))
+        await _until(lambda: shown == ["Q1"], "the first question shown")
+        two = asyncio.create_task(handler(HumanQuery(message="Q2", asked_by="reviewer")))
         await asyncio.sleep(0.05)
         waiting = list(shown)
-        assert edge.answer(q1.id, "from the UI") == (True, "")
+        keys("first\r")
         first = await asyncio.wait_for(one, 5)
-        await asyncio.sleep(0.05)
-        handed = list(shown)
-        typed.release()
+        await _until(lambda: shown == ["Q1", "Q2"], "the second question shown")
+        keys("second\r")
         second = await asyncio.wait_for(two, 5)
-        return waiting, handed, first, second
+        return waiting, first.answer, second.answer
 
-    waiting, handed, first, second = asyncio.run(go())
-    assert waiting == ["Q1"] and handed == ["Q1", "Q2"], (waiting, handed)
-    assert (first.answer, first.source) == ("from the UI", "ui")
-    assert (second.answer, second.source) == ("typed", "cli")
+    assert _terminal(run, monkeypatch) == (["Q1"], "first", "second")
 
 
 def test_a_late_reply_to_a_question_no_roster_unit_asked_is_refused_and_the_human_told():
