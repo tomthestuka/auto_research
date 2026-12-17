@@ -373,3 +373,6 @@ periods, one clause per ruling; detail in git history.
   cancelled once at a stop; `agent_gate` reads passing strict xfails; `tool_author_colead_refunds` and
   `tool_author_infra_refunds` settings. Rulings (user): stop, fix, resume; fix all found problems; commit messages in
   Conventional Commits (prompt only); coordinators spawn coders concurrently.
+- 2026-12-16 — **Hygiene as you go** (user rulings): a closed module's plan is deleted once its rulings are in the
+  changelog, no longer archived; "clean up", "wrap up" and "end session" are one procedure, stated in the plugin's
+  user file; the plugin's `/handoff` skill removed (the main skill holds its rules).

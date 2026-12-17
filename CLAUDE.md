@@ -202,7 +202,7 @@ files and the board, worktrees, replies, handoffs, log audits, live-run discipli
 
 | Binding | auto_research |
 |---|---|
-| Plan files | the main checkout's root (the handoff's working rules at its top): `tmp_plan_master_<name>.md` (with the "Suite running" line), `tmp_plan_module_<name>.md`; handoffs `tmp_handoff_run_todos.md`, `tmp_handoff_closed.md`; living research `tmp_landscape_*`; closed plans to `logs/dev/archive/tmp_<date>/` |
+| Plan files | the main checkout's root (the handoff's working rules at its top): `tmp_plan_master_<name>.md` (with the "Suite running" line), `tmp_plan_module_<name>.md`; handoffs `tmp_handoff_run_todos.md`, `tmp_handoff_closed.md`; living research `tmp_landscape_*`; a closed module's plan is deleted once its rulings are in the changelog |
 | Tests | quick `pytest tests -m "not live and not slow" --ignore=tests/invariants -n 4`; full `pytest tests -m "not live" -n 4`; oracle `pytest tests/invariants -n 4`; live only with `--live -rs`; at `-n 2` while several agents build; in a worktree with `PYTHONPATH=<worktree>/src` (the editable install points at the main checkout) |
 | Known failures | §13, `.claude/reference/loose_ends.md` ("Known non-live failures", "Flaky under load") |
 | Worktrees | `worktree.baseRef: "head"` in the tracked `.claude/settings.json` (Claude Code's default, `origin/main`, lags local `main` here); `.worktreeinclude` copies the machine-local `config/orchestration.yaml` (user 2026-12-05); a worktree made by hand gets it copied by hand; a row adding a setting adds it to `orchestration.yaml.example` and sends main the line for the main checkout's copy |
